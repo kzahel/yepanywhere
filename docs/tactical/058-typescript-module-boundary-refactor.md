@@ -350,6 +350,7 @@ and props stable.
 | 2.54 | Done 2026-12-24 | `MessageList.tsx` helpers and standalone components | Move the module-level DOM geometry, turn navigation and thinking-preference helpers, and the `/btw` card and queued-message pieces, to their own files. | Move-only: everything above the `MessageList` function that is not a scroll-timing constant; the function itself is byte-identical. `MessageList.tsx` 5,321 -> 4,668. No scroll or follow hook, ref or effect moves (row 2.5). Tier 2. |
 | 2.55 | Done 2026-12-24 | `MessageList.tsx` pending and queued rows | Move the pending, queued and Project Queue rows below the transcript into one component. | Move-only: the row callback moves whole into `ComposerTailRows`, which owns no ref or effect. `MessageList.tsx` 4,668 -> 4,182. Rows of every kind stay one component's elements, so a pending row that becomes a queued one keeps its DOM node. The load-older boundary and row window markers stay with their refs. Tier 2. |
 | 2.56 | Done 2026-12-24 | `MessageInputToolbar.tsx` browser-debug control and hide popover | Move the two standalone controls at the top of the file into their own modules. | Move-only: `ComposerToolbarBrowserDebug.tsx`, `ComposerToolbarHidePopover.tsx` and the marker type both use, in `composerToolbarPlacement.ts`. 3,771 -> 3,465 lines. |
+| 2.57 | Done 2026-12-24 | `MessageInputToolbar.tsx` status and help readouts | Move the view's status ages, context usage, `/btw`, transcript search and shortcuts help into components. | Move-only: five `ComposerToolbar*.tsx` components and the action prop types in `composerToolbarActions.ts`. 3,465 -> 2,786 lines; view complexity 199 -> 184. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -505,6 +506,53 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.57 — Toolbar Status And Help Readouts (Landed 2026-12-24, this commit)
+
+Moved, each from `MessageInputToolbarView` to a new file under
+`packages/client/src/components/`:
+- `renderStatusAges` and `ToolbarStatusControl` -> `ToolbarStatusAges` in
+  `ComposerToolbarStatusAges.tsx`.
+- `renderContextUsage` -> `ToolbarContextUsage` in
+  `ComposerToolbarContextUsage.tsx`.
+- `renderBtwButton` -> `ToolbarBtwButton` in `ComposerToolbarBtwButton.tsx`.
+- `renderTranscriptSearchButton` -> `ToolbarTranscriptSearchButton` in
+  `ComposerToolbarTranscriptSearch.tsx`.
+- The inline `?` button, its popover, `shortcutSettings` and
+  `ToolbarShortcutsControl` -> `ToolbarShortcutsHelp` in
+  `ComposerToolbarShortcutsHelp.tsx`.
+- `ToolbarActionsControl` and the six types it is made of ->
+  `composerToolbarActions.ts`.
+
+Signature conversions (closure -> parameter):
+- The four render functions become components: their arguments and the view
+  locals they closed over are props of the same names. The status row's
+  `ref` argument is `containerRef`.
+- `toolbarControlMarker` and the tier class functions stay in the view, which
+  needs the measured hidden set for them. `ToolbarControlPlacement` in
+  `composerToolbarPlacement.ts` names their types.
+- No hook moved. The shortcut long-press timer stays in the view because the
+  inline button and its overflow copy share it.
+
+Behavior changes:
+- None. The elements, classes, attributes and handlers are the same.
+
+Verification:
+- Tier 2, without the full `pnpm test`: every part of `pnpm lint`,
+  `pnpm format:check`, `pnpm typecheck`, `pnpm i18n:scan` and the 45 client
+  toolbar, composer, speech and queue test files. All 751 tests passed;
+  `browserDebugEval.browser.test.ts` failed on the browser-close timeout
+  recorded under slice 2.56. Every line of the new modules that is not in
+  the old file is a signature, a prop or a type.
+- The order of the toolbar's imports sets the order of the built CSS, so
+  `ComposerToolbarStatusAges` is imported first, where the state classes were.
+  Unminified builds of the normal and remote clients emit the same CSS files
+  as `main`; the remote pages load `MessageAge` before `ContextUsageIndicator`
+  instead of after, and no element uses both.
+- Series gates as for slice 2.56.
+
+Follow-ups recorded:
+- None.
 
 ### Slice 2.56 — Toolbar Browser-Debug Control And Hide Popover (Landed 2026-12-24, this commit)
 

@@ -1,18 +1,15 @@
 import {
-  getIsearchPreviousKeys,
-  getIsearchAlternateRows,
-} from "./composerSearchShortcuts";
-import {
   describeSessionLiveness,
-  formatLivenessAge,
   describeLivenessSummary,
   getBtwTitle,
   isBtwPressed,
   LAST_ACTIVITY_TEXT_PREFIX_THRESHOLD_MS,
-  type LivenessDisplay,
 } from "./composerToolbarStatus";
 export type { LivenessDisplay } from "./composerToolbarStatus";
-import { messageInputToolbarStateClasses } from "./composerStateClasses";
+import {
+  ToolbarStatusAges,
+  type ToolbarStatusControl,
+} from "./ComposerToolbarStatusAges";
 import voiceStyles from "./VoiceInputButton.module.css";
 import attachStyles from "./AttachmentButton.module.css";
 import actionStyles from "./ComposerActions.module.css";
@@ -36,8 +33,6 @@ import type { CSSProperties, MouseEvent, RefObject } from "react";
 import { useAsyncQuestions } from "../contexts/AsyncQuestionsContext";
 import { AsyncQuestionsButton } from "./AsyncQuestionsButton";
 import {
-  type Dispatch,
-  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -103,26 +98,22 @@ import {
   resolveSupportedThinkingMode,
 } from "../lib/effortLevels";
 import {
-  formatAbsoluteTimestamp,
   formatCompactRelativeAge,
   isStaleTimestamp,
   parseTimestampMs,
 } from "../lib/messageAge";
 import { normalizeProviderKey } from "../lib/modelIndicatorText";
-import {
-  describeProviderRuntimeStatus,
-  type ProviderRuntimeDisplay,
-} from "../lib/providerRuntimeStatus";
+import { describeProviderRuntimeStatus } from "../lib/providerRuntimeStatus";
 import { getPermissionModeOptions } from "../lib/permissionModes";
 
 import {
-  requestSessionIsearchOpen,
   SESSION_ISEARCH_GUIDE_EVENT,
   type SessionIsearchGuideState,
   type SessionIsearchScope,
 } from "../lib/sessionIsearchGuide";
 import toolbarModuleStyles from "./MessageInputToolbar.module.css";
 import { NewSessionQueueMark } from "./NewSessionQueueMark";
+import { ToolbarContextUsage } from "./ComposerToolbarContextUsage";
 import {
   DEFAULT_SPEECH_METHOD,
   canSpeechMethodStream,
@@ -142,10 +133,8 @@ import type {
 import type { SpeechCommitOutcome } from "../lib/speechDraftTransaction";
 import type { TranscriptPositionStore } from "../lib/transcriptPositionStore";
 import type { ContextUsage, PermissionMode } from "../types";
-import { ContextThresholdQuickEdit } from "./ContextThresholdQuickEdit";
 import { SpeechPrefixActionCue } from "./SpeechPrefixActionCue";
 import type { FilterOption } from "./FilterDropdown";
-import { MessageAge } from "./MessageAge";
 import { MicrophoneIcon } from "./MicrophoneIcon";
 import { ModeSelector } from "./ModeSelector";
 import { SlashCommandButton } from "./SlashCommandButton";
@@ -159,7 +148,14 @@ import {
   LazyBrowserDebugToolbarButton,
   type ToolbarBrowserDebugControl,
 } from "./ComposerToolbarBrowserDebug";
+import type { ToolbarActionsControl } from "./composerToolbarActions";
+import { ToolbarBtwButton } from "./ComposerToolbarBtwButton";
 import type { ToolbarControlMarker } from "./composerToolbarPlacement";
+import {
+  type ToolbarShortcutsControl,
+  ToolbarShortcutsHelp,
+} from "./ComposerToolbarShortcutsHelp";
+import { ToolbarTranscriptSearchButton } from "./ComposerToolbarTranscriptSearch";
 import {
   getToolbarControlTooltip,
   ToolbarHidePopover,
@@ -408,116 +404,9 @@ interface ToolbarSpeechControl {
   voiceButton?: ToolbarVoiceButtonControl;
 }
 
-interface ToolbarStatusControl {
-  showToolbarStatus: boolean;
-  showLivenessChip: boolean;
-  livenessDisplay: LivenessDisplay | null;
-  livenessSummary: string | null;
-  providerRuntimeDisplay?: ProviderRuntimeDisplay | null;
-  nowMs: number;
-  showLastActivityChip: boolean;
-  showLastActivityPrefix: boolean;
-  lastActivityMs: number | null;
-  lastActivityIsPast: boolean;
-  positionTimestampMs: number | null;
-  showPositionTimestamp: boolean;
-  /** Position age present regardless of the sessionStatus toggle (compact float). */
-  hasPositionAge: boolean;
-  /** Last-activity freshness present regardless of the sessionStatus toggle. */
-  hasLastActivityAge: boolean;
-}
-
-interface ToolbarShortcutsControl {
-  open: boolean;
-  isearchScope: SessionIsearchScope | null;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  settingsOpen: boolean;
-  setSettingsOpen: Dispatch<SetStateAction<boolean>>;
-  hasDualActions: boolean;
-  enterActionKind: "send" | "steer" | "queue";
-  canSwapEnterAction: boolean;
-  onSwapEnterAction?: () => void;
-  queueShortcutLabel: string;
-  canForkAfterSummary?: boolean;
-}
-
-interface ToolbarBtwControl {
-  onClick: () => void;
-  pressed: boolean;
-  mode: BtwToolbarMode;
-  title: string;
-}
-
-interface ToolbarQueueControl {
-  onQueue?: () => void;
-  onSteer?: () => void;
-  hasDualActions: boolean;
-  queueTooltip: string;
-}
-
-interface ToolbarSendControl {
-  onSend?: () => void;
-  onSendOptions?: () => void;
-  onSteer?: () => void;
-  canSend?: boolean;
-  primaryActionKind: "send" | "steer" | "queue";
-  primaryActionLabel: string;
-  tooltip: string;
-  icon: string;
-  speechMessagePrefix?: string | null;
-  primarySpeechMessagePrefix?: string | null;
-  showSteerNowMode?: boolean;
-  steerNowEnabled?: boolean;
-  onToggleSteerNow?: () => void;
-  queue?: ToolbarQueueControl;
-  alternate?: {
-    label: string;
-    tooltip: string;
-    icon: string;
-    onClick: () => void;
-  };
-}
-
-interface ToolbarProjectQueueControl {
-  onProjectQueue?: () => void;
-  onProjectQueueNewSession?: () => void;
-  onProjectQueueNewSessionOptions?: () => void;
-  canSend?: boolean;
-  tooltip?: string;
-  newSessionTooltip?: string;
-}
-
-interface ToolbarTopicShiftControl {
-  onTopicShift: () => void;
-  canSend?: boolean;
-}
-
-interface ToolbarStopControl {
-  onStop: () => void;
-}
-
 interface ToolbarDoneControl {
   onDone: () => void;
   title: string;
-}
-
-interface ToolbarActionsControl {
-  disabled?: boolean;
-  voiceDisabled?: boolean;
-  contextUsage?: ContextUsage;
-  /** Session model id, for the long-press compact-threshold quick-edit. */
-  contextModel?: string;
-  /** Provider account whose subscription windows apply to the context model. */
-  contextProvider?: ProviderName;
-  /** Model context window, for the quick-edit token preview. */
-  contextWindow?: number;
-  /** Session whose live context breakdown the usage popover may show. */
-  contextSessionId?: string;
-  btw?: ToolbarBtwControl | null;
-  stop?: ToolbarStopControl | null;
-  projectQueue?: ToolbarProjectQueueControl | null;
-  topicShift?: ToolbarTopicShiftControl | null;
-  send?: ToolbarSendControl | null;
 }
 
 export interface MessageInputToolbarViewProps {
@@ -668,10 +557,6 @@ export function MessageInputToolbarView({
   const isPriorityCollapsible = (key: SessionToolbarVisibilityKey): boolean =>
     effectivePriority(key) !== "pin";
   const shortcutsPopoverOpen = shortcutsControl.open;
-  const shortcutSettings =
-    shortcutsControl.canSwapEnterAction && shortcutsControl.onSwapEnterAction
-      ? { onSwapEnterAction: shortcutsControl.onSwapEnterAction }
-      : null;
   // The status ages float whenever the inline expanded row is unavailable:
   // compact viewport, mobile layout, or the sessionStatus toggle off.
   const statusFloats = isCompactStatusMode || !visibility.sessionStatus;
@@ -731,196 +616,6 @@ export function MessageInputToolbarView({
     showTopicShiftButton ||
     showSendButton ||
     canToggleSteerNow;
-  const renderStatusAges = (
-    className: string | undefined,
-    ref?: RefObject<HTMLDivElement | null>,
-  ) => {
-    if (!showToolbarStatus || !statusControl) {
-      return null;
-    }
-
-    return (
-      <div
-        ref={ref}
-        className={className}
-        data-composer-status-ages
-        {...toolbarControlMarker("sessionStatus")}
-      >
-        {showLivenessChip && livenessDisplay && (
-          <div
-            className={`${toolbarModuleStyles.composerStatusChip} ${toolbarModuleStyles.composerLivenessStatus} ${messageInputToolbarStateClasses[`is-${livenessDisplay.tone}`] ?? ""}`}
-            data-composer-liveness-status
-            role="status"
-            aria-label={t("toolbarLivenessAria", {
-              summary: statusControl.livenessSummary ?? "",
-            })}
-            title={livenessDisplay.title}
-          >
-            {livenessDisplay.timestampMs !== null ? (
-              <time
-                className={toolbarModuleStyles.composerLivenessTime}
-                dateTime={new Date(livenessDisplay.timestampMs).toISOString()}
-                title={`${formatAbsoluteTimestamp(livenessDisplay.timestampMs)}\n${livenessDisplay.title}`}
-              >
-                {formatLivenessAge(
-                  t,
-                  livenessDisplay.timestampMs,
-                  statusControl.nowMs,
-                )}
-              </time>
-            ) : (
-              <span className={toolbarModuleStyles.composerLivenessTime}>
-                {livenessDisplay.prefix}
-              </span>
-            )}
-          </div>
-        )}
-        {showProviderRuntimeChip && providerRuntimeDisplay && (
-          <div
-            className={`${toolbarModuleStyles.composerStatusChip} ${toolbarModuleStyles.composerProviderRuntimeStatus} ${messageInputToolbarStateClasses[`is-${providerRuntimeDisplay.tone}`] ?? ""}`}
-            data-composer-provider-runtime-status
-            role="status"
-            aria-label={t("toolbarProviderRuntimeAria", {
-              summary: providerRuntimeDisplay.summary,
-            })}
-            title={providerRuntimeDisplay.title}
-          >
-            {providerRuntimeDisplay.retryAtMs !== null ? (
-              <time
-                dateTime={new Date(
-                  providerRuntimeDisplay.retryAtMs,
-                ).toISOString()}
-              >
-                {providerRuntimeDisplay.summary}
-              </time>
-            ) : (
-              <span>{providerRuntimeDisplay.summary}</span>
-            )}
-          </div>
-        )}
-        {showPositionChip && (
-          <div
-            className={`${toolbarModuleStyles.composerStatusChip} ${toolbarModuleStyles.composerActivityAgeCompact}`}
-            role="status"
-            aria-label={t("toolbarPositionAgeAria")}
-          >
-            <MessageAge
-              timestampMs={statusControl.positionTimestampMs}
-              nowMs={statusControl.nowMs}
-              className={toolbarModuleStyles.composerPositionAgeTime}
-              formatLabel={(label) => {
-                const localizedLabel =
-                  label === "now"
-                    ? t("toolbarRelativeAgeNow")
-                    : t("toolbarRelativeAgePast", { age: label });
-                return t("toolbarPositionAge", { age: localizedLabel });
-              }}
-            />
-          </div>
-        )}
-        {showLastActivityChip && (
-          <div
-            className={`${toolbarModuleStyles.composerStatusChip} ${statusControl.showLastActivityPrefix ? "" : ` ${toolbarModuleStyles.composerActivityAgeCompact}`}`}
-            role="status"
-            aria-label={t("toolbarLastActivityAria")}
-          >
-            <MessageAge
-              timestampMs={statusControl.lastActivityMs}
-              nowMs={statusControl.nowMs}
-              className={toolbarModuleStyles.composerActivityAgeTime}
-              formatLabel={(label) => {
-                const localizedLabel =
-                  label === "now" ? t("toolbarRelativeAgeNow") : label;
-                if (statusControl.showLastActivityPrefix) {
-                  return t("toolbarLastActivityAge", {
-                    age: localizedLabel,
-                  });
-                }
-                return statusControl.lastActivityIsPast
-                  ? t("toolbarRelativeAgePast", { age: localizedLabel })
-                  : localizedLabel;
-              }}
-            />
-          </div>
-        )}
-      </div>
-    );
-  };
-  const renderContextUsage = (className: string) => {
-    if (!visibility.contextUsage || !actionsControl.contextUsage) {
-      return null;
-    }
-    return (
-      <span
-        className={className}
-        data-context-toolbar-control
-        {...toolbarControlMarker("contextUsage", true)}
-      >
-        <ContextThresholdQuickEdit
-          usage={actionsControl.contextUsage}
-          model={actionsControl.contextModel}
-          provider={actionsControl.contextProvider}
-          contextWindow={actionsControl.contextWindow}
-          sessionId={actionsControl.contextSessionId}
-          size={16}
-        />
-      </span>
-    );
-  };
-  const renderBtwButton = (className: string, menu = false) => {
-    if (!visibility.btw || !actionsControl.btw) {
-      return null;
-    }
-    return (
-      <button
-        type="button"
-        className={className}
-        {...toolbarControlMarker("btw")}
-        onClick={actionsControl.btw.onClick}
-        disabled={actionsControl.disabled || actionsControl.voiceDisabled}
-        aria-label={actionsControl.btw.title}
-        aria-pressed={actionsControl.btw.pressed}
-        title={actionsControl.btw.title}
-        role={menu ? "menuitem" : undefined}
-      >
-        /btw
-      </button>
-    );
-  };
-  const renderTranscriptSearchButton = (className: string, menu = false) => {
-    if (!visibility.transcriptSearch) {
-      return null;
-    }
-    return (
-      <button
-        type="button"
-        className={className}
-        {...toolbarControlMarker("transcriptSearch")}
-        onClick={() => {
-          setBottomOverflowOpen(false);
-          requestSessionIsearchOpen();
-        }}
-        aria-label={t("toolbarTranscriptSearch")}
-        aria-pressed={menu ? undefined : shortcutsControl.isearchScope !== null}
-        title={t("toolbarTranscriptSearch")}
-        role={menu ? "menuitem" : undefined}
-      >
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <circle cx="11" cy="11" r="7" />
-          <path d="M20 20l-4-4" />
-        </svg>
-      </button>
-    );
-  };
   const renderSteerNowToggle = (className: string) => {
     if (!canToggleSteerNow || !actionsControl.send) {
       return null;
@@ -1571,15 +1266,27 @@ export function MessageInputToolbarView({
           <SpeechWaveform preview={speechWaveformPreview} />
         )}
       </div>
-      {renderStatusAges(
-        visibility.sessionStatus
-          ? inlineTierClass(
-              "sessionStatus",
-              toolbarModuleStyles.composerStatusAges,
-            )
-          : toolbarModuleStyles.composerStatusAges,
-        refs?.status,
-      )}
+      <ToolbarStatusAges
+        t={t}
+        className={
+          visibility.sessionStatus
+            ? inlineTierClass(
+                "sessionStatus",
+                toolbarModuleStyles.composerStatusAges,
+              )
+            : toolbarModuleStyles.composerStatusAges
+        }
+        containerRef={refs?.status}
+        toolbarControlMarker={toolbarControlMarker}
+        showToolbarStatus={showToolbarStatus}
+        livenessDisplay={livenessDisplay}
+        providerRuntimeDisplay={providerRuntimeDisplay}
+        statusControl={statusControl}
+        showLivenessChip={showLivenessChip}
+        showProviderRuntimeChip={showProviderRuntimeChip}
+        showPositionChip={showPositionChip}
+        showLastActivityChip={showLastActivityChip}
+      />
       {showBottomOverflow && (
         <div
           className={`${toolbarModuleStyles.overflow} ${toolbarModuleStyles.composerBottomOverflow} `}
@@ -1640,12 +1347,23 @@ export function MessageInputToolbarView({
                     />
                   )}
                 {visibility.sessionStatus &&
-                  isPriorityCollapsible("sessionStatus") &&
-                  renderStatusAges(
-                    menuTierClass(
-                      "sessionStatus",
-                      toolbarModuleStyles.composerStatusAges,
-                    ),
+                  isPriorityCollapsible("sessionStatus") && (
+                    <ToolbarStatusAges
+                      t={t}
+                      className={menuTierClass(
+                        "sessionStatus",
+                        toolbarModuleStyles.composerStatusAges,
+                      )}
+                      toolbarControlMarker={toolbarControlMarker}
+                      showToolbarStatus={showToolbarStatus}
+                      livenessDisplay={livenessDisplay}
+                      providerRuntimeDisplay={providerRuntimeDisplay}
+                      statusControl={statusControl}
+                      showLivenessChip={showLivenessChip}
+                      showProviderRuntimeChip={showProviderRuntimeChip}
+                      showPositionChip={showPositionChip}
+                      showLastActivityChip={showLastActivityChip}
+                    />
                   )}
               </div>
               <div
@@ -1766,11 +1484,17 @@ export function MessageInputToolbarView({
                       <ToolbarDoneIcon />
                     </button>
                   )}
-                {isPriorityCollapsible("transcriptSearch") &&
-                  renderTranscriptSearchButton(
-                    `${menuTierClass("transcriptSearch")} ${toolbarModuleStyles.transcriptSearchButton}`,
-                    true,
-                  )}
+                {isPriorityCollapsible("transcriptSearch") && (
+                  <ToolbarTranscriptSearchButton
+                    t={t}
+                    className={`${menuTierClass("transcriptSearch")} ${toolbarModuleStyles.transcriptSearchButton}`}
+                    menu
+                    visibility={visibility}
+                    shortcutsControl={shortcutsControl}
+                    setBottomOverflowOpen={setBottomOverflowOpen}
+                    toolbarControlMarker={toolbarControlMarker}
+                  />
+                )}
                 {visibility.shortcutsHelp &&
                   isPriorityCollapsible("shortcutsHelp") && (
                     <button
@@ -1796,16 +1520,20 @@ export function MessageInputToolbarView({
                       ?
                     </button>
                   )}
-                {isPriorityCollapsible("contextUsage") &&
-                  renderContextUsage(
-                    menuTierClass(
+                {isPriorityCollapsible("contextUsage") && (
+                  <ToolbarContextUsage
+                    className={menuTierClass(
                       "contextUsage",
                       toolbarModuleStyles.contextToolbarControl,
-                    ),
-                  )}
-                {isPriorityCollapsible("btw") &&
-                  renderBtwButton(
-                    menuTierClass(
+                    )}
+                    visibility={visibility}
+                    actionsControl={actionsControl}
+                    toolbarControlMarker={toolbarControlMarker}
+                  />
+                )}
+                {isPriorityCollapsible("btw") && (
+                  <ToolbarBtwButton
+                    className={menuTierClass(
                       "btw",
                       toolbarModuleStyles.btwToolbarButton,
                       actionsControl.btw?.pressed
@@ -1814,9 +1542,13 @@ export function MessageInputToolbarView({
                       actionsControl.btw?.mode === "focus-existing"
                         ? toolbarModuleStyles.hasAsides
                         : "",
-                    ),
-                    true,
-                  )}
+                    )}
+                    menu
+                    visibility={visibility}
+                    actionsControl={actionsControl}
+                    toolbarControlMarker={toolbarControlMarker}
+                  />
+                )}
                 {isPriorityCollapsible("steerNow") &&
                   renderSteerNowToggle(
                     menuTierClass("steerNow", actionStyles.steerNowToggle),
@@ -1854,459 +1586,48 @@ export function MessageInputToolbarView({
             </span>
           </button>
         )}
-        {renderTranscriptSearchButton(
-          `${inlineTierClass("transcriptSearch")} ${toolbarModuleStyles.transcriptSearchButton}`,
-        )}
+        <ToolbarTranscriptSearchButton
+          t={t}
+          className={`${inlineTierClass("transcriptSearch")} ${toolbarModuleStyles.transcriptSearchButton}`}
+          visibility={visibility}
+          shortcutsControl={shortcutsControl}
+          setBottomOverflowOpen={setBottomOverflowOpen}
+          toolbarControlMarker={toolbarControlMarker}
+        />
         {visibility.shortcutsHelp && (
-          // biome-ignore lint/a11y/noStaticElementInteractions: pointer leave only hides the adjacent shortcuts popover
-          <div
-            className={inlineTierClass(
-              "shortcutsHelp",
-              toolbarModuleStyles.sessionShortcutsHelp,
-            )}
-            onMouseLeave={() => {
-              shortcutsControl.setOpen(false);
-              shortcutsControl.setSettingsOpen(false);
-            }}
-          >
-            <button
-              type="button"
-              className={toolbarModuleStyles.sessionShortcutsHelpButton}
-              {...toolbarControlMarker("shortcutsHelp", true)}
-              aria-label={t("toolbarKeyboardShortcutsAria")}
-              aria-expanded={shortcutsPopoverOpen}
-              onClick={() => shortcutsControl.setOpen((open) => !open)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                openShortcutSettings();
-              }}
-              onFocus={() => shortcutsControl.setOpen(true)}
-              onBlur={(event) => {
-                if (
-                  !event.currentTarget.parentElement?.contains(
-                    event.relatedTarget as Node | null,
-                  )
-                ) {
-                  shortcutsControl.setOpen(false);
-                }
-              }}
-              onMouseEnter={() => shortcutsControl.setOpen(true)}
-              onTouchStart={startShortcutsLongPress}
-              onTouchEnd={clearShortcutsLongPress}
-              onTouchCancel={clearShortcutsLongPress}
-              onTouchMove={clearShortcutsLongPress}
-            >
-              ?
-            </button>
-            {shortcutsPopoverOpen && (
-              <div
-                className={`${toolbarModuleStyles.sessionShortcutsPopover} ${shortcutsControl.isearchScope !== null ? toolbarModuleStyles["is-isearch-guide"] : ""}`}
-                role="dialog"
-                aria-label={t("toolbarKeyboardShortcutsAria")}
-              >
-                {shortcutsControl.isearchScope !== null ? (
-                  <>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        {getIsearchPreviousKeys(
-                          shortcutsControl.isearchScope,
-                        ).map((key) => (
-                          <kbd key={key}>{key}</kbd>
-                        ))}
-                        {shortcutsControl.isearchScope === "user" && (
-                          <>
-                            <span>{t("commonOr")}</span>
-                            <kbd>Ctrl</kbd>
-                            <kbd>Alt</kbd>
-                            <kbd>R</kbd>
-                          </>
-                        )}
-                      </span>
-                      <span>{t("toolbarShortcutPreviousMatch")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Enter</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutJump")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>↑</kbd>
-                        <kbd>↓</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutPreviousNextMatch")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        {t("toolbarShortcutClick")}
-                      </span>
-                      <span>{t("toolbarShortcutPreviewRailJumps")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Esc</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutCancelRestoreFocus")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>End</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutScrollToCurrent")}</span>
-                    </div>
-                    {getIsearchAlternateRows(
-                      shortcutsControl.isearchScope,
-                      t,
-                    ).map((row) => (
-                      <div
-                        key={row.label}
-                        className={toolbarModuleStyles.sessionShortcutsRow}
-                        data-session-shortcuts-row
-                      >
-                        <span
-                          className={toolbarModuleStyles.sessionShortcutsKeys}
-                        >
-                          {row.keys.map((key) => (
-                            <kbd key={key}>{key}</kbd>
-                          ))}
-                          {row.scope === "user" && (
-                            <>
-                              <span>{t("commonOr")}</span>
-                              <kbd>Ctrl</kbd>
-                              <kbd>Alt</kbd>
-                              <kbd>R</kbd>
-                            </>
-                          )}
-                        </span>
-                        <span>{row.label}</span>
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>R</kbd>
-                        <span>{t("commonOr")}</span>
-                        <kbd>Ctrl</kbd>
-                        <kbd>Alt</kbd>
-                        <kbd>R</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutUserTurnReverseSearch")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>S</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutAllTurnReverseSearch")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>Alt</kbd>
-                        <kbd>S</kbd>
-                      </span>
-                      <span>
-                        {t("toolbarShortcutFullSessionReverseSearch")}
-                      </span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>Alt</kbd>
-                        <kbd>K</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutLinkReverseSearch")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Enter</kbd>
-                      </span>
-                      <span>
-                        {shortcutsControl.hasDualActions
-                          ? t("toolbarShortcutSteerCurrentTurn")
-                          : t("toolbarShortcutSend")}
-                      </span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Shift</kbd>
-                        <kbd>Enter</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutNewLine")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>Enter</kbd>
-                      </span>
-                      <span>{shortcutsControl.queueShortcutLabel}</span>
-                    </div>
-                    {shortcutsControl.canForkAfterSummary && (
-                      <div
-                        className={toolbarModuleStyles.sessionShortcutsRow}
-                        data-session-shortcuts-row
-                      >
-                        <span
-                          className={toolbarModuleStyles.sessionShortcutsKeys}
-                        >
-                          <kbd>Ctrl</kbd>
-                          <kbd>Alt</kbd>
-                          <kbd>Enter</kbd>
-                        </span>
-                        <span>{t("toolbarShortcutForkAfterSummary")}</span>
-                      </div>
-                    )}
-                    {shortcutSettings && (
-                      <div
-                        className={`${toolbarModuleStyles.sessionShortcutsRow} ${toolbarModuleStyles.sessionShortcutsRowMuted}`}
-                        data-session-shortcuts-row
-                      >
-                        <span
-                          className={toolbarModuleStyles.sessionShortcutsKeys}
-                        >
-                          {t("toolbarShortcutRightClickLongPress")}
-                        </span>
-                        <span>{t("toolbarShortcutChangeKeys")}</span>
-                      </div>
-                    )}
-                    {shortcutsControl.settingsOpen && shortcutSettings && (
-                      <div
-                        className={toolbarModuleStyles.sessionShortcutsSettings}
-                      >
-                        <div
-                          className={toolbarModuleStyles.sessionShortcutsRow}
-                          data-session-shortcuts-row
-                        >
-                          <span
-                            className={toolbarModuleStyles.sessionShortcutsKeys}
-                          >
-                            <kbd>Enter</kbd>
-                          </span>
-                          <span>
-                            {shortcutsControl.enterActionKind === "queue"
-                              ? t("toolbarShortcutQueueCurrentTurn")
-                              : t("toolbarShortcutSteerCurrentTurn")}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className={toolbarModuleStyles.sessionShortcutsAction}
-                          onClick={shortcutSettings.onSwapEnterAction}
-                        >
-                          {t("toolbarShortcutSwapEnterCtrlEnter")}
-                        </button>
-                      </div>
-                    )}
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>B</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutStartBtwAside")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Esc</kbd>
-                      </span>
-                      <span>
-                        {t(
-                          escapeInterruptDisabled
-                            ? "toolbarShortcutCancelOverlay"
-                            : "toolbarShortcutStopAgentCancelOverlay",
-                        )}
-                      </span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>P</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutRecallLastSentText")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>K</kbd>
-                      </span>
-                      <span>
-                        {t("toolbarShortcutCancelLatestQueuedMessage")}
-                      </span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>O</kbd>
-                      </span>
-                      <span>
-                        {t("toolbarShortcutToggleThinkingTranscript")}
-                      </span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>End</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutScrollToCurrent")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>G</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutClearComposer")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>U</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutFullPaneComposer")}</span>
-                    </div>
-                    <div
-                      className={toolbarModuleStyles.sessionShortcutsRow}
-                      data-session-shortcuts-row
-                    >
-                      <span
-                        className={toolbarModuleStyles.sessionShortcutsKeys}
-                      >
-                        <kbd>Ctrl</kbd>
-                        <kbd>Shift</kbd>
-                        <kbd>M</kbd>
-                      </span>
-                      <span>{t("toolbarShortcutRenderedSourceMode")}</span>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+          <ToolbarShortcutsHelp
+            t={t}
+            shortcutsControl={shortcutsControl}
+            escapeInterruptDisabled={escapeInterruptDisabled}
+            openShortcutSettings={openShortcutSettings}
+            startShortcutsLongPress={startShortcutsLongPress}
+            clearShortcutsLongPress={clearShortcutsLongPress}
+            toolbarControlMarker={toolbarControlMarker}
+            inlineTierClass={inlineTierClass}
+          />
         )}
-        {renderContextUsage(
-          inlineTierClass(
+        <ToolbarContextUsage
+          className={inlineTierClass(
             "contextUsage",
             toolbarModuleStyles.contextToolbarControl,
-          ),
-        )}
-        {renderBtwButton(
-          inlineTierClass(
+          )}
+          visibility={visibility}
+          actionsControl={actionsControl}
+          toolbarControlMarker={toolbarControlMarker}
+        />
+        <ToolbarBtwButton
+          className={inlineTierClass(
             "btw",
             toolbarModuleStyles.btwToolbarButton,
             actionsControl.btw?.pressed ? toolbarModuleStyles.active : "",
             actionsControl.btw?.mode === "focus-existing"
               ? toolbarModuleStyles.hasAsides
               : "",
-          ),
-        )}
+          )}
+          visibility={visibility}
+          actionsControl={actionsControl}
+          toolbarControlMarker={toolbarControlMarker}
+        />
         {showStopButton && actionsControl.stop && (
           <button
             type="button"
