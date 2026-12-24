@@ -65,6 +65,7 @@ import { readImageMediaSource } from "../../../lib/transcriptMediaSources";
 import { FilePathDisplay } from "../../ui/FilePathDisplay";
 import { SessionFilePathLink } from "../../SessionFilePathLink";
 import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
+import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
 import {
   renderFixedFontMath,
   renderFixedFontRichContent,

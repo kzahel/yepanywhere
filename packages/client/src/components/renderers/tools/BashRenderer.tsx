@@ -29,6 +29,7 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { ToolOutputText } from "../../ToolOutputText";
 import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
+import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
 import {
   type RenderedMathResult,
   renderFixedFontRichContent,
