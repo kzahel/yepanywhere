@@ -49,27 +49,25 @@ independent Opus review in isolated worktrees, verifying full checks
 
 ### 1 — Biome strictness, desktop lint re-admission, TypeScript flags, and check wiring
 
-Status: queued (Wave 1) · Branch: `work/eoy-lint-tsconfig`
+Status: **done 2026-12-24** (`bbe3a35d2`..`579c03248`, Opus impl + Opus review + full test & E2E verified)
 
-- Fix the single remaining `noAssignInExpressions` warning in
-  `packages/server/test/utils/warnings.ts`, promote all 13 `"warn"` rules in
-  `biome.json` to `"error"`, and pass `--error-on-warnings` in `pnpm lint`.
-- Enable 10 zero-hit Biome rules/domains as `"error"`: `noTsIgnore`,
-  `noFocusedTests`, `noDuplicateTestHooks`, `noExportsInTest`,
-  `noExcessiveNestedTestSuites`, `noNestedComponentDefinitions`,
-  `noSelfImport`, `noConstantBinaryExpressions`, `noPlaywrightPagePause`,
-  `noPlaywrightEval`.
-- Remove `!**/packages/desktop` from `biome.json`, format its 11 drifting
-  files, and align `packages/desktop/tsconfig.json` with `tsconfig.base.json`.
-- Enable `noFallthroughCasesInSwitch`, `noUnusedParameters`, `noUnusedLocals`
-  (3 fixes), and `noImplicitOverride` (29 fixes) in `tsconfig.base.json`.
-- Wire already-green `pnpm i18n:check`, `pnpm find-agent:check`, and
-  `scripts/ya-v0.test.mjs` into `pnpm lint` / `pnpm test` / CI; align
-  `pnpm lint` with CI on `console:scan` and `capabilities:audit`.
-- Claim earned headroom in `scripts/console-chatter-baseline.json` and
-  `scripts/source-file-budgets.json`.
-- Close the four blind spots in
-  `gaps/unasserted-diagnostics-gate-blind-spots.md` and delete the gap.
+- Formatted 11 drifting `packages/desktop` files (recorded in
+  `.git-blame-ignore-revs`), removed `!**/packages/desktop` from
+  `biome.json`, and aligned both desktop tsconfigs with `tsconfig.base.json`.
+- Enabled `noFallthroughCasesInSwitch`, `noUnusedParameters`,
+  `noUnusedLocals`, and `noImplicitOverride` in `tsconfig.base.json`.
+- Promoted all 13 `"warn"` rules in `biome.json` to `"error"`, enabled 10
+  zero-hit Biome rules/domains, and enforced `--error-on-warnings` in
+  `pnpm lint`.
+- Wired `pnpm i18n:check`, `pnpm find-agent:check`, `pnpm console:scan`, and
+  `scripts/ya-v0.test.mjs` into root `lint`/`test`, keeping
+  `capabilities:audit` CI-only so calendar expiry never breaks unchanged local
+  checkouts; lowered `console-chatter-baseline.json` (`warn` 60→59, `error`
+  90→85).
+- Closed all four blind spots in `unassertedDiagnostics.ts` via
+  `AsyncLocalStorage` + `aroundEach`, deleted the empty allowlist, fixed 3
+  newly caught React test diagnostics, and deleted
+  `gaps/unasserted-diagnostics-gate-blind-spots.md`.
 
 ### 2 — Dead scripts, proof package retirement, dead Gemini mocks, and vestigial executor plumbing
 
@@ -258,10 +256,16 @@ Record friction encountered during this burndown and fix it durably as we go:
   build` in one command.
 - **Sequential `pnpm typecheck` takes ~96–111 s vs ~30–33 s in parallel:**
   root `typecheck` runs independent `tsc --noEmit` projects sequentially.
-- **macOS E2E portability bug in `settings-provider-layout.spec.ts`:** uses
-  `page.keyboard.press("Home")` to jump to start of an `<input>`, which works
-  on Linux CI but fails deterministically on macOS Chromium (`Meta+ArrowLeft`
-  is required on Darwin).
+- **macOS E2E portability bug in `settings-provider-layout.spec.ts` (fixed
+  2026-12-24):** used `page.keyboard.press("Home")` to jump to start of an
+  `<input>`, which works on Linux CI but fails on macOS Chromium; switched to
+  `Meta+ArrowLeft` on Darwin.
+- **Direct `vitest` calls inside `packages/server` touch real `$HOME`:**
+  running `vitest run` without `scripts/run-with-safe-home.js --temporary-home`
+  uses the user's real home directory and fails `session-identity*.test.ts`.
+- **`.husky/pre-push` reruns full touched-package suites after worktree
+  verification:** pushing already-verified ff-merged branches can use
+  `YEP_PRE_PUSH_VERIFY=0` while still running commit-attribution checks.
 - **Parallel heavy test suites contend on CPU (load 25–40 on 14 cores):**
   running multiple workers' full server/browser suites simultaneously induces
   timing flakes (`supervisor`, `stall-recording`, `FileWatcher-observation`,

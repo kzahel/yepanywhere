@@ -9,3 +9,6 @@ b49db1915a5fc393d77c2dbeac1e22e1650da0c5
 
 # Repository-wide Biome formatting pass (2026-08-07)
 bb47864205b53717123972d393fb9c3cd6a6cd10
+
+# Biome formatting of packages/desktop on re-admission (2026-12-24)
+bbe3a35d277da3f54b5bc4a94930fc0e23ee31f7
