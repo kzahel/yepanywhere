@@ -15,11 +15,13 @@ import { getLogger } from "../../src/logging/logger.js";
 import type { RelayHandlerDeps } from "../../src/routes/ws-relay-handlers.js";
 import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
 import {
+  cleanupConnectionState,
+  createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
   LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
   LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
   __relayResponseSerializationTest,
-  cleanupConnectionState,
-  createConnectionState,
   createSendFn,
   handleMessage,
   handleRequest,

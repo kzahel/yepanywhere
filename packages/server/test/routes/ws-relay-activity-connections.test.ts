@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   cleanupSubscriptions,
-  createConnectionState,
   handleActivitySubscribe,
   handleSubscribe,
 } from "../../src/routes/ws-relay-handlers.js";

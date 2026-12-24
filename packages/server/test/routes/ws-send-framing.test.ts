@@ -14,10 +14,8 @@ import {
   decryptBinaryEnvelope,
   decryptBinaryEnvelopeRaw,
 } from "../../src/crypto/index.js";
-import {
-  createConnectionState,
-  createSendFn,
-} from "../../src/routes/ws-relay-handlers.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
+import { createSendFn } from "../../src/routes/ws-relay-handlers.js";
 
 function largeResponse(): YepMessage {
   return {

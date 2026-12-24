@@ -7,10 +7,8 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getAuthenticatedSrpTransport } from "../../src/middleware/authenticated-transport.js";
 import { createLocalFileRoutes } from "../../src/routes/local-file.js";
-import {
-  createConnectionState,
-  handleRequest,
-} from "../../src/routes/ws-relay-handlers.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
+import { handleRequest } from "../../src/routes/ws-relay-handlers.js";
 
 describe("WebSocket relay local-file requests", () => {
   let tempDir: string;

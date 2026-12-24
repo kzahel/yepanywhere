@@ -282,6 +282,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
 | 1.9 | In progress 2026-12-24 | `routes/ws-relay-handlers.ts` relay domains | The file joins three relay domains (uploads, streamed responses, subscriptions) to message dispatch, HTTP-over-relay requests and the encrypted send path. Move the three domains out in the sub-slices below; the rest stays. | Tripwire matrix: transport row. Doc 057 is complete, so no transport series is in flight. Framing, acknowledgement windows, deadlines and error strings are frozen. Tier 2 plus the full relay and transport test files. |
 | 1.9a | Done 2026-12-24 | Connection types and uploads | Move the per-connection state and send types into `ws-relay-connection-state.ts`, and the upload messages into `ws-relay-uploads.ts`. | The types come first so that no extracted module, and no existing `ws-*` module, imports the hub. |
+| 1.9b | Done 2026-12-24 | Connection lifecycle and streamed responses | Move connection creation and cleanup into `ws-relay-connection-lifecycle.ts`, and the streamed response body with its acknowledgement window into `ws-relay-response-stream.ts`. | A stream whose receipt deadline passes cleans up its connection, and connection cleanup cancels its streams. `cancelResponseStream` therefore sits with the cleanup, so the stream module imports the lifecycle module and not the reverse. |
 
 ## Phase 2: Client Page And Component Boundaries
 
@@ -497,6 +498,35 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.9b — Relay Connection Lifecycle And Streamed Responses (Landed 2026-12-24, this commit)
+
+Moved:
+- `createConnectionState`, `cleanupConnectionState` and `cancelResponseStream`
+  -> new `packages/server/src/routes/ws-relay-connection-lifecycle.ts`. They
+  are apart from the types module because they call `ws-srp-handlers.ts` and
+  `ws-relay-request-cancel.ts`, which import those types.
+- `handleResponseStreamAck`, `handleResponseStreamCancel`,
+  `ResponseStreamStalledError`, `armResponseReceiptDeadline`,
+  `wakeNativeResponseStreams`, `nativeResponseReservation`,
+  `waitForResponseStreamWindow` and `streamRelayResponse` -> new
+  `packages/server/src/routes/ws-relay-response-stream.ts`.
+Signature conversions (closure -> parameter):
+- None.
+Behavior changes:
+- None. The window arithmetic, waiter order, deadlines and warning text are
+  verbatim.
+Verification:
+- Tier 1: as slice 1.9a: server `tsc --noEmit`, exact-file format,
+  `git diff --check`, the block-by-block and line-set comparisons, no import
+  cycle among the relay modules, and the same 34 test files (251 passed).
+- Tier 2: every root `pnpm lint` step, `pnpm format:check` and
+  `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  slices 1.9a-1.9c before they merge.
+- `ws-relay-handlers.ts` 2,333 -> 1,968 lines.
+Follow-ups recorded:
+- None.
 
 ### Slice 1.9a — Relay Connection Types And Uploads (Landed 2026-12-24, this commit)
 

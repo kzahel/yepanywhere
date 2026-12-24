@@ -32,9 +32,9 @@ import {
 } from "../../src/routes/public-shares.js";
 import { createPublicShareManagementFreezeRoutes } from "../../src/routes/public-share-management-freeze.js";
 import { createPublicShareManagementRoutes } from "../../src/routes/public-share-management.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
-  createConnectionState,
   handleRequest,
 } from "../../src/routes/ws-relay-handlers.js";
 import {

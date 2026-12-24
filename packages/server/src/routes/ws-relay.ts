@@ -32,11 +32,13 @@ import type {
   WSAdapter,
 } from "./ws-relay-connection-state.js";
 import {
-  type RelayHandlerDeps,
   cleanupConnectionState,
+  createConnectionState,
+} from "./ws-relay-connection-lifecycle.js";
+import {
+  type RelayHandlerDeps,
   cleanupDeviceSessions,
   cleanupSubscriptions,
-  createConnectionState,
   createSendFn,
   handleMessage,
 } from "./ws-relay-handlers.js";

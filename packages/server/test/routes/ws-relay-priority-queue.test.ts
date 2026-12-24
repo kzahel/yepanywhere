@@ -11,10 +11,12 @@ import { getAuthenticatedSrpTransport } from "../../src/middleware/authenticated
 import {
   cleanupConnectionState,
   createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
   createSendFn,
   handleRequest,
-  handleResponseStreamCancel,
 } from "../../src/routes/ws-relay-handlers.js";
+import { handleResponseStreamCancel } from "../../src/routes/ws-relay-response-stream.js";
 
 const REQUEST_ID = "3f1b2a4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const KEY = new Uint8Array(32).fill(7);

@@ -7,9 +7,9 @@ import {
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   RELAY_BINARY_RESPONSE_MAX_BYTES,
-  createConnectionState,
   createSendFn,
   handleRequest,
 } from "../../src/routes/ws-relay-handlers.js";

@@ -2,7 +2,7 @@ import { MIN_BINARY_ENVELOPE_LENGTH } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deriveTransportKey, encrypt } from "../../src/crypto/index.js";
 import { getLogger } from "../../src/logging/logger.js";
-import { createConnectionState } from "../../src/routes/ws-relay-handlers.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   isBinaryEncryptedEnvelope,
   parseApplicationClientMessage,

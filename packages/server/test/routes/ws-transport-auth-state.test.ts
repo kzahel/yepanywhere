@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createConnectionState } from "../../src/routes/ws-relay-handlers.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   hasEstablishedSrpTransport,
   isSrpProofPending,

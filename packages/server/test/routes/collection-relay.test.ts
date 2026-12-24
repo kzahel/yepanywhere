@@ -14,11 +14,15 @@ import { EventBus } from "../../src/watcher/EventBus.js";
 import {
   cleanupConnectionState,
   createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
   createSendFn,
   handleRequest,
+} from "../../src/routes/ws-relay-handlers.js";
+import {
   handleResponseStreamAck,
   handleResponseStreamCancel,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-response-stream.js";
 import { RelayProtocol } from "../../../client/src/lib/connection/RelayProtocol.js";
 import type { YaSourceRuntime } from "../../../client/src/lib/sourceRuntime.js";
 import {

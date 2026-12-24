@@ -9,7 +9,7 @@ import type {
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { limitedIdentityForConnection } from "../../src/routes/ws-connection-identity.js";
-import { createConnectionState } from "../../src/routes/ws-relay-handlers.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   type RelayUploadState,
   cleanupUploads,

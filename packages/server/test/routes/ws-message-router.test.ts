@@ -12,7 +12,7 @@ import {
   routeClientMessageSafely,
 } from "../../src/routes/ws-message-router.js";
 import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
-import { createConnectionState } from "../../src/routes/ws-relay-handlers.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 
 function createMockWs() {
   return {
