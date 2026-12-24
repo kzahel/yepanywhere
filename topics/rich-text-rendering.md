@@ -736,6 +736,13 @@ shared `transcript/toolError` module exports `effectiveToolError(record)` and, f
 sits on the result, `effectiveInvocationError(item)` — so no surface outside it
 restates the expression. Standalone support is declared per tool.
 
+Claude answers any call that was stopped while it ran with the words of a
+refused one, and corrects them further on in the same text. Such a call has the
+status `aborted` for every tool, live and saved, and its result is the
+correction alone: neither the refusal nor the structured "User rejected tool
+use" is shown. The words count only in an error that begins as a refusal, so a
+failed command that prints them stays a failure.
+
 Known consumed augments (highlights, Markdown, diffs, media, project links and
 task snapshots) are checked explicitly. Nested Task content checks its block
 fields and retains JSON tool arguments only for the nested checked dispatcher;

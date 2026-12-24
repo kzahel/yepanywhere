@@ -40,6 +40,12 @@ interface PatternDef {
 const PATTERNS: PatternDef[] = [
   // User rejections - explicit patterns
   {
+    // Claude, of a call that was stopped rather than refused.
+    pattern: /^this call was stopped while running/,
+    classification: "user_rejection",
+    label: "Interrupted",
+  },
+  {
     pattern: /^User denied permission\.?$/i,
     classification: "user_rejection",
     label: "Declined",

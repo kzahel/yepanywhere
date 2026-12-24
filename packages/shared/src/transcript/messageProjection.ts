@@ -30,7 +30,7 @@ import {
 import { isClaudeNarrationBlock } from "./narration.js";
 import { readProjectPathLinkTargets } from "./projectPathLinks.js";
 import { parseShellToolOutput } from "./shellToolOutput.js";
-import { structuredToolResult } from "./agentResults.js";
+import { stoppedToolResultText, structuredToolResult } from "./agentResults.js";
 import { withoutEncryptedAgentText } from "./encryptedAgentText.js";
 import { contentBlocksText } from "./slashCommandBodies.js";
 import { trimmedOutputFacts } from "./trimFacts.js";
@@ -994,9 +994,12 @@ function attachToolResult(
       block._projectPathLinks,
     );
 
+    const stopped = stoppedToolResultText(block);
+
     const trimmedOutput = trimmedOutputFacts(resultMessage, block);
     const resultData: ToolResultData = {
-      content: typeof block.content === "string" ? block.content : "",
+      content:
+        stopped ?? (typeof block.content === "string" ? block.content : ""),
       isError: block.is_error || false,
       structured,
       ...(trimmedOutput ? { trimmedOutput } : {}),
@@ -1015,11 +1018,9 @@ function attachToolResult(
       block,
       item.toolName,
     );
-    const isInterruptedProcessResult = isInterruptedToolResult(
-      block,
-      resultData,
-      item.toolName,
-    );
+    const isInterruptedProcessResult =
+      stopped !== undefined ||
+      isInterruptedToolResult(block, resultData, item.toolName);
 
     return {
       data: resultData,

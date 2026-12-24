@@ -2488,6 +2488,75 @@ describe("compileTranscriptProjection", () => {
     });
   });
 
+  describe("Claude calls stopped while running", () => {
+    const REFUSED =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+    const CORRECTION =
+      "this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.";
+    const project = (name: string, content: string, copy: object) => {
+      const [item] = compileTranscriptProjection([
+        {
+          uuid: "use",
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [{ type: "tool_use", id: "tool-1", name, input: {} }],
+          },
+        },
+        {
+          uuid: "result",
+          type: "user",
+          ...copy,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tool-1",
+                is_error: true,
+                content,
+              },
+            ],
+          },
+        },
+      ]);
+      if (item?.type !== "tool_call") throw new Error("Expected a tool call");
+      return { status: item.status, ...item.toolResult };
+    };
+    const structured = "User rejected tool use";
+
+    it.each([
+      ["Bash", "saved", { toolUseResult: structured }],
+      ["Edit", "saved", { toolUseResult: structured }],
+      ["Read", "live", { tool_use_result: structured }],
+      ["mcp__server__tool", "live, text only", {}],
+    ])("shows a stopped %s call as interrupted, %s", (name, _form, copy) => {
+      expect(
+        project(
+          name,
+          `${REFUSED} Correction to the text above: ${CORRECTION}`,
+          copy,
+        ),
+      ).toMatchObject({
+        status: "aborted",
+        content: CORRECTION,
+        structured: undefined,
+      });
+      expect(project(name, REFUSED, copy)).toMatchObject({
+        status: "error",
+        content: REFUSED,
+      });
+    });
+
+    it("does not take a failed command's output for the correction", () => {
+      const output = `Exit code 1\nnotes.md:7:${CORRECTION}`;
+      expect(project("Bash", output, {})).toMatchObject({
+        status: "error",
+        content: output,
+      });
+    });
+  });
+
   describe("activeToolApproval handling", () => {
     it("treats all orphaned tools as pending when activeToolApproval is true", () => {
       const messages: Message[] = [

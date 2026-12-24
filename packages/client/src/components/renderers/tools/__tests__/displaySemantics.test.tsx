@@ -144,28 +144,39 @@ it.each([
   mount("get_goal", { input: {}, result, status: "error" });
   expect(screen.getByText("Goal unavailable")).toBeDefined();
 });
-it("preserves declined Edit classification and the proposed diff", () => {
-  mount("Edit", {
-    input: {
-      file_path: "/tmp/file.ts",
-      old_string: "before",
-      new_string: "after",
-      _structuredPatch: [
-        {
-          oldStart: 1,
-          oldLines: 1,
-          newStart: 1,
-          newLines: 1,
-          lines: ["-before", "+after"],
-        },
-      ],
-    },
-    result: "User rejected tool use",
-    status: "error",
-  });
-  expect(screen.getByText("Declined")).toBeDefined();
-  expect(screen.getByText(/after/)).toBeDefined();
-});
+it.each([
+  ["Declined", "error", "User rejected tool use"],
+  [
+    "Interrupted",
+    "aborted",
+    "this call was stopped while running, not refused before it ran.",
+  ],
+] as const)(
+  "labels an unfinished Edit %s and keeps its proposed diff",
+  (label, status, content) => {
+    mount("Edit", {
+      input: {
+        file_path: "/tmp/file.ts",
+        old_string: "before",
+        new_string: "after",
+        _structuredPatch: [
+          {
+            oldStart: 1,
+            oldLines: 1,
+            newStart: 1,
+            newLines: 1,
+            lines: ["-before", "+after"],
+          },
+        ],
+      },
+      result: content,
+      isError: true,
+      status,
+    });
+    expect(screen.getByText(label)).toBeDefined();
+    expect(screen.getByText(/after/)).toBeDefined();
+  },
+);
 it("retains Task failure details in its existing inline disclosure", () => {
   mount(
     "Task",

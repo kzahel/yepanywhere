@@ -4,6 +4,9 @@ import { taggedText, withoutTagged } from "./taggedText.js";
 const AGENT_ID_RE = /^agentId:\s*(\S+)/m;
 /** A background launch answers at once, with a note only for the agent. */
 const BACKGROUND_LAUNCH_RE = /^Async agent launched successfully\b/m;
+/** How Claude's answer for a refused call begins. */
+const REFUSAL = "The user doesn't want to ";
+const STOPPED_WHILE_RUNNING_RE = /\bthis call was stopped while running\b/;
 /** The harness frames a child's report for the agent that asked for it. */
 const HAND_BACK = "[Subagent hand-back]";
 const HAND_BACK_END = "The report follows:\n";
@@ -20,7 +23,7 @@ const HAND_BACK_END = "The report follows:\n";
 export function parseAgentResultFromText(
   block: ContentBlock,
 ): Record<string, unknown> | undefined {
-  const fullText = agentResultText(block);
+  const fullText = resultText(block);
   if (!fullText) return undefined;
 
   // Extract agentId
@@ -63,7 +66,20 @@ export function parseAgentResultFromText(
  * refused one, and corrects itself only further on in that text.
  */
 export function wasStoppedWhileRunning(text: string): boolean {
-  return /\bthis call was stopped while running\b/.test(text);
+  return STOPPED_WHILE_RUNNING_RE.test(text);
+}
+
+/**
+ * What Claude says of a call that was stopped while it ran, without the refusal
+ * it corrects. A failed command can print the same words, so they count only
+ * after a refusal.
+ */
+export function stoppedToolResultText(block: ContentBlock): string | undefined {
+  if (block.is_error !== true) return undefined;
+  const text = resultText(block);
+  if (!text.startsWith(REFUSAL)) return undefined;
+  const correction = text.search(STOPPED_WHILE_RUNNING_RE);
+  return correction < 0 ? undefined : text.slice(correction);
 }
 
 /** The structured form of a tool's result, which its row prefers to the text. */
@@ -76,17 +92,17 @@ export function structuredToolResult(
   const structured =
     message.toolUseResult ??
     (message as Record<string, unknown>).tool_use_result;
-  if (toolName !== "Agent" && toolName !== "Task") return structured;
+  // The structured copy says only "User rejected tool use".
+  if (structured && stoppedToolResultText(block) !== undefined)
+    return undefined;
+  if (structured || (toolName !== "Agent" && toolName !== "Task"))
+    return structured;
   // SDK 0.2.76+: Agent tool has no structured tool_use_result.
   // Parse agentId and usage stats from the text content blocks instead.
-  if (!structured) return parseAgentResultFromText(block);
-  // The structured copy says only "User rejected tool use".
-  return block.is_error && wasStoppedWhileRunning(agentResultText(block))
-    ? undefined
-    : structured;
+  return parseAgentResultFromText(block);
 }
 
-function agentResultText(block: ContentBlock): string {
+function resultText(block: ContentBlock): string {
   // Content may be a string or array of content blocks
   const texts: string[] = [];
   if (typeof block.content === "string") {
@@ -103,7 +119,7 @@ function agentResultText(block: ContentBlock): string {
 export function agentResultMetadataText(
   block: ContentBlock,
 ): string | undefined {
-  const text = agentResultText(block);
+  const text = resultText(block);
   const agentId = text.match(AGENT_ID_RE)?.[0];
   if (!agentId) return undefined;
   const launched = text.match(BACKGROUND_LAUNCH_RE)?.[0];
