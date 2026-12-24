@@ -22,6 +22,7 @@ import type { ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { getLogger } from "../../logging/logger.js";
+import { stopProcessTree } from "../../utils/processTree.js";
 
 /** A correlated command reply on stdout. */
 export interface PiRpcResponse {
@@ -116,7 +117,8 @@ interface PendingRequest {
 
 /**
  * Owns the JSONL conversation with one `pi --mode rpc` child process: command
- * write, response correlation by id, and fan-out of agent events.
+ * write, response correlation by id, and fan-out of agent events. Spawn it with
+ * `processTreeSpawnOptions`: a broken transport stops the child's whole tree.
  */
 export class PiRpcClient {
   private nextId = 1;
@@ -142,9 +144,7 @@ export class PiRpcClient {
     // write callbacks and the stream can report the same EPIPE.
     const transportError = (error: Error) => {
       this.handleExit(error);
-      if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-        proc.kill("SIGTERM");
-      }
+      stopProcessTree(proc);
     };
     proc.once("error", transportError);
     proc.stdin?.on("error", transportError);

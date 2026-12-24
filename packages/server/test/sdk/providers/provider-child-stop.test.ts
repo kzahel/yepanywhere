@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { OpenCodeProvider } from "../../../src/sdk/providers/opencode.js";
+import { PiProvider } from "../../../src/sdk/providers/pi.js";
 
 const standIn = fileURLToPath(
   new URL("./fixtures/provider-with-helper.mjs", import.meta.url),
@@ -76,6 +77,16 @@ describe.concurrent("stopping a provider", { timeout: 30_000 }, () => {
     expectTreeStops(async (cwd) => {
       const provider = new OpenCodeProvider({
         opencodePath: standInCommand(cwd),
+      });
+      const session = await provider.startSession({ cwd });
+      expect(session.isProcessAlive?.()).toBe(true);
+      return () => session.abort();
+    }));
+
+  it("forces a Pi process and its helper", () =>
+    expectTreeStops(async (cwd) => {
+      const provider = new PiProvider({
+        piPath: process.platform === "win32" ? standIn : standInCommand(cwd),
       });
       const session = await provider.startSession({ cwd });
       expect(session.isProcessAlive?.()).toBe(true);

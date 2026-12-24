@@ -26,6 +26,11 @@ import { homedir } from "node:os";
 import { realpath } from "node:fs/promises";
 import { nativeStorageScope } from "./native-storage-scope.js";
 import { readFirstLine } from "../../utils/jsonl.js";
+import {
+  isChildRunning,
+  processTreeSpawnOptions,
+  stopProcessTree,
+} from "../../utils/processTree.js";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -248,14 +253,6 @@ function parsePiModelSelection(
   return { provider: model.slice(0, slash), modelId: model.slice(slash + 1) };
 }
 
-function isProcessStillAlive(proc: ChildProcess): boolean {
-  return (
-    typeof proc.pid === "number" &&
-    proc.exitCode === null &&
-    proc.signalCode === null
-  );
-}
-
 /**
  * pi provider (RPC subprocess mode).
  */
@@ -347,6 +344,7 @@ export class PiProvider implements AgentProvider {
         piTarget.command,
         buildPiLaunchArgs(piTarget, ["--mode", "rpc", "--no-session"]),
         {
+          ...processTreeSpawnOptions,
           cwd: homedir(),
           stdio: ["pipe", "pipe", "pipe"],
           env: stripYaControlPlaneCredentials(process.env),
@@ -373,7 +371,7 @@ export class PiProvider implements AgentProvider {
       this.modelCatalogStatus = fallbackModelCatalog(modelCatalogError(error));
       return fallback;
     } finally {
-      proc?.kill("SIGTERM");
+      if (proc) stopProcessTree(proc);
     }
   }
 
@@ -552,6 +550,7 @@ export class PiProvider implements AgentProvider {
     let proc: ChildProcess;
     try {
       proc = spawn(piTarget.command, buildPiLaunchArgs(piTarget, args), {
+        ...processTreeSpawnOptions,
         cwd: options.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         env,
@@ -622,7 +621,7 @@ export class PiProvider implements AgentProvider {
       }
     } catch (error) {
       detachPermissionBridge();
-      proc.kill("SIGTERM");
+      stopProcessTree(proc);
       return this.errorSession(
         `pi session did not start: ${error instanceof Error ? error.message : String(error)}`,
         proc,
@@ -661,7 +660,7 @@ export class PiProvider implements AgentProvider {
         runtime.turnActive &&
         !runtime.effortRetryActive &&
         !abortController.signal.aborted &&
-        isProcessStillAlive(proc),
+        isChildRunning(proc),
       (message) => {
         queue.acknowledgeNativeSteer(message);
         if (message.uuid)
@@ -698,10 +697,10 @@ export class PiProvider implements AgentProvider {
       abort: () => {
         // The consumer may abort before its first iterator pull installs hooks.
         detachPermissionBridge();
-        proc.kill("SIGTERM");
+        stopProcessTree(proc);
         abortController.abort();
       },
-      isProcessAlive: () => isProcessStillAlive(proc),
+      isProcessAlive: () => isChildRunning(proc),
       probeLiveness: () => this.probeLiveness(client, proc),
       getProviderActivity: () => ({
         lastRawProviderEventAt: runtime.lastRawProviderEventAt,
@@ -843,7 +842,7 @@ export class PiProvider implements AgentProvider {
     proc: ChildProcess,
   ): Promise<ProviderLivenessProbeResult> {
     const checkedAt = new Date();
-    if (!isProcessStillAlive(proc)) {
+    if (!isChildRunning(proc)) {
       return {
         status: "unavailable",
         source: "pi:process",
@@ -967,7 +966,7 @@ export class PiProvider implements AgentProvider {
     const abortHandler = () => {
       runtime.turnActive = false;
       log.info({ sessionId }, "Aborting pi process");
-      proc.kill("SIGTERM");
+      stopProcessTree(proc);
       void input.return();
       wake?.();
     };
@@ -1196,9 +1195,7 @@ export class PiProvider implements AgentProvider {
       await input.return();
       proc.off("exit", onExit);
       signal.removeEventListener("abort", abortHandler);
-      if (proc.exitCode === null && proc.signalCode === null) {
-        proc.kill("SIGTERM");
-      }
+      stopProcessTree(proc);
     }
   }
 
@@ -1323,10 +1320,10 @@ export class PiProvider implements AgentProvider {
       })(),
       queue,
       abort: () => {
-        proc?.kill("SIGTERM");
+        if (proc) stopProcessTree(proc);
       },
       ...(proc
-        ? { pid: proc.pid, isProcessAlive: () => isProcessStillAlive(proc) }
+        ? { pid: proc.pid, isProcessAlive: () => isChildRunning(proc) }
         : {}),
     };
   }

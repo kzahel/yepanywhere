@@ -6,6 +6,7 @@ import {
   attachJsonlLineReader,
   PiRpcClient,
 } from "../../../src/sdk/providers/pi-rpc-client.js";
+import { processTreeSpawnOptions } from "../../../src/utils/processTree.js";
 
 describe("attachJsonlLineReader", () => {
   function collect(): {
@@ -79,10 +80,14 @@ describe("PiRpcClient", () => {
   it.skipIf(process.platform === "win32")(
     "rejects an actual broken pipe and terminates its owned peer",
     async () => {
-      const proc = spawn(process.execPath, [
-        "-e",
-        "require('node:fs').closeSync(0);console.log('READY');setInterval(()=>{},1000)",
-      ]);
+      const proc = spawn(
+        process.execPath,
+        [
+          "-e",
+          "require('node:fs').closeSync(0);console.log('READY');setInterval(()=>{},1000)",
+        ],
+        processTreeSpawnOptions,
+      );
       try {
         await once(proc.stdout!, "data");
         const client = new PiRpcClient(proc);

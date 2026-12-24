@@ -238,14 +238,8 @@ function refusingPiProcess(options: {
     stdin,
     stdout,
     stderr: new PassThrough(),
-    killed: false,
     exitCode: null,
     signalCode: null,
-    kill() {
-      proc.killed = true;
-      proc.emit("exit", 0, null);
-      return true;
-    },
   });
   const commands: string[] = [];
   const send = (line: object) => stdout.write(`${JSON.stringify(line)}\n`);
