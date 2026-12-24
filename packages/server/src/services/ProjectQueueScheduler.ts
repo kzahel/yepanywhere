@@ -42,11 +42,11 @@ import {
   type SessionLaunchOptions,
 } from "../supervisor/Supervisor.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
+import { queuedYaCommandToRun } from "./project-queue-message.js";
 import {
   type ProjectQueueService,
   projectQueueCreationRequestId,
   queueItemAttachmentStore,
-  queuedYaCommandToRun,
 } from "./ProjectQueueService.js";
 import {
   ProjectQueueReadinessCheck,

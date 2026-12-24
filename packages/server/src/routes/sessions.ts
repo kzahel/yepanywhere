@@ -91,7 +91,7 @@ import { appendApprovalAuditLog } from "../security/approvalAuditLog.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
 import type { ProjectQueueScheduler } from "../services/ProjectQueueScheduler.js";
-import { describeQueuedYaCommandProblem } from "../services/ProjectQueueService.js";
+import { describeQueuedYaCommandProblem } from "../services/project-queue-message.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { CodexSessionReader } from "../sessions/codex-reader.js";

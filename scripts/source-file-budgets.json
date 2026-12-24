@@ -99,9 +99,6 @@
     "packages/server/src/server-main.ts": {
       "maxLines": 1719
     },
-    "packages/server/src/services/ProjectQueueService.ts": {
-      "maxLines": 1530
-    },
     "packages/server/src/services/SecurityClientService.ts": {
       "maxLines": 1748
     },

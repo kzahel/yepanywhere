@@ -5424,3 +5424,18 @@ Make room for the expansion wiring of
 `MessageList.tsx` goes from 5,506 to 5,273 lines and `SessionPage.tsx` from
 3,533 to 3,513. The budgets are recorded by the wiring commit that follows,
 since a budget recorded here would refuse it. No behavior changes.
+
+## 2026-12-24 — Files just over the growth-guard threshold
+
+[Plan 210](210-end-of-year-housecleaning-burndown.md) slice 11A. Each of five
+files within 90 lines of the 1,500-line threshold gives up one cohesive
+domain, which retires its budget entry. Every slice is move-only and lands in
+its own commit.
+
+- **Project Queue message validation.** `ProjectQueueService.ts` (1,530 to
+  1,221 lines) -> `services/project-queue-message.ts`, beside the existing
+  `project-queue-target.ts`: the message, uploaded-file and staged-attachment
+  normalizers, and the queued YA command's tag, reading and error text.
+  `ProjectQueueScheduler.ts` and `routes/sessions.ts` import the command
+  functions from their new home. Persistence, dispatch state and attachment
+  ownership stay in the service.
