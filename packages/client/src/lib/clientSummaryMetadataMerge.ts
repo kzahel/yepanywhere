@@ -75,11 +75,11 @@ export function observedProviderChildren(
 }
 
 /**
- * Sources that send every stored custom title, so a row omitting one reports a
- * clear. `session-created` is built from transcript and process facts, without
- * YA metadata, so its omission stays unknown.
+ * Sources that send every stored custom title, label and Inbox visibility, so a
+ * row omitting one reports a clear. `session-created` is built from transcript
+ * and process facts, without YA metadata, so its omission stays unknown.
  */
-const CUSTOM_TITLE_COMPLETE_SOURCES: ReadonlySet<SessionCollectionObservationSource> =
+const YA_METADATA_COMPLETE_SOURCES: ReadonlySet<SessionCollectionObservationSource> =
   new Set(["global-sessions", "inbox", "session-metadata"]);
 
 /** `null` is an observed clear, which events spell `""`. */
@@ -88,7 +88,7 @@ function observedCustomTitle(
   source: SessionCollectionObservationSource,
 ): string | null | undefined {
   if (customTitle) return customTitle;
-  return customTitle === "" || CUSTOM_TITLE_COMPLETE_SOURCES.has(source)
+  return customTitle === "" || YA_METADATA_COMPLETE_SOURCES.has(source)
     ? null
     : undefined;
 }
@@ -115,15 +115,20 @@ export interface SessionLabelMetadataFields {
 
 /**
  * A whole session row omits cleared labels and default visibility, so its
- * absence is a clear rather than an unknown. Older servers have neither.
+ * absence is a clear rather than an unknown, unless its source never carries
+ * them. Older servers have neither.
  */
-export function wholeRowSessionLabelFields(row: {
-  labels?: readonly string[];
-  inboxVisibility?: SessionInboxVisibility;
-}): Required<SessionLabelMetadataFields> {
+export function wholeRowSessionLabelFields(
+  row: {
+    labels?: readonly string[];
+    inboxVisibility?: SessionInboxVisibility;
+  },
+  source: SessionCollectionObservationSource,
+): SessionLabelMetadataFields {
+  const omitted = YA_METADATA_COMPLETE_SOURCES.has(source) ? null : undefined;
   return {
-    labels: row.labels ?? null,
-    inboxVisibility: row.inboxVisibility ?? null,
+    labels: row.labels ?? omitted,
+    inboxVisibility: row.inboxVisibility ?? omitted,
   };
 }
 

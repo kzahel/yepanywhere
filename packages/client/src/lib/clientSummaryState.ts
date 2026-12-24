@@ -845,7 +845,7 @@ function upsertInboxItemRecord(
       createdBySessionId: item.createdBySessionId,
       nonHumanUserTurn: item.nonHumanUserTurn,
       isStarred: item.isStarred,
-      ...wholeRowSessionLabelFields(item),
+      ...wholeRowSessionLabelFields(item, observation.source),
     },
     observation,
   );
@@ -1191,7 +1191,7 @@ function snapshotRecord(
       ...sessionRelationMetadataFields(row),
       creationProvenance: row.creationProvenance,
       executor: row.executor,
-      ...wholeRowSessionLabelFields(row),
+      ...wholeRowSessionLabelFields(row, observation.source),
     },
     observation,
   );
@@ -1718,7 +1718,7 @@ export function applySessionCollectionCreated(
       clearloop: session.clearloop,
       ...sessionRelationMetadataFields(session),
       creationProvenance: session.creationProvenance,
-      ...wholeRowSessionLabelFields(session),
+      ...wholeRowSessionLabelFields(session, observation.source),
     },
     observation,
   );

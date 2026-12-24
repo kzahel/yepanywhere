@@ -209,6 +209,7 @@ sessions are skipped before tiering.
 The `session-labels` capability (ID 167, introduced in 0.15.2) adds optional
 `labels` and `inboxVisibility` to session rows and details, including Inbox.
 Missing labels mean an empty list. Missing visibility means `default`.
+`session-created` events carry neither; their omission changes nothing.
 
 - `default` allows every tier when the session qualifies.
 - `active-only` allows Needs Attention and Active, including existing-session

@@ -2897,6 +2897,45 @@ it("does not let an older Inbox read settling after a clear restore labels or vi
   });
 });
 
+it("keeps labels and Inbox visibility when a creation event omits them", () => {
+  const query = { scope: "global-sessions" as const, limit: 50 };
+  const labeled = globalSession("worker", {
+    labels: ["implementor"],
+    inboxVisibility: "attention-only",
+  });
+  const report = (
+    state: ReturnType<typeof createEmptyClientSummaryState>,
+    session: GlobalSessionItem,
+    observedAt: number,
+    mode?: "prepend",
+  ) =>
+    applyGlobalSessionsCollectionSnapshot(
+      state,
+      { query, sessions: [session], hasMore: false, mode },
+      observedAt,
+    );
+  const row = (state: ReturnType<typeof createEmptyClientSummaryState>) =>
+    sessionCollectionRecordToGlobalSessionItem(
+      selectSessionCollectionRecord(state, "worker")!,
+    );
+  const kept = {
+    labels: ["implementor"],
+    inboxVisibility: "attention-only",
+  };
+  let state = report(createEmptyClientSummaryState(), labeled, NOW);
+
+  state = applySessionCollectionCreated(state, createdEvent("worker"), NOW + 1);
+  expect(row(state)).toMatchObject(kept);
+  // The mounted list also prepends a row that it builds from the event.
+  state = report(state, globalSession("worker"), NOW + 2, "prepend");
+  expect(row(state)).toMatchObject(kept);
+
+  // A list read carries both, so its omission still clears them.
+  state = report(state, globalSession("worker"), NOW + 3);
+  expect(row(state)?.labels).toBeUndefined();
+  expect(row(state)?.inboxVisibility).toBeUndefined();
+});
+
 describe("cleared custom titles", () => {
   type State = ReturnType<typeof createEmptyClientSummaryState>;
   const rename = (state: State, title: string, observedAt: number) =>
