@@ -86,24 +86,22 @@ Status: **done 2026-12-24** (`29658e5bf`..`414228ea8`, Opus impl + Opus review +
 
 ### 3 — E2E sharding/budget repair, dead Playwright configs, Vite cache leak, and disabled flaky tests
 
-Status: queued (Wave 1) · Branch: `work/eoy-e2e-hygiene`
+Status: **done 2026-12-24** (Opus impl + Opus review + blocking fix + full E2E verified)
 
-- Fix `scripts/e2e-shard-plan.mjs` to exclude `playwright.config.ts`
-  `testIgnore` entries (`demo.spec.ts`, `native-app-reload.spec.ts`,
-  `native-input-identity.spec.ts`) from unrecorded counts and budget math.
-- Refresh `packages/client/e2e/shard-durations.json` (especially unrecorded
-  specs and `antigravity-log-history.spec.ts`, still recorded at 222.9s).
-- Delete unreferenced `packages/client/playwright.*.config.ts` configs after
-  verifying zero references.
-- Fix `gaps/vite-per-port-cache-dirs-accumulate.md` (route ephemeral
-  `app-fixture.ts` Vite cache into fixture temp root) and delete the gap.
-- Fix `gaps/e2e-ui-captures-presented-twice.md` (keep `global-teardown.ts` as
-  sole presenter) and delete the gap.
-- Fix and re-enable the only two disabled flaky tests in the repo:
-  `packages/client/e2e/opencode-session-creation.spec.ts:16` (`test.fixme`,
-  closing `gaps/opencode-session-creation-e2e-flake.md`) and
-  `packages/server/test/e2e/ws-secure.e2e.test.ts:1716` (`it.skip`, replacing
-  `setTimeout` waits with readiness events).
+- Fixed the real OpenCode event-stream connect race (`opencode-event-stream.ts`
+  readiness barrier with turn-abort cancellation), fixed fake-peer ordering,
+  and re-enabled both `opencode-session-creation.spec.ts` variants (closing
+  `gaps/opencode-session-creation-e2e-flake.md`).
+- Replaced fixed `setTimeout` waits in `ws-secure.e2e.test.ts` with server
+  start-ack / subscription readiness barriers and re-enabled the chunked
+  encrypted upload test (0 skipped in `ws-secure.e2e.test.ts`).
+- Removed duplicate per-spec `presentUiCaptures()` calls (and fixed
+  `session-menu-visibility.spec.ts` env mutation), added `globalTeardown` to
+  secondary Playwright configs, pruned 9 unreferenced Playwright configs,
+  routed fixture Vite caches out of `node_modules` (closing
+  `gaps/vite-per-port-cache-dirs-accumulate.md` and
+  `gaps/e2e-ui-captures-presented-twice.md`), and fixed `e2e-shard-plan.mjs`
+  to exclude `testIgnore` specs (211 specs, 0 unrecorded, 2,837s/3,000s).
 
 ### 4 — Stale gaps sweep, triage refresh, and completed tactical plan retirement
 
@@ -237,25 +235,13 @@ Record friction encountered during this burndown and fix it durably as we go:
   sibling worktree on every shell command. Worth adding a small worktree-open
   helper or allowing v0 `createSession` to target a verified git worktree of an
   authorized project.
-- **Worktree bootstrap (`node_modules`):** every new git worktree needs
-  `pnpm install --frozen-lockfile --prefer-offline` (~5–15s); skipping it for
-  a docs worktree still forced the worker to install before running `pnpm lint`.
-- **Burst launches pin the same AAR account:** launching 4 sessions within
-  35 ms landed all 4 on the same `work-claude` account before reservation
-  counts updated (spacing launches slightly or reserving earlier in AAR would
-  spread load).
-- **Full `pnpm lint` took ~78 s on a docs-only worktree:** `pnpm verify`
-  skips untouched packages, whereas full `pnpm lint` runs every JS/CSS/knip
-  check even when only Markdown changed.
-- **No automated 72-column commit-body check or Markdown link checker:**
-  workers caught wrapped lines by hand.
-- **Fresh worktrees lack built `@yep-anywhere/shared`:** running client/server
-  `tsc` directly fails until `pnpm --filter shared build` runs. A small
-  `worktree-open` helper should run `git worktree add` + `pnpm install
-  --frozen-lockfile --prefer-offline` + `pnpm --filter @yep-anywhere/shared
-  build` in one command.
-- **Sequential `pnpm typecheck` takes ~96–111 s vs ~30–33 s in parallel:**
-  root `typecheck` runs independent `tsc --noEmit` projects sequentially.
+- **Worktree bootstrap (`node_modules` + unbuilt `@yep-anywhere/shared`) (fixed
+  2026-12-24, `7b85bd977` / `0ccb8ffe2`):** added `pnpm worktree:open <slug>`
+  (and `--remove <slug>`) to create the sibling worktree, install offline deps,
+  and build `@yep-anywhere/shared` in one command with safe removal guards.
+- **Sequential `pnpm typecheck` took ~90–111 s (fixed 2026-12-24, `a4735d128`):**
+  replaced with `scripts/run-typecheck.mjs`, running all 16 projects in
+  parallel (~30–35 s) with memory-aware concurrency and full failure reporting.
 - **macOS E2E portability bug in `settings-provider-layout.spec.ts` (fixed
   2026-12-24):** used `page.keyboard.press("Home")` to jump to start of an
   `<input>`, which works on Linux CI but fails on macOS Chromium; switched to
