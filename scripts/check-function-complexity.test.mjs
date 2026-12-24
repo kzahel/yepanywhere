@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   findComplexFunctions,
+  findComplexFunctionsInText,
   findSuppressions,
   MAX_COMPLEXITY,
-  measure,
   parseReport,
 } from "./check-function-complexity.mjs";
 
@@ -42,10 +42,18 @@ test("finds each function over the threshold and none at it", () => {
       ["over.ts", MAX_COMPLEXITY + 9],
     ],
   );
-  assert.deepEqual(measure(sites), {
-    maxComplexity: MAX_COMPLEXITY + 9,
-    functions: 2,
-  });
+  assert.deepEqual(
+    sites.map(({ score }) => score),
+    [1, 9],
+  );
+});
+
+test("scores text that is not checked out", () => {
+  const [site] = findComplexFunctionsInText(
+    new Map([["packages/a/src/a.ts", branches("a", MAX_COMPLEXITY + 4)]]),
+  );
+  assert.equal(site.file, "packages/a/src/a.ts");
+  assert.equal(site.score, 4);
 });
 
 test("fails on a file Biome cannot parse instead of passing it", () => {

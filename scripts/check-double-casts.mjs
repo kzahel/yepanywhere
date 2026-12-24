@@ -3,7 +3,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { runLedgerCheck } from "./lib/shrink-only-ledger.mjs";
+import { runQualityCheck } from "./lib/quality-ceiling.mjs";
 
 const TYPESCRIPT_SOURCE = /\.(?:ts|tsx|mts|cts)$/;
 const UNKNOWN_CAST = /\bas\s+unknown\b|<\s*unknown\s*>/;
@@ -33,6 +33,7 @@ export function findDoubleCasts(file, source) {
         sites.push({
           file,
           line: line + 1,
+          score: 1,
           detail: `as unknown as ${node.type.getText().replace(/\s+/g, " ")}`,
         });
       }
@@ -46,35 +47,31 @@ export function findDoubleCasts(file, source) {
 const USAGE = `Usage: node scripts/check-double-casts.mjs [options]
 
 Options:
-  --record       Lower entries to the current counts and retire files with no
-                 double cast left. Never adds or raises.
   --list         Print every double cast.
-  --base <rev>   Compare raises against <rev> instead of HEAD. Also read from
-                 SOURCE_BUDGET_BASE. An unavailable base fails the check.
+  --base <rev>   Measure growth from <rev>. Also read from SOURCE_BUDGET_BASE.
+                 Defaults to where HEAD left origin/main.
   -h, --help     Show help.
 
-"value as unknown as Type" turns off type checking for that value. A
-production file may not hold more of them than scripts/double-cast-budgets.json
-records.
+"value as unknown as Type" turns off type checking for that value. The total
+has a ceiling in scripts/quality-ceilings.json, and one change may add one to a
+file unless the total stays level or falls.
 
-Read topics/typescript-module-boundary-refactor.md#function-and-cast-ledgers
-before editing the ledger.
+Read topics/typescript-module-boundary-refactor.md#growth-guard before editing
+the ceiling.
 `;
 
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  await runLedgerCheck({
+  await runQualityCheck({
     name: "double-casts",
-    command: "casts:check",
-    ledger: "scripts/double-cast-budgets.json",
-    metrics: ["count"],
+    unit: "double casts",
+    slack: 1,
     usage: USAGE,
     advice:
-      "`as unknown as` hides a type mismatch from the compiler. Type the source, narrow with a guard, or parse with a schema. A new or raised entry needs maintainer approval.",
+      "`as unknown as` hides a type mismatch from the compiler. Type the source, narrow with a guard, or parse with a schema.",
     findSites: (sources) =>
       [...sources].flatMap(([file, source]) => findDoubleCasts(file, source)),
-    measure: (sites) => ({ count: sites.length }),
   });
 }

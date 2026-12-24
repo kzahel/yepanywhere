@@ -35,7 +35,7 @@
     "css:hooks": "node scripts/check-css-attribute-hooks.mjs",
     "css:check": "node --test scripts/lib/css-unbounded-has.test.mjs && node scripts/check-css-architecture.mjs",
     "source:budgets": "node scripts/check-source-file-budgets.mjs",
-    "complexity:check": "node --test scripts/lib/shrink-only-ledger.test.mjs scripts/check-function-complexity.test.mjs && node scripts/check-function-complexity.mjs",
+    "complexity:check": "node --test scripts/lib/quality-ceiling.test.mjs scripts/check-function-complexity.test.mjs && node scripts/check-function-complexity.mjs",
     "casts:check": "node --test scripts/check-double-casts.test.mjs && node scripts/check-double-casts.mjs",
     "cycles:report": "node scripts/report-import-cycles.mjs",
     "timers:check": "node --test scripts/check-timer-ownership.test.mjs && node scripts/check-timer-ownership.mjs",

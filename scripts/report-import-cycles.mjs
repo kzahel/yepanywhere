@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,13 +10,13 @@ import {
   summarize,
 } from "./lib/import-cycles.mjs";
 import {
-  isProductionSource,
+  productionSourcesAt,
   readProductionSources,
   repoRoot,
-} from "./lib/shrink-only-ledger.mjs";
+  resolveBase,
+} from "./lib/quality-ceiling.mjs";
 
 const PACKAGES = ["server", "client", "shared"];
-const SOURCE_PATHSPEC = PACKAGES.map((name) => `packages/${name}/src`);
 const DEFAULT_MOVES = 3;
 const MAX_ADDED_SHOWN = 5;
 const MAX_NAMES_SHOWN = 4;
@@ -126,54 +125,10 @@ function parseArgs(argv) {
   return options;
 }
 
-function git(args, input) {
-  return execFileSync("git", args, {
-    cwd: repoRoot,
-    input,
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-}
-
-/** Production source text at a revision, read in one Git process. */
-function readSourcesAt(rev) {
-  const files = git([
-    "ls-tree",
-    "-r",
-    "-z",
-    "--name-only",
-    rev,
-    "--",
-    ...SOURCE_PATHSPEC,
-  ])
-    .toString("utf8")
-    .split("\0")
-    .filter(isProductionSource);
-  const output = git(
-    ["cat-file", "--batch"],
-    files.map((file) => `${rev}:${file}\n`).join(""),
-  );
-  const sources = new Map();
-  let offset = 0;
-  for (const file of files) {
-    const headerEnd = output.indexOf("\n", offset);
-    const size = Number(
-      output.toString("utf8", offset, headerEnd).split(" ")[2],
-    );
-    const start = headerEnd + 1;
-    sources.set(file, output.toString("utf8", start, start + size));
-    offset = start + size + 1;
-  }
-  return sources;
-}
-
-function resolveBase({ base, head = "HEAD" }) {
+/** Growth is optional here, so a base that is not in this clone is skipped. */
+function findBase({ base, head }) {
   try {
-    return base
-      ? git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`])
-          .toString()
-          .trim()
-      : git(["merge-base", head, "origin/main"]).toString().trim();
+    return resolveBase(base, head);
   } catch {
     return undefined;
   }
@@ -189,10 +144,10 @@ function packageGraph(sources, name) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const sources = options.head
-    ? readSourcesAt(options.head)
+    ? productionSourcesAt(options.head)
     : await readProductionSources();
-  const base = resolveBase(options);
-  const baseSources = base && readSourcesAt(base);
+  const base = findBase(options);
+  const baseSources = base && productionSourcesAt(base);
   console.log(
     `Import cycles, type-only imports included (${base ? `change since ${base.slice(0, 9)}` : "no base to compare"}; advisory):`,
   );

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { repoRoot, runLedgerCheck } from "./lib/shrink-only-ledger.mjs";
+import { repoRoot, runQualityCheck } from "./lib/quality-ceiling.mjs";
 
-// Fixed here rather than in the ledger, so raising it is a reviewed code
-// change instead of a one-number JSON edit that would disable the ceiling.
+// A function counts toward the total by how far it is over this.
 export const MAX_COMPLEXITY = 50;
+const SLACK = 25;
 const RULE = "lint/complexity/noExcessiveCognitiveComplexity";
 const MAX_WINDOWS_COMMAND_CHARS = 24_000;
 // `biome-ignore`, `-all` or `-start`, then any categories up to the reason, one
@@ -63,6 +63,7 @@ export function parseReport(stdout, fileCount) {
       file: location.path.replaceAll("\\", "/"),
       line: location.start.line,
       complexity,
+      score: complexity - MAX_COMPLEXITY,
       detail: `complexity ${complexity}`,
     });
   }
@@ -132,45 +133,53 @@ export function findComplexFunctions(files, cwd = repoRoot) {
   }
 }
 
-export function measure(sites) {
-  return {
-    maxComplexity: Math.max(...sites.map((site) => site.complexity)),
-    functions: sites.length,
-  };
+/** The same for source text that is not checked out, such as a base revision. */
+export function findComplexFunctionsInText(sources) {
+  if (sources.size === 0) return [];
+  const dir = mkdtempSync(path.join(tmpdir(), "ya-complexity-base-"));
+  try {
+    for (const [file, source] of sources) {
+      const target = path.join(dir, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, source);
+    }
+    return findComplexFunctions([...sources.keys()], dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const USAGE = `Usage: node scripts/check-function-complexity.mjs [options]
 
 Options:
-  --record       Lower entries to the current values and retire files with no
-                 function over ${MAX_COMPLEXITY}. Never adds or raises.
-  --list         Print every function over the threshold.
-  --base <rev>   Compare raises against <rev> instead of HEAD. Also read from
-                 SOURCE_BUDGET_BASE. An unavailable base fails the check.
+  --list         Print every function over ${MAX_COMPLEXITY}.
+  --base <rev>   Measure growth from <rev>. Also read from SOURCE_BUDGET_BASE.
+                 Defaults to where HEAD left origin/main.
   -h, --help     Show help.
 
-A production function's cognitive complexity (Biome's
-noExcessiveCognitiveComplexity) may not exceed ${MAX_COMPLEXITY}, except in a file recorded
-in scripts/function-complexity-budgets.json. A recorded file may not exceed
-its maxComplexity or gain functions over the threshold. A biome-ignore comment
-covering the rule, lint/complexity or all of lint is rejected.
+A function over a cognitive complexity of ${MAX_COMPLEXITY} (Biome's
+noExcessiveCognitiveComplexity) scores the excess. The total has a ceiling in
+scripts/quality-ceilings.json, and one change may add ${SLACK} to a file unless the
+total stays level or falls. A biome-ignore comment covering the rule,
+lint/complexity or all of lint is rejected.
 
-Read topics/typescript-module-boundary-refactor.md#function-and-cast-ledgers
-before editing the ledger.
+Read topics/typescript-module-boundary-refactor.md#growth-guard before editing
+the ceiling.
 `;
 
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  await runLedgerCheck({
+  await runQualityCheck({
     name: "function-complexity",
-    command: "complexity:check",
-    ledger: "scripts/function-complexity-budgets.json",
-    metrics: ["maxComplexity", "functions"],
+    unit: `points over ${MAX_COMPLEXITY}`,
+    slack: SLACK,
     usage: USAGE,
-    advice: `Functions over ${MAX_COMPLEXITY} are frozen. Extract a named function or custom hook for the new behavior instead of adding branches; --list prints each one's line. A new or raised entry needs maintainer approval.`,
+    advice:
+      "Split the function where its work divides into parts that each make sense alone, and aim well under the limit. Do not carve off a fragment just to pass; --list prints each function's line.",
     findSites: (sources) => findComplexFunctions([...sources.keys()]),
+    findBaseSites: findComplexFunctionsInText,
     findErrors: (sources) =>
       [...sources]
         .flatMap(([file, source]) => findSuppressions(file, source))
@@ -178,6 +187,5 @@ if (
           ({ file, line }) =>
             `${file}:${line}: a biome-ignore comment hides function complexity from this check; remove it, or name only the other rule it is for`,
         ),
-    measure,
   });
 }

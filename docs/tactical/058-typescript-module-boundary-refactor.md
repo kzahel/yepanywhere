@@ -210,11 +210,11 @@ The 2026-07-06 inventory (25 production and 25 test rows, generated with
 ## Growth Guard
 
 Landed 2026-11-06, immediately before slice 1.8a. `pnpm lint` runs
-`scripts/check-source-file-budgets.mjs`, which freezes every production
-source file over 1,500 lines and rejects a new file over the threshold. Until
-2026-12-24 it compared exact lengths recorded in a committed budget file, which
-the `pnpm source:budgets --record` steps in the slices below lowered; it now
-measures growth from git. The contract and the authoring rule that
+`scripts/check-source-file-budgets.mjs`, which limits growth of production
+source files over 1,500 lines. Until 2026-12-24 it compared exact lengths
+recorded in a committed budget file, which the `pnpm source:budgets --record`
+steps in the slices below lowered; it now measures growth from git, under a
+ceiling on the total. The contract and the authoring rule that
 goes with it are in
 [the topic's growth guard section](../../topics/typescript-module-boundary-refactor.md#growth-guard).
 

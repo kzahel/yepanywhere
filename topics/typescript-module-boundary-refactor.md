@@ -181,74 +181,68 @@ push the hub over its limit, offset it with a move-only extraction from the
 same file, ideally along a seam already named in the tactical ledger, in a
 separate commit ahead of the feature.
 
-**Mechanism.** `pnpm lint` runs `scripts/check-source-file-budgets.mjs`
-(`pnpm source:budgets` alone; `--list` prints every file over the threshold
-with its count and limit). Scope: tracked and untracked-not-ignored TS/JS files in
-direct package source roots (`:(glob)packages/*/src/**`, so nested trees
-such as `packages/android/app/src` are out), excluding tests, `__tests__/`,
-`test/`, `*.test-support.*`, `generated/` trees and `.d.ts` files.
+**What is scored.** `pnpm lint` runs three checks over TS/JS files in direct
+package source roots (`packages/*/src/`), without tests, `__tests__/`, `test/`,
+`*.test-support.*`, `generated/` trees and `.d.ts` files. `--list` on each
+prints what it found.
 
-- A file over the threshold (1,500 lines) may grow only to the next multiple of
-  100 above its length at the base revision: a 2,330-line file may reach 2,400.
-  A file that was not over the threshold there, including a new one, may not
-  cross it. Growth inside a step leaves the limit where it was, so it cannot
-  creep upward, and it falls by itself when a file shrinks past a step.
-- The base is the pull request base or the commit before the push in CI
-  (`SOURCE_BUDGET_BASE`, fetched explicitly into the shallow checkout), and
-  locally the commit where `HEAD` left `origin/main`, so several unpublished
-  commits share one step. An unavailable explicit base fails the check.
-- No limits are committed. Exact recorded limits changed in 240 commits in
-  seven weeks and conflicted whenever two branches touched the same large file
-  (graehl, 2026-12-24). The cost is that growth which reaches `main` past a
-  failed check becomes the new base.
-- An exception needs maintainer approval and a line comment in the file,
-  `// source-size-limit: <lines> <reason>`. It can be removed once it has
-  landed, since the base then has that length. Explicit re-export names in a
-  barrel, and importers split across owning modules when a star barrel is
-  removed, are accepted reasons: `export *` is banned
-  ([code quality](../docs/development/code-quality.md#name-re-exports-explicitly)),
-  so it is not an offset.
+| Check | Command | A file's score | One change may add to a file |
+|---|---|---|---|
+| `source-file-size` | `pnpm source:budgets` | Lines over 1,500 | 100 |
+| `function-complexity` | `pnpm complexity:check` | Each function's cognitive complexity over 50, summed | 25 |
+| `double-casts` | `pnpm casts:check` | `value as unknown as Type` casts | 1 |
 
-Tests are outside the guard: scenario-ledger tests may stay long (see the
-Phase 6 rules in the tactical worklog).
+**Per file.** Growth past the allowance fails only if the total over all files
+also rises. Moving code between files, or paying for growth in one file with a
+larger cut elsewhere, always passes. Growth is measured from the pull request
+base or the commit before the push in CI (`SOURCE_BUDGET_BASE`), and locally
+from where `HEAD` left `origin/main`, so unpublished commits share one
+allowance.
 
-### Function and Cast Ledgers
+**In total.** Each check's total has a ceiling in
+`scripts/quality-ceilings.json`. The ceiling is what stops many small additions
+from accumulating. It is set with headroom and changes rarely, so ordinary
+commits never touch the file and branches do not conflict over it. An earlier
+design recorded every file's exact value; its line-count file changed in 240
+commits in seven weeks.
 
-A line budget does not see a function that grows inside a small file, or a
-cast that switches off type checking. `pnpm lint` therefore also runs two
-per-file ledgers over the same production source scope. Unlike line limits,
-their values are committed: recorded values only shrink, an unrecorded file
-fails, `--record` lowers or retires entries, and a raised or added entry needs
-maintainer approval and a `raise` record compared with the same base revision
-(`SOURCE_BUDGET_BASE` in CI). `--list` prints every site with its line.
-`scripts/lib/shrink-only-ledger.mjs` owns the shared comparison.
+`scripts/lib/quality-ceiling.mjs` owns the comparison. A `biome-ignore` comment
+that covers the complexity rule fails, because Biome would drop the finding
+silently. Tests are outside the guard: scenario-ledger tests may stay long (see
+the Phase 6 rules in the tactical worklog).
 
-- **Cognitive complexity** (`pnpm complexity:check`,
-  `scripts/function-complexity-budgets.json`). No function may exceed 50 under
-  Biome's `noExcessiveCognitiveComplexity`. A recorded file keeps its highest
-  value (`maxComplexity`) and its number of functions over 50 (`functions`).
-  The threshold is a constant in the script. The 2026-12-24 baseline
-  grandfathered 203 functions in 164 files; a threshold of 40 would have
-  recorded 314 in 241, and the functions it adds are already capped at 50.
-  Fix a failure by extracting a named function or custom hook. A `biome-ignore`,
-  `biome-ignore-all` or `biome-ignore-start` comment covering the rule,
-  `lint/complexity` or all of `lint` fails the check, because Biome would drop
-  the diagnostic silently.
-- **Double casts** (`pnpm casts:check`, `scripts/double-cast-budgets.json`).
-  `value as unknown as Type` accepts any mismatch between the two types, so
-  each file keeps its `count` of them, read from the syntax tree rather than
-  matched as text. The 2026-12-24 baseline recorded 68 in 42 files. Type the
-  source, narrow with a guard or parse with a schema instead of adding one.
+### Improving A Score
 
-A `raise` whose `from` is `null` is also how a move-only extraction carries an
-already recorded function or cast to its new file. Say so in the reason, and
-run `--record` so the old file's entry shrinks in the same commit.
+- **Aim for one large improvement, not many small ones.** Work done because a
+  check complained should start from a plan: find the boundary that divides the
+  file or function into parts that each make sense alone, and split there.
+  Carving off fragments until the number just passes leaves code that is
+  harder to follow, and the next change hits the same limit.
+- **An improvement does not lower the ceiling by itself.** Leave the file alone
+  after small or incidental gains. A ceiling may be lowered only by at least
+  15%, and only when the total is at least 10% under the new value; lint checks
+  both, and says when a lower ceiling is available. A ceiling set at the score
+  just reached would block the next ordinary change.
+- **Raising a ceiling** needs maintainer approval and a new `reason` beside it.
+
+### Exempting An Urgent Fix
+
+A bug or security fix should not wait for a refactor. Add an entry to
+`exemptions` in `scripts/quality-ceilings.json`:
+
+```json
+{ "check": "function-complexity", "file": "packages/…", "reason": "…" }
+```
+
+The file is then left out of that check until someone changes it again. That
+change must bring the file back within the rules and drop the entry, even if it
+did not cause the excess. Another urgent fix may restate the reason instead.
 
 ## Non-Goals
 
 - Enforcing a hard repository-wide LOC limit. The growth guard is a
-  per-file ratchet on existing oversized files plus a ceiling for new ones;
-  it does not require shrinking any file to a target.
+  per-change allowance plus a ceiling on the total; it does not require
+  shrinking any file to a target.
 - Introducing a new folder taxonomy across the repo.
 - Converting large components to compound component patterns.
 - Replacing existing store/transport/session-detail plans.

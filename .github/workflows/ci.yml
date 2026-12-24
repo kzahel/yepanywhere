@@ -263,9 +263,8 @@ jobs:
           node-version: 22.23.4
           cache: "pnpm"
       - run: pnpm install
-      # The source-file size check measures growth from this revision, and the
-      # shrink-only budgets compare raises with it; the shallow checkout only
-      # holds HEAD, which already contains both.
+      # The quality ceilings measure growth from this revision; the shallow
+      # checkout only holds HEAD, which already contains any growth.
       - name: Fetch source budget base
         id: budget-base
         env:

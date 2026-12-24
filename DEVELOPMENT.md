@@ -101,29 +101,29 @@ an owner that stops it rather than adding an entry; see
 
 ## Oversized Source Files
 
-`pnpm lint` fails when a production source file crosses 1,500 lines, or when
-one already over that grows past the next multiple of 100. When a change needs
-code in such a hub (`app.ts`, `SessionPage.tsx`, `Supervisor.ts`,
+Production source files should stay under 1,500 lines. `pnpm lint` allows a
+change to add up to 100 lines past that to a file, or more when the total over
+all files does not rise. When a change needs code in a file already over (`app.ts`, `SessionPage.tsx`, `Supervisor.ts`,
 `Process.ts`, `codex.ts`, and the rest of `pnpm source:budgets --list`):
 
 - Put the new logic in a domain-named module beside the hub, and keep only the
   wiring (import, call, mount, prop) in the hub. `helpers.ts`/`utils.ts`
   buckets are not domain names.
-- If even the wiring exceeds the limit, first land a separate move-only
+- If even the wiring exceeds the allowance, first land a separate move-only
   extraction from that file, preferably a seam already named in the
   [refactor ledger](docs/tactical/058-typescript-module-boundary-refactor.md).
-- Never add a size exception to get lint green. One needs maintainer approval
-  and a reason in the file; see the
+- When a check says a file or function is too large, plan one large
+  improvement along a real boundary. Do not take small steps that just clear
+  the limit, and do not lower a ceiling to the score just reached; see the
   [growth guard](topics/typescript-module-boundary-refactor.md#growth-guard).
 - Do not shorten a barrel with `export *`; lint rejects it. Name re-exports
   explicitly ([code quality](docs/development/code-quality.md#name-re-exports-explicitly)).
 
-Functions over a cognitive complexity of 50 are frozen per file in the same
-way (`scripts/function-complexity-budgets.json`). Extract a named function or
-hook instead of adding branches, then run `pnpm complexity:check --record`.
-Production `as unknown as` casts are frozen the same way
-(`scripts/double-cast-budgets.json`, `pnpm casts:check --record`);
-see [function and cast ledgers](topics/typescript-module-boundary-refactor.md#function-and-cast-ledgers).
+The same guard covers functions over a cognitive complexity of 50
+(`pnpm complexity:check --list`) and production `as unknown as` casts
+(`pnpm casts:check --list`). An urgent bug or security fix may be
+[exempted](topics/typescript-module-boundary-refactor.md#exempting-an-urgent-fix);
+whoever changes that file next pays it back.
 
 ## Project Directory Storage
 

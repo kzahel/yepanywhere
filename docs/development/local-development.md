@@ -28,6 +28,13 @@ The `pre-push` hook checks commit attribution, verifies the files being pushed
 ([after editing code](testing.md#after-editing-code)) and prints the
 [import cycle report](../../topics/import-cycle-report.md).
 
+If you rebase or merge often, let Git resolve `scripts/quality-ceilings.json`
+by itself. Without this, two branches that both change it conflict as usual:
+
+```bash
+git config merge.quality-ceilings.driver "node scripts/merge-quality-ceilings.mjs %O %A %B"
+```
+
 For everyday use of a source checkout with fewer browser requests, run
 `pnpm dev --built-client`. It builds the client once at startup and again on
 manual reload, serves cached production chunks, and keeps the source backend

@@ -3,3 +3,7 @@
 
 # Signed fixture payloads must retain their exact bytes on every platform.
 packages/server/test/fixtures/computer-release/message.txt -text
+
+# Merged by scripts/merge-quality-ceilings.mjs where Git is told about it:
+# docs/development/local-development.md
+scripts/quality-ceilings.json merge=quality-ceilings

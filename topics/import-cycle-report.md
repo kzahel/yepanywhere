@@ -45,6 +45,9 @@ and the thresholds apply again.
 
 ## Breaking A Group
 
+Plan for a large drop, not one that just clears a threshold
+([improving a score](typescript-module-boundary-refactor.md#improving-a-score)).
+
 `pnpm cycles:report --moves 5` lists the files whose types, declared
 elsewhere, would shrink the largest group most. It is a search result. It does
 not know whether a move makes sense, and it ignores what the moved types import.

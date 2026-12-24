@@ -34,6 +34,7 @@ test("reports the line of the cast, not of the expression", () => {
   assert.deepEqual(site, {
     file: "probe.ts",
     line: 3,
+    score: 1,
     detail: "as unknown as Foo< B >",
   });
 });
