@@ -425,10 +425,7 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   most three times per demand. After that **Load older** offers to continue,
   hydration offers a retry, and a load reports an error. Closing the view ends
   the last window: nothing queued runs, and no request starts. These rules hold
-  from the first load that asked for a trimmed window or waited to learn whether
-  the server offers one. That includes a view that then loads complete because
-  the server is older. Every other view accepts each reply, as it does with the
-  flag off.
+  for every session view, trimmed or not.
 
 A session that never loaded a trimmed row does no extra work per stream frame.
 

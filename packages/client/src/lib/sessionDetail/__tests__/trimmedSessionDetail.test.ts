@@ -768,7 +768,12 @@ describe("a reply for a window that is gone", () => {
     toolCall("a", 4),
     toolResult("a", 5),
   ];
-  const olderLoad = async () => {
+  const EVERY_VIEW = [
+    ["trimmed", true],
+    ["complete", false],
+  ] as const;
+  const olderLoad = async (trims = true) => {
+    setDeveloperFlag(trims);
     const server = new TrimmingServer(TRANSCRIPT);
     server.olderCount = 3;
     const session = open(server);
@@ -791,8 +796,10 @@ describe("a reply for a window that is gone", () => {
     await flush();
     expect(server.windowRequests.at(-1)).toMatchObject({
       beforeMessageId: getMessageId(TRANSCRIPT[3]!),
-      view: "conversation",
     });
+    expect(server.windowRequests.at(-1)?.view).toBe(
+      trims ? "conversation" : undefined,
+    );
     return { server, session, reload, continuation, done };
   };
 
@@ -866,24 +873,40 @@ describe("a reply for a window that is gone", () => {
     expect(continuation).not.toHaveBeenCalled();
   });
 
-  it("rejects a page that no longer ends where the window begins", async () => {
-    const { server, session, done } = await olderLoad();
-    server.transcript = [...TRANSCRIPT, prompt("ask 2", 6)];
-    session.detail.applyStreamMessage(prompt("ask 2", 6));
-    session.detail.dispatch({
-      type: "trimLoadedWindow",
-      startMessageId: "ask 2",
-      reason: "user_turn",
-      nowMs: Number.MAX_SAFE_INTEGER,
-    });
-    expect(session.ids()).toEqual(["ask 2"]);
+  it("leaves no rows out before a complete window that now begins later", async () => {
+    const { server, session, done } = await olderLoad(false);
+    server.olderCount = 5;
+    session.detail.applyFullTailReconciliation(server.window(WINDOW));
+    expect(session.ids()).toEqual(["a-result"]);
     server.heldWindows[0]?.();
     await flush();
-    expect(session.ids()).toEqual(["ask 2"]);
+    expect(session.ids()).toEqual(["a-result"]);
     server.heldWindows[1]?.();
     await done;
-    expect(session.ids()).toEqual(server.transcript.map(getMessageId));
+    expect(session.ids()).toEqual(TRANSCRIPT.map(getMessageId));
   });
+
+  it.each(EVERY_VIEW)(
+    "rejects a page that no longer ends where a %s window begins",
+    async (_kind, trims) => {
+      const { server, session, done } = await olderLoad(trims);
+      server.transcript = [...TRANSCRIPT, prompt("ask 2", 6)];
+      session.detail.applyStreamMessage(prompt("ask 2", 6));
+      session.detail.dispatch({
+        type: "trimLoadedWindow",
+        startMessageId: "ask 2",
+        reason: "user_turn",
+        nowMs: Number.MAX_SAFE_INTEGER,
+      });
+      expect(session.ids()).toEqual(["ask 2"]);
+      server.heldWindows[0]?.();
+      await flush();
+      expect(session.ids()).toEqual(["ask 2"]);
+      server.heldWindows[1]?.();
+      await done;
+      expect(session.ids()).toEqual(server.transcript.map(getMessageId));
+    },
+  );
 
   it("gives up after a few replaced windows, and lets the reader ask again", async () => {
     const { server, session, continuation, done } = await olderLoad();
@@ -898,36 +921,46 @@ describe("a reply for a window that is gone", () => {
     expect(continuation).toHaveBeenCalledTimes(1);
   });
 
-  it("applies and requests nothing once the view closed", async () => {
-    const { server, session, done } = await olderLoad();
-    // Older pages of assistant work only make the load continue.
-    server.transcript = TRANSCRIPT.slice(1);
-    setConversationViewPreference(false);
-    session.release();
-    const requested = server.hydrations.length;
-    server.heldWindows[0]?.();
-    await done;
-    await flush();
-    expect(server.hydrations).toHaveLength(requested);
-    expect(server.windowRequests).toHaveLength(2);
-    expect(await session.detail.hydration.hydrate(["a-use"])).toBe(false);
-    expect(server.hydrations).toHaveLength(requested);
-  });
+  it.each(EVERY_VIEW)(
+    "applies and requests nothing once a %s view closed",
+    async (_kind, trims) => {
+      const { server, session, done } = await olderLoad(trims);
+      const loaded = session.ids();
+      // Older pages of assistant work only make the load continue.
+      server.transcript = TRANSCRIPT.slice(1);
+      setConversationViewPreference(false);
+      session.release();
+      const requested = server.hydrations.length;
+      server.heldWindows[0]?.();
+      await done;
+      await flush();
+      expect(session.ids()).toEqual(loaded);
+      expect(server.hydrations).toHaveLength(requested);
+      expect(server.windowRequests).toHaveLength(2);
+      // A complete window has nothing left to ask for.
+      expect(await session.detail.hydration.hydrate(["a-use"])).toBe(!trims);
+      expect(server.hydrations).toHaveLength(requested);
+    },
+  );
 
-  it("runs no queued catch-up once the view closed", async () => {
-    const session = open(new TrimmingServer(TURN));
-    await session.load();
-    let finish!: (result: string) => void;
-    const running = vi.fn(() => new Promise((resolve) => (finish = resolve)));
-    const queued = vi.fn(async () => {});
-    const done = session.detail.runExclusiveFetchNewMessages(running);
-    void session.detail.runExclusiveFetchNewMessages(queued);
-    session.release();
-    finish("overtaken");
-    await done;
-    expect(running).toHaveBeenCalledTimes(1);
-    expect(queued).not.toHaveBeenCalled();
-  });
+  it.each(EVERY_VIEW)(
+    "runs no queued catch-up once a %s view closed",
+    async (_kind, trims) => {
+      setDeveloperFlag(trims);
+      const session = open(new TrimmingServer(TURN));
+      await session.load();
+      let finish!: (result: string) => void;
+      const running = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+      const queued = vi.fn(async () => {});
+      const done = session.detail.runExclusiveFetchNewMessages(running);
+      void session.detail.runExclusiveFetchNewMessages(queued);
+      session.release();
+      finish("overtaken");
+      await done;
+      expect(running).toHaveBeenCalledTimes(1);
+      expect(queued).not.toHaveBeenCalled();
+    },
+  );
 
   it("joins every recovery into one reload until it is applied", async () => {
     const server = new TrimmingServer(TURN);

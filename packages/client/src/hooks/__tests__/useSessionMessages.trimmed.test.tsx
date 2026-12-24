@@ -65,6 +65,17 @@ function mount(
   return { ...view, runtime };
 }
 
+const EVERY_VIEW = [
+  ["trimmed", true],
+  ["complete", false],
+] as const;
+
+function setTrimming(enabled: boolean) {
+  const { result, unmount } = renderHook(() => useDeveloperMode());
+  act(() => result.current.setTrimmedConversationLoadingEnabled(enabled));
+  unmount();
+}
+
 /** Close a loaded view whose transcript stays cached, to open it again. */
 async function leaveCached(server: TrimmingServer) {
   localStorage.setItem(UI_KEYS.sessionTranscriptCacheBudgetMb, "24");
@@ -79,8 +90,7 @@ describe("useSessionMessages with trimmed conversation loading", () => {
   beforeEach(() => {
     localStorage.clear();
     setConversationViewPreference(true);
-    const { result } = renderHook(() => useDeveloperMode());
-    act(() => result.current.setTrimmedConversationLoadingEnabled(true));
+    setTrimming(true);
     applyVersionSnapshot(
       {
         current: "0.15.2",
@@ -272,80 +282,114 @@ describe("useSessionMessages with trimmed conversation loading", () => {
     },
   );
 
-  it("asks again when a cached session's refresh was overtaken", async () => {
+  it.each(EVERY_VIEW)(
+    "asks again when a cached %s session's refresh was overtaken",
+    async (_kind, trims) => {
+      setTrimming(trims);
+      const server = new TrimmingServer(TURN);
+      const cached = await leaveCached(server);
+      server.holdWindows = true;
+      const loaded = vi.fn();
+      const { result } = mount(server, cached, loaded);
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      let tail: Promise<void> | undefined;
+      act(() => {
+        tail = result.current.refreshTranscriptTail();
+      });
+      expect(server.heldWindows).toHaveLength(2);
+      // A row is saved after the tail was read and before the refresh was.
+      server.transcript = [...TURN, prompt("saved since", 5)];
+      const refreshed = server.window({ ...server.windowRequests[1]! });
+      await act(async () => {
+        server.heldWindows[1]?.();
+        await tail;
+      });
+      server.holdWindows = false;
+      await act(async () => server.heldWindows[0]?.(refreshed));
+
+      expect(result.current.messages.map(getMessageId)).toEqual(
+        server.transcript.map(getMessageId),
+      );
+      expect(server.windowRequests.at(-1)?.afterMessageId).toBe("b-result");
+      expect(server.windowRequests).toHaveLength(4);
+      expect(loaded).toHaveBeenCalledTimes(1);
+      expect(loaded.mock.calls[0]?.[0].session).not.toBe(refreshed.session);
+    },
+  );
+
+  it.each(EVERY_VIEW)(
+    "shows the cached %s window when its early refresh was overtaken",
+    async (_kind, trims) => {
+      setTrimming(trims);
+      const server = new TrimmingServer(TURN);
+      const cached = await leaveCached(server);
+      const loaded = vi.fn();
+      const { result } = mount(server, cached, loaded);
+      // Both replies arrive before the cached rows have been painted.
+      await act(() => result.current.refreshTranscriptTail());
+      await waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));
+      expect(result.current.loading).toBe(false);
+      expect(result.current.messages.map(getMessageId)).toEqual(
+        TURN.map(getMessageId),
+      );
+      expect(server.windowRequests).toHaveLength(4);
+    },
+  );
+
+  it("asks again when a first complete window was overtaken", async () => {
+    setTrimming(false);
     const server = new TrimmingServer(TURN);
-    const cached = await leaveCached(server);
     server.holdWindows = true;
-    const loaded = vi.fn();
-    const { result } = mount(server, cached, loaded);
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    let tail: Promise<void> | undefined;
+    const { result } = mount(server);
     act(() => {
-      tail = result.current.refreshTranscriptTail();
+      void result.current.refreshTranscriptTail();
     });
     expect(server.heldWindows).toHaveLength(2);
-    // A row is saved after the tail was read and before the refresh was.
+    // The tail was read after a row that the slow first window lacks.
     server.transcript = [...TURN, prompt("saved since", 5)];
-    const refreshed = server.window({ ...server.windowRequests[1]! });
-    await act(async () => {
-      server.heldWindows[1]?.();
-      await tail;
-    });
+    const tail = server.window(server.windowRequests[1]!);
+    await act(async () => server.heldWindows[1]?.(tail));
     server.holdWindows = false;
-    await act(async () => server.heldWindows[0]?.(refreshed));
-
+    await act(async () => server.heldWindows[0]?.());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(server.windowRequests).toHaveLength(3);
     expect(result.current.messages.map(getMessageId)).toEqual(
       server.transcript.map(getMessageId),
     );
-    expect(server.windowRequests.at(-1)?.afterMessageId).toBe("b-result");
-    expect(server.windowRequests).toHaveLength(4);
-    expect(loaded).toHaveBeenCalledTimes(1);
-    expect(loaded.mock.calls[0]?.[0].session).not.toBe(refreshed.session);
   });
 
-  it("shows the cached window when its early refresh was overtaken", async () => {
-    const server = new TrimmingServer(TURN);
-    const cached = await leaveCached(server);
-    const loaded = vi.fn();
-    const { result } = mount(server, cached, loaded);
-    // Both replies arrive before the cached rows have been painted.
-    await act(() => result.current.refreshTranscriptTail());
-    await waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));
-    expect(result.current.loading).toBe(false);
-    expect(result.current.messages.map(getMessageId)).toEqual(
-      TURN.map(getMessageId),
-    );
-    expect(server.windowRequests).toHaveLength(4);
-  });
-
-  it("drops a queued catch-up when the view closes, leaving the cache as it was", async () => {
-    const server = new TrimmingServer(TURN);
-    localStorage.setItem(UI_KEYS.sessionTranscriptCacheBudgetMb, "24");
-    invalidateLocalStorageValues();
-    const { result, unmount, runtime } = mount(server);
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    server.holdWindows = true;
-    act(() => {
+  it.each(EVERY_VIEW)(
+    "drops a queued catch-up when a %s view closes, leaving the cache as it was",
+    async (_kind, trims) => {
+      setTrimming(trims);
+      const server = new TrimmingServer(TURN);
+      localStorage.setItem(UI_KEYS.sessionTranscriptCacheBudgetMb, "24");
+      invalidateLocalStorageValues();
+      const { result, unmount, runtime } = mount(server);
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      server.holdWindows = true;
+      act(() => {
+        void result.current.fetchNewMessages();
+        void result.current.fetchNewMessages();
+      });
+      expect(server.heldWindows).toHaveLength(1);
+      unmount();
+      server.transcript = [...TURN, prompt("later", 5)];
+      server.holdWindows = false;
       void result.current.fetchNewMessages();
-      void result.current.fetchNewMessages();
-    });
-    expect(server.heldWindows).toHaveLength(1);
-    unmount();
-    server.transcript = [...TURN, prompt("later", 5)];
-    server.holdWindows = false;
-    void result.current.fetchNewMessages();
-    await act(async () => server.heldWindows[0]?.());
-    await act(async () => {});
-    expect(server.windowRequests).toHaveLength(2);
+      await act(async () => server.heldWindows[0]?.());
+      await act(async () => {});
+      expect(server.windowRequests).toHaveLength(2);
 
-    const reopened = mount(server, runtime);
-    await waitFor(() =>
-      expect(reopened.result.current.messages.map(getMessageId)).toEqual(
-        server.transcript.map(getMessageId),
-      ),
-    );
-    expect(server.windowRequests[2]?.afterMessageId).toBe("b-result");
-  });
+      const reopened = mount(server, runtime);
+      await waitFor(() =>
+        expect(reopened.result.current.messages.map(getMessageId)).toEqual(
+          server.transcript.map(getMessageId),
+        ),
+      );
+      expect(server.windowRequests[2]?.afterMessageId).toBe("b-result");
+    },
+  );
 
   it("fetches again when a catch-up was overtaken by another window", async () => {
     const server = new TrimmingServer(TURN);

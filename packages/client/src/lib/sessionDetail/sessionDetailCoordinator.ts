@@ -215,8 +215,6 @@ export class SessionDetailCoordinator {
    * the window is replaced, given up or closed, and stays ended once closed.
    */
   private window = new AbortController();
-  /** This view has trimmed, so rows of a window that is gone may be unusable. */
-  private trims = false;
   private readonly replies = new WeakMap<
     GetSessionResult,
     { window: AbortSignal; before: string | undefined }
@@ -316,7 +314,6 @@ export class SessionDetailCoordinator {
     if (input.afterMessageId || this.fullWindowRequired)
       return this.request(input, false);
     const trim = this.detailView.shouldTrim();
-    if (trim !== false) this.trims = true;
     return typeof trim === "boolean"
       ? this.request(input, trim)
       : this.requestOnceKnown(input, trim);
@@ -337,7 +334,7 @@ export class SessionDetailCoordinator {
     window = this.window.signal,
   ): Promise<GetSessionResult> {
     // Work queued before the view closed; its reply could reach the cache.
-    if (this.trims && this.closed)
+    if (this.closed)
       return Promise.reject(
         new DOMException("The session view closed.", "AbortError"),
       );
@@ -388,12 +385,11 @@ export class SessionDetailCoordinator {
   /**
    * Whether a reply may still change the loaded window: nothing has replaced,
    * given up or closed it since the request, and an older page still ends where
-   * it begins. A view that never trimmed accepts every reply, as it did before
-   * trimming existed.
+   * it begins.
    */
   isCurrent(data: GetSessionResult): boolean {
     const request = this.replies.get(data);
-    if (!this.trims || !request) return true;
+    if (!request) return true;
     return (
       !request.window.aborted &&
       (request.before === undefined ||
@@ -438,7 +434,6 @@ export class SessionDetailCoordinator {
   /** Rows just arrived; a view that shows bodies cannot leave any trimmed. */
   private completeLoadedBodies(loaded: readonly Message[]): void {
     if (!loaded.some(isBodyTrimmed)) return;
-    this.trims = true;
     this.hydration.noteTrimmedRows();
     if (this.detailView.needsFullBodies())
       void this.hydration.hydrateLoaded(() =>
@@ -1062,7 +1057,7 @@ export class SessionDetailCoordinator {
           firstError = error;
         }
       }
-      if (this.trims && this.closed) break;
+      if (this.closed) break;
       nextTask =
         this.fetchNewMessagesPendingTask ??
         (overtaken && ++repeats <= OVERTAKEN_LIMIT ? task : null);
