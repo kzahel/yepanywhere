@@ -1,9 +1,7 @@
 import type { OpenCodeStoredPart } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import {
-  convertOpenCodeParts,
-  normalizeSession,
-} from "../../src/sessions/normalization.js";
+import { normalizeSession } from "../../src/sessions/normalization.js";
+import { convertOpenCodeParts } from "../../src/sessions/opencode-entry-normalization.js";
 import type { LoadedSession } from "../../src/sessions/types.js";
 
 function part(p: Partial<OpenCodeStoredPart>): OpenCodeStoredPart {

@@ -447,6 +447,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.17 | Done 2026-12-24 | Codex session summaries and scan metrics | Move summary-state folding, the summary stream read, both summary builders, title/count/model/provider derivation and the shared full-summary cache from `sessions/codex-reader.ts` into `sessions/codex-session-summary.ts`, and the directory-scan metrics record into `sessions/codex-scan-metrics.ts`. | 671 and 69 lines. The summary module owns its process-wide 256-entry cache entirely; the reader keeps read timing and metric recording. `codex-reader.ts` 3,366 -> 2,688. Move-only, Codex provider row of the tripwire matrix. |
 | 4.18 | Done 2026-12-24 | Codex child-session records | Move the child-record projection, its versioned snapshot and the single-child header read from `sessions/codex-reader.ts` into `sessions/codex-child-sessions.ts`. | 164 lines, stateless. `getProviderChildSource` itself stays under the shared-mutable-state stop condition; the landing note says what a later slice needs. `codex-reader.ts` 2,688 -> 2,562. Move-only, Codex provider row of the tripwire matrix. |
 | 4.19 | Done 2026-12-24 | Codex durable entry normalization | Move the Codex half of `sessions/normalization.ts` out in three layers: the entry loop, projection cache, append handling and tool lifecycle to `codex-entry-normalization.ts`; the stateless entry-to-message conversion to `codex-entry-conversion.ts`; and source offsets, cursors and fork turn ids to `codex-message-identity.ts`. | 785, 879 and 141 lines. Three modules because one would exceed 1,500 lines; imports run only downward in that order. No helper was shared with the Claude path. `normalization.ts` 2,093 -> 333. Move-only, Codex provider row of the tripwire matrix. |
+| 4.20 | Done 2026-12-24 | OpenCode entry normalization | Move the OpenCode entry, part and tool-result conversion from `sessions/normalization.ts` into `sessions/opencode-entry-normalization.ts`. | 169 lines, stateless. `normalization.ts` 333 -> 168 (2,093 before slice 4.19); it keeps the provider switch, the Claude projection cache and the consumers that serve several providers. Move-only. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -511,6 +512,29 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 4.20 — OpenCode entry normalization (Landed 2026-12-24, this commit)
+
+Moved from `packages/server/src/sessions/normalization.ts` to new
+`packages/server/src/sessions/opencode-entry-normalization.ts`:
+- `convertOpenCodeEntries`, `convertOpenCodeParts` and
+  `convertOpenCodeToolResultPart`.
+Signature conversions: none.
+Exports:
+- `opencode-normalization.test.ts`, the only outside importer of
+  `convertOpenCodeParts`, imports the new module; there is no re-export.
+Behavior changes:
+- None. The OpenCode section comment is gone with its section.
+Verification:
+- Tier 1: as slice 4.19, with the same comparison of all 81 original
+  declarations against the five modules (0 differ), plus the OpenCode
+  provider tests.
+- Tier 2: root `pnpm lint`, `pnpm format:check` and `pnpm typecheck`.
+- `normalization.ts` is gone from `pnpm source:budgets --list`, and no new
+  module is on it. `pnpm cycles:report` is unchanged: largest server group 43,
+  96 files.
+Follow-ups recorded:
+- The doc comment for `normalizeSession` sits above `NormalizeSessionOptions`.
 
 ### Slice 4.19 — Codex durable entry normalization (Landed 2026-12-24, this commit)
 

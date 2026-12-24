@@ -107,7 +107,7 @@ translate more provider-specific concepts itself:
 - durable file or `opencode export` reads in
   `packages/server/src/sessions/opencode-reader.ts`;
 - normalized session content in
-  `packages/server/src/sessions/normalization.ts`;
+  `packages/server/src/sessions/opencode-entry-normalization.ts`;
 - generic YA content block rendering in
   `packages/client/src/components/renderers/`.
 
