@@ -53,6 +53,7 @@ import {
   type FileViewerScrollMemory,
   useFileViewerScrollMemory,
 } from "../hooks/useFileViewerScrollMemory";
+import { useCopiedFeedback } from "../hooks/useCopiedFeedback";
 import { useFileVersionControl } from "../hooks/useFileVersionControl";
 import { useQuoteReplyButtonMode } from "../hooks/useQuoteReplyButtonMode";
 import { useRegisterQuoteableTextSource } from "../hooks/useQuoteableTextSource";
@@ -670,7 +671,7 @@ export const FileViewer = memo(function FileViewer({
   const [fileData, setFileData] = useState<FileContentResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback();
   const [fullscreen, setFullscreen] = useState(false);
   // A state-backed ref: the header mounts only after loading, so a one-shot
   // effect over a plain ref would find nothing and never measure it.
@@ -1388,12 +1389,11 @@ export const FileViewer = memo(function FileViewer({
       if (!success) {
         throw new Error("Clipboard write failed");
       }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
+      markCopied();
     } catch (err) {
       console.error("Failed to copy:", err);
     }
-  }, [fileData?.content]);
+  }, [fileData?.content, markCopied]);
   const handleCopyContentsFromMenu = useCallback(() => {
     void writeClipboardTextLater(
       source

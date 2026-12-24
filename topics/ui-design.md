@@ -440,6 +440,10 @@ work in progress is a `Spinner`, or `busy` on the button that started it;
 switching between panes of one surface is `Tabs`, choosing a value a
 `SegmentedControl`.
 
+A copy control confirms on itself for two seconds (`COPIED_FEEDBACK_MS`).
+Copying again restarts the period. Use `CopyTextButton` or `CopyButton`, or
+`useCopiedFeedback` where the control needs its own markup.
+
 **Dialogs.** `src/components/ui/Modal.tsx` is the modal surface: overlay,
 Escape through the layer stack, Android back (`closeOnBackGesture`),
 optional anchoring beside a trigger, a header with the title and close

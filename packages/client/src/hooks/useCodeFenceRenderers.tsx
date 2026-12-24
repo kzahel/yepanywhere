@@ -16,6 +16,7 @@ import {
 } from "../lib/codeFence/renderers";
 import { writeClipboardText } from "../lib/clipboard";
 import { createCodeGridNormalizer } from "../lib/codeFence/gridFont";
+import { COPIED_FEEDBACK_MS } from "./useCopiedFeedback";
 import { OUTPUT_APPEARANCE_CHANGE_EVENT } from "./useOutputAppearance";
 import { getResolvedTheme } from "./useTheme";
 import styles from "./useCodeFenceRenderers.module.css";
@@ -44,9 +45,6 @@ const EXPAND = "data-ya-code-expand";
 const DiagramViewer = lazy(() => import("../components/DiagramViewer"));
 const EXPAND_ICON_MARKUP =
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg>';
-
-/** How long the copy control shows its confirmation. */
-const COPIED_MS = 1200;
 
 const COPY_ICON_MARKUP =
   '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -287,6 +285,18 @@ export function useCodeFenceRenderers(rootRef: RefObject<HTMLElement | null>) {
 
     let scheduled = false;
     let labelTimer: number | undefined;
+    let disposed = false;
+    // At most one copy control shows its confirmation; the next copy or
+    // teardown ends it early.
+    let copiedTimer: number | undefined;
+    let copiedControl: HTMLElement | undefined;
+    const endCopied = () => {
+      window.clearTimeout(copiedTimer);
+      if (!copiedControl) return;
+      delete copiedControl.dataset.yaCodeCopied;
+      copiedControl.setAttribute("aria-label", "Copy code");
+      copiedControl = undefined;
+    };
     const grid = createCodeGridNormalizer(root.ownerDocument);
 
     const refresh = () => {
@@ -344,13 +354,12 @@ export function useCodeFenceRenderers(rootRef: RefObject<HTMLElement | null>) {
         const source =
           copy.parentElement?.querySelector(":scope > code")?.textContent ?? "";
         void writeClipboardText(source).then((copied) => {
-          if (!copied) return;
+          if (!copied || disposed) return;
+          endCopied();
+          copiedControl = copy;
           copy.dataset.yaCodeCopied = "true";
           copy.setAttribute("aria-label", "Copied");
-          window.setTimeout(() => {
-            delete copy.dataset.yaCodeCopied;
-            copy.setAttribute("aria-label", "Copy code");
-          }, COPIED_MS);
+          copiedTimer = window.setTimeout(endCopied, COPIED_FEEDBACK_MS);
         });
         return;
       }
@@ -437,6 +446,8 @@ export function useCodeFenceRenderers(rootRef: RefObject<HTMLElement | null>) {
       root.removeEventListener("click", onClick);
       root.removeEventListener("keydown", onKeyDown);
       window.clearTimeout(labelTimer);
+      disposed = true;
+      endCopied();
     };
   }, [expandLabel, rootRef]);
 

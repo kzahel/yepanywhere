@@ -26,6 +26,7 @@ import {
   codeFenceRootClass,
   useCodeFenceRenderers,
 } from "../../hooks/useCodeFenceRenderers";
+import { useCopiedFeedback } from "../../hooks/useCopiedFeedback";
 import { useInnerHtml } from "../../hooks/useInnerHtml";
 import { useInlineCodeActions } from "../../hooks/useInlineCodeActions";
 import { useStreamingMarkdown } from "../../hooks/useStreamingMarkdown";
@@ -166,7 +167,7 @@ export const TextBlock = memo(function TextBlock({
   const { t } = useI18n();
   const inlineCode = useInlineCodeActions();
   const { projectPaths, mentionedDirectories } = useProjectPathLinkSettings();
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback();
   const [galleryActionHost, setGalleryActionHost] =
     useState<HTMLElement | null>(null);
   const copySourceRef = useRef<HTMLDivElement>(null);
@@ -264,12 +265,11 @@ export const TextBlock = memo(function TextBlock({
   const handleCopy = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
+      markCopied();
     } catch (err) {
       console.error("Failed to copy text:", err);
     }
-  }, [text]);
+  }, [markCopied, text]);
 
   useEffect(() => {
     const element = copySourceRef.current;

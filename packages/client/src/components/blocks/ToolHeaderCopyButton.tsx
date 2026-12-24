@@ -45,7 +45,7 @@ export function ToolHeaderCopyButton({
   text: string;
   label: string;
 }) {
-  const [copied, markCopied] = useCopiedFeedback(3000);
+  const [copied, markCopied] = useCopiedFeedback();
 
   return (
     <IconButton

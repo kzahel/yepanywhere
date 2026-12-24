@@ -133,7 +133,7 @@ export function OutputCopyButton({
   text: string;
   label: string;
 }) {
-  const [copied, markCopied] = useCopiedFeedback(3000);
+  const [copied, markCopied] = useCopiedFeedback();
 
   const handleCopy = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {

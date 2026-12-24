@@ -14,6 +14,7 @@ import {
   normalizeYaClientBaseUrl,
 } from "@yep-anywhere/shared";
 import { type ReactNode, useEffect, useState } from "react";
+import { useCopiedFeedback } from "../hooks/useCopiedFeedback";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { type RelayStatus, useRemoteAccess } from "../hooks/useRemoteAccess";
 import { isConnectionImpactDeclined } from "../api/connectionImpact";
@@ -192,7 +193,7 @@ export function RemoteAccessSetup({
   // UI state
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback();
   const [hasChanges, setHasChanges] = useState(false);
   // Password for QR code generation (kept in memory after successful save)
   const [savedPassword, setSavedPassword] = useState<string | null>(null);
@@ -446,8 +447,7 @@ export function RemoteAccessSetup({
 
   const handleCopyUrl = async (url: string) => {
     await navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
+    markCopied();
   };
 
   if (loading || serverSettingsLoading) {

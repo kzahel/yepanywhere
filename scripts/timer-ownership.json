@@ -1,6 +1,6 @@
 {
   "$comment": "Per-file counts of repeating, zero-delay and dropped-handle timers in production source, checked by scripts/check-timer-ownership.mjs. Owned by topics/architecture-mandates.md#timer-ownership. Lower with `pnpm timers:check --record`; a new entry or a higher count needs maintainer approval.",
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "recurring": {
     "packages/client/src/components/EmulatorStream.tsx": {
       "count": 2,
@@ -369,25 +369,13 @@
     }
   },
   "detached": {
-    "packages/client/src/components/FileViewer.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
     "packages/client/src/components/QuestionAnswerPanel.tsx": {
       "count": 1,
       "reason": "Scrolls the Other input into view 100 ms after focus, a guess at when the on-screen keyboard has opened."
     },
-    "packages/client/src/components/RemoteAccessSetup.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "count": 1,
       "reason": "Releases marker-click suppression 800 ms after a long press opens the notch menu; nothing clears it on unmount."
-    },
-    "packages/client/src/components/blocks/TextBlock.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "count": 1,
@@ -396,10 +384,6 @@
     "packages/client/src/components/renderers/tools/ReadRenderer.tsx": {
       "count": 1,
       "reason": "Revokes a PDF object URL once the tab it was opened in has had time to load it; no owner outlives the click."
-    },
-    "packages/client/src/hooks/useCodeFenceRenderers.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset on a code fence's copy button. gaps/copied-flash-timers-have-private-copies.md"
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "count": 1,

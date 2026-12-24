@@ -1,11 +1,5 @@
-import {
-  memo,
-  type MouseEvent as ReactMouseEvent,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, type MouseEvent as ReactMouseEvent, useCallback } from "react";
+import { useCopiedFeedback } from "../../hooks/useCopiedFeedback";
 import { useTextTooltipAttributes } from "../../hooks/useTooltipAppearance";
 import { writeClipboardText } from "../../lib/clipboard";
 import {
@@ -42,18 +36,7 @@ export const CopyTextButton = memo(function CopyTextButton({
   onCopyFailed,
   ...attributes
 }: Props) {
-  const [copied, setCopied] = useState(false);
-  const copiedResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  useEffect(
-    () => () => {
-      if (copiedResetTimerRef.current !== null) {
-        clearTimeout(copiedResetTimerRef.current);
-      }
-    },
-    [],
-  );
+  const [copied, markCopied] = useCopiedFeedback();
 
   const handleCopy = useCallback(
     async (event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -65,17 +48,9 @@ export const CopyTextButton = memo(function CopyTextButton({
         else console.error(`Failed to copy text for ${label}`);
         return;
       }
-
-      if (copiedResetTimerRef.current !== null) {
-        clearTimeout(copiedResetTimerRef.current);
-      }
-      setCopied(true);
-      copiedResetTimerRef.current = setTimeout(() => {
-        copiedResetTimerRef.current = null;
-        setCopied(false);
-      }, 1800);
+      markCopied();
     },
-    [label, onClick, onCopyFailed, text],
+    [label, markCopied, onClick, onCopyFailed, text],
   );
 
   const tooltip = useTextTooltipAttributes(copied ? copiedLabel : label);

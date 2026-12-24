@@ -11,6 +11,7 @@ import {
   codeFenceRootClass,
   useCodeFenceRenderers,
 } from "../useCodeFenceRenderers";
+import { COPIED_FEEDBACK_MS } from "../useCopiedFeedback";
 import { initializeTheme } from "../useTheme";
 import { I18nProvider } from "../../i18n";
 
@@ -89,6 +90,54 @@ describe("useCodeFenceRenderers", () => {
         );
       } finally {
         vi.unstubAllGlobals();
+      }
+    });
+
+    it("keeps a repeated copy's confirmation for its whole period", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        language: navigator.language,
+        clipboard: { writeText: vi.fn(async () => {}) },
+      });
+      try {
+        const view = render(
+          <Harness
+            html={`${codeBlock("text", "one")}${codeBlock("text", "two")}`}
+          />,
+        );
+        const [first, second] = screen.getAllByRole("button", {
+          name: "Copy code",
+        });
+        const copy = async (button: HTMLElement | undefined) => {
+          button?.click();
+          await vi.advanceTimersByTimeAsync(0);
+        };
+
+        await copy(first);
+        vi.advanceTimersByTime(COPIED_FEEDBACK_MS - 10);
+        await copy(first);
+        vi.advanceTimersByTime(COPIED_FEEDBACK_MS - 10);
+        expect(first?.dataset.yaCodeCopied).toBe("true");
+
+        // Copying another block moves the one confirmation there.
+        await copy(second);
+        expect(first?.dataset.yaCodeCopied).toBeUndefined();
+        expect(first?.getAttribute("aria-label")).toBe("Copy code");
+        expect(second?.dataset.yaCodeCopied).toBe("true");
+        vi.advanceTimersByTime(COPIED_FEEDBACK_MS);
+        expect(second?.dataset.yaCodeCopied).toBeUndefined();
+
+        // A clipboard write that settles after teardown starts no timer.
+        first?.click();
+        view.unmount();
+        vi.clearAllTimers();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(first?.dataset.yaCodeCopied).toBeUndefined();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
       }
     });
   });

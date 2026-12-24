@@ -268,7 +268,7 @@ function renderFixedFontMathPanel(html: string, className: string) {
 }
 
 function DiffCopyButton({ text }: { text: string }) {
-  const [copied, markCopied] = useCopiedFeedback(2000);
+  const [copied, markCopied] = useCopiedFeedback();
 
   const handleCopy = useCallback(
     async (event: React.MouseEvent) => {

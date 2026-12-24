@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useCopiedFeedback } from "../hooks/useCopiedFeedback";
 import { writeClipboardText, writeClipboardTextLater } from "../lib/clipboard";
 import { type ButtonSize, IconButton } from "./ui/Button";
 
@@ -25,14 +26,8 @@ export function CopyButton({
   icon?: "copy" | "path" | "content";
   size?: ButtonSize;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback();
   const [copying, setCopying] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1200);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   return (
     <IconButton
@@ -48,7 +43,7 @@ export function CopyButton({
             ? await writeClipboardTextLater(value())
             : await writeClipboardText(value);
         setCopying(false);
-        if (success) setCopied(true);
+        if (success) markCopied();
       }}
     >
       {copied ? (
