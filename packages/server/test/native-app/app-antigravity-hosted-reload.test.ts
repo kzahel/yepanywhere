@@ -363,14 +363,11 @@ describe.runIf(process.env.YEP_NATIVE_ANTIGRAVITY_GAP_REPROS === "1")(
       await expect
         .soft(live.wait("AGY_SLOW_COMPACTED"), "post-compaction reply live")
         .resolves.toBeTruthy();
-      const after = await Promise.race([
-        app.model.next(),
-        new Promise<undefined>((resolve) => setTimeout(resolve, 15_000)),
-      ]);
-      expect(after, "message queued behind the compaction").toBeDefined();
-      expect(JSON.stringify(after!.body)).toContain("AGY_SLOW_AFTER_COMPACT");
-      expect(JSON.stringify(after!.body)).toContain("AGY_SLOW_SUMMARY");
-      after!.finish("AGY_SLOW_AFTER_DONE");
+      // The message queued behind the compaction.
+      const after = await app.model.next(15_000);
+      expect(JSON.stringify(after.body)).toContain("AGY_SLOW_AFTER_COMPACT");
+      expect(JSON.stringify(after.body)).toContain("AGY_SLOW_SUMMARY");
+      after.finish("AGY_SLOW_AFTER_DONE");
       await idle(app, sessionId);
       const final = await detail(app, projectId, sessionId);
       expect(final.deferredMessages ?? []).toEqual([]);

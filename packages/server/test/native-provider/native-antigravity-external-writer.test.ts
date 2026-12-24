@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -390,7 +391,13 @@ describe.skipIf(!providers.includes("antigravity"))(
         softRows: view()!.history().length,
         splitAgeMs: 0,
       });
-      await new Promise((resolve) => setTimeout(resolve, 36_000));
+      // Closing the last connection removes the write-ahead log.
+      const wal = join(scope, `${id}.db-wal`);
+      expect(existsSync(wal)).toBe(true);
+      await vi.waitFor(() => expect(existsSync(wal)).toBe(false), {
+        timeout: 60_000,
+        interval: 100,
+      });
       await handled();
       const warned = () =>
         f.diagnostics.filter(
