@@ -488,12 +488,20 @@ unrelated state, or continue the work under a different provider.
   the v0 API reports `retired_provider`.
 - **New sessions and saved creations.** Creation requests answer 409. An
   earlier saved creation can still be read, is omitted from session lists, and
-  is refused before dispatch.
+  is refused before dispatch. Startup recovery and deletion still settle it,
+  carrying its saved native namespace through unchecked.
+- **Relationships.** Such a session is neither an anchor (404) nor an endpoint
+  of a supported session's relationships; the edge is withheld and the rest of
+  the page is served.
 - **Stored catalog rows** are deleted when the catalog loads
   ([catalog observation](session-catalog-observation.md#stored-rows-of-a-removed-provider)).
 - **Settings.** Per-provider choices naming it are dropped at load, before the
   strict parsers that would otherwise reject the whole setting.
-- **Queued input** naming it is dropped on load with other malformed entries.
+- **Queued input.** A Project Queue item naming it is kept as `failed` with its
+  text, attachments and the original provider name, so the user can copy or
+  delete it; retrying fails with the same message instead of starting under the
+  default provider. A per-session queued message is dropped on load, because
+  its session can no longer be opened.
 - **Clients.** A client newer than its server can still list such a session. It
   shows the provider's raw name in a neutral color, and once the server's
   provider catalog has loaded without it, replaces the composer with a notice.

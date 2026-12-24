@@ -7,6 +7,10 @@ import {
   type ShowThinking,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
+import {
+  isUnsupportedProvider,
+  UNSUPPORTED_PROVIDER_MESSAGE,
+} from "../sdk/providers/unsupported-provider.js";
 import { isRouterId } from "./router-launch-selection.js";
 
 /**
@@ -36,6 +40,12 @@ export function optionalString(
   }
   const trimmed = value.trim();
   return trimmed || undefined;
+}
+
+export function optionalNonNegativeInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
 }
 
 function optionalProvider(value: unknown): ProviderName | undefined {
@@ -235,4 +245,24 @@ export function normalizeTarget(raw: unknown): ProjectQueueTarget {
   }
 
   throw new ProjectQueueValidationError("target.type is invalid");
+}
+
+/**
+ * A saved target keeps the name of a provider this version removed. Dropping
+ * the name instead would let a retry start under the default provider.
+ */
+export function normalizeStoredTarget(raw: unknown): ProjectQueueTarget {
+  if (!isRecord(raw) || !raw.provider || !isUnsupportedProvider(raw.provider))
+    return normalizeTarget(raw);
+  return {
+    ...normalizeTarget({ ...raw, provider: undefined }),
+    provider: raw.provider as ProviderName,
+  };
+}
+
+export function assertTargetProviderSupported(
+  target: ProjectQueueTarget,
+): void {
+  if (isUnsupportedProvider(target.provider))
+    throw new ProjectQueueValidationError(UNSUPPORTED_PROVIDER_MESSAGE);
 }

@@ -996,7 +996,11 @@ export class SessionCreationStore {
       kind?: "copy";
       copyBoundary?: ClaudeCopyBoundary;
     } = JSON.parse(previous.detail_json);
-    const nativeNamespace = namespace ?? retained.nativeNamespace;
+    // Only a new namespace is checked: a saved one may name a removed provider,
+    // and its creation must still recover and delete.
+    const nativeNamespace = namespace
+      ? validateNativeSessionNamespace(namespace)
+      : retained.nativeNamespace;
     const detail = JSON.stringify({
         ...(retained.kind === "copy" ? { kind: "copy" } : {}),
         ...((copyBoundary ?? retained.copyBoundary)
@@ -1005,9 +1009,7 @@ export class SessionCreationStore {
         ...(retained.controllerPid !== undefined
           ? { controllerPid: retained.controllerPid }
           : {}),
-        ...(nativeNamespace
-          ? { nativeNamespace: validateNativeSessionNamespace(nativeNamespace) }
-          : {}),
+        ...(nativeNamespace ? { nativeNamespace } : {}),
         ...(failure ? { failure } : {}),
         ...(failureDetail
           ? { failureDetail: failureDetail.slice(0, 512) }

@@ -100,7 +100,7 @@
       "maxLines": 1722
     },
     "packages/server/src/services/ProjectQueueService.ts": {
-      "maxLines": 1532
+      "maxLines": 1530
     },
     "packages/server/src/services/SecurityClientService.ts": {
       "maxLines": 1748

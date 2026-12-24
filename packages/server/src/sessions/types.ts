@@ -491,7 +491,8 @@ export interface ISessionReader {
    *
    * Most providers can use the physical sessionDir directly, but Codex
    * shares a single root session directory across many projects and relies on
-   * reader-level filtering. Such a reader should return a key that also includes the logical project scope to avoid cache/index contamination.
+   * reader-level filtering. Such a reader should return a key that also includes
+   * the logical project scope to avoid cache/index contamination.
    */
   getIndexScopeKey?(sessionDir: string): string;
 }

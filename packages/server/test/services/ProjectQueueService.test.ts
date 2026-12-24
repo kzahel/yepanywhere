@@ -7,6 +7,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { UNSUPPORTED_PROVIDER_MESSAGE } from "../../src/sdk/providers/unsupported-provider.js";
 import {
   ProjectQueueService,
   ProjectQueueValidationError,
@@ -936,6 +937,68 @@ describe("ProjectQueueService", () => {
       expect(items[1]?.lastError).toContain("no longer spells /clearloop");
       expect(items[2]?.lastError).toContain("cannot target a new session");
     });
+  });
+
+  it("keeps items for a removed provider as failed, with their text", async () => {
+    const stored = (id: string, target: object) => ({
+      id,
+      projectId,
+      projectPath: "/tmp/project-queue",
+      target,
+      message: { text: `text of ${id}` },
+      createdAt: "2026-06-01T00:00:00.000Z",
+      updatedAt: "2026-06-01T00:00:00.000Z",
+      status: "queued",
+    });
+    const targets = {
+      existing: {
+        type: "existing-session",
+        sessionId: "session-1",
+        provider: "gemini",
+      },
+      created: {
+        type: "new-session",
+        provider: "gemini-acp",
+        model: "gemini-3-pro",
+      },
+    };
+    await fs.writeFile(
+      path.join(testDir, "project-queues.json"),
+      JSON.stringify({
+        version: 3,
+        items: [
+          ...Object.entries(targets).map(([id, target]) => stored(id, target)),
+          stored("supported", { type: "new-session", provider: "claude" }),
+        ],
+      }),
+    );
+    const failed = Object.entries(targets).map(([id, target]) => ({
+      id,
+      status: "failed",
+      lastError: UNSUPPORTED_PROVIDER_MESSAGE,
+      target,
+      message: { text: `text of ${id}` },
+    }));
+
+    const service = await createService();
+    expect(service.listProject(projectId).items).toMatchObject([
+      ...failed,
+      { id: "supported", status: "queued" },
+    ]);
+
+    // A retry keeps the provider name, so dispatch refuses it, and a restart
+    // before that dispatch fails it again.
+    await service.retryItem(projectId, "created");
+    expect((await createService()).listProject(projectId).items).toMatchObject([
+      ...failed,
+      { id: "supported", status: "queued" },
+    ]);
+    expect(await service.deleteItem(projectId, "created")).toBe(true);
+    await expect(
+      service.updateItem(projectId, "existing", {
+        target: targets.existing as never,
+      }),
+    ).rejects.toBeInstanceOf(ProjectQueueValidationError);
   });
 
   it("serializes concurrent creates without dropping writes", async () => {

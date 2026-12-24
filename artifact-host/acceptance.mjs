@@ -399,7 +399,6 @@ try {
     YEP_DATA_DIR: data,
     CLAUDE_SESSIONS_DIR: claude,
     CODEX_SESSIONS_DIR: join(temp, "codex"),
-    GEMINI_SESSIONS_DIR: join(temp, "gemini"),
     YEP_PROVIDER_HOST_RUNTIME_DIR: join(temp, "runtime"),
     YEP_PROVIDER_HOST_ENABLED: "false",
     YEP_ARTIFACT_PORT: "0",

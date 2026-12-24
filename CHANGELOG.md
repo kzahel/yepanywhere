@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- Remove the legacy Gemini CLI provider, including read-only viewing of its
+  past sessions. Use Antigravity for Gemini models. Gemini CLI's own files are
+  not deleted.
+
 ## [0.15.1] - 2026-12-04
 
 ### Added

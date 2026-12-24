@@ -350,7 +350,7 @@ function isPermissionRequest(params: unknown): params is PermissionParams {
 
 /** Native ACP transport. No authenticate/logout calls or credential inspection.
  * The retained shared ACP SDK predates this agent's usage_update notifications.
- * Keep this bounded transport local instead of changing frozen Gemini/Grok.
+ * Keep this bounded transport local instead of changing Grok's client.
  */
 export class AntigravityRuntime {
   canAppendSystemPrompt = false;

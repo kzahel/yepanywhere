@@ -16,6 +16,7 @@ import { encodeProjectId } from "../../src/projects/paths.js";
 import { createSessionRelationshipRoutes } from "../../src/routes/session-relationships.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
 import { AuthorizedRelationshipSource } from "../../src/sessions/authorized-relationship-source.js";
+import { isUnsupportedNativeResource } from "../../src/sessions/SessionRelationshipStore.js";
 import { createSessionRelationshipRead } from "../../src/sessions/session-relationship-read.js";
 import { profileSessionRelationships } from "../../src/sessions/SessionRelationshipWriter.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
@@ -153,6 +154,37 @@ async function fixture() {
   };
 }
 
+function v0Fixture(
+  f: Awaited<ReturnType<typeof fixture>>,
+  related: typeof f.read,
+) {
+  const api = new CoreApi(f.writer.serverId, {
+    projects: async () => ({ items: [] }),
+    providers: async () => [],
+    sessions: async () => ({
+      items: [
+        {
+          id: "parent",
+          projectId: f.projectId,
+          provider: "claude",
+          title: "Parent",
+          updatedAt: "2026-11-06T00:00:00Z",
+          state: "not-running",
+        },
+      ],
+    }),
+    relationships: related,
+  });
+  const app = new Hono<{ Variables: { yaPrincipal: Principal } }>();
+  app.use("*", async (c, next) => {
+    c.set("yaPrincipal", SUPERUSER);
+    await next();
+  });
+  app.route("/v0", createV0Routes(api));
+  const path = `/v0/servers/${f.writer.serverId}/sessions/parent/relationships`;
+  return { api, app, path };
+}
+
 it("serves both canonical/native anchors with safe endpoints and independently paged incoming/outgoing evidence", async () => {
   const f = await fixture();
   const app = f.routes();
@@ -221,30 +253,7 @@ it("rejects wrong projects, unknown sessions, invalid queries and another API ge
 it("adds opt-in v0 related pages without changing legacy receipt pagination or peer/limited provenance", async () => {
   const f = await fixture();
   const related = vi.fn(f.read);
-  const api = new CoreApi(f.writer.serverId, {
-    projects: async () => ({ items: [] }),
-    providers: async () => [],
-    sessions: async () => ({
-      items: [
-        {
-          id: "parent",
-          projectId: f.projectId,
-          provider: "claude",
-          title: "Parent",
-          updatedAt: "2026-11-06T00:00:00Z",
-          state: "not-running",
-        },
-      ],
-    }),
-    relationships: related,
-  });
-  const app = new Hono<{ Variables: { yaPrincipal: Principal } }>();
-  app.use("*", async (c, next) => {
-    c.set("yaPrincipal", SUPERUSER);
-    await next();
-  });
-  app.route("/v0", createV0Routes(api));
-  const path = `/v0/servers/${f.writer.serverId}/sessions/parent/relationships`;
+  const { api, app, path } = v0Fixture(f, related);
   const legacy = await (await app.request(`${path}?cursor=0&limit=1`)).json();
   expect(legacy).toEqual({
     sessionId: "parent",
@@ -317,6 +326,115 @@ it("adds opt-in v0 related pages without changing legacy receipt pagination or p
   await expect(
     api.read("relationships", reader, { sessionId: "parent" }),
   ).rejects.toMatchObject({ code: "forbidden" });
+});
+
+it("withholds sessions and native children of a removed provider from supported pages", async () => {
+  const f = await fixture();
+  const removed = parseYaSessionId("removed");
+  f.db.transaction(() =>
+    f.metadata.identities.allocateWithinTransaction({
+      sessionId: removed,
+      projectId: f.projectId,
+      provider: "claude",
+      createdAt: "2026-11-06T00:00:00Z",
+    }),
+  );
+  const native = (id: string) =>
+    ({
+      kind: "native",
+      serverId: f.writer.serverId,
+      native: nativeSessionRef("claude", f.root, parseNativeSessionId(id)),
+    }) as const;
+  const observation = {
+    producer: "removed-provider",
+    sourceKey: "removed-provider",
+    sourceVersion: "1",
+    extractorVersion: 1,
+    observedAt: "2026-11-06T00:00:00Z",
+  };
+  const parent = f.writer.session("parent");
+  f.writer.index.record(observation, [
+    {
+      type: "created_session",
+      source: parent,
+      target: f.writer.session(removed),
+      recordKey: "created",
+      trust: "local-authenticated",
+    },
+    {
+      type: "launched_harness",
+      source: parent,
+      target: native("removed-target"),
+      recordKey: "launched",
+      trust: "command-observed",
+    },
+    {
+      type: "launched_harness",
+      source: native("removed-source"),
+      target: parent,
+      recordKey: "launched-by",
+      trust: "command-observed",
+    },
+  ]);
+  // Only an earlier version could write these names, so restore them in place.
+  for (const sql of [
+    "UPDATE session_identities SET provider = 'gemini-acp' WHERE session_id = 'removed'",
+    `UPDATE session_relationship_edges SET source = replace(source, '"claude"', '"gemini"'), target = replace(target, '"claude"', '"gemini"') WHERE source LIKE '%removed-%' OR target LIKE '%removed-%'`,
+  ]) {
+    const statement = f.db.prepare(sql);
+    statement.run();
+    statement.finalize();
+  }
+  const stored = f.writer.index.list({ resource: parent }).edges;
+  expect(
+    stored.filter((edge) =>
+      [edge.source, edge.target].some(isUnsupportedNativeResource),
+    ),
+  ).toHaveLength(2);
+  expect(() =>
+    f.writer.index.record(observation, [
+      {
+        ...stored.find((edge) => edge.target.kind === "native")!,
+        recordKey: "new",
+        trust: "command-observed",
+      },
+    ]),
+  ).toThrow("Unsupported relationship native family");
+
+  const supported = ["forked_from", "launched_harness", "provider_child"];
+  // One row per page also crosses every withheld edge with a cursor.
+  const walk = async (page: (cursor?: string) => Promise<Response>) => {
+    const types: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const response = await page(cursor);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const body = await response.json();
+      const related = body.related ?? body;
+      types.push(
+        ...related.relationships.map((row: { type: string }) => row.type),
+      );
+      cursor = related.nextCursor ?? undefined;
+    } while (cursor);
+    return types.sort();
+  };
+  const http = f.routes();
+  expect(
+    await walk(async (cursor) =>
+      http.request(`${f.path}?limit=1${cursor ? `&cursor=${cursor}` : ""}`),
+    ),
+  ).toEqual(supported);
+  const v0 = v0Fixture(f, f.read);
+  expect(
+    await walk(async (cursor) =>
+      v0.app.request(
+        `${v0.path}?includeRelated=true&relatedLimit=1${cursor ? `&relatedCursor=${cursor}` : ""}`,
+      ),
+    ),
+  ).toEqual(supported);
+  expect(
+    (await http.request(f.path.replace("/parent/", "/removed/"))).status,
+  ).toBe(404);
 });
 
 it("mounts the production route on the required profile database without a provider or transcript", async () => {

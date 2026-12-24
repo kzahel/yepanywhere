@@ -33,8 +33,11 @@ import type {
 } from "../uploads/AttachmentStagingService.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import {
+  assertTargetProviderSupported,
   isRecord,
+  normalizeStoredTarget,
   normalizeTarget,
+  optionalNonNegativeInteger,
   optionalPermissionMode,
   optionalString,
   ProjectQueueValidationError,
@@ -107,12 +110,6 @@ function applyLaunchPolicy(
 ): void {
   const refusal = policy?.(draft);
   if (refusal) throw new ProjectQueueLaunchRefusedError(refusal);
-}
-
-function optionalNonNegativeInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0
-    ? value
-    : undefined;
 }
 
 function errorMessage(error: unknown): string {
@@ -504,13 +501,14 @@ function normalizeProjectQueueItem(
           "queued";
     let lastError = optionalString(raw.lastError, "lastError");
 
-    const target = normalizeTarget(raw.target);
+    const target = normalizeStoredTarget(raw.target);
     let message = normalizeMessage(raw.message);
     try {
       message = withDerivedYaCommand(target, message);
+      assertTargetProviderSupported(target);
     } catch (error) {
-      // Kept rather than dropped so the user can edit it; dispatch refuses
-      // the same inconsistency if it is retried unchanged.
+      // Kept rather than dropped so the user can still read or edit it;
+      // dispatch refuses the same inconsistency if it is retried unchanged.
       if (!(error instanceof ProjectQueueValidationError)) throw error;
       status = "failed";
       lastError = error.message;

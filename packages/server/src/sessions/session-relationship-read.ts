@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 import { CoreApiError } from "../core-api/errors.js";
 import { relationshipGraphPageSchema } from "../core-api/relationship-graph-contracts.js";
+import { isUnsupportedProvider } from "../sdk/providers/unsupported-provider.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type {
   AuthorizedRelationshipQuerySource,
@@ -86,7 +87,14 @@ export function createSessionRelationshipRead(deps: {
     resource: RelationshipResource,
   ): Extract<SessionRelationshipEndpoint, { kind: "session" }> | undefined => {
     const identity = identityFor(resource);
-    if (!identity || isDeleted(identity.sessionId)) return;
+    // A removed provider's session is no longer readable, so it is neither an
+    // anchor nor an endpoint of a supported session's page.
+    if (
+      !identity ||
+      isUnsupportedProvider(identity.provider) ||
+      isDeleted(identity.sessionId)
+    )
+      return;
     return {
       kind: "session",
       serverId: deps.serverId,

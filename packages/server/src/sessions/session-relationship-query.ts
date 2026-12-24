@@ -1,8 +1,9 @@
-import type {
-  RelationshipEvidence,
-  RelationshipResource,
-  SessionRelationshipStore,
-  StoredRelationship,
+import {
+  isUnsupportedNativeResource,
+  type RelationshipEvidence,
+  type RelationshipResource,
+  type SessionRelationshipStore,
+  type StoredRelationship,
 } from "./SessionRelationshipStore.js";
 
 export type RelationshipQuerySource = Pick<
@@ -138,6 +139,10 @@ export function projectRelationshipBatch<T, E>(
   const verify: (() => ProjectedRelationship<T, E> | undefined)[] = [];
   let withheld = false;
   for (const edge of edges) {
+    if ([edge.source, edge.target].some(isUnsupportedNativeResource)) {
+      withheld = true;
+      continue;
+    }
     const source = access.endpoint(edge.source, edge, "source");
     if (source === undefined) {
       withheld = true;

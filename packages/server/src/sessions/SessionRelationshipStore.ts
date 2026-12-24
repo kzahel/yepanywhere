@@ -1,6 +1,7 @@
 import { RelationshipBatchReader } from "./session-relationship-batch-read.js";
 import { createHash } from "node:crypto";
 import {
+  NATIVE_SESSION_FAMILIES,
   nativeSessionRef,
   parseNativeSessionId,
   parseYaSessionId,
@@ -103,6 +104,20 @@ function bounded(value: string, max: number): string {
   return value;
 }
 
+/**
+ * A stored edge can name a native family this version removed. It decodes and
+ * encodes as stored so reads and cursors keep working; projections withhold it
+ * and new facts may not name one.
+ */
+export function isUnsupportedNativeResource(
+  resource: RelationshipResource,
+): boolean {
+  return (
+    resource.kind === "native" &&
+    !NATIVE_SESSION_FAMILIES.includes(resource.native.family)
+  );
+}
+
 /** Tuple encoding avoids delimiter collisions; no parallel identity registry. */
 export function relationshipResourceKey(
   resource: RelationshipResource,
@@ -114,11 +129,13 @@ export function relationshipResourceKey(
       server,
       parseYaSessionId(resource.sessionId),
     ]);
-  const native = nativeSessionRef(
-    resource.native.family,
-    resource.native.storageScope,
-    parseNativeSessionId(resource.native.id),
-  );
+  const native = isUnsupportedNativeResource(resource)
+    ? resource.native
+    : nativeSessionRef(
+        resource.native.family,
+        resource.native.storageScope,
+        parseNativeSessionId(resource.native.id),
+      );
   return JSON.stringify([
     "native",
     server,
@@ -129,16 +146,19 @@ export function relationshipResourceKey(
 }
 export function decodeRelationshipResource(key: string): RelationshipResource {
   const parts = JSON.parse(key) as string[];
-  return parts[0] === "session"
-    ? { kind: "session", serverId: parts[1]!, sessionId: parts[2]! }
+  if (parts[0] === "session")
+    return { kind: "session", serverId: parts[1]!, sessionId: parts[2]! };
+  const native: NativeSessionRef = {
+    family: parts[2] as NativeSessionRef["family"],
+    storageScope: parts[3]!,
+    id: parseNativeSessionId(parts[4]),
+  };
+  const resource = { kind: "native" as const, serverId: parts[1]!, native };
+  return isUnsupportedNativeResource(resource)
+    ? resource
     : {
-        kind: "native",
-        serverId: parts[1]!,
-        native: nativeSessionRef(
-          parts[2] as NativeSessionRef["family"],
-          parts[3]!,
-          parseNativeSessionId(parts[4]),
-        ),
+        ...resource,
+        native: nativeSessionRef(native.family, native.storageScope, native.id),
       };
 }
 function metadataJson(metadata: RelationshipMetadata = {}): string {
@@ -295,6 +315,8 @@ export class SessionRelationshipStore {
     for (const fact of facts) {
       if (!SESSION_RELATIONSHIP_TYPES.includes(fact.type))
         throw new Error("Unknown relationship type");
+      if ([fact.source, fact.target].some(isUnsupportedNativeResource))
+        throw new Error("Unsupported relationship native family");
       const source = relationshipResourceKey(fact.source);
       const target = relationshipResourceKey(fact.target);
       if (source === target)
