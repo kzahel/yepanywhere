@@ -193,9 +193,9 @@ The memo shortcut checks its key combination before reading composer visibility;
 ordinary typing must not force layout for that unrelated shortcut.
 
 In New Session, the recording surface says **Tap here to stop & start session**.
-It creates the session, uploads the WAV, then submits the typed draft and
-optional transcript as the first turn. Upload failure retains the take for
-retry; Cancel preserves the typed draft and removes the pending take.
+It uploads the WAV, then starts the session with the typed draft and optional
+transcript as the first turn. Upload failure retains the take for retry; Cancel
+preserves the typed draft and removes the pending take.
 
 The large waveform surface, captioned **Tap anywhere here to stop & send**,
 commits the take. Restart discards the take and begins again; Cancel discards
