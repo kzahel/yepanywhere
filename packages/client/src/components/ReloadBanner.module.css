@@ -49,7 +49,7 @@
   align-self: center;
 }
 
-.banner:has(.manualRestart) > :last-child {
+.banner.withManualRestart > :last-child {
   flex-shrink: 0;
 }
 
@@ -128,15 +128,15 @@
    * the actions on a row of their own, rather than stacking the buttons and
    * truncating the status.
    */
-  .banner:has(> :nth-child(2) > :nth-child(2)) {
+  .banner.withSeveralActions {
     flex-wrap: wrap;
   }
 
-  .banner:has(> :nth-child(2) > :nth-child(2)) > :first-child {
+  .banner.withSeveralActions > :first-child {
     flex: 1 1 0;
   }
 
-  .banner:has(> :nth-child(2) > :nth-child(2)) > :nth-child(2) {
+  .banner.withSeveralActions > :nth-child(2) {
     order: 1;
     flex: 1 0 100%;
     flex-wrap: nowrap;

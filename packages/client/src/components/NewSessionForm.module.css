@@ -706,7 +706,12 @@
   max-width: min(1200px, 100%);
 }
 
-/* The dialog body yields to the editor; the dialog's own Cancel stays. */
+/* The dialog body yields to the editor; the dialog's own Cancel stays. The
+   dialog marks which of its parts yield and which holds this form. */
+[data-full-pane-yields] {
+  display: contents;
+}
+
 [data-modal-content] > :has(.fullPane) {
   display: flex;
   box-sizing: border-box;
@@ -716,11 +721,11 @@
   overflow: hidden;
 }
 
-[data-modal-content] > :has(.fullPane) > :not(:has(.fullPane)) {
+[data-modal-content] > :has(.fullPane) > [data-full-pane-yields] {
   display: none;
 }
 
-[data-modal-content] > :has(.fullPane) > :has(.fullPane) {
+[data-modal-content] > :has(.fullPane) > [data-full-pane-host] {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;

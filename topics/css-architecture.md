@@ -93,13 +93,19 @@ A comma sibling does not scope the reference. Cross-owner React boundaries use
 supported props or narrowly scoped data attributes; `[data-modal-frame]:has(.content)`
 expresses a local dialog relationship without guessing module hashes.
 
+When `:has()` decides the style of a descendant or sibling, name that element
+by class, attribute, ID or tag: `.a:has(.b) > [data-part]`, never
+`.a:has(.b) > :first-child`. Chromium answers the second form by recalculating
+the style of the whole page for every element inserted anywhere in it, about
+100 ms each in a transcript of 86,000 elements, whether or not `.a` exists.
+
 ## Checks and exceptions
 
 All enforcing checks run in `pnpm lint`:
 
 | Check | Enforces |
 | --- | --- |
-| `css:check` | Exactly the three purpose globals; purpose rules and counted contexts; no undefined `var(--name)` reads. |
+| `css:check` | Exactly the three purpose globals; purpose rules and counted contexts; no undefined `var(--name)` reads; no `:has()` styling unidentified elements. |
 | `css:hooks` | Production emission and supported values for CSS data/custom ARIA selectors. |
 | `css:classes` | No literal/template class names or class selectors beyond declared families and counted exceptions. |
 | `css:unused` / `css:modules:check` | Exact global liveness and production module/interop contracts. |

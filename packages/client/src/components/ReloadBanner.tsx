@@ -231,6 +231,8 @@ export function ReloadBanner({
     onRestartWhenSafe &&
     unsafeToRestart &&
     !hasScheduledRestart;
+  const canCancelSafeRestart = hasScheduledRestart && onCancelSafeRestart;
+  const showManualRestart = target === "backend" && manualRestartNotice;
   const activeBlockers = safeRestartState
     ? blockerCount(safeRestartState.blockers, "active-sessions")
     : 0;
@@ -356,7 +358,14 @@ export function ReloadBanner({
       elevated
       tone={showWarning || reloadProblem ? "error" : "warning"}
       role="status"
-      className={styles.banner}
+      className={[
+        styles.banner,
+        (canScheduleSafeRestart || canCancelSafeRestart) &&
+          styles.withSeveralActions,
+        showManualRestart && styles.withManualRestart,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-reload-banner=""
       onDismiss={handleDismissClick}
       dismissLabel={t("reloadBannerDismiss")}
@@ -388,7 +397,7 @@ export function ReloadBanner({
               </span>
             </Button>
           )}
-          {hasScheduledRestart && onCancelSafeRestart && (
+          {canCancelSafeRestart && (
             <Button
               className={styles.button}
               onClick={handleCancelSafeRestartClick}
@@ -426,7 +435,7 @@ export function ReloadBanner({
           )}
         </span>
       )}
-      {target === "backend" && manualRestartNotice && (
+      {showManualRestart && (
         <span className={styles.manualRestart}>
           <DevManualRestartText notice={manualRestartNotice} />
         </span>

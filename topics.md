@@ -527,3 +527,4 @@
 - performance-contract - Durable performance stance (asymptotic flatness + user-visible budgets superseding Plan 190's CPU-per-write micro-targets), Tier-1/Tier-2 provider contracts, three-layer PR/nightly/live-host enforcement, and Plan 204 cleanup.
 - trimmed-session-detail - Experimental session loading without the bodies
   Conversation View hides, with on-demand hydration (plan 199, conversation-view).
+- `tool-row-mount-cost` — page freeze when many tool rows mount: style recalculation, forced layout and per-row measurement.

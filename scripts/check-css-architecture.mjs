@@ -13,6 +13,7 @@ import {
   permittedGlobalStyles,
   ratchetPurposeExceptions,
 } from "./lib/css-global-purposes.mjs";
+import { unboundedHasSelectors } from "./lib/css-unbounded-has.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -38,7 +39,9 @@ The check rejects:
   - global rules outside tokens, base or declared generated families;
   - a new non-module client stylesheet outside the three permitted purposes;
   - a var(--name) read of a custom property that no client source defines,
-    beyond the recorded count for that name.
+    beyond the recorded count for that name;
+  - a :has() that styles descendants or siblings no class, attribute, ID or
+    tag identifies.
 
 Read topics/css-architecture.md before changing the baseline.
 `);
@@ -108,6 +111,16 @@ for (const file of globalFiles) {
   if (!permittedPaths.has(filePath)) {
     errors.push(
       `${filePath}: new non-module stylesheet; use a co-located *.module.css; tokens.css, base.css and generated.css are the only continuing globals`,
+    );
+  }
+}
+
+for (const file of cssFiles) {
+  for (const { line, selector } of unboundedHasSelectors(
+    await readFile(file, "utf8"),
+  )) {
+    errors.push(
+      `${relativePath(file)}:${line}: ${selector} restyles the whole page for every inserted element in Chromium; give the last element a class or data attribute, or set the state as a class`,
     );
   }
 }
