@@ -84,7 +84,7 @@ const PATIENT_RECHECK_MS = 5_000;
  * never exits (a dev server started in the background) must not hold the
  * loop forever; past this the rewind stops the process and its tasks.
  */
-export const CLEARLOOP_BACKGROUND_HOLD_MAX_MS = 30 * 60_000;
+const CLEARLOOP_BACKGROUND_HOLD_MAX_MS = 30 * 60_000;
 
 /** Consecutive failed attempts at one iteration before the loop gives up. */
 export const CLEARLOOP_MAX_CONSECUTIVE_FAILURES = 3;

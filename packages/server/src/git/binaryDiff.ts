@@ -33,7 +33,7 @@ export async function gitDiffReportsBinary(
   return numstatReportsBinary(stdout);
 }
 
-export function numstatReportsBinary(stdout: string): boolean {
+function numstatReportsBinary(stdout: string): boolean {
   for (const record of stdout.split("\0")) {
     if (record.startsWith("-\t-\t")) {
       return true;

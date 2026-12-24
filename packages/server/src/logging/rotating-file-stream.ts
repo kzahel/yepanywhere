@@ -2,9 +2,9 @@ import * as fs from "node:fs";
 import { Writable } from "node:stream";
 
 /** Size of the live file before it rotates. */
-export const LOG_FILE_MAX_BYTES = 100 * 1024 * 1024;
+const LOG_FILE_MAX_BYTES = 100 * 1024 * 1024;
 /** Rotated files kept beside the live one (`<file>.1` is the newest). */
-export const LOG_FILE_KEEP = 2;
+const LOG_FILE_KEEP = 2;
 
 export interface RotatingFileStreamOptions {
   maxBytes?: number;

@@ -123,9 +123,7 @@ async function hasWorkingTreeMarker(directory: string): Promise<boolean> {
  * needs a nonempty `gitdir:` pointer; an unrelated empty marker is not enough
  * to make every descendant part of a working tree.
  */
-export async function enclosingWorkingTree(
-  path: string,
-): Promise<string | null> {
+async function enclosingWorkingTree(path: string): Promise<string | null> {
   for (let directory = resolve(path); ; directory = dirname(directory)) {
     if (await hasWorkingTreeMarker(directory)) return directory;
     if (directory === dirname(directory)) return null;

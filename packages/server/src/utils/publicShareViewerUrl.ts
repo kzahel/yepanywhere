@@ -16,12 +16,6 @@ export function getDefaultPublicShareViewerBaseUrl(): string {
   return buildYaClientPublicShareBaseUrl(DEFAULT_YA_CLIENT_BASE_URL);
 }
 
-export function normalizePublicShareViewerBaseUrl(raw: string): string {
-  return buildYaClientPublicShareBaseUrl(
-    normalizeYaClientBaseUrlFromShareViewerUrl(raw),
-  );
-}
-
 export function resolveYaClientBaseUrl(
   configured?: string | null,
   legacyShareViewerBaseUrl?: string | null,

@@ -18,7 +18,7 @@ export const ROUTER_POOL_GRACE_MS = 1_000;
  * exactly one connected router. Its message names routers and the remedy,
  * so callers pass it through instead of substituting generic text.
  */
-export class RouterTargetUnresolved extends RouterUnavailable {}
+class RouterTargetUnresolved extends RouterUnavailable {}
 
 /**
  * The receipt failure code for a refusal to resolve an unpinned router,

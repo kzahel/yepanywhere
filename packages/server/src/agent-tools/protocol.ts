@@ -3,8 +3,6 @@ import {
   type SessionClientView,
 } from "@yep-anywhere/shared";
 
-/** Own-session protocol; independent of the browser API and provider protocol. */
-export const AGENT_SELF_VERSION = 1;
 export const AGENT_SELF_PATH = "/v1/self";
 export const AGENT_VIEW_PATH = "/v1/view";
 export const AGENT_SELF_MAX_BYTES = 64 * 1024;

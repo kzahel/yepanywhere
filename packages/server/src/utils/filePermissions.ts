@@ -4,7 +4,7 @@ import { userInfo } from "node:os";
 import { promisify } from "node:util";
 
 export const OWNER_READ_WRITE_FILE_MODE = 0o600;
-export const OWNER_READ_WRITE_DIRECTORY_MODE = 0o700;
+const OWNER_READ_WRITE_DIRECTORY_MODE = 0o700;
 
 export type OwnerOnlyPathKind = "file" | "directory";
 

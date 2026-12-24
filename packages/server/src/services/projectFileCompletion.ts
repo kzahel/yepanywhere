@@ -29,7 +29,7 @@ const MAX_TOTAL_RETAINED_BYTES = 256 * 1024 * 1024;
 const MAX_ACTIVE_QUERIES = 8;
 
 /** An inventory path, and whether Git's index lists it. */
-export interface InventoryEntry extends ProjectFileCompletionEntry {
+interface InventoryEntry extends ProjectFileCompletionEntry {
   tracked: boolean;
 }
 

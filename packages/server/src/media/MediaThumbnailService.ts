@@ -20,7 +20,7 @@ const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 export const MEDIA_THUMB_CACHE_CONTROL = "private, max-age=86400";
 
 /** Limits how many sizes of one image the cache can hold. */
-export function thumbnailWidthBucket(width: number): number {
+function thumbnailWidthBucket(width: number): number {
   if (!Number.isFinite(width)) return 360;
   if (width <= 300) return 240;
   if (width <= 420) return 360;

@@ -146,7 +146,7 @@ export async function augmentEditToolUsesInMessage(
   }
 }
 
-export async function augmentWriteToolUsesInMessage(
+async function augmentWriteToolUsesInMessage(
   message: Record<string, unknown>,
   onError?: FinalizedMessageAugmentErrorHandler,
   lookup?: HostPathLookupOptions,
@@ -197,7 +197,7 @@ export async function augmentWriteToolUsesInMessage(
   }
 }
 
-export async function augmentExitPlanModeAndReadResultsInMessage(
+async function augmentExitPlanModeAndReadResultsInMessage(
   message: Record<string, unknown>,
   onError?: FinalizedMessageAugmentErrorHandler,
   lookup?: HostPathLookupOptions,

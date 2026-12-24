@@ -54,7 +54,7 @@ const SPACE = cls("space");
 const TAIL = cls("surrogate-tail");
 
 /** Multi-letter words that are function names inside math. */
-export const FUNCTION_NAMES: ReadonlySet<string> = new Set(
+const FUNCTION_NAMES: ReadonlySet<string> = new Set(
   "sin cos tan sec csc cot sinh cosh tanh arcsin arccos arctan log ln lg exp lim max min sup inf det dim arg ker deg gcd lcm mod Re Im Pr tr sgn argmax argmin softmax erf var cov".split(
     " ",
   ),
@@ -331,10 +331,7 @@ export function encodeUnicodeMathParams(
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
 /** Per-character probability that the character belongs to math. */
-export function mathScores(
-  params: UnicodeMathParams,
-  text: string,
-): Float64Array {
+function mathScores(params: UnicodeMathParams, text: string): Float64Array {
   const { cls: classes, cps, left, right } = unicodeMathFeatures(text);
   const n = classes.length;
   const h = new Float64Array(n);
@@ -409,7 +406,7 @@ export interface MathThresholds {
 }
 
 /** Precision-first operating point selected on the development sets. */
-export const DEFAULT_MATH_THRESHOLDS: MathThresholds = { high: 0.98, low: 0.5 };
+const DEFAULT_MATH_THRESHOLDS: MathThresholds = { high: 0.98, low: 0.5 };
 
 /**
  * Math regions in `text` as [start, end) UTF-16 offsets: maximal runs of

@@ -104,9 +104,9 @@ export interface SafeMarkdownRenderOptions
  * document's `root` or `app` cannot collide with or clobber the page's own
  * elements.
  */
-export const DOCUMENT_ANCHOR_ID_PREFIX = "user-content-";
+const DOCUMENT_ANCHOR_ID_PREFIX = "user-content-";
 
-export interface DocumentAnchorOptions {
+interface DocumentAnchorOptions {
   /**
    * Base heading slugs of the same document's earlier text, in order, when
    * the document is rendered in parts; duplicate headings then keep the ids
@@ -1785,9 +1785,7 @@ export function renderSafeMarkdown(
 export {
   getExtension as getLocalPathExtension,
   isLocalFilePath,
-  localFileApiUrl,
   localMediaApiUrl,
-  localResourceDataAttributes,
   renderLocalFileLink,
   renderLocalFileLinkOpen,
   renderLocalMediaLink,

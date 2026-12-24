@@ -421,7 +421,7 @@ const releasePublishers: Record<string, string | undefined> = {
 };
 
 /** The operator's publisher override, else the official release signer. */
-export function installationPublisher(
+function installationPublisher(
   platform: string,
   environment: NodeJS.ProcessEnv,
 ) {
@@ -433,7 +433,7 @@ export function installationPublisher(
 }
 
 /** Standard locations in preference order; YEP_MC_APP is the only one if set. */
-export function installationCandidates(
+function installationCandidates(
   platform: string,
   environment: NodeJS.ProcessEnv,
 ): string[] {

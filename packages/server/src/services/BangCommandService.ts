@@ -34,7 +34,7 @@ const MAX_BANG_OBJECTS_PER_SESSION = 100;
 const MAX_ACTIVE_BANG_COMMANDS_PER_SESSION = 4;
 const DEFAULT_LOGIN_STARTUP_TIMEOUT_MS = 30_000;
 const LOGIN_STARTUP_HELD_MAX_BYTES = 64 * 1024;
-export const BANG_OUTPUT_READ_MAX_BYTES = 2 * 1024 * 1024;
+const BANG_OUTPUT_READ_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
  * Agent-session identity markers scrubbed from the child environment so a

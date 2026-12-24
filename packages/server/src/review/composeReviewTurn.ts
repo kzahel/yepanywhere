@@ -32,7 +32,7 @@ export interface ComposeReviewTurnInput {
   followUp?: boolean;
 }
 
-export const READ_CURRENT_STATE_INSTRUCTION =
+const READ_CURRENT_STATE_INSTRUCTION =
   "Read the current file state for each referenced line rather than trusting " +
   "the quoted snippets — the tree may have changed since these comments were " +
   "written.";

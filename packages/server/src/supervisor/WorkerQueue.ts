@@ -22,7 +22,7 @@ export type SessionStartedCallback = (
 export type QueuedRequestType = "new-session" | "resume-session";
 
 /** Result when a queued request is processed */
-export type QueuedRequestResult =
+type QueuedRequestResult =
   | { status: "started"; processId: string }
   | { status: "cancelled"; reason: string };
 

@@ -73,7 +73,7 @@ let markdownHtmlOwner = createMarkdownHtmlOwner();
 let fileExistsIdentityClock = 0;
 let fileExistsIdentities = new WeakMap<(...args: never[]) => unknown, number>();
 
-export type MarkdownAugmentCacheResult = "hit" | "joined" | "miss";
+type MarkdownAugmentCacheResult = "hit" | "joined" | "miss";
 
 /** `unretainedReason` is present exactly when `retained` is false. */
 export type MarkdownAugmentCacheObserver = (

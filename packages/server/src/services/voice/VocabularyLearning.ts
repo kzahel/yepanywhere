@@ -64,9 +64,7 @@ function parseEpsilonMs(env: NodeJS.ProcessEnv): number {
  * with compaction so a rebuilt filter fingerprints exactly what the counting
  * path fingerprinted; two copies of this would silently stop agreeing.
  */
-export function vocabularyMessage(
-  message: Message,
-): VocabularyMessage | undefined {
+function vocabularyMessage(message: Message): VocabularyMessage | undefined {
   const timestamp = Date.parse(message.timestamp ?? "");
   if (!Number.isFinite(timestamp)) return undefined;
   if (message.type !== "user" && message.type !== "assistant") return undefined;

@@ -26,9 +26,6 @@ import {
 export {
   RouterUnavailable,
   RouterRefusedBeforeProvider,
-  defaultRouterSocket,
-  validateRouterSocket,
-  routerRequest,
 } from "./agent-auth-router-control.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";

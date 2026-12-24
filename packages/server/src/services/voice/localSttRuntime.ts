@@ -4,18 +4,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-export const execFileAsync = promisify(execFile);
+const execFileAsync = promisify(execFile);
 
 export const PIXI_COMMAND = "pixi";
 export const PIXI_STT_ENV = "stt";
 export const PIXI_NEMO_ENV = "stt-nemo";
-export const PIXI_PYTHON_ARGS = [
-  "run",
-  "--frozen",
-  "-e",
-  PIXI_STT_ENV,
-  "python",
-];
 export const LOCAL_STT_BOOTSTRAP_TIMEOUT_MS = 20 * 60_000;
 
 export function localSttEnv(): NodeJS.ProcessEnv {
@@ -29,14 +22,11 @@ export function localSttEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-export function localSttReadyHint(
-  task: string,
-  environment = PIXI_STT_ENV,
-): string {
+function localSttReadyHint(task: string, environment = PIXI_STT_ENV): string {
   return `Run \`pixi run -e ${environment} ${task}\` from the YA checkout, then restart YA.`;
 }
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let value = bytes;
   let unit = 0;

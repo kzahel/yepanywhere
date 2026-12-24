@@ -57,7 +57,7 @@ export interface SubscriptionState {
 }
 
 /** Push notification payload types */
-export type PushPayloadType =
+type PushPayloadType =
   | "pending-input"
   | "session-halted"
   | "project-inactive"
@@ -116,13 +116,13 @@ export interface DismissPayload extends BasePushPayload {
 }
 
 /** Test notification urgency levels */
-export type TestNotificationUrgency = "normal" | "persistent" | "silent";
+type TestNotificationUrgency = "normal" | "persistent" | "silent";
 
 /** Web Push protocol delivery urgency values. */
 export type PushDeliveryUrgency = "very-low" | "low" | "normal" | "high";
 
 /** Test notification */
-export interface TestPayload extends BasePushPayload {
+interface TestPayload extends BasePushPayload {
   type: "test";
   message: string;
   /** Controls notification behavior: normal (auto-dismiss), persistent (stays visible), silent (no sound) */

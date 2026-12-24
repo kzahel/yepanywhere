@@ -5,7 +5,7 @@ import { RouterUnavailable } from "./agent-auth-router-control.js";
 const BINDING_TRANSPORT = "binding-transport-v1";
 
 const AUTH_METHODS = ["bearer", "aar-gateway-header"] as const;
-export type RouterAuthMethod = (typeof AUTH_METHODS)[number];
+type RouterAuthMethod = (typeof AUTH_METHODS)[number];
 
 /** A binding's checked transport, as URLs on the validated inference origin. */
 export interface RouterTransport {

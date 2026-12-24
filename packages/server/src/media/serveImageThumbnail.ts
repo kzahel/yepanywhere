@@ -97,7 +97,7 @@ export function thumbnailResponse(
  * not resized, an oversized or unreadable image, or a full render queue. Call
  * it only after the route has authorized the original.
  */
-export async function serveImageThumbnail(
+async function serveImageThumbnail(
   c: Context,
   thumbnails: MediaThumbnailService | undefined,
   source: ThumbnailSource,

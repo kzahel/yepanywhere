@@ -36,7 +36,7 @@ export async function removeOwnedAtomicControlTemps(
   }
 }
 
-export class PublicShareAtomicWriteError extends Error {
+class PublicShareAtomicWriteError extends Error {
   constructor(
     message: string,
     readonly committed: boolean,

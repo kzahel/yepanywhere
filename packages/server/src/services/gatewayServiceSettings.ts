@@ -23,7 +23,7 @@ export interface LegacyGatewaySettings {
 }
 
 /** The entry the legacy keys mirror, given the configured default id. */
-export function defaultGatewayService(
+function defaultGatewayService(
   services: readonly GatewayService[],
   defaultServiceId: string | undefined,
 ): GatewayService | undefined {

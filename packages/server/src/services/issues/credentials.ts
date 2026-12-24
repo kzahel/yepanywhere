@@ -21,7 +21,7 @@ const run = promisify(execFile);
  * where a developer machine usually keeps its token and asking costs one local
  * process.
  */
-export const ISSUE_CREDENTIAL_ENV: Record<IssueCredentialProvider, string[]> = {
+const ISSUE_CREDENTIAL_ENV: Record<IssueCredentialProvider, string[]> = {
   github: ["YEP_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"],
   jira: ["YEP_JIRA_API_TOKEN", "JIRA_API_TOKEN", "ATLASSIAN_API_TOKEN"],
 };

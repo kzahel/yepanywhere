@@ -52,7 +52,7 @@ class UnsupportedHostAwakeBackend implements HostAwakeBackend {
   }
 }
 
-export function createHostAwakeBackend(
+function createHostAwakeBackend(
   platform: NodeJS.Platform = process.platform,
 ): HostAwakeBackend {
   if (platform === "darwin") return new MacHostAwakeBackend();

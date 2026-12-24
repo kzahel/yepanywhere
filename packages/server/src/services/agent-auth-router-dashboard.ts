@@ -20,7 +20,7 @@ import {
   validateRouterSocket,
 } from "./agent-auth-router-control.js";
 
-export const DASHBOARD_TELEMETRY_CAPABILITY = "dashboard-telemetry-v1";
+const DASHBOARD_TELEMETRY_CAPABILITY = "dashboard-telemetry-v1";
 const DASHBOARD_MAX_BYTES = 4 * 1024 * 1024;
 const STREAM_HEADER_TIMEOUT_MS = 15_000;
 const STREAM_MAX_FRAME_BYTES = 4 * 1024 * 1024;
@@ -40,12 +40,12 @@ export type OverviewNormalizer = (
   info: RouterInfo,
 ) => AgentAuthRouterOverview;
 
-export interface DashboardStreamOpenResult {
+interface DashboardStreamOpenResult {
   supported: true;
   stream: ReadableStream<Uint8Array>;
 }
 
-export interface DashboardStreamUnsupportedResult {
+interface DashboardStreamUnsupportedResult {
   supported: false;
 }
 

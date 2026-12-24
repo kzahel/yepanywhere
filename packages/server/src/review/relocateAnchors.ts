@@ -39,7 +39,7 @@ export interface RelocatedAnchor {
   moved: boolean;
 }
 
-export interface GoneAnchor {
+interface GoneAnchor {
   status: "gone";
   path: string;
   /** SHA to cite so the agent can find the historical line, when known. */

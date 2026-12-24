@@ -78,12 +78,10 @@ import {
   type RendezSettings,
 } from "./RendezWatchService.js";
 
-export type { FileAccessSettings };
-
 const CURRENT_VERSION = 2;
 export const DEFAULT_SPEECH_AUDIO_RETENTION_MAX_AGE_DAYS = 56;
 export const DEFAULT_SPEECH_AUDIO_RETENTION_MAX_BYTES = 400 * 1024 * 1024;
-export const DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS = 8;
+const DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS = 8;
 export const MIN_SOURCE_REVIEW_RESPONSE_TURNS = 1;
 export const MAX_SOURCE_REVIEW_RESPONSE_TURNS = 32;
 export const MAX_CLAUDE_GATEWAY_START_COMMAND_LENGTH = 10_000;
@@ -98,18 +96,15 @@ export interface SpeechAudioRetentionSettings {
   maxBytes: number;
 }
 
-export const PROJECT_DIRECTORY_STORAGE_VALUES = [
-  "app-data",
-  "project",
-] as const;
+const PROJECT_DIRECTORY_STORAGE_VALUES = ["app-data", "project"] as const;
 export type ProjectDirectoryStorage =
   (typeof PROJECT_DIRECTORY_STORAGE_VALUES)[number];
 
-export const TOOL_RESULT_MEDIA_PRESERVATION_VALUES = [
+const TOOL_RESULT_MEDIA_PRESERVATION_VALUES = [
   "on-demand",
   "preserve",
 ] as const;
-export type ToolResultMediaPreservation =
+type ToolResultMediaPreservation =
   (typeof TOOL_RESULT_MEDIA_PRESERVATION_VALUES)[number];
 
 /** Server-wide settings */

@@ -2,7 +2,7 @@ import type { ContentBlock, Message } from "../supervisor/types.js";
 
 export const TASK_SNAPSHOT_FIELD = "_taskSnapshot";
 
-export type TaskListStatus =
+type TaskListStatus =
   | "pending"
   | "in_progress"
   | "completed"
@@ -10,7 +10,7 @@ export type TaskListStatus =
   | "cancelled"
   | "unknown";
 
-export interface TaskListSnapshotItem {
+interface TaskListSnapshotItem {
   id: string;
   subject: string;
   status: TaskListStatus;

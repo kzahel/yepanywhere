@@ -105,7 +105,7 @@ function validateLocation(row: SessionCatalogRow): void {
   }
 }
 
-export function cloneRow(row: SessionCatalogRow): SessionCatalogRow {
+function cloneRow(row: SessionCatalogRow): SessionCatalogRow {
   return {
     catalogFamily: row.catalogFamily,
     storeKey: row.storeKey,

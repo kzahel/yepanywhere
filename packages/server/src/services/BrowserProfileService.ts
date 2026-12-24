@@ -19,8 +19,8 @@ import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 const CURRENT_VERSION = 1;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export const DEFAULT_BROWSER_PROFILE_RETENTION_DAYS = 30;
-export const DEFAULT_BROWSER_PROFILE_MAX_NON_SUBSCRIBED_PROFILES = 20;
+const DEFAULT_BROWSER_PROFILE_RETENTION_DAYS = 30;
+const DEFAULT_BROWSER_PROFILE_MAX_NON_SUBSCRIBED_PROFILES = 20;
 
 /** Internal state structure for persistence */
 interface BrowserProfileState {

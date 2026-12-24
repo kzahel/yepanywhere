@@ -1,6 +1,6 @@
 import { WarmPixiSttBackend, workerScriptPath } from "./warmPixiSttBackend.js";
 
-export const DEFAULT_QWEN_MODEL = "Qwen/Qwen3-ASR-1.7B-hf";
+const DEFAULT_QWEN_MODEL = "Qwen/Qwen3-ASR-1.7B-hf";
 
 /** Qwen's native Transformers recognizer shares the optional stt environment. */
 export class LocalQwenBackend extends WarmPixiSttBackend {

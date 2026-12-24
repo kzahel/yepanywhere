@@ -15,9 +15,9 @@ import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 const CURRENT_VERSION = 1;
 const FILE_NAME = "session-queued-messages.json";
 
-export type PersistedSessionQueueKind = "direct" | "deferred" | "patient";
+type PersistedSessionQueueKind = "direct" | "deferred" | "patient";
 
-export type PersistedSessionQueueStatus =
+type PersistedSessionQueueStatus =
   | "queued"
   | "paused-after-restart"
   | "claimed";

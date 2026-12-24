@@ -42,13 +42,13 @@ export interface ReviewLaunchDefaults {
     | undefined;
 }
 
-export type ReviewLaunchResult =
+type ReviewLaunchResult =
   | { status: "started"; sessionId: string }
   | { status: "queued"; sessionId?: string }
   | { status: "queue-full"; maxQueueSize?: number };
 
 /** Outcome of delivering a follow-up turn (possibly resuming a reaped session). */
-export type ReviewFollowUpResult =
+type ReviewFollowUpResult =
   | { status: "delivered" }
   | { status: "queued" }
   | { status: "queue-full"; maxQueueSize?: number };

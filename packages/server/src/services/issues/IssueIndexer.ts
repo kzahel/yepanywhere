@@ -26,7 +26,7 @@ export interface IssueCatalogRow extends SessionCatalogRow {
 }
 
 /** What changed in the catalog since a sweep's mark, projected to public rows. */
-export interface IssueCatalogChanges {
+interface IssueCatalogChanges {
   /** The generation these changes bring a sweep to. */
   mark: CatalogMark;
   /** Every row, rather than only those changed since the mark. */

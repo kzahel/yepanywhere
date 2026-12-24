@@ -15,7 +15,7 @@ const MAX_SOURCES = 1024;
 const MAX_BYTES = 512 * 1024;
 const MAX_SCAN_CHARS = 4 * 1024 * 1024;
 
-export function citationIds(text: string): string[] {
+function citationIds(text: string): string[] {
   if (!text.includes("\uE200cite\uE202")) return [];
   const ids = new Set<string>();
   for (const match of text.matchAll(CITATION)) {

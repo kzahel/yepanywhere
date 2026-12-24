@@ -31,17 +31,17 @@ const log = getLogger().child({ component: "codex-update-checker" });
  * merely older CLI is not incompatible. Raise this only when a known
  * incompatibility exists: it is the sole trigger for the update dialog.
  */
-export const CODEX_CLI_MINIMUM_SUPPORTED_VERSION: string | null = null;
+const CODEX_CLI_MINIMUM_SUPPORTED_VERSION: string | null = null;
 
 /**
  * How YA can update Codex on this host. "npm" runs `npm install -g`;
  * "standalone" runs the installation's own `codex update`; "manual" means
  * the user updates it with whatever installed it.
  */
-export type CodexUpdateMethod = "npm" | "standalone" | "manual";
+type CodexUpdateMethod = "npm" | "standalone" | "manual";
 
 /** What owns the detected Codex executable. */
-export type CodexInstallSource =
+type CodexInstallSource =
   | "npm"
   | "standalone"
   | "homebrew"

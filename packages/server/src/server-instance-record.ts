@@ -11,9 +11,9 @@ import { getModuleEnv } from "./yaModuleEnv.js";
  * and stop exactly that instance instead of matching command lines. The
  * contract is in topics/server-runtime.md#local-instance-record.
  */
-export const SERVER_INSTANCE_RECORD_FILE = "server-instance.json";
+const SERVER_INSTANCE_RECORD_FILE = "server-instance.json";
 
-export interface ServerInstanceRecord {
+interface ServerInstanceRecord {
   version: 1;
   instanceId: string;
   pid: number;
@@ -55,7 +55,7 @@ function removeOwnRecord(): void {
   }
 }
 
-export async function publishServerInstanceRecord(args: {
+async function publishServerInstanceRecord(args: {
   dataDir: string;
   protocol: string;
   host: string;

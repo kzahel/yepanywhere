@@ -10,7 +10,7 @@ import { runOutsideRequestContext } from "./outsideRequestContext.js";
  * while at least one sweep is registered.
  */
 
-export const PROCESS_IDLE_SWEEP_INTERVAL_MS = 60_000;
+const PROCESS_IDLE_SWEEP_INTERVAL_MS = 60_000;
 
 type IdleSweep = (now: number) => void;
 

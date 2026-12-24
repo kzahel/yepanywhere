@@ -9,7 +9,7 @@
  * - leading dash (prevents option-like values such as "-oProxyCommand=...")
  * - whitespace and shell metacharacters
  */
-export const SSH_HOST_ALIAS_REGEX = /^(?!-)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SSH_HOST_ALIAS_REGEX = /^(?!-)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
  * Normalize raw host input from API payloads.

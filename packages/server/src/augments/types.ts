@@ -54,26 +54,3 @@ export interface WriteInputWithAugment extends WriteInput {
   _highlightedTruncated?: boolean;
   _renderedMarkdownHtml?: string;
 }
-
-/** Generic SDK message structure for type-safe access */
-export interface SDKMessageLike {
-  type?: string;
-  uuid?: string;
-  message?: {
-    id?: string;
-    content?: unknown;
-  };
-  content?: unknown;
-  tool_use_result?: unknown;
-  event?: {
-    type?: string;
-    message?: {
-      id?: string;
-    };
-    delta?: {
-      type?: string;
-      text?: string;
-    };
-  };
-  parent_tool_use_id?: string | null;
-}

@@ -27,9 +27,9 @@ const DEFAULT_INTERVAL_SECONDS = 60;
 /** perf_hooks reports event-loop delay in nanoseconds. */
 const NS_PER_MS = 1e6;
 
-export const RESOURCE_SAMPLE_WARN_LOOP_DELAY_MS = 250;
-export const RESOURCE_SAMPLE_WARN_HEAP_RATIO = 0.85;
-export const RESOURCE_SAMPLE_WARN_DATA_DIR_STAT_MS = 250;
+const RESOURCE_SAMPLE_WARN_LOOP_DELAY_MS = 250;
+const RESOURCE_SAMPLE_WARN_HEAP_RATIO = 0.85;
+const RESOURCE_SAMPLE_WARN_DATA_DIR_STAT_MS = 250;
 
 export interface ResourceSample {
   event: "server_resource_sample";

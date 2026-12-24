@@ -14,9 +14,9 @@ import { statfsSync } from "node:fs";
  *   remote share, so a caller that only fears the network must not treat this
  *   as one.
  */
-export type FilesystemCategory = "network" | "memory" | "userspace";
+type FilesystemCategory = "network" | "memory" | "userspace";
 
-export interface FilesystemKind {
+interface FilesystemKind {
   /** Short name for a log line or a user-facing notice, e.g. `NFS`. */
   name: string;
   category: FilesystemCategory;

@@ -47,7 +47,7 @@ const SAFE_ERROR_TOKEN_RE = /^[A-Za-z0-9_.-]{1,40}$/;
 export const STALL_WINDOW_MS = 30_000;
 export const STALL_WARN_THRESHOLD_MS = 250;
 export const STALL_PROFILE_THRESHOLD_MS = 1_000;
-export const STALL_WARN_COOLDOWN_MS = 10_000;
+const STALL_WARN_COOLDOWN_MS = 10_000;
 export const STALL_LAZY_ARM_DURATION_MS = 5 * 60_000;
 const DEFAULT_SAMPLING_INTERVAL_US = 10_000;
 const DEFAULT_MAX_PROFILE_BYTES = 8 * 1024 * 1024;
@@ -73,7 +73,7 @@ export interface LoopDelaySnapshot {
   loopDelayMeanMs: number;
 }
 
-export interface StallDelayHistogram {
+interface StallDelayHistogram {
   enable(): boolean;
   disable(): boolean;
   reset(): void;

@@ -70,7 +70,7 @@ export interface SessionCatalogProjectRows extends SessionCatalogToken {
   rows: ReadonlyArray<Readonly<SessionCatalogRow>>;
 }
 
-export interface SessionCatalogReconcileMetrics {
+interface SessionCatalogReconcileMetrics {
   durationMs: number;
   adapterScans: number;
   rowsScanned: number;

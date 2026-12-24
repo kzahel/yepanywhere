@@ -24,7 +24,7 @@ import { isFramePdfNavigation, pdfInFrameDocument } from "./pdfInFrame.js";
 import { isUpstreamUnreachable, proxyLoopbackVhost } from "./vhost-proxy.js";
 
 /** Below a tunnel's own origin timeout (Cloudflare's is 100 s). */
-export const AUTO_START_VISIT_WAIT_MS = 90_000;
+const AUTO_START_VISIT_WAIT_MS = 90_000;
 
 const STILL_STARTING = Symbol("still starting");
 

@@ -376,7 +376,7 @@ interface SessionSandboxPortBroker {
  * host /tmp because every sandbox replaces /tmp with its own private one, so
  * no sandbox can reach another's broker.
  */
-export function sandboxPortBrokerDirectory(): string {
+function sandboxPortBrokerDirectory(): string {
   return join(tmpdir(), `ya-sandbox-ports-${process.getuid?.() ?? "user"}`);
 }
 

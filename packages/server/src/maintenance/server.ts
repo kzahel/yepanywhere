@@ -75,14 +75,6 @@ export function updateConnectionStats(update: Partial<ConnectionStats>): void {
   Object.assign(connectionStats, update);
 }
 
-/** Increment a counter */
-export function incrementConnectionStat(
-  key: keyof ConnectionStats,
-  delta = 1,
-): void {
-  connectionStats[key] += delta;
-}
-
 export interface MaintenanceServerOptions {
   /** Port to listen on (default: main port + 1) */
   port: number;

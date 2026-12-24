@@ -1,7 +1,7 @@
 import { PIXI_NEMO_ENV } from "./localSttRuntime.js";
 import { WarmPixiSttBackend, workerScriptPath } from "./warmPixiSttBackend.js";
 
-export const DEFAULT_NEMO_PARAKEET_MODEL = "nvidia/parakeet-unified-en-0.6b";
+const DEFAULT_NEMO_PARAKEET_MODEL = "nvidia/parakeet-unified-en-0.6b";
 
 const NEMO_IMPORT_CHECK = "from nemo.collections.asr.models import ASRModel";
 

@@ -70,11 +70,7 @@ export type IssueJobState =
   | "unsupported"
   | "failed";
 /** Every state a tracker confirmation row can hold. */
-export type ConfirmationState =
-  | "pending"
-  | "confirmed"
-  | "rejected"
-  | "unreachable";
+type ConfirmationState = "pending" | "confirmed" | "rejected" | "unreachable";
 /** A tracker's answer; `pending` is written only by the store itself. */
 export interface ConfirmationVerdict {
   state: Exclude<ConfirmationState, "pending">;
@@ -97,7 +93,7 @@ export interface IssueContent {
   modified: string | null;
 }
 const escaped = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
-export const unresolvedId = (project: string, key: string) =>
+const unresolvedId = (project: string, key: string) =>
   `ref:${JSON.stringify([project, key])}`;
 
 /** One connection owner; its cache holds the statements, all mutations commit synchronously. */

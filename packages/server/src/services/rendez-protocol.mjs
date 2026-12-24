@@ -23,7 +23,7 @@ const RESERVED_ROUTES = new Set([
   "unrouted",
 ]);
 
-export function routeName(value) {
+function routeName(value) {
   if (!ROUTE_PATTERN.test(value)) {
     throw new Error(
       "Rendez route must contain only letters, digits, underscores, or hyphens",
@@ -128,7 +128,7 @@ export async function subscribe(
  * writer to look leaves the pointer correct. Fixed-width names sort by time,
  * then route, identically for every writer.
  */
-export async function publishLatest(root, route, receivedAt) {
+async function publishLatest(root, route, receivedAt) {
   const entries = join(root, "latest.d");
   await ensureDirectory(entries, "latest.d");
   await (

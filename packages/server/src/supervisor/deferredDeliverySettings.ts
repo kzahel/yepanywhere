@@ -30,7 +30,7 @@ export interface DeferredDeliverySettings {
 let published: Partial<DeferredDeliverySettings> = {};
 
 /** A non-negative finite seconds value, else undefined (treated as unset). */
-export function sanitizeJoinWindowSeconds(value: unknown): number | undefined {
+function sanitizeJoinWindowSeconds(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     return undefined;
   }

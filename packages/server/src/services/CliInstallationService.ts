@@ -57,7 +57,7 @@ interface Verification {
 }
 
 /** Fingerprint metadata rather than hashing large executable contents per launch. */
-export async function cliInstallationFingerprint(
+async function cliInstallationFingerprint(
   candidate: CliCandidate,
 ): Promise<string> {
   const facts: unknown[] = [candidate.launch];

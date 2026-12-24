@@ -82,7 +82,7 @@ export function extractIdFromAssistant(
 /**
  * Check if a message is a message_stop event (end of response).
  */
-export function isMessageStop(message: Record<string, unknown>): boolean {
+function isMessageStop(message: Record<string, unknown>): boolean {
   if (message.type !== "stream_event") return false;
   const event = message.event as Record<string, unknown> | undefined;
   return event?.type === "message_stop";
@@ -91,7 +91,7 @@ export function isMessageStop(message: Record<string, unknown>): boolean {
 /**
  * Check if a message is a result event (Gemini end of response).
  */
-export function isResultMessage(message: Record<string, unknown>): boolean {
+function isResultMessage(message: Record<string, unknown>): boolean {
   return message.type === "result";
 }
 

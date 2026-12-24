@@ -634,9 +634,7 @@ export class SessionCatalogSqliteStore {
  * Rows reach the store already normalized (`SessionCatalogService`), which
  * fixes their property order.
  */
-export function sessionCatalogRowHash(
-  row: Readonly<SessionCatalogRow>,
-): string {
+function sessionCatalogRowHash(row: Readonly<SessionCatalogRow>): string {
   return sessionCatalogJsonHash(JSON.stringify(row));
 }
 
@@ -665,13 +663,6 @@ function stateFromRow(
         completedAt: row.completed_at,
       }
     : undefined;
-}
-
-/** The stored lineage, for a reader with no store of its own. */
-export function readSessionCatalogState(
-  database: SqliteDatabase,
-): SessionCatalogSqliteState | undefined {
-  return stateFromRow(database.cached(SQL.selectState).get<StateColumns>());
 }
 
 /** The stored prefix, never ending inside a surrogate pair. */

@@ -12,7 +12,7 @@
  * raw value is not placed in the report object that the route serializes.
  */
 
-export type EnvGroup =
+type EnvGroup =
   | "Server & network"
   | "Data & profiles"
   | "Sessions & scanning"
@@ -25,22 +25,7 @@ export type EnvGroup =
   | "Diagnostics & development"
   | "Desktop";
 
-/** Group display order for the panel. */
-export const ENV_GROUP_ORDER: EnvGroup[] = [
-  "Server & network",
-  "Data & profiles",
-  "Sessions & scanning",
-  "Processes & workers",
-  "Providers & features",
-  "Speech & transcription",
-  "Logging",
-  "Authentication",
-  "File access",
-  "Diagnostics & development",
-  "Desktop",
-];
-
-export interface EnvVarDescriptor {
+interface EnvVarDescriptor {
   name: string;
   group: EnvGroup;
   /**
@@ -56,7 +41,7 @@ export interface EnvVarDescriptor {
  * One reported env var: its presence and, for non-secrets, value. For set
  * secrets, `value` is a redacted preview — never the raw value.
  */
-export interface EnvSettingEntry {
+interface EnvSettingEntry {
   name: string;
   group: EnvGroup;
   description: string;
@@ -108,7 +93,7 @@ export function redactSecretValue(value: string): string {
   return REDACT_GLYPH;
 }
 
-export const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
+const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
   {
     name: "YEP_EXTERNAL_SESSIONS",
     group: "Sessions & scanning",

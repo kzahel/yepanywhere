@@ -305,7 +305,7 @@ export function shouldEmitMessage(_message: SDKMessage): boolean {
  * these consistently (e.g. hyper-collapsed) instead of each call site
  * suppressing ad hoc. See topics/injected-message-visibility.md.
  */
-export function isHiddenInjectedMessage(message: UserMessage): boolean {
+function isHiddenInjectedMessage(message: UserMessage): boolean {
   return message.metadata?.hidden === true;
 }
 

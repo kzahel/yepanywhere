@@ -22,7 +22,7 @@ export interface SessionDoneCoordinatorOptions {
   requestMaintenanceSweep(): void;
 }
 
-export function syntheticDoneMessage(
+function syntheticDoneMessage(
   uuid: string,
   timestamp: string,
   command: SyntheticSessionBoundaryCommand = "/done",

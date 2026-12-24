@@ -23,7 +23,7 @@ const HEADER_BYTES = 64;
 const MAGIC = Buffer.from("YABLOOM1", "ascii");
 
 /** Largest power of two at or below `bytes`, and never below one block. */
-export function bloomBytes(bytes: number): number {
+function bloomBytes(bytes: number): number {
   const bounded = Math.max(BLOCK_BYTES, Math.floor(bytes));
   return 2 ** Math.floor(Math.log2(bounded));
 }
@@ -41,7 +41,7 @@ export function bloomCapacity(bytes: number): number {
  * distribution is about 6% pessimistic against an unblocked filter of the same
  * size, and that difference is the point.
  */
-export function bloomFalsePositiveRate(
+function bloomFalsePositiveRate(
   bytes: number,
   hashes: number,
   keys: number,

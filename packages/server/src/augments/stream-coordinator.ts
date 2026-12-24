@@ -11,9 +11,7 @@ import { type Augment, createAugmentGenerator } from "./augment-generator.js";
 import { BlockDetector } from "./block-detector.js";
 import type { SafeMarkdownRenderOptions } from "./safe-markdown.js";
 
-export type { Augment };
-
-export interface StreamChunkResult {
+interface StreamChunkResult {
   raw: string; // The raw chunk to forward to client
   augments: Augment[]; // Any completed block augments
   pendingHtml: string; // Rendered pending text (inline formatting)

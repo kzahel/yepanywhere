@@ -52,7 +52,7 @@ export function routerLoginRequired(accountName?: string): RouterUnavailable {
  * AAR's owner has left an experimental provider off. Only they can turn it on,
  * and a routed session keeps its pin meanwhile.
  */
-export function routerProviderDisabled(provider: string): RouterUnavailable {
+function routerProviderDisabled(provider: string): RouterUnavailable {
   const name = provider === "antigravity" ? "Antigravity" : "This provider's";
   return new RouterUnavailable(
     409,

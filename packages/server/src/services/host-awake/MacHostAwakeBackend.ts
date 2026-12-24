@@ -13,7 +13,7 @@ const MAC_POWER_SAMPLE_MAX_BUFFER_BYTES = 16 * 1024;
 const MAC_POWER_SAMPLE_INTERVAL_MS = 60_000;
 const CHILD_RELEASE_TIMEOUT_MS = 2_000;
 
-export interface CommandResult {
+interface CommandResult {
   stdout: string;
   stderr: string;
 }

@@ -321,7 +321,7 @@ export class GatewayEffortProbeCache {
 export const gatewayEffortProbeCache = new GatewayEffortProbeCache();
 
 /** Why an explicit detection could not answer, for a message the user reads. */
-export type GatewayEffortDetectionFailure =
+type GatewayEffortDetectionFailure =
   | "unreachable"
   | "no-models"
   | "undescribed";

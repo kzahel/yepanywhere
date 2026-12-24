@@ -43,9 +43,7 @@ export type {
   PublicShareCompressedChunk,
   PublicShareLinkedFileMode,
   PublicSharePresentation,
-  PublicShareRevision,
   PublicShareRevisionDescriptor,
-  PublicShareSource,
 } from "./PublicShareRevisionRepository.js";
 
 export type PublicShareStoreReadiness =

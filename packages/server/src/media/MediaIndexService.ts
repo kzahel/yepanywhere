@@ -33,7 +33,7 @@ export interface MediaCatalogRow extends GallerySession {
   owner?: string;
 }
 
-export interface MediaCatalogChanges {
+interface MediaCatalogChanges {
   mark: SessionCatalogToken;
   full: boolean;
   rows: readonly (readonly [key: string, row: MediaCatalogRow])[];

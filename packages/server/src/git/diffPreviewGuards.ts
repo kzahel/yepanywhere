@@ -16,9 +16,9 @@ import type {
  */
 
 /** Plain hunk-content budget above which a preview is omitted. */
-export const GIT_DIFF_PREVIEW_MAX_DIFF_CHARS = 16 * 1024 * 1024;
+const GIT_DIFF_PREVIEW_MAX_DIFF_CHARS = 16 * 1024 * 1024;
 /** Hunk-line budget above which browser layout is omitted. */
-export const GIT_DIFF_PREVIEW_MAX_DIFF_LINES = 20_000;
+const GIT_DIFF_PREVIEW_MAX_DIFF_LINES = 20_000;
 /** Per-line character budget above which a preview is omitted. */
 export const GIT_DIFF_PREVIEW_MAX_LINE_CHARS = 20_000;
 /** Hunk-content budget above which syntax highlighting is omitted. */

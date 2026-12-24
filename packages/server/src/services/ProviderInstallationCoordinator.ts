@@ -21,11 +21,7 @@ import {
   type InstallationOwnerProbe,
 } from "./installationOwnerProbe.js";
 
-export {
-  createDefaultOwnerProbe,
-  defaultOwnerProbe,
-  type InstallationOwnerProbe,
-} from "./installationOwnerProbe.js";
+export type { InstallationOwnerProbe } from "./installationOwnerProbe.js";
 
 export const CODEX_INSTALLATION_FAMILY = "codex-cli";
 
@@ -139,7 +135,7 @@ export class ProviderInstallationBusyError extends Error {
   }
 }
 
-export class ProviderInstallationUpdatingError extends Error {
+class ProviderInstallationUpdatingError extends Error {
   readonly family: string;
 
   constructor(family: string) {
@@ -149,7 +145,7 @@ export class ProviderInstallationUpdatingError extends Error {
   }
 }
 
-export class ProviderInstallationOwnershipLostError extends Error {
+class ProviderInstallationOwnershipLostError extends Error {
   readonly family: string;
 
   constructor(family: string) {

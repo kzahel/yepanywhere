@@ -113,7 +113,7 @@ export interface RendezDeliveryRoute {
 export interface RendezDraftTarget {
   draft: { claimId: string };
 }
-export type RendezRecipient = RendezTarget | RendezDraftTarget;
+type RendezRecipient = RendezTarget | RendezDraftTarget;
 
 export interface RendezSessions {
   route(project: string, target: RendezRecipient): Promise<RendezDeliveryRoute>;

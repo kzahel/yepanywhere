@@ -24,7 +24,7 @@ export interface ArtifactVhostSite {
   passwordHash?: string;
 }
 
-export const MAX_ARTIFACT_VHOSTS = 32;
+const MAX_ARTIFACT_VHOSTS = 32;
 const PASSWORD_HASH = /^scrypt\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/;
 const MAX_PASSWORD_BYTES = 1024;
 
@@ -182,7 +182,7 @@ export function configuredVhostNames(config: {
  * A vhost name no new claim may take: the labels YA's own hosts use, and the
  * prefixes of the names it mints for session and project apps.
  */
-export function vhostNameReserved(name: string): boolean {
+function vhostNameReserved(name: string): boolean {
   return RESERVED_VHOST_NAMES.has(name) || /^(?:app-|sbx-)/.test(name);
 }
 

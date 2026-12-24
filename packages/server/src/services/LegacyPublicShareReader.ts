@@ -15,7 +15,7 @@ export interface LegacySessionBody {
   oversized: boolean;
 }
 
-export interface LegacyViewerSnapshot {
+interface LegacyViewerSnapshot {
   capturedAt: string;
   body: LegacySessionBody;
 }

@@ -20,7 +20,7 @@ interface ProbeCacheEntry {
 const probeCache = new Map<string, ProbeCacheEntry>();
 const probeInFlight = new Map<string, Promise<boolean>>();
 
-export function resolveFfmpegCommand(): string {
+function resolveFfmpegCommand(): string {
   return process.env.YEP_FFMPEG_PATH?.trim() || "ffmpeg";
 }
 

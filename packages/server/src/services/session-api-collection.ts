@@ -22,6 +22,7 @@ export interface SessionApiIndexRow {
   labels_json: string | null;
 }
 
+/** @public Named by declaration emit for `RetainedSessionQuery.apiPage`. */
 export interface SessionApiPageRow
   extends Omit<SessionApiIndexRow, "labels_json"> {
   owned?: ApiSession;

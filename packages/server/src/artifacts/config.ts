@@ -7,7 +7,7 @@ import {
   type ArtifactVhostSite,
 } from "./vhosts.js";
 
-export type { ArtifactVhost, ArtifactVhostSite };
+export type { ArtifactVhostSite };
 
 export interface ArtifactConfig {
   port: number;
@@ -28,8 +28,8 @@ export interface ArtifactConfig {
 }
 
 /** A week is long enough to open a link again, short enough to forget. */
-export const DEFAULT_ARTIFACT_EXPIRY_DAYS = 7;
-export const MAX_ARTIFACT_EXPIRY_DAYS = 30;
+const DEFAULT_ARTIFACT_EXPIRY_DAYS = 7;
+const MAX_ARTIFACT_EXPIRY_DAYS = 30;
 /** An earlier install stored hours; its ceiling was a week. */
 const MAX_LEGACY_EXPIRY_HOURS = 168;
 
