@@ -602,6 +602,7 @@ export class FileWatcher {
       touchedPathsPreserved: 0,
     };
     const baseline = new Map<string, FileFingerprint>();
+    const seenDirectories = new Set<string>();
 
     try {
       const completed = await this.scanDirAsync(
@@ -609,6 +610,7 @@ export class FileWatcher {
         baseline,
         metrics,
         lifecycleGeneration,
+        seenDirectories,
       );
       if (!completed || !this.isCurrentLifecycle(lifecycleGeneration)) {
         return null;
@@ -621,7 +623,7 @@ export class FileWatcher {
       }
 
       for (const filePath of baseline.keys()) {
-        if (this.wasTouchedDuringBaseline(filePath)) {
+        if (this.wasTouched(filePath, this.initialBaselineTouchedPaths)) {
           metrics.touchedPathsPreserved += 1;
           baseline.delete(filePath);
         }
@@ -629,8 +631,8 @@ export class FileWatcher {
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
         if (
           !recovering ||
-          this.wasTouchedDuringBaseline(filePath) ||
-          (this.knownDirectories.has(filePath) && baseline.has(filePath))
+          this.wasTouched(filePath, this.initialBaselineTouchedPaths) ||
+          this.isDirectoryStillThere(filePath, seenDirectories)
         ) {
           baseline.set(filePath, fingerprint);
         }
@@ -716,6 +718,8 @@ export class FileWatcher {
     index: Map<string, FileFingerprint>,
     metrics: FileTreeScanMetrics,
     lifecycleGeneration: number | null,
+    /** Collects directories: `index` holds only what the walk could stat. */
+    seenDirectories: Set<string>,
   ): Promise<boolean> {
     const pendingDirectories = [root];
     const statBatchSize = 64;
@@ -744,10 +748,7 @@ export class FileWatcher {
         if (!this.includesPath(fullPath)) continue;
         if (entry.isDirectory()) {
           if (this.recursive) pendingDirectories.push(fullPath);
-          const known =
-            this.knownDirectories.has(fullPath) &&
-            this.knownFileFingerprints.get(fullPath);
-          if (known) index.set(fullPath, known);
+          seenDirectories.add(fullPath);
         } else files.push(fullPath);
       }
 
@@ -778,14 +779,31 @@ export class FileWatcher {
     return true;
   }
 
+  /**
+   * Whether a published directory keeps its fingerprint across a tree walk,
+   * which has none for it. Judged by what the walk saw, after it: the
+   * directory may be published while the walk runs, and a file may since
+   * have taken its name.
+   */
+  private isDirectoryStillThere(
+    filePath: string,
+    seenDirectories: ReadonlySet<string>,
+  ): boolean {
+    return this.knownDirectories.has(filePath) && seenDirectories.has(filePath);
+  }
+
   private isCurrentLifecycle(lifecycleGeneration: number): boolean {
     return (
       lifecycleGeneration === this.lifecycleGeneration && this.watcher !== null
     );
   }
 
-  private wasTouchedDuringBaseline(filePath: string): boolean {
-    for (const touchedPath of this.initialBaselineTouchedPaths) {
+  /** Whether an event named the path, or a directory above it, meanwhile. */
+  private wasTouched(
+    filePath: string,
+    touchedPaths: ReadonlySet<string>,
+  ): boolean {
+    for (const touchedPath of touchedPaths) {
       if (
         filePath === touchedPath ||
         filePath.startsWith(`${touchedPath}${path.sep}`)
@@ -866,6 +884,7 @@ export class FileWatcher {
         const stats = fs.statSync(fullPath);
         fingerprint = { mtimeMs: stats.mtimeMs, size: stats.size };
         if (stats.isDirectory()) this.knownDirectories.add(fullPath);
+        else this.knownDirectories.delete(fullPath);
       } catch {
         // File disappeared between existsSync and statSync
         return;
@@ -1083,12 +1102,14 @@ export class FileWatcher {
         `[FileWatcher] Running ${reason} rescan provider=${this.provider}`,
       );
       const current = new Map<string, FileFingerprint>();
+      const seenDirectories = new Set<string>();
       metrics.knownFilesBefore = this.knownFileFingerprints.size;
       completed = await this.scanDirAsync(
         this.watchDir,
         current,
         metrics,
         lifecycleGeneration,
+        seenDirectories,
       );
       if (completed) {
         completed = await this.statCompanionFiles(current, lifecycleGeneration);
@@ -1102,14 +1123,14 @@ export class FileWatcher {
       if (!completed) return;
 
       for (const filePath of current.keys()) {
-        if (this.wasTouchedDuringRescan(filePath)) {
+        if (this.wasTouched(filePath, this.rescanTouchedPaths)) {
           current.delete(filePath);
         }
       }
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
         if (
-          this.wasTouchedDuringRescan(filePath) ||
-          (this.knownDirectories.has(filePath) && current.has(filePath))
+          this.wasTouched(filePath, this.rescanTouchedPaths) ||
+          this.isDirectoryStillThere(filePath, seenDirectories)
         ) {
           current.set(filePath, fingerprint);
         }
@@ -1181,18 +1202,6 @@ export class FileWatcher {
       }
     }
     return true;
-  }
-
-  private wasTouchedDuringRescan(filePath: string): boolean {
-    for (const touchedPath of this.rescanTouchedPaths) {
-      if (
-        filePath === touchedPath ||
-        filePath.startsWith(`${touchedPath}${path.sep}`)
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private areFingerprintsEqual(

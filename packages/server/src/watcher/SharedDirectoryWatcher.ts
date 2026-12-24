@@ -346,7 +346,10 @@ export class SharedDirectoryWatcher {
     for (const entry of [...this.entries.values()]) {
       if (entry === changed || !entry.native || entry.offThread) continue;
       for (const lease of [...entry.leases]) {
-        if (!lease.closed) lease.emit("observation-gap");
+        // Whoever opened or closed the other watch does not own these.
+        runOutsideRequestContext(() => {
+          if (!lease.closed) lease.emit("observation-gap");
+        });
       }
     }
   }

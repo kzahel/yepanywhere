@@ -183,6 +183,16 @@ it("creates native watches outside the caller's async context", () => {
   );
   expect(native.watch).toHaveBeenCalledTimes(1);
   expect(storesAtCreation).toEqual([undefined]);
+  // Nor does another request's watch pass its context on with the gap.
+  const gap = vi.fn(() => requestContext.getStore());
+  lease.on("observation-gap", gap);
+  const other = requestContext.run({ messages: [] }, () =>
+    registry.watch("/other", { persistent: false }, vi.fn()),
+  );
+  requestContext.run({ messages: [] }, () => other.close());
+  expect(gap.mock.results.map((result) => result.value)).toEqual(
+    process.platform === "darwin" ? [undefined, undefined] : [],
+  );
   lease.close();
 });
 
