@@ -101,6 +101,8 @@ export type GetSessionResult = Awaited<ReturnType<SessionApi["getSession"]>>;
 export interface GetSessionMetadataInput {
   projectId: string;
   sessionId: string;
+  /** The session's own source; see `GetSessionBaseInput`. */
+  transport?: SourceTransport;
 }
 
 export type GetSessionMetadataResult = Awaited<
@@ -342,8 +344,11 @@ const currentSourceApiClient: SourceApiClient = {
     }
     return sessionApi.getSession(projectId, sessionId, afterMessageId, options);
   },
-  getSessionMetadata: ({ projectId, sessionId }) =>
-    currentSessionApi.getSessionMetadata(projectId, sessionId),
+  getSessionMetadata: ({ projectId, sessionId, transport }) =>
+    (transport
+      ? sessionApiOn(transport)
+      : currentSessionApi
+    ).getSessionMetadata(projectId, sessionId),
   hydrateSessionMessages: ({
     projectId,
     sessionId,

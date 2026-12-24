@@ -220,6 +220,11 @@ vi.mock("../../api/client", () => ({
   api: apiMocks,
 }));
 
+// Session metadata reads name their transport, which builds its own client.
+vi.mock("../../api/sessionClient", () => ({
+  createSessionApi: () => apiMocks,
+}));
+
 vi.mock("../useFileActivity", () => ({
   useFileActivity: vi.fn((options) => {
     fileActivityOptions = options;

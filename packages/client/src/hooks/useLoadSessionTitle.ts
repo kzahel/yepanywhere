@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { api } from "../api/client";
+import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
   getClientSummarySnapshotForSource,
   reportSessionCollectionTitleSnapshot,
@@ -31,6 +31,7 @@ function hasSessionTitleObservation(
  */
 export function useLoadSessionTitle(projectId: string) {
   const clientSummarySourceKey = useClientSummarySourceKey();
+  const { api, transport } = useCurrentSourceRuntime();
   return useCallback(
     (sessionId: string): Promise<boolean> | null => {
       const session = getClientSummarySnapshotForSource(
@@ -42,17 +43,19 @@ export function useLoadSessionTitle(projectId: string) {
       let request = sessionTitleRequests.get(requestKey);
       if (!request) {
         const requestStartedAt = Date.now();
-        request = api.getSessionMetadata(projectId, sessionId).then(
-          (response) => {
-            reportSessionCollectionTitleSnapshot(
-              clientSummarySourceKey,
-              response.session,
-              requestStartedAt,
-            );
-            return true;
-          },
-          () => false,
-        );
+        request = api
+          .getSessionMetadata({ projectId, sessionId, transport })
+          .then(
+            (response) => {
+              reportSessionCollectionTitleSnapshot(
+                clientSummarySourceKey,
+                response.session,
+                requestStartedAt,
+              );
+              return true;
+            },
+            () => false,
+          );
         sessionTitleRequests.set(requestKey, request);
         void request.finally(() => {
           if (sessionTitleRequests.get(requestKey) === request) {
@@ -62,6 +65,6 @@ export function useLoadSessionTitle(projectId: string) {
       }
       return request;
     },
-    [clientSummarySourceKey, projectId],
+    [api, clientSummarySourceKey, projectId, transport],
   );
 }

@@ -69,7 +69,6 @@ vi.mock("../api/client", () => ({
   api: {
     getFile: (...args: unknown[]) => getFile(...args),
     getFileRawUrl: () => "/raw/file",
-    getSessionMetadata: (...args: unknown[]) => getSessionMetadata(...args),
     getGitDiff: (...args: unknown[]) => getGitDiff(...args),
     getGitUntrackedFolder: (...args: unknown[]) =>
       getGitUntrackedFolder(...args),
@@ -78,6 +77,12 @@ vi.mock("../api/client", () => ({
     listReviewComments: (...args: unknown[]) => listReviewComments(...args),
     addReviewComment: (...args: unknown[]) => addReviewComment(...args),
   },
+}));
+// Session metadata reads name their transport, which builds its own client.
+vi.mock("../api/sessionClient", () => ({
+  createSessionApi: () => ({
+    getSessionMetadata: (...args: unknown[]) => getSessionMetadata(...args),
+  }),
 }));
 
 import { WorkingTreeBrowser } from "./WorkingTreeBrowser";

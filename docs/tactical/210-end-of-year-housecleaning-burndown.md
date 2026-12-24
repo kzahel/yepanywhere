@@ -152,7 +152,7 @@ Status: core gates **done 2026-12-24** (Opus impl + Opus review + full test & E2
 
 ### 7 — Client & server utility deduplication and timer / sync-I/O / console-chatter burn-downs
 
-Status: mostly done (Wave 2 — 7A, 7B, 7C landed 2026-12-24; replay-bucket-swap & sync-I/O burn-down remain)
+Status: 7A, 7B, 7C landed 2026-12-24 (Wave 2); 7D implemented, review pending
 
 - **7A (Client timers & dedup) — done 2026-12-24** (`16d55ed51`..`e34520df5`,
   Opus impl + Opus review + full test & E2E verified): closed
@@ -171,9 +171,15 @@ Status: mostly done (Wave 2 — 7A, 7B, 7C landed 2026-12-24; replay-bucket-swap
   impl + Opus review + full test & E2E verified): burned ungated client
   `console.log` warnings down from **92 → 0** via `lib/diagnostics/debugLog.ts`
   and ratcheted `scripts/console-chatter-baseline.json` `limits.warnings` to `0`.
-- **Remaining:** close `replay-bucket-swap-is-a-per-session-interval.md` and
-  burn down the 26 legacy async-migratable `hotPathFs` entries +
-  `DeviceBridgeService` `execSync` in `scripts/sync-io-ownership.json`.
+- **7D (Replay timer & sync I/O) — implemented 2026-12-24** (review and full
+  test runs pending): closed `replay-bucket-swap-is-a-per-session-interval.md`
+  (recurring timers 55→54), made `DeviceBridgeService`'s `pgrep` asynchronous
+  and took `sync-io-ownership` from 48 to 26 hot-path calls (38→21 entries).
+  What stays synchronous needs its answer in the same step as what follows, has
+  synchronous callers, or runs once or rarely; the ledger says which. Also
+  closed the step 11 follow-ups
+  `session-metadata-reads-can-reach-another-source.md` and
+  `sessions-route-passes-ignored-compact-models.md`.
 
 ### 8 — Test suite speed, sleep removal, giant-file decomposition, and mocked-E2E pruning
 

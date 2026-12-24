@@ -19,6 +19,7 @@ import { appendComposerTransferDraft } from "../lib/sessionComposerSubmission";
 import type { DraftControls } from "./useDraftPersistence";
 import type { useProjectQueues } from "./useProjectQueues";
 import type { useSession } from "./useSession";
+import { useSessionMetadataRead } from "./useSessionMetadataRead";
 
 type SessionState = ReturnType<typeof useSession>;
 type ProjectQueuesState = ReturnType<typeof useProjectQueues>;
@@ -96,6 +97,7 @@ export function useSessionQueuedMessageActions({
 }) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
+  const readSessionMetadata = useSessionMetadataRead(projectId, sessionId);
 
   const handleResumeProjectQueueDispatch = useCallback(async () => {
     try {
@@ -393,14 +395,14 @@ export function useSessionQueuedMessageActions({
         return false;
       }
       try {
-        const data = await api.getSessionMetadata(projectId, sessionId);
+        const data = await readSessionMetadata();
         setDeferredMessages(data.deferredMessages ?? []);
         return true;
       } catch {
         return false;
       }
     },
-    [projectId, sessionId, setDeferredMessages],
+    [readSessionMetadata, setDeferredMessages],
   );
 
   const handleDeleteRecoveredDeferred = useCallback(

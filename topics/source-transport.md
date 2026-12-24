@@ -822,9 +822,8 @@ backing connections; `fetchJSON` becomes a compatibility shim over the current
 runtime's transport until callers migrate.
 
 A session belongs to one source, and another can be selected before a request
-for it is sent. Every session detail read therefore names its runtime's
-transport. `getSessionMetadata` does not yet
-([gap](../gaps/session-metadata-reads-can-reach-another-source.md)).
+for it is sent. Every session detail and metadata read therefore names its
+runtime's transport; hooks read metadata through `useSessionMetadataRead`.
 
 ## Validation
 

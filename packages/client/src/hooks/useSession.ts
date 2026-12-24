@@ -9,7 +9,9 @@ import {
   type UploadedFile,
   DEFAULT_RECAP_AFTER_SECONDS,
   findGoalCommand,
+  isLiveToolOutputMessage,
   normalizeRecapAfterSeconds,
+  TOOL_OUTPUT_PREVIEW_MESSAGE_TYPE,
   withKnownGoal,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -61,12 +63,9 @@ import {
 } from "./useSessionMessages";
 import { useRuntimeReads } from "./useRuntimeReads";
 import { useUnmatchedLaunchChildren } from "./useUnmatchedLaunchChildren";
+import { useSessionMetadataRead } from "./useSessionMetadataRead";
 import { useSessionStream } from "./useSessionStream";
 import { stripQueuedTurnMarkers } from "../lib/queuedTurnMarkers";
-import {
-  isLiveToolOutputMessage,
-  TOOL_OUTPUT_PREVIEW_MESSAGE_TYPE,
-} from "@yep-anywhere/shared";
 import {
   clearCompletedToolOutputPreviews,
   setToolOutputPreview,
@@ -490,6 +489,7 @@ export function useSession(
   },
 ) {
   const sourceSummary = useCurrentSourceRuntime().summary;
+  const readSessionMetadata = useSessionMetadataRead(projectId, sessionId);
   const backgroundEffectsPaused = options?.backgroundEffectsPaused === true;
   useEffect(() => {
     markReloadPerfPhase("session_background_effects_changed", {
@@ -928,9 +928,9 @@ export function useSession(
   const reconcileSessionRuntime = useCallback(
     async (options?: { ignoreIfLiveSnapshotHandled?: boolean }) => {
       const snapshotToken = beginRuntimeSnapshot();
-      let data: Awaited<ReturnType<typeof api.getSessionMetadata>>;
+      let data: Awaited<ReturnType<typeof readSessionMetadata>>;
       try {
-        data = await api.getSessionMetadata(projectId, sessionId);
+        data = await readSessionMetadata();
       } catch (error) {
         noteSnapshotFailed(snapshotToken, error);
         throw error;
@@ -972,8 +972,8 @@ export function useSession(
       beginRuntimeSnapshot,
       isRuntimeSnapshotCurrent,
       noteSnapshotFailed,
-      projectId,
       publishRead,
+      readSessionMetadata,
       reportProviderRuntimeStatus,
       sessionId,
       setDeferredMessages,
@@ -1626,7 +1626,7 @@ export function useSession(
         !pendingInputRequest
       ) {
         const snapshotToken = beginRuntimeSnapshot();
-        void api.getSessionMetadata(projectId, sessionId).then((result) => {
+        void readSessionMetadata().then((result) => {
           if (!isRuntimeSnapshotCurrent(snapshotToken)) {
             return;
           }
@@ -1643,7 +1643,7 @@ export function useSession(
       beginRuntimeSnapshot,
       isRuntimeSnapshotCurrent,
       pendingInputRequest,
-      projectId,
+      readSessionMetadata,
       reportProviderRuntimeStatus,
       noteLifecycleObservation,
       sessionId,

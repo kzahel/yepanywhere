@@ -319,6 +319,15 @@ export class SessionDetailCoordinator {
       : this.requestOnceKnown(input, trim);
   }
 
+  /** Read this session's metadata, which is not tied to the loaded window. */
+  readMetadata(): Promise<GetSessionMetadataResult> {
+    return this.api.getSessionMetadata({
+      projectId: this.entryKey.projectId,
+      sessionId: this.entryKey.sessionId,
+      transport: this.runtime.transport,
+    });
+  }
+
   /** Load session detail with every body, whatever the reader's view hides. */
   loadFullDetail(input: GetSessionInput): Promise<GetSessionResult> {
     return this.request(input, false);

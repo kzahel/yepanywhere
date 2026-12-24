@@ -209,6 +209,16 @@ describe("SessionDetailCoordinator", () => {
     expect(aligned.readSelected(selectSessionDetailMessages)).toHaveLength(2);
   });
 
+  it("reads metadata of its own session on its own transport", async () => {
+    const detail = coordinator();
+    await detail.readMetadata();
+    expect(detail.runtime.api.getSessionMetadata).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      sessionId: "sess-1",
+      transport: detail.runtime.transport,
+    });
+  });
+
   it("buffers stream messages until initial load completes", () => {
     const detail = coordinator();
     const initialLoad = detail.beginInitialLoad();

@@ -279,7 +279,7 @@ export function useSessionMessages(
       }),
     [options.onSessionRead, runtime, snapshotKey, sourceKey],
   );
-  const { api: sourceApi, entryKeyString: snapshotKeyString } = coordinator;
+  const { entryKeyString: snapshotKeyString } = coordinator;
   const metadataRefresh = useMemo(
     () => ({
       coordinator,
@@ -542,10 +542,7 @@ export function useSessionMessages(
     const generation = metadataRefresh.loadGeneration;
     const request = (async () => {
       try {
-        const data = await sourceApi.getSessionMetadata({
-          projectId,
-          sessionId,
-        });
+        const data = await coordinator.readMetadata();
         if (!metadataRefresh.active) return;
         if (
           generation !== metadataRefresh.loadGeneration ||
@@ -575,14 +572,7 @@ export function useSessionMessages(
           await fetchSessionMetadata();
       }
     }
-  }, [
-    projectId,
-    sessionId,
-    sourceApi,
-    updateSession,
-    metadataRefresh,
-    readStoreSession,
-  ]);
+  }, [coordinator, updateSession, metadataRefresh, readStoreSession]);
 
   const warnSessionDetailStore = useCallback(
     (payload: Record<string, unknown>) => {
