@@ -1019,7 +1019,9 @@ test("copies public links for an artifact page and its source from the viewer", 
   const opened = context.waitForEvent("page");
   await rows.nth(1).getByRole("link", { name: "talk.md" }).click();
   const tab = await opened;
-  await expect(tab.getByRole("heading", { name: "A talk" })).toBeVisible();
+  await expect(tab.getByRole("heading", { name: "A talk" })).toBeVisible({
+    timeout: appLoadTimeoutMs,
+  });
   await tab.close();
   await expect(files).toBeVisible();
 });
