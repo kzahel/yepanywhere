@@ -10,8 +10,10 @@ import {
 } from "./claude-message-conversion.js";
 import { condenseClaudeSummary } from "./claude-index-summary.js";
 import {
+  claudeParentReferences,
   ClaudeSourceIndex,
   type ClaudeDurableState,
+  type ClaudeNodeFact,
   type ClaudeStoredRecord,
   type ClaudeToolFact,
   type ClaudeTaskCheckpoint,
@@ -30,7 +32,7 @@ export interface ClaudeQueuedFact {
   position?: number;
 }
 export interface ClaudeWriterFacts {
-  node(uuid: string): { active: boolean } | undefined;
+  node(uuid: string): ClaudeNodeFact | undefined;
   tool(id: string): ClaudeToolFact | undefined;
   tasks(): ClaudeTaskCheckpoint | undefined;
   byOffset(offset: number): ClaudeVisibleRef | undefined;
@@ -42,7 +44,7 @@ export interface ClaudeLinearUpdate {
   state: ClaudeDurableState;
   records: ClaudeStoredRecord[];
   visible: ClaudeVisibleRef[];
-  nodes: Map<string, boolean>;
+  nodes: Map<string, ClaudeNodeFact>;
   tools: Map<string, ClaudeToolFact>;
   orphans: Map<string, boolean>;
   tasks?: ClaudeTaskCheckpoint;
@@ -79,11 +81,10 @@ export function extendClaudeLinear(
       continuation: { ...state.continuation },
     },
     continuation = next.continuation;
-  const nodes = new Map<string, boolean>(),
+  const nodes = new Map<string, ClaudeNodeFact>(),
     tools = new Map<string, ClaudeToolFact>(),
     orphans = new Map<string, boolean>();
-  const node = (id: string) =>
-    nodes.has(id) ? { active: nodes.get(id)! } : facts.node(id);
+  const node = (id: string) => nodes.get(id) ?? facts.node(id);
   const tool = (id: string) => tools.get(id) ?? facts.tool(id);
   const taskIds = new Set<string>(),
     results = new Set<string>();
@@ -148,6 +149,9 @@ export function extendClaudeLinear(
       bs = blocks(raw);
     if (!candidate.info.committed) return null;
     const known = id ? node(id) : undefined;
+    // An earlier row names this one as its parent, so branches behind the tip
+    // change too, even when this is the tip's child or a progress row.
+    if (known?.absent) return null;
     if (
       !id &&
       raw.type !== "progress" &&
@@ -176,10 +180,13 @@ export function extendClaudeLinear(
     if (decoder.durableUnsupported()) return null;
     if (id) {
       if (raw.type !== "progress") {
-        nodes.set(id, true);
+        nodes.set(id, { active: true });
         nodeCount++;
-      } else nodes.set(id, known?.active ?? false);
+      } else nodes.set(id, { active: known?.active ?? false });
     }
+    for (const ref of claudeParentReferences(raw))
+      if (ref !== continuation.tip && !node(ref))
+        nodes.set(ref, { active: false, absent: true });
     for (const b of bs) {
       if (b.type === "tool_use" && typeof b.id === "string" && id) {
         const old = tool(b.id);

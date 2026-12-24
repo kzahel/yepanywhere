@@ -65,6 +65,16 @@ export interface ClaudeVisibleRef {
 function id(row: ClaudeSessionEntry): string | undefined {
   return (row as { uuid?: string }).uuid;
 }
+/**
+ * Every row UUID a row names as its parent. A compaction boundary's logical
+ * parent counts too: whether that row exists decides how `buildDag` walks on.
+ */
+export function claudeParentReferences(row: ClaudeSessionEntry): string[] {
+  return [
+    (row as { parentUuid?: unknown }).parentUuid,
+    getLogicalParentUuid(row),
+  ].filter((ref): ref is string => typeof ref === "string" && ref !== "");
+}
 function timestamp(row: ClaudeSessionEntry): string {
   return (row as { timestamp?: string }).timestamp ?? "";
 }
@@ -142,6 +152,12 @@ export class ClaudeSourceIndex {
   private toolOwners = new Map<string, string>();
   private taskIds = new Set<string>();
   private activeIds = new Set<string>();
+  /**
+   * Parents named by a row that no row has supplied yet. A row that arrives
+   * with one of these UUIDs changes branches behind the tip, so it is never a
+   * linear extension, even as the tip's child or as a progress row.
+   */
+  private absentParents = new Set<string>();
   private tip?: string;
   private tipTimestamp = "";
   private witnesses: CompactClaudeSummaryNode[] = [];
@@ -336,6 +352,7 @@ export class ClaudeSourceIndex {
         if (value) summaryNode[key] = Buffer.from(value).toString();
       }
     this.rows.push(record.raw);
+    const namedAsParent = this.noteParents(raw);
     this.estimatedBytes +=
       Buffer.byteLength(JSON.stringify(record.raw)) +
       (uuid
@@ -352,6 +369,10 @@ export class ClaudeSourceIndex {
         this.results.add(b.tool_use_id);
     if (this.dirty) return;
     if (this.rewindKey !== "[]") {
+      this.dirty = true;
+      return;
+    }
+    if (namedAsParent) {
       this.dirty = true;
       return;
     }
@@ -395,6 +416,21 @@ export class ClaudeSourceIndex {
         this.orphans.delete(b.tool_use_id);
     }
     this.appendVisible(record.raw);
+  }
+  /**
+   * Track which named parents are still absent, once `raw` is among the known
+   * rows. Returns whether an earlier row had named `raw` as its parent.
+   */
+  private noteParents(raw: ClaudeSessionEntry): boolean {
+    const uuid = id(raw);
+    const named = !!uuid && this.absentParents.delete(uuid);
+    for (const ref of claudeParentReferences(raw))
+      if (
+        !this.summaryState.nodeMap.has(ref) &&
+        !this.summaryState.progressUuids.has(ref)
+      )
+        this.absentParents.add(ref);
+    return named;
   }
   private appendVisible(raw: ClaudeSessionEntry) {
     const record = (raw as IndexedRow)[SOURCE];
@@ -667,11 +703,29 @@ export class ClaudeSourceIndex {
   durableUnsupported() {
     return this.requiresCompleteProjection;
   }
-  *nodeFacts(): Generator<{ uuid: string; active: boolean }> {
+  *nodeFacts(): Generator<{ uuid: string } & ClaudeNodeFact> {
     for (const raw of this.rows) {
       const uuid = id(raw);
       if (uuid) yield { uuid, active: this.activeIds.has(uuid) };
     }
+    for (const uuid of this.absentParents)
+      yield { uuid, active: false, absent: true };
+  }
+  /**
+   * The tip `buildDag` selects over these rows, or null when it selects none.
+   * Undefined when this index cannot certify that they agree.
+   */
+  certifiedTip(): string | null | undefined {
+    if (this.requiresCompleteProjection) return undefined;
+    this.prepare();
+    return this.tip ?? null;
+  }
+  /** Whether a known row is on the current branch; undefined if unknown. */
+  isOnCurrentBranch(uuid: string): boolean | undefined {
+    return this.summaryState.nodeMap.has(uuid) ||
+      this.summaryState.progressUuids.has(uuid)
+      ? this.activeIds.has(uuid)
+      : undefined;
   }
   *toolFacts(): Generator<ClaudeToolFact> {
     for (const [tool, owner] of this.toolOwners)
@@ -746,6 +800,7 @@ export class ClaudeSourceIndex {
         if (b.type === "tool_result" && typeof b.tool_use_id === "string")
           index.results.add(b.tool_use_id);
       }
+      index.noteParents(record.raw);
     }
     index.sourceGeneration = index.rows.length;
     index.prepare();
@@ -765,6 +820,7 @@ export class ClaudeSourceIndex {
     copy.taskIds = new Set(this.taskIds);
     copy.results = new Set(this.results);
     copy.toolOwners = new Map(this.toolOwners);
+    copy.absentParents = new Set(this.absentParents);
     copy.estimatedBytes = this.estimatedBytes;
     copy.requiresCompleteProjection = this.requiresCompleteProjection;
     copy.capture(this.provisional.raw, this.provisional.offset, {
@@ -1118,6 +1174,11 @@ export interface ClaudeDurableState {
     realTurns: number;
     rewindsClosed?: boolean;
   };
+}
+export interface ClaudeNodeFact {
+  active: boolean;
+  /** Named as a parent by an earlier row; no row with this UUID exists yet. */
+  absent?: true;
 }
 export interface ClaudeToolFact {
   tool: string;

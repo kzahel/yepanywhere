@@ -18,6 +18,7 @@ import {
   ClaudeProjectionChangedError,
   deliveredFrom,
   type ClaudeDurableState,
+  type ClaudeNodeFact,
   type ClaudeStoredRecord,
   type ClaudeVisibleRef,
   type ClaudeTaskCheckpoint,
@@ -36,6 +37,16 @@ import {
 
 // Bump when skeleton, selector, converter, summary or task semantics change.
 const FORMAT = 4;
+/**
+ * Bump when appends need writer facts that saved generations lack. Those keep
+ * serving unchanged reads; the first changed one rebuilds their facts from the
+ * saved records. Version 2 added absent parents.
+ */
+const WRITER_VERSION = 2;
+/** `claude_transcript_nodes.active` for `ClaudeNodeFact.absent`. */
+const ABSENT_PARENT = -1;
+const nodeState = (fact: ClaudeNodeFact) =>
+  fact.absent ? ABSENT_PARENT : fact.active ? 1 : 0;
 const BUILD_LEASE_MS = 60_000;
 interface SourceVersion {
   dev: number;
@@ -270,7 +281,7 @@ export class ClaudeDurableIndexStore {
       const { accepted, path } = source,
         generation = accepted.generation;
       if (
-        accepted.header.writerVersion !== 1 ||
+        accepted.header.writerVersion !== WRITER_VERSION ||
         (!input.hasProvisionalTail && input.parsedBytes !== input.stats.size) ||
         !input.appendFence
       )
@@ -280,12 +291,7 @@ export class ClaudeDurableIndexStore {
         return row ? (JSON.parse(row.record) as ClaudeVisibleRef) : undefined;
       };
       const facts: ClaudeWriterFacts = {
-        node: (id) => {
-          const row = this.sql(
-            "SELECT active FROM claude_transcript_nodes WHERE generation=? AND uuid=?",
-          ).get<{ active: number }>(generation, JSON.stringify(id));
-          return row ? { active: !!row.active } : undefined;
-        },
+        node: (id) => this.nodeFact(generation, id),
         tool: (id) => {
           const row = this.sql(
             "SELECT owner_uuid,has_result,is_task FROM claude_transcript_tools WHERE generation=? AND tool_id=?",
@@ -420,10 +426,10 @@ export class ClaudeDurableIndexStore {
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_records(generation,ordinal,record) VALUES(?,?,?)",
           ).run(generation, row.ordinal, JSON.stringify(row));
-        for (const [uuid, active] of update.nodes)
+        for (const [uuid, fact] of update.nodes)
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_nodes(generation,uuid,active) VALUES(?,?,?)",
-          ).run(generation, JSON.stringify(uuid), active ? 1 : 0);
+          ).run(generation, JSON.stringify(uuid), nodeState(fact));
         for (const t of update.tools.values())
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_tools(generation,tool_id,owner_uuid,has_result,is_task) VALUES(?,?,?,?,?)",
@@ -504,6 +510,37 @@ export class ClaudeDurableIndexStore {
       this.release();
     }
   }
+  private nodeFact(
+    generation: string,
+    uuid: string,
+  ): ClaudeNodeFact | undefined {
+    const row = this.sql(
+      "SELECT active FROM claude_transcript_nodes WHERE generation=? AND uuid=?",
+    ).get<{ active: number }>(generation, JSON.stringify(uuid));
+    if (!row) return undefined;
+    return row.active === ABSENT_PARENT
+      ? { active: false, absent: true }
+      : { active: row.active === 1 };
+  }
+  certifiedTip(source: DurableClaudeSourceIndex): string | null | undefined {
+    // Older writers could extend a tip past an absent parent.
+    return source.accepted.header.writerVersion === WRITER_VERSION
+      ? (source.sourceHeader.state.continuation?.tip ?? null)
+      : undefined;
+  }
+  isOnCurrentBranch(
+    source: DurableClaudeSourceIndex,
+    uuid: string,
+  ): boolean | undefined {
+    try {
+      const fact =
+        source.overlay?.update.nodes.get(uuid) ??
+        this.nodeFact(source.accepted.generation, uuid);
+      return fact && !fact.absent ? fact.active : undefined;
+    } finally {
+      this.release();
+    }
+  }
   /** Full selector results replace a complete generation. Only appendRows writes deltas. */
   async publish(
     path: string,
@@ -534,7 +571,7 @@ export class ClaudeDurableIndexStore {
         );
       if (
         previous &&
-        accepted?.header.writerVersion === 1 &&
+        accepted?.header.writerVersion === WRITER_VERSION &&
         previous.projection === index.projectionVersion &&
         previous.records === index.rows.length &&
         accepted.header.stats.size === input.stats.size &&
@@ -546,7 +583,7 @@ export class ClaudeDurableIndexStore {
         revision = (accepted?.revision ?? 0) + 1;
       const header: Header = {
         format: FORMAT,
-        writerVersion: 1,
+        writerVersion: WRITER_VERSION,
         state,
         stats: {
           dev: input.stats.dev,
@@ -606,7 +643,7 @@ export class ClaudeDurableIndexStore {
               batch(nodes, (n) =>
                 this.sql(
                   "INSERT OR REPLACE INTO claude_transcript_nodes(generation,uuid,active) VALUES(?,?,?)",
-                ).run(generation, JSON.stringify(n.uuid), n.active ? 1 : 0),
+                ).run(generation, JSON.stringify(n.uuid), nodeState(n)),
               ) || work;
             work =
               batch(tools, (t) =>
@@ -1138,6 +1175,12 @@ export class DurableClaudeSourceIndex extends ClaudeSourceIndex {
     request: Parameters<ClaudeSourceIndex["window"]>[1],
   ) {
     return this.store.window(this, request);
+  }
+  override certifiedTip() {
+    return this.store.certifiedTip(this);
+  }
+  override isOnCurrentBranch(uuid: string) {
+    return this.store.isOnCurrentBranch(this, uuid);
   }
   get sourceHeader() {
     return this.overlay?.header ?? this.accepted.header;
