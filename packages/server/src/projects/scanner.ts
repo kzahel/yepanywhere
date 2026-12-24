@@ -15,6 +15,10 @@ import {
   readClaudeProjectDirectory,
   type ClaudeProjectDirectory,
 } from "./claude-project-discovery.js";
+import {
+  ProjectDiscoveryHandover,
+  type ProjectScanTiming,
+} from "./project-discovery-handover.js";
 import type { CatalogProjectSource } from "./catalog-projects.js";
 import {
   changedProjects,
@@ -184,6 +188,7 @@ export class ProjectScanner {
     snapshot: ProjectSnapshot;
   };
   private projectFacts?: ProjectDiscoveryFacts;
+  private readonly handover = new ProjectDiscoveryHandover();
   private published?: ReturnType<typeof changedProjects>;
 
   constructor(options: ScannerOptions = {}) {
@@ -549,8 +554,11 @@ export class ProjectScanner {
       forceRefresh,
       scanRevision,
     )
-      .then(({ snapshot, shouldPersist, proof }) => {
-        if (!this.disposed && this.cacheRevision === scanRevision) {
+      .then(({ snapshot, shouldPersist, proof, timing }) => {
+        const accepted = !this.disposed && this.cacheRevision === scanRevision;
+        if (timing && !this.disposed)
+          this.handover.settle(timing, accepted, snapshot.projects.length);
+        if (accepted) {
           this.projectFacts?.replace(snapshot.projects, proof);
           this.snapshot = snapshot;
           this.cleanRevision = scanRevision;
@@ -578,6 +586,7 @@ export class ProjectScanner {
     snapshot: ProjectSnapshot;
     shouldPersist: boolean;
     proof?: ProjectDiscoveryObservation;
+    timing?: ProjectScanTiming;
   }> {
     if (!forceRefresh && this.cleanRevision === scanRevision) {
       const cached = await this.loadSnapshotFromDisk(now);
@@ -586,24 +595,41 @@ export class ProjectScanner {
       }
     }
 
+    const observeStartedAt = performance.now();
     const proof = await this.projectFacts?.beginObservation();
+    const startedAt = performance.now();
     const handover = this.projectFacts?.observationHandover(proof);
-    if (handover) {
-      if (handover === "changed") this.catalogProjects?.invalidate?.();
+    const coverage = handover ? this.handover.adopt(proof) : undefined;
+    if (coverage) {
+      if (handover === "changed" && [...coverage.values()].includes("moved"))
+        this.catalogProjects?.invalidate?.();
       this.codexScanner?.invalidateUnlessObserved();
-      this.geminiScanner?.invalidateCache();
+      if (coverage.get("gemini") === "moved")
+        this.geminiScanner?.invalidateCache();
     }
     const reuseUnchangedProviders =
       !handover && this.cleanRevision !== scanRevision;
-    if (!reuseUnchangedProviders) this.resetClaudeDiscovery();
+    // Unlike the provider scanners, these directories have no TTL of their own.
+    if (!reuseUnchangedProviders && coverage?.get("claude") !== "covered")
+      this.resetClaudeDiscovery();
     const registrations = new Map<string, string>();
     const projects = await this.scanProjects(
       reuseUnchangedProviders,
       registrations,
+      reuseUnchangedProviders || coverage?.get("gemini") === "covered",
     );
     if (proof) proof.registrations = registrations;
     const snapshot = this.buildSnapshot(projects);
-    return { snapshot, shouldPersist: true, proof };
+    return {
+      snapshot,
+      shouldPersist: true,
+      proof,
+      timing: {
+        handover,
+        observeMs: startedAt - observeStartedAt,
+        startedAt,
+      },
+    };
   }
 
   private buildSnapshot(
@@ -962,6 +988,7 @@ export class ProjectScanner {
   private async scanProjects(
     reuseUnchangedProviders = false,
     registrations?: Map<string, string>,
+    reuseUnchangedGemini = reuseUnchangedProviders,
   ): Promise<Project[]> {
     const projects: Project[] = [];
     const seenPaths = new Set<string>();
@@ -1119,7 +1146,7 @@ export class ProjectScanner {
       await this.geminiScanner.registerKnownPaths(Array.from(seenPaths));
 
       const geminiProjects = await this.geminiScanner.listProjects({
-        allowStaleSnapshot: reuseUnchangedProviders,
+        allowStaleSnapshot: reuseUnchangedGemini,
       });
       for (const geminiProject of geminiProjects) {
         const projectPath = canonicalizeProjectPath(geminiProject.path);

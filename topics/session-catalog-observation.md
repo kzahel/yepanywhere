@@ -381,7 +381,13 @@ complete discovery. See [implementation and evidence](../docs/research/190-proje
 Complete-read freshness requires uninterrupted exact-root observer epochs
 captured before enumeration. Capture precedes the cache-reuse decision; prior
 epoch evidence survives structural invalidation, so a new watcher cannot certify
-an earlier native inventory. Unwatched nonempty roots keep the old TTL fallback;
+an earlier native inventory. A discovery that a concurrent change discards is
+retried, and each retry drops only the native enumerations whose observer epoch
+moved since the previous attempt. A store watched throughout is not walked
+again: its reported changes stay queued and only those files or directories are
+reread. An unwatched Claude store is relisted on every attempt. A moved epoch
+rediscovers the catalog once, not once per attempt.
+Unwatched nonempty roots keep the old TTL fallback;
 empty/absent roots use negative evidence rechecked at that TTL. No new timer is
 introduced. A batch owns at most 1,024 pending paths, processes at most 256 per
 transaction, finalizes statements after each operation and fences late publication

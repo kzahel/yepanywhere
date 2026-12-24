@@ -397,6 +397,17 @@ project/session identity when recorded, and free text over the bounded
 structured fields. Query limits and pagination protect both server and client;
 they must not impose arbitrary limits on unrelated product APIs.
 
+### Retained-list and discovery warnings
+
+These `warn` events mark work of 250 ms or more, and answers served from less
+than the complete index. They carry counts, durations and bounded error codes,
+never paths, session ids or error messages.
+
+- `project_scanner_slow`: one project discovery, excluding `observeMs`, the time
+  spent waiting for watcher startup. `handoverDiscards` counts consecutive
+  discoveries discarded because a session file changed while they ran, up to
+  and including this one. A rising count means a busy host is not settling.
+
 ## Bounded retention
 
 **Decision (2026-10-07):** every process-lifetime collection whose key space
