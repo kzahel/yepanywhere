@@ -34,6 +34,8 @@ export interface RenderNavAnchor {
   id: string;
   preview: string;
   searchText?: string;
+  /** Names what an excerpt comes from, for a row that shows only this. */
+  previewLabel?: string;
   targetId?: string;
   timestampMs?: number | null;
 }
@@ -295,30 +297,31 @@ function buildSearchPreview(
     return fallback;
   }
 
-  const matchIndexes: number[] = [];
+  // Up to three matches, each with its surroundings; close ones share theirs.
+  const excerpts: Array<{ start: number; end: number }> = [];
   let searchFrom = 0;
-  while (matchIndexes.length < 3) {
+  for (let found = 0; found < 3; found += 1) {
     const index = normalizedText.indexOf(normalizedQuery, searchFrom);
     if (index === -1) break;
-    matchIndexes.push(index);
     searchFrom = index + normalizedQuery.length;
+    const start = Math.max(0, index - 96);
+    const end = Math.min(compactText.length, searchFrom + 180);
+    const previous = excerpts.at(-1);
+    if (previous && start <= previous.end) previous.end = end;
+    else excerpts.push({ start, end });
   }
-  if (matchIndexes.length === 0) {
+  const first = excerpts[0];
+  const last = excerpts.at(-1);
+  if (!first || !last) {
     return fallback;
   }
 
-  return matchIndexes
-    .map((index) => {
-      const start = Math.max(0, index - 96);
-      const end = Math.min(
-        compactText.length,
-        index + normalizedQuery.length + 180,
-      );
-      const prefix = start > 0 ? "..." : "";
-      const suffix = end < compactText.length ? "..." : "";
-      return `${prefix}${compactText.slice(start, end).trim()}${suffix}`;
-    })
+  const body = excerpts
+    .map(({ start, end }) => compactText.slice(start, end).trim())
     .join(" ... ");
+  return `${first.start > 0 ? "..." : ""}${body}${
+    last.end < compactText.length ? "..." : ""
+  }`;
 }
 
 export function getSearchMatchProjection<TAnchor extends RenderNavAnchor>({
@@ -344,9 +347,16 @@ export function getSearchMatchProjection<TAnchor extends RenderNavAnchor>({
         matches.push(anchor);
         matchIds.add(anchor.id);
         matchTargetIds.add(anchor.targetId ?? anchor.id);
+        const excerpt = buildSearchPreview(
+          searchableText,
+          query,
+          caseSensitive,
+        );
         previewsById.set(
           anchor.id,
-          buildSearchPreview(searchableText, query, caseSensitive),
+          anchor.previewLabel && excerpt.startsWith("...")
+            ? `${anchor.previewLabel}: ${excerpt}`
+            : excerpt,
         );
       }
     }
@@ -610,6 +620,7 @@ export function getAllTurnSearchAnchors(
           id: item.id,
           preview,
           searchText: systemSearchText,
+          previewLabel: item.content,
           timestampMs: getLatestMessageTimestampMs(item.sourceMessages),
         });
       }
@@ -707,6 +718,7 @@ function getFullSessionSearchAnchorForItem(
             id: item.id,
             preview: getSearchPreviewFallback(systemSearchText),
             searchText: systemSearchText,
+            previewLabel: item.content,
             timestampMs: getLatestMessageTimestampMs(item.sourceMessages),
           }
         : null;

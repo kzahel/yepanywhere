@@ -154,8 +154,10 @@ function splitPreviewFacsimile(text: string): PreviewFacsimile {
   const normalizedText = normalizePreviewText(text);
   const [firstLine = "", ...remainingLines] = normalizedText.split("\n");
   const separatorIndex = firstLine.indexOf(":");
+  // An excerpt cut mid-text opens with an ellipsis; what precedes its first
+  // colon is prose, not a label.
   const tags =
-    separatorIndex > 0 && separatorIndex <= 80
+    !firstLine.startsWith("...") && separatorIndex > 0 && separatorIndex <= 80
       ? firstLine
           .slice(0, separatorIndex)
           .split(/\s+\/\s+|\s+›\s+/)

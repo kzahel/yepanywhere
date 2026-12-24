@@ -934,6 +934,36 @@ describe("session detail render selectors", () => {
     ]);
   });
 
+  it("names a compaction summary's excerpt and merges close ones", () => {
+    const filler = "word ".repeat(100).trim();
+    const summary: RenderItem = {
+      type: "system",
+      subtype: "compact_boundary",
+      id: "compact-1",
+      content: "Context compacted",
+      details: [
+        [
+          {
+            type: "text",
+            text: `${filler} (verbatim): needle, needle ${filler} ${filler} needle end`,
+          },
+        ],
+      ],
+      sourceMessages: [],
+    };
+    const { previewsById } = getSearchMatchProjection({
+      anchors: getAllTurnSearchAnchors([summary]),
+      query: "needle",
+      searchReady: true,
+    });
+    const preview = previewsById.get("compact-1") ?? "";
+    expect(preview).toMatch(/^Context compacted: \.\.\./);
+    expect(preview).toMatch(/needle end$/);
+    expect(preview.match(/needle/g)).toHaveLength(3);
+    expect(preview.match(/ \.\.\. /g)).toHaveLength(1);
+    expect(preview).not.toContain("... ...");
+  });
+
   it("derives assistant timeline row metadata", () => {
     const read: RenderItem = {
       type: "tool_call",

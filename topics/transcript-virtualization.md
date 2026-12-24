@@ -347,7 +347,13 @@ without a second centering jump.
 The resolved row receives a visible outline/tint, and the matching visible
 text receives a contrasting highlight where the browser supports CSS custom
 highlights. Scrolling aligns the matching text itself inside the viewport,
-including when its row is taller than the viewport. The cue survives closing
+including when its row is taller than the viewport. Search reads a row's whole
+text, so a match can sit in a part the reader has folded: a compaction summary,
+or a long prompt cut at **Show more**. When the landed row shows no match, the
+jump opens the part that holds it, in that row only, and leaves it open. A
+control that swaps cut text for the full text opts in with `data-reveals-text`.
+Collapsed tool rows and thinking previews do not open yet
+([gap](../gaps/isearch-full-scope-match-stays-folded.md)). The cue survives closing
 search; another search navigation replaces it and Follow clears it. The
 highlight does not alter React-owned text nodes or the user's text selection.
 The needle stays solid for two seconds of reader inactivity and fades over

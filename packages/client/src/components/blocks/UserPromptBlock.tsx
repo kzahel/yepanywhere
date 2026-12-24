@@ -243,6 +243,7 @@ function CollapsibleText({
         size="small"
         className={textStyles.showMoreBtn}
         data-show-more-btn
+        data-reveals-text
         onClick={() => setIsExpanded(true)}
       >
         Show more

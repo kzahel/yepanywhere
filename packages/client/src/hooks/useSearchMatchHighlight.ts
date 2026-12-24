@@ -1,8 +1,12 @@
 import { findTextRanges } from "@yep-anywhere/shared/find/documentFind";
 import { useCallback, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import styles from "./useSearchMatchHighlight.module.css";
 
-/** The first match the reader can see drawn, rather than one in clipped text. */
+/**
+ * The first match the reader can see drawn, rather than one in clipped text.
+ * The finder itself passes over text that is not displayed.
+ */
 function findVisibleMatch(
   row: HTMLElement,
   query: string,
@@ -18,6 +22,49 @@ function findVisibleMatch(
     }
   }
   return null;
+}
+
+/**
+ * Open what hides the match when the row shows none: search reads a row's
+ * whole text, so it finds words the reader has folded away. Only this row
+ * changes, and it stays open like one the reader opened. A
+ * `data-reveals-text` control is one that swaps a cut text for the full one.
+ */
+function unfoldMatch(
+  row: HTMLElement,
+  query: string,
+  caseSensitive: boolean,
+): void {
+  if (findVisibleMatch(row, query, caseSensitive)) return;
+  const normalize = (text: string) => {
+    const compact = text.replace(/\s+/g, " ").trim();
+    return caseSensitive ? compact : compact.toLowerCase();
+  };
+  const needle = normalize(query);
+  const hidesNeedle = (details: HTMLDetailsElement) =>
+    [...details.children].some(
+      (child) =>
+        child.tagName !== "SUMMARY" &&
+        normalize(child.textContent ?? "").includes(needle),
+    );
+  const openDetails = () => {
+    let scope: HTMLElement | undefined = row;
+    while (scope) {
+      const folded: HTMLDetailsElement | undefined = [
+        ...scope.querySelectorAll<HTMLDetailsElement>("details:not([open])"),
+      ].find(hidesNeedle);
+      if (folded) folded.open = true;
+      scope = folded;
+    }
+  };
+  openDetails();
+  const cut = row.querySelectorAll<HTMLElement>("[data-reveals-text]");
+  if (cut.length === 0 || findVisibleMatch(row, query, caseSensitive)) return;
+  // Rendered now, so the caller can measure and centre the match.
+  flushSync(() => {
+    for (const control of cut) control.click();
+  });
+  openDetails();
 }
 
 export function useSearchMatchHighlight(inert: boolean) {
@@ -76,6 +123,7 @@ export function useSearchMatchHighlight(inert: boolean) {
             rect.top + rect.height / 2 - port.top - scrollport.clientHeight / 2;
         }
       };
+      unfoldMatch(row, query.trim(), caseSensitive);
       paint(true);
       let idleTimer: ReturnType<typeof setTimeout>;
       let fadeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -133,6 +181,7 @@ export function useSearchMatchHighlight(inert: boolean) {
             row.dataset.searchMatch = "true";
             if (fading) row.classList.add(styles.fading!);
             if (landedRef.current) armLanded();
+            unfoldMatch(row, query.trim(), caseSensitive);
           }
           paint(false);
         });

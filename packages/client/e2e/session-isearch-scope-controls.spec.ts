@@ -118,6 +118,49 @@ test("committed jumps retain the needle through activity then fade after idle", 
   await expect(landed).toHaveClass(/landed/);
 });
 
+test("a jump opens the folded compaction that holds the match", async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto(
+    `${baseURL}/projects/${projectId}/sessions/history-search-001`,
+  );
+  const list = page.locator("[data-session-messages] [data-message-list]");
+  const target = list.locator('[data-render-id="history-compact-9"]');
+  await expect(target).toBeVisible({ timeout: 10000 });
+  // A long body puts the match far below the row's own first line.
+  await page.addStyleTag({
+    content: "details pre { padding: 900px 0 !important; }",
+  });
+
+  await page.keyboard.press("Control+s");
+  await page
+    .getByRole("textbox", { name: "Reverse search all turns" })
+    .fill("9000");
+  await page
+    .getByRole("navigation", { name: "Turn navigation" })
+    .getByRole("button", { name: /^History search compaction 9/ })
+    .click();
+  await expect(target.locator("details[open]")).toHaveCount(1);
+  await expect(list.locator("details[open]")).toHaveCount(1);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const highlight = CSS.highlights.get("session-isearch");
+        const range = highlight && [...highlight][0];
+        if (!(range instanceof Range)) return null;
+        const { top } = range.getBoundingClientRect();
+        return `${range} ${top > 100 && top < 500 ? "in view" : top}`;
+      }),
+    )
+    .toBe("9000 in view");
+  await recordUiCapture(page, "folded-match-desktop", {
+    width: 1000,
+    height: 600,
+  });
+});
+
 for (const { dismiss, viewport } of [
   { dismiss: "click", viewport: { width: 1200, height: 600 } },
   { dismiss: "Escape", viewport: { width: 375, height: 812 } },

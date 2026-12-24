@@ -40,6 +40,30 @@ describe("useSearchMatchHighlight", () => {
     expect(row.dataset.searchMatch).toBe("true");
   });
 
+  it("opens only the disclosures that hide the match", () => {
+    const { result } = renderHook(() => useSearchMatchHighlight(false));
+    const { row, scrollport } = mountRow();
+    row.innerHTML =
+      "<details><summary>First</summary><p>nothing here</p></details>" +
+      "<details><summary>Second</summary><details><summary>Inner</summary><p>a hidden needle</p></details></details>";
+    result.current.beginSearchMatchReveal()(row, scrollport, "needle", false);
+    expect(
+      [...row.querySelectorAll("details")].map((details) => details.open),
+    ).toEqual([false, true, true]);
+  });
+
+  it("shows the full text when the match was cut from it", () => {
+    const { result } = renderHook(() => useSearchMatchHighlight(false));
+    const { row, scrollport } = mountRow();
+    row.innerHTML = "<p>cut text</p><button data-reveals-text>More</button>";
+    const more = row.querySelector("button")!;
+    more.addEventListener("click", () => {
+      row.innerHTML = "<p>cut text and the needle</p>";
+    });
+    result.current.beginSearchMatchReveal()(row, scrollport, "needle", false);
+    expect(row.textContent).toBe("cut text and the needle");
+  });
+
   it("starts the idle fade on arrival and renews it on reader activity", () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useSearchMatchHighlight(false));
