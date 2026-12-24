@@ -5,8 +5,8 @@ Topic: typescript-module-boundary-refactor
 Status: Resumed 2026-11-06. The growth guard is live in `pnpm lint`. Work
 follows the [priority queue](#priority-queue) below; its first item, the
 session launch service, is in progress under plan 177. The `app.ts`
-composition-root lane (slice 1.8) and the remaining `sessions.ts`
-route-registrar extractions are lower in the queue.
+composition-root lane (slice 1.8) is lower in the queue; the last
+`sessions.ts` route-registrar rows (1.4 and 1.5) landed 2026-12-24.
 
 Accepted 2026-10-27: [plan 163](163-http-independent-restart-compaction.md)
 and doc 053 SRR-012 describe one HTTP-independent restart-compaction
@@ -80,10 +80,9 @@ shared, and how risky it is to touch today.
    load-bearing. They come after item 1 because the launch service moves
    launch assembly out of their callers first, which shows where their own
    seams are. Phase 5 below holds the slice rows.
-5. **Remaining move-only rows**: the queue routes still in `sessions.ts` (row
-   1.5) and `app.ts` route mounting (row 1.8).
-   These shrink files without changing how code is shared, so their payoff is
-   lower. Do them when they unblock one of the items above, or between them.
+5. **Remaining move-only rows**: `app.ts` route mounting (row 1.8). It
+   shrinks a file without changing how code is shared, so its payoff is
+   lower. Do it when it unblocks one of the items above, or between them.
 
 ## Contract
 
@@ -273,8 +272,9 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.4a | Done 2026-12-24 as SRR-027 | Restart/fork helpers shared with the rest of `sessions.ts` | Move the restart transcript rendering and titles, the handoff text, the fork boundaries, and the `loadRestartSourceSession` and `recordNewSession` closures (as `createRestartSourceSessionLoader(deps)` and `createNewSessionRecorder(deps)`) into domain modules. | Preflight for 1.4b and 1.4c: rewind and `/clearloop` use the fork boundaries and the source loader, and the preview refresh the loader, so they cannot move with the routes without a back-import. Call sites unchanged. Tier 2. |
 | 1.4b | Done 2026-12-24 as SRR-028 | Recap, restart and handoff route registrars | Move recap into `registerSessionRecapRoute`, and the handoff preview, restart and stale-handoff routes with their three private closures into `registerSessionRestartRoutes`, called back to back at the old position. | Tier 3. The shared closures are a `closures` parameter. The restart `POST`'s function-complexity entry moved with it. |
 | 1.4c | Done 2026-12-24 as SRR-029 | Fork, retitle, fork-summary and clone route registrars | Move the four route groups into `registerSessionForkRoute`, `registerSessionRetitleRoute`, `registerSessionForkSummaryRoutes` and `registerSessionCloneRoute`, called at their old positions. | Tier 3. The running fork-summary job map moved with the routes that share it. The fork, fork-summary and clone `POST`s' function-complexity entries moved with them. |
-| 1.5 | In progress 2026-12-24 | Queue/deferred routes | Extract message queue, deferred patient queue, steer/cancel, pending input, and mode routes, in the two sub-slices below. Builds on SRR-005 (recovered queue helpers, done in doc 053). | Deferred 2026-07-06 with the sessions route-registrar lane; revived through doc 053 under [plan 210](210-end-of-year-housecleaning-burndown.md). Queue timers and idle ownership stay in `Process` and `Supervisor`. |
+| 1.5 | Done 2026-12-24 as SRR-030/SRR-031 | Queue/deferred routes | Extract message queue, deferred patient queue, steer/cancel, pending input, and mode routes, in the two sub-slices below. Builds on SRR-005 (recovered queue helpers, done in doc 053). | Deferred 2026-07-06 with the sessions route-registrar lane; revived through doc 053 under [plan 210](210-end-of-year-housecleaning-burndown.md). Queue timers and idle ownership stay in `Process` and `Supervisor`. |
 | 1.5a | Done 2026-12-24 as SRR-030 | Message and queued-message route registrars | Move the message `POST` into `registerSessionMessageRoute`, and the recovered-queue, deferred-queue and steering routes into `registerSessionQueueRoutes`, called back to back at the old position. | Tier 3 plus `pnpm test:e2e:sdk`. No preflight needed. `sessions.ts` falls under the 1,500-line threshold and leaves the budget file. The message `POST`'s function-complexity entry moved with it. |
+| 1.5b | Done 2026-12-24 as SRR-031 | Mode, process and input route registrar | Move the mode, pending-input, process and input routes into `registerSessionInputRoutes`, called at the old position. | Tier 3 plus `pnpm test:e2e:sdk`. The process `GET` sits between the pending-input and input routes, so it moved with them. |
 | 1.6 | Done 2026-11-06 as SRR-013 | Metadata/notifications routes | Move mark-seen (both verbs), notifications last-seen, debug metadata and the metadata `PUT` (archive/star included) into `session-metadata-routes.ts` as `registerSessionMetadataRoutes`, called at the old position. Builds on SRR-009 (metadata patch parsing). | Revived through doc 053 as SRR-013. Byte-identical block; event-bus emissions and the archive stop boundary unchanged. The session-detail metadata `GET` stays with row 1.2. |
 | 1.7 | Done 2026-07-06 | `routes/settings.ts` parser split | Move settings parsers/discovery helpers out of the route factory. | Moved parser/discovery helpers into `settings-parsers.ts`; route factory still owns endpoints, callbacks, config precedence, and response shapes. |
 | 1.8 | In progress 2026-11-06 | `app.ts` route composition cleanup | `createApp` is one ~4,000-line function that interleaves service construction with route mounting. Keep it as the composition root, but have it call domain `mount*Routes(app, options, deps)` functions and domain service builders in today's order. Each sub-slice below moves one contiguous group. | Do not alter middleware order, auth policy, or hosted-client endpoint selection. Coordinate with doc 054: workstreams slices (WS-004, WS-008, and later) actively mount routes in `app.ts`. Stop condition specific to this file: late-assigned `let` bindings (`artifactServer`, `supervisor`, `pushNotifier`, `retainedCollections`, `conversationSubscriptions`, `apiCommands`, `agentApiController`, `knownProjectsForGrants`) are read from closures; a group that reads one before assignment cannot move as-is. |
@@ -498,6 +498,41 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.5b — Mode, Process And Input Routes (Landed 2026-12-24, this commit)
+
+Tracked in doc 053 as SRR-031; completes row 1.5 and the `sessions.ts` rows of
+Phase 1.
+
+Moved:
+- `PUT /sessions/:sessionId/mode`, `GET .../pending-input`,
+  `GET .../process`, `POST .../input`, `InputResponseBody` and
+  `isApprovalAuditLogEnabled` -> `registerSessionInputRoutes` in new
+  `packages/server/src/routes/session-input-routes.ts`.
+Signature conversions (closure -> parameter):
+- `deps` is a parameter, typed as `SessionInputRouteDeps`, for the registrar
+  and for `isApprovalAuditLogEnabled`. The routes use no factory closure.
+Behavior changes:
+- None.
+Verification:
+- Tier 1: server `tsc --noEmit`; Biome lint and format on the changed files;
+  `git diff --check`; every moved block checked as an exact substring of its
+  new module; the registration sequence of `createSessionsRoutes`, with the
+  new registrars inlined, equals the pre-slice one (38 entries: routes,
+  registrars and the two runner hooks); the 46 server test files that call
+  these routes, through `run-with-safe-home.js`: 733 passed, 17 skipped
+  (one sandboxed clone file and five native-app files, which skip on this
+  host), no failures.
+- Tier 2: root `pnpm lint` (zero warnings, including the line, complexity,
+  cast, timer, sync-I/O and dead-code checks), `pnpm format:check` and
+  `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  the whole series before it merges, under plan 210's execution discipline.
+- `sessions.ts` 1,445 -> 1,250 lines; it has had no budget entry since slice
+  1.5a.
+Follow-ups recorded:
+- The rewind and `/clearloop` commands are the largest block still written in
+  `sessions.ts`; doc 053's SRR-031 entry names it as a possible row.
 
 ### Slice 1.5a — Message And Queued-Message Routes (Landed 2026-12-24, this commit)
 

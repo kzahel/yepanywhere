@@ -3,7 +3,6 @@ import type { ProviderChildRelationshipService } from "../sessions/ProviderChild
 import { sessionCreationReceipt } from "../sessions/session-creation-acceptance.js";
 import {
   type ProviderName,
-  type UserQuestionAnswers,
   type UrlProjectId,
   isUrlProjectId,
   isYaSessionId,
@@ -32,12 +31,10 @@ import { createSessionCreationRequests } from "./session-creation-requests.js";
 import { registerSessionCreationRoutes } from "./session-creation-routes.js";
 import { registerSessionResumeRoutes } from "./session-resume-routes.js";
 import { registerNativeSessionRoutes } from "./native-session-routes.js";
-import { permissionModeError } from "./session-launch-request.js";
 import { settleLaunch } from "../sessions/session-launch-outcome.js";
 import { createNewSessionRecorder } from "../sessions/session-launch-metadata.js";
 import { createSessionLaunchSettings } from "../sessions/session-launch-settings.js";
-import type { PermissionMode, UserMessage } from "../sdk/types.js";
-import { appendApprovalAuditLog } from "../security/approvalAuditLog.js";
+import type { UserMessage } from "../sdk/types.js";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
 import type { ProjectQueueScheduler } from "../services/ProjectQueueScheduler.js";
 import { describeQueuedYaCommandProblem } from "../services/project-queue-message.js";
@@ -86,6 +83,7 @@ import { registerSessionForkSummaryRoutes } from "./session-fork-summary-routes.
 import { registerSessionCloneRoute } from "./session-clone-routes.js";
 import { registerSessionMessageRoute } from "./session-message-routes.js";
 import { registerSessionQueueRoutes } from "./session-queue-routes.js";
+import { registerSessionInputRoutes } from "./session-input-routes.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
 import type { EventBus } from "../watcher/index.js";
@@ -151,19 +149,6 @@ export interface SessionsDeps {
   resolveAbsoluteFilePaths?: (
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>;
-}
-
-function isApprovalAuditLogEnabled(deps: SessionsDeps): boolean {
-  return (
-    deps.serverSettingsService?.getSetting("approvalAuditLogEnabled") === true
-  );
-}
-
-interface InputResponseBody {
-  requestId: string;
-  response: "approve" | "approve_accept_edits" | "deny" | string;
-  answers?: UserQuestionAnswers;
-  feedback?: string;
 }
 
 export function createSessionsRoutes(deps: SessionsDeps): Hono {
@@ -1251,187 +1236,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
 
   registerSessionQueueRoutes(routes, deps, { getGlobalInstructions });
 
-  // PUT /api/sessions/:sessionId/mode - Update permission mode without sending a message
-  routes.put("/sessions/:sessionId/mode", async (c) => {
-    const sessionId = c.req.param("sessionId");
-    const body = await c.req.json<{ mode: PermissionMode }>();
-
-    if (!body.mode) {
-      return c.json({ error: "mode is required" }, 400);
-    }
-    const modeError = permissionModeError(body.mode);
-    if (modeError) {
-      return c.json({ error: modeError }, 400);
-    }
-
-    const process = deps.supervisor.getProcessForSession(sessionId);
-    if (!process) {
-      return c.json({ error: "No active process for session" }, 404);
-    }
-
-    process.setPermissionMode(body.mode);
-
-    return c.json({
-      permissionMode: process.permissionMode,
-      appliedPermissionMode: process.appliedPermissionMode,
-      modeVersion: process.modeVersion,
-    });
-  });
-
-  // GET /api/sessions/:sessionId/pending-input - Get pending input request
-  routes.get("/sessions/:sessionId/pending-input", async (c) => {
-    const sessionId = c.req.param("sessionId");
-
-    const process = deps.supervisor.getProcessForSession(sessionId);
-    if (!process) {
-      return c.json({ request: null });
-    }
-
-    // Use getPendingInputRequest which works for both mock and real SDK
-    const request = process.getPendingInputRequest();
-    return c.json({ request });
-  });
-
-  // GET /api/sessions/:sessionId/process - Get process info for a session
-  routes.get("/sessions/:sessionId/process", async (c) => {
-    const sessionId = c.req.param("sessionId");
-
-    const process = deps.supervisor.getProcessForSession(sessionId);
-    if (!process) {
-      return c.json({ process: null });
-    }
-
-    return c.json({ process: process.getInfo() });
-  });
-
-  // POST /api/sessions/:sessionId/input - Respond to input request
-  routes.post("/sessions/:sessionId/input", async (c) => {
-    const sessionId = c.req.param("sessionId");
-
-    const process = deps.supervisor.getProcessForSession(sessionId);
-    if (!process) {
-      return c.json({ error: "No active process for session" }, 404);
-    }
-
-    let body: InputResponseBody;
-    try {
-      body = await c.req.json<InputResponseBody>();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    if (!body.requestId || !body.response) {
-      return c.json({ error: "requestId and response are required" }, 400);
-    }
-
-    // Handle approve_accept_edits: approve and switch permission mode
-    const isApproveAcceptEdits = body.response === "approve_accept_edits";
-
-    // Normalize response to approve/deny
-    const normalizedResponse =
-      body.response === "approve" ||
-      body.response === "allow" ||
-      body.response === "approve_accept_edits"
-        ? "approve"
-        : "deny";
-
-    const requestBefore = process.getPendingInputRequest();
-    const permissionModeBefore = process.permissionMode;
-
-    if (process.state.type !== "waiting-input") {
-      if (isApprovalAuditLogEnabled(deps)) {
-        try {
-          await appendApprovalAuditLog(deps.dataDir, {
-            timestamp: new Date().toISOString(),
-            sessionId,
-            processId: process.id,
-            provider: process.provider,
-            requestId: body.requestId,
-            request: requestBefore,
-            response: body.response,
-            normalizedResponse,
-            answers: body.answers,
-            feedback: body.feedback,
-            accepted: false,
-            failure: "No pending input request",
-            permissionModeBefore,
-            permissionModeAfter: process.permissionMode,
-          });
-        } catch (error) {
-          console.warn("[approval-audit] Failed to append audit log:", error);
-        }
-      }
-      return c.json({ error: "No pending input request" }, 400);
-    }
-
-    // Call respondToInput which resolves the SDK's canUseTool promise
-    const accepted = process.respondToInput(
-      body.requestId,
-      normalizedResponse,
-      body.answers,
-      body.feedback,
-    );
-
-    if (!accepted) {
-      if (isApprovalAuditLogEnabled(deps)) {
-        try {
-          await appendApprovalAuditLog(deps.dataDir, {
-            timestamp: new Date().toISOString(),
-            sessionId,
-            processId: process.id,
-            provider: process.provider,
-            requestId: body.requestId,
-            request: requestBefore,
-            response: body.response,
-            normalizedResponse,
-            answers: body.answers,
-            feedback: body.feedback,
-            accepted: false,
-            failure: "Invalid request ID or no pending request",
-            permissionModeBefore,
-            permissionModeAfter: process.permissionMode,
-          });
-        } catch (error) {
-          console.warn("[approval-audit] Failed to append audit log:", error);
-        }
-      }
-      return c.json({ error: "Invalid request ID or no pending request" }, 400);
-    }
-
-    // Preserve a concurrently selected Bypass policy: this narrower legacy
-    // combined action must not overwrite the user's newer standing choice.
-    if (
-      isApproveAcceptEdits &&
-      process.permissionMode !== "bypassPermissions"
-    ) {
-      process.setPermissionMode("acceptEdits");
-    }
-
-    const pendingInputRequest = process.getPendingInputRequest();
-    if (isApprovalAuditLogEnabled(deps)) {
-      try {
-        await appendApprovalAuditLog(deps.dataDir, {
-          timestamp: new Date().toISOString(),
-          sessionId,
-          processId: process.id,
-          provider: process.provider,
-          requestId: body.requestId,
-          request: requestBefore,
-          response: body.response,
-          normalizedResponse,
-          answers: body.answers,
-          feedback: body.feedback,
-          accepted: true,
-          permissionModeBefore,
-          permissionModeAfter: process.permissionMode,
-        });
-      } catch (error) {
-        console.warn("[approval-audit] Failed to append audit log:", error);
-      }
-    }
-
-    return c.json({ accepted: true, pendingInputRequest });
-  });
+  registerSessionInputRoutes(routes, deps);
 
   registerSessionMetadataRoutes(routes, deps);
 

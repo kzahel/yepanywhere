@@ -1,6 +1,6 @@
 # Sessions Route Refactor Ledger
 
-Status: Active, 2026-12-24, for doc 058 rows 1.4 and 1.5 (below).
+Status: Dormant again, 2026-12-24, after doc 058 rows 1.4 and 1.5 (below).
 
 On 2026-11-06 the maintainer revived the session-detail
 read routes (doc 058 row 1.2) and they landed as SRR-014, which moved the
@@ -29,8 +29,9 @@ The last two route-registrar rows were revived on 2026-12-24 under
 fork, clone, fork-summary, recap and retitle): SRR-027 moved the helpers
 those routes share with the rest of the file, SRR-028 moved the recap,
 restart and handoff routes, and SRR-029 the fork, retitle, fork-summary and
-clone routes. Row 1.5: SRR-030 moved the message and queued-message routes;
-the mode and input routes follow.
+clone routes. Row 1.5: SRR-030 moved the message and queued-message routes,
+and SRR-031 the mode, process and input routes. No doc 058 Phase 1 row for
+`sessions.ts` remains.
 
 See also: `topics/core-service-api.md` — the sessions REST surface this
 ledger refactors is the surface that topic proposes exposing as an
@@ -110,6 +111,42 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-031: Register Mode, Process And Input Routes From Their Own Module
+
+Status: done, 2026-12-24. Accepted with SRR-030; landed as campaign slice
+1.5b in doc 058, completing row 1.5. Move-only.
+
+Destination: `PUT /sessions/:sessionId/mode`, `GET .../pending-input`,
+`GET .../process` and `POST .../input`, with the module-level
+`InputResponseBody` and `isApprovalAuditLogEnabled` that only the input
+`POST` uses -> new `packages/server/src/routes/session-input-routes.ts`, as
+`registerSessionInputRoutes(routes, deps)`.
+
+Line delta: `-195` lines from `sessions.ts` (1,445 -> 1,250); a new module
+of 220 lines.
+
+Implemented:
+
+- moved the contiguous route block byte-identically, called at its old
+  position between the queue and metadata registrars. The read-only process
+  `GET` sits between the pending-input and input routes, so it moved too;
+- `isApprovalAuditLogEnabled` takes `SessionInputRouteDeps` instead of
+  `SessionsDeps`. That interface names the supervisor, the settings service
+  and the audit log's data directory;
+- the routes use no factory closure.
+
+Follow-up: the rewind and `/clearloop` commands (about 750 lines, with the
+runners they install on `ClearloopService` and the project-queue scheduler)
+are now most of what `sessions.ts` implements itself. No doc 058 row covers
+them.
+
+Risk:
+
+- low. An approval still resolves the provider's request before the
+  permission mode changes and the audit entry is written.
+
+Verification: see doc 058's slice 1.5b landing note.
 
 ### SRR-030: Register Message And Queued-Message Routes From Their Own Modules
 
