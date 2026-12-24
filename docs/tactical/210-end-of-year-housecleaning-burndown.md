@@ -73,27 +73,18 @@ Status: queued (Wave 1) · Branch: `work/eoy-lint-tsconfig`
 
 ### 2 — Dead scripts, proof package retirement, dead Gemini mocks, and vestigial executor plumbing
 
-Status: queued (Wave 1) · Branch: `work/eoy-dead-code-remnants`
+Status: **done 2026-12-24** (`29658e5bf`..`414228ea8`, Opus impl + Opus review + E2E verified)
 
-- Retire `packages/mobile-core-proof/` (20 files, 2,750 LoC) after moving its
-  two JSON test vectors (`minimal-public-unicode.json`, `minimal-m1.json`)
-  into `packages/mobile-core/` and updating `crypto.rs`, `knip.json`,
-  `scripts/tsconfig.ci.json`, and references.
-- Delete dead/completed-migration scripts:
-  `packages/client/scripts/long-session-perf-probe.ts`,
-  `scripts/compare-list-responses.mjs`,
-  `packages/server/scripts/probe-claude-session-id.ts`,
-  `packages/server/scripts/probe-ya-session-id.mjs`,
-  `packages/desktop/scripts/prepare-sidecar.{sh,bat}`.
-- Delete dead Gemini execution mocks and launcher copy:
-  `packages/server/src/sdk/providers/__mocks__/gemini.ts`, retired entries in
-  `__mocks__/factory.ts`, and `newSessionProviderDescriptionGemini*` strings
-  in `NewSessionOptionsPanel.tsx` and `packages/client/src/i18n/*.json`.
-- Strip unreachable live-process `executor?: string` plumbing from
-  `Process.ts`, `Supervisor.ts`, `routes/sessions.ts`,
-  `sdk/providers/types.ts`, and provider adapters while preserving
-  `metadata?.executor` read-only refusal and HTTP 410 guards for historical
-  SSH sessions. Record lowered line budgets with `pnpm source:budgets --record`.
+- Retired `packages/mobile-core-proof/` after moving its two JSON test vectors
+  into `packages/mobile-core/test-vectors/` (37 Rust tests + clippy pass).
+- Deleted six dead scripts (`long-session-perf-probe.ts`,
+  `compare-list-responses.mjs`, `probe-{claude,ya}-session-id.*`,
+  `prepare-sidecar.{sh,bat}`), retired Gemini execution mocks and launcher
+  copy, and stripped unreachable live-process `executor` plumbing across
+  `Process.ts`, `Supervisor.ts`, `routes/sessions.ts`, and provider adapters
+  while keeping every HTTP 410 and Supervisor refusal intact.
+- Lowered 12 entries in `scripts/source-file-budgets.json` (113 files changed,
+  +287/-5,915).
 
 ### 3 — E2E sharding/budget repair, dead Playwright configs, Vite cache leak, and disabled flaky tests
 
@@ -260,3 +251,18 @@ Record friction encountered during this burndown and fix it durably as we go:
   check even when only Markdown changed.
 - **No automated 72-column commit-body check or Markdown link checker:**
   workers caught wrapped lines by hand.
+- **Fresh worktrees lack built `@yep-anywhere/shared`:** running client/server
+  `tsc` directly fails until `pnpm --filter shared build` runs. A small
+  `worktree-open` helper should run `git worktree add` + `pnpm install
+  --frozen-lockfile --prefer-offline` + `pnpm --filter @yep-anywhere/shared
+  build` in one command.
+- **Sequential `pnpm typecheck` takes ~96–111 s vs ~30–33 s in parallel:**
+  root `typecheck` runs independent `tsc --noEmit` projects sequentially.
+- **macOS E2E portability bug in `settings-provider-layout.spec.ts`:** uses
+  `page.keyboard.press("Home")` to jump to start of an `<input>`, which works
+  on Linux CI but fails deterministically on macOS Chromium (`Meta+ArrowLeft`
+  is required on Darwin).
+- **Parallel heavy test suites contend on CPU (load 25–40 on 14 cores):**
+  running multiple workers' full server/browser suites simultaneously induces
+  timing flakes (`supervisor`, `stall-recording`, `FileWatcher-observation`,
+  `viteDependencyCache`). Queueing heavy suites serially avoids false failures.
