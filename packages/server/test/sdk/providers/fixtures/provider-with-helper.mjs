@@ -1,0 +1,56 @@
+/**
+ * Stands in for the `pi`, `opencode`, `claude` and `codex` CLIs in stop tests.
+ * It starts a helper, writes both pids to `pids.json` in its working directory
+ * and then answers enough of each protocol for a session to start. Both ignore
+ * SIGTERM unless STAND_IN_HONORS_SIGTERM is set.
+ */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { renameSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+
+const args = process.argv.slice(2);
+if (args.includes("--version")) {
+  console.log("0.85.1");
+  process.exit(0);
+}
+
+const stubborn = !process.env.STAND_IN_HONORS_SIGTERM;
+if (stubborn) process.on("SIGTERM", () => {});
+const helper = spawn(
+  process.execPath,
+  [
+    "-e",
+    `${stubborn ? 'process.on("SIGTERM", () => {});' : ""}
+     setInterval(() => {}, 1000);
+     console.log("ready");`,
+  ],
+  { stdio: ["ignore", "pipe", "ignore"] },
+);
+await once(helper.stdout, "data");
+writeFileSync("pids.tmp", JSON.stringify([process.pid, helper.pid]));
+renameSync("pids.tmp", "pids.json");
+setInterval(() => {}, 1000);
+
+if (args[0] === "serve") {
+  createServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(request.method === "POST" ? '{"id":"ses_stop"}' : "[]");
+  }).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1");
+} else if (args.includes("rpc")) {
+  createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, type } = JSON.parse(line);
+    const data =
+      type === "get_state" ? { sessionId: "stop" } : { commands: [] };
+    console.log(
+      JSON.stringify({
+        type: "response",
+        id,
+        command: type,
+        success: true,
+        data,
+      }),
+    );
+  });
+}

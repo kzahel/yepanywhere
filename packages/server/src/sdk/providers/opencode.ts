@@ -13,7 +13,6 @@ import { nativeStorageScope } from "./native-storage-scope.js";
  */
 
 import { type ChildProcess, exec } from "node:child_process";
-import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import { pathExists } from "../../utils/pathExists.js";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -44,11 +43,8 @@ import { getLogger } from "../../logging/logger.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
 import { openOpenCodeEventStream } from "./opencode-event-stream.js";
-import {
-  isOpenCodeProcessAlive,
-  stopOpenCodeProcess,
-} from "./opencode-process.js";
-import { stripYaControlPlaneCredentials } from "./env-filter.js";
+import { isChildRunning, stopProcessTree } from "../../utils/processTree.js";
+import { spawnOpenCodeServer } from "./opencode-process.js";
 import {
   execOpenCodeModels,
   selectOpenCodeBinary,
@@ -495,44 +491,10 @@ export class OpenCodeProvider implements AgentProvider {
 
     let serverProcess: ChildProcess;
     try {
-      serverProcess = spawnCliProcess(
-        opencodePath,
-        [
-          "serve",
-          "--port",
-          String(port),
-          ...(protectedRuntime ? ["--hostname", "127.0.0.1"] : []),
-          "--print-logs",
-        ],
-        {
-          cwd: options.cwd,
-          stdio: ["pipe", "pipe", "pipe"],
-          env: stripYaControlPlaneCredentials({
-            ...process.env,
-            ...(password
-              ? {
-                  OPENCODE_SERVER_USERNAME: "opencode",
-                  OPENCODE_SERVER_PASSWORD: password,
-                }
-              : {}),
-          }),
-        },
-      );
-
-      serverProcess.on("error", (error) => {
-        log.debug({ error: error.message }, "OpenCode server process failed");
-      });
-      serverProcess.stdout?.on("data", (chunk: Buffer) => {
-        log.debug(
-          { port, line: chunk.toString().trim() },
-          "OpenCode server stdout",
-        );
-      });
-      serverProcess.stderr?.on("data", (chunk: Buffer) => {
-        log.debug(
-          { port, line: chunk.toString().trim() },
-          "OpenCode server stderr",
-        );
+      serverProcess = spawnOpenCodeServer(opencodePath, {
+        cwd: options.cwd,
+        port,
+        password,
       });
     } catch (error) {
       return this.errorSession(
@@ -548,7 +510,7 @@ export class OpenCodeProvider implements AgentProvider {
       serverProcess,
     );
     if (!serverReady) {
-      stopOpenCodeProcess(serverProcess);
+      stopProcessTree(serverProcess);
       return this.errorSession(
         "OpenCode server failed to start",
         serverProcess,
@@ -563,7 +525,7 @@ export class OpenCodeProvider implements AgentProvider {
         !(await pathExists(join(namespace.storageScope, "opencode.db"))) &&
         !(await pathExists(join(namespace.storageScope, "storage", "session")))
       ) {
-        stopOpenCodeProcess(serverProcess);
+        stopProcessTree(serverProcess);
         return this.errorSession(
           "Durable OpenCode creation requires an observable DB or JSON store",
           serverProcess,
@@ -604,7 +566,7 @@ export class OpenCodeProvider implements AgentProvider {
           throw new Error("OpenCode returned an invalid native session handle");
         log.info({ opencodeSessionId, port }, "OpenCode session created");
       } catch (error) {
-        stopOpenCodeProcess(serverProcess);
+        stopProcessTree(serverProcess);
         return this.errorSession(
           `Failed to create OpenCode session: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -644,7 +606,7 @@ export class OpenCodeProvider implements AgentProvider {
       queue,
       abort: () => {
         abortController.abort();
-        stopOpenCodeProcess(serverProcess);
+        stopProcessTree(serverProcess);
       },
       // Graceful turn interrupt: stop the in-flight turn via the server's own
       // abort endpoint and keep the per-session `opencode serve` alive so the
@@ -652,7 +614,7 @@ export class OpenCodeProvider implements AgentProvider {
       // killing the server.) The SSE loop already treats the resulting
       // session.idle as turn-complete.
       interrupt: () => this.interruptTurn(runtime),
-      isProcessAlive: () => isOpenCodeProcessAlive(serverProcess),
+      isProcessAlive: () => isChildRunning(serverProcess),
       probeLiveness: () => this.probeLiveness(runtime),
       getProviderActivity: () => this.getProviderActivity(runtime),
       setSessionOptions: async (requested) => {
@@ -727,12 +689,12 @@ export class OpenCodeProvider implements AgentProvider {
       })(),
       queue,
       abort: () => {
-        if (process) stopOpenCodeProcess(process);
+        if (process) stopProcessTree(process);
       },
       ...(process
         ? {
             pid: process.pid,
-            isProcessAlive: () => isOpenCodeProcessAlive(process),
+            isProcessAlive: () => isChildRunning(process),
           }
         : {}),
     };
@@ -753,7 +715,7 @@ export class OpenCodeProvider implements AgentProvider {
     const checkedAt = new Date();
     const source = "opencode:session/status";
 
-    if (!isOpenCodeProcessAlive(runtime.serverProcess)) {
+    if (!isChildRunning(runtime.serverProcess)) {
       return {
         status: "unavailable",
         source: "opencode:process",
@@ -949,7 +911,7 @@ export class OpenCodeProvider implements AgentProvider {
       }
     } finally {
       log.info({ port, sessionId }, "Shutting down OpenCode server");
-      stopOpenCodeProcess(runtime.serverProcess);
+      stopProcessTree(runtime.serverProcess);
     }
   }
 
@@ -1804,7 +1766,7 @@ export class OpenCodeProvider implements AgentProvider {
     const startTime = Date.now();
 
     while (Date.now() - startTime < timeoutMs) {
-      if (process && !isOpenCodeProcessAlive(process)) return false;
+      if (process && !isChildRunning(process)) return false;
       try {
         if (authorization) {
           const refusal = await fetch(`${baseUrl}/session`, {
@@ -1824,7 +1786,7 @@ export class OpenCodeProvider implements AgentProvider {
           signal: AbortSignal.timeout(1000),
         });
         if (response.ok) {
-          return !process || isOpenCodeProcessAlive(process);
+          return !process || isChildRunning(process);
         }
       } catch {
         // Server not ready yet

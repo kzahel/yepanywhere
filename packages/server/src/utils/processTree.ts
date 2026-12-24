@@ -74,3 +74,49 @@ export function signalProcessTree(
     }
   }
 }
+
+/** A signalled leader keeps a null exit code, so both fields decide. */
+export function isChildRunning(child: ChildProcess): boolean {
+  return (
+    typeof child.pid === "number" &&
+    child.exitCode === null &&
+    child.signalCode === null
+  );
+}
+
+const STOP_GRACE_MS = 2000;
+
+const stopping = new WeakSet<ChildProcess>();
+
+/**
+ * Ask a running command's tree to exit, then force what is left of it after
+ * `graceMs`. Repeated calls join the first. A command that already exited is
+ * left alone: its pid, and so its group id, may belong to someone else by now.
+ */
+export function stopProcessTree(
+  child: ChildProcess,
+  graceMs = STOP_GRACE_MS,
+): void {
+  if (!isChildRunning(child) || stopping.has(child)) return;
+  stopping.add(child);
+  signalProcessTree(child, "SIGTERM");
+  const deadline = setTimeout(
+    () => signalProcessTree(child, "SIGKILL"),
+    graceMs,
+  );
+  deadline.unref();
+  child.once("exit", () => {
+    // A helper that ignores SIGTERM can outlive its command.
+    if (!hasProcessGroup(child)) clearTimeout(deadline);
+  });
+}
+
+function hasProcessGroup(child: ChildProcess): boolean {
+  if (!child.pid || process.platform === "win32") return false;
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}

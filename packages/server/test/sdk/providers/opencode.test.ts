@@ -16,11 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 function makeFakeProcess(): ChildProcess {
   const fakeStream = new PassThrough();
   return Object.assign(new ChildProcess(), {
-    pid: 12345,
-    killed: false,
+    // Above every platform's pid limit: a stop signals this pid's group.
+    pid: 2 ** 30,
     exitCode: null,
     signalCode: null,
-    kill: vi.fn(() => true),
     stdout: fakeStream,
     stderr: fakeStream,
   });
