@@ -183,6 +183,7 @@ async function capture(
   await page.goto(url);
   await screen.ready(page);
   // Best effort: settings sections load their data after first paint.
+  // biome-ignore lint/nursery/noPlaywrightNetworkidle: no one condition fits every screen; this wait is bounded and asserts nothing.
   await page
     .waitForLoadState("networkidle", { timeout: 5_000 })
     .catch(() => {});

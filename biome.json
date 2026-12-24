@@ -199,6 +199,8 @@
       },
       "nursery": {
         "noPlaywrightEval": "error",
+        "noPlaywrightForceOption": "error",
+        "noPlaywrightNetworkidle": "error",
         "noPlaywrightPagePause": "error",
         "noSelfImport": "error"
       },

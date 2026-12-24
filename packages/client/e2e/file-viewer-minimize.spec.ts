@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import { transcriptRevealed } from "./support/transcript-revealed.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
@@ -28,7 +29,7 @@ async function capture(page: Page, name: string) {
   if (!artifactDir) return;
   mkdirSync(artifactDir, { recursive: true });
   await page.mouse.move(1, 1);
-  await page.waitForTimeout(300);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.screenshot({
     animations: "disabled",
     path: join(artifactDir, `${name}.png`),
@@ -182,7 +183,7 @@ test("keeps the viewer open while transcript rich text settles", async ({
 
   const viewer = page.locator("[data-file-viewer]");
   await expect(viewer).toBeVisible();
-  await page.waitForTimeout(750);
+  await transcriptRevealed(page);
   await expect(viewer).toBeVisible();
   await capture(page, "desktop-1000-rich-text-replacement");
 });
@@ -214,7 +215,7 @@ test("keeps the viewer open and responsive across session width changes", async 
       'a[data-ya-private-project-file-link="true"]',
     );
     await expect(absoluteLink).toBeVisible({ timeout: 10000 });
-    await page.waitForTimeout(750);
+    await transcriptRevealed(page);
     await absoluteLink.click();
 
     const viewer = page.locator("[data-file-viewer]");
@@ -475,10 +476,9 @@ for (const viewport of [
       'a[data-ya-private-project-file-link="true"]',
     );
     await expect(absoluteLink).toBeVisible({ timeout: 10000 });
-    // Let the initial transcript's rich-text replacement settle so this loop
-    // isolates viewer presentation; the preceding regression covers
-    // replacement while the viewer is already open.
-    await page.waitForTimeout(750);
+    // Finish the transcript's opening reveal so this loop isolates viewer
+    // presentation; an earlier case opens the viewer during the reveal.
+    await transcriptRevealed(page);
     await absoluteLink.click();
 
     const viewer = page.locator("[data-file-viewer]");

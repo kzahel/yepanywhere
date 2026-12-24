@@ -238,9 +238,7 @@ async function main() {
           if (message.type() === "error") problems.add(message.text());
           if (message.type() === "warning") warnings.add(message.text());
         });
-        await page.goto(`${dev.origin}/design.html${shot.hash}`, {
-          waitUntil: "networkidle",
-        });
+        await page.goto(`${dev.origin}/design.html${shot.hash}`);
         await page
           .locator("[data-design-ready]")
           .first()

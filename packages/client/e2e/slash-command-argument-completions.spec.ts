@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
@@ -25,8 +25,19 @@ async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
   mkdirSync(directory, { recursive: true });
-  await page.waitForTimeout(1_000);
-  await page.screenshot({ path: join(directory, name) });
+  await page.screenshot({
+    animations: "disabled",
+    path: join(directory, name),
+  });
+}
+
+/** Typing suppresses tooltips briefly, so re-enter the target until one shows. */
+async function hoverForTooltip(page: Page, away: Locator, target: Locator) {
+  await expect(async () => {
+    await away.hover();
+    await target.hover();
+    await expect(page.getByRole("tooltip")).toBeVisible({ timeout: 500 });
+  }).toPass();
 }
 
 async function captureMenu(page: Page, name: string) {
@@ -109,9 +120,7 @@ test("shows provider-owned slash hints and argument completions", async ({
   await expect(composer).toHaveValue("");
   await composer.hover();
   await composer.fill("   ");
-  await page.waitForTimeout(150); // Let the typing tooltip suppression expire.
-  await flag.hover();
-  await expect(page.getByRole("tooltip")).toBeVisible();
+  await hoverForTooltip(page, composer, flag);
   await flag.click({ button: "right" });
   await expect(composer).toHaveValue(`/goal ${objective}`);
   await expect(composer).toBeFocused();
@@ -477,8 +486,7 @@ test("inspects and explicitly changes the goal without consuming the draft", asy
   await expect(flag).toHaveAttribute("data-goal-status", "active");
   await expect.poll(() => !!publish).toBe(true);
   await composer.fill("Keep this draft while the agent works");
-  await page.waitForTimeout(150);
-  await flag.hover();
+  await hoverForTooltip(page, composer, flag);
   await expect(page.getByRole("tooltip")).toContainText("Goal: Active");
   await flag.click();
   const panel = page.getByRole("dialog", { name: "Current goal", exact: true });

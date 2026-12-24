@@ -83,13 +83,21 @@ const report = (
     liveness: snapshot,
   });
 
-/** The process-list read count once page load has stopped adding to it. */
+/**
+ * The process-list read count once page load has stopped adding to it. An
+ * event during load schedules its read 500 ms later, so a longer quiet period
+ * means none is pending.
+ */
 async function settledProcessReads(page: Page, reads: { processes: number }) {
-  let count: number;
-  do {
+  await expect.poll(() => reads.processes).toBeGreaterThan(0);
+  let count = reads.processes;
+  let since = Date.now();
+  while (Date.now() - since < 750) {
+    await page.waitForTimeout(50);
+    if (reads.processes === count) continue;
     count = reads.processes;
-    await page.waitForTimeout(1_500);
-  } while (reads.processes !== count);
+    since = Date.now();
+  }
   return count;
 }
 
@@ -196,9 +204,19 @@ test("a child's end and a child outliving the turn show at once", async ({
   // The session read still says both run. Losing and regaining the stream
   // must not show that in between.
   const subscribes = session.subscribes();
+  const reread = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/processes",
+  );
   session.dropConnection();
   await expect.poll(session.subscribes).toBeGreaterThan(subscribes);
-  await page.waitForTimeout(500);
+  // Reconnecting reads the session at once and the process list last.
+  await (await reread).finished();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   await expect(rail(page)).toHaveText(/1 failed · 1 finished$/);
   expect((await railTexts(page)).slice(2)).toEqual([
     "Subagents1 failed · 1 finished",

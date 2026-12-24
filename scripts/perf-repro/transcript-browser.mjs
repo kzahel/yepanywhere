@@ -226,7 +226,6 @@ async function run(options) {
             : "/";
         await page.goto(
           `${served.url}${route}?view=${config.view}&turns=${config.turn}&retention=${retention}`,
-          { waitUntil: "networkidle" },
         );
         await page.waitForSelector("[data-composer-input]", { timeout: 20000 });
         await page.waitForFunction(

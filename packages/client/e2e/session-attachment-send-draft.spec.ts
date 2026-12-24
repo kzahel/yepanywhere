@@ -138,8 +138,17 @@ test("a delivered attachment send leaves no draft in either sibling tab", async 
   await expect(siblingInput).toHaveValue(text);
   await input.press("Enter");
 
-  // The echo restored the draft within a second; give it several cycles.
-  await page.waitForTimeout(5_000);
+  // Delivery clears the copy both tabs share.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (key) => localStorage.getItem(key),
+        `draft-message-${sessionId}`,
+      ),
+    )
+    .toBeNull();
+  // The echo restored the draft within a second.
+  await page.waitForTimeout(1_000);
   await expect(input).toHaveValue("");
   await expect(chip).toHaveCount(0);
   await expect(siblingInput).toHaveValue("");

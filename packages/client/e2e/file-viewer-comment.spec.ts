@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import { transcriptRevealed } from "./support/transcript-revealed.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
@@ -20,7 +21,7 @@ async function openRenderedMarkdown(page: Page) {
     'a[data-ya-private-project-file-link="true"]',
   );
   await expect(sourceLink).toBeVisible();
-  await page.waitForTimeout(750);
+  await transcriptRevealed(page);
   await sourceLink.click();
   const preview = page.locator(
     "[data-file-viewer-modal] [data-markdown-preview]",

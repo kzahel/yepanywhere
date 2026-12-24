@@ -121,15 +121,11 @@ test.describe("CodexOSS Provider", () => {
     // Navigate to the test project
     await page.goto(`${baseURL}/projects/${projectId}`);
 
-    // Wait for page to load (avoid networkidle which can timeout)
-    await page.waitForLoadState("domcontentloaded");
-
-    // Give the page a moment to redirect if needed
-    await page.waitForTimeout(500);
+    // Wait for the routed page itself, so any redirect has already happened.
+    await expect(page.getByRole("main")).toBeVisible();
 
     // Verify we're on a valid page (either project or sessions view)
-    const url = page.url();
-    expect(url).toMatch(/projects|sessions|inbox/);
+    expect(page.url()).toMatch(/projects|sessions|inbox/);
   });
 });
 

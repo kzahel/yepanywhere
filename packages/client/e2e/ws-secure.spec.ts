@@ -226,20 +226,18 @@ test.describe("Secure WebSocket Transport E2E", () => {
     // This test uses the SecureConnection from the client library
     // which handles all the SRP and encryption details
 
-    // First, navigate to load the app's JavaScript
+    // Listen before navigating, so a failure while the app boots is seen.
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    const socket = page.waitForEvent("websocket", (ws) =>
+      ws.url().endsWith("/api/ws"),
+    );
     await page.goto(`${baseURL}/`);
-    await page.waitForLoadState("domcontentloaded");
 
     // The main app should load successfully
     // This validates that the WebSocket infrastructure is working
-    await page.waitForTimeout(1000);
-
-    // Check for any JavaScript errors
-    const errors: string[] = [];
-    page.on("pageerror", (err) => errors.push(err.message));
-
-    // Wait a bit for any async errors
-    await page.waitForTimeout(500);
+    await (await socket).waitForEvent("framereceived");
+    await expect(page.locator("[data-sidebar]:visible")).toBeVisible();
 
     // The app should load without critical errors
     // (Some network errors are expected since this is the main client, not remote)

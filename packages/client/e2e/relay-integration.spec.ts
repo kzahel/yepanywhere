@@ -1060,10 +1060,7 @@ test.describe("Full Relay Integration", () => {
     // Note: auto-resume loading indicator might not be visible if React
     // renders too fast or if auto-resume fails immediately.
 
-    // First, give the app a moment to start auto-resume
-    await page.waitForTimeout(500);
-
-    // Now wait for the sidebar OR detect failure states
+    // Wait for the sidebar OR detect failure states
     try {
       await expect(page.locator("[data-sidebar]")).toBeVisible({
         timeout: 20000,
@@ -1695,8 +1692,7 @@ test.describe("Full Relay Integration", () => {
     // First disable relay on the server so username isn't registered
     await disableRelay(baseURL);
 
-    // Wait a moment for relay to disconnect
-    await page.waitForTimeout(500);
+    await waitForRelayStatus(baseURL, "disconnected");
 
     await page.goto(remotePreviewURL);
     await goToRelayLogin(page);

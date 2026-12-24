@@ -83,7 +83,6 @@ test("left and right click open the same share manager", async ({
   const version = await (await fetch(`${baseURL}/api/version`)).json();
   expect(version.capabilities).toContain("public-share-management");
   expect(version.capabilities).toContain("public-share-management-freeze");
-  await page.waitForTimeout(500);
 
   await page
     .locator("header[data-session-header]")
