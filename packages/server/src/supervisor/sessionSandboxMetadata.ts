@@ -10,6 +10,11 @@ export interface PersistedSessionSandbox {
   stateKey?: string;
   projectPath: string;
   projectId: UrlProjectId;
+  /**
+   * The record repeats what a running process enforces, so `projectId` is only
+   * where it was launched. A project the session has since been moved to stays.
+   */
+  keepsSavedProject?: true;
   provider?: ProviderName;
 }
 
@@ -35,6 +40,7 @@ export function persistedSandboxFromProcess(
     stateKey: process.sandboxStateKey,
     projectPath: process.sandboxProjectPath ?? process.projectPath,
     projectId: process.projectId,
+    keepsSavedProject: true,
     provider,
   };
 }

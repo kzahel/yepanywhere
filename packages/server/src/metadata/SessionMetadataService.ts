@@ -1,3 +1,8 @@
+import type { PersistedSessionSandbox } from "../supervisor/sessionSandboxMetadata.js";
+import {
+  clearedWorkingProject,
+  sandboxRecordProject,
+} from "./session-working-project.js";
 import { recoverInterruptedDisplayObjects } from "./interrupted-display-recovery.js";
 import { initializeLegacyMetadata } from "./legacy-session-metadata.js";
 /**
@@ -990,7 +995,7 @@ export class SessionMetadataService {
   ): Promise<void> {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
-      workingProjectId,
+      workingProjectId: workingProjectId ?? clearedWorkingProject(metadata),
       transcriptProjectId: workingProjectId ? transcriptProjectId : undefined,
     }));
     await this.save();
@@ -1001,14 +1006,7 @@ export class SessionMetadataService {
    */
   async setSessionSandbox(
     sessionId: string,
-    sandbox: {
-      level: SessionSandboxLevel;
-      networkFirewall?: boolean;
-      stateKey?: string;
-      projectPath: string;
-      projectId: UrlProjectId;
-      provider?: ProviderName;
-    },
+    sandbox: PersistedSessionSandbox,
   ): Promise<void> {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
@@ -1025,7 +1023,7 @@ export class SessionMetadataService {
           : undefined,
       sandboxStateKey: sandbox.stateKey,
       sandboxProjectPath: sandbox.projectPath,
-      workingProjectId: sandbox.projectId,
+      workingProjectId: sandboxRecordProject(metadata, sandbox),
     }));
     await this.save();
   }

@@ -632,6 +632,14 @@ accepted a flag named `workspace-write`.
 
 ## Session Lifetime
 
+Moving a session to another project changes where it is listed and how its
+file links resolve, never what its sandbox may write. The writable root is the
+folder recorded when the session was created, and every later launch uses it.
+A running process records its sandbox again without changing the project the
+session was moved to. Only the superuser may move a session; what a limited
+user may do with a moved one is in
+[limited users](limited-users.md#where-a-moved-session-runs).
+
 The selection is settled before the first provider process is created and
 persisted as session-scoped metadata. Every process creation for that session,
 including idle resume and crash recovery, must reapply the same level before
