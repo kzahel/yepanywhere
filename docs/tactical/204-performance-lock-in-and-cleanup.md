@@ -195,12 +195,12 @@ payloads, and maintenance `/status` output. Close
 `gaps/stall-recorder-idle-cost-and-rotation-stall.md`
 in the commit that lands the fix and test.
 
-### 4 — Close Tier-1 hot-path defects with paired Layer-1 work-budget tests
+### 4 — Close Tier-1 hot-path defects with paired Layer-1 work-budget tests (implemented)
 
 Land each Tier-1 fix as a focused slice paired with its deterministic Layer-1
 regression test under `packages/server/test/perf-budgets/`.
 
-1. **Claude augment cache retention + `augment-cache-retention-budget.test.ts`:**
+1. **Claude augment cache retention + `augment-cache-retention-budget.test.ts` (implemented):**
    - Fix `renderMarkdownToHtmlUncached` in
      [markdown-augments.ts](../../packages/server/src/augments/markdown-augments.ts)
      clearing `retainable = false` whenever
@@ -258,8 +258,7 @@ regression test under `packages/server/test/perf-budgets/`.
      `SessionIndexService.scheduleBackgroundValidation`
      ([SessionIndexService.ts](../../packages/server/src/indexes/SessionIndexService.ts))
      to run without serializing all scopes behind one slow scope.
-6. **SQL hot-path & Codex/Antigravity history-budget lock-in (independent of
-   Claude parity work):**
+6. **SQL hot-path & Codex/Antigravity history-budget lock-in (implemented):**
    - Land `sqlite-hot-path-budget.test.ts` (N=20 vs. N=500 sessions + 20 live:
      0 write txs / 0 write calls / 0 row changes on unchanged polls, identical
      `O(1)` reads/rows, bounded append statements, and `EXPLAIN QUERY PLAN`
@@ -272,7 +271,7 @@ regression test under `packages/server/test/perf-budgets/`.
      for every permitted exceptional read (including Codex `<= 4 MiB` small
      rollouts, missing/stale summary hints, and oversized final-turn
      launch-settings recovery).
-7. **Claude forward-parent index tip and safe bounded resume guard:**
+7. **Claude forward-parent index tip and safe bounded resume guard (implemented):**
    - Track durable unresolved forward-referenced parent UUIDs in
      [claude-source-index.ts](../../packages/server/src/sessions/claude-source-index.ts)
      and [claude-linear-writer.ts](../../packages/server/src/sessions/claude-linear-writer.ts),
@@ -283,29 +282,34 @@ regression test under `packages/server/test/perf-budgets/`.
      via bounded branch traversal that locates both the latest assistant **and**
      the preceding successful assistant across an API-error tail
      (`resumeAtMessageId`), taking an explicit deliberate complete-read fallback
-     whenever bounded traversal cannot establish safety. Extend
-     `tier1-bounded-history-budget.test.ts` with Claude resume-guard byte-budget
-     and fallback tests, and close
-     [claude-index-tip-diverges-from-dag-on-forward-parent.md](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md).
+     with structured reason logging (`claude_full_read_fallback`,
+     `consumer: resume_guard`) whenever bounded traversal cannot establish
+     safety. Extended `tier1-bounded-history-budget.test.ts` with Claude
+     resume-guard byte-budget and fallback tests, and closed
+     `gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md`.
 8. **Statement-ceiling loud failure and cached-statement retention +
-   `statement-ceiling-loud-failure.test.ts`:**
-   - Stop [RetainedSessionCollections.ts](../../packages/server/src/services/RetainedSessionCollections.ts)
+   `statement-ceiling-loud-failure.test.ts` (implemented):**
+   - Stopped [RetainedSessionCollections.ts](../../packages/server/src/services/RetainedSessionCollections.ts)
      from silently swallowing reconcile or `YEP_SQLITE_STATEMENT_CEILING`
      errors.
-   - Migrate repeat hot-path `prepare()` callers in `SessionCatalogSqliteStore`,
+   - Migrated repeat hot-path `prepare()` callers in `SessionCatalogSqliteStore`,
      `SqliteSessionSummaryIndex`, and `IssueStore` to `db.cached()`, while
      **preserving** the unique-live statement ceiling for detecting non-cached
      leaks and adding separate retention-bound tests for `db.cached()` (since
      `packages/shared/src/sqlite.ts` bypasses the live-statement counter for
      cached statements).
-   - Land `statement-ceiling-loud-failure.test.ts` asserting a ceiling breach
-     surfaces loudly rather than silently returning empty lists.
-9. **Watcher freshness and large-first-record Claude discovery:**
-   - Fix continuous-write trailing-debounce starvation and cold first-event
-     delay ([transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md))
-     and `readCwdFromSessionFile`'s 256 KiB prefix cap
-     ([claude-discovery-large-first-record.md](../../gaps/claude-discovery-large-first-record.md)),
-     each with a deterministic Layer-1 regression test, closing both gaps.
+   - Landed `statement-ceiling-loud-failure.test.ts` asserting a ceiling breach
+     surfaces loudly rather than silently returning empty lists, and narrowed
+     [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md).
+9. **Watcher freshness and large-first-record Claude discovery (implemented):**
+   - Fixed continuous-write trailing-debounce starvation and macOS sibling-watch
+     dropped writes (narrowing
+     [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md)
+     to the unreproduced native delay), fixed `readCwdFromSessionFile`'s 256 KiB
+     prefix cap (closing `gaps/claude-discovery-large-first-record.md`), and
+     closed `gaps/session-detail-joins-read-older-than-append.md` across
+     `sharedConcurrentGet`, Claude, Codex, and Antigravity single-flight reads,
+     each with deterministic Layer-1 regression tests.
 
 **Verification:** `pnpm test`, `pnpm lint`, `pnpm typecheck`, and parity checks
 on real local transcripts for Claude forward-parent and resume-guard slices.
@@ -488,11 +492,11 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4, 5 & 6: fix `ProjectScanner` handover invalidation, unserialize `scheduleBackgroundValidation`, fix Tier-2 sequential rescans and Gemini per-project scans, add retained Inbox coalescing, and close once both nightly restart-herd gating and controlled-host restart verification pass. |
 | [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md) | Hot-path blocker (narrow after fix) | Stages 3 & 4: fix Claude augment cache misses on absolute/`~/` paths, emit unretained-miss diagnostics, and lock in `augment-cache-retention-budget.test.ts`; narrow to track slow **cache-hit** augment reads until verified clean. |
 | `gaps/stall-recorder-idle-cost-and-rotation-stall.md` (closed) | Hot-path blocker (closed) | Stage 3: decoupled env switch (`YEP_STALL_PROFILE_MODE`), replaced always-on 30 s V8 rotation with lightweight watcher + lazy/opt-in profiling, and closed with deterministic + real-inspector tests. |
-| [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix | Stage 4: migrate repeat callers to `db.cached()`, preserve unique-live statement leak detection, add separate `db.cached()` retention tests, surface `RetainedSessionCollections` errors loudly, and narrow/close once verified. |
-| [claude-index-tip-diverges-from-dag-on-forward-parent.md](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md) | Hot-path blocker | Stage 4: track durable unresolved forward parent UUIDs with progress-row parity, bound `session-claude-resume-guard.ts` safely with fallback, and close with tests. |
-| `gaps/btw-aside-poll-reads-full-history.md` (closed) | Hot-path blocker (closed) | Stage 4: switched `useBtwAsides.ts` to bounded `tailTurns` / `afterMessageId` preserving earlier turns, and closed with unit tests. |
-| [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md) | Hot-path blocker | Stage 4: fix continuous-write trailing-debounce starvation and cold first-event delay, and close with test. |
-| [claude-discovery-large-first-record.md](../../gaps/claude-discovery-large-first-record.md) | Hot-path blocker | Stage 4: remove 256 KiB prefix cap failure in `readCwdFromSessionFile` on inline-image first records, and close with test. |
+| [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix (narrowed) | Stage 4 (done): migrated catalog, summary, and issue stores to bounded `db.cached()`, preserved unique-live statement leak detection, added `db.cached()` retention tests and `statement-ceiling-loud-failure.test.ts`, and narrowed the gap to remaining fixed-set ceiling policy and `retained-session-query.ts` degrade paths. |
+| `gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): tracked durable unresolved forward parent UUIDs with progress-row parity, bounded `session-claude-resume-guard.ts` with structured fallback logging, and closed with tests. |
+| `gaps/btw-aside-poll-reads-full-history.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): switched `useBtwAsides.ts` to bounded `tailTurns` / `afterMessageId` preserving earlier turns, and closed with unit tests. |
+| [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md) | Hot-path blocker (narrowed) | Stage 4 (done): fixed continuous-write trailing-debounce starvation and macOS sibling-watch dropped writes, and narrowed the gap to the unreproduced native first-event delay. |
+| `gaps/claude-discovery-large-first-record.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): replaced the 256 KiB prefix cap in `readCwdFromSessionFile` with bounded streaming extraction up to 32 MiB and closed with tests. |
 | [speech-vocabulary-scan-per-catalog-publication.md](../../gaps/speech-vocabulary-scan-per-catalog-publication.md) / [vocabulary-learning-has-no-live-tail.md](../../gaps/vocabulary-learning-has-no-live-tail.md) | Outside done bar (opt-in) | Stage 7: close `speech-vocabulary-scan-per-catalog-publication.md` (catalog walk already incremental via `readChanges`); keep live-tail deferred. |
 | [conversation-window-acquisition-cost.md](../../gaps/conversation-window-acquisition-cost.md) | Narrowed (deferred except Antigravity v0 check) | Stage 4 verifies Antigravity v0 bounded window coverage; post-normalization slicing, `AbortSignal` plumbing, Tier-2 v0 acquisition, and coordinated retirement of `conversation-acquisition.ts` / `conversation-reader.ts` stay deferred outside the done bar. |
 | [sqlite-cleanup-and-wins.md](../../gaps/sqlite-cleanup-and-wins.md), [all-sessions-search-index.md](../../gaps/all-sessions-search-index.md), [global-activity-stream-file-fanout.md](../../gaps/global-activity-stream-file-fanout.md), client typing polish gaps, research sketches | Outside done bar | Explicitly excluded in [performance-contract.md](../../topics/performance-contract.md#explicitly-outside-the-done-bar) (except `gemini-project-map.json` bloat fixed in Stage 5). |

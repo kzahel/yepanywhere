@@ -1308,11 +1308,11 @@ warm open or catch-up no longer rescans the whole file to learn it has too
 few, and compressed rollouts are read as a line stream rather than one
 string. A compact-tail window for compressed rollouts is deliberately not
 built. Next, in order: the restart and handoff source, speech vocabulary,
-then the Claude index tip
-([gap](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md))
-and the resume guard that waits on it. Instruction restoration keeps its
-complete read. All Sessions text indexing is a separate downstream project
-and does not gate this work.
+then the Claude index tip and the resume guard that waited on it (both done
+2026-12-24 in Plan 204 Stage 4.7, closing
+`gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md`). Instruction
+restoration keeps its complete read. All Sessions text indexing is a separate
+downstream project and does not gate this work.
 
 This maintenance work does not displace release delivery or concurrent design work.
 

@@ -1,48 +1,40 @@
 # Client and server work continues after its consumers lose interest
 
-Several views suppress stale results but still finish requests and computation
-after navigation, dismissal, or a newer query. These are individually fixable.
-Adopting Effect, or building an equivalent lifecycle framework, is not a
-prerequisite: start with explicit owners, AbortSignals, and cleanup at the
-existing boundaries. Shared computations and transport changes need additional
-care only where a particular fix crosses those boundaries.
+Items 1–5 below are now implemented (items 4–5 on 2026-12-22; items 1–3 on
+2026-12-24). This entry remains narrowed to the undecided server-side blame
+cache-fill policy and any future view-only endpoints that still omit
+`AbortSignal` propagation.
 
 ## Verified evidence
 
-Route evidence checked 2026-09-16. Transport status updated 2026-12-22. Paths
-below are relative to `packages/`.
+Updated 2026-12-24. Paths below are relative to `packages/`.
 
-- `client/src/lib/connection/RelayProtocol.ts` now releases a request's pending
-  slot on `init.signal` abort. This fixes transport support, not every caller:
-  `client/src/pages/BlameView.tsx` and
-  `client/src/pages/ReviewSubmitModal.tsx` still use only a `cancelled` latch
-  for their file/blame and review-preview reads.
-- `client/src/api/sourceApiFetch.ts` **already accepts `RequestInit`**, including
-  a signal. The missing plumbing is in endpoint wrappers such as
-  `fileApi.getFile`, `gitApi.getGitBlame`, and `reviewApi.previewReview` in
-  `client/src/api/{fileClient,gitClient,reviewClient}.ts`.
-- `client/src/components/session-search/ContentSearchScan.ts` is an existing
-  example of cancelling both acquisition and browser work: it checks the signal
-  between bounded refinement slices and makes `waitForCapacity` abortable.
-- `server/src/routes/review-comments.ts` preview calls
-  `server/src/review/relocateAnchors.ts`, whose workers (up to eight) read files
-  and spawn line-blame commands until all anchors finish. Neither accepts a
-  signal. `server/src/git/gitExec.ts` also lacks a signal option. Preview is
-  read-only despite using POST; submission separately reuses relocation.
-- `server/src/routes/session-content-search.ts` admits four requests and joins
-  reads through `server/src/lib/sourceVersionedSingleFlight.ts`. The reader
-  gets a 30-second timeout, not caller cancellation. This instance retains
-  **no completed batches** (`shouldRetain: () => false`); an abandoned request
-  occupies admission capacity until it finishes. The shared utility has no
-  waiter-interest tracking.
-- Authenticated WebSocket tunnels now pass a per-request signal to Hono.
+- `client/src/lib/connection/RelayProtocol.ts` releases a request's pending
+  slot on `init.signal` abort. `client/src/api/{fileClient,gitClient,reviewClient}.ts`
+  and `client/src/pages/{BlameView,ReviewSubmitModal}.tsx` now thread
+  `AbortController` signals (while keeping the two-minute API deadline via
+  `viewReadSignal.ts` and preserving stale-result guards).
+- `server/src/routes/review-comments.ts` preview threads `c.req.raw.signal`
+  through `server/src/review/relocateAnchors.ts`, file reads, and
+  `server/src/git/gitExec.ts` (`runGit` terminates active child `git`
+  processes on abort); review submission retains its server-owned lifetime.
+- `server/src/lib/sourceVersionedSingleFlight.ts` supports per-waiter
+  cancellation and an explicit `stop-on-last-waiter` policy.
+  `server/src/routes/session-content-search.ts` registers `c.req.raw.signal` as
+  waiter interest, combines the owner signal with the 30-second timeout,
+  detaches departed callers immediately (`499`) without filtering/serialization,
+  and bounds unfinished reads (64 slots) independently of detached request
+  admission slots.
+- Authenticated WebSocket tunnels pass a per-request signal to Hono.
   A supported client's explicit cancel or logical connection teardown aborts
   that signal. Preauth public shares retain their separate teardown controller.
   The installed Node HTTP adapter also aborts a materialized request's signal
   on premature connection close. Routes own propagation to the work they start.
-
-The cases above establish missing cancellation; their actual savings still
-need measurement.
+- **Remaining open question:** server-side blame (`server/src/git/blame.ts`)
+  still finishes in-flight requests to populate its 32 MiB cache; whether to
+  keep cache-fill completion for immutable revisions and cancel mutable working-
+  tree blame remains an explicit policy choice, and production savings from
+  items 1–3 are not yet measured on live traffic.
 
 ## Choose the lifetime by the work
 
@@ -67,34 +59,29 @@ not HTTP method.
 
 ## Concrete implementation plan
 
-Items 1–3 remain open. Items 4–5 are implemented for tunneled HTTP requests,
-including the media thumbnail route. The remaining route and shared-work
-propagation is covered by items 1–3.
+All five items below are now implemented. Only the server-side blame
+cache-fill policy choice (immutable revision vs. mutable working tree) and
+production savings measurement remain open.
 
-1. **Cancel dismissed review previews.** Add an optional signal to
-   `reviewApi.previewReview`, pass it through the existing `fetchJSON`, and
-   abort from `ReviewSubmitModal` cleanup. Thread the direct HTTP request signal
-   through `relocateAnchors`, file reads, and `runGit`; stop taking new anchors
-   after abort. Preserve abort errors through the current best-effort catches,
-   and leave submission's server-owned call unchanged. Test dismissal through
-   the real preview route: no subsequent anchors start, active child processes
-   exit, and submission still completes when its client disconnects.
-2. **Cancel superseded file/blame consumers.** Add optional signals to
-   `fileApi.getFile` and `gitApi.getGitBlame`; have `BlameView` abort on
-   project/path/revision change and unmount. Retain stale-result guards. Test
-   rapid A→B navigation with delayed A: A's caller settles, relay pending state
-   is released, and A cannot start further client derivation or replace B.
-   Choose server blame's cache-fill policy separately; client cancellation is
-   useful even when the server deliberately finishes reusable work.
-3. **Stop unused content-search batches.** Extend the existing single-flight
-   owner with per-waiter cancellation and an explicit last-waiter policy. Use
-   stop-on-last-waiter for the unretained batch read. Register each request's
-   `c.req.raw.signal` as waiter interest; combine the compute owner's signal
-   with the existing timeout. Detach an aborted waiter promptly and skip its
-   match filtering/serialization. Test two joiners, one leaving, both leaving,
-   timeout, and a fresh arrival during cancellation. Preserve source-version
-   fencing and bound live compute independently of detached request slots, so
-   early slot release cannot admit unlimited still-stopping reads.
+1. **Implemented: Cancel dismissed review previews.** `reviewApi.previewReview`
+   accepts `signal` and `ReviewSubmitModal` aborts on dismiss/unmount/project
+   change. `review-comments.ts` preview threads `c.req.raw.signal` through
+   `relocateAnchors`, file reads, and `runGit`, stopping new anchors and
+   terminating active `git` children while preserving review submission's
+   server-owned lifetime (`review-preview-abort.test.ts`,
+   `abandonedSourceReads.test.tsx`).
+2. **Implemented: Cancel superseded file/blame consumers.** `fileApi.getFile`
+   and `gitApi.getGitBlame` accept `signal`, and `BlameView` aborts on
+   project/path/revision change and unmount while keeping stale-result guards
+   and releasing `RelayProtocol` pending slots (`abandonedSourceReads.test.tsx`).
+   Server blame's cache-fill policy remains a separate decision.
+3. **Implemented: Stop unused content-search batches.**
+   `SourceVersionedSingleFlight` tracks per-waiter signals with a
+   `stop-on-last-waiter` policy (`sourceVersionedSingleFlight.test.ts`).
+   `session-content-search.ts` combines waiter cancellation with the 30 s
+   timeout, detaches departed callers (`499`), skips filtering/serialization,
+   and bounds unfinished reads independently of detached request slots
+   (`session-content-search-cancellation.test.ts`, `searchTyping.browser.test.ts`).
 4. **Implemented for WS and relay teardown.** Closing an authenticated
    logical connection aborts its tunneled request signals and releases its
    buffered and streamed response readers. Requests on other logical

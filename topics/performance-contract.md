@@ -216,29 +216,41 @@ what is **enforced today** separately from **pending work tracked in
 ### Layer 1 — Every PR (fast, deterministic, zero timing flake)
 
 - **Enforced today:**
-  - Static timer-ownership ledger in `pnpm lint`
-    ([architecture mandates](architecture-mandates.md#timer-ownership)).
-  - Existing server unit work-count, byte-budget, single-flight, query-plan,
-    and SQLite statement-ceiling tests in `pnpm test`.
+  - Static guardrails in `pnpm lint`: timer-ownership ledger
+    ([architecture mandates](architecture-mandates.md#timer-ownership)),
+    provider-SQLite worker boundary guard (`pnpm provider-sqlite:check`), and
+    the shrink-only hot-path synchronous fs/subprocess ledger
+    (`pnpm sync-io:check`).
+  - Performance-suite harness module unit tests wired into root `pnpm test`.
+  - Deterministic Layer-1 work-budget and invariant suites in `pnpm test`
+    (`packages/server/test/perf-budgets/` and `packages/shared/test/`):
+    - `sqlite-hot-path-budget.test.ts` (N=20 vs. N=500 + 20 live: zero write
+      locks/transactions on unchanged polls, O(1) reads, bounded appends,
+      index-backed `EXPLAIN QUERY PLAN` with zero full-table `SCAN`s),
+      `statement-ceiling-loud-failure.test.ts`, and
+      `sqlite-cached-retention.test.ts`.
+    - `tier1-bounded-history-budget.test.ts` (1× vs. 10× history `<= 1.2×` on
+      Codex, Antigravity including v0 conversation window, and Claude warm
+      tail/catch-up/hover/bounded resume guard, plus reason-specific
+      exceptional-read regression coverage).
+    - `reconnect-herd-coalescing.test.ts` (20-client coalescing across
+      retained sidebar, retained Inbox, and session detail including staggered
+      arrivals, source-version changes, append-during-held-read, and distinct
+      principal/queue isolation).
+    - `augment-cache-retention-budget.test.ts` (Claude augment retention on
+      absolute and `~/` paths), `provider-sqlite-off-loop-budget.test.ts`
+      (controlled-barrier off-loop provider SQLite progress and shared-FIFO
+      recovery), `antigravity-catalog-change-budget.test.ts`, and
+      `antigravity-live-window-budget.test.ts`.
   - Fast UI and rendering PR gates in CI: retained-sidebar switching (retained
     layer identity and `<= 200 ms` p95 switch), safe Markdown scaling (`< 40×`
-    median growth 16→256 KiB), E2E sequential-typing gates, and client
-    render-window/active-window trim unit tests.
-- **Pending in Plan 204 (Stages 1–5):**
-  - Dedicated deterministic work-budget tests in `pnpm test` scaling session
-    population and history length 1× vs. 10× (native bytes across Tier-1
-    readers and Antigravity v0, filesystem walks, SQL counts, index-backed
-    query plans, cached-statement retention, 20-client reconnect herd
-    coalescing across retained sidebar/Inbox/detail including staggered
-    arrivals and version changes, augment cache retention on absolute and `~/`
-    paths, controlled-barrier off-loop provider SQLite progress and shared-FIFO
-    recovery, Tier-2 non-toxicity across populated and empty projects and
-    single-file edits, Antigravity scoped reconciliation and live-window caps,
-    and loud statement-ceiling failures).
-  - Performance-suite harness module unit tests wired into root `pnpm test`.
-  - Static provider-SQLite worker boundary guard and narrow shrink-only hot-path
-    synchronous fs/subprocess ledger in `pnpm lint`, plus typed acquisition
-    mode/reason enforcement at Tier-1 complete-read choke points.
+    median growth 16→256 KiB), E2E and Vitest browser sequential-typing gates,
+    and client render-window/active-window trim unit tests.
+- **Pending in Plan 204 (Stage 5):**
+  - `tier2-non-toxicity-budget.test.ts`: deterministic Layer-1 enforcement of
+    Tier-2 non-toxicity across populated and empty projects (including multiple
+    populated Gemini projects), single-file edits (`forChangedPaths`), and
+    zero Gemini full re-read on Claude handover.
 
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
