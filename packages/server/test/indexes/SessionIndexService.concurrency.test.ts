@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionIndexService } from "../../src/indexes/SessionIndexService.js";
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
 import type { SessionIndexListOptions } from "../../src/indexes/types.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { EventBus } from "../../src/watcher/index.js";
 import {
   closeTestDiscoveryDatabases,
@@ -52,7 +52,7 @@ describe("SessionIndexService concurrency", () => {
       fullValidationIntervalMs: 60_000,
     });
     await service.initialize();
-    const reader = new SessionReader({ sessionDir });
+    const reader = new ClaudeSessionReader({ sessionDir });
     const projectId = toUrlProjectId("/project");
     const read = vi.spyOn(SqliteSessionSummaryIndex.prototype, "read");
 
@@ -116,7 +116,7 @@ describe("SessionIndexService concurrency", () => {
               })}\n`,
             );
           await write("original");
-          const reader = new SessionReader({ sessionDir });
+          const reader = new ClaudeSessionReader({ sessionDir });
           const held: Array<() => void> = [];
           let enumerations = 0;
           Object.assign(reader, {

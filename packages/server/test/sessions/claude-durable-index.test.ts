@@ -12,7 +12,7 @@ import {
   ClaudeProjectionChangedError,
 } from "../../src/sessions/claude-source-index.js";
 import { DurableClaudeSourceIndex } from "../../src/sessions/claude-durable-index.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import { buildSummaryFromState } from "../../src/sessions/claude-summary.js";
 import { projectTaskListSnapshots } from "../../src/augments/task-list-augments.js";
@@ -371,7 +371,10 @@ it("uses bounded SQL history evidence with original row slots and retires it on 
   await writeFile(file, jsonl(rows));
   await parity();
   await restart();
-  const reader = new SessionReader({ sessionDir: dir, transcriptCache: cache });
+  const reader = new ClaudeSessionReader({
+    sessionDir: dir,
+    transcriptCache: cache,
+  });
   const loaded = (await reader.getSession("session", projectId, undefined, {
     tailCompactions: 2,
   }))!;
@@ -621,7 +624,10 @@ it("uses the durable cache in the production profile reader", async () => {
       answer("a3", "u3"),
     ]),
   );
-  let reader = new SessionReader({ sessionDir: dir, transcriptCache: cache });
+  let reader = new ClaudeSessionReader({
+    sessionDir: dir,
+    transcriptCache: cache,
+  });
   await reader.getSession("session", projectId, undefined, {
     tailCompactions: 2,
   });
@@ -630,7 +636,7 @@ it("uses the durable cache in the production profile reader", async () => {
   expect(q.get<{ n: number }>()!.n).toBe(1);
   q.finalize();
   await restart();
-  reader = new SessionReader({ sessionDir: dir, transcriptCache: cache });
+  reader = new ClaudeSessionReader({ sessionDir: dir, transcriptCache: cache });
   const capture = vi
     .spyOn(ClaudeSourceIndex.prototype, "capture")
     .mockImplementation(() => {

@@ -37,7 +37,7 @@ import type { UserMessage } from "../../src/sdk/types.js";
 import type { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { tagCodexEntrySourceByteOffset } from "../../src/sessions/normalization.js";
 import type {
   ISessionReader,
@@ -378,7 +378,7 @@ describe("Sessions metadata route", () => {
         }),
       );
       const project = { ...createProject(), sessionDir };
-      const reader = new SessionReader({ sessionDir });
+      const reader = new ClaudeSessionReader({ sessionDir });
       const routes = createTestSessionsRoutes({
         supervisor: {
           getProcessForSession: () => null,

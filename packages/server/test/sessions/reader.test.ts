@@ -18,19 +18,19 @@ import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { normalizeSession } from "../../src/sessions/normalization.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(__dirname, "..", "fixtures", "agents");
 
-describe("SessionReader", () => {
+describe("ClaudeSessionReader", () => {
   let testDir: string;
-  let reader: SessionReader;
+  let reader: ClaudeSessionReader;
 
   beforeEach(async () => {
     testDir = join(tmpdir(), `claude-reader-test-${randomUUID()}`);
     await mkdir(testDir, { recursive: true });
-    reader = new SessionReader({ sessionDir: testDir });
+    reader = new ClaudeSessionReader({ sessionDir: testDir });
   });
 
   afterEach(async () => {
@@ -404,7 +404,7 @@ describe("SessionReader", () => {
 
   describe("DAG handling", () => {
     it("summarizes the timestamp-selected active branch", async () => {
-      const summaryReader = new SessionReader({
+      const summaryReader = new ClaudeSessionReader({
         sessionDir: testDir,
         getContextWindow: () => 10000,
       });

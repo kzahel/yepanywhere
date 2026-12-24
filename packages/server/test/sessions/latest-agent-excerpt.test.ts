@@ -8,7 +8,7 @@ import { extractLastAgentExcerpt } from "../../src/sessions/agent-excerpt.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { readCodexLatestAgentExcerpt } from "../../src/sessions/latest-agent-excerpt.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import {
   createTailPointQuery,
   readLinesBackward,
@@ -270,7 +270,7 @@ describe("bounded latest agent excerpt", () => {
   it("answers a Claude excerpt from the tail of a transcript no complete read can load", async () => {
     const sessionDir = join(dir, "claude");
     await mkdir(sessionDir);
-    const reader = new SessionReader({ sessionDir });
+    const reader = new ClaudeSessionReader({ sessionDir });
     const row = (uuid: string, parentUuid: string | null, rest: object) => ({
       uuid,
       parentUuid,

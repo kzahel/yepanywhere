@@ -14,7 +14,7 @@ import { VocabularyStore } from "../../src/services/voice/VocabularyStore.js";
 import { VocabularyLearning } from "../../src/services/voice/VocabularyLearning.js";
 import type { VocabularyStoreOptions } from "../../src/services/voice/VocabularyStore.js";
 import type { Message } from "../../src/supervisor/types.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
 
@@ -234,7 +234,7 @@ describe("persistent speech learning through its routes", () => {
         .join("\n")}\n`,
     );
     for (let pass = 0; pass < 2; pass++) {
-      const reader = new SessionReader({ sessionDir });
+      const reader = new ClaudeSessionReader({ sessionDir });
       const loaded = await reader.getSession(
         sessionId,
         encodeProjectId(sessionDir),

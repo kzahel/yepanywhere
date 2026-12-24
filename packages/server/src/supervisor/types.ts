@@ -82,7 +82,7 @@ export type SessionOwnership =
 /**
  * Session sandbox policy from Codex turn_context.
  */
-export interface SessionSandboxPolicy {
+interface SessionSandboxPolicy {
   type: string;
   networkAccess?: boolean;
   excludeTmpdirEnvVar?: boolean;
@@ -222,7 +222,7 @@ export interface Message {
   };
   toolUseResult?: unknown;
   toolResultMedia?: ToolResultMedia[];
-  // Computed fields (added by SessionReader)
+  // Computed fields (added by ClaudeSessionReader)
   orphanedToolUseIds?: string[];
   /**
    * YA-computed, Claude queue-operation rows only: when the queued message

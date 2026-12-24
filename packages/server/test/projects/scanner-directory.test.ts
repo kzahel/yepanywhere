@@ -9,7 +9,7 @@ import {
   canonicalizeProjectPath,
   encodeProjectId,
 } from "../../src/projects/paths.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 
 // Control enumeration order while retaining real transcript I/O and discovery.
 vi.mock("node:fs/promises", async (original) => ({
@@ -109,7 +109,9 @@ describe("Claude folder ownership", () => {
           expect(
             await scanner.getProjectBySessionDirSuffix(suffix),
           ).toMatchObject({ id: encodeProjectId(canonicalRoot) });
-          const reader = new SessionReader({ sessionDir: project!.sessionDir });
+          const reader = new ClaudeSessionReader({
+            sessionDir: project!.sessionDir,
+          });
           expect(
             (await reader.getSessionSummary("root-session", project!.id))?.id,
           ).toBe("root-session");

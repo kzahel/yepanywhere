@@ -2,20 +2,20 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 
-describe("SessionReader model extraction", () => {
+describe("ClaudeSessionReader model extraction", () => {
   let testDir: string;
   let sessionDir: string;
-  let reader: SessionReader;
+  let reader: ClaudeSessionReader;
   const projectId = toUrlProjectId("/test/project");
 
   beforeEach(async () => {
     testDir = join(tmpdir(), `reader-model-test-${Date.now()}`);
     sessionDir = join(testDir, "sessions");
     await mkdir(sessionDir, { recursive: true });
-    reader = new SessionReader({ sessionDir });
+    reader = new ClaudeSessionReader({ sessionDir });
   });
 
   afterEach(async () => {

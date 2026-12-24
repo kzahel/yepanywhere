@@ -41,14 +41,14 @@ if (args.phase) {
   const { claudeTranscriptCache, createClaudeTranscriptCache } = await load(
     "sessions/claude-transcript-cache.js",
   );
-  const { SessionReader } = await load("sessions/reader.js");
+  const { ClaudeSessionReader } = await load("sessions/reader.js");
   const { normalizeSession } = await load("sessions/normalization.js");
   const db = openCacheDatabase({ dataDir: profile });
   const cache =
     args.durable === "1"
       ? createClaudeTranscriptCache(db)
       : claudeTranscriptCache;
-  const reader = new SessionReader({
+  const reader = new ClaudeSessionReader({
     sessionDir: native,
     transcriptCache: cache,
   });

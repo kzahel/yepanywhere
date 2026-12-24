@@ -9,7 +9,7 @@ import {
   type Message as TranscriptMessage,
 } from "@yep-anywhere/shared/transcript/message";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { claudeTranscriptCache } from "../../src/sessions/claude-transcript-cache.js";
 import { ClaudeProjectionChangedError } from "../../src/sessions/claude-source-index.js";
 import type { SessionRewindRecord, UrlProjectId } from "@yep-anywhere/shared";
@@ -637,7 +637,7 @@ it("serves the requested Claude window without retaining hidden payload in the p
     ]),
   );
   claudeTranscriptCache.invalidate();
-  const loaded = await new SessionReader({ sessionDir: dir }).getSession(
+  const loaded = await new ClaudeSessionReader({ sessionDir: dir }).getSession(
     "session",
     projectId,
     undefined,

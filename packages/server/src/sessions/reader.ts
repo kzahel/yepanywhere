@@ -47,7 +47,7 @@ import type {
 import { sortProviderChildSessions } from "./types.js";
 
 // Re-export interface types
-export type { GetSessionOptions, ISessionReader } from "./types.js";
+export type { GetSessionOptions } from "./types.js";
 
 import {
   type ClaudeSessionEntry,
@@ -93,12 +93,6 @@ export interface ClaudeSessionReaderOptions {
   /** Test/diagnostic injection for the summary parser worker client. */
   summaryParserClient?: SummaryParserClient;
 }
-
-/** @deprecated Use ClaudeSessionReaderOptions */
-export type SessionReaderOptions = ClaudeSessionReaderOptions;
-
-// Re-export AgentStatus for backwards compatibility
-export type { AgentStatus } from "@yep-anywhere/shared";
 
 /**
  * Agent session content returned by getAgentSession.
@@ -1044,8 +1038,3 @@ export class ClaudeSessionReader implements ISessionReader {
     return withoutTrimFacts(message);
   }
 }
-
-/** @deprecated Use ClaudeSessionReader */
-export const SessionReader = ClaudeSessionReader;
-/** @deprecated Use ClaudeSessionReader */
-export type SessionReader = ClaudeSessionReader;

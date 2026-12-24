@@ -15,7 +15,7 @@ import {
   type SessionIndexState,
 } from "../../src/indexes/SessionIndexService.js";
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import {
   DISCOVERY_MIGRATIONS,
   DiscoverySqliteService,
@@ -63,7 +63,7 @@ it("reads a dirty append's durable facts after database reopen", async () => {
     projectsDir: join(dir, "projects"),
     database: database.getDatabase(),
   });
-  const reader = new SessionReader({ sessionDir });
+  const reader = new ClaudeSessionReader({ sessionDir });
   const parse = vi.spyOn(reader, "getSessionSummary");
   try {
     expect(
@@ -330,7 +330,7 @@ it("does not rewrite a scope it loads back unchanged", async () => {
       projectsDir: join(dir, "projects"),
       database: database.getDatabase(),
     });
-  const reader = new SessionReader({ sessionDir });
+  const reader = new ClaudeSessionReader({ sessionDir });
   try {
     new SqliteSessionSummaryIndex(database.getDatabase()).save(
       sessionDir,

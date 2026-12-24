@@ -20,7 +20,7 @@ import {
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
 import { getLogger } from "../../src/logging/logger.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
@@ -35,7 +35,7 @@ describe("SessionIndexService", () => {
   let projectsDir: string;
   let sessionDir: string;
   let service: SessionIndexService;
-  let reader: SessionReader;
+  let reader: ClaudeSessionReader;
   let projectId: UrlProjectId;
 
   beforeEach(async () => {
@@ -54,7 +54,7 @@ describe("SessionIndexService", () => {
     });
     await service.initialize();
 
-    reader = new SessionReader({ sessionDir });
+    reader = new ClaudeSessionReader({ sessionDir });
     projectId = toUrlProjectId("/test/project");
   });
 
@@ -378,7 +378,7 @@ describe("SessionIndexService", () => {
         fullValidationIntervalMs: 60000,
       });
       await firstRun.initialize();
-      const firstReader = new SessionReader({ sessionDir });
+      const firstReader = new ClaudeSessionReader({ sessionDir });
       vi.spyOn(firstReader, "getSessionSummary").mockResolvedValue(null);
       expect(
         await firstRun.getSessionsWithCache(sessionDir, projectId, firstReader),
@@ -392,7 +392,7 @@ describe("SessionIndexService", () => {
         fullValidationIntervalMs: 60000,
       });
       await secondRun.initialize();
-      const secondReader = new SessionReader({ sessionDir });
+      const secondReader = new ClaudeSessionReader({ sessionDir });
       const parseSpy = vi
         .spyOn(secondReader, "getSessionSummary")
         .mockResolvedValue(null);
@@ -1269,7 +1269,7 @@ describe("SessionIndexService", () => {
         fullValidationIntervalMs: 60000,
       });
       await secondRun.initialize();
-      const freshReader = new SessionReader({ sessionDir });
+      const freshReader = new ClaudeSessionReader({ sessionDir });
       const parseSpy = vi.spyOn(freshReader, "getSessionSummary");
 
       const sessions = await secondRun.getSessionsWithCache(
@@ -1955,7 +1955,7 @@ describe("SessionIndexService", () => {
       lruService.getSessionsWithCache(
         dir,
         projectId,
-        new SessionReader({ sessionDir: dir }),
+        new ClaudeSessionReader({ sessionDir: dir }),
       );
     const internals = lruService as unknown as {
       indexCache: Map<string, unknown>;

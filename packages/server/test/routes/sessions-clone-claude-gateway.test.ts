@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeProjectId } from "../../src/projects/paths.js";
 import { createSessionsRoutes } from "../../src/routes/sessions.js";
 import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
@@ -108,7 +108,7 @@ describe("Claude-family clone route", () => {
       }),
       scanner: stubProjectLookups({ getOrCreateProject: async () => project }),
       readerFactory: () =>
-        new SessionReader({ sessionDir: project.sessionDir }),
+        new ClaudeSessionReader({ sessionDir: project.sessionDir }),
       sessionMetadataService: metadata,
     });
     return routes.request(

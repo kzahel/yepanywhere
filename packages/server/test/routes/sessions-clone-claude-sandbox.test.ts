@@ -26,7 +26,7 @@ import {
   probeSessionSandboxAvailability,
 } from "../../src/session-sandbox.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
@@ -130,7 +130,7 @@ describe.skipIf(process.platform !== "linux")(
         } as unknown as SessionsDeps["scanner"],
         // The readers merge the sandbox transcript directory, as app.ts does.
         readerFactory: () =>
-          new SessionReader({
+          new ClaudeSessionReader({
             sessionDir: hostDir,
             additionalDirs: [sandboxDir],
           }),
@@ -183,7 +183,7 @@ describe.skipIf(process.platform !== "linux")(
         workingProjectId: projectId,
         forkedFromSessionId: "source-session",
       });
-      const reader = new SessionReader({
+      const reader = new ClaudeSessionReader({
         sessionDir: hostDir,
         additionalDirs: [sandboxDir],
       });
