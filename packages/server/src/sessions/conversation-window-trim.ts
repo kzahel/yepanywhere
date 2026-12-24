@@ -40,10 +40,12 @@ interface FilenameSeeds {
 
 /**
  * A reader's live stream can bring its own copy of a recent call, which some
- * providers give another ID. Pairing the two needs both complete, so nothing a
- * stream may still deliver is trimmed: it replays up to 30 s of output
- * (`PROCESS_REPLAY_RETENTION_MS`), and the client pairs starts up to 10 s
- * apart. The rest covers a window read well after its stream was opened.
+ * providers give another ID. The two pair most surely when both are complete,
+ * so what a stream normally still delivers is not trimmed: it replays up to
+ * 30 s of output (`PROCESS_REPLAY_RETENTION_MS`), and the client pairs starts
+ * up to 10 s apart. The rest covers a window read well after its stream was
+ * opened. The client can also pair a trimmed Codex call, so correctness does
+ * not depend on how long that read took.
  */
 export const LIVE_EDGE_MS = 120_000;
 

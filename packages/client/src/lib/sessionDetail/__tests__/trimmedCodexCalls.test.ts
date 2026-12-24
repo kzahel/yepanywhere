@@ -88,8 +88,19 @@ describe("Codex calls whose live and saved IDs differ", () => {
       ),
     ];
   };
+  const reply = (id: string, at: number): Message => ({
+    ...prompt(id),
+    type: "assistant",
+    timestamp: second(at),
+    message: { role: "assistant", content: "Working" },
+  });
   /** As session detail trims: the last two minutes stay whole. */
-  const load = async (saved: Message[], trim: boolean) => {
+  const load = async (
+    saved: Message[],
+    trim: boolean,
+    /** What the stream brought while the window was being read. */
+    buffered: Message[] = [],
+  ) => {
     const server = new TrimmingServer([prompt("ask"), ...saved], "codex");
     server.keepNewestMs = 120_000;
     const detail = createSessionDetailCoordinator({
@@ -102,10 +113,11 @@ describe("Codex calls whose live and saved IDs differ", () => {
       detailView: { ...FULL_DETAIL_VIEW, shouldTrim: () => trim },
     });
     detail.retain();
-    detail.beginInitialLoad().completeReveal({
-      processMessage: () => {},
-    });
+    const applyLive = (row: Message) => detail.applyStreamMessage(row);
+    const initialLoad = detail.beginInitialLoad();
+    for (const row of buffered) detail.handleStreamMessage(row, applyLive);
     detail.applyInitialLoad(await detail.loadDetail(WINDOW));
+    initialLoad.completeReveal({ processMessage: applyLive });
     const rows = () => detail.readSelected(selectSessionDetailMessages) ?? [];
     return {
       detail,
@@ -115,12 +127,7 @@ describe("Codex calls whose live and saved IDs differ", () => {
       trimmed: () => rows().filter(isBodyTrimmed).map(getMessageId),
     };
   };
-  const later = {
-    ...prompt("later"),
-    type: "assistant" as const,
-    timestamp: second(200),
-    message: { role: "assistant" as const, content: "Working" },
-  };
+  const later = reply("later", 200);
 
   it("reconciles every call a stream can replay as complete windows do", async () => {
     const long = (end: string) =>
@@ -167,7 +174,7 @@ describe("Codex calls whose live and saved IDs differ", () => {
       [
         ...command("call_1", "make check", "saved", 1, 2),
         later,
-        { ...later, uuid: "last", timestamp: second(400) },
+        reply("last", 400),
       ],
       true,
     );
@@ -188,5 +195,121 @@ describe("Codex calls whose live and saved IDs differ", () => {
       expect(session.row(id)?.message?.content).toMatchObject([
         { content: longText(output) },
       ]);
+  });
+
+  describe("replayed while the first window was read for minutes", () => {
+    const replayed = (rows: Message[]) =>
+      rows.map((row) => ({ ...row, isReplay: true }));
+    const outputOf = (row: Message | undefined) => row?.message?.content;
+    const long = (end: string) =>
+      `make && cat ${longText("shared")} ${longText(end)}`;
+    // The view opens at 100 s. The read is answered after 230 s, when the turn
+    // has gone on, so the live edge begins at 110 s.
+    const goingOn = [
+      reply("later", 105),
+      reply("edge", 109),
+      reply("last", 230),
+    ];
+
+    it.each([
+      ["a short command", "git status"],
+      ["a command cut by trimming", long("A")],
+    ])("shows %s once", async (_, text) => {
+      const saved = [
+        ...command("call_old", long("old"), "old", 1, 2),
+        ...command("call_1", text, "out", 70, 75),
+        ...goingOn,
+      ];
+      const session = await load(
+        saved,
+        true,
+        replayed(
+          command("exec-1", `/bin/zsh -lc '${text}'`, "out", 70.1, 75.1),
+        ),
+      );
+      expect(session.ids()).toEqual([
+        ...["ask", "call_old", "call_old-result", "call_1", "call_1-result"],
+        ...["later", "edge", "last"],
+      ]);
+      expect(session.trimmed()).toEqual(["call_old", "call_old-result"]);
+      expect(outputOf(session.row("call_1-result"))).toMatchObject([
+        { tool_use_id: "call_1", content: longText("out") },
+      ]);
+    });
+
+    it("pairs each replayed run of one command with its own saved copy", async () => {
+      // Only the later run was still in the stream's replay buffer, although
+      // the first one was started within the time copies may be apart.
+      const saved = [
+        ...command("call_1", "git status", "first", 66, 69),
+        ...command("call_2", "git status", "second", 71, 74),
+        ...goingOn,
+      ];
+      const session = await load(
+        saved,
+        true,
+        replayed(command("exec-2", "git status", "second", 71, 74)),
+      );
+      expect(session.ids()).toEqual(["ask", ...saved.map(getMessageId)]);
+      expect(session.trimmed()).toEqual(["call_1-result"]);
+      expect(outputOf(session.row("call_2-result"))).toMatchObject([
+        { content: longText("second") },
+      ]);
+    });
+
+    it("prefers the nearer of two runs that overlapped", async () => {
+      const saved = [
+        ...command("call_slow", "make check", "slow", 66, 90),
+        ...command("call_fast", "make check", "fast", 71, 74),
+        ...goingOn,
+      ];
+      const session = await load(
+        saved,
+        true,
+        replayed(command("exec-fast", "make check", "fast", 71, 74)),
+      );
+      expect(session.trimmed()).toEqual(["call_slow-result"]);
+      expect(outputOf(session.row("call_fast-result"))).toMatchObject([
+        { content: longText("fast") },
+      ]);
+    });
+
+    it("keeps apart what only looks alike", async () => {
+      const saved = [
+        ...command("call_1", long("A"), "A-out", 70, 75),
+        ...goingOn,
+      ];
+      const session = await load(
+        saved,
+        true,
+        replayed([
+          ...command("exec-other", "make check", "other", 70, 75),
+          // The same command, started after the saved one had ended.
+          ...command("exec-again", long("A"), "again", 78, 79),
+        ]),
+      );
+      expect(session.trimmed()).toEqual(["call_1", "call_1-result"]);
+      expect(session.ids()).toEqual(
+        expect.arrayContaining(["exec-other-result", "exec-again-result"]),
+      );
+    });
+
+    it("pairs a copy whether it arrives before or after hydration", async () => {
+      const saved = [
+        ...command("call_1", long("A"), "out", 70, 75),
+        ...goingOn,
+      ];
+      const session = await load(saved, true);
+      const pending = session.detail.hydration.hydrate(["call_1"]);
+      await flush();
+      session.server.hydrations[0]?.answer();
+      expect(await pending).toBe(true);
+      for (const row of replayed(
+        command("exec-1", `/bin/zsh -lc '${long("A")}'`, "out", 70, 75),
+      ))
+        session.detail.applyStreamMessage(row);
+      expect(session.ids()).toEqual(["ask", ...saved.map(getMessageId)]);
+      expect(session.trimmed()).toEqual([]);
+    });
   });
 });

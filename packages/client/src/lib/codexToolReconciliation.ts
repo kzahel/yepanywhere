@@ -6,6 +6,10 @@ import {
 } from "@yep-anywhere/shared";
 import type { Message } from "../types";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
+import {
+  isBodyTrimmed,
+  mayBeTrimmedInput,
+} from "@yep-anywhere/shared/transcript/trimmedBody";
 import { getMessageContent, mergeMessage } from "./mergeMessages";
 import { wasLoadedTrimmed } from "./sessionDetail/trimmedBodyMerge";
 
@@ -15,8 +19,24 @@ import { wasLoadedTrimmed } from "./sessionDetail/trimmedBodyMerge";
 // repeated identical calls one-to-one.
 const CODEX_TOOL_CORRELATION_WINDOW_MS = 10_000;
 
+/**
+ * The server stamps a live call when it handles the event, so a short command
+ * can seem to start just after its saved copy ended.
+ */
+const LIVE_STAMP_LAG_MS = 1_000;
+
+/** What a call ran, in a form its live and its saved copy share. */
+interface ToolSemantics {
+  name: string;
+  input: unknown;
+  displayActions?: unknown;
+}
+
 interface ToolUseCandidate {
+  semantics: ToolSemantics;
   fingerprint: string;
+  /** Set when the input itself was trimmed, so only what is left can match. */
+  inputTrimmed: boolean;
   metadata: CodexToolCorrelationMetadata;
   timestampMs: number;
   toolUseId: string;
@@ -78,10 +98,10 @@ const BASH_CORRELATION_INPUTS = new Set([
   "max_output_tokens",
 ]);
 
-function getBashFingerprint(
+function getBashSemantics(
   block: Record<string, unknown>,
   origin: CodexToolCorrelationMetadata["origin"],
-): string | null {
+): ToolSemantics | null {
   const input = block.input;
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const fields = input as Record<string, unknown>;
@@ -110,17 +130,21 @@ function getBashFingerprint(
     origin === "command_execution"
       ? (unwrapCodexCommandExecutionShell(command) ?? command)
       : command;
-  return `Bash:${stableStringify({ command: normalized, cwd })}:${stableStringify(block._displayActions)}`;
+  return {
+    name: "Bash",
+    input: { command: normalized, cwd },
+    displayActions: block._displayActions,
+  };
 }
 
-function getToolUseFingerprint(
+function getToolSemantics(
   block: Record<string, unknown>,
   origin: CodexToolCorrelationMetadata["origin"],
-): string | null {
+): ToolSemantics | null {
   if (typeof block.name !== "string") return null;
   if (block.name === "Bash") {
-    const fingerprint = getBashFingerprint(block, origin);
-    if (fingerprint) return fingerprint;
+    const semantics = getBashSemantics(block, origin);
+    if (semantics) return semantics;
   }
   if (block.name === "ViewImage") {
     const input = block.input;
@@ -129,11 +153,28 @@ function getToolUseFingerprint(
     const path = (input as { path?: unknown }).path;
     if (typeof path !== "string") return null;
     // Codex's live imageView omits outer-only view options such as detail.
-    return `${block.name}:${stableStringify({ path })}`;
+    return { name: block.name, input: { path } };
   }
-  return `${block.name}:${stableStringify(block.input)}:${stableStringify(
-    block._displayActions,
-  )}`;
+  return {
+    name: block.name,
+    input: block.input,
+    displayActions: block._displayActions,
+  };
+}
+
+function getFingerprint({ name, input, displayActions }: ToolSemantics) {
+  return `${name}:${stableStringify(input)}:${stableStringify(displayActions)}`;
+}
+
+function ranTheSame(durable: ToolUseCandidate, live: ToolUseCandidate) {
+  if (!durable.inputTrimmed) return durable.fingerprint === live.fingerprint;
+  const [kept, full] = [durable.semantics, live.semantics];
+  return (
+    kept.name === full.name &&
+    stableStringify(kept.displayActions) ===
+      stableStringify(full.displayActions) &&
+    mayBeTrimmedInput(kept.input, full.input)
+  );
 }
 
 function getTimestampMs(
@@ -149,13 +190,15 @@ function getTimestampMs(
 function collectToolUseCandidates(messages: Message[]): {
   candidates: ToolUseCandidate[];
   /**
-   * Calls loaded trimmed. The server trims a call only once no stream can still
-   * deliver its live copy, so a live call that looks the same is another run.
+   * Calls loaded trimmed. They ended long before their window was read, so a
+   * live call that looks the same is normally another run.
    */
   settledCallIds: Set<unknown>;
+  resultTimes: Map<unknown, number>;
 } {
   const candidates: ToolUseCandidate[] = [];
   const settledCallIds = new Set<unknown>();
+  const resultTimes = new Map<unknown, number>();
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index];
     if (!message) continue;
@@ -163,22 +206,31 @@ function collectToolUseCandidates(messages: Message[]): {
       settledCallIds.add(getToolBlock(message, "tool_use")?.id);
       settledCallIds.add(getToolBlock(message, "tool_result")?.tool_use_id);
     }
+    const result = getToolBlock(message, "tool_result");
+    if (result) {
+      const resultMs = Date.parse(message.timestamp ?? "");
+      if (Number.isFinite(resultMs))
+        resultTimes.set(result.tool_use_id, resultMs);
+      continue;
+    }
     const metadata = getCodexToolCorrelation(message);
     const block = getToolBlock(message, "tool_use");
     if (!metadata || !block) continue;
     const timestampMs = getTimestampMs(message, metadata);
     if (timestampMs === null) continue;
     const toolUseId = block.id;
-    const fingerprint = getToolUseFingerprint(block, metadata.origin);
-    if (typeof toolUseId !== "string" || !fingerprint) continue;
+    const semantics = getToolSemantics(block, metadata.origin);
+    if (typeof toolUseId !== "string" || !semantics) continue;
     candidates.push({
-      fingerprint,
+      semantics,
+      fingerprint: getFingerprint(semantics),
+      inputTrimmed: isBodyTrimmed(message),
       metadata,
       timestampMs,
       toolUseId,
     });
   }
-  return { candidates, settledCallIds };
+  return { candidates, settledCallIds, resultTimes };
 }
 
 function replaceToolBlockId(
@@ -244,9 +296,16 @@ function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
  * pairing are all required. Once paired, the durable call id becomes the
  * canonical parent/result identity. Ambiguous or multi-call orchestration is
  * left untouched rather than content-deduped heuristically.
+ *
+ * A stream can replay a call whose saved copy was trimmed, when the window was
+ * read long after the stream opened. Such a pair must also show that it is one
+ * run: the saved call was still running when the live one started, and no other
+ * saved call fits the live one better. These are times the server and Codex
+ * wrote on one machine; the browser's clock and arrival times play no part.
  */
 export function reconcileCodexToolMessages(messages: Message[]): Message[] {
-  const { candidates, settledCallIds } = collectToolUseCandidates(messages);
+  const { candidates, settledCallIds, resultTimes } =
+    collectToolUseCandidates(messages);
   const liveCandidates = candidates.filter(
     (candidate) => !isDurableOrigin(candidate.metadata.origin),
   );
@@ -276,23 +335,43 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     return messages;
   }
 
+  const startDelta = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
+    Math.abs(live.timestampMs - durable.timestampMs);
+  const mayBeCopies = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
+    live.metadata.turnId === durable.metadata.turnId &&
+    startDelta(live, durable) <= CODEX_TOOL_CORRELATION_WINDOW_MS &&
+    ranTheSame(durable, live);
+  const endedBefore = (durable: ToolUseCandidate, live: ToolUseCandidate) =>
+    (resultTimes.get(durable.toolUseId) ?? Number.POSITIVE_INFINITY) +
+      LIVE_STAMP_LAG_MS <
+    live.timestampMs;
+  const isSettledRunOf = (durable: ToolUseCandidate, live: ToolUseCandidate) =>
+    resultTimes.has(durable.toolUseId) &&
+    !endedBefore(durable, live) &&
+    !durableCandidates.some(
+      (other) =>
+        startDelta(live, other) < startDelta(live, durable) &&
+        !endedBefore(other, live) &&
+        mayBeCopies(live, other),
+    );
+
   const matchedLiveIds = new Set(liveToDurable.keys());
   for (const durable of durableCandidates) {
     if (durableToLive.has(durable.toolUseId)) continue;
+    const settled = settledCallIds.has(durable.toolUseId);
     let best: ToolUseCandidate | null = null;
     let bestDeltaMs = Number.POSITIVE_INFINITY;
     for (const live of liveCandidates) {
       if (matchedLiveIds.has(live.metadata.itemId)) continue;
-      if (live.metadata.turnId !== durable.metadata.turnId) continue;
-      if (live.fingerprint !== durable.fingerprint) continue;
-      const deltaMs = Math.abs(live.timestampMs - durable.timestampMs);
-      if (deltaMs > CODEX_TOOL_CORRELATION_WINDOW_MS) continue;
+      if (!mayBeCopies(live, durable)) continue;
+      if (settled && !isSettledRunOf(durable, live)) continue;
+      const deltaMs = startDelta(live, durable);
       if (deltaMs < bestDeltaMs) {
         best = live;
         bestDeltaMs = deltaMs;
       }
     }
-    if (!best || settledCallIds.has(durable.toolUseId)) continue;
+    if (!best) continue;
     liveToDurable.set(best.metadata.itemId, durable.toolUseId);
     durableToLive.set(durable.toolUseId, best.metadata.itemId);
     matchedLiveIds.add(best.metadata.itemId);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { trimConversationBodies } from "./conversationBodyTrim.js";
 import { withoutTrimFacts } from "./trimFacts.js";
-import { isThinkingCut } from "./trimmedBody.js";
+import { isThinkingCut, mayBeTrimmedInput } from "./trimmedBody.js";
 
 type Fields = Record<string, unknown>;
 
@@ -240,3 +240,51 @@ describe("trimConversationBodies", () => {
     expect(withoutTrimFacts(clean)).toBe(clean);
   });
 });
+
+describe("mayBeTrimmedInput", () => {
+  const long = (end: string) => `make && cat ${"part ".repeat(400)}${end}`;
+  const inputs: [string, (end: string) => Fields][] = [
+    ["Bash", (end) => ({ command: long(end), cwd: "/repo" })],
+    ["Write", (end) => ({ file_path: "/repo/a.ts", content: long(end) })],
+    ["Exec", (end) => ({ cmd: long(end), calls: [{ input: { cmd: end } }] })],
+    ["unknown_tool", (end) => ({ note: long(end), flag: true })],
+  ];
+
+  it.each(inputs)(
+    "recognizes what trimming left of a %s call",
+    (name, input) => {
+      const kept = trimmedInput(name, input("end"));
+      expect(kept).not.toEqual(input("end"));
+      expect(mayBeTrimmedInput(kept, input("end"))).toBe(true);
+      expect(mayBeTrimmedInput(input("end"), kept)).toBe(false);
+    },
+  );
+
+  it("tells inputs apart by everything that was kept", () => {
+    const kept = trimmedInput("Bash", { command: long("a"), cwd: "/repo" });
+    for (const other of [
+      { command: long("a"), cwd: "/other" },
+      { command: `cd x && ${long("a")}`, cwd: "/repo" },
+      { command: long("a"), cwd: "/repo", login: true },
+      { command: long("a") },
+      long("a"),
+    ])
+      expect(mayBeTrimmedInput(kept, other)).toBe(false);
+  });
+});
+
+function trimmedInput(name: string, input: Fields): unknown {
+  const [call] = trimConversationBodies([
+    {
+      id: "a",
+      role: "assistant",
+      content: [{ type: "tool_use", id: "t", name, input }],
+    },
+    {
+      id: "r",
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }],
+    },
+  ]).messages;
+  return (call?.content[0] as Fields | undefined)?.input;
+}

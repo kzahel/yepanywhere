@@ -16,12 +16,14 @@ live copy, or that the saved result finished before the live call started.
 Confirmed with complete rows on both sides: loading `call_A` (started at 1 s,
 finished at 2 s) and streaming `exec-B` (started at 6 s) left `call_A` with A's
 output only. Trimmed conversation loading does not change this: it keeps recent
-calls whole, and its trimmed calls never pair.
+calls whole, and a call it trimmed pairs only under the stricter rule below.
 
 A cheap partial fix is to refuse a pair whose live start is later than the saved
-result, allowing for clock granularity. Runs that overlap in time stay ambiguous
-until the provider links the two IDs. It was left alone because it changes
-pairing for every Codex session, which needs native captures.
+result, allowing for clock granularity. Calls loaded trimmed already follow that
+rule (`isSettledRunOf`), which also requires the nearest saved call. Runs that
+overlap in time stay ambiguous until the provider links the two IDs. It was left
+alone because it changes pairing for every Codex session, which needs native
+captures.
 
 See also [Bash calls that still duplicate](codex-bash-without-turn-cwd-or-with-login-still-duplicates.md).
 

@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageHydration } from "../../../client/src/lib/sessionDetail/messageHydration.js";
+import {
+  createInitialSessionDetailState,
+  reduceSessionDetailActions,
+} from "../../../client/src/lib/sessionDetail/transcriptReducer.js";
 import { applyRecentProjectPathLinks } from "../../../client/src/lib/recentProjectPathLinks.js";
 import { conversationViews } from "../../../client/test/utils/conversationBodyTrimParity.js";
 import type { AppResult } from "../../src/app.js";
@@ -19,6 +23,7 @@ import { getProjectPathIndex } from "../../src/projects/projectPathIndex.js";
 import { HYDRATION_BUDGET } from "../../src/routes/session-hydration-routes.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
+import { convertItemToSDKMessages } from "../../src/sdk/providers/codex-item-conversion.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import type { Message } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
@@ -314,6 +319,112 @@ describe.each(PROVIDERS)("trimmed %s session detail", (provider) => {
         "segment 4 line 100",
       );
   });
+});
+
+it("shows a replayed Codex command once when its saved copy came trimmed", async () => {
+  await open("codex");
+  const second = (value: number) =>
+    new Date(Date.UTC(2026, 11, 2) + value * 1000).toISOString();
+  const internal_chat_message_metadata_passthrough = { turn_id: "turn-late" };
+  const item = (at: number, payload: object) => ({
+    type: "response_item",
+    timestamp: second(at),
+    payload: { ...payload, internal_chat_message_metadata_passthrough },
+  });
+  const saved = (id: string, cmd: string, from: number, to: number) => [
+    item(from, {
+      type: "function_call",
+      name: "exec_command",
+      call_id: id,
+      arguments: JSON.stringify({ cmd, workdir: stores.projectPath }),
+    }),
+    item(to, {
+      type: "function_call_output",
+      call_id: id,
+      output: `Chunk ID: a1\nWall time: 5 seconds\nProcess exited with code 0\nOutput:\n${longBody(9)}`,
+    }),
+  ];
+  const says = (id: string, at: number) =>
+    item(at, {
+      type: "message",
+      role: "assistant",
+      id,
+      content: [{ type: "output_text", text: id }],
+    });
+  // Long enough that trimming cuts the command as well as its output.
+  const script = `make check && ${Array.from({ length: 200 }, (_, n) => `make part-${n}`).join(" && ")}`;
+  const rows = [
+    ...saved("call_before", script, 40, 45),
+    // It ended 25 s before the view and its stream opened, at 100 s.
+    ...saved("call_late", script, 70, 75),
+    says("working", 105),
+    says("edge", 109),
+    ...saved("call_recent", "make last", 150, 155),
+    // The turn goes on until the read is answered, 130 s after that.
+    says("newest", 230),
+  ];
+  await appendFile(
+    join(
+      stores.codex,
+      `rollout-2026-12-01T00-00-00-${TRIM_FIXTURE_IDS.codex}.jsonl`,
+    ),
+    rows.map((row) => `${JSON.stringify(row)}\n`).join(""),
+  );
+
+  const loaded = await detail("?view=conversation");
+  const lost = trimmedIds(loaded.messages);
+  expect(lost).toEqual(
+    expect.arrayContaining(["call_before-result", "call_late-result"]),
+  );
+  expect(lost).not.toContain("call_recent-result");
+  const rowsOf = (messages: readonly object[], id: string) =>
+    JSON.stringify(messages.filter((row) => idOf(row as Row) === id));
+  expect(rowsOf(loaded.messages, "call_late")).not.toContain("part-199");
+
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(second(75.2)) });
+  const replay = convertItemToSDKMessages(
+    {
+      id: "exec-late",
+      type: "command_execution",
+      command: `/bin/zsh -lc '${script}'`,
+      cwd: stores.projectPath,
+      aggregated_output: longBody(9),
+      exit_code: 0,
+      durationMs: 5000,
+      status: "completed",
+    },
+    TRIM_FIXTURE_IDS.codex,
+    "turn-late",
+    "item/completed",
+  ).map((row) => ({ ...row, isReplay: true }));
+  vi.useRealTimers();
+  expect(replay.map((row) => row.uuid)).toEqual([
+    "exec-late",
+    "exec-late-result",
+  ]);
+
+  const { messages } = reduceSessionDetailActions(
+    [
+      { type: "loadPersistedTranscript", ...(loaded as object) } as never,
+      ...replay.map(
+        (message) =>
+          ({
+            type: "applyStreamMessage",
+            message,
+            fromBufferedReplay: true,
+          }) as never,
+      ),
+    ],
+    createInitialSessionDetailState(),
+  );
+  expect(messages.map((row) => idOf(row as Row))).toEqual(
+    loaded.messages.map(idOf),
+  );
+  expect(trimmedIds(messages as Row[])).toEqual(
+    lost.filter((id) => !id.startsWith("call_late")),
+  );
+  expect(rowsOf(messages, "call_late")).toContain("part-199");
+  expect(rowsOf(messages, "call_late-result")).toContain("segment 9 line 100");
 });
 
 describe("trimmed session detail requests", () => {

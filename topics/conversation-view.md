@@ -369,13 +369,20 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   hydration or the window being replaced is never overwritten by a trimmed one,
   while the durable row still supplies metadata. A streaming partial, or a live
   copy with different blocks, does not count as complete.
-- **A trimmed row never stands for a live one.** The server keeps the
-  [live edge](#what-the-server-sends) whole, so live and saved copies of a call
-  meet complete, and the ordinary reconciliation of each provider applies. A
-  live Codex call that looks like a trimmed one is another run and keeps its own
-  row. A first read answered more than about 80 seconds after the stream opened
-  can leave both copies of one call
-  ([gap](../gaps/trimmed-codex-replay-crosses-live-edge.md)).
+- **One run of a call has one row, however late its window was read.** The
+  server keeps the [live edge](#what-the-server-sends) whole, so live and saved
+  copies of a call normally meet complete, and the ordinary reconciliation of
+  each provider applies. When a read is answered minutes after the stream
+  opened, the stream can already have replayed a Codex call that arrives
+  trimmed, under another ID. The two then become one complete row with the saved
+  ID if they are provably one run: the same turn, tool and input as far as
+  trimming kept it, starts at most 10 seconds apart, the saved call not ended
+  before the live one started (one second is allowed for event handling), and no
+  other saved call that fits more closely. A row completed since it was loaded
+  trimmed follows the same rule. Any other live call that looks like a trimmed
+  one is another run and keeps its own row. The times compared are those the
+  server and Codex wrote on the server's machine. Neither the browser's clock
+  nor the order of arrival matters, and no request is added.
 - **Hydration changes bodies only.** It fills rows that are still loaded and
   still trimmed, by ID, without adding or moving any. Within a message it
   replaces the blocks that lost something and leaves the others as rendered,
@@ -495,7 +502,10 @@ found or not, or with `publicShare=1`.
   rendered. A provider reader's cached messages are never changed.
 - Messages near the live edge stay whole: those not followed by a later message
   that is itself at least two minutes older than the newest one. A live stream
-  may still deliver its own copy of them. For the same reason a session whose
+  may still deliver its own copy of them. This applies alike to every trimmed
+  window and older page, whether or not a stream is open, and the request does
+  not describe the reader's stream: a view usually sends it before its stream
+  has replayed anything. For the same reason a session whose
   provider has not written a transcript yet is not trimmed at all.
 
 `POST /api/projects/:projectId/sessions/:sessionId/messages/hydrate` takes
