@@ -119,6 +119,7 @@ The observations come from changing revisions.
 | Web citations and Codex directives during concurrent transcript updates (`web-citations.spec.ts`) | [December 17 CI run](https://github.com/kzahel/yepanywhere/actions/runs/50054213118/job/154308121520) | 105.4 ms |
 | CLI installation path, desktop/phone (`cli-installations.spec.ts`) | 87 per viewport, through [December 22](https://github.com/kzahel/yepanywhere/actions/runs/50995885960/job/157437145088) | 60.6 / 143.0 ms |
 | Settings search during a held Agent API reply (`agent-api-settings.spec.ts`) | 63 on `main`, December 12–22, with one miss on [December 22](https://github.com/kzahel/yepanywhere/actions/runs/51108201044/job/157821169680) | 160.0 ms (first frame) |
+| All Sessions search while turn matches stream in (`searchTyping.browser.test.ts`, client Vitest suite) | None yet (added December 24); three local runs | 44.8 ms (local) |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
 The shared ceiling provides 1.5–3.8 times the observed maxima. The
@@ -130,6 +131,10 @@ annotation, including passing CI cases.
 The JSON diagnostics retain the original samples, target and active ceiling;
 `scripts/e2e-flake-report.mjs` counts annotated executions separately from
 retry passes and terminal failures. Older reports lack these annotations.
+`searchTyping.browser.test.ts` runs under Vitest, outside that report. It
+writes a `typing-target-miss` line to the job log instead, with every key's
+sample; a failed latency gate prints the same samples. It takes the shared
+ceiling provisionally; replace its local figure once CI runs exist.
 Other typing checks, including other scenarios in these files, keep their
 current gates. This bounded CI policy does not establish that the application
 meets its responsiveness target on CI.

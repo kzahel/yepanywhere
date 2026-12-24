@@ -3,7 +3,10 @@
 import { fileURLToPath } from "node:url";
 import type { Browser } from "@playwright/test";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { typingAckLimitMs } from "../../../../e2e/support/typing-diagnostics";
+import {
+  typingAckLimitMs,
+  typingAckTargetMs,
+} from "../../../../e2e/support/typing-diagnostics";
 import { createTestViteServer } from "../../../../e2e/support/vite-server";
 import { launchTestChromium } from "../../../../test/launch-test-chromium";
 // Loaded by the page below through Vite, not by this file.
@@ -119,7 +122,21 @@ it("keeps every key within the typing target while turn matches stream in", asyn
       batches: window.searchBatches,
     }));
 
-    expect(await search.inputValue()).toBe(`qu${rest}`);
+    const [first, last] = [samples[0]!.at, samples.at(-1)!.at];
+    const during = batches.filter((at) => at > first && at < last).length;
+    const maxAckMs = Math.max(...samples.map(({ ackMs }) => ackMs));
+    const detail = `max ${maxAckMs.toFixed(1)} ms; target ${typingAckTargetMs} ms; gate ${typingAckLimitMs} ms; ${during} batches while typing; keys ${JSON.stringify(
+      samples.map(({ ackMs, at, actual }) => ({
+        ackMs: Math.round(ackMs * 10) / 10,
+        atMs: Math.round(at - first),
+        actual,
+      })),
+    )}`;
+    // Before the assertions, so a miss under the CI ceiling is logged too.
+    if (maxAckMs > typingAckTargetMs)
+      console.warn(`typing-target-miss: All Sessions search: ${detail}`);
+
+    expect(await search.inputValue(), detail).toBe(`qu${rest}`);
     expect(
       await search.evaluate((node, original) => node === original, field),
     ).toBe(true);
@@ -128,15 +145,8 @@ it("keeps every key within the typing target while turn matches stream in", asyn
       samples.filter(({ actual, expected }) => !actual.startsWith(expected)),
     ).toEqual([]);
 
-    const [first, last] = [samples[0]!.at, samples.at(-1)!.at];
-    const during = batches.filter((at) => at > first && at < last).length;
-    const maxAckMs = Math.max(...samples.map(({ ackMs }) => ackMs));
-    console.log(
-      "[search-typing-streaming]",
-      JSON.stringify({ keys: samples.length, maxAckMs, during }),
-    );
-    expect(during).toBeGreaterThan(samples.length);
-    expect(maxAckMs).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(during, detail).toBeGreaterThan(samples.length);
+    expect(maxAckMs, detail).toBeLessThanOrEqual(typingAckLimitMs);
   } finally {
     await page.close();
   }
