@@ -195,9 +195,12 @@ Provider-reader cache objects are never mutated.
   state on every toggle.
 - **Full always wins.** A trimmed copy never replaces content already present
   for the same message, from either the stream, a catch-up or hydration.
-- **Trimmed rows are not paired with live ones.** The live edge stays whole, so
-  recent calls reconcile as they do between complete copies. A trimmed row gets
-  its body by message ID only.
+- **Trimmed rows pair with live ones only when proven.** The live edge stays
+  whole so recent calls reconcile as complete copies. A replayed Codex call
+  whose saved copy fell behind the live edge pairs with its trimmed row only
+  under the stricter same-run check in
+  [Conversation View](../../topics/conversation-view.md#rows-without-their-body);
+  otherwise a trimmed row gets its body by message ID only.
 - **Hydration fills what was omitted.** Blocks that lost nothing keep the
   reader's rendering, whose citations come from the loaded window.
 - **A failed or anchorless catch-up** is answered with a complete window,
@@ -399,9 +402,10 @@ three fresh processes:
   open visibly faster, because starting the app takes longer than either load.
 - **Hydration:** the oldest of ten pages took 46-288 ms, so no page hint is
   needed. All of a 3,000-message turn took 0.5-2.9 s.
-- **Expanding a turn is slower.** Every tool row forces a layout of the page
-  ([gap](../../gaps/tool-row-metrics-force-layout-per-row.md)), and trimmed rows
-  probably pay for it twice, without and then with their body. A 500-message turn
+- **Expanding a turn was slower (fixed 2026-12-24).** In the initial
+  measurement, every tool row forced a layout of the page
+  (closed `gaps/tool-row-metrics-force-layout-per-row.md`), and unbounded
+  `:has()` selectors restyled the whole page on insertion. A 500-message turn
   took 3-5 s to expand with complete messages and 8-12 s with trimmed ones. For
   the last turn of an ordinary session it was 0.5-0.6 s and 0.7-0.9 s.
 
@@ -415,8 +419,8 @@ only, because expanding them freezes the browser with either setting.
 - **Live-stream trimming: no.** The run gives no reason for it: the savings are in
   loading history, where the same bodies are sent and augmented again each time. A
   streamed row is sent once, before its outcome is known, and trimming it would
-  add to the cases in the
-  [Codex replay gap](../../gaps/trimmed-codex-replay-crosses-live-edge.md). The
+  widen the delayed-replay pairing surface (closed
+  `gaps/trimmed-codex-replay-crosses-live-edge.md`). The
   open question is memory in a tab that stays open for days; measure that first.
 - **Soft message cap: no.** A trimmed window of 3,000 messages is 78-116 KB and
   takes about 0.1-0.2 s of server time. A cap would add a boundary inside a turn
@@ -425,11 +429,26 @@ only, because expanding them freezes the browser with either setting.
 - **Client code: keep it in the main bundle.** Even the smallest session here
   saved 61 KB on every load, against about 7 KiB once per release.
 - **Default-on: not yet.** Merge with the flag off. Turn it on by default after:
-  1. the per-row layout is fixed, this command is run again without the limit of
-     600 messages, and expanding is about as fast as with complete messages;
-  2. the Codex replay gap is closed;
+  1. ~~the per-row layout is fixed, this command is run again without the limit of
+     600 messages, and expanding is about as fast as with complete messages~~
+     (**done 2026-12-24** — see follow-up below);
+  2. ~~the Codex replay gap is closed~~ (**done 2026-12-24** in `4e7b4dfc7`);
   3. the maintainer has used it on real sessions, including over the relay and
      with a running turn.
+
+**Follow-up (2026-12-24):** after closing the tool-row mount/restyle/Grep
+measurement bottlenecks (`e1c11a9fc`..`20b0f85dd`) and delayed Codex replay
+pairing (`921de67a9`..`4e7b4dfc7`), `pnpm perf:trimmed-detail` ran cleanly on
+`4e7b4dfc7` (`ratchet`-eligible 14-core Mac, 238 s) **without** the 600-message
+skip cap: 0 problems, 216/216 visible-text parity checks matched across all 40
+desktop and phone visits, and live typing peaked at 19 ms (0 over 100 ms).
+Desktop turn expansion improved from 3–5 s / 8–12 s down to **0.28–0.43 s**
+(complete) and **0.49–0.59 s** (trimmed) on 500-message turns, **0.19–0.21 s** /
+**0.25–0.29 s** on ordinary (`mixed`) turns, and **1.1–5.0 s** / **2.1–6.5 s**
+on 3,000-message autonomous turns (1,156–1,576 messages hydrated in the newest
+turn); switching to the full transcript matched closely between modes (e.g.
+3.67 s vs 3.74 s on Claude, 4.74 s vs 4.74 s on Codex). Default-on now waits
+only on criterion 3.
 
 Opus 5.6 implements each step and GPT-6.2 Sol reviews it before the next step
 depends on it. Work integrates on a branch and reaches `main` with the flag off.

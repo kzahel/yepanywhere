@@ -12,10 +12,11 @@ delivery remains the roadmap's highest priority.
 2026-12-23: trimmed session loading for Conversation View, behind a default-off
 developer flag. It is implemented and
 [measured](../tactical/199-condensed-session-detail-feed.md#5---isolated-acceptance-and-measurement).
-Default-on waits for faster [tool rows](../../gaps/tool-row-metrics-force-layout-per-row.md),
-the [Codex replay gap](../../gaps/trimmed-codex-replay-crosses-live-edge.md) and
-use on real sessions. Live-stream trimming and a message cap are not recommended;
-release priorities are unchanged.
+On 2026-12-24 both code blockers closed — tool-row mount/restyle cost (with
+`pnpm perf:trimmed-detail` passing without the 600-row cap) and delayed Codex
+replay pairing — so default-on now waits only for use on real sessions,
+including over the relay and with a running turn. Live-stream trimming and a
+message cap are not recommended; release priorities are unchanged.
 
 The 2026-11-27 [HTTP v0 attachments](../../topics/http-api-v0.md#project-scoped-attachments)
 slice adds target-owned project uploads and reusable IDs for creation and
