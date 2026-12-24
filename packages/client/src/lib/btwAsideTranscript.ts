@@ -209,9 +209,17 @@ export function getBtwTranscriptCursor(
   return undefined;
 }
 
+/**
+ * Codex saves a skill named in a prompt under its own spelling, so
+ * `/Code-Review` comes back as `$code-review`.
+ */
 function isSameRequest(left: string, right: string): boolean {
   const comparable = (text: string) =>
-    stripQueuedTurnMarkers(text).replace(/\s+/g, " ").trim();
+    stripQueuedTurnMarkers(text)
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase()
+      .replace(/(^| )\/(?=[a-z0-9])/g, "$1$$");
   return comparable(left) === comparable(right);
 }
 

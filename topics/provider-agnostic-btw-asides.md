@@ -229,7 +229,8 @@ because its rollout filename was not canonical.
 - A submitted request stays visible until the aside session has saved it. When
   several requests are saved as one row, each is shown as its own turn.
 - A running aside shows rows from its own first saved request on, found by that
-  request's exact text, ignoring whitespace. Parent rows before it are left
+  request's full text, ignoring whitespace, case and whether a skill is named
+  with `/` or `$` (Codex saves its own spelling). Parent rows before it are left
   out of the turns and the preview, even when the parent holds an earlier aside
   with different requests. Two cases are not told apart: an inherited aside
   that made the identical request can appear, and reopening an aside from its

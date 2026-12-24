@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { canonicalizeSkillInvocations } from "@yep-anywhere/shared";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -584,6 +585,30 @@ describe("/btw aside bounded transcript reads", () => {
     await view.poll();
     expect(view.shown()).toEqual(settled);
     expect(requests.at(-1)?.afterMessageId).toBe("merged");
+    expectBoundedReads();
+  });
+
+  it.each([
+    ["/code-review the diff", "$code-review the diff"],
+    ["Use /code-review on this", "Use $code-review on this"],
+    ["$Code-Review x", "$code-review x"],
+  ])("shows the answer to %s, which Codex saves as %s", async (typed, kept) => {
+    const view = renderAsides();
+    await view.start(typed);
+    const { text } = canonicalizeSkillInvocations(
+      buildBtwAsideInitialPrompt(typed),
+      [
+        {
+          name: "code-review",
+          description: "",
+          invocation: { kind: "skill", prefix: "$" },
+        },
+      ],
+    );
+    saved.push(user("ask", text), assistant("answer", "Looks good"));
+    await view.poll();
+    expect(view.shown()).toEqual([`user: ${kept}`, "assistant: Looks good"]);
+    expect(view.aside().turns?.some((turn) => turn.pending)).toBe(false);
     expectBoundedReads();
   });
 
