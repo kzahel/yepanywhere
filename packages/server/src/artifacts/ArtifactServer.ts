@@ -216,6 +216,7 @@ export class ArtifactServer {
           "Content-Security-Policy",
           mcpAppViewCsp(parseMcpAppCspParam(c.req.query("csp"))),
         );
+      return;
     });
     this.app.get("/health", (c) => {
       c.header("Access-Control-Allow-Origin", "*");

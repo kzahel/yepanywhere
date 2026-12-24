@@ -31,6 +31,7 @@ export function getDevReloadSourceRoot(): string | undefined {
   ) {
     return sourceRoot;
   }
+  return undefined;
 }
 
 export async function initializeDevDependencyDrift(): Promise<void> {
@@ -93,6 +94,7 @@ export function getDevDependencyDrift(): DevDependencyDrift | undefined {
   if (!isDevReloadPreflightSkipped(root)) {
     return detector.checkDevDependencyDrift(root);
   }
+  return undefined;
 }
 
 export function staleDependenciesFailure(

@@ -22,6 +22,7 @@ function filePath(body: unknown, name: string): string | undefined {
     return Object.values(body)
       .map((value) => filePath(value, name))
       .find(Boolean);
+  return undefined;
 }
 
 describe.runIf(process.env.YEP_NATIVE_APP_TESTS === "1")(

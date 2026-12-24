@@ -83,6 +83,7 @@ export class WorkflowSchemaFileStore {
     } catch {
       // Missing/invalid browser persistence is a cache miss, not a schema.
     }
+    return undefined;
   }
 
   private publish(reference: string, content: string | null) {

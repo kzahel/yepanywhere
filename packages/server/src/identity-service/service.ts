@@ -155,6 +155,7 @@ export function createIdentityService(
     }
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
+    return;
   });
   app.onError((error, c) => {
     if (error instanceof IdentityServiceNonceChallenge) {

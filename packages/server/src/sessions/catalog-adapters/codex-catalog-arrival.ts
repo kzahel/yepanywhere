@@ -100,6 +100,7 @@ export async function newCodexFile(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  return undefined;
 }
 
 // An open writer may append between the header and summary reads. Growth

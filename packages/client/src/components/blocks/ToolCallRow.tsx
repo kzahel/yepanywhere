@@ -1609,8 +1609,8 @@ function ToolUseExpanded({
   );
 }
 function getToolOutputNotice(result?: ToolResultData) {
-  if (result && !result.isError && !result.media?.length)
-    return parseToolOutputNotice(result.content);
+  if (!result || result.isError || result.media?.length) return undefined;
+  return parseToolOutputNotice(result.content);
 }
 
 function ToolResultExpanded({

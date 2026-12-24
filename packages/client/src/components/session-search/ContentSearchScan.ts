@@ -336,6 +336,7 @@ export class ContentSearchScan {
       this.inFlight.add(id);
       return this.read(id, entry);
     }
+    return undefined;
   }
 
   private async read(id: string, entry: SessionScan) {

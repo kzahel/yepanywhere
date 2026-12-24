@@ -786,6 +786,7 @@ export async function startNewSession(
     showToast(errorMessage, "error");
     if (propagateFailure) throw err;
   }
+  return undefined;
 }
 
 /**

@@ -20,9 +20,14 @@ import {
   type ScheduleOperation,
 } from "./schedule-contracts.js";
 
-export const scheduleOperationIds: readonly string[] = scheduleOperations.map(
+const scheduleOperationIds: readonly string[] = scheduleOperations.map(
   (operation) => operation.id,
 );
+export function isScheduleOperation(
+  operation: string,
+): operation is ScheduleOperation {
+  return scheduleOperationIds.includes(operation);
+}
 /** Retry keys are remembered for the server process, like command receipts. */
 const MAX_REMEMBERED_REQUESTS = 256;
 // Leave room for a controller or peer envelope to serialize the JSON again.

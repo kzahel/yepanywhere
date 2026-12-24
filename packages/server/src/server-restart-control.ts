@@ -81,6 +81,7 @@ export const serverAdmissionMiddleware: import("hono").MiddlewareHandler =
     } finally {
       release();
     }
+    return;
   };
 
 export async function drainServerRequests(): Promise<boolean> {

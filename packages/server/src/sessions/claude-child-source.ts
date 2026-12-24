@@ -78,6 +78,7 @@ export function createClaudeChildSource(options: {
         return;
       }
     }
+    return undefined;
   };
   const rememberActivity = (id: string, mtimeMs: number | undefined) => {
     if (mtimeMs === undefined || !Number.isFinite(mtimeMs)) return;

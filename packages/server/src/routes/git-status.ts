@@ -194,6 +194,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
         return c.json({ error: "Not permitted for this user" }, 403);
       }
       await next();
+      return;
     });
   }
 

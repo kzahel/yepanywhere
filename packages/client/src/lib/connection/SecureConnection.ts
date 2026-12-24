@@ -1484,9 +1484,9 @@ export class SecureConnection implements Connection {
     // An earlier decrypt can finish after a reconnect replaces the queue.
     const key = this.sessionKey;
     this.inboundQueue = this.inboundQueue
-      .then(() => {
-        if (key === this.sessionKey) return this.handleMessage(data);
-      })
+      .then(() =>
+        key === this.sessionKey ? this.handleMessage(data) : undefined,
+      )
       .catch(() => undefined);
   }
 

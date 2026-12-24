@@ -50,6 +50,7 @@ export function reloadNotify(options: ReloadNotifyOptions = {}): Plugin {
 
     resolveId(id) {
       if (enabled && id === guardId) return resolvedGuardId;
+      return undefined;
     },
 
     load(id) {

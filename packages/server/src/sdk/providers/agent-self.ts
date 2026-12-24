@@ -274,6 +274,7 @@ export async function startAgentSelfSession(
         return (grantId?: string) => {
           if (!grantId || grantId === options.agentApi?.peerGrantId)
             return apiLease!.dispose();
+          return undefined;
         };
       if (property === "setAgentApiControllerAttached" && apiLease)
         return apiLease.setAttached;

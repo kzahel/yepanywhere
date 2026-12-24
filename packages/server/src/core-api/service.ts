@@ -27,8 +27,7 @@ import {
   resumeSessionRequest,
 } from "./command-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
-import { scheduleOperationIds, type ScheduleApi } from "./schedule-handlers.js";
-import type { ScheduleOperation } from "./schedule-contracts.js";
+import { isScheduleOperation, type ScheduleApi } from "./schedule-handlers.js";
 import {
   conversationQuery,
   followQuery,
@@ -319,14 +318,14 @@ export class CoreApi {
         "label is only supported for the session catalog",
         400,
       );
-    if (scheduleOperationIds.includes(operation)) {
+    if (isScheduleOperation(operation)) {
       if (!this.sources.schedules)
         throw new CoreApiError(
           "controller_unavailable",
           "Schedules are unavailable on this server",
           503,
         );
-      return this.sources.schedules.handle(operation as ScheduleOperation, {
+      return this.sources.schedules.handle(operation, {
         caller,
         launch: input.launch,
         scheduleId: input.scheduleId,
@@ -433,7 +432,7 @@ export class CoreApi {
               ? "all-projects"
               : "project-grants",
           operations: operationIds.filter((id) => {
-            if (scheduleOperationIds.includes(id))
+            if (isScheduleOperation(id))
               return Boolean(
                 this.sources.schedules?.authorized(caller, input.launch) &&
                   (caller.kind !== "peer" ||
@@ -486,7 +485,7 @@ export class CoreApi {
           stability: "unstable",
           operations: this.sources.schedules
             ? operationIds
-            : operationIds.filter((id) => !scheduleOperationIds.includes(id)),
+            : operationIds.filter((id) => !isScheduleOperation(id)),
           peerRouting: false,
           sessionLabels: true,
           sessionLabelFilter: true,

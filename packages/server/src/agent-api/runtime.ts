@@ -234,6 +234,7 @@ export async function createAgentApiRuntime(options: {
         : {}),
     });
     await next();
+    return;
   });
   // An attached current controller answers all of v0 with its own routes, so
   // a worker that outlives a server upgrade never serves stale contracts.

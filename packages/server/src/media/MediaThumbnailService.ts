@@ -360,6 +360,7 @@ export class MediaThumbnailService {
       // An abort can cancel the read. Another caller then reads for itself.
       if (original || !signal?.aborted) return original;
     }
+    return undefined;
   }
 
   private async render(

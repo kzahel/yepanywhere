@@ -18,6 +18,7 @@ async function holdScripts(page: Page): Promise<() => Promise<void>> {
       return route.continue();
     }
     held.push(route);
+    return undefined;
   });
   return async () => {
     releasing = true;
@@ -165,6 +166,7 @@ test("New Session route data arrives before the UI runtime executes", async ({
   await page.route("**/assets/react-runtime-*.js", (route) => {
     if (releasing) return route.continue();
     held.push(route);
+    return undefined;
   });
   const response = page.waitForResponse(
     (response) =>
@@ -213,6 +215,7 @@ test("Settings acquires settings and version before the UI runtime executes", as
   await page.route("**/assets/react-runtime-*.js", (route) => {
     if (releasing) return route.continue();
     held.push(route);
+    return undefined;
   });
   const providerRequests: string[] = [];
   page.on("request", (request) => {
@@ -274,6 +277,7 @@ test("route data arrives before the New Session module executes", async ({
   await page.route("**/assets/NewSessionPage-*.js", (route) => {
     if (releasing) return route.continue();
     held.push(route);
+    return undefined;
   });
   const response = page.waitForResponse(
     (response) =>

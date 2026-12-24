@@ -606,6 +606,7 @@ export function ConversationActivitySummary({
     if (autoHidePhase === "visible") return;
     reserveRef.current.reserve = null;
     syncHeightReserve();
+    return;
   }, [autoHidePhase, syncHeightReserve]);
   const elapsedSeconds =
     item.startedAtMs !== null &&

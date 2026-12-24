@@ -220,6 +220,7 @@ export function createPeerReceiver(
     } finally {
       acquired?.release();
     }
+    return;
   });
   app.route("/v0", createV0Routes(api, readPeerBody));
   return app;

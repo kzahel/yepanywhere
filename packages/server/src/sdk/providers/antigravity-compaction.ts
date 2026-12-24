@@ -49,6 +49,7 @@ async function readPosition(path: string, after?: number) {
     if (batch.reachedStart && latest !== undefined)
       return { index: latest, checkpoint: false };
   }
+  return undefined;
 }
 
 const NATIVE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

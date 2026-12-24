@@ -289,6 +289,7 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
             process.isTerminated)
         )
           return sessionEnded;
+        return undefined;
       };
       const message = inputMessage(request, receipt);
       let prepared: Awaited<ReturnType<typeof prepareInputAttachments>>;

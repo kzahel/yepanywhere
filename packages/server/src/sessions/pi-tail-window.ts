@@ -177,6 +177,7 @@ export async function readPiTailWindow(
   const start = safeCompaction ?? safeTurn;
   if (start !== undefined)
     return finish(selectedWindow(newestFirst, start, "bytes"));
+  return undefined;
 }
 
 function piWindowMessageId(entry: PiSessionEntry): string | undefined {
@@ -189,6 +190,7 @@ function piWindowMessageId(entry: PiSessionEntry): string | undefined {
     message?.role === "toolResult"
   )
     return piMessageId(entry.id, message);
+  return undefined;
 }
 
 function isPiUserTurn(content: unknown): boolean {
@@ -271,6 +273,7 @@ export const readPiAgentExcerpt = createTailPointQuery({
         if (!expected) return;
       }
     }
+    return undefined;
   },
 });
 

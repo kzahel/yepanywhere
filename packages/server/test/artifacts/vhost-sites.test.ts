@@ -424,6 +424,7 @@ it("limits file-address replacement and release to its creator and confines link
     });
     if (decision.kind === "deny") return c.json({ error: "Denied" }, 403);
     await next();
+    return;
   });
   routes.route(
     "/",

@@ -172,6 +172,7 @@ export function createMediaGalleryRoutes(deps: MediaGalleryRoutesDeps) {
       session.provider === item.provider
     )
       return item;
+    return undefined;
   };
 
   routes.get("/media/:id/thumb", requireEnabled, async (c) => {

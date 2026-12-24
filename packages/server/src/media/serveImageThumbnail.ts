@@ -77,6 +77,7 @@ function notModifiedResponse(
   const metadata = { etag, lastModified: "", modifiedAtSeconds: Number.NaN };
   if (isMutableFileNotModified(c.req.raw.headers, metadata))
     return createNotModifiedResponse(thumbnailHeaders(etag, cacheControl));
+  return undefined;
 }
 
 export function thumbnailResponse(
@@ -128,6 +129,7 @@ async function serveImageThumbnail(
   );
   if (thumbnail) return thumbnailResponse(c, thumbnail, cacheControl);
   if (signal.aborted) return new Response(null, { status: 499 });
+  return undefined;
 }
 
 /** `serveImageThumbnail` for a file on disk, keyed by its path and stat. */

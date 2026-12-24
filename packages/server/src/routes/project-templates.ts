@@ -42,6 +42,7 @@ export function createProjectTemplateRoutes(
         );
     }
     await next();
+    return;
   });
   routes.get("/project-templates/choices", async (c) => {
     const state = await sources.current();

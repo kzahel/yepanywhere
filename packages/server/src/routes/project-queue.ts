@@ -196,6 +196,7 @@ export function createProjectQueueRoutes(deps: ProjectQueueRoutesDeps): Hono {
       }
     }
     await next();
+    return;
   };
   routes.use("/:projectId/queue/:itemId", refuseForeignItem);
   routes.use("/:projectId/queue/:itemId/*", refuseForeignItem);

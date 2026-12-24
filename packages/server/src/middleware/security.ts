@@ -32,6 +32,7 @@ export const hostCheckMiddleware: MiddlewareHandler = async (c, next) => {
     );
   }
   await next();
+  return;
 };
 
 export const corsMiddleware = cors({
@@ -51,4 +52,5 @@ export const requireCustomHeader: MiddlewareHandler = async (c, next) => {
     }
   }
   await next();
+  return;
 };

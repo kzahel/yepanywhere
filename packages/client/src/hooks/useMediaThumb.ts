@@ -24,6 +24,7 @@ export function useMediaThumb(
   useEffect(() => {
     const element = frameRef.current;
     if (supported && element) return observeThumbnail(element, setVisible);
+    return;
   }, [supported]);
 
   useEffect(() => {

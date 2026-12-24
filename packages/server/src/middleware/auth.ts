@@ -189,5 +189,6 @@ export function createAuthMiddleware(
     c.set("authenticatedViaSession", true);
 
     await next();
+    return;
   };
 }

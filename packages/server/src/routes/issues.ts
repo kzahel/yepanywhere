@@ -228,6 +228,7 @@ export function createIssueRoutes(
     if (!indexer.settings().enabled)
       return c.json({ error: "Issue associations are disabled" }, 403);
     await next();
+    return;
   };
   routes.use("/issues", requireEnabled);
   routes.use("/issues/*", requireEnabled);

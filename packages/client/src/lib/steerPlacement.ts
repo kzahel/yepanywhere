@@ -55,6 +55,7 @@ function textBefore(messages: readonly Message[], index: number) {
       ? `…${text.slice(-HAD_SEEN_CHARS).trimStart()}`
       : text;
   }
+  return undefined;
 }
 
 /**

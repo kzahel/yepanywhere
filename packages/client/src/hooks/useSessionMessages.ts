@@ -1163,6 +1163,7 @@ export function useSessionMessages(
               sourceMessageCount: applied.sourceMessageCount,
             },
           );
+          return undefined;
         };
         markReloadPerfPhase(
           "session_incremental_fetch_request_start",
@@ -1183,11 +1184,7 @@ export function useSessionMessages(
           // Without an anchor this still joins the rows the stream has brought.
           const data = await coordinator.loadFullDetail(
             afterMessageId
-              ? {
-                  projectId,
-                  sessionId,
-                  afterMessageId,
-                }
+              ? { projectId, sessionId, afterMessageId }
               : buildInitialHistoryRequest(historyWindow),
           );
           markReloadPerfPhase("session_incremental_fetch_data_ready", {
@@ -1277,6 +1274,7 @@ export function useSessionMessages(
             );
           }
         }
+        return undefined;
       });
     },
     [

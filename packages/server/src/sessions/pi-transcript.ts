@@ -114,6 +114,7 @@ export function piModelFromEntry(entry: PiSessionEntry): string | undefined {
       : entry.modelId;
   const message = entry.type === "message" ? entry.message : undefined;
   if (message?.role === "assistant") return piAssistantModel(message);
+  return undefined;
 }
 
 function piAssistantModel(message: PiAssistant): string | undefined {
@@ -121,6 +122,7 @@ function piAssistantModel(message: PiAssistant): string | undefined {
     return message.provider
       ? `${message.provider}/${message.model}`
       : message.model;
+  return undefined;
 }
 
 export function piModelFromPath(
@@ -171,6 +173,7 @@ export function piUsageFromEntry(
       cacheRead,
       cacheWrite,
     };
+  return undefined;
 }
 
 export function piUsageFromPath(
@@ -201,6 +204,7 @@ export function piAssistantExtraText(message: PiAssistant) {
   ) {
     return { type: "text", text: message.errorMessage } as const;
   }
+  return undefined;
 }
 
 export function piAssistantExcerpt(

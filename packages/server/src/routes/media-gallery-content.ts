@@ -84,6 +84,7 @@ function openLocalMedia(
   const mimeType = LOCAL_MEDIA_CONTENT_TYPES[extname(path).toLowerCase()];
   if (mimeType?.startsWith("image/") || mimeType?.startsWith("video/"))
     return openOriginal(path, mimeType);
+  return undefined;
 }
 
 async function openAttachment(
@@ -104,6 +105,7 @@ async function openAttachment(
     const physicalPath = await resolveAttachmentFile(location, filename);
     if (physicalPath) return openLocalMedia(physicalPath);
   }
+  return undefined;
 }
 
 function handleValidator(item: MediaIndexItem): string | undefined {
@@ -125,6 +127,7 @@ async function cachedThumbnail(
     const cached = validator && (await thumbnails.getCached(validator, width));
     if (cached) return cached;
   }
+  return undefined;
 }
 
 async function resolveOriginal(
@@ -202,6 +205,7 @@ async function resolveOriginal(
     )
       return openLocalMedia(result.file.resolvedPath);
   }
+  return undefined;
 }
 
 function responseMetadata(etag: string) {
@@ -257,6 +261,7 @@ export async function serveMediaGalleryItem(
           if (bytes) return bytes;
           if (file && file.stats.size <= MAX_THUMB_INPUT_BYTES)
             return file.handle.readFile();
+          return undefined;
         },
         signal,
       );

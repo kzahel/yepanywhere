@@ -25,6 +25,7 @@ describe("shared package bundle boundaries", () => {
               resolveId(id) {
                 if (id === "fixture-entry" || id === "fixture-schema")
                   return `\0${id}`;
+                return undefined;
               },
               load(id) {
                 if (id === "\0fixture-entry")
@@ -37,6 +38,7 @@ describe("shared package bundle boundaries", () => {
                   return `
               export { BashResultSchema as schema } from '@yep-anywhere/shared';
             `;
+                return undefined;
               },
             },
           ],
@@ -102,10 +104,12 @@ describe("shared package bundle boundaries", () => {
           name: "frame-agent-fixture",
           resolveId(id) {
             if (id === "fixture") return "\0fixture";
+            return undefined;
           },
           load(id) {
             if (id === "\0fixture")
               return "import '@yep-anywhere/shared/find/frameFindAgent';";
+            return undefined;
           },
         },
       ],

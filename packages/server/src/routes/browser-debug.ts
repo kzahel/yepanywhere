@@ -187,6 +187,7 @@ export function createBrowserDebugAgentRoutes(
     } catch (error) {
       return errorResponse(c, error);
     }
+    return;
   });
 
   routes.get("/leases/:leaseId", (c) => {

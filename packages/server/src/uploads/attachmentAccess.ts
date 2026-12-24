@@ -63,6 +63,7 @@ export async function resolveAttachmentFile(
     physicalPath === join(physicalAnchor, relative(anchor, path))
   )
     return physicalPath;
+  return undefined;
 }
 
 /** Expand a leading `~` the same way the project file APIs do. */

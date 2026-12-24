@@ -516,6 +516,7 @@ function resolveAntigravityRouterModel(
   // a fallback to the current pin's base id would silently switch to Auto.
   if (models.some((row) => row.id === base))
     return { modelId: base, embeddedEffort };
+  return undefined;
 }
 
 /** Resolve the preferred available model and carry forward its legacy effort. */

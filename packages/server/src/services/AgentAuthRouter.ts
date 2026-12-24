@@ -1154,6 +1154,7 @@ export class AgentAuthRouter {
         409,
         "This session switched router accounts while it was starting. Send the message again.",
       );
+    return undefined;
   }
   async launch(
     sessionId: string,

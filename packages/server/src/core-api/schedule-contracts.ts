@@ -52,6 +52,7 @@ function rangeProblem(check: () => unknown): string | undefined {
     if (error instanceof RangeError) return error.message;
     throw error;
   }
+  return undefined;
 }
 
 const scheduleWhenCronSchema = z

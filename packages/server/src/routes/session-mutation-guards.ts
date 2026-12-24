@@ -45,6 +45,7 @@ export function registerSessionMutationGuards(
       }
     }
     await next();
+    return;
   });
 
   // Resuming and reactivating start a process in the session's recorded
@@ -66,6 +67,7 @@ export function registerSessionMutationGuards(
         )
           return c.json(LAUNCH_DIRECTORY_REFUSAL, 403);
         await next();
+        return;
       },
     );
   }

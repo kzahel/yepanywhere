@@ -105,6 +105,7 @@ function resumeFailure(
       code: "admission_rejected",
       message: "The session could not accept the resume prompt.",
     };
+  return undefined;
 }
 
 export function nativeSessionResume(
@@ -304,6 +305,7 @@ export function nativeSessionResume(
       } catch (error) {
         await fail(error);
       }
+      return undefined;
     },
   };
 }

@@ -736,12 +736,10 @@ export function createApp(options: AppOptions): AppResult {
   app.use("*", serverAdmissionMiddleware);
   app.use("*", async (c, next) => {
     const host = c.req.header("Host") ?? new URL(c.req.url).host;
-    const dispatched = artifactServer
-      ? await artifactServer.dispatchHost(
-          c.req.raw,
-          c.env?.incoming?.socket?.remoteAddress,
-        )
-      : null;
+    const dispatched = await artifactServer?.dispatchHost(
+      c.req.raw,
+      c.env?.incoming?.socket?.remoteAddress,
+    );
     if (dispatched) return dispatched;
     if (
       isArtifactHost(host) ||
@@ -751,6 +749,7 @@ export function createApp(options: AppOptions): AppResult {
     )
       return c.json({ error: "Artifact documents cannot access YA" }, 403);
     await next();
+    return;
   });
   if (options.desktopBootstrapService) {
     app.route(

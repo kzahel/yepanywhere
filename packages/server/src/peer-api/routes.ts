@@ -31,6 +31,7 @@ export function createPeerManagementRoutes(
         403,
       );
     await next();
+    return;
   });
   routes.use(
     "*",

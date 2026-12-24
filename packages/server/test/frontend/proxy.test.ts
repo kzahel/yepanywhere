@@ -61,6 +61,7 @@ it("delegates API authentication, handshake headers and frames to Hono", async (
     }
     await next();
     c.header("Set-Cookie", "fixture=accepted; HttpOnly");
+    return;
   });
   app.get(
     "/api/ws",

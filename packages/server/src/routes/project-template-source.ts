@@ -18,6 +18,7 @@ export function createProjectTemplateSourceRoutes(
     if (principal && principal.kind !== "superuser")
       return c.json({ error: "Superuser required" }, 403);
     await next();
+    return;
   });
   routes.get("/project-template-source", async (c) =>
     c.json(await service.current()),

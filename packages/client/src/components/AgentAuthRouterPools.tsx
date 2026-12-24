@@ -75,6 +75,7 @@ function useOverview(
       } finally {
         if (request.current === id) setBusy(false);
       }
+      return undefined;
     },
     [connectionId, poolId, model, policy, t],
   );

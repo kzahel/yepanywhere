@@ -73,6 +73,7 @@ export function createV0Routes(
       );
     c.header("Cache-Control", "no-store");
     await next();
+    return;
   });
   routes.onError(v0ErrorResponse);
   if (!readBody)

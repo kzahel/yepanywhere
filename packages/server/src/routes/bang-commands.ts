@@ -166,6 +166,7 @@ export function createBangCommandsRoutes(deps: BangCommandsDeps): Hono {
       return c.json({ error: "Bang command history view is disabled" }, 404);
     }
     await next();
+    return;
   };
   routes.use("/bang-commands", requireBangHistoryViewEnabled);
 

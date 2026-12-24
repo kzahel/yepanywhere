@@ -52,7 +52,7 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4158
+      "maxLines": 4157
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1792

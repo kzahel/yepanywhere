@@ -537,4 +537,5 @@ export function decodeMediaCursor(
   } catch {
     return undefined;
   }
+  return undefined;
 }

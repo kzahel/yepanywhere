@@ -130,6 +130,7 @@ export class CollectionUpdates {
       (query) => !this.views.has(JSON.stringify([audience, query])),
     ).length;
     if (this.views.size + additional > 64) return "full";
+    return undefined;
   }
   private wake(delay: number) {
     const due = Date.now() + Math.max(0, delay);

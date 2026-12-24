@@ -94,6 +94,14 @@ binding. `import type` does not count. To break one:
 
 Do not hide a cycle behind a dynamic `import()` or a suppression comment.
 
+## Explicit Returns
+
+`noImplicitReturns` is on in `tsconfig.base.json`: once one path returns a
+value, every path must return explicitly. End with `return undefined;` where
+"nothing" is an answer, or `return;` in middleware and effects. Where a `switch`
+should cover a whole union, do not add a trailing return. Narrow the union so
+the compiler reports the next unhandled member, as `CoreApi.dispatch` does.
+
 ## Biome Formatting Is A Repository Invariant
 
 `pnpm lint` remains a lint-only diagnostic command. `pnpm format:check` is the

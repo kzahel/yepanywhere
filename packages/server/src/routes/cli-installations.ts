@@ -35,6 +35,7 @@ export function createCliInstallationRoutes(settings: ServerSettingsService) {
     if (!service)
       return c.json({ error: "Installation settings unavailable" }, 503);
     await next();
+    return;
   });
   routes.get("/:family", async (c) => {
     const family = c.req.param("family") as CliInstallationFamily;

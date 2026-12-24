@@ -243,6 +243,7 @@ export function piTruncationNotice(stopReason: unknown) {
       text: "Response truncated at the output token limit.",
     } as const;
   }
+  return undefined;
 }
 
 export function piUserImageBlock(data: string, mimeType: string) {

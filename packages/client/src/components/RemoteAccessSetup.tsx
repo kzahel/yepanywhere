@@ -271,6 +271,7 @@ export function RemoteAccessSetup({
       const interval = setInterval(refresh, 2000);
       return () => clearInterval(interval);
     }
+    return;
   }, [relayStatus?.status, refresh]);
 
   const isEnabled = config?.enabled ?? false;
