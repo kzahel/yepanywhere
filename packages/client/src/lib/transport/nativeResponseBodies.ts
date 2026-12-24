@@ -3,7 +3,7 @@ import {
   toFetchResponse,
   createRelayApiError,
   resolveRelayRedirectPath,
-} from "../connection/RelayProtocol";
+} from "../connection/relayApiResponse";
 import type { NativeTransportBridge } from "../nativeTransportBridge";
 
 interface Head extends RelayResponse {

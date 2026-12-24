@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { createRelayApiError } from "../lib/connection/RelayProtocol";
+import { createRelayApiError } from "../lib/connection/relayApiResponse";
 import { isHandoffRequiredRefusal } from "./refusal";
 
 const relayError = (body: unknown) =>

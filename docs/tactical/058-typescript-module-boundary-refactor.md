@@ -5453,3 +5453,9 @@ its own commit.
   `coordinator` and `processStreamMessage` captures become its parameters.
   The initial-load effect, metadata refresh and scroll memory stay: each
   shares mutable refs with the rest of the hook.
+- **Relayed API responses.** `RelayProtocol.ts` (1,562 to 1,454 lines) ->
+  `lib/connection/relayApiResponse.ts`: turning a relay response into a fetch
+  `Response` or an API error, and resolving a redirect within the server's
+  API. `nativeResponseBodies.ts` used three of these without the protocol
+  class and now imports them directly. Request correlation, subscriptions,
+  streamed bodies and uploads stay in the class.
