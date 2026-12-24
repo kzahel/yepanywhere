@@ -218,8 +218,8 @@ Before any production change, verify against the pinned Agent SDK:
 If any check fails, stop and revise this plan before step 4.
 
 **Result (2026-10-11).** `packages/server/scripts/probe-claude-session-id.ts`
-passed all 12 checks against SDK 0.3.296 and CLI 2.1.291 in a throwaway
-`CLAUDE_CONFIG_DIR`: new sessions, fresh-process resume, CLI resume, launch
+(retired 2026-12-24; in Git history) passed all 12 checks against SDK 0.3.296
+and CLI 2.1.291 in a throwaway `CLAUDE_CONFIG_DIR`: new sessions, fresh-process resume, CLI resume, launch
 forks under a chosen child id, sliced launch forks through `resumeSessionAt`,
 and refusal of an id already in use or of `sessionId` with `resume` but no
 `forkSession`. Two findings shape step 6:
@@ -247,8 +247,8 @@ and refusal of an id already in use or of `sessionId` with `resume` but no
 sets to its minted id for every new session and that the Claude provider
 passes as `sessionId`. The rename path stays for providers that ignore it;
 turning a mismatch into an error waits until Codex (step 5) no longer renames.
-`packages/server/scripts/probe-ya-session-id.mjs` ran the built server on a
-throwaway profile with Haiku turns:
+`packages/server/scripts/probe-ya-session-id.mjs` (retired 2026-12-24; in Git
+history) ran the built server on a throwaway profile with Haiku turns:
 
 | Variant | Result |
 | --- | --- |

@@ -463,7 +463,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/client/scripts/forced-refetch-staleness-benchmark.ts](../../../packages/client/scripts/forced-refetch-staleness-benchmark.ts)
 - [ ] [packages/client/scripts/global-sessions-conditional-read-benchmark.ts](../../../packages/client/scripts/global-sessions-conditional-read-benchmark.ts)
 - [ ] [packages/client/scripts/global-sessions-feed-owner-benchmark.ts](../../../packages/client/scripts/global-sessions-feed-owner-benchmark.ts)
-- [ ] [packages/client/scripts/long-session-perf-probe.ts](../../../packages/client/scripts/long-session-perf-probe.ts)
 - [ ] [packages/client/scripts/machine-control-media-browser.ts](../../../packages/client/scripts/machine-control-media-browser.ts)
 - [ ] [packages/client/scripts/project-queue-backstop-benchmark.ts](../../../packages/client/scripts/project-queue-backstop-benchmark.ts)
 - [ ] [packages/client/scripts/query-bootstrap-order-benchmark.ts](../../../packages/client/scripts/query-bootstrap-order-benchmark.ts)
@@ -1991,7 +1990,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/desktop/scripts/desktop-release.mjs](../../../packages/desktop/scripts/desktop-release.mjs)
 - [ ] [packages/desktop/scripts/nightly-release.mjs](../../../packages/desktop/scripts/nightly-release.mjs)
 - [ ] [packages/desktop/scripts/prepare-server-resource.mjs](../../../packages/desktop/scripts/prepare-server-resource.mjs)
-- [ ] [packages/desktop/scripts/prepare-sidecar.sh](../../../packages/desktop/scripts/prepare-sidecar.sh)
 - [ ] [packages/desktop/scripts/runtime-manifest.mjs](../../../packages/desktop/scripts/runtime-manifest.mjs)
 - [ ] [packages/desktop/scripts/smoke-runtime.mjs](../../../packages/desktop/scripts/smoke-runtime.mjs)
 - [ ] [packages/desktop/src-tauri/Cargo.toml](../../../packages/desktop/src-tauri/Cargo.toml)
@@ -2065,16 +2063,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/ios/scripts/input-simulator.mjs](../../../packages/ios/scripts/input-simulator.mjs)
 - [ ] [packages/ios/scripts/run.mjs](../../../packages/ios/scripts/run.mjs)
 
-## packages/mobile-core-proof
-
-- [ ] [packages/mobile-core-proof/.cargo/config.toml](../../../packages/mobile-core-proof/.cargo/config.toml)
-- [ ] [packages/mobile-core-proof/Cargo.toml](../../../packages/mobile-core-proof/Cargo.toml)
-- [ ] [packages/mobile-core-proof/ios/App/ProofApp.swift](../../../packages/mobile-core-proof/ios/App/ProofApp.swift)
-- [ ] [packages/mobile-core-proof/ios/project.yml](../../../packages/mobile-core-proof/ios/project.yml)
-- [ ] [packages/mobile-core-proof/scripts/generate-vectors.ts](../../../packages/mobile-core-proof/scripts/generate-vectors.ts)
-- [ ] [packages/mobile-core-proof/scripts/run.mjs](../../../packages/mobile-core-proof/scripts/run.mjs)
-- [ ] [packages/mobile-core-proof/src/lib.rs](../../../packages/mobile-core-proof/src/lib.rs)
-
 ## packages/mobile-core
 
 - [ ] [packages/mobile-core/.cargo/config.toml](../../../packages/mobile-core/.cargo/config.toml)
@@ -2140,12 +2128,10 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/server/scripts/benchmark-session-collection-generation.ts](../../../packages/server/scripts/benchmark-session-collection-generation.ts)
 - [ ] [packages/server/scripts/benchmark-version-route.ts](../../../packages/server/scripts/benchmark-version-route.ts)
 - [ ] [packages/server/scripts/import-provider-capture.ts](../../../packages/server/scripts/import-provider-capture.ts)
-- [ ] [packages/server/scripts/probe-claude-session-id.ts](../../../packages/server/scripts/probe-claude-session-id.ts)
 - [ ] [packages/server/scripts/probe-machine-control-browser.ts](../../../packages/server/scripts/probe-machine-control-browser.ts)
 - [ ] [packages/server/scripts/probe-machine-control-lifecycle.ts](../../../packages/server/scripts/probe-machine-control-lifecycle.ts)
 - [ ] [packages/server/scripts/probe-machine-control-model.ts](../../../packages/server/scripts/probe-machine-control-model.ts)
 - [ ] [packages/server/scripts/probe-machine-control-native.ts](../../../packages/server/scripts/probe-machine-control-native.ts)
-- [ ] [packages/server/scripts/probe-ya-session-id.mjs](../../../packages/server/scripts/probe-ya-session-id.mjs)
 - [ ] [packages/server/src/agent-api/controller-protocol.ts](../../../packages/server/src/agent-api/controller-protocol.ts)
 - [ ] [packages/server/src/agent-api/eligibility.ts](../../../packages/server/src/agent-api/eligibility.ts)
 - [ ] [packages/server/src/agent-api/launch.ts](../../../packages/server/src/agent-api/launch.ts)
@@ -2531,7 +2517,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/server/src/sdk/providers/__mocks__/claude.ts](../../../packages/server/src/sdk/providers/__mocks__/claude.ts)
 - [ ] [packages/server/src/sdk/providers/__mocks__/codex.ts](../../../packages/server/src/sdk/providers/__mocks__/codex.ts)
 - [ ] [packages/server/src/sdk/providers/__mocks__/factory.ts](../../../packages/server/src/sdk/providers/__mocks__/factory.ts)
-- [ ] [packages/server/src/sdk/providers/__mocks__/gemini.ts](../../../packages/server/src/sdk/providers/__mocks__/gemini.ts)
 - [ ] [packages/server/src/sdk/providers/__mocks__/grok.ts](../../../packages/server/src/sdk/providers/__mocks__/grok.ts)
 - [ ] [packages/server/src/sdk/providers/__mocks__/index.ts](../../../packages/server/src/sdk/providers/__mocks__/index.ts)
 - [ ] [packages/server/src/sdk/providers/__mocks__/opencode.ts](../../../packages/server/src/sdk/providers/__mocks__/opencode.ts)
@@ -3615,7 +3600,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [scripts/check-tool-display-boundaries.mjs](../../../scripts/check-tool-display-boundaries.mjs)
 - [ ] [scripts/classify-tool-errors.ts](../../../scripts/classify-tool-errors.ts)
 - [ ] [scripts/clone-references.mjs](../../../scripts/clone-references.mjs)
-- [ ] [scripts/compare-list-responses.mjs](../../../scripts/compare-list-responses.mjs)
 - [ ] [scripts/compatibility-sunsets.ts](../../../scripts/compatibility-sunsets.ts)
 - [ ] [scripts/copy-server-assets.mjs](../../../scripts/copy-server-assets.mjs)
 - [ ] [scripts/css-health.ts](../../../scripts/css-health.ts)

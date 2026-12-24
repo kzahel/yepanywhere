@@ -433,8 +433,8 @@ Clean up the 91 ad-hoc perf/benchmark/repro scripts **only after** Stages 1–6
 have landed and verified equivalent automated assertions. Preserve all
 `docs/research/190-*.evidence.json` files untouched as historical evidence.
 
-1. **Delete hardcoded personal probe:** remove
-   [packages/client/scripts/long-session-perf-probe.ts](../../packages/client/scripts/long-session-perf-probe.ts)
+1. **Delete hardcoded personal probe (done 2026-12-24):** removed
+   `packages/client/scripts/long-session-perf-probe.ts`
    (1,490 lines with a hardcoded personal session URL).
 2. **Consolidate shared helpers under `scripts/perf-suite/` and drop legacy CPU
    and RSS pass/fail gates:**
@@ -515,7 +515,7 @@ plus `README.md`, `packages/server/scripts/benchmark-*`: 14,
 | `scripts/perf-repro/` reusable fixtures, build identity, browser samplers, and controlled-host profiles (`scenario-transcripts.mjs`, `active-session*.mjs`, `mixed-navigation*.mjs`, `v0-scale.mjs`, `transcript-browser*.mjs`, `focused-watch-runtime.mjs`) | 20 | **Consolidate** shared helpers/metrics (dropping legacy 5 ms / 15 ms / 1 ms CPU gates and hard `idle.rssMiB` gate from `active-session-metrics.mjs`) under `scripts/perf-suite/`; keep `scenario-transcripts.mjs`, `focused-watch-runtime.mjs` (macOS), and controlled-host profiles. | Stages 6 & 7 |
 | `scripts/perf-repro/` canonical opt-in compatibility & census tools (`antigravity-log-census.mjs`, `antigravity-probe-support.mjs`, `antigravity-store-staging.{mjs,d.mts}`, `codex-complete-read-fallbacks.mjs`) | 5 | **Keep** as opt-in local compatibility/census tools (`antigravity-probe-support.mjs` stays with `antigravity-log-census.mjs` until migrated); consolidate fallback matrix fixtures into Layer-1 tests. | Stage 7 |
 | `scripts/perf-repro/` Plan 190 & Plan 195 one-off subsystem/discovery probes (`sidebar-refresh.mjs`, `session-collection-query.mjs`, `session-cold-state.mjs`, `project-card-counts.mjs`, `claude-durable-index.mjs`, `session-catalog-ownership.mjs`, `transcript-ingestion.mjs`, `transcript-replay-parity.mjs`, `issue-navigation*.mjs`, `codex-project-detail.mjs`, `antigravity-{native,writer,turn-end,long-input,scale-log}*.mjs`) | 16 | **Consolidate durable assertions, then retire** once Layer-1 Vitest / native-provider tests cover each invariant (retain generator imports used by server tests). | Stages 4 & 7 |
-| `packages/client/scripts/long-session-perf-probe.ts` | 1 | **Delete:** hardcoded personal local session probe (1,490 lines). | Stage 7 (or earlier) |
+| `packages/client/scripts/long-session-perf-probe.ts` | 1 | **Deleted 2026-12-24:** hardcoded personal local session probe (1,490 lines). | Done |
 | `packages/client/scripts/*benchmark*.ts` Plan 031 A/B models (9 files) | 9 | **Consolidate** any missing race/reconnect assertions into client unit tests and Stage 6 reload-herd, then **retire**. | Stages 4, 6 & 7 |
 | `packages/client/scripts/` active utilities (`transcript-projection-benchmark.ts`, `request-census.mjs`) | 2 | **Keep** (and carry projection work-count checks into transcript tests). | Stage 7 |
 | `packages/server/scripts/benchmark-*` completed-plan A/B models (`benchmark-inbox-collection-walk.ts`, `benchmark-session-collection-generation.ts`, `benchmark-provider-catalog-adapters.ts`, `benchmark-version-route.ts`) | 4 | **Retire** after Stages 4 & 5 lock in equivalent SQL/adapter work budgets. | Stages 4, 5 & 7 |

@@ -1004,7 +1004,7 @@ the non-retained walks, which still read the summary cache per project
 
 Two tools serve these gates:
 - **A response-comparison script**, `scripts/compare-list-responses.mjs`
-  (step 5). It fetches All Sessions, Inbox, project pages, the sidebar feeds
+  (step 5; retired 2026-12-24, in Git history). It fetches All Sessions, Inbox, project pages, the sidebar feeds
   and recents from two servers at once, normalizes volatile fields, diffs
   them including key order, and records request times.
 - **A second server on a copied profile.** Copy the profile, taking
