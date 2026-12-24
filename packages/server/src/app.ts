@@ -6,6 +6,7 @@ import { appProviderRuntime } from "./sdk/app-provider-runtime.js";
 import { ownedApiSessions } from "./core-api/owned-sessions.js";
 import type { ProviderObservationCallbacks } from "./watcher/ProviderSessionWatcherRegistry.js";
 import { wireProviderObservations } from "./watcher/provider-observation-wiring.js";
+import type { AppResult } from "./app-result.js";
 import { createClaudeTranscriptCache } from "./sessions/claude-transcript-cache.js";
 import { createSessionReaderAdmission } from "./sessions/session-reader-admission.js";
 import {
@@ -149,8 +150,6 @@ import { limitedActivityEvent } from "./auth/activityEventAccess.js";
 import { readPublicSessionRows } from "./sessions/public-session-catalog.js";
 import { SessionAccessResolver } from "./auth/sessionAccess.js";
 import { limitedSocketMayOpen } from "./auth/limitedSocketAccess.js";
-import type { SubscriptionAccessTarget } from "./routes/ws-access-target.js";
-import type { SrpLimitedUserLookup } from "./routes/ws-srp-handlers.js";
 import {
   createLimitedUsersMiddleware,
   operatorPrincipal,
@@ -452,12 +451,10 @@ import {
 } from "./watcher/focused-native-file.js";
 import { Supervisor } from "./supervisor/Supervisor.js";
 import type { Project } from "./supervisor/types.js";
-import {
-  type BusEvent,
-  FocusedSessionWatchManager,
-  type EventBus,
-} from "./watcher/index.js";
+import { FocusedSessionWatchManager, type EventBus } from "./watcher/index.js";
 import { LifecycleWebhookService } from "./webhooks/LifecycleWebhookService.js";
+
+export type { AppResult };
 
 export interface AppOptions extends ProviderObservationCallbacks {
   queueRestartHandoff?: QueueRestartHandoff;
@@ -635,52 +632,6 @@ export interface AppOptions extends ProviderObservationCallbacks {
   shareXaiSttApiKeyWithClients?: boolean;
   /** Allowed directory prefixes for serving local images. Default: ["/tmp"] */
   allowedImagePaths?: string[];
-}
-
-export interface AppResult {
-  safeRestartService?: SafeRestartService;
-  focusedSessionWatchManager: FocusedSessionWatchManager;
-  conversationSubscriptions: ConversationSubscriptions;
-  artifactServer: ArtifactServer;
-  mediaThumbnails: ReturnType<typeof createMediaThumbnailService>;
-  app: Hono<{ Bindings: HttpBindings }>;
-  /** Supervisor instance for debug API access */
-  supervisor: Supervisor;
-  /** Project scanner for debug API access */
-  scanner: ProjectScanner;
-  claudeTranscripts: ReturnType<typeof createClaudeTranscriptCache>;
-  readerFactory: (
-    project: Project,
-    native?: NativeSessionRef,
-  ) => ISessionReader;
-  /** Close cached session readers and their owned parser workers. */
-  disposeSessionReaders: () => Promise<void>;
-  /** Stop push generation and supervisor automation before provider shutdown. */
-  stopNotifications: () => void;
-  /** Shared resolver used by the artifact route and glossary subscriptions. */
-  glossaryIndexService: GlossaryIndexService;
-  /** Global external-session observer and its bounded background diagnostics. */
-  externalTracker?: ExternalSessionTracker;
-  /** Authenticated exact probes for bare absolute-path viewer links. */
-  resolveAbsoluteFilePaths: (
-    paths: readonly string[],
-  ) => Promise<ReadonlySet<string>>;
-  /** Limited-user SRP verifier lookup for the relay handshake. */
-  limitedUsers?: SrpLimitedUserLookup;
-  /**
-   * Whether an authenticated websocket identity may open a subscription or
-   * start a session upload.
-   * See topics/limited-users.md § Delivery v1 — Authorization.
-   */
-  authorizeSubscription: (params: {
-    username: string | null;
-    target: SubscriptionAccessTarget;
-  }) => Promise<boolean>;
-  /** One activity event as an authenticated identity may receive it. */
-  activityEventForIdentity: (
-    username: string | null,
-    event: BusEvent,
-  ) => BusEvent | null;
 }
 
 function isRecoveredPatientQueueItem(

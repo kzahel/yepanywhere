@@ -64,6 +64,12 @@ import {
   openCodexSpawnIndex,
   type CodexSpawnIndexLease,
 } from "./codex-spawn-index.js";
+import {
+  type CodexEntryCacheStats,
+  type CodexEntryReadPurpose,
+  CodexReadMetrics,
+  type CodexSummaryStreamMetrics,
+} from "./codex-read-metrics.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { getLogger } from "../logging/logger.js";
 import {
@@ -196,7 +202,6 @@ const DEFAULT_SLOW_LOG_THRESHOLD_MS = 250;
 const CODEX_HEAD_SUMMARY_MAX_LINES = 200;
 const CODEX_HEAD_SUMMARY_MAX_BYTES = 1024 * 1024;
 const CODEX_FULL_SUMMARY_CACHE_MAX_ENTRIES = 256;
-const LOG_ENTRY_READS = process.env.CODEX_READER_LOG_PARSE === "true";
 
 interface CodexFullSummaryCacheEntry {
   promise: Promise<SessionSummary | null>;
@@ -335,85 +340,15 @@ function codexMappingAnchors(
   return result;
 }
 
-type CodexEntryReadPurpose =
-  | "summary"
-  | "detail"
-  | "agent-mapping"
-  | "subagent";
-
 interface CodexReadEntriesOptions {
   purpose: CodexEntryReadPurpose;
   cache?: boolean;
   startByte?: number;
 }
 
-export interface CodexEntryCacheStats {
-  sessions: number;
-  entries: number;
-  sourceBytes: number;
-  partialLineBytes: number;
-}
-
 export interface CodexAgentMappingCacheStats {
   sessions: number;
   mappings: number;
-}
-
-interface CodexEntryReadMetrics {
-  event: "codex_entry_read";
-  sessionsDir: string;
-  projectPath?: string;
-  sessionId: string;
-  filePath: string;
-  purpose: CodexEntryReadPurpose;
-  cacheMode: "read-write" | "read-only";
-  cacheStatus: "hit" | "append" | "miss";
-  fileSize: number;
-  fileMtimeMs: number;
-  durationMs: number;
-  readLinesMs?: number;
-  parseMs?: number;
-  dedupeMs?: number;
-  cacheStoreMs?: number;
-  lineCount?: number;
-  parsedEntries?: number;
-  dedupedEntries?: number;
-  maxLineLength?: number;
-  heapUsedBefore: number;
-  heapUsedAfter: number;
-  rssBefore: number;
-  rssAfter: number;
-  heapUsedDelta: number;
-  rssDelta: number;
-  entryCache: CodexEntryCacheStats;
-}
-
-export interface CodexSummaryStreamMetrics {
-  event: "codex_summary_stream";
-  readMode: SessionSummaryReadMode;
-  sessionsDir: string;
-  projectPath?: string;
-  sessionId: string;
-  filePath: string;
-  fileSize: number;
-  fileMtimeMs: number;
-  compressed: boolean;
-  durationMs: number;
-  parseMs: number;
-  lineCount: number;
-  parsedEntries: number;
-  dedupedEntries: number;
-  skippedDuplicateEntries: number;
-  maxLineLength: number;
-  stoppedEarly: boolean;
-  stopReason: "eof" | "head_complete" | "line_budget" | "byte_budget";
-  heapUsedBefore: number;
-  heapUsedAfter: number;
-  rssBefore: number;
-  rssAfter: number;
-  heapUsedDelta: number;
-  rssDelta: number;
-  entryCache: CodexEntryCacheStats;
 }
 
 interface CodexSummaryTitleCandidate {
@@ -556,6 +491,7 @@ export class CodexSessionReader implements ISessionReader {
   private agentMappingCache: Map<string, CodexAgentMappingCache> = new Map();
   private readonly mappingListeners = new Set<(parentId: string) => void>();
   private readonly rolloutWindowReader: CodexRolloutWindowReader;
+  private readonly readMetrics: CodexReadMetrics;
 
   constructor(options: CodexSessionReaderOptions) {
     this.sessionsDir = options.sessionsDir;
@@ -579,6 +515,12 @@ export class CodexSessionReader implements ISessionReader {
     this.rolloutWindowReader = new CodexRolloutWindowReader(
       (filePath, start, length) => this.readFileRange(filePath, start, length),
     );
+    this.readMetrics = new CodexReadMetrics({
+      sessionsDir: this.sessionsDir,
+      projectPath: this.projectPath,
+      slowLogThresholdMs: this.slowLogThresholdMs,
+      entryCacheStats: () => this.getEntryCacheStats(),
+    });
   }
 
   async close(): Promise<void> {
@@ -1082,7 +1024,7 @@ export class CodexSessionReader implements ISessionReader {
       cached.complete &&
       cached.size === stats.size
     ) {
-      this.recordEntryReadMetrics({
+      this.readMetrics.recordEntryRead({
         startedAt,
         memoryBefore,
         sessionId: session.id,
@@ -1158,7 +1100,7 @@ export class CodexSessionReader implements ISessionReader {
         for (const listener of this.mappingListeners) listener(session.id);
     }
     const cacheStoreMs = Date.now() - cacheStoreStartedAt;
-    this.recordEntryReadMetrics({
+    this.readMetrics.recordEntryRead({
       startedAt,
       memoryBefore,
       sessionId: session.id,
@@ -2334,7 +2276,7 @@ export class CodexSessionReader implements ISessionReader {
           stats,
           entries: cached.entries,
         });
-        this.recordEntryReadMetrics({
+        this.readMetrics.recordEntryRead({
           startedAt,
           memoryBefore,
           sessionId,
@@ -2506,7 +2448,7 @@ export class CodexSessionReader implements ISessionReader {
         stats,
         entries: cached.entries,
       });
-      this.recordEntryReadMetrics({
+      this.readMetrics.recordEntryRead({
         startedAt,
         memoryBefore,
         sessionId,
@@ -2565,7 +2507,7 @@ export class CodexSessionReader implements ISessionReader {
       stats,
       entries: parsed.entries,
     });
-    this.recordEntryReadMetrics({
+    this.readMetrics.recordEntryRead({
       startedAt,
       memoryBefore,
       sessionId,
@@ -2603,7 +2545,7 @@ export class CodexSessionReader implements ISessionReader {
       stats,
       entries: parsed.entries,
     });
-    this.recordEntryReadMetrics({
+    this.readMetrics.recordEntryRead({
       startedAt,
       memoryBefore,
       sessionId,
@@ -3024,7 +2966,7 @@ export class CodexSessionReader implements ISessionReader {
       stoppedEarly,
       stopReason,
     };
-    this.recordSummaryStreamMetrics({
+    this.lastSummaryStreamMetrics = this.readMetrics.recordSummaryStream({
       startedAt,
       memoryBefore,
       sessionId,
@@ -3259,129 +3201,6 @@ export class CodexSessionReader implements ISessionReader {
           }
         : undefined,
     };
-  }
-
-  private recordEntryReadMetrics(options: {
-    startedAt: number;
-    memoryBefore: NodeJS.MemoryUsage;
-    sessionId: string;
-    filePath: string;
-    purpose: CodexEntryReadPurpose;
-    cacheMode: CodexEntryReadMetrics["cacheMode"];
-    cacheStatus: CodexEntryReadMetrics["cacheStatus"];
-    stats: Awaited<ReturnType<typeof stat>>;
-    readLinesMs?: number;
-    parseMs?: number;
-    dedupeMs?: number;
-    cacheStoreMs?: number;
-    lineCount?: number;
-    parsedEntries?: number;
-    dedupedEntries?: number;
-    maxLineLength?: number;
-  }): void {
-    const durationMs = Date.now() - options.startedAt;
-    if (!LOG_ENTRY_READS && durationMs < this.slowLogThresholdMs) {
-      return;
-    }
-
-    const memoryAfter = process.memoryUsage();
-    const payload: CodexEntryReadMetrics = {
-      event: "codex_entry_read",
-      sessionsDir: this.sessionsDir,
-      ...(this.projectPath ? { projectPath: this.projectPath } : {}),
-      sessionId: options.sessionId,
-      filePath: options.filePath,
-      purpose: options.purpose,
-      cacheMode: options.cacheMode,
-      cacheStatus: options.cacheStatus,
-      fileSize: Number(options.stats.size),
-      fileMtimeMs: Number(options.stats.mtimeMs),
-      durationMs,
-      ...(options.readLinesMs !== undefined
-        ? { readLinesMs: options.readLinesMs }
-        : {}),
-      ...(options.parseMs !== undefined ? { parseMs: options.parseMs } : {}),
-      ...(options.dedupeMs !== undefined ? { dedupeMs: options.dedupeMs } : {}),
-      ...(options.cacheStoreMs !== undefined
-        ? { cacheStoreMs: options.cacheStoreMs }
-        : {}),
-      ...(options.lineCount !== undefined
-        ? { lineCount: options.lineCount }
-        : {}),
-      ...(options.parsedEntries !== undefined
-        ? { parsedEntries: options.parsedEntries }
-        : {}),
-      ...(options.dedupedEntries !== undefined
-        ? { dedupedEntries: options.dedupedEntries }
-        : {}),
-      ...(options.maxLineLength !== undefined
-        ? { maxLineLength: options.maxLineLength }
-        : {}),
-      heapUsedBefore: options.memoryBefore.heapUsed,
-      heapUsedAfter: memoryAfter.heapUsed,
-      rssBefore: options.memoryBefore.rss,
-      rssAfter: memoryAfter.rss,
-      heapUsedDelta: memoryAfter.heapUsed - options.memoryBefore.heapUsed,
-      rssDelta: memoryAfter.rss - options.memoryBefore.rss,
-      entryCache: this.getEntryCacheStats(),
-    };
-
-    if (durationMs >= this.slowLogThresholdMs) {
-      getLogger().warn(payload, "CODEX_READER: slow entry read");
-      return;
-    }
-    getLogger().debug(payload, "CODEX_READER: entry read");
-  }
-
-  private recordSummaryStreamMetrics(options: {
-    startedAt: number;
-    memoryBefore: NodeJS.MemoryUsage;
-    sessionId: string;
-    filePath: string;
-    stats: Awaited<ReturnType<typeof stat>>;
-    read: Omit<CodexSummaryStreamRead, "state">;
-  }): void {
-    const durationMs = Date.now() - options.startedAt;
-    const memoryAfter = process.memoryUsage();
-    const payload: CodexSummaryStreamMetrics = {
-      event: "codex_summary_stream",
-      sessionsDir: this.sessionsDir,
-      ...(this.projectPath ? { projectPath: this.projectPath } : {}),
-      sessionId: options.sessionId,
-      filePath: options.filePath,
-      fileSize: Number(options.stats.size),
-      fileMtimeMs: Number(options.stats.mtimeMs),
-      compressed: isCompressedCodexRolloutPath(options.filePath),
-      durationMs,
-      parseMs: options.read.parseMs,
-      lineCount: options.read.lineCount,
-      parsedEntries: options.read.parsedEntries,
-      dedupedEntries: options.read.dedupedEntries,
-      skippedDuplicateEntries: options.read.skippedDuplicateEntries,
-      maxLineLength: options.read.maxLineLength,
-      readMode: options.read.readMode,
-      stoppedEarly: options.read.stoppedEarly,
-      stopReason: options.read.stopReason,
-      heapUsedBefore: options.memoryBefore.heapUsed,
-      heapUsedAfter: memoryAfter.heapUsed,
-      rssBefore: options.memoryBefore.rss,
-      rssAfter: memoryAfter.rss,
-      heapUsedDelta: memoryAfter.heapUsed - options.memoryBefore.heapUsed,
-      rssDelta: memoryAfter.rss - options.memoryBefore.rss,
-      entryCache: this.getEntryCacheStats(),
-    };
-
-    this.lastSummaryStreamMetrics = payload;
-
-    if (!LOG_ENTRY_READS && durationMs < this.slowLogThresholdMs) {
-      return;
-    }
-
-    if (durationMs >= this.slowLogThresholdMs) {
-      getLogger().warn(payload, "CODEX_READER: slow summary stream");
-      return;
-    }
-    getLogger().debug(payload, "CODEX_READER: summary stream");
   }
 
   private async readFileRange(
