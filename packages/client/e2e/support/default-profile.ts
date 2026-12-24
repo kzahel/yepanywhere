@@ -3,8 +3,13 @@ import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clearGitRepositoryEnv } from "../../../../scripts/lib/git-repository-env.mjs";
 import { InstallService } from "../../../server/src/services/InstallService.js";
 import { defaultProfilePaths } from "./profile-paths.js";
+
+// Global setup and every worker load this module before they run Git, and
+// Playwright does not go through the launcher that clears these.
+clearGitRepositoryEnv(process.env);
 
 const __dirname = join(dirname(fileURLToPath(import.meta.url)), "..");
 

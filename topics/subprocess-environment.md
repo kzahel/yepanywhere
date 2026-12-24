@@ -140,6 +140,18 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   disposable `HOME` and `USERPROFILE`, then removes that exact directory.
   Real-SDK integration commands retain the operator home behind their explicit
   opt-in gates. Do not add either category to the general config scrub list.
+- Tests do not inherit the variables that route Git to a repository. `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other names in
+  `scripts/lib/git-repository-env.mjs` win over the current directory and
+  `git -C`, and Git sets `GIT_DIR` for hooks run from a linked worktree. The
+  safe-home launcher clears them for every child it starts, including dev
+  servers. Server test setup and the client browser-test profile clear them
+  again because direct Vitest and Playwright runs skip the launcher, and
+  `verify-touched.mjs` clears them for its steps but not for its own queries. A
+  new runner whose tests start Git needs the same call. The list includes
+  `GIT_CONFIG_PARAMETERS`, the `-c` options of the Git command that ran a hook.
+  `GIT_CONFIG_COUNT` with its key/value pairs passes through, because people and
+  CI set it on purpose, so a redirecting setting made that way is not blocked.
 - The safe-home launcher resolves workspace `vitest` and `tsx` entrypoints and
   runs them directly with Node on every platform. Native Node invocations also
   preserve arguments literally; Windows shell quoting must not alter their
@@ -153,6 +165,8 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   scrub list.
 - A developer-exported YA config value changes a test that expects built-in
   defaults.
+- A Git fixture changes a repository named by an inherited `GIT_DIR`, through
+  the safe-home launcher or a direct server Vitest run.
 - An inherited `BASH_ENV`, `YEP_ORIGINAL_BASH_ENV`, or
   `AGENTCTL_SESSION_ID` changes an agentctl bridge test.
 - The agentctl bridge stops chaining the prior `BASH_ENV`, publishing a later

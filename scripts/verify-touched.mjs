@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clearGitRepositoryEnv } from "./lib/git-repository-env.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -252,6 +253,8 @@ function runStep(step) {
   console.log(`[verify] $ ${step.command} ${args.join(" ")}`);
   const result = spawnSync(step.command, args, {
     cwd: ROOT,
+    // Only the steps: this script's own Git queries keep the hook's routing.
+    env: clearGitRepositoryEnv({ ...process.env }),
     stdio: "inherit",
     shell: process.platform === "win32" && step.command === "pnpm",
   });

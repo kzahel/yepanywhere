@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { clearGitRepositoryEnv } from "./lib/git-repository-env.mjs";
 import { exitIfUnsafeHome } from "./safe-home.js";
 
 const rawArgs = process.argv.slice(2);
@@ -33,6 +34,10 @@ if (!command) {
 }
 
 exitIfUnsafeHome({ entrypoint: command });
+
+// The child finds its repository from its working directory. Inherited routing,
+// such as a hook's GIT_DIR, would send test fixtures into the real repository.
+clearGitRepositoryEnv(process.env);
 
 // Launch the workspace's Node tools directly instead of their Windows .cmd
 // shims. A shell concatenates arguments, loses literal quoting, and emits

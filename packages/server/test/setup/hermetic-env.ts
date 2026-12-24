@@ -21,6 +21,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll } from "vitest";
+import { clearGitRepositoryEnv } from "../../../../scripts/lib/git-repository-env.mjs";
 import { drainFixtureApps } from "./app-fixture-lifecycle.js";
 import { CONFIG_ENV_VARS } from "./config-env-vars.js";
 
@@ -28,6 +29,8 @@ for (const name of CONFIG_ENV_VARS) {
   delete process.env[name];
 }
 delete process.env.YEP_PROVIDER_MEMORY_LIMIT_MIB;
+// Direct `vitest run <file>` skips the launcher that also clears these.
+clearGitRepositoryEnv(process.env);
 // Only the opt-in native Pi checks consume the explicitly selected test binary.
 const piContractExecutable = process.env.PI_EXECUTABLE ?? process.env.PI_PATH;
 if (process.env.PI_CONTRACT_TEST === "true" && piContractExecutable) {
