@@ -1,0 +1,132 @@
+{
+  "$comment": "Number of `as unknown as` double casts per production source file, counted by scripts/check-double-casts.mjs. Owned by topics/typescript-module-boundary-refactor.md#function-and-cast-ledgers. Lower with `pnpm casts:check --record`; never raise without maintainer approval and a raise record.",
+  "updated": "2026-12-24",
+  "files": {
+    "packages/client/src/components/SessionToolbarPreview.tsx": {
+      "count": 3
+    },
+    "packages/client/src/contexts/StreamingMarkdownContext.tsx": {
+      "count": 4
+    },
+    "packages/client/src/demo/demo-main.tsx": {
+      "count": 1
+    },
+    "packages/client/src/demo/demoStorage.ts": {
+      "count": 2
+    },
+    "packages/client/src/extension/background.ts": {
+      "count": 1
+    },
+    "packages/client/src/hooks/useModelSettings.ts": {
+      "count": 2
+    },
+    "packages/client/src/lib/browserDebugEval.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/browserDebugPerformance.ts": {
+      "count": 2
+    },
+    "packages/client/src/lib/codeFence/mermaidRenderer.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/semanticUiActions.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/sessionViewerUrl.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/sourceRuntime.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/speechProviders/methods.ts": {
+      "count": 2
+    },
+    "packages/client/src/lib/speechProviders/sharedMicCapture.ts": {
+      "count": 1
+    },
+    "packages/client/src/lib/transport/NativeSourceTransport.ts": {
+      "count": 1
+    },
+    "packages/client/src/pages/settings/gatewayServicesDraft.ts": {
+      "count": 1
+    },
+    "packages/server/src/git/gitExec.ts": {
+      "count": 1
+    },
+    "packages/server/src/indexes/SqliteSessionSummaryIndex.ts": {
+      "count": 1
+    },
+    "packages/server/src/media/ToolResultMediaStore.ts": {
+      "count": 1
+    },
+    "packages/server/src/metadata/session-metadata-rows.ts": {
+      "count": 1
+    },
+    "packages/server/src/routes/browser-debug.ts": {
+      "count": 1
+    },
+    "packages/server/src/routes/drafts.ts": {
+      "count": 2
+    },
+    "packages/server/src/routes/public-share-mounting.ts": {
+      "count": 1
+    },
+    "packages/server/src/routes/public-shares.ts": {
+      "count": 1
+    },
+    "packages/server/src/routes/session-creation-routes.ts": {
+      "count": 2
+    },
+    "packages/server/src/routes/session-detail-projection.ts": {
+      "count": 2
+    },
+    "packages/server/src/routes/session-resume-routes.ts": {
+      "count": 1
+    },
+    "packages/server/src/sdk/providers/claude.ts": {
+      "count": 1
+    },
+    "packages/server/src/services/LegacyPublicShareReader.ts": {
+      "count": 1
+    },
+    "packages/server/src/services/SecurityClientService.ts": {
+      "count": 1
+    },
+    "packages/server/src/services/ServerSettingsService.ts": {
+      "count": 4
+    },
+    "packages/server/src/services/SessionQueuePersistenceService.ts": {
+      "count": 1
+    },
+    "packages/server/src/services/agent-auth-router-dashboard.ts": {
+      "count": 2
+    },
+    "packages/server/src/services/session-catalog-rows.ts": {
+      "count": 1
+    },
+    "packages/server/src/sessions/claude-durable-index.ts": {
+      "count": 3
+    },
+    "packages/server/src/sessions/claude-linear-writer.ts": {
+      "count": 1
+    },
+    "packages/server/src/sessions/claude-messages.ts": {
+      "count": 3
+    },
+    "packages/server/src/sessions/claude-source-index.ts": {
+      "count": 6
+    },
+    "packages/server/src/sessions/persisted-augments.ts": {
+      "count": 1
+    },
+    "packages/server/src/supervisor/Process.ts": {
+      "count": 1
+    },
+    "packages/shared/src/sqlite.ts": {
+      "count": 2
+    }
+  }
+}

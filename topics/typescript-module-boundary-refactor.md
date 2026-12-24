@@ -220,14 +220,14 @@ Phase 6 rules in the tactical worklog).
 
 ### Function and Cast Ledgers
 
-A line budget does not see a function that grows inside a small file.
-`pnpm lint` therefore also runs a per-file ledger over the same production
-source scope, with the same rules as the line budgets: recorded values only
-shrink, an unrecorded file fails, `--record` lowers or retires entries, and a
-raised or added entry needs maintainer approval and a `raise` record compared
-with the same base revision (`SOURCE_BUDGET_BASE` in CI). `--list` prints
-every site with its line. `scripts/lib/shrink-only-ledger.mjs` owns the shared
-comparison.
+A line budget does not see a function that grows inside a small file, or a
+cast that switches off type checking. `pnpm lint` therefore also runs two
+per-file ledgers over the same production source scope, with the same rules
+as the line budgets: recorded values only shrink, an unrecorded file fails,
+`--record` lowers or retires entries, and a raised or added entry needs
+maintainer approval and a `raise` record compared with the same base revision
+(`SOURCE_BUDGET_BASE` in CI). `--list` prints every site with its line.
+`scripts/lib/shrink-only-ledger.mjs` owns the shared comparison.
 
 - **Cognitive complexity** (`pnpm complexity:check`,
   `scripts/function-complexity-budgets.json`). No function may exceed 50 under
@@ -239,10 +239,15 @@ comparison.
   Fix a failure by extracting a named function or custom hook. A suppression
   comment is not a way around it: `pnpm lint` rejects one for this rule as
   unused.
+- **Double casts** (`pnpm casts:check`, `scripts/double-cast-budgets.json`).
+  `value as unknown as Type` accepts any mismatch between the two types, so
+  each file keeps its `count` of them, read from the syntax tree rather than
+  matched as text. The 2026-12-24 baseline recorded 68 in 42 files. Type the
+  source, narrow with a guard or parse with a schema instead of adding one.
 
 A `raise` whose `from` is `null` is also how a move-only extraction carries an
-already recorded function to its new file. Say so in the reason, and run
-`--record` so the old file's entry shrinks in the same commit.
+already recorded function or cast to its new file. Say so in the reason, and
+run `--record` so the old file's entry shrinks in the same commit.
 
 ## Non-Goals
 
