@@ -67,17 +67,28 @@ export function mergeCeilings(base, ours, theirs) {
   };
 }
 
+/** One line for each ceiling both sides changed, with every value involved. */
+export function describeChoices(base, ours, theirs, merged) {
+  return Object.keys(merged.ceilings).flatMap((name) => {
+    const [before, a, b, chosen] = [base, ours, theirs, merged].map(
+      (config) => config.ceilings?.[name]?.ceiling,
+    );
+    if (a === b || a === before || b === before) return [];
+    return [
+      `quality-ceilings: ${name} was ${before}, became ${a} on one side and ${b} on the other; kept ${chosen} without measuring the merged code`,
+    ];
+  });
+}
+
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const [basePath, oursPath, theirsPath] = process.argv.slice(2);
   const read = (file) => JSON.parse(readFileSync(file, "utf8") || "{}");
-  const merged = mergeCeilings(
-    read(basePath),
-    read(oursPath),
-    read(theirsPath),
-  );
+  const inputs = [basePath, oursPath, theirsPath].map(read);
+  const merged = mergeCeilings(...inputs);
+  for (const line of describeChoices(...inputs, merged)) console.error(line);
   // Git takes the result from the file it passed for our side.
   writeFileSync(oursPath, `${JSON.stringify(merged, null, 2)}\n`);
 }

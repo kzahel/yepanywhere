@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeCeilings } from "../merge-quality-ceilings.mjs";
+import { describeChoices, mergeCeilings } from "../merge-quality-ceilings.mjs";
 import { evaluate, isProductionSource } from "./quality-ceiling.mjs";
 
 const configOf = (ceiling, { reason, exemptions = [] } = {}) => ({
@@ -107,6 +107,13 @@ for (const [name, ours, theirs, expected] of [
     ]) {
       const merged = mergeCeilings(configOf(1000), configOf(a), configOf(b));
       assert.equal(merged.ceilings.probe.ceiling, expected);
+      const notes = describeChoices(
+        configOf(1000),
+        configOf(a),
+        configOf(b),
+        merged,
+      );
+      assert.equal(notes.length, a === 1000 || b === 1000 ? 0 : 1);
     }
   });
 }

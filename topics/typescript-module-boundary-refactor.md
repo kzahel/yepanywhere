@@ -238,6 +238,14 @@ The file is then left out of that check until someone changes it again. That
 change must bring the file back within the rules and drop the entry, even if it
 did not cause the excess. Another urgent fix may restate the reason instead.
 
+### After A Merge
+
+Two changes that each passed can fail together: each used part of the same
+headroom, or each added one import of a cycle that neither had alone. Then the
+ceiling that Git or the merge driver kept settles nothing. Compare what the two
+sides did to the score (`git reflog` still has both tips after a rebase), and
+decide whether to fix the combined code or set the ceiling again.
+
 ## Non-Goals
 
 - Enforcing a hard repository-wide LOC limit. The growth guard is a

@@ -35,6 +35,10 @@ by itself. Without this, two branches that both change it conflict as usual:
 git config merge.quality-ceilings.driver "node scripts/merge-quality-ceilings.mjs %O %A %B"
 ```
 
+The driver picks one side's ceiling without measuring the merged code, and
+prints both values when it had to choose. If a check fails afterwards, see
+[after a merge](../../topics/typescript-module-boundary-refactor.md#after-a-merge).
+
 For everyday use of a source checkout with fewer browser requests, run
 `pnpm dev --built-client`. It builds the client once at startup and again on
 manual reload, serves cached production chunks, and keeps the source backend
