@@ -48,6 +48,13 @@ import { CODEX_SESSIONS_DIR, CodexSessionScanner } from "./codex-scanner.js";
 import { GEMINI_TMP_DIR, GeminiSessionScanner } from "./gemini-scanner.js";
 import { enrichProjectPaths, isLaunchablePath } from "./launch-project.js";
 import {
+  areSourceStatesCompatible,
+  isValidCachedSnapshot,
+  PROJECT_SCAN_CACHE_VERSION,
+  type CachedProjectSnapshotData,
+  type ProjectScanSourceState,
+} from "./project-scan-cache-file.js";
+import {
   CLAUDE_PROJECTS_DIR,
   canonicalizeProjectPath,
   decodeProjectId,
@@ -95,32 +102,6 @@ export interface GetProjectOptions {
 }
 
 const CLAUDE_PROJECT_SCAN_BATCH_SIZE = 16;
-const PROJECT_SCAN_CACHE_VERSION = 6;
-
-interface ProjectScanSourceState {
-  projectsDir: string;
-  projectsDirMtimeMs: number | null;
-  projectsDirExists: boolean;
-  projectsDirEntries: string[];
-  codexSessionsDir: string;
-  codexSessionsDirMtimeMs: number | null;
-  codexSessionsDirExists: boolean;
-  geminiSessionsDir: string;
-  geminiSessionsDirMtimeMs: number | null;
-  geminiSessionsDirExists: boolean;
-  projectMetadataFilePath: string | null;
-  projectMetadataFileMtimeMs: number | null;
-  projectMetadataFileExists: boolean;
-  enableCodex: boolean;
-  enableGemini: boolean;
-}
-
-interface CachedProjectSnapshotData {
-  cacheVersion: number;
-  generatedAt: number;
-  sourceState: ProjectScanSourceState;
-  projects: Project[];
-}
 
 function addProviderSessionCount(
   project: Project,
@@ -645,7 +626,7 @@ export class ProjectScanner {
     try {
       const content = await readFile(this.projectScanCachePath, "utf-8");
       const parsed = JSON.parse(content) as unknown;
-      if (!this.isValidCachedSnapshot(parsed)) {
+      if (!isValidCachedSnapshot(parsed)) {
         return null;
       }
 
@@ -667,10 +648,7 @@ export class ProjectScanner {
       } else {
         const currentSourceState = await this.getSourceState();
         if (
-          !this.areSourceStatesCompatible(
-            currentSourceState,
-            parsed.sourceState,
-          )
+          !areSourceStatesCompatible(currentSourceState, parsed.sourceState)
         ) {
           return null;
         }
@@ -834,76 +812,6 @@ export class ProjectScanner {
     } catch {
       return { exists: false, mtimeMs: null };
     }
-  }
-
-  private areSourceStatesCompatible(
-    current: ProjectScanSourceState,
-    cached: ProjectScanSourceState,
-  ): boolean {
-    return (
-      current.projectsDir === cached.projectsDir &&
-      current.projectsDirExists === cached.projectsDirExists &&
-      current.projectsDirMtimeMs === cached.projectsDirMtimeMs &&
-      current.projectsDirEntries.length === cached.projectsDirEntries.length &&
-      current.projectsDirEntries.every(
-        (entry, index) => entry === cached.projectsDirEntries[index],
-      ) &&
-      current.codexSessionsDir === cached.codexSessionsDir &&
-      current.codexSessionsDirExists === cached.codexSessionsDirExists &&
-      current.codexSessionsDirMtimeMs === cached.codexSessionsDirMtimeMs &&
-      current.geminiSessionsDir === cached.geminiSessionsDir &&
-      current.geminiSessionsDirExists === cached.geminiSessionsDirExists &&
-      current.geminiSessionsDirMtimeMs === cached.geminiSessionsDirMtimeMs &&
-      current.projectMetadataFilePath === cached.projectMetadataFilePath &&
-      current.projectMetadataFileExists === cached.projectMetadataFileExists &&
-      current.projectMetadataFileMtimeMs ===
-        cached.projectMetadataFileMtimeMs &&
-      current.enableCodex === cached.enableCodex &&
-      current.enableGemini === cached.enableGemini
-    );
-  }
-
-  private isValidCachedSnapshot(
-    value: unknown,
-  ): value is CachedProjectSnapshotData {
-    if (typeof value !== "object" || value === null) return false;
-
-    const snapshot = value as Partial<CachedProjectSnapshotData>;
-    if (snapshot.cacheVersion !== PROJECT_SCAN_CACHE_VERSION) return false;
-    if (typeof snapshot.generatedAt !== "number") return false;
-    if (!Array.isArray(snapshot.projects)) return false;
-    if (!this.isValidSourceState(snapshot.sourceState)) return false;
-
-    return true;
-  }
-
-  private isValidSourceState(value: unknown): value is ProjectScanSourceState {
-    if (typeof value !== "object" || value === null) return false;
-    const state = value as Partial<ProjectScanSourceState>;
-
-    return (
-      typeof state.projectsDir === "string" &&
-      (state.projectsDirMtimeMs === null ||
-        typeof state.projectsDirMtimeMs === "number") &&
-      typeof state.projectsDirExists === "boolean" &&
-      Array.isArray(state.projectsDirEntries) &&
-      state.projectsDirEntries.every((entry) => typeof entry === "string") &&
-      typeof state.codexSessionsDir === "string" &&
-      (state.codexSessionsDirMtimeMs === null ||
-        typeof state.codexSessionsDirMtimeMs === "number") &&
-      typeof state.codexSessionsDirExists === "boolean" &&
-      typeof state.geminiSessionsDir === "string" &&
-      (state.geminiSessionsDirMtimeMs === null ||
-        typeof state.geminiSessionsDirMtimeMs === "number") &&
-      typeof state.geminiSessionsDirExists === "boolean" &&
-      (state.projectMetadataFilePath === null ||
-        typeof state.projectMetadataFilePath === "string") &&
-      (state.projectMetadataFileMtimeMs === null ||
-        typeof state.projectMetadataFileMtimeMs === "number") &&
-      typeof state.projectMetadataFileExists === "boolean" &&
-      typeof state.enableCodex === "boolean" &&
-      typeof state.enableGemini === "boolean"
-    );
   }
 
   private sessionDirToSuffix(sessionDir: string): string {

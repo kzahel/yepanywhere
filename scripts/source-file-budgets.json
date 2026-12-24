@@ -72,9 +72,6 @@
     "packages/server/src/projects/projectWorktreeSubscriptionManager.ts": {
       "maxLines": 1741
     },
-    "packages/server/src/projects/scanner.ts": {
-      "maxLines": 1546
-    },
     "packages/server/src/review/ReviewCommentService.ts": {
       "maxLines": 1660
     },
