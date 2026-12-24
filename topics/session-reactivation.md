@@ -126,8 +126,9 @@ resume:
   reattach snapshots do not advance the session-local revision, but do retry a
   prior failed write.
 - Coverage: `supervisor.test.ts` asserts message-less resume, immediate idle
-  liveness, ownership, idempotency, first-message wake, ordinary idle reaping,
-  and recovered patient-message promotion.
+  liveness, ownership, idempotency, and first-message wake.
+  `supervisor/supervisor-fake-clock.test.ts` asserts ordinary idle reaping and
+  recovered patient-message promotion.
 
 ## Restart provider
 
