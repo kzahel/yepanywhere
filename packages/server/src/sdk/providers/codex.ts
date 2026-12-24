@@ -18,6 +18,7 @@ import { startAgentSelfSession } from "./agent-self.js";
  */
 
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
+import { processTreeSpawnOptions } from "../../utils/processTree.js";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -520,7 +521,7 @@ export class CodexProvider implements AgentProvider {
         codexCommand,
         ["app-server", "--listen", "stdio://"],
         {
-          detached: process.platform !== "win32",
+          ...processTreeSpawnOptions,
           stdio: ["pipe", "pipe", "pipe"],
           env: this.getCodexEnv(),
         },

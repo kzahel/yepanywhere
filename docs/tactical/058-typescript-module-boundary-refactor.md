@@ -415,7 +415,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 
 | Slice | Status | Target | Intent | Tripwires / Notes |
 |---|---|---|---|---|
-| 4.1 | Done 2026-11-08 | `sdk/providers/codex.ts` app-server client | Move `CodexAppServerClient`, JSON-RPC queueing and process termination into `codex-app-server-client.ts`. | Tripwire matrix: Codex row. Run Codex provider tests and server E2E. The JSON-RPC wire types already live in `codex-json-rpc.ts` (slice 4.4) and the `log` wrapper in `codex-log.ts` (slice 4.8). Moved with `AsyncQueue`, `CodexNotificationReceipt`, the `terminateChildProcess` helpers and their three timing constants (580 lines). The model-list probe's raw requests and their request-id constants stay in `codex.ts`, which imports `terminateChildProcess` for that probe. The provider-wide termination copies are recorded in `gaps/provider-child-stop-copies.md`; this row keeps Codex's own sequence unchanged. |
+| 4.1 | Done 2026-11-08 | `sdk/providers/codex.ts` app-server client | Move `CodexAppServerClient`, JSON-RPC queueing and process termination into `codex-app-server-client.ts`. | Tripwire matrix: Codex row. Run Codex provider tests and server E2E. The JSON-RPC wire types already live in `codex-json-rpc.ts` (slice 4.4) and the `log` wrapper in `codex-log.ts` (slice 4.8). Moved with `AsyncQueue`, `CodexNotificationReceipt`, the `terminateChildProcess` helpers and their three timing constants (580 lines). The model-list probe's raw requests and their request-id constants stay in `codex.ts`, which imports `terminateChildProcess` for that probe. The provider-wide termination copies moved onto `utils/processTree.ts` on 2026-12-24; this row kept Codex's own sequence unchanged. |
 | 4.2 | Done 2026-07-06 | Codex model catalog helpers | Move fallback model data, semver parsing, model sorting, and model metadata normalization. | App-server process/query/cache ownership stayed in `codex.ts`; focused catalog tests pin fallback selection and normalized ordering. |
 | 4.3 | Done 2026-07-06 | Codex notification guards | Move `as*Notification` guards and raw notification classifiers into a protocol module. | Guard-only extraction; approval request param guards stay in `codex.ts`. Focused guard tests and existing Codex provider fixtures preserve stream/persisted conversion behavior. |
 | 4.4 | Done 2026-11-08 | Codex live event conversion | Move the stateless conversion: item normalization and item-to-SDK conversion to `codex-item-conversion.ts`; notification/raw-response conversion, live streaming state and builders, turn usage and error request-id extraction to `codex-live-event-conversion.ts`; JSON-RPC wire types to `codex-json-rpc.ts`. | Re-scoped from "live turn state": the per-turn runtime state, live-delta suppression and replay stay in `runSession`. The two conversion modules are split because one would exceed the 1,500-line new-file ceiling, and the live module imports the item module, never the reverse. The live, durable and Codex OSS copies of the conversion disagree; see `gaps/codex-conversion-three-copies.md`. |
@@ -1672,8 +1672,7 @@ Signature conversions:
 Behavior changes:
 - None. Spawn options, the process-group termination sequence and its
   timings, queue close and abort handling, and log lines are unchanged.
-  `gaps/provider-child-stop-copies.md` still records how other
-  providers differ.
+  Other providers stopped their children differently until 2026-12-24.
 
 Verification:
 - Tier 1: server `tsc --noEmit` (`tsconfig.json`,
@@ -1883,8 +1882,8 @@ Verification:
 Follow-ups recorded:
 - `gaps/codex-conversion-three-copies.md`: the live, durable and Codex OSS
   conversions are separate copies that already disagree.
-- `gaps/provider-child-stop-copies.md` (extended): how providers stop
-  their child processes.
+- How providers stop their child processes (closed 2026-12-24 by moving them
+  onto `utils/processTree.ts`).
 - Rows 4.7 (failure trace), 4.8 (approvals) and 4.9 (session lifecycle plan)
   were added to Phase 4.
 

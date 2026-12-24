@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ownedClaudeProcess } from "../../../src/sdk/providers/claude-child-process.js";
 import { ClaudeProvider } from "../../../src/sdk/providers/claude.js";
+import { CodexAppServerClient } from "../../../src/sdk/providers/codex-app-server-client.js";
 import { OpenCodeProvider } from "../../../src/sdk/providers/opencode.js";
 import { PiProvider } from "../../../src/sdk/providers/pi.js";
 import { processTreeSpawnOptions } from "../../../src/utils/processTree.js";
@@ -124,6 +125,17 @@ describe.concurrent("stopping a provider", { timeout: 30_000 }, () => {
           timeout: 8_000,
         });
       };
+    }));
+
+  it("forces a Codex app-server and its helper before close resolves", () =>
+    expectTreeStops(async (cwd) => {
+      const client = new CodexAppServerClient(
+        standInCommand(cwd),
+        cwd,
+        process.env,
+      );
+      await client.connect();
+      return () => client.close();
     }));
 
   it("stops Claude's helper when the SDK closes a query without aborting", () =>

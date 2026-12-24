@@ -168,6 +168,23 @@ prevents a late connect. A completed request removes its pending close handler,
 so successful calls do not accumulate per-conversation listeners. These are
 ownership/teardown guarantees for the pinned SDK, not an ACP protocol refresh.
 
+### Stopping a provider's processes
+
+Stopping a provider stops the CLI YA started and the processes that CLI
+started, not only the CLI. On POSIX each CLI leads its own process group:
+the group gets SIGTERM, and whatever is left of it gets SIGKILL after a grace
+period, including a helper that outlived the CLI. Windows force-stops the
+process tree with `taskkill`, with no grace period. OpenCode, Pi and Claude
+allow two seconds after SIGTERM; Claude first gets the Agent SDK's own two
+seconds to exit once its input closes. Closing a Codex app-server allows 1.5
+seconds and resolves only when the group is gone.
+
+A process that moved to its own group or session is not reached. Neither are
+the helpers of a CLI that exited by itself, because its group id may since
+have been reused. An OpenCode server also gets SIGTERM when the YA process
+that launched it exits first. Claude helper queries that run without a session
+sandbox are launched and stopped by the Agent SDK, which signals only the CLI.
+
 ### Provider-wide session and process discovery
 
 Accepted 2026-08-05; successful-use eligibility, the gated watcher owner, the
