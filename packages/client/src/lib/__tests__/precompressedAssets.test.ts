@@ -1,5 +1,12 @@
 // @vitest-environment node
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
@@ -9,7 +16,9 @@ import { precompressedAssetsPlugin } from "../../../vite-plugin-precompressed-as
 
 let root: string;
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "ya-precompressed-"));
+  // Resolve symlinked tmpdir roots (e.g. macOS /var -> /private/var) so Vite's
+  // build-html plugin computes a relative path inside `root` for `index.html`.
+  root = await realpath(await mkdtemp(join(tmpdir(), "ya-precompressed-")));
 });
 afterEach(async () => {
   await rm(root, { recursive: true });
