@@ -2,6 +2,12 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
+import {
+  getBtwRequestFromMessages,
+  getBtwTranscriptTurns,
+  messageContentToBtwLiveText,
+  truncateBtwPreview,
+} from "../../lib/btwAsideTranscript";
 import type {
   GetSessionResult,
   SourceApiClient,
@@ -10,11 +16,7 @@ import type { Message } from "../../types";
 import {
   buildBtwAsideFollowupPrompt,
   buildBtwAsideInitialPrompt,
-  getBtwRequestFromMessages,
-  getBtwTranscriptTurns,
-  messageContentToBtwLiveText,
   providerSupportsBtwAsideFork,
-  truncateBtwPreview,
   useBtwAsides,
 } from "../useBtwAsides";
 
