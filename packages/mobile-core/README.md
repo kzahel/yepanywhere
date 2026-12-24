@@ -1,7 +1,6 @@
 # YA native connection core
 
-This is the credential-bearing core for the iOS and Android apps. It is separate from
-`mobile-core-proof`, which remains a differential experiment. Shipping
+This is the credential-bearing core for the iOS and Android apps. Its
 arithmetic uses pinned RustCrypto SRP 0.7.0-rc.3 and crypto-bigint, not SRP 0.6
 or num-bigint. The accepted limits and ownership contract are in
 [mobile pairing](../../topics/mobile-server-pairing.md#ios-and-shared-rust-direction).
@@ -56,6 +55,13 @@ apply a version-checked cancellation adapter to UniFFI 0.32.2's exposed
 rust_future_cancel/free API, since its Swift template lacks cancellation support.
 The lifetime gate serializes cancellation and free; blackholed simulator login
 and resume tests verify actual socket release.
+
+`test-vectors/` holds two public edge-case fixtures that complement the shared
+Android one: a Unicode password with minimal A and salt, and a leading-zero M1.
+Production TypeScript crypto generated them through `createFixture` in
+`scripts/android-secure-interop-fixture.ts` for the retired differential proof
+crate, whose generator remains in Git history. Their small private values are
+insecure by design and must never enter a real login.
 
 Run from the repository root with Node 24 LTS and the pinned Rust toolchain:
 

@@ -13,7 +13,6 @@
     "packages/ios/**",
     "packages/ios-sim-server/**",
     "packages/mobile-core/**",
-    "packages/mobile-core-proof/**",
     "packages/server/generated/**",
     "packages/server/src/sdk/providers/codex-protocol/generated/**",
     "packages/server/test/native-provider/executables/**",

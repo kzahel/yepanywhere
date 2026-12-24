@@ -172,8 +172,8 @@ mod tests {
             .unwrap();
         for path in [
             "android/app/src/sharedTest/resources/ya-secure-interop-v1.json",
-            "mobile-core-proof/test-vectors/minimal-public-unicode.json",
-            "mobile-core-proof/test-vectors/minimal-m1.json",
+            "mobile-core/test-vectors/minimal-public-unicode.json",
+            "mobile-core/test-vectors/minimal-m1.json",
         ] {
             let v: Value =
                 serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap();

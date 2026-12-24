@@ -11,7 +11,6 @@ on:
     paths:
       - 'packages/android/**'
       - 'packages/mobile-core/**'
-      - 'packages/mobile-core-proof/test-vectors/**'
       - 'packages/client/src/lib/nativeHost.ts'
       - 'packages/client/src/lib/__tests__/nativeHost.test.ts'
       - 'packages/server/src/crypto/**'
@@ -27,7 +26,6 @@ on:
     paths:
       - 'packages/android/**'
       - 'packages/mobile-core/**'
-      - 'packages/mobile-core-proof/test-vectors/**'
       - 'packages/client/src/lib/nativeHost.ts'
       - 'packages/client/src/lib/__tests__/nativeHost.test.ts'
       - 'packages/server/src/crypto/**'
