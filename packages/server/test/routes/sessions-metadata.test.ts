@@ -7168,7 +7168,7 @@ describe("Sessions metadata route", () => {
     );
     const setProvider = vi.fn(async () => undefined);
     const getContextWindow = vi.fn((model: string | undefined) =>
-      model === "sonnet" ? 200_000 : 0,
+      model === "sonnet" ? 200_000 : 400_000,
     );
 
     const routes = createTestSessionsRoutes({
@@ -7278,7 +7278,7 @@ describe("Sessions metadata route", () => {
         effort: "max",
         providerName: "codex",
         compactAtContextPercent: 50,
-        compactAtContextWindow: undefined,
+        compactAtContextWindow: 400_000,
       }),
       expect.objectContaining({
         creation: expect.objectContaining({

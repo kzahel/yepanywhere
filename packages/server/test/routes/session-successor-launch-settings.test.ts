@@ -19,9 +19,8 @@ import type { Project } from "../../src/supervisor/types.js";
 // Characterization for the session-launch service plan (doc 177, step 2):
 // restart handoff, restart fork and the stale-session handoff each build the
 // Supervisor launch settings of a successor session. These pin the exact
-// settings object and permission mode each passes, including the
-// compact-window fallback models, so the shared assembly cannot drop or remap
-// a field. `toEqual` ignores keys whose value is undefined, so those are
+// settings object and permission mode each passes, so the shared assembly
+// cannot drop or remap a field. `toEqual` ignores keys whose value is undefined, so those are
 // pinned only as absent values.
 
 const project: Project = {
@@ -68,12 +67,14 @@ const sandboxedSource = {
 };
 
 /**
- * Context windows by model. The YA model ids have a stored compact percent
- * but no known window, so each path's fallback model list decides the
- * window.
+ * Context windows by model. The live and transcript models have their own, so
+ * a launch that took its window from the source would show it.
  */
 const contextWindows: Record<string, number> = {
-  "live-model": 400_000,
+  "settings-model": 400_000,
+  "request-model": 500_000,
+  "lock-model": 600_000,
+  "live-model": 100_000,
   "transcript-model": 300_000,
 };
 
@@ -103,12 +104,11 @@ function transcriptReader(): ISessionReader {
 function launchDeps(
   source: Record<string, unknown>,
   supervisor: Record<string, unknown>,
-  options: { reader?: () => ISessionReader; process?: unknown } = {},
+  options: { reader?: () => ISessionReader } = {},
 ): SessionsDeps {
-  const process = "process" in options ? options.process : sourceProcess;
   return {
     supervisor: {
-      getProcessForSession: vi.fn(() => process),
+      getProcessForSession: vi.fn(() => sourceProcess),
       interruptProcess: vi.fn(async () => ({ success: true, supported: true })),
       abortProcess: vi.fn(async () => true),
       ...supervisor,
@@ -203,7 +203,6 @@ const post = (path: string, body: unknown) =>
     },
   ] as const;
 
-/** Compact fields when the window falls back to the live process's model. */
 const claudeCompact = (percent: number, window: number | undefined) => ({
   compactAtContextPercent: percent,
   compactAtContextWindow: window,
@@ -256,7 +255,7 @@ describe("successor launch settings", () => {
       recapAfterSeconds: 120,
       promptSuggestionMode: "off",
       helperSideModel: "haiku",
-      ...claudeCompact(70, 400_000),
+      ...claudeCompact(70, 500_000),
     });
   });
 
@@ -337,9 +336,8 @@ describe("successor launch settings", () => {
       recapAfterSeconds: 300,
       promptSuggestionMode: "native",
       helperSideModel: undefined,
-      // Only the requested model is a window candidate across providers.
       compactAtContextPercent: 70,
-      compactAtContextWindow: undefined,
+      compactAtContextWindow: 500_000,
       forceYaOrchestratedCompaction: true,
       claudeAutoCompactPercentOverride: undefined,
     });
@@ -442,52 +440,6 @@ describe("successor launch settings", () => {
       promptSuggestionMode: "native",
       ...claudeCompact(60, 400_000),
     });
-  });
-
-  it("stale-session handoff falls back to the live process's model before the transcript's", async () => {
-    const startSession = vi.fn(
-      async (
-        ..._args: Parameters<SessionsDeps["supervisor"]["startSession"]>
-      ) => startedProcess("sess-new"),
-    );
-    const routes = createSessionsRoutes(
-      launchDeps(
-        unsandboxedSource,
-        { startSession },
-        { reader: transcriptReader },
-      ),
-    );
-
-    const response = await routes.request(
-      ...post("stale-handoff", { message: "what is a volcano?" }),
-    );
-
-    expect(response.status).toBe(200);
-    const settings = startSession.mock.calls[0]?.[3];
-    expect(settings).toMatchObject(claudeCompact(60, 400_000));
-  });
-
-  it("restart handoff falls back to the transcript's model without a live one", async () => {
-    const startSession = vi.fn(
-      async (
-        ..._args: Parameters<SessionsDeps["supervisor"]["startSession"]>
-      ) => startedProcess("sess-new"),
-    );
-    const routes = createSessionsRoutes(
-      launchDeps(
-        unsandboxedSource,
-        { startSession },
-        { reader: transcriptReader, process: undefined },
-      ),
-    );
-
-    const response = await routes.request(
-      ...post("restart", { handoffText: "Continue the fix." }),
-    );
-
-    expect(response.status).toBe(200);
-    const settings = startSession.mock.calls[0]?.[3];
-    expect(settings).toMatchObject(claudeCompact(60, 300_000));
   });
 
   it.each([false, true])(
@@ -596,8 +548,7 @@ describe("successor launch settings", () => {
       recapAfterSeconds: 300,
       promptSuggestionMode: "native",
       compactAtContextPercent: 80,
-      // The source's Claude models are not window candidates for Codex.
-      compactAtContextWindow: undefined,
+      compactAtContextWindow: 600_000,
       forceYaOrchestratedCompaction: true,
       claudeAutoCompactPercentOverride: undefined,
     });

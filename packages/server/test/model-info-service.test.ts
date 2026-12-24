@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,6 +38,27 @@ describe("ModelInfoService durable observations", () => {
     expect(restarted.getContextWindow("claude-opus-4-8", "claude")).toBe(
       1_000_000,
     ); // after load: durable observation
+  });
+
+  it("ignores saved and listed windows that are not positive", async () => {
+    await writeFile(
+      path.join(dataDir, "model-context-windows.json"),
+      JSON.stringify({
+        version: 1,
+        models: { "claude:claude-opus-4-8": { contextWindow: 0 } },
+      }),
+    );
+    const svc = new ModelInfoService({ dataDir });
+    await svc.initialize();
+    expect(svc.getContextWindow("claude-opus-4-8", "claude")).toBe(200_000);
+
+    svc.ingestModels("claude", [
+      { id: "claude-opus-4-8", name: "Opus", contextWindow: 1_000_000 },
+      { id: "opus", name: "Opus", contextWindow: -1 },
+    ]);
+    // A listed window still answers when the saved one cannot.
+    expect(svc.getContextWindow("claude-opus-4-8", "claude")).toBe(1_000_000);
+    expect(svc.getContextWindow("opus", "claude")).toBeGreaterThan(0);
   });
 
   it("writes one record per model with a contextWindow and observedAt", async () => {

@@ -423,7 +423,6 @@ export function registerSessionResumeRoutes(
       sessionId,
       providerName,
       workingProjectPath: identity.workingProject.path,
-      previousResolvedModel: previousProcess?.resolvedModel,
       request: {
         model: body.model,
         serviceTier: normalizeOptionalServiceTier(body.serviceTier),
@@ -737,7 +736,6 @@ export function registerSessionResumeRoutes(
         ...resolveCompactModelSettings(deps, {
           provider: providerName,
           yaModelId: requestedModel,
-          modelCandidates: [requestedModel, model],
         }),
       };
       const overrideModelSettings: ModelSettings = {

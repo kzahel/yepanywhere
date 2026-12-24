@@ -133,9 +133,9 @@ compact settings are read a moment earlier as a result.
 The compact-window fallback models are unreachable in practice: a stored
 compact percent needs a named model, that model is always the first
 candidate, and the window lookup falls back to a heuristic that is never
-zero. That is recorded as
-[a gap](../../gaps/compact-window-fallback-models-unreachable.md) covering
-every launch path's fallback list.
+zero. The lookup was reduced to the requested model on 2026-12-24;
+[the arguments left in `routes/sessions.ts`](../../gaps/sessions-route-passes-ignored-compact-models.md)
+are still to be removed.
 
 ### 3 — one launch-outcome mapping
 

@@ -22,39 +22,25 @@ export function resolveCompactPercent(
   return typeof value === "number" ? value : undefined;
 }
 
-/**
- * Effective context window for the compaction threshold (task 029): the first
- * candidate identifier with a known window. Provider-specific window quirks
- * (Claude opus is always-1M even when its id resolves to "claude-opus-4-8")
- * now come from `contextWindow` itself; ModelInfoService delegates to the
- * provider's `contextWindowFor`, so this special-cases no model. See
- * topics/provider-abstraction.md.
- */
-export function resolveCompactWindow(
-  provider: ProviderName | undefined,
-  candidates: (string | undefined)[],
-  contextWindow: (model: string | undefined, provider?: ProviderName) => number,
-): number | undefined {
-  for (const m of candidates) {
-    if (m && m !== "default") {
-      const w = contextWindow(m, provider);
-      if (w > 0) return w;
-    }
-  }
-  return undefined;
-}
-
 /** What `resolveCompactModelSettings` reads from its host's services. */
 export interface CompactModelSettingsDeps {
   serverSettingsService?: ServerSettingsService;
   modelInfoService?: ModelInfoService;
 }
 
+/**
+ * The compaction settings a launch of `yaModelId` carries. The window is that
+ * model's own: a stored percent names it, and the lookup always answers.
+ */
 export function resolveCompactModelSettings(
   deps: CompactModelSettingsDeps,
   options: {
     provider?: ProviderName;
     yaModelId?: string;
+    /**
+     * @deprecated Ignored. Kept only for the callers in `routes/sessions.ts`;
+     * see gaps/sessions-route-passes-ignored-compact-models.md.
+     */
     modelCandidates?: (string | undefined)[];
   },
 ): Pick<
@@ -69,19 +55,13 @@ export function resolveCompactModelSettings(
     defaults?.compactAtContextPercent,
     options.yaModelId,
   );
-  const modelInfoService = deps.modelInfoService;
-  const resolveContextWindow = modelInfoService
-    ? (model: string | undefined, provider?: ProviderName) =>
-        modelInfoService.getContextWindow(model, provider)
-    : getModelContextWindow;
   const compactAtContextWindow =
     compactAtContextPercent === undefined
       ? undefined
-      : resolveCompactWindow(
+      : (deps.modelInfoService?.getContextWindow(
+          options.yaModelId,
           options.provider,
-          options.modelCandidates ?? [options.yaModelId],
-          resolveContextWindow,
-        );
+        ) ?? getModelContextWindow(options.yaModelId, options.provider));
   return {
     compactAtContextPercent,
     compactAtContextWindow,

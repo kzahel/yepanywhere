@@ -102,6 +102,7 @@ export class ModelInfoService {
   /**
    * Get context window for a model (sync).
    * Precedence: durable observation → ephemeral ingested → shared heuristic.
+   * A cached value that is not positive is no window, so the result always is.
    */
   getContextWindow(model: string | undefined, provider?: ProviderName): number {
     if (model && provider) {
@@ -109,9 +110,9 @@ export class ModelInfoService {
       // ephemeral caches before falling back to getModelContextWindow.
       const key = `${provider}:${model}`;
       const obs = this.observed.get(key);
-      if (obs !== undefined) return obs.contextWindow;
+      if (obs && obs.contextWindow > 0) return obs.contextWindow;
       const ingested = this.ingested.get(key);
-      if (ingested !== undefined) return ingested;
+      if (ingested !== undefined && ingested > 0) return ingested;
     }
     return getModelContextWindow(model, provider);
   }

@@ -102,8 +102,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
     sessionId: string;
     providerName: ProviderName;
     workingProjectPath: string;
-    /** Model the replaced process reported, a compact-window lookup key. */
-    previousResolvedModel?: string;
     request: ResumeLaunchRequest;
   }): { projectPath: string; settings: ModelSettings } | { error: string } => {
     const { sessionId, providerName, request } = input;
@@ -152,7 +150,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
         ...resolveCompactModelSettings(deps, {
           provider: providerName,
           yaModelId: requestedModel,
-          modelCandidates: [requestedModel, model, input.previousResolvedModel],
         }),
       },
     };
@@ -173,11 +170,10 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
     sourceProvider: ProviderName;
     providerName: ProviderName;
     /**
-     * Models the source ran, newest first: compact-window fallbacks when
-     * the successor's own model has no known window and keeps the source's
-     * provider.
+     * @deprecated Ignored. Kept only for the callers in `routes/sessions.ts`;
+     * see gaps/sessions-route-passes-ignored-compact-models.md.
      */
-    sourceModels: (string | undefined)[];
+    sourceModels?: (string | undefined)[];
     sandboxLevel: SessionSandboxLevel;
     sandboxNetworkFirewall: boolean;
     /**
@@ -231,9 +227,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
       ...resolveCompactModelSettings(deps, {
         provider: providerName,
         yaModelId: requestedModel,
-        modelCandidates:
-          // The source's models name another provider's windows.
-          sameProvider ? [model, ...input.sourceModels] : [model],
       }),
     };
     return { ...inherited, settings };

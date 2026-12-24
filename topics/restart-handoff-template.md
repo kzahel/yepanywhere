@@ -29,10 +29,6 @@ apply. Provider-neutral policy—including permission mode and sandbox
 ownership—continues across the handoff unless the request supplies a valid
 override.
 
-Compact-window inference follows the same boundary. A cross-provider handoff
-uses only explicit destination-model candidates; it never treats the source
-provider's reported model as a destination model when resolving context policy.
-
 ## Why lean matters here
 
 At handoff time the user often **cannot compact** (over provider quota), so no

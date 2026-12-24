@@ -247,7 +247,6 @@ export function registerSessionCreationRoutes(
         ...resolveCompactModelSettings(deps, {
           provider: body.provider ?? project.provider,
           yaModelId: body.model,
-          modelCandidates: [body.model, model],
         }),
       },
       {
