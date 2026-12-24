@@ -19,9 +19,7 @@ import {
 import { type CodexStartedChild, launchResult } from "./subagentActivity.js";
 import { parseCodexWebRunOutput } from "./webRun.js";
 
-export type { CodexReadShellInfo } from "./displayActions.js";
-
-export const CODEX_TOOL_NAME_ALIASES: Record<string, string> = {
+const CODEX_TOOL_NAME_ALIASES: Record<string, string> = {
   shell_command: "Bash",
   exec_command: "Bash",
   write_stdin: "WriteStdin",
@@ -37,7 +35,7 @@ export const CODEX_TOOL_NAME_ALIASES: Record<string, string> = {
   web__run: "Web",
 };
 
-export interface CodexWriteShellInfo {
+interface CodexWriteShellInfo {
   filePath: string;
   content: string;
 }
@@ -611,9 +609,7 @@ function extractExitCodeFromText(output: string): number | undefined {
   return Number.parseInt(match[1], 10);
 }
 
-export function extractCodexBackgroundTaskId(
-  output: unknown,
-): string | undefined {
+function extractCodexBackgroundTaskId(output: unknown): string | undefined {
   if (typeof output !== "string") {
     return undefined;
   }

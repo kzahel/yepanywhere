@@ -203,14 +203,14 @@ const GPT56_REDUCED_FALLBACK_CODEX_MODELS: ModelInfo[] = [
   GPT56_LUNA_FALLBACK_CODEX_MODEL,
 ];
 
-export const FALLBACK_CODEX_MODELS: ModelInfo[] = [
+const FALLBACK_CODEX_MODELS: ModelInfo[] = [
   GPT56_SOL_FALLBACK_CODEX_MODEL,
   GPT56_TERRA_FALLBACK_CODEX_MODEL,
   GPT56_LUNA_FALLBACK_CODEX_MODEL,
   ...GPT54_FALLBACK_CODEX_MODELS,
 ];
 
-export const LEGACY_FALLBACK_CODEX_MODELS: ModelInfo[] = [
+const LEGACY_FALLBACK_CODEX_MODELS: ModelInfo[] = [
   { id: "gpt-5.3-codex", name: "GPT-5.3-Codex" },
   { id: "gpt-5.2-codex", name: "GPT-5.2-Codex" },
   { id: "gpt-5.1-codex-max", name: "GPT-5.1-Codex-Max" },

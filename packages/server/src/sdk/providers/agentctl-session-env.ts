@@ -117,7 +117,7 @@ export function pickSessionWakeEnvironment(
  * names plus that session's own wake pair. Launch options must keep using
  * `pickStaticAgentEnvironment`, because the id may still be unknown there.
  */
-export function pickSessionAgentEnvironment(
+function pickSessionAgentEnvironment(
   environment: Record<string, string> | undefined,
 ): Record<string, string> {
   return {

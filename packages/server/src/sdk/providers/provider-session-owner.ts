@@ -50,9 +50,9 @@ import {
   unknownProviderSessionOptionsResult,
 } from "./types.js";
 
-export const PROVIDER_SESSION_PROTOCOL_VERSION = 1;
-export const MAX_UNACKNOWLEDGED_PROVIDER_EVENTS = 10_000;
-export const MAX_UNACKNOWLEDGED_PROVIDER_BYTES = 64 * 1024 * 1024;
+const PROVIDER_SESSION_PROTOCOL_VERSION = 1;
+const MAX_UNACKNOWLEDGED_PROVIDER_EVENTS = 10_000;
+const MAX_UNACKNOWLEDGED_PROVIDER_BYTES = 64 * 1024 * 1024;
 
 function snapshotKey(message: SDKMessage): string | null {
   return typeof message.uuid === "string" && message.uuid

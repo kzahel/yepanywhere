@@ -7,7 +7,7 @@ import type { StartSessionOptions } from "./types.js";
  * answered in 3 s is stuck; the read then shows the log, marked
  * incomplete, instead of waiting the general 30 s RPC timeout.
  */
-export const NATIVE_OWNER_READ_TIMEOUT_MS = 3_000;
+const NATIVE_OWNER_READ_TIMEOUT_MS = 3_000;
 
 /**
  * Hono's side of a Provider Host worker's native session owner (plan 195

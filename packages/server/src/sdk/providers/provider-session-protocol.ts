@@ -90,7 +90,7 @@ export interface ProviderSessionStartHooks {
   getBrowserDebugEnvironment: (sessionId?: string) => Record<string, string>;
 }
 
-export interface ProviderSessionStartResult {
+interface ProviderSessionStartResult {
   session: AgentSession;
   sandbox?: ProviderSessionSandboxMetadata;
   diagnostics?: Record<string, unknown>;

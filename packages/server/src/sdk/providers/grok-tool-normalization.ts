@@ -9,7 +9,7 @@
  * (schema version 1) and adds video, goal, workflow, monitor, and LSP kinds.
  */
 
-export interface GrokCanonicalToolMeta {
+interface GrokCanonicalToolMeta {
   input?: Record<string, unknown>;
   kind: string;
   label: string;

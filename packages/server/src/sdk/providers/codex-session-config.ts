@@ -138,9 +138,7 @@ const CODEX_DAYBREAK_WIRE_PREFERENCE: readonly CyberAccessProgram[] = [
   "daybreakRed",
 ];
 
-export function isCodexDaybreakSetting(
-  program: CodexCyberAccessProgram,
-): boolean {
+function isCodexDaybreakSetting(program: CodexCyberAccessProgram): boolean {
   return (
     program === "daybreak" ||
     program === "daybreak-blue" ||

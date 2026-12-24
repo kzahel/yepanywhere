@@ -821,7 +821,8 @@ Moved:
 - To `codex-session.ts`, as module functions: `startOrResumeThread`,
   `createSessionConfigAckMessage`,
   `describeAcknowledgedSessionReasoningEffort` and `resolveCodexSteering`.
-  `codexSteerLaneArguments` stays exported from `codex.ts` and calls it.
+  The unused `codexSteerLaneArguments` wrapper in `codex.ts` was later
+  removed.
 - `MODEL_LIST_TIMEOUT_MS` -> `codex-session-state.ts`, shared by the
   provider's model list and the cyber access check.
 

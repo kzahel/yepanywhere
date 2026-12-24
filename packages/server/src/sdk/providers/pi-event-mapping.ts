@@ -34,7 +34,7 @@ import {
   type PiToolState,
 } from "./pi-tools.js";
 
-export interface SdkUsage {
+interface SdkUsage {
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number;
@@ -120,11 +120,11 @@ export function resetPiTurnStream(stream: PiStreamState): void {
 }
 
 /** Stable per-message id for streamed assistant content. */
-export function mintAssistantId(): string {
+function mintAssistantId(): string {
   return `pi-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function piToolUseUuid(toolCallId: string): string {
+function piToolUseUuid(toolCallId: string): string {
   return `pi-tool-${toolCallId}`;
 }
 
@@ -132,7 +132,7 @@ export function piToolResultUuid(toolCallId: string): string {
   return `pi-tool-result-${toolCallId}`;
 }
 
-export function mapPiUsage(usage: unknown): {
+function mapPiUsage(usage: unknown): {
   usage: SdkUsage;
   costUsd: number | null;
 } | null {

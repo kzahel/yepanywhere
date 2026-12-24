@@ -312,13 +312,13 @@ function advertisedOutputTokens(item: GatewayModel): number | undefined {
 }
 
 /** Context and output sizes stated in a service's own configuration. */
-export interface DeclaredGatewayWindows {
+interface DeclaredGatewayWindows {
   contextWindowTokens?: number;
   maxOutputTokens?: number;
 }
 
 /** Thinking-effort levels stated in a service's own configuration. */
-export interface DeclaredGatewayEffort {
+interface DeclaredGatewayEffort {
   levels?: readonly EffortLevel[];
   defaultLevel?: EffortLevel;
 }

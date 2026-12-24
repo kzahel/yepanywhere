@@ -108,7 +108,7 @@ function connectToHost(
 }
 
 /** The TCP port a gateway URL names, including the scheme's default. */
-export function gatewayUrlPort(rawUrl: string): number | undefined {
+function gatewayUrlPort(rawUrl: string): number | undefined {
   try {
     const url = new URL(rawUrl);
     if (url.port) return Number.parseInt(url.port, 10);

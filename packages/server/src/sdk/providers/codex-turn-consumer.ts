@@ -86,9 +86,7 @@ export async function waitForCodexOverloadRetry(
   });
 }
 
-export type CodexRetryableTurnErrorKind =
-  | "capacityUnavailable"
-  | "cyberAccessDenied";
+type CodexRetryableTurnErrorKind = "capacityUnavailable" | "cyberAccessDenied";
 
 export interface CodexRetryableTurnError {
   kind: CodexRetryableTurnErrorKind;
@@ -270,7 +268,7 @@ export function isTurnTerminalNotification(
  * denial counts only when this turn requested a program; the same 403 on a
  * turn that sent none has nothing to drop.
  */
-export function classifyRetryableTurnError(
+function classifyRetryableTurnError(
   notification: JsonRpcNotification,
   turnId: string,
   cyberAccessRequested: boolean,
@@ -282,7 +280,7 @@ export function classifyRetryableTurnError(
   return params.willRetry && kind !== "cyberAccessDenied" ? null : kind;
 }
 
-export function updateBackgroundProcessTracking(
+function updateBackgroundProcessTracking(
   notification: JsonRpcNotification,
   runtimeState: CodexTurnRuntimeState,
 ): void {

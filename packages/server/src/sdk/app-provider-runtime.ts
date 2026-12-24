@@ -15,7 +15,7 @@ import {
   type VersionRouteOptions,
 } from "../routes/version.js";
 
-export function configureAppProviderRuntime(
+function configureAppProviderRuntime(
   options: {
     dataDir?: string;
     codexCliPath?: string;

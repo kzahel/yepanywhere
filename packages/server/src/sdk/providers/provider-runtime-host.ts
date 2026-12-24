@@ -127,7 +127,7 @@ interface WorkerMetadata {
   capabilities: WorkerCapabilities;
 }
 
-export interface HostedProviderReattachSpec {
+interface HostedProviderReattachSpec {
   /** Public binding identity only; credentials remain on the private launch channel. */
   routerBindingId?: string;
   permissionMode?: PermissionMode;
@@ -182,7 +182,7 @@ export interface HostedProviderRuntimeInfo {
   acceptsSessionTurns: boolean;
 }
 
-export interface ProviderHostTurnTarget {
+interface ProviderHostTurnTarget {
   harness: string;
   providerSessionId: string;
   yaSessionId?: string;
@@ -235,7 +235,7 @@ function errorMessage(error: unknown): string {
  * the server itself was launched, because macOS hosting is verified only for
  * a Node source checkout running this module from TypeScript source.
  */
-export function supportsProviderHostRuntimeAsLaunched(): boolean {
+function supportsProviderHostRuntimeAsLaunched(): boolean {
   return (
     process.platform === "linux" ||
     (process.platform === "darwin" &&
@@ -1730,8 +1730,4 @@ class HostedAgentSession {
         : {}),
     };
   }
-}
-
-export function providerRuntimeErrorMessage(error: unknown): string {
-  return errorMessage(error);
 }

@@ -25,7 +25,7 @@ export interface CodexSummaryNotification {
   params?: unknown;
 }
 
-export interface CodexSummaryNormalizedItem {
+interface CodexSummaryNormalizedItem {
   id: string;
   type: string;
   text?: string;
@@ -107,7 +107,7 @@ export function createCodexForkSummaryThreadResumeParams(
   return params;
 }
 
-export function createCodexForkAfterSummaryPrompt(
+function createCodexForkAfterSummaryPrompt(
   request: Extract<SummaryGenerationRequest, { purpose: "fork-after-summary" }>,
 ): string {
   const instructions = request.instructions?.trim();
@@ -134,7 +134,7 @@ export function createCodexForkAfterSummaryPrompt(
     .join("\n");
 }
 
-export function createCodexForkedRecapPrompt(): string {
+function createCodexForkedRecapPrompt(): string {
   return [
     "The user stepped away and is coming back.",
     "Recap the current session state in under 40 words, 1-2 plain sentences, no markdown.",
@@ -143,7 +143,7 @@ export function createCodexForkedRecapPrompt(): string {
   ].join("\n");
 }
 
-export function createCodexSessionRetitlePrompt(
+function createCodexSessionRetitlePrompt(
   request: Extract<SummaryGenerationRequest, { purpose: "session-retitle" }>,
 ): string {
   const lengthTarget = request.lengthTarget ?? 80;

@@ -18,12 +18,12 @@ export interface ElicitationParams extends Record<string, unknown> {
   };
 }
 
-export interface ElicitationChoice {
+interface ElicitationChoice {
   value: string;
   label: string;
 }
 
-export interface ParsedElicitationQuestion {
+interface ParsedElicitationQuestion {
   key: string;
   otherKey?: string;
   question: AntigravityAskQuestionItem;

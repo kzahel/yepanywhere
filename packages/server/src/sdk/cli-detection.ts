@@ -81,13 +81,13 @@ export interface CodexCliInfo {
   error?: string;
 }
 
-export interface CodexCliInstall {
+interface CodexCliInstall {
   path: string;
   version: string;
   normalizedVersion: string | null;
 }
 
-export type CodexCliProbeFailure =
+type CodexCliProbeFailure =
   | "not-found"
   | "timeout"
   | "empty-output"
@@ -445,7 +445,7 @@ export async function findCodexCliPath(
   return install?.path ?? null;
 }
 
-export async function findCodexCliInstall(
+async function findCodexCliInstall(
   explicitPath?: string,
   installationCoordinator: InstallationReadCoordinator = providerInstallationCoordinator,
 ): Promise<CodexCliInstall | null> {

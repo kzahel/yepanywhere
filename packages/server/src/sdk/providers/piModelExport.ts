@@ -79,7 +79,7 @@ interface PiModelsConfig {
 }
 
 /** pi's agent directory, honoring the same override pi itself reads. */
-export function piAgentDir(): string {
+function piAgentDir(): string {
   const configured = process.env.PI_CODING_AGENT_DIR;
   if (configured?.trim()) {
     const path = configured.trim();
@@ -190,7 +190,7 @@ export function piProviderEntry(
  * Returns undefined when nothing would change, so an unchanged export never
  * rewrites a file the user may be editing.
  */
-export function mergedPiModelsConfig(
+function mergedPiModelsConfig(
   existing: PiModelsConfig,
   owned: ReadonlyMap<string, PiProviderEntry>,
 ): PiModelsConfig | undefined {

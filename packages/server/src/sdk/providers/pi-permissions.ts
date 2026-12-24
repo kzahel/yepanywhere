@@ -38,7 +38,7 @@ const PI_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 const PI_APPROVAL_ALIASES: Record<string, string> = { find: "Glob" };
 
 /** The decision the extension parses from the dialog's value. */
-export type PiToolApprovalDecision =
+type PiToolApprovalDecision =
   | { allow: true }
   | { allow: false; reason: string; terminate?: true };
 
@@ -71,7 +71,7 @@ function parseApprovalRequest(
 }
 
 /** The canonical tool name and input YA's mode rules classify. */
-export function piToolForApproval(
+function piToolForApproval(
   toolName: string,
   input: unknown,
 ): { name: string; input: Record<string, unknown> } {
@@ -86,9 +86,7 @@ export function piToolForApproval(
  * The decision for YA's result. `updatedInput` is not applied: it is expressed
  * in YA's canonical fields, and pi's tool runs on its own.
  */
-export function piDecisionFor(
-  result: ToolApprovalResult,
-): PiToolApprovalDecision {
+function piDecisionFor(result: ToolApprovalResult): PiToolApprovalDecision {
   if (result.behavior === "allow") return { allow: true };
   return {
     allow: false,

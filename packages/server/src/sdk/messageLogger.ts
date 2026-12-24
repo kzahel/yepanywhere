@@ -106,15 +106,3 @@ function logRaw(obj: unknown): void {
     disableMessageLogger(stream);
   }
 }
-
-/**
- * Close the logger.
- */
-export function closeMessageLogger(): void {
-  const stream = writeStream;
-  enabled = false;
-  writeStream = null;
-  if (stream) {
-    stream.end();
-  }
-}

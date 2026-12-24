@@ -19,21 +19,21 @@ export interface CodexReadShellInfo {
   stripLineNumbers: boolean;
 }
 
-export interface CodexReadDisplayAction extends CodexReadShellInfo {
+interface CodexReadDisplayAction extends CodexReadShellInfo {
   absolutePath?: string;
   command: string;
   kind: "read";
   name: string;
 }
 
-export interface CodexSearchDisplayAction {
+interface CodexSearchDisplayAction {
   command: string;
   kind: "search";
   path?: string;
   query: string;
 }
 
-export interface CodexListDisplayAction {
+interface CodexListDisplayAction {
   command: string;
   kind: "list";
   path?: string;

@@ -5,7 +5,7 @@ type UnknownRecord = Record<string, unknown>;
 
 export type CodexUsageView = "daily" | "weekly" | "cumulative";
 
-export interface CodexCommandTokenSnapshot {
+interface CodexCommandTokenSnapshot {
   totalTokens: number;
   inputTokens: number;
   outputTokens: number;

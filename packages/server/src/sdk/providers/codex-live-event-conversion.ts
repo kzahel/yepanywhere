@@ -102,7 +102,7 @@ export const CODEX_LIVE_TOOL_OUTPUT_TAIL_CHARS = 32 * 1024;
 
 export type CodexLiveToolOutput = LiveToolOutput;
 
-export function appendCodexLiveToolOutput(
+function appendCodexLiveToolOutput(
   output: CodexLiveToolOutput | undefined,
   delta: string,
 ): CodexLiveToolOutput {

@@ -71,7 +71,7 @@ export function withCodexTimestamp<T extends SDKMessage>(
   } as TimestampedSDKMessage<T>;
 }
 
-export interface NormalizedFileChange {
+interface NormalizedFileChange {
   path: string;
   kind: "add" | "delete" | "update";
   diff?: string;

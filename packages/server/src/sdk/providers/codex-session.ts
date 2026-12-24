@@ -1382,12 +1382,21 @@ function formatCodexThreadStatusProbeDetail(
 }
 
 /** The steering launch arguments and the state reported with `init`. */
-export interface CodexSteering {
+interface CodexSteering {
   args: string[];
   state: import("@yep-anywhere/shared").ProviderSteeringState;
 }
 
-export async function resolveCodexSteering(
+/**
+ * Codex 0.164 enables `instant_interrupt` by default, which makes
+ * `turn/steer` cancel the in-flight model response, including a tool call
+ * still being generated, instead of landing after the current tool call.
+ * YA's steer is the after-tool-call lane, so session launches disable the
+ * flag unless the mode is `immediate` or the user's own Codex config names
+ * it. `-c` rather than `--disable`: a CLI that lacks the feature rejects
+ * `--disable` but ignores an unknown `features.*` key.
+ */
+async function resolveCodexSteering(
   env: NodeJS.ProcessEnv,
   mode?: import("@yep-anywhere/shared").SteeringMode,
 ): Promise<CodexSteering> {

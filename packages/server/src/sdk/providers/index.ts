@@ -28,71 +28,41 @@ import { setMachineControlDefault } from "./machine-control.js";
 import { withInstructionRestoration } from "./instruction-restoration.js";
 export type {
   AgentProvider,
-  AgentSession,
-  AuthStatus,
   ProviderName,
-  StartSessionOptions,
 } from "./types.js";
 
 // Claude provider (uses @anthropic-ai/claude-agent-sdk)
 import { claudeProvider } from "./claude.js";
-export { ClaudeProvider, claudeProvider } from "./claude.js";
+export { claudeProvider } from "./claude.js";
 
 // Claude Gateway provider (Claude SDK with a per-launch gateway overlay)
 import {
   ClaudeGatewayProvider,
   claudeGatewayProvider,
 } from "./claude-gateway.js";
-export {
-  ClaudeGatewayProvider,
-  claudeGatewayProvider,
-} from "./claude-gateway.js";
 
 // Codex provider (uses codex CLI)
 import { codexProvider } from "./codex.js";
-export {
-  CodexProvider,
-  codexProvider,
-  type CodexProviderConfig,
-} from "./codex.js";
+export { codexProvider } from "./codex.js";
 
 import { antigravityProvider } from "./antigravity.js";
 import { hostedAntigravityOwnerLink } from "./antigravity-owners.js";
 // Grok Build ACP provider (uses `grok agent stdio`)
 // Phase 1 isolated addition per topics/grok.md. Gated by ENABLED_PROVIDERS=grok.
 import { grokACPProvider } from "./grok-acp.js";
-export {
-  GrokACPProvider,
-  grokACPProvider,
-  type GrokACPProviderConfig,
-} from "./grok-acp.js";
 
 // CodexOSS provider (uses codex CLI with --oss for local models)
 import { codexOSSProvider } from "./codex-oss.js";
-export {
-  CodexOSSProvider,
-  codexOSSProvider,
-  type CodexOSSProviderConfig,
-} from "./codex-oss.js";
+export { codexOSSProvider } from "./codex-oss.js";
 
 // Claude + Ollama provider (uses Claude SDK with Ollama backend)
 import { claudeOllamaProvider } from "./claude-ollama.js";
-export {
-  ClaudeOllamaProvider,
-  claudeOllamaProvider,
-} from "./claude-ollama.js";
 
 // OpenCode provider (uses opencode serve for multi-provider agent)
 import { opencodeProvider } from "./opencode.js";
-export {
-  OpenCodeProvider,
-  opencodeProvider,
-  type OpenCodeProviderConfig,
-} from "./opencode.js";
 
 // pi provider (uses `pi --mode rpc`; see topics/pi-provider.md, Plan A)
 import { piProvider } from "./pi.js";
-export { PiProvider, piProvider, type PiProviderConfig } from "./pi.js";
 
 export interface ProviderRuntimeConfig {
   /** Explicit Codex CLI path supplied by an embedding runtime such as desktop. */

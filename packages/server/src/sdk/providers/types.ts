@@ -166,7 +166,7 @@ export interface ProviderSessionOptions {
   promptSuggestions?: boolean;
 }
 
-export const DEFAULT_PROVIDER_SESSION_OPTIONS: Readonly<
+const DEFAULT_PROVIDER_SESSION_OPTIONS: Readonly<
   Required<ProviderSessionOptions>
 > = {
   automaticTitle: false,
@@ -182,14 +182,14 @@ export const PROVIDER_SESSION_OPTION_KEYS = [
   "promptSuggestions",
 ] as const satisfies readonly (keyof ProviderSessionOptions)[];
 
-export type ProviderSessionOptionStatus =
+type ProviderSessionOptionStatus =
   | "applied"
   | "inactive"
   | "restart-required"
   | "unsupported"
   | "unknown";
 
-export interface ProviderSessionOptionUpdate {
+interface ProviderSessionOptionUpdate {
   requested: boolean;
   status: ProviderSessionOptionStatus;
   detail?: string;

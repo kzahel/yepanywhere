@@ -27,7 +27,7 @@ import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 const MARKER = ".ya-boot-home";
 
 /** Where a launch's Codex boot home lives. */
-export function codexBootHomePath(boot: BootInstructionsLaunch): string {
+function codexBootHomePath(boot: BootInstructionsLaunch): string {
   if (!boot.homeRoot)
     throw new Error(
       "Boot home root unavailable: this server has no data directory for boot homes",

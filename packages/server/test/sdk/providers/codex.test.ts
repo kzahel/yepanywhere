@@ -8652,15 +8652,8 @@ describe("CodexProvider Event Normalization", () => {
   });
 
   it("treats a synthetic app-server exit as terminal without a turn id", () => {
-    const provider = codexTurnConsumer as unknown as {
-      isTurnTerminalNotification: (
-        notification: { method: string; params?: unknown },
-        turnId: string,
-      ) => boolean;
-    };
-
     expect(
-      provider.isTurnTerminalNotification(
+      codexTurnConsumer.isTurnTerminalNotification(
         {
           method: "error",
           params: {

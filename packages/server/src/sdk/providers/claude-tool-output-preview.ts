@@ -18,7 +18,7 @@ import { renderLiveToolOutput } from "./live-tool-output.js";
  * cannot be found only means no preview.
  */
 
-export const CLAUDE_TOOL_OUTPUT_POLL_MS = 1_000;
+const CLAUDE_TOOL_OUTPUT_POLL_MS = 1_000;
 export const CLAUDE_TOOL_OUTPUT_HEAD_BYTES = 2 * 1024;
 export const CLAUDE_TOOL_OUTPUT_TAIL_BYTES = 8 * 1024;
 /** Polls spent looking for a task's output file before giving up on it. */
@@ -84,7 +84,7 @@ function decodeFrom(buffer: Buffer): string {
   return buffer.subarray(start).toString("utf8");
 }
 
-export class ClaudeToolOutputPreviews {
+class ClaudeToolOutputPreviews {
   private readonly tails = new Map<string, Tail>();
   private readonly ready: SDKMessage[] = [];
   private readonly cwdSlug: string;

@@ -119,8 +119,6 @@ function claudeSettingsContents(service: GatewayService): string {
   )}\n`;
 }
 
-export { gatewayServiceCliInvocations } from "@yep-anywhere/shared";
-
 /** Whether a file at this path is one YA generated. */
 async function isManagedFile(path: string): Promise<boolean> {
   try {

@@ -7,14 +7,14 @@ import {
 } from "../../utils/processTree.js";
 
 /** The oldest `agy` YA runs; older runtimes are refused. */
-export const ANTIGRAVITY_MIN_VERSION = "1.5.13";
+const ANTIGRAVITY_MIN_VERSION = "1.5.13";
 /**
  * From this release a `session/prompt` answers only after the non-daemon
  * background work it started (shell tasks, schedules, subagents) has
  * finished, so its wakes run inside YA's turn rather than after it. The
  * adapter needs no branch: its turn ends when the prompt answers.
  */
-export const ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION = "1.5.15";
+const ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION = "1.5.15";
 // `agy` reports a bare semantic version, from ACP `initialize` and
 // `--version`. The pattern is the Semantic Versioning 2.0.0 grammar.
 const NUMBER = "0|[1-9]\\d*";

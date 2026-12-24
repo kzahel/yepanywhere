@@ -40,7 +40,7 @@ const CLAUDE_BOOT_DROPPED_SETTINGS = ["hooks", "outputStyle", "statusLine"];
  * back explicitly because the `user` source is left out. Absent or invalid
  * settings carry nothing.
  */
-export function claudeBootUserSettings(
+function claudeBootUserSettings(
   configDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
 ): Settings {
   let parsed: unknown;
