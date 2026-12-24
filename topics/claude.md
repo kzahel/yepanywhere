@@ -371,8 +371,8 @@ when the obsolete read rejects.
 
 The app profile cache owns either complete decoded entries or an indexed
 selection for a file, with one in-flight source owner. Full and indexed callers
-join acquisition but retry incompatible representations. Summary peeks preserve
-the current representation. There is a 128-file ceiling and 192 MiB budget;
+join acquisition but retry incompatible representations, and a load that no
+longer matches the file. Summary peeks preserve the current representation. There is a 128-file ceiling and 192 MiB budget;
 complete mode charges source bytes, while indexed mode estimates source metadata,
 lightweight projections/task state and provisional payload plus decoded-window
 source bytes. The legacy stats name `retainedSourceBytes` is an estimate in this

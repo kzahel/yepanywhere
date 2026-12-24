@@ -47,7 +47,8 @@ import {
  * Heap discipline (see topics/server-performance-observability.md):
  * - retained bytes are bounded by a source-byte LRU and 128-file ceiling;
  * - a file larger than the whole budget is parsed per-request, never retained;
- * - concurrent loads of one file share a single in-flight parse;
+ * - concurrent loads of one file share a single in-flight parse, unless the
+ *   file changed after that parse read it;
  * - the compact summary parse state is maintained incrementally alongside the
  *   entries so summary revalidation of a warm file needs no full re-parse.
  *
@@ -131,6 +132,16 @@ function sameFileSnapshot(left: Stats, right: Stats): boolean {
   );
 }
 
+/** Whether a load another caller started still describes the file. */
+async function isCurrentSnapshot(
+  filePath: string,
+  snapshot: ClaudeTranscriptSnapshot | null,
+): Promise<boolean> {
+  const current = await stat(filePath).catch(() => null);
+  if (!snapshot || !current) return !snapshot && !current;
+  return sameFileSnapshot(snapshot.stats, current);
+}
+
 interface LoadOptions {
   populate: boolean;
   indexed?: boolean;
@@ -138,6 +149,8 @@ interface LoadOptions {
   rebuildReason?: ClaudeFullReadReason;
   /** The source a caller indexed before finding that it had changed. */
   changedFrom?: Stats;
+  /** This caller already waited for a load that was in flight when it asked. */
+  reloading?: boolean;
 }
 
 export class ClaudeTranscriptCache {
@@ -292,8 +305,11 @@ export class ClaudeTranscriptCache {
     const pending = this.inFlight.get(filePath);
     if (pending) {
       const snapshot = await this.finishLoad(filePath, options, pending);
-      if (snapshot && !!snapshot.sourceIndex !== !!options.indexed)
-        return this.loadInternal(filePath, options);
+      if (
+        (snapshot && !!snapshot.sourceIndex !== !!options.indexed) ||
+        (!options.reloading && !(await isCurrentSnapshot(filePath, snapshot)))
+      )
+        return this.reload(filePath, options);
       return snapshot;
     }
     const token = { invalidated: false };
@@ -345,6 +361,19 @@ export class ClaudeTranscriptCache {
     this.inFlight.set(filePath, owner);
     return this.finishLoad(filePath, options, owner);
   }
+
+  /**
+   * Load again after waiting for another load. One in flight by now started
+   * after this caller asked, so it is recent enough to join without a check,
+   * and a file that never stops growing cannot keep a caller here.
+   */
+  private reload(
+    filePath: string,
+    options: LoadOptions,
+  ): Promise<ClaudeTranscriptSnapshot | null> {
+    return this.loadInternal(filePath, { ...options, reloading: true });
+  }
+
   private async finishLoad(
     filePath: string,
     options: LoadOptions,
@@ -355,7 +384,7 @@ export class ClaudeTranscriptCache {
   ): Promise<ClaudeTranscriptSnapshot | null> {
     try {
       const entry = await owner.promise;
-      if (owner.token.invalidated) return this.loadInternal(filePath, options);
+      if (owner.token.invalidated) return this.reload(filePath, options);
       if (!entry) return null;
       const snapshot = toSnapshot(entry);
       if (entry.sourceIndex)
@@ -368,14 +397,14 @@ export class ClaudeTranscriptCache {
       ) {
         if (!owner.token.invalidated && !this.inFlight.has(filePath))
           this.forget(filePath);
-        return this.loadInternal(
+        return this.reload(
           filePath,
           error instanceof TranscriptAppendMismatchError
             ? { ...options, rebuildReason: "append_unverified" }
             : options,
         );
       }
-      if (owner.token.invalidated) return this.loadInternal(filePath, options);
+      if (owner.token.invalidated) return this.reload(filePath, options);
       throw error;
     }
   }

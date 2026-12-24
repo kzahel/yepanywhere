@@ -210,6 +210,12 @@ so a client told about an append is never answered from a read that loaded the
 transcript before it. A reconnect herd costs at most the running read and one
 more per wave, and no response is kept after it is delivered.
 
+Requests for different windows run separately but meet at the reader's shared
+load of the transcript, which keeps the same promise. A Claude or Codex caller
+that joined a load takes its result only if the file is still as that load read
+it, and otherwise loads again. Antigravity history has no single file version,
+so its late callers wait for the next read.
+
 The focused session watch requests catch-up on its initial open as well as
 after a reconnect, except while initial snapshot hydration is still pending.
 The pending snapshot already closes the pre-watch interval; another full-tail

@@ -372,6 +372,34 @@ describe("ClaudeTranscriptCache", () => {
     });
   });
 
+  it("reloads for a caller that joined a load from before an append", async () => {
+    await writeFile(filePath, `${userLine("u1", null, "hello")}\n`);
+    const read = ingestion.readTranscriptFile;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reads = vi
+      .spyOn(ingestion, "readTranscriptFile")
+      .mockImplementationOnce(async (...args) => {
+        const parsed = await read(...args);
+        await held;
+        return parsed;
+      });
+    const first = cache.load(filePath);
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+    const unchanged = cache.load(filePath);
+    await appendFile(filePath, `${assistantLine("a1", "u1", "hi")}\n`);
+    const late = [cache.load(filePath), cache.load(filePath)];
+    release();
+    expect(uuids((await first)?.entries)).toContain("u1");
+    for (const load of [unchanged, ...late])
+      expect(uuids((await load)?.entries)).toEqual(["u1", "a1"]);
+    // One parse of the file, and one of the appended row for all who waited.
+    expect(cache.getStats()).toMatchObject({ full: 1, incremental: 1 });
+    reads.mockRestore();
+  });
+
   it("returns null for a missing file and drops stale state", async () => {
     await writeFile(filePath, `${userLine("u1", null, "hello")}\n`);
     await cache.load(filePath);

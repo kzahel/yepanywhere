@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as zlib from "node:zlib";
 import type { UrlProjectId } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexEntryCacheBudget } from "../../src/sessions/codex-entry-cache-budget.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { isZstdJsonlSupported } from "../../src/utils/jsonl.js";
@@ -197,6 +197,47 @@ describe("CodexSessionReader entry cache budget", () => {
     expect(codexEntries(concurrent)).toHaveLength(21);
     expect(reader.getEntryCacheStats().sessions).toBe(0);
     expect(budget.getStats().retainedEntries).toBe(0);
+  });
+
+  it("does not serve an oversized session as it was before an append", async () => {
+    const session = await createSession("budget-oversized-append", 20);
+    const reader = new CodexSessionReader({
+      sessionsDir: testDir,
+      entryCacheBudget: new CodexEntryCacheBudget({
+        maxSourceBytes: session.size - 1,
+      }),
+    });
+    const internals = reader as unknown as {
+      refreshEntryCache(options: unknown): Promise<unknown>;
+      entryReadOwners: Map<string, { joinedCallers: number }>;
+    };
+    const refresh = internals.refreshEntryCache.bind(reader);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const loaded = vi.fn();
+    vi.spyOn(internals, "refreshEntryCache").mockImplementation(
+      async (options) => {
+        const entry = await refresh(options);
+        loaded();
+        await held;
+        return entry;
+      },
+    );
+    const read = () => reader.getSession("budget-oversized-append", projectId);
+    const first = read();
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));
+    await appendFile(session.path, `${userMessageLine("appended")}\n`);
+    const late = read();
+    await vi.waitFor(() =>
+      expect(
+        internals.entryReadOwners.get("budget-oversized-append")?.joinedCallers,
+      ).toBe(1),
+    );
+    release();
+    expect(codexEntries(await first)).toHaveLength(21);
+    expect(codexEntries(await late)).toHaveLength(22);
   });
 
   // A sweep over zstd rollouts once retained ~2.6 GB of heap under a 256 MB

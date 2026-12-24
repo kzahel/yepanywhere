@@ -2335,8 +2335,8 @@ export class CodexSessionReader implements ISessionReader {
         const joined = await existingOwner.promise;
         if (
           joined?.uncached &&
-          joined.filePath === filePath &&
-          joined.startByte === startByte
+          // It may have been read before the version this caller asked for.
+          isCodexEntrySnapshot(joined, filePath, startByte, stats)
         ) {
           return this.copyEntrySnapshot(joined);
         }

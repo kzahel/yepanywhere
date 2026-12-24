@@ -26,6 +26,7 @@ import { createInboxRoutes, type InboxDeps } from "../../src/routes/inbox.js";
 import type { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
+import * as ingestion from "../../src/sessions/transcript-ingestion.js";
 import { createApp } from "../setup/create-app.js";
 import { seedRetainedCollection } from "../utils/retained-query-fixture.js";
 import {
@@ -396,9 +397,9 @@ it("reads one transcript suffix for a session-detail catch-up herd", async () =>
     sessionMetadataService: metadata,
   });
   cleanups.push(() => disposeSessionReaders());
-  const catchUp = async (after: number) => {
+  const catchUp = async (after: number, tailTurns = 5) => {
     const response = await app.request(
-      `/api/projects/${toUrlProjectId(cwd)}/sessions/${sessionId}?tailTurns=5&afterMessageId=${id(after)}`,
+      `/api/projects/${toUrlProjectId(cwd)}/sessions/${sessionId}?tailTurns=${tailTurns}&afterMessageId=${id(after)}`,
       { headers: { "X-Yep-Anywhere": "true" } },
     );
     expect(response.status).toBe(200);
@@ -482,4 +483,36 @@ it("reads one transcript suffix for a session-detail catch-up herd", async () =>
   expect(await before).toEqual([]);
   expect(await Promise.all(after)).toEqual(everyone([id(rows + 6)]));
   expect(reads).toHaveBeenCalledTimes(2);
+
+  // The same, held where every window of the file meets: its shared load. A
+  // client with another window starts its own read, which must not take it.
+  reads.mockRestore();
+  hold();
+  const parsed = vi.fn();
+  const readTranscriptFile = ingestion.readTranscriptFile;
+  const parses = vi
+    .spyOn(ingestion, "readTranscriptFile")
+    .mockImplementation(async (...args) => {
+      const range = await readTranscriptFile(...args);
+      parsed();
+      await held;
+      return range;
+    });
+  await appendFile(file, row(rows + 7));
+  const leader = catchUp(rows + 6, 6);
+  await vi.waitFor(() => expect(parsed).toHaveBeenCalledTimes(1));
+  await appendFile(file, row(rows + 8));
+  const sameWindow = [];
+  const otherWindow = [];
+  while (sameWindow.length < CLIENTS) {
+    sameWindow.push(catchUp(rows + 6, 6));
+    otherWindow.push(catchUp(rows + 6, 5));
+    await nextTurn();
+  }
+  expect(parses).toHaveBeenCalledTimes(1);
+  release();
+  const both = [id(rows + 7), id(rows + 8)];
+  expect((await leader)[0]).toBe(both[0]);
+  expect(await Promise.all(sameWindow)).toEqual(everyone(both));
+  expect(await Promise.all(otherWindow)).toEqual(everyone(both));
 });
