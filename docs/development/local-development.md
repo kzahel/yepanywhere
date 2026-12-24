@@ -65,9 +65,28 @@ pnpm typecheck        # TypeScript type checking
 pnpm test             # Unit tests for non-Android workspaces
 pnpm --filter @yep-anywhere/android test # Android unit tests
 pnpm test:e2e         # E2E tests
+pnpm worktree:open x  # Sibling worktree on branch work/x, ready to test
 pnpm references:sync  # Clone/sync upstream source to pinned provider versions
 pnpm references:check # Verify local references match pinned provider versions
 ```
+
+### Parallel worktrees
+
+```bash
+pnpm worktree:open fix-foo                    # ../yepanywhere-fix-foo on work/fix-foo
+pnpm worktree:open fix-foo --base origin/main # start from another ref (default: main)
+pnpm worktree:open --remove fix-foo           # retire it once merged
+```
+
+Opening installs dependencies and builds `@yep-anywhere/shared`, which the
+other packages need before their tests or `tsc` can run. `--skip-install`
+leaves out both. If either step fails, the worktree is kept and the command
+prints how to finish.
+
+`--remove` deletes the worktree and its branch. It refuses while the branch has
+commits missing from `main` (or `--base <ref>`) or the worktree has uncommitted
+or untracked files. `--force` discards both and prints the deleted branch's
+last commit. Ignored files, such as `.env`, are deleted without a prompt.
 
 ## Port Configuration
 
