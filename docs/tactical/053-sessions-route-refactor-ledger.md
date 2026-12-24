@@ -1,6 +1,8 @@
 # Sessions Route Refactor Ledger
 
-Status: Dormant again, 2026-11-06: the maintainer revived the session-detail
+Status: Active, 2026-12-24, for doc 058 rows 1.4 and 1.5 (below).
+
+On 2026-11-06 the maintainer revived the session-detail
 read routes (doc 058 row 1.2) and they landed as SRR-014, which moved the
 helpers those routes share with the rest of the file, and SRR-015, which moved
 the routes. SRR-016 then moved the session project-routing closures those
@@ -20,9 +22,13 @@ landed the
 metadata/seen-state registrar (row 1.6) earlier the same day. SRR-012 landed
 2026-10-27 as `06cff21d6` under
 [plan 163](163-http-independent-restart-compaction.md); its separate
-observer cleanup does not extend the move slice. The other route-registrar
-extractions (doc 058 rows 1.4-1.5) remain deferred; revive each as its own
-SRR item.
+observer cleanup does not extend the move slice.
+
+The last two route-registrar rows were revived on 2026-12-24 under
+[plan 210](210-end-of-year-housecleaning-burndown.md). Row 1.4 (restart,
+fork, clone, fork-summary, recap and retitle): SRR-027 moved the helpers
+those routes share with the rest of the file; the routes follow. Row 1.5
+(queue and input routes) is next.
 
 See also: `topics/core-service-api.md` — the sessions REST surface this
 ledger refactors is the surface that topic proposes exposing as an
@@ -31,7 +37,7 @@ extraction.
 
 See also: `topics/typescript-module-boundary-refactor.md` and
 `docs/tactical/058-typescript-module-boundary-refactor.md` — the repo-wide
-module-boundary campaign. This ledger owns the limited SRR-012 to SRR-026
+module-boundary campaign. This ledger owns the limited SRR-012 to SRR-031
 revivals and future
 `packages/server/src/routes/sessions.ts` refactors. Campaign slices touching
 that file should reopen or supersede this ledger deliberately, be tracked here
@@ -56,7 +62,8 @@ slices; Phases 2-6 do not involve this document.
 Pivot note, 2026-07-06: SRR-003 remains deferred, all other SRR items are
 done, and doc 058 rows 1.2-1.6 are deferred for now (row 1.6 later landed
 as SRR-013 on 2026-11-06, and rows 1.2 and 1.3 were revived the same day
-as SRR-014/SRR-015 and SRR-017/SRR-018). Future `sessions.ts`
+as SRR-014/SRR-015 and SRR-017/SRR-018; rows 1.4 and 1.5 followed on
+2026-12-24 as SRR-027 to SRR-031). Future `sessions.ts`
 route-registrar extraction should reopen or supersede this ledger deliberately
 rather than assuming the old narrow lane is still active.
 
@@ -101,6 +108,63 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-027: Move The Restart And Fork Helpers The Rest Of The File Shares
+
+Status: done, 2026-12-24. Accepted under [plan 210](210-end-of-year-housecleaning-burndown.md)
+(slice 11A); landed as campaign slice 1.4a in doc 058. It prepares SRR-028
+and SRR-029, which move the routes. Move-only.
+
+Destinations:
+
+- the restart transcript rendering (`truncateForRestart` through
+  `buildRestartTranscript` and `isHumanUserMessage`) and the titles read
+  from a transcript (`messageTitleCandidate`, `latestUserTitleCandidate`,
+  `truncateRestartTitle`, `deriveRestartTitle`, `deriveForkTitle`), which
+  SRR-026 kept beside it -> new
+  `packages/server/src/routes/session-restart-transcript.ts`;
+- the handoff message built around that transcript (`buildRestartHandoff`,
+  its source URL, transcript path, session-turn and queued-turn lines) and
+  `parseRestartHandoffText` -> new
+  `packages/server/src/routes/session-restart-handoff-text.ts`;
+- the turn boundaries of a fork or rewind (`providerForkBoundaryForMessage`,
+  `resolveForkAfterBoundary`, `sourceChainMessages`, `precedingChainTurn`,
+  `resolveForkBeforeBoundary`) -> new
+  `packages/server/src/routes/session-fork-boundary.ts`;
+- the factory closure `loadRestartSourceSession` -> new
+  `packages/server/src/routes/session-restart-source.ts`, inside
+  `createRestartSourceSessionLoader(deps)`;
+- the factory closure `recordNewSession` -> existing
+  `packages/server/src/sessions/session-launch-metadata.ts`, inside
+  `createNewSessionRecorder(deps)`, beside the `recordNewSessionMetadata`
+  it calls. That function has no other caller, so it lost its `export`.
+
+Line delta: `-912` lines from `sessions.ts` (5,127 -> 4,215); new modules of
+436, 212, 230 and 90 lines, and `+24` in `session-launch-metadata.ts`.
+
+Problem:
+
+The rewind and `/clearloop` commands, which stay in `sessions.ts`, use the
+fork boundaries and the source loader, and the hover-card preview refresh
+uses the loader too. The boundaries in turn use the restart transcript
+rendering. Moving the row 1.4 routes first would make their modules import
+`sessions.ts`.
+
+Implemented:
+
+- moved every function byte-identically apart from `export` on the ones
+  another module calls. The `RESTART_HANDOFF_*` limits went to the module
+  that reads each; `RESTART_HANDOFF_MAX_CHARS` bounds both the rendered
+  transcript and a supplied draft, so the handoff text module imports it;
+- `createSessionsRoutes` calls the two factories once each at the closures'
+  old positions under the same names, so call sites are unchanged. Both
+  closures are stateless and read `deps` at call time.
+
+Risk:
+
+- low. Pure functions and two stateless closures; no route moved.
+
+Verification: see doc 058's slice 1.4a landing note.
 
 ### SRR-026: The Successor Title Rules Move Below The Routes
 

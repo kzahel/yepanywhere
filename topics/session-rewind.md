@@ -598,8 +598,9 @@ Durable pointers by symbol and module; grep for the symbol.
   `sessions/normalization.ts`.
 - `sessions/turn-index.ts` — `stampTurnIndexes` (the `turnIndex` stamp
   applied by `normalizeSession` for every provider), `turnIndexOf` (used by
-  the rewind routes for the record's `N`); `routes/sessions.ts` fork and
-  rewind boundaries use the same shared predicate.
+  the rewind routes for the record's `N`); the fork and rewind
+  boundaries in `routes/session-fork-boundary.ts` use the same shared
+  predicate.
 - `sessions/pagination.ts` — the tail window backs up to a group header.
 - `metadata/SessionMetadataService.ts` — `rewindRecords`, `pendingRewind`,
   `clearloop` fields and their accessors.

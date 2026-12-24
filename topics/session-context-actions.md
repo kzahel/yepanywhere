@@ -159,7 +159,8 @@ receipts are in
 ## Handoff and synthetic-turn replay
 
 Current validated mechanism: the scripted template handoff
-(`buildRestartHandoff` in `packages/server/src/routes/sessions.ts`) —
+(`buildRestartHandoff` in
+`packages/server/src/routes/session-restart-handoff-text.ts`) —
 one bounded user message carrying source-session metadata, recent
 transcript, any compact summary, and still-queued turns. The originally
 planned agent-summarization hook was dropped at first: the template plus

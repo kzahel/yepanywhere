@@ -269,7 +269,8 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.3 | Done 2026-11-06 as SRR-017/SRR-018 | Start/create/resume/reactivate routes | Extract new-session, two-phase create, resume, and reactivation handlers, in the two sub-slices below. | Deferred 2026-07-06 with the sessions route-registrar lane; revived through doc 053 at the maintainer's request. Preserve provider selection, YA-visible session ids, executor persistence, queue-full behavior, durable creation recovery, and remote sync behavior. |
 | 1.3a | Done 2026-11-06 as SRR-017 | Start/resume helpers shared with the rest of `sessions.ts` | Move the launch body types and parsers, the start-result guards, the sandbox request settings, `resolveCompactModelSettings`, and the `creationForRequest`/`creationAcceptance` and `getGlobalInstructions`/`buildResumeLaunch` closures (as `createSessionCreationRequests(deps)` and `createSessionLaunchSettings(deps)`) into domain modules. | Preflight for 1.3b: the routes share no factory state, but these are also used by restart, stale-handoff, fork, fork-summary, clone, recap, retitle, `PUT .../mode`, the message route, `/clearloop` and the recovered-queue deps, so they cannot move with the routes without a back-import. Call sites unchanged. Tier 2. |
 | 1.3b | Done 2026-11-06 as SRR-018 | Start/resume/reactivate route registrars | Move the two session-creation `POST`s with `ensureDetachedProjectPath`, and resume plus the reactivate admission middleware and `POST` with `parseOptionalReactivateSessionBody`, `REACTIVATE_SHOW_THINKING_OPTIONS` and `isPermissionRules` (used only by these routes), into registrars called at the old position. | Tier 3 plus `pnpm test:e2e:sdk`: creation and reactivation cross project-queue admission. Landed as `registerSessionCreationRoutes` and `registerSessionResumeRoutes`, called back to back at the old position; `creationAcceptance`, `getGlobalInstructions` and `buildResumeLaunch` are a `closures` parameter. |
-| 1.4 | Deferred 2026-07-06 | Restart/fork/recap/retitle routes | Extract restart, fork, recap, fork-summary, and retitle flows; propose as an SRR item first if revived. | Deferred with the sessions route-registrar lane. Higher risk; preserve handoff/fork semantics and recap background behavior if revived. |
+| 1.4 | In progress 2026-12-24 | Restart/fork/clone/recap/retitle routes | Extract restart, fork, clone, fork-summary, recap, and retitle flows, in the three sub-slices below. | Deferred 2026-07-06 with the sessions route-registrar lane; revived through doc 053 under [plan 210](210-end-of-year-housecleaning-burndown.md). Handoff and fork semantics and recap background behavior are unchanged. |
+| 1.4a | Done 2026-12-24 as SRR-027 | Restart/fork helpers shared with the rest of `sessions.ts` | Move the restart transcript rendering and titles, the handoff text, the fork boundaries, and the `loadRestartSourceSession` and `recordNewSession` closures (as `createRestartSourceSessionLoader(deps)` and `createNewSessionRecorder(deps)`) into domain modules. | Preflight for 1.4b and 1.4c: rewind and `/clearloop` use the fork boundaries and the source loader, and the preview refresh the loader, so they cannot move with the routes without a back-import. Call sites unchanged. Tier 2. |
 | 1.5 | Deferred 2026-07-06 | Queue/deferred routes | Extract message queue, deferred patient queue, steer/cancel, pending input, and mode routes. Builds on SRR-005 (recovered queue helpers, done in doc 053). | Deferred with the sessions route-registrar lane. Queue timers and idle ownership are load-bearing; read architecture mandates and run `test:e2e:sdk` if revived. |
 | 1.6 | Done 2026-11-06 as SRR-013 | Metadata/notifications routes | Move mark-seen (both verbs), notifications last-seen, debug metadata and the metadata `PUT` (archive/star included) into `session-metadata-routes.ts` as `registerSessionMetadataRoutes`, called at the old position. Builds on SRR-009 (metadata patch parsing). | Revived through doc 053 as SRR-013. Byte-identical block; event-bus emissions and the archive stop boundary unchanged. The session-detail metadata `GET` stays with row 1.2. |
 | 1.7 | Done 2026-07-06 | `routes/settings.ts` parser split | Move settings parsers/discovery helpers out of the route factory. | Moved parser/discovery helpers into `settings-parsers.ts`; route factory still owns endpoints, callbacks, config precedence, and response shapes. |
@@ -494,6 +495,49 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.4a — Restart And Fork Shared Helpers (Landed 2026-12-24, this commit)
+
+Tracked in doc 053 as SRR-027; it prepares slices 1.4b and 1.4c.
+
+Moved:
+- The restart transcript rendering and the titles read from it -> new
+  `packages/server/src/routes/session-restart-transcript.ts`.
+- `parseRestartHandoffText`, `buildRestartHandoff` and the lines it formats
+  -> new `packages/server/src/routes/session-restart-handoff-text.ts`.
+- `providerForkBoundaryForMessage`, `resolveForkAfterBoundary`,
+  `sourceChainMessages`, `precedingChainTurn` and
+  `resolveForkBeforeBoundary` -> new
+  `packages/server/src/routes/session-fork-boundary.ts`.
+- `loadRestartSourceSession` -> `createRestartSourceSessionLoader(deps)` in
+  new `packages/server/src/routes/session-restart-source.ts`.
+- `recordNewSession` -> `createNewSessionRecorder(deps)` in
+  `packages/server/src/sessions/session-launch-metadata.ts`.
+Signature conversions (closure -> parameter):
+- The two closures read a factory parameter `deps`, typed as
+  `RestartSourceSessionDeps` and as the metadata service and event bus.
+  `createSessionsRoutes` calls each factory once at the closure's old
+  position, so call sites are unchanged.
+- `recordNewSessionMetadata` lost its `export`; only its own module calls it.
+Behavior changes:
+- None.
+Verification:
+- Tier 1: server `tsc --noEmit`; Biome lint and format on the changed files;
+  `git diff --check`; every moved block checked as an exact substring of its
+  new module; the registration sequence of `createSessionsRoutes`, with the
+  new registrars inlined, equals the pre-slice one (38 entries: routes,
+  registrars and the two runner hooks); the 46 server test files that call
+  these routes, through `run-with-safe-home.js`: 733 passed, 17 skipped
+  (one sandboxed clone file and five native-app files, which skip on this
+  host), no failures.
+- Tier 2: root `pnpm lint` (zero warnings, including the line, complexity,
+  cast, timer, sync-I/O and dead-code checks), `pnpm format:check` and
+  `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  the whole series before it merges, under plan 210's execution discipline.
+- Budget: `sessions.ts` 5,127 -> 4,215.
+Follow-ups recorded:
+- None.
 
 ### Slice 3.13 — Codex Visualize Markdown marker (2026-12-14)
 

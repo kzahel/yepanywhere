@@ -4,9 +4,11 @@ Topic: restart-handoff-template
 
 The text a fresh session receives as its first user message when a running
 session is restarted or handed off. Built server-side by
-`buildRestartHandoff` / `buildRestartTranscript` in
-`packages/server/src/routes/sessions.ts`, seeded via `startSession` from the
-`POST /projects/:projectId/sessions/:sessionId/restart` route (handoff mode).
+`buildRestartHandoff` in
+`packages/server/src/routes/session-restart-handoff-text.ts` and
+`buildRestartTranscript` in `session-restart-transcript.ts` beside it,
+seeded via `startSession` from the `POST
+/projects/:projectId/sessions/:sessionId/restart` route (handoff mode).
 
 Distinct from two neighbours:
 - **fork** mode copies the real provider transcript into a new session; it does
