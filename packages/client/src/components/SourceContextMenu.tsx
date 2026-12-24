@@ -457,7 +457,7 @@ export function SourceContextMenu({
   const focusInsideRef = useRef(false);
 
   // A row's hover tooltip is normally still up when its context menu opens, and
-  // the pointer then holds still over the menu. See FilePathContextMenu.
+  // the pointer then holds still over the menu. See ResourceContextMenu.
   useEffect(() => beginTooltipSuppression(), []);
 
   // A pointer-opened menu has no trigger for the menu to return focus to, so

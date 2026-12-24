@@ -84,7 +84,6 @@ export const PlainFailureSchema = z.union([
   string.transform((content) => ({ content })),
   z.object({ content: string }),
 ]);
-export type PlainFailure = z.output<typeof PlainFailureSchema>;
 const highlight = {
   _highlightedContentHtml: optionalString,
   _highlightedLanguage: optionalString,

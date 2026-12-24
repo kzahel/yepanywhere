@@ -117,7 +117,7 @@ function captureCrashContext(): CrashContext {
   };
 }
 
-export function formatClientCrashDiagnostic(
+function formatClientCrashDiagnostic(
   error: Error | null,
   errorInfo: ErrorInfo | null,
   context: CrashContext | null,
@@ -151,7 +151,7 @@ export function formatClientCrashDiagnostic(
   return lines.join("\n");
 }
 
-export function buildClientCrashIssueUrl(
+function buildClientCrashIssueUrl(
   error: Error | null,
   diagnostic: string,
 ): string {

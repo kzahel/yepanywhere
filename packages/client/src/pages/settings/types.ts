@@ -11,7 +11,7 @@ export interface SettingsCategory {
  * answer for a server without it: the category leaves the list and search,
  * and a typed URL shows `unsupportedMessage` without mounting the pane.
  */
-export interface SettingsCategoryRequirement {
+interface SettingsCategoryRequirement {
   /** Server capability names; the pane is served when any one is present. */
   anyCapability: readonly string[];
   /** Shown in place of the pane on a server with none of them. */

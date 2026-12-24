@@ -30,7 +30,7 @@ const setMenuOpen = () => {};
  * current source: a session id that collides across hosts cannot borrow the
  * current host's questions, local reply records or server version.
  */
-export interface SessionAsyncQuestionsSource {
+interface SessionAsyncQuestionsSource {
   sourceKey: string;
   row: SessionCollectionRecord | null;
   /** Route state for question navigation, such as the row's relay host. */

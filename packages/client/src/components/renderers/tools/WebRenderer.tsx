@@ -33,9 +33,7 @@ const MAX_TOOLTIP_PAGES = 20;
  * collapsed preview mirrors the shell-output affordances (first-N-lines
  * clip, tail tooltip, +N badge, copy button, click-for-full-content modal).
  */
-export type WebInput = import("zod").z.output<
-  typeof toolDisplayContracts.Web.input
->;
+type WebInput = import("zod").z.output<typeof toolDisplayContracts.Web.input>;
 type WebResult = import("zod").z.output<typeof toolDisplayContracts.Web.result>;
 type CodexWebRunResult = Exclude<WebResult, string>;
 type CodexWebRunPage = CodexWebRunResult["pages"][number];

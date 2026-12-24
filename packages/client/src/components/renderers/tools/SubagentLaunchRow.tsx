@@ -25,11 +25,7 @@ import {
 } from "./subagentLaunchCall";
 
 /** The child's answer as ordinary transcript prose. */
-export function SubagentAnswer({
-  answer,
-}: {
-  answer: readonly ContentBlock[];
-}) {
+function SubagentAnswer({ answer }: { answer: readonly ContentBlock[] }) {
   const { projectPath } = useSessionMetadata();
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
   const toggleThinkingExpanded = useCallback(

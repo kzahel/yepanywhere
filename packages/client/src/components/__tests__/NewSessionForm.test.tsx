@@ -481,12 +481,6 @@ vi.mock("../../hooks/useModelSettings", () => ({
         : `on:${modelSettingsState.effortLevel}`,
   getModelSetting: () => "opus",
   getShowThinkingSetting: () => "default",
-  EFFORT_LEVEL_OPTIONS: [
-    { value: "low", label: "Low", description: "Fastest responses" },
-    { value: "medium", label: "Medium", description: "Moderate thinking" },
-    { value: "high", label: "High", description: "Deep reasoning" },
-    { value: "max", label: "Max", description: "Maximum effort" },
-  ],
 }));
 
 vi.mock("../../hooks/useProviderDescriptors", () => ({

@@ -70,7 +70,7 @@ import {
   FileDiffLinkCluster,
 } from "./FileDiffViewLinks";
 import {
-  FilePathContextMenu,
+  ResourceContextMenu,
   type FileViewPresentation,
   type ResourceDownload,
   supportsSourceAndPreview,
@@ -508,7 +508,7 @@ export const FilePathLink = memo(function FilePathLink({
         )}
       </FileDiffLinkCluster>
       {contextMenu && (
-        <FilePathContextMenu
+        <ResourceContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           canStartNewSession={publicShareContext === null}

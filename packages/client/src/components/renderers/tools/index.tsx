@@ -76,7 +76,6 @@ const registeredTools = {
   [K in ToolDisplayName]: CheckedToolDefinition & { readonly tool: K };
 };
 export const toolDefinitions = Object.values(registeredTools);
-export type RegisteredToolName = keyof typeof registeredTools;
 const definitions = new Map<string, CheckedToolDefinition>(
   toolDefinitions.map((definition) => [definition.tool, definition]),
 );

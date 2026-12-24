@@ -312,7 +312,7 @@ export function routerPoolMembers(
  * aliases), pick a concrete model this pool can run along with its compatible
  * members so the user can choose the pool first instead of hitting a dead end.
  */
-export function routerPoolFallbackModel(
+function routerPoolFallbackModel(
   data: AgentAuthRouterOverview | null,
   poolId: string,
   provider: string | null,

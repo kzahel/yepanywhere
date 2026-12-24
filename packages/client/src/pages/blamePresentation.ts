@@ -1,8 +1,8 @@
 import type { GitBlameLine } from "@yep-anywhere/shared";
 
-export const BLAME_AUTHOR_COLOR_SLOT_COUNT = 360;
+const BLAME_AUTHOR_COLOR_SLOT_COUNT = 360;
 
-export interface BlameRenderRow {
+interface BlameRenderRow {
   content: string;
   index: number;
   line: GitBlameLine | undefined;

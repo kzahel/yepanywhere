@@ -62,7 +62,7 @@ interface PendingSessionDomLingerSwap {
   targetKey: string;
 }
 
-export interface SessionDomLingerRenderSignal {
+interface SessionDomLingerRenderSignal {
   current: boolean;
   activationVersion?: number;
   supportsCompaction: boolean;
@@ -247,7 +247,7 @@ function readSessionRouteFromPathname(
     : null;
 }
 
-export interface SessionDomLingerHostState {
+interface SessionDomLingerHostState {
   onSessionNavigate: (intent: SessionNavigationIntent) => void;
   renderRouteStack: (foreground: ReactNode) => ReactNode;
 }

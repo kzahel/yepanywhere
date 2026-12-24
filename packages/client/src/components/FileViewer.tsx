@@ -125,7 +125,7 @@ import { FileViewerPathBreadcrumbs } from "./FileViewerPathBreadcrumbs";
 import { PublicFileShareButton } from "./PublicFileShareButton";
 import { PublicFileShareModal } from "./PublicFileShareModal";
 import {
-  FilePathContextMenu,
+  ResourceContextMenu,
   type FileViewPresentation,
   supportsSourceAndPreview,
   localSourceTarget,
@@ -2255,7 +2255,7 @@ export const FileViewer = memo(function FileViewer({
         />
       )}
       {contextMenu && (
-        <FilePathContextMenu
+        <ResourceContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           canStartNewSession={publicShareContext === null}

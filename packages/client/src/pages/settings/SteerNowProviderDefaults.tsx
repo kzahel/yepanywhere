@@ -37,7 +37,7 @@ export function useSupportsSteerNowProviderDefaults(): boolean {
  * (stored as an absent key), or force on/off. The Message delivery pane and
  * the provider's own settings row render this same control.
  */
-export function SteerNowProviderDefaultRow({
+function SteerNowProviderDefaultRow({
   provider,
   globalDefault,
   searchable = true,
@@ -98,7 +98,7 @@ export function SteerNowProviderDefaultRow({
 }
 
 /** Providers whose composer offers the "now" toggle. */
-export function useSteerNowProviders(): ProviderInfo[] {
+function useSteerNowProviders(): ProviderInfo[] {
   const { providers } = useProviders();
   return providers.filter(providerSupportsSteerNow);
 }

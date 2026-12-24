@@ -47,12 +47,12 @@ import {
  * One row of the vhost table. Port and file rows are saved to separate lists,
  * so a server or client that predates file rows never sees one as a port row.
  */
-export type VhostDraft =
+type VhostDraft =
   | (ArtifactVhost & { kind: "port" })
   | (ArtifactVhostSite & { kind: "files" });
 type EditableVhost = VhostDraft & { id: number };
 
-export function vhostDrafts(status: {
+function vhostDrafts(status: {
   vhosts?: ArtifactVhost[];
   vhostSites?: ArtifactVhostSite[];
 }): VhostDraft[] {
@@ -80,7 +80,7 @@ function savedRow(status: ArtifactViewerStatus, row: VhostDraft): boolean {
  * A file row's address: public when a public root is configured, else the
  * local name; a private row carries its app bearer.
  */
-export function vhostSiteUrl(
+function vhostSiteUrl(
   row: Pick<ArtifactVhostSite, "name" | "public">,
   status: Pick<ArtifactViewerStatus, "vhostPublicRoot" | "localOrigin">,
   tokens: Record<string, string | null> | undefined,

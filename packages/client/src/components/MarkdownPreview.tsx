@@ -98,7 +98,7 @@ export function combineDensityOffsets(
   };
 }
 
-export function getMarkdownPreviewStyle({
+function getMarkdownPreviewStyle({
   fontSizeOffsetPx = 0,
   verticalSpacingOffsetPx = 0,
 }: MarkdownPreviewDensityOffsets = {}): MarkdownPreviewStyle {

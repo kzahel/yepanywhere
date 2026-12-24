@@ -58,7 +58,7 @@ import { useWiderConversationActivityPreviews } from "../hooks/useWiderConversat
 import { useRenderedTranscriptMessages } from "../hooks/useRenderedTranscriptMessages";
 import { useMessageListIsearch } from "../hooks/useMessageListIsearch";
 import { useSearchMatchHighlight } from "../hooks/useSearchMatchHighlight";
-import { useMessageListSelectionQuote } from "../hooks/useMessageListSelectionQuote";
+import { useSelectionActions } from "../hooks/useMessageListSelectionQuote";
 import { useRelativeNow, useSecondNow } from "../hooks/useRelativeNow";
 import { useRecentProjectPathLinks } from "../hooks/useRecentProjectPathLinks";
 import { useTranscriptRenderWindow } from "../hooks/useTranscriptRenderWindow";
@@ -2226,7 +2226,7 @@ export const MessageList = memo(function MessageList({
     mobileSelectionActions,
     floatingSelectionActions,
     selectionContextMenu,
-  } = useMessageListSelectionQuote({
+  } = useSelectionActions({
     containerRef,
     inert,
     onQuoteSelection,

@@ -31,7 +31,7 @@ export interface NestedSidebarSessionSections<T> {
 const EMPTY_CHILDREN_MAP: ReadonlyMap<string, readonly never[]> = new Map();
 const EMPTY_PARENT_MAP: ReadonlyMap<string, string> = new Map();
 
-export function sessionCollectionRecordsToSidebarSessionItems(
+function sessionCollectionRecordsToSidebarSessionItems(
   records: readonly SessionCollectionRecord[],
   inboxRowDetails?: ReadonlyMap<string, InboxRowDetails>,
 ): SidebarNestableSession[] {
@@ -150,7 +150,7 @@ export function isNestedCreatedSessionAlive(
  * 2 = idle with unread updates
  * 3 = idle and read
  */
-export function nestedCreatedSessionTier(
+function nestedCreatedSessionTier(
   session: Pick<
     SidebarNestableSession,
     | "pendingInputType"

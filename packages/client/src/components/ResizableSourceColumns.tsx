@@ -99,7 +99,7 @@ export function calculateSourceAutoFilesWidth({
  * scrollbar. Paths stretch to fill their row, so their demand is read from the
  * text itself rather than the element. Returns 0 when no row is rendered.
  */
-export function measureSourceFilesFit(column: HTMLElement): number {
+function measureSourceFilesFit(column: HTMLElement): number {
   const columnWidth = column.getBoundingClientRect().width;
   const range = document.createRange();
   let fit = 0;

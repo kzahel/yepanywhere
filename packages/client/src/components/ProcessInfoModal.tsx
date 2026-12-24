@@ -24,7 +24,6 @@ import { SessionTitleDetails } from "./SessionTitleDetails";
 import { SessionRelationshipsSection } from "./SessionRelationshipsSection";
 import type { RouterBinding } from "./RouterPoolSelector";
 import { Banner } from "./ui/Banner";
-import { Modal } from "./ui/Modal";
 
 interface ProcessInfo {
   id: string;
@@ -77,10 +76,6 @@ interface ProcessInfoBodyProps {
   sessionStreamConnected: boolean;
   /** Timestamp of last SSE activity for this session */
   lastSessionEventAt?: string | null;
-}
-
-interface ProcessInfoModalProps extends ProcessInfoBodyProps {
-  onClose: () => void;
 }
 
 function formatThinkingConfig(
@@ -811,14 +806,5 @@ export function ProcessInfoBody({
         </Section>
       )}
     </div>
-  );
-}
-
-export function ProcessInfoModal({ onClose, ...rest }: ProcessInfoModalProps) {
-  const { t } = useI18n();
-  return (
-    <Modal title={t("processInfoTitle")} onClose={onClose}>
-      <ProcessInfoBody {...rest} onRelationshipNavigate={onClose} />
-    </Modal>
   );
 }

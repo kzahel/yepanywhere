@@ -155,9 +155,7 @@ function supportsKeyboardInput(deviceType?: DeviceType): boolean {
   );
 }
 
-export function mapKeyboardEventToAndroidKey(
-  event: KeyboardEventLike,
-): string | null {
+function mapKeyboardEventToAndroidKey(event: KeyboardEventLike): string | null {
   if (event.isComposing) return null;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
 

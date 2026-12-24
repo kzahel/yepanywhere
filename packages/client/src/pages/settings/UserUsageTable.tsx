@@ -39,7 +39,7 @@ const MINUTE_MS = 60 * 1000;
 const NO_FIGURE = "—";
 
 /** Interaction time as a short phrase: "3h 20m", "45m", "under a minute". */
-export function formatActiveTime(ms: number, t: Translate): string {
+function formatActiveTime(ms: number, t: Translate): string {
   if (ms <= 0) return t("userUsageNone" as never);
   const hours = Math.floor(ms / HOUR_MS);
   const minutes = Math.round((ms % HOUR_MS) / MINUTE_MS);

@@ -144,7 +144,7 @@ export function formatRevisionAge(
   return `${Math.floor(days / 365)}y ago`;
 }
 
-export function formatRevisionTooltip(commit: GitFileRevisionCommit): string {
+function formatRevisionTooltip(commit: GitFileRevisionCommit): string {
   const absoluteTime = new Date(commit.authorDate).toLocaleString();
   const message = `${commit.message}${commit.messageTruncated ? "\n..." : ""}`;
   return `${commit.authorName}\n${absoluteTime}\n\n${message}`;

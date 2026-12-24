@@ -16,7 +16,7 @@ import { Popover } from "./ui/Popover";
 import type { PopoverRect } from "./ui/popoverPosition";
 
 /** A folder path's parent in the same form, or null at a root we can name. */
-export function parentFolderPath(folder: string): string | null {
+function parentFolderPath(folder: string): string | null {
   if (folder === "" || folder === "/" || folder === "~") return null;
   const trimmed = folder.replace(/\/+$/, "");
   const slash = trimmed.lastIndexOf("/");
@@ -25,7 +25,7 @@ export function parentFolderPath(folder: string): string | null {
 }
 
 /** A child of `folder`, in the folder's own relative or absolute form. */
-export function childPath(folder: string, name: string): string {
+function childPath(folder: string, name: string): string {
   if (folder === "") return name;
   return folder.endsWith("/") ? `${folder}${name}` : `${folder}/${name}`;
 }

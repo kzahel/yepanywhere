@@ -15,7 +15,7 @@ import { IconButton } from "../../ui/Button";
 /** Character budget per preview line. CSS height clipping counts wrapped
  * visual lines; this only bounds how much text enters the DOM, so it must
  * exceed any plausible visual line width. */
-export const PREVIEW_MAX_CHARS_PER_LINE = 320;
+const PREVIEW_MAX_CHARS_PER_LINE = 320;
 
 export function getPreviewLimits(lineCount: number): {
   maxLines: number;

@@ -244,7 +244,7 @@ export function SessionViewerTranscriptGate({
   return renderedChildrenRef.current;
 }
 
-export function SessionManagedViewerHost({
+function SessionManagedViewerHost({
   sessionId,
   inactive = false,
   rightPaneTarget,

@@ -108,13 +108,7 @@ export function getInboxRowActivity(
 }
 
 /** A tap-to-open explanation of a section, so it works without hover. */
-export function InboxSectionHelp({
-  title,
-  text,
-}: {
-  title: string;
-  text: string;
-}) {
+function InboxSectionHelp({ title, text }: { title: string; text: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);

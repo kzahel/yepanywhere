@@ -65,11 +65,11 @@ export interface TabsProps<T extends string> {
   ref?: Ref<HTMLDivElement>;
 }
 
-export function tabId(tabsId: string, value: string) {
+function tabId(tabsId: string, value: string) {
   return `${tabsId}-tab-${value}`;
 }
 
-export function tabPanelId(tabsId: string, value: string) {
+function tabPanelId(tabsId: string, value: string) {
   return `${tabsId}-panel-${value}`;
 }
 

@@ -17,7 +17,7 @@ import type { SourceTransport } from "../../lib/transport";
  * `limited` hit a cache cap, so its text is gone and it cannot resume; `failed`
  * reports its message through the entry's `partial` and `diagnostics`.
  */
-export type ScanPhase =
+type ScanPhase =
   | { kind: "seeded"; seed: SessionScan }
   | { kind: "acquiring"; cursor?: string; tail?: string; fromTail: boolean }
   | { kind: "done"; tail?: string }
@@ -42,8 +42,8 @@ export interface SessionScan {
 
 export const MIN_TURN_SEARCH_QUERY_LENGTH = 1;
 export const MAX_CACHED_MATCHES_PER_SESSION = 1024;
-export const MAX_CACHED_SEARCH_TEXT_BYTES_PER_SESSION = 2 * 1024 * 1024;
-export const MAX_CACHED_SEARCH_TEXT_BYTES_PER_SCAN = 32 * 1024 * 1024;
+const MAX_CACHED_SEARCH_TEXT_BYTES_PER_SESSION = 2 * 1024 * 1024;
+const MAX_CACHED_SEARCH_TEXT_BYTES_PER_SCAN = 32 * 1024 * 1024;
 
 /** No further read will change this session's rows for the revision it holds. */
 export function scanDone(entry: SessionScan) {
@@ -85,7 +85,7 @@ const matchBytes = (match: SessionContentMatch) =>
 const yieldToTimer = () =>
   new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-export function refineMatch(match: SessionContentMatch, query: string) {
+function refineMatch(match: SessionContentMatch, query: string) {
   if (match.searchText === undefined) return undefined;
   const text = normalizeSearchPreviewText(match.searchText)
     .replace(/\s+/g, " ")

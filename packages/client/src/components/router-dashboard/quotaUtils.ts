@@ -5,7 +5,7 @@ import type {
 } from "@yep-anywhere/shared/agent-auth-router";
 
 export const QUOTA_STALE_MS = 15 * 60_000;
-export const FABLE_QUOTA_BUCKET = "seven_day_fable";
+const FABLE_QUOTA_BUCKET = "seven_day_fable";
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const LOGIN_EXPIRING_SOON_MS = 7 * DAY_MS;
@@ -138,7 +138,7 @@ export type ResetUrgency =
   | "expired"
   | "unknown";
 
-export const RESET_URGENCY_ORDER: readonly ResetUrgency[] = [
+const RESET_URGENCY_ORDER: readonly ResetUrgency[] = [
   "day",
   "week",
   "fortnight",
@@ -147,7 +147,7 @@ export const RESET_URGENCY_ORDER: readonly ResetUrgency[] = [
   "unknown",
 ];
 
-export function resetUrgency(
+function resetUrgency(
   expiresAt: string | null,
   now = Date.now(),
 ): ResetUrgency {
@@ -182,7 +182,7 @@ export interface AccountLimitReset extends AgentAuthRouterLimitReset {
   account: OverviewAccount;
 }
 
-export function collectAccountResets(
+function collectAccountResets(
   accounts: readonly OverviewAccount[],
 ): AccountLimitReset[] {
   const rows = accounts.flatMap((account) =>

@@ -16,7 +16,7 @@ type RendezChoice = "on" | "inherit" | "off";
 
 const CHOICES: RendezChoice[] = ["on", "inherit", "off"];
 
-export interface RendezProject {
+interface RendezProject {
   path: string;
   name: string;
 }

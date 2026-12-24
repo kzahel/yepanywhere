@@ -1084,10 +1084,3 @@ export function mayHaveFixedFontRichContent(sourceText: string): boolean {
     sourceText,
   );
 }
-
-export function hasFixedFontRichContent(
-  sourceText: string,
-  options: RenderOptions = {},
-): boolean {
-  return renderFixedFontRichContent(sourceText, options).changed;
-}

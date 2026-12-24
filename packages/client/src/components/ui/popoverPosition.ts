@@ -1,5 +1,5 @@
 export type PopoverSide = "bottom" | "top" | "right" | "left";
-export type PopoverAlign = "start" | "center" | "end";
+type PopoverAlign = "start" | "center" | "end";
 export type PopoverPlacement =
   | PopoverSide
   | `${PopoverSide}-${"start" | "end"}`;

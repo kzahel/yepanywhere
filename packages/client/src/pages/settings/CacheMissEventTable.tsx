@@ -36,7 +36,7 @@ function isCacheMiss(event: CacheMissBillingRecord): boolean {
   return event.outcome !== "expected-cache-hit";
 }
 
-export function groupCacheMissEvents(
+function groupCacheMissEvents(
   events: CacheMissBillingRecord[],
   unknownModel: string,
 ): EventGroup[] {

@@ -4,7 +4,7 @@ import styles from "./PublicShareInventory.module.css";
 import { Banner } from "./ui/Banner";
 import { IconButton } from "./ui/Button";
 
-export interface PublicShareRowAction {
+interface PublicShareRowAction {
   disabled?: boolean;
   label: string;
   onClick: () => void;

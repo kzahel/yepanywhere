@@ -4,7 +4,7 @@ import type { BtwToolbarMode } from "../lib/btwAsideRouting";
 import { formatCompactRelativeAge, parseTimestampMs } from "../lib/messageAge";
 type ToolbarTranslate = ReturnType<typeof useI18n>["t"];
 
-export type LivenessTone = "ok" | "warn" | "danger" | "muted";
+type LivenessTone = "ok" | "warn" | "danger" | "muted";
 
 export interface LivenessDisplay {
   prefix: string;

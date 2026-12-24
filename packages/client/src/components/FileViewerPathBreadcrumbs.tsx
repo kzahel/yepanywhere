@@ -18,7 +18,7 @@ import { writeClipboardText } from "../lib/clipboard";
 import { normalizePathSeparators } from "../lib/text";
 import { buildProjectFileViewUrl } from "./FileDiffViewLinks";
 import {
-  FilePathContextMenu,
+  ResourceContextMenu,
   useStartNewSessionFromFileAction,
 } from "./FileResourceActions";
 import { FolderListPopover, sortFolderEntries } from "./FolderListPopover";
@@ -245,7 +245,7 @@ function ListablePathBreadcrumbs({
         />
       ) : null}
       {menu ? (
-        <FilePathContextMenu
+        <ResourceContextMenu
           x={menu.x}
           y={menu.y}
           folder

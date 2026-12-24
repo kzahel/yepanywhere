@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { toolDisplayContracts } from "../toolDisplayContracts";
 
 type Contracts = typeof toolDisplayContracts;
-export type Fixture<K extends keyof Contracts> = {
+type Fixture<K extends keyof Contracts> = {
   input: z.input<Contracts[K]["input"]>;
   result:
     | z.input<Contracts[K]["result"]>

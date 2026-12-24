@@ -20,7 +20,7 @@ import { Popover } from "../ui/Popover";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import styles from "./SessionSearch.module.css";
 
-export function CheckIcon({ size = 18 }: { size?: number }) {
+function CheckIcon({ size = 18 }: { size?: number }) {
   return (
     <svg
       width={size}

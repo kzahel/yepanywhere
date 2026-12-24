@@ -51,7 +51,7 @@ async function productionSources(directory: string): Promise<string[]> {
   return files;
 }
 
-export function scanFieldSource(file: string, text: string): FieldElement[] {
+function scanFieldSource(file: string, text: string): FieldElement[] {
   const source = ts.createSourceFile(
     file,
     text,

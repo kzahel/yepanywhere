@@ -81,7 +81,6 @@ import {
   readBlobText,
 } from "../lib/localResourceContentTypes";
 import {
-  FilePathContextMenu,
   ResourceContextMenu,
   type FileViewPresentation,
   supportsSourceAndPreview,
@@ -976,7 +975,7 @@ function LocalResourceContextMenu({
   };
 
   return (
-    <FilePathContextMenu
+    <ResourceContextMenu
       x={contextMenu.x}
       y={contextMenu.y}
       canStartNewSession={

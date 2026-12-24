@@ -37,24 +37,7 @@ export type AskUserQuestionInput = z.output<
 export type AskUserQuestionResult = z.output<
   typeof schemas.AskUserQuestionDisplayResultSchema
 >;
-export type ExitPlanModeInput = z.output<
-  typeof schemas.ExitPlanModeDisplayInputSchema
->;
-export type ExitPlanModeResult = z.output<
-  typeof schemas.ExitPlanModeDisplayResultSchema
->;
-export type UpdatePlanInput = z.output<
-  typeof schemas.UpdatePlanDisplayInputSchema
->;
-export type UpdatePlanResult = z.output<
-  typeof schemas.UpdatePlanDisplayResultSchema
->;
-export type WriteStdinInput = z.output<
-  typeof schemas.WriteStdinDisplayInputSchema
->;
-export type WriteStdinResult = z.output<
-  typeof schemas.WriteStdinDisplayResultSchema
->;
+type UpdatePlanInput = z.output<typeof schemas.UpdatePlanDisplayInputSchema>;
 export type BashOutputInput = z.output<
   typeof schemas.BashOutputDisplayInputSchema
 >;
@@ -89,7 +72,6 @@ export type Question = z.output<typeof schemas.QuestionDisplaySchema>;
 export type Todo = z.output<typeof schemas.TodoDisplaySchema>;
 export type UpdatePlanStep = NonNullable<UpdatePlanInput["plan"]>[number];
 export type GrepMatch = NonNullable<GrepResult["matches"]>[number];
-export type GrepMatchRange = NonNullable<GrepMatch["ranges"]>[number];
 export interface ToolSummaryContext {
   projectPath?: string | null;
   /** Counts to report when this result's body was trimmed. */

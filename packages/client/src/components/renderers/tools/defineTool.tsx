@@ -17,7 +17,7 @@ import {
   type DisplayStatus,
 } from "./prepareDisplay";
 import { toolDisplayDiagnostics } from "./displayDiagnostics";
-export type { DisplayRecord, DisplayStatus } from "./prepareDisplay";
+export type { DisplayRecord } from "./prepareDisplay";
 export { toolDisplayDiagnostics } from "./displayDiagnostics";
 
 type ToolDisplayContext = Omit<RenderContext, "toolUseResult" | "getToolUse">;

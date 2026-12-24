@@ -11,7 +11,7 @@ import {
   LAST_ACTIVITY_TEXT_PREFIX_THRESHOLD_MS,
   type LivenessDisplay,
 } from "./composerToolbarStatus";
-export type { LivenessTone, LivenessDisplay } from "./composerToolbarStatus";
+export type { LivenessDisplay } from "./composerToolbarStatus";
 import { messageInputToolbarStateClasses } from "./composerStateClasses";
 import voiceStyles from "./VoiceInputButton.module.css";
 import attachStyles from "./AttachmentButton.module.css";

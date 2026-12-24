@@ -27,7 +27,7 @@ export function getEmbeddedMediaKind(
  * ancestor, for one — and substitutes a cross-origin error page, which reads
  * as no document.
  */
-export function framedPdfDisplayed(frame: HTMLIFrameElement): boolean {
+function framedPdfDisplayed(frame: HTMLIFrameElement): boolean {
   try {
     return frame.contentDocument?.contentType === "application/pdf";
   } catch {

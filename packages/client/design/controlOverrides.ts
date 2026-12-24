@@ -35,10 +35,10 @@ export const BUTTON_CONTROLS = new Set([
   "IconButton",
   "buttonClassName",
 ]);
-export const CONTROL_LOOK_PROPERTY =
+const CONTROL_LOOK_PROPERTY =
   /^(?:color|background(?:-.*)?|border(?:-.*)?|box-shadow|transform|filter|text-shadow|fill|stroke|outline(?:-.*)?|font(?:-.*)?|line-height|letter-spacing|text-(?:transform|decoration(?:-.*)?)|padding(?:-.*)?|(?:min-|max-)?height|opacity)$/;
 
-export function isLayoutTranslation(value: string): boolean {
+function isLayoutTranslation(value: string): boolean {
   const text = value.replace(/!important\s*$/, "").trim();
   let rest = text;
   let found = false;

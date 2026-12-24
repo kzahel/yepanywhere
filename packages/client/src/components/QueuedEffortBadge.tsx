@@ -17,7 +17,7 @@ export interface QueuedEffortContext {
   provider?: ProviderName;
 }
 
-export function resolveQueuedEffortContext(
+function resolveQueuedEffortContext(
   models: readonly ModelInfo[] | undefined,
   modelId: string | undefined,
   normal: ThinkingOption | undefined,

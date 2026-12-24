@@ -20,7 +20,7 @@ export type DesignLayer = (typeof DESIGN_LAYERS)[number];
 export const DESIGN_THEMES = ["verydark", "dark", "light"] as const;
 export type DesignTheme = (typeof DESIGN_THEMES)[number];
 
-export interface SpecimenParameters {
+interface SpecimenParameters {
   layer: DesignLayer;
   /** Plain introduction shown above the states. */
   description?: string;

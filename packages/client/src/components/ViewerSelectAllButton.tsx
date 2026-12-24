@@ -25,7 +25,7 @@ function shortcutBelongsToViewer(root: HTMLElement): boolean {
   );
 }
 
-export function selectAllViewerContent(root: HTMLElement | null): boolean {
+function selectAllViewerContent(root: HTMLElement | null): boolean {
   const selection = root?.ownerDocument.getSelection();
   if (!root || !selection) return false;
   const range = root.ownerDocument.createRange();

@@ -9,7 +9,7 @@ import { UserPromptBlock } from "./blocks/UserPromptBlock";
 import { Banner } from "./ui/Banner";
 import { Button, IconButton } from "./ui/Button";
 
-export type BtwAsidePaneStatus =
+type BtwAsidePaneStatus =
   | "draft"
   | "starting"
   | "running"
@@ -47,7 +47,7 @@ interface BtwAsidePaneProps {
   onTransferToComposer?: (text: string) => void;
 }
 
-export function getBtwAsideTranscriptTurns(
+function getBtwAsideTranscriptTurns(
   aside: BtwAsidePaneItem,
 ): BtwAsideTranscriptTurn[] {
   if (aside.turns?.length) {

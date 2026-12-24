@@ -1,6 +1,6 @@
 import viewerStyles from "./FileViewer.module.css";
 
-export function getHighlightRange(
+function getHighlightRange(
   lineNumber?: number,
   lineEnd?: number,
 ): { end: number; start: number } | null {

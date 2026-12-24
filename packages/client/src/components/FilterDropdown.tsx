@@ -30,7 +30,7 @@ export interface FilterOption<T extends string> {
   disabled?: boolean;
 }
 
-export interface FilterResetOption {
+interface FilterResetOption {
   value: string;
   label: string;
   icon?: ReactNode;

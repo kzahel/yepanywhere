@@ -38,11 +38,3 @@ export function BrandWordmark({
     </span>
   );
 }
-
-export function isYepAnywhereBrandName(
-  value: string | null | undefined,
-): boolean {
-  if (!value) return false;
-  const normalized = value.toLowerCase().replace(/[\s_-]+/g, "");
-  return normalized === "yepanywhere";
-}

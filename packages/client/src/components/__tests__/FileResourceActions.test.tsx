@@ -13,7 +13,6 @@ import { I18nProvider } from "../../i18n";
 import { getCurrentClientSummarySourceKey } from "../../lib/clientSummaryStore";
 import { getNewSessionPrefill } from "../../lib/newSessionPrefill";
 import {
-  FilePathContextMenu,
   ResourceContextMenu,
   useStartNewSessionFromFileAction,
   useStartNewSessionWithPrefillAction,
@@ -39,7 +38,7 @@ vi.mock("../../hooks/useVersion", () => ({
 }));
 
 function renderMenu(
-  props: Partial<Parameters<typeof FilePathContextMenu>[0]> = {},
+  props: Partial<Parameters<typeof ResourceContextMenu>[0]> = {},
 ) {
   const onClose = vi.fn();
   const handlers = {
@@ -55,7 +54,7 @@ function renderMenu(
   };
   render(
     <I18nProvider>
-      <FilePathContextMenu
+      <ResourceContextMenu
         x={10}
         y={10}
         onClose={onClose}
@@ -82,7 +81,7 @@ function stubFinePointer() {
   );
 }
 
-describe("FilePathContextMenu", () => {
+describe("ResourceContextMenu", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();

@@ -50,7 +50,7 @@ function decodeBase64Utf8(blob: string): string {
 }
 
 /** The view resource's HTML and declared policy, or why it is unusable. */
-export function mcpAppViewFromResource(response: unknown): LoadedView {
+function mcpAppViewFromResource(response: unknown): LoadedView {
   const contents = record(response).contents;
   const first = record(Array.isArray(contents) ? contents[0] : undefined);
   const mimeType =

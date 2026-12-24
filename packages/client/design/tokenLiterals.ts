@@ -10,7 +10,7 @@ export interface TokenLiteral {
   property: string;
   value: string;
 }
-export interface TokenAllowance {
+interface TokenAllowance {
   count: number;
   reason: string;
 }

@@ -10,55 +10,14 @@ import type {
 export type {
   PermissionMode,
   ProviderName,
-  RecapMode,
-  PromptSuggestionMode,
   UrlProjectId,
-  // SDK schema types (for strict typing when needed)
-  AssistantEntry,
-  UserEntry,
-  SystemEntry,
-  SummaryEntry,
-  SessionEntry,
-  AssistantMessage,
-  AssistantMessageContent,
-  UserMessage,
-  UserMessageContent,
-  TextContent,
-  ThinkingContent,
-  ToolUseContent,
-  ToolResultContent,
-  ImageContent,
-  DocumentContent,
-  // App types
-  AppMessageExtensions,
-  AppUserMessage,
-  AppAssistantMessage,
-  AppSystemMessage,
-  AppSummaryMessage,
-  AppMessage,
-  AppConversationMessage,
-  AppContentBlock,
   PendingInputType,
   ProviderRuntimeStatus,
   AgentActivity,
   ContextUsage,
-  SessionOwnership,
-  AppSessionSummary,
-  AppSession,
-  AgentStatus,
   ProviderChildSessionSummary,
-  UserQuestionAnswer,
   UserQuestionAnswers,
   InputRequest,
-} from "@yep-anywhere/shared";
-
-// Re-export type guards
-export {
-  isUserMessage,
-  isAssistantMessage,
-  isSystemMessage,
-  isSummaryMessage,
-  isConversationMessage,
 } from "@yep-anywhere/shared";
 
 /**
@@ -91,14 +50,6 @@ export interface SessionMetadata extends SessionSummary {
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
   promptSuggestionMode?: PromptSuggestionMode;
   recapAfterSeconds?: number;
-}
-
-/**
- * Full session with messages.
- * Uses Message type (AppMessage with required id).
- */
-export interface Session extends SessionMetadata {
-  messages: Message[];
 }
 
 /**

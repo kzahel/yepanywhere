@@ -97,7 +97,7 @@ export function SessionCapabilityRestrictionBadge({
  * refusal fallback, and lists each one as a link to its transcript row.
  * Warning-colored while the fallback model is still the one answering.
  */
-export function CapabilityRestrictionBadge({
+function CapabilityRestrictionBadge({
   restriction,
   sessionHref,
   compact = false,

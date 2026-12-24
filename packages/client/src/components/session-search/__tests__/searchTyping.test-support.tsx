@@ -13,7 +13,7 @@ import "../../../styles/purposeGlobals";
  * The real All Sessions page over a server whose turn search never runs dry,
  * so results are still arriving at every key.
  */
-export const SESSION_COUNT = 1000;
+const SESSION_COUNT = 1000;
 const MATCHES_PER_BATCH = 16;
 const BATCH_LATENCY_MS = 20;
 
@@ -90,6 +90,7 @@ function respond(url: URL, init: RequestInit | undefined): Response {
   return Response.json({ error: "Not in this fixture" }, { status: 404 });
 }
 
+/** @public Imported by the page `searchTyping.browser.test.ts` serves. */
 export function mountSearchTypingFixture(root: HTMLElement) {
   window.searchBatches = [];
   const nativeFetch = window.fetch.bind(window);

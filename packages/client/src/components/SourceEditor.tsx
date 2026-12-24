@@ -29,7 +29,7 @@ interface SourceReference {
   relativeTo?: string;
 }
 /** Server-reported rebuild hook state for an artifact preview. */
-export interface RebuildStatus {
+interface RebuildStatus {
   hook: string;
   registrationVersion: number;
   proposedRegistration?: {

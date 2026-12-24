@@ -743,6 +743,3 @@ export function ResourceContextMenu({
     </Menu>
   );
 }
-
-/** File-oriented compatibility name for existing call sites. */
-export const FilePathContextMenu = ResourceContextMenu;

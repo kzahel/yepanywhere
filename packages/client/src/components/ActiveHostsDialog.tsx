@@ -40,7 +40,7 @@ export const MULTI_HOST_STATUS_KEYS: Record<
  * (docs/tactical/203). Checking a host connects it into the shared pool;
  * unchecking drops its Inbox rows at once.
  */
-export function ActiveHostsDialog({ onClose }: { onClose: () => void }) {
+function ActiveHostsDialog({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const workspace = useMultiHostWorkspace();
   const { signIn, manageHosts } = useMultiHostHostActions();

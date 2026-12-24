@@ -20,7 +20,7 @@ function escapePlainTextHtml(text: string): string {
     .replaceAll(">", "&gt;");
 }
 
-export function GlossaryPlainText({
+function GlossaryPlainText({
   artifact,
   text,
 }: {
