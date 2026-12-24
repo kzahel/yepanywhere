@@ -31,7 +31,7 @@ import {
  * Unlike Claude's DAG structure, Codex sessions are linear.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import {
@@ -43,11 +43,9 @@ import {
   parseCodexSessionEntry,
   nativeSessionRef,
   parseNativeSessionId,
-  truncateSessionTitle,
 } from "@yep-anywhere/shared";
 import {
   codexChildAgentSession,
-  codexChildName,
   findCodexChildFile,
   ownCodexChildEntries,
 } from "./codex-child-transcript.js";
@@ -115,6 +113,11 @@ import {
   validateContiguousCodexOrdinals,
   verifyMappingCache,
 } from "./codex-agent-mappings.js";
+import {
+  materializeNativeChildren,
+  readNativeChildPoint,
+  snapshotNativeChildren,
+} from "./codex-child-sessions.js";
 import {
   createCodexSessionDiscoveryIndex,
   readCodexRolloutsInBatches,
@@ -1009,50 +1012,8 @@ export class CodexSessionReader implements ISessionReader {
     let emittedAnchors = new Map<string, string | undefined>();
     let anchors = new Map<string, string | null>();
     const readAnchors = () => codexMappingAnchors(lastAnchors);
-    const snapshot = (entry: CodexSharedScanCacheEntry) => {
-      const children = this.materializeNativeChildren(
-        parent.id,
-        entry,
-        anchors,
-        historicalAnchors,
-      ).map((summary) => ({
-        native: nativeSessionRef(
-          "codex",
-          parent.storageScope,
-          parseNativeSessionId(summary.id),
-        ),
-        summary,
-        metadataAvailable: !!summary.toolUseId,
-        version: "",
-      }));
-      for (const child of children) {
-        const { updatedAt: _activity, ...summary } = child.summary;
-        child.version = createHash("sha256")
-          .update(JSON.stringify({ native: child.native, summary }))
-          .digest("hex");
-      }
-      children.sort((a, b) => a.native.id.localeCompare(b.native.id));
-      const state = entry.incomplete
-        ? ("partial" as const)
-        : ("complete" as const);
-      return {
-        state,
-        children,
-        version: createHash("sha256")
-          .update(
-            JSON.stringify({
-              state,
-              children: children.map(
-                ({
-                  native,
-                  summary: { updatedAt: _activity, ...summary },
-                }) => ({ native, summary }),
-              ),
-            }),
-          )
-          .digest("hex"),
-      };
-    };
+    const snapshot = (entry: CodexSharedScanCacheEntry) =>
+      snapshotNativeChildren(parent, entry, anchors, historicalAnchors);
     let indexLease: CodexSpawnIndexLease | undefined;
     let pointCurrent: (() => Promise<boolean>) | undefined;
     const releaseIndex = () => {
@@ -1135,77 +1096,18 @@ export class CodexSessionReader implements ISessionReader {
       lastVersion = observation.version;
       return observation;
     };
-    const readPoint = async (path: string, id: string) => {
-      parseNativeSessionId(id);
-      const physical = await realpath(path);
-      const suffix = relative(parent.storageScope, physical);
-      if (
-        !suffix ||
-        suffix === ".." ||
-        suffix.startsWith(`..${sep}`) ||
-        isAbsolute(suffix)
-      )
-        throw new Error("Codex child locator escaped native scope");
-      const lexical = join(this.sessionsDir, suffix);
-      if ((await realpath(lexical)) !== physical)
-        throw new Error("Codex child source root changed");
-      const before = await stat(physical);
-      if (isCompressedCodexRolloutPath(physical))
-        throw new Error("Codex native spawn locator requires a plain rollout");
-      const handle = await open(physical, "r");
-      let terminated = false;
-      try {
-        const bytes = Buffer.alloc(4096);
-        for (let offset = 0; offset < 1024 * 1024; offset += bytes.length) {
-          const { bytesRead } = await handle.read(
-            bytes,
-            0,
-            bytes.length,
-            offset,
-          );
-          if (bytes.subarray(0, bytesRead).includes(10)) {
-            terminated = true;
-            break;
-          }
-          if (bytesRead < bytes.length) break;
-        }
-      } finally {
-        await handle.close();
-      }
-      if (!terminated) throw new Error("Codex native metadata is incomplete");
-      const session = await this.readSessionMeta(
-        lexical,
-        undefined,
-        undefined,
-        true,
+    const readPoint = (path: string, id: string) =>
+      readNativeChildPoint(
+        {
+          parent,
+          sessionsDir: this.sessionsDir,
+          projectIdentityKey: this.projectIdentityKey,
+          readFreshSessionMeta: (filePath) =>
+            this.readSessionMeta(filePath, undefined, undefined, true),
+        },
+        path,
+        id,
       );
-      const after = await stat(physical);
-      if (
-        !session ||
-        session.id !== id ||
-        before.dev !== after.dev ||
-        before.ino !== after.ino ||
-        (this.projectIdentityKey &&
-          getProjectIdentityKey(session.cwd) !== this.projectIdentityKey)
-      )
-        throw new Error("Codex child locator metadata mismatch");
-      return {
-        session,
-        proof: JSON.stringify([
-          physical,
-          before.dev,
-          before.ino,
-          session.id,
-          session.cwd,
-          session.parentThreadId,
-          session.isSubagent,
-          session.agentPath,
-          session.agentNickname,
-          session.agentRole,
-          session.spawnDepth,
-        ]),
-      };
-    };
     return {
       isRetired: () => this.retired,
       owner: this,
@@ -1506,7 +1408,7 @@ export class CodexSessionReader implements ISessionReader {
     )
       return undefined;
     const cache = this.agentMappingCache.get(parentSessionId);
-    const children = this.materializeNativeChildren(
+    const children = materializeNativeChildren(
       parentSessionId,
       entry,
       cache?.verified &&
@@ -1519,34 +1421,6 @@ export class CodexSessionReader implements ISessionReader {
     return children.length || !entry.incomplete
       ? sortProviderChildSessions(children)
       : undefined;
-  }
-
-  private materializeNativeChildren(
-    parentId: string,
-    entry: CodexSharedScanCacheEntry,
-    anchors?: ReadonlyMap<string, string | null>,
-    historical?: ReadonlyMap<string, string | undefined>,
-  ): ProviderChildSessionSummary[] {
-    const children: ProviderChildSessionSummary[] = [];
-    for (const child of entry.sessions.values()) {
-      if (child.parentThreadId !== parentId) continue;
-      const toolUseId = anchors?.get(child.id) ?? historical?.get(child.id);
-      const name = codexChildName(child);
-      children.push({
-        id: child.id,
-        parentSessionId: parentId,
-        ...(toolUseId ? { toolUseId } : {}),
-        ...(name ? { title: truncateSessionTitle(name) } : {}),
-        ...(child.agentRole
-          ? { agentType: child.agentRole.slice(0, 256) }
-          : {}),
-        ...(child.spawnDepth !== undefined
-          ? { spawnDepth: child.spawnDepth }
-          : {}),
-        updatedAt: new Date(child.mtime).toISOString(),
-      });
-    }
-    return children;
   }
 
   /**

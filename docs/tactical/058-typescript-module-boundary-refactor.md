@@ -437,6 +437,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.15 | Done 2026-11-23 | Provider Host proxy queue, snapshots and worker protocol | Move `HostedMessageQueue` to `hosted-message-queue.ts` and the activity/retention snapshot revival to `hosted-provider-snapshots.ts` from `provider-runtime-host.ts`, and the worker protocol interfaces (ready metadata, start hooks and result, owner options, attached state) from `provider-session-owner.ts` to `provider-session-protocol.ts`. | Move-only prerequisite for plan 195 step 9, which changes the queue, the retention revival and the protocol shapes for a hosted Antigravity owner. `provider-runtime-host.ts` 2,066 -> 1,950; `provider-session-owner.ts` 1,528 -> 1,433, under the threshold, so its entry is retired. The host's budget is recorded by step 9's commit, after its wiring. `provider-runtime-fake.ts` imports the start hooks from the new module. Tier 1 plus the provider-host and owner tests.
 | 4.16 | Done 2026-12-24 | Codex agent mappings | Move the spawn-call collector, the mapping cache record, its anchors, digest and end-of-file check, and the leaf-ordinal check from `sessions/codex-reader.ts` into `sessions/codex-agent-mappings.ts`. | 181 lines, stateless. The per-session mapping cache, its listeners and the reads that fill it stay in `CodexSessionReader`. `codex-reader.ts` 3,531 -> 3,366. Move-only, Codex provider row of the tripwire matrix. |
 | 4.17 | Done 2026-12-24 | Codex session summaries and scan metrics | Move summary-state folding, the summary stream read, both summary builders, title/count/model/provider derivation and the shared full-summary cache from `sessions/codex-reader.ts` into `sessions/codex-session-summary.ts`, and the directory-scan metrics record into `sessions/codex-scan-metrics.ts`. | 671 and 69 lines. The summary module owns its process-wide 256-entry cache entirely; the reader keeps read timing and metric recording. `codex-reader.ts` 3,366 -> 2,688. Move-only, Codex provider row of the tripwire matrix. |
+| 4.18 | Done 2026-12-24 | Codex child-session records | Move the child-record projection, its versioned snapshot and the single-child header read from `sessions/codex-reader.ts` into `sessions/codex-child-sessions.ts`. | 164 lines, stateless. `getProviderChildSource` itself stays under the shared-mutable-state stop condition; the landing note says what a later slice needs. `codex-reader.ts` 2,688 -> 2,562. Move-only, Codex provider row of the tripwire matrix. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -501,6 +502,55 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 4.18 — Codex child-session records (Landed 2026-12-24, this commit)
+
+Moved from `packages/server/src/sessions/codex-reader.ts` to new
+`packages/server/src/sessions/codex-child-sessions.ts`:
+- `materializeNativeChildren`, a private method that never read `this`.
+- The `snapshot` closure of `getProviderChildSource` ->
+  `snapshotNativeChildren`.
+- The `readPoint` closure of `getProviderChildSource` ->
+  `readNativeChildPoint`.
+Signature conversions (closure -> parameter):
+- `snapshotNativeChildren` takes `parent`, `anchors` and `historicalAnchors`.
+  The caller passes the current `anchors` binding on every call, as the
+  closure read it.
+- `readNativeChildPoint` takes `parent`, `sessionsDir`, `projectIdentityKey`
+  (the last two are assigned only in the constructor) and
+  `readFreshSessionMeta`, which calls `this.readSessionMeta` with
+  `freshHeader` set.
+Stopped:
+- The rest of `getProviderChildSource` (about 340 lines) stays in the reader.
+  It sets `verified` on entries of the reader's `agentMappingCache` and
+  compares those entries again in `isCurrent`. It also adds to
+  `childIndexLeases`, `retirementListeners` and `mappingListeners`, which
+  `close()` drains in a fixed order. Moving it now would share that mutable
+  state between two modules, which is a stop condition, or need about a dozen
+  callbacks through the currency check.
+Behavior changes:
+- None.
+Verification:
+- Tier 1: as slice 4.16, plus a whitespace-ignoring comparison of the three
+  moved bodies with the pre-slice source; the only differences are formatter
+  line joins and the parameters above (659 passed, 2 skipped).
+- An earlier run beside the lint and typecheck jobs, at a load average above
+  90, failed two tests: "serves unchanged history without re-walking" in
+  `codex-rollout-tree-observation.test.ts` and a 15 s timeout in
+  `session-identity-pi-resume.test.ts`. Both files then passed five runs
+  alone, and the full focused set passed.
+- Tier 2: every command in `pnpm lint`, run side by side rather than in
+  sequence, `pnpm format:check` and `pnpm typecheck`.
+- `codex-reader.ts` 2,688 -> 2,562 lines; 3,531 before slice 4.16. No
+  function-complexity or double-cast entry changes.
+Follow-ups recorded:
+- A `codex-child-source.ts` factory like `createClaudeChildSource` first needs
+  one owner for the mapping cache, its listeners and the verified flag, such
+  as a mapping-cache object the reader and the child source both call. That
+  changes how state is shared, so it is not a move-only slice.
+- "Serves unchanged history without re-walking" writes its first rollout after
+  the watcher starts, so a late file event probably reached the second scan.
+  Not reproduced on the pre-slice source.
 
 ### Slice 4.17 — Codex session summaries and scan metrics (Landed 2026-12-24, this commit)
 
