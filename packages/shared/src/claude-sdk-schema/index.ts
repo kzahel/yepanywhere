@@ -32,7 +32,6 @@ export type SidechainEntry = UserEntry | AssistantEntry | SystemEntry;
 
 // Aliases for clarity when working with Claude-specific session data
 export type ClaudeSessionEntry = SessionEntry;
-export const ClaudeSessionEntrySchema = SessionEntrySchema;
 export type ClaudeSidechainEntry = SidechainEntry;
 
 // Re-export all schemas and types for convenience
@@ -41,7 +40,6 @@ export * from "./entry/AttachmentEntrySchema.js";
 export * from "./entry/BaseEntrySchema.js";
 export * from "./entry/FileHistorySnapshotEntrySchema.js";
 export * from "./entry/MetadataEntrySchema.js";
-export * from "./entry/normalizeQueueOperationContent.js";
 export * from "./entry/ProgressEntrySchema.js";
 export * from "./entry/QueueOperationEntrySchema.js";
 export * from "./entry/SummaryEntrySchema.js";
@@ -61,6 +59,5 @@ export * from "./content/ToolUseContentSchema.js";
 export * from "./tool/CommonToolSchema.js";
 export * from "./tool/StructuredPatchSchema.js";
 export * from "./tool/TodoSchema.js";
-export { ToolUseResultSchema } from "./tool/index.js";
 
 export * from "./guards.js";

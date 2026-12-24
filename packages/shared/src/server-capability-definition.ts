@@ -5,13 +5,13 @@ export type ServerCapabilityAdvertisement =
   | { kind: "optional-bit"; index: number }
   | { kind: "scoped" };
 
-export interface ServerCapabilityPermanentLifecycle {
+interface ServerCapabilityPermanentLifecycle {
   kind: "permanent";
   reason: string;
 }
 
 /** Alternate code has a hard 90-day deadline in scripts/compatibility-sunsets.json. */
-export interface ServerCapabilityTransitionalLifecycle {
+interface ServerCapabilityTransitionalLifecycle {
   kind: "transitional";
 }
 

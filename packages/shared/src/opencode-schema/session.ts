@@ -15,7 +15,7 @@ import { OpenCodeToolAttachmentSchema } from "./events.js";
 /**
  * OpenCode project JSON file.
  */
-export const OpenCodeProjectSchema = z.object({
+const OpenCodeProjectSchema = z.object({
   id: z.string(),
   worktree: z.string(),
   vcs: z.string().optional(),
@@ -33,7 +33,7 @@ export type OpenCodeProject = z.infer<typeof OpenCodeProjectSchema>;
 /**
  * OpenCode session JSON file.
  */
-export const OpenCodeSessionSchema = z.object({
+const OpenCodeSessionSchema = z.object({
   id: z.string(),
   version: z.string().optional(),
   projectID: z.string(),
@@ -61,7 +61,7 @@ export type OpenCodeSession = z.infer<typeof OpenCodeSessionSchema>;
 /**
  * OpenCode message JSON file.
  */
-export const OpenCodeMessageSchema = z.object({
+const OpenCodeMessageSchema = z.object({
   id: z.string(),
   sessionID: z.string(),
   role: z.enum(["user", "assistant"]),
@@ -118,7 +118,7 @@ export type OpenCodeMessage = z.infer<typeof OpenCodeMessageSchema>;
  * OpenCode part JSON file (stored on disk).
  * Similar to OpenCodePart from events.ts but with additional fields from disk storage.
  */
-export const OpenCodeStoredPartSchema = z.object({
+const OpenCodeStoredPartSchema = z.object({
   id: z.string(),
   sessionID: z.string(),
   messageID: z.string(),

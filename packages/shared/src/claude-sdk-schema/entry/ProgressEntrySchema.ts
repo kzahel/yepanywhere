@@ -14,5 +14,3 @@ export const ProgressEntrySchema = BaseEntrySchema.extend({
   slug: z.string().optional(),
   agentId: z.string().optional(),
 });
-
-export type ProgressEntry = z.infer<typeof ProgressEntrySchema>;

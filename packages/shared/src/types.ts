@@ -406,7 +406,7 @@ export const HELPER_SIDE_MODEL_CHEAPEST = "cheapest" as const;
 /**
  * Slash command (skill) available in a session.
  */
-export interface GrokSlashCommandDetails {
+interface GrokSlashCommandDetails {
   /** Whether Grok reported this as a built-in command or a skill-backed command. */
   source: "builtin" | "skill";
   /** Grok skill scope, when reported. */
@@ -426,14 +426,14 @@ export interface SlashCommandGoalDetails {
   goalStatus?: string | null;
 }
 
-export interface SlashCommandProviderDetails {
+interface SlashCommandProviderDetails {
   grok?: GrokSlashCommandDetails;
   codex?: SlashCommandGoalDetails;
   claude?: SlashCommandGoalDetails;
   [provider: string]: unknown;
 }
 
-export interface SlashCommandEmulation {
+interface SlashCommandEmulation {
   /** Provider-visible command template YA sends for this advertised command. */
   providerText: string;
 }
@@ -1047,32 +1047,6 @@ export function thinkingOptionToConfig(
     effort: option as EffortLevel,
   };
 }
-
-/**
- * Session ownership - who controls the session.
- * - "none": No active process
- * - "self": Process is running and owned by this server
- * - "external": Session is being controlled by an external program
- */
-export type SessionOwnership =
-  | {
-      owner: "none";
-      /**
-       * This server gave the process up, or cannot be asked, but the process
-       * may still run: a restarting server leaves it to its provider host.
-       */
-      unconfirmed?: true;
-    }
-  | {
-      owner: "self";
-      processId: string;
-      permissionMode?: PermissionMode;
-      /** Mode applied at the latest successful provider policy boundary. */
-      appliedPermissionMode?: PermissionMode;
-      modeVersion?: number;
-      recapAfterSeconds?: number;
-    }
-  | { owner: "external" };
 
 /**
  * Metadata about a file in a project.

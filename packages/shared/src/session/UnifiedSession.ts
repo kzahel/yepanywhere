@@ -11,12 +11,12 @@ export interface ClaudeSessionFile {
   messages: ClaudeSessionEntry[];
 }
 
-export interface GrokSessionContentBlock {
+interface GrokSessionContentBlock {
   type: string;
   [key: string]: unknown;
 }
 
-export interface GrokSessionMessage {
+interface GrokSessionMessage {
   type: string;
   uuid?: string;
   timestamp?: string;
@@ -29,7 +29,7 @@ export interface GrokSessionMessage {
   [key: string]: unknown;
 }
 
-export interface GrokSessionContent {
+interface GrokSessionContent {
   messages: GrokSessionMessage[];
 }
 
@@ -37,7 +37,7 @@ export interface GrokSessionContent {
  * pi durable transcript: the normalized YA-message shape (same structural
  * message form as Grok), produced by PiSessionReader from pi's v3 JSONL tree.
  */
-export interface PiSessionContent {
+interface PiSessionContent {
   messages: GrokSessionMessage[];
 }
 

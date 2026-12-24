@@ -25,9 +25,9 @@ const CodexPersistedEntryIdentityShape = {
   ordinal: z.number().int().nonnegative().optional(),
 };
 
-export const CodexThreadHistoryModeSchema = z.enum(["legacy", "paginated"]);
+const CodexThreadHistoryModeSchema = z.enum(["legacy", "paginated"]);
 
-export const CodexHistoryPositionSchema = z.object({
+const CodexHistoryPositionSchema = z.object({
   thread_id: z.string(),
   end_ordinal_exclusive: z.number().int().nonnegative(),
   end_byte_offset: z.number().int().nonnegative(),
@@ -38,7 +38,7 @@ export type CodexHistoryPosition = z.infer<typeof CodexHistoryPositionSchema>;
 /**
  * Session metadata payload - first entry in session file.
  */
-export const CodexSessionSourceSchema = z.union([
+const CodexSessionSourceSchema = z.union([
   z.string(),
   z
     .object({
@@ -61,7 +61,7 @@ export const CodexSessionSourceSchema = z.union([
     .passthrough(),
 ]);
 
-export const CodexSessionMetaPayloadSchema = z.object({
+const CodexSessionMetaPayloadSchema = z.object({
   id: z.string(),
   timestamp: z.string(),
   cwd: z.string(),
@@ -89,7 +89,7 @@ export type CodexSessionMetaPayload = z.infer<
   typeof CodexSessionMetaPayloadSchema
 >;
 
-export const CodexSessionMetaEntrySchema = z.object({
+const CodexSessionMetaEntrySchema = z.object({
   ...CodexPersistedEntryIdentityShape,
   timestamp: z.string(),
   type: z.literal("session_meta"),
@@ -105,7 +105,7 @@ export type CodexSessionMetaEntry = z.infer<typeof CodexSessionMetaEntrySchema>;
 /**
  * Input text content block in user messages.
  */
-export const CodexInputTextContentSchema = z.object({
+const CodexInputTextContentSchema = z.object({
   type: z.literal("input_text"),
   text: z.string(),
 });
@@ -113,7 +113,7 @@ export const CodexInputTextContentSchema = z.object({
 /**
  * Output text content block in assistant messages.
  */
-export const CodexOutputTextContentSchema = z.object({
+const CodexOutputTextContentSchema = z.object({
   type: z.literal("output_text"),
   text: z.string(),
 });
@@ -122,7 +122,7 @@ export const CodexOutputTextContentSchema = z.object({
  * Input image content block in user/developer messages.
  * Persisted shape can vary, so we keep this permissive.
  */
-export const CodexInputImageContentSchema = z
+const CodexInputImageContentSchema = z
   .object({
     type: z.literal("input_image"),
     image_url: z.string().optional(),
@@ -142,7 +142,7 @@ const CodexResponseItemIdentityShape = {
 /**
  * User or assistant message payload.
  */
-export const CodexMessagePayloadSchema = z.object({
+const CodexMessagePayloadSchema = z.object({
   ...CodexResponseItemIdentityShape,
   type: z.literal("message"),
   role: z.enum(["user", "assistant", "developer"]),
@@ -160,7 +160,7 @@ export type CodexMessagePayload = z.infer<typeof CodexMessagePayloadSchema>;
 /**
  * Reasoning summary block.
  */
-export const CodexSummaryTextSchema = z.object({
+const CodexSummaryTextSchema = z.object({
   type: z.literal("summary_text"),
   text: z.string(),
 });
@@ -168,7 +168,7 @@ export const CodexSummaryTextSchema = z.object({
 /**
  * Reasoning payload (chain-of-thought, may be encrypted).
  */
-export const CodexReasoningPayloadSchema = z.object({
+const CodexReasoningPayloadSchema = z.object({
   ...CodexResponseItemIdentityShape,
   type: z.literal("reasoning"),
   summary: z.array(CodexSummaryTextSchema).optional(),
@@ -178,7 +178,7 @@ export const CodexReasoningPayloadSchema = z.object({
 
 export type CodexReasoningPayload = z.infer<typeof CodexReasoningPayloadSchema>;
 
-export const CodexAgentMessagePayloadSchema = z
+const CodexAgentMessagePayloadSchema = z
   .object({
     type: z.literal("agent_message"),
     author: z.string().optional(),
@@ -187,14 +187,10 @@ export const CodexAgentMessagePayloadSchema = z
   })
   .passthrough();
 
-export type CodexAgentMessagePayload = z.infer<
-  typeof CodexAgentMessagePayloadSchema
->;
-
 /**
  * Function call payload.
  */
-export const CodexFunctionCallPayloadSchema = z.object({
+const CodexFunctionCallPayloadSchema = z.object({
   ...CodexResponseItemIdentityShape,
   type: z.literal("function_call"),
   name: z.string(),
@@ -209,7 +205,7 @@ export type CodexFunctionCallPayload = z.infer<
 /**
  * Audio content block a tool call can return.
  */
-export const CodexInputAudioContentSchema = z
+const CodexInputAudioContentSchema = z
   .object({
     type: z.literal("input_audio"),
     audio_url: z.string().optional(),
@@ -219,7 +215,7 @@ export const CodexInputAudioContentSchema = z
 /**
  * Opaque encrypted content block a tool call can return.
  */
-export const CodexEncryptedContentSchema = z
+const CodexEncryptedContentSchema = z
   .object({
     type: z.literal("encrypted_content"),
     encrypted_content: z.string().optional(),
@@ -232,21 +228,17 @@ export const CodexEncryptedContentSchema = z
  * `input_text` item rather than a serialized JSON string, and the audio and
  * encrypted variants reach durable transcripts too.
  */
-export const CodexFunctionCallOutputContentItemSchema = z.union([
+const CodexFunctionCallOutputContentItemSchema = z.union([
   CodexInputTextContentSchema,
   CodexInputImageContentSchema,
   CodexInputAudioContentSchema,
   CodexEncryptedContentSchema,
 ]);
 
-export type CodexFunctionCallOutputContentItem = z.infer<
-  typeof CodexFunctionCallOutputContentItemSchema
->;
-
 /**
  * Function call output payload.
  */
-export const CodexFunctionCallOutputPayloadSchema = z.object({
+const CodexFunctionCallOutputPayloadSchema = z.object({
   ...CodexResponseItemIdentityShape,
   type: z.literal("function_call_output"),
   call_id: z.string().optional(),
@@ -265,7 +257,7 @@ export type CodexFunctionCallOutputPayload = z.infer<
 /**
  * Custom tool call payload (Codex-specific persisted format).
  */
-export const CodexCustomToolCallPayloadSchema = z
+const CodexCustomToolCallPayloadSchema = z
   .object({
     type: z.literal("custom_tool_call"),
     call_id: z.string().optional(),
@@ -283,7 +275,7 @@ export type CodexCustomToolCallPayload = z.infer<
 /**
  * Custom tool call output payload (Codex-specific persisted format).
  */
-export const CodexCustomToolCallOutputPayloadSchema = z
+const CodexCustomToolCallOutputPayloadSchema = z
   .object({
     type: z.literal("custom_tool_call_output"),
     call_id: z.string().optional(),
@@ -296,7 +288,7 @@ export type CodexCustomToolCallOutputPayload = z.infer<
 >;
 
 /** Code-mode tool discovery request persisted by newer Codex builds. */
-export const CodexToolSearchCallPayloadSchema = z
+const CodexToolSearchCallPayloadSchema = z
   .object({
     type: z.literal("tool_search_call"),
     call_id: z.string().nullable().optional(),
@@ -307,7 +299,7 @@ export const CodexToolSearchCallPayloadSchema = z
   .passthrough();
 
 /** Code-mode tool discovery result persisted by newer Codex builds. */
-export const CodexToolSearchOutputPayloadSchema = z
+const CodexToolSearchOutputPayloadSchema = z
   .object({
     type: z.literal("tool_search_output"),
     call_id: z.string().nullable().optional(),
@@ -320,7 +312,7 @@ export const CodexToolSearchOutputPayloadSchema = z
 /**
  * Web search call payload.
  */
-export const CodexWebSearchCallPayloadSchema = z
+const CodexWebSearchCallPayloadSchema = z
   .object({
     type: z.literal("web_search_call"),
     call_id: z.string().optional(),
@@ -343,7 +335,7 @@ export type CodexWebSearchCallPayload = z.infer<
  * the effort changes mid-thread. It carries no user-visible content, so YA
  * parses it as a known type and renders nothing for it.
  */
-export const CodexConfigurationUpdatePayloadSchema = z
+const CodexConfigurationUpdatePayloadSchema = z
   .object({
     type: z.literal("configuration_update"),
     reasoning: z
@@ -353,16 +345,12 @@ export const CodexConfigurationUpdatePayloadSchema = z
   })
   .passthrough();
 
-export type CodexConfigurationUpdatePayload = z.infer<
-  typeof CodexConfigurationUpdatePayloadSchema
->;
-
 /**
  * Tool declarations Codex 0.162 adds to model context mid-thread. Like
  * `configuration_update`, it carries no user-visible content, so YA parses it
  * as a known type and renders nothing for it.
  */
-export const CodexAdditionalToolsPayloadSchema = z
+const CodexAdditionalToolsPayloadSchema = z
   .object({
     type: z.literal("additional_tools"),
     id: z.string().optional(),
@@ -371,14 +359,10 @@ export const CodexAdditionalToolsPayloadSchema = z
   })
   .passthrough();
 
-export type CodexAdditionalToolsPayload = z.infer<
-  typeof CodexAdditionalToolsPayloadSchema
->;
-
 /**
  * Ghost commit snapshot for git state tracking.
  */
-export const CodexGhostSnapshotPayloadSchema = z.object({
+const CodexGhostSnapshotPayloadSchema = z.object({
   type: z.literal("ghost_snapshot"),
   ghost_commit: z.object({
     id: z.string(),
@@ -395,7 +379,7 @@ export type CodexGhostSnapshotPayload = z.infer<
 /**
  * Union of all response item payload types.
  */
-export const CodexResponseItemPayloadSchema = z.discriminatedUnion("type", [
+const CodexResponseItemPayloadSchema = z.discriminatedUnion("type", [
   CodexMessagePayloadSchema,
   CodexAgentMessagePayloadSchema,
   CodexReasoningPayloadSchema,
@@ -415,7 +399,7 @@ export type CodexResponseItemPayload = z.infer<
   typeof CodexResponseItemPayloadSchema
 >;
 
-export const CodexResponseItemEntrySchema = z.object({
+const CodexResponseItemEntrySchema = z.object({
   ...CodexPersistedEntryIdentityShape,
   timestamp: z.string(),
   type: z.literal("response_item"),
@@ -437,7 +421,7 @@ export type CodexResponseItemEntry = z.infer<
 /**
  * Rate limit info.
  */
-export const CodexRateLimitsSchema = z.object({
+const CodexRateLimitsSchema = z.object({
   primary: z
     .object({
       used_percent: z.number(),
@@ -468,7 +452,7 @@ export const CodexRateLimitsSchema = z.object({
 /**
  * Token usage info.
  */
-export const CodexTokenUsageInfoSchema = z.object({
+const CodexTokenUsageInfoSchema = z.object({
   total_token_usage: z
     .object({
       input_tokens: z.number(),
@@ -495,7 +479,7 @@ export const CodexTokenUsageInfoSchema = z.object({
 /**
  * User message event.
  */
-export const CodexUserMessageEventSchema = z.object({
+const CodexUserMessageEventSchema = z.object({
   type: z.literal("user_message"),
   message: z.string(),
   client_id: z.string().nullable().optional(),
@@ -505,7 +489,7 @@ export const CodexUserMessageEventSchema = z.object({
 /**
  * Agent message event.
  */
-export const CodexAsyncUserInputQuestionSchema = z
+const CodexAsyncUserInputQuestionSchema = z
   .object({
     title: z.string(),
     options: z.array(z.string()).nullable(),
@@ -543,7 +527,7 @@ export function normalizeCodexAsyncUserInputQuestions(
   return questions;
 }
 
-export const CodexAgentMessageEventSchema = z
+const CodexAgentMessageEventSchema = z
   .object({
     type: z.literal("agent_message"),
     message: z.string(),
@@ -557,7 +541,7 @@ export const CodexAgentMessageEventSchema = z
 /**
  * Agent reasoning event (summary of thinking).
  */
-export const CodexAgentReasoningEventSchema = z.object({
+const CodexAgentReasoningEventSchema = z.object({
   type: z.literal("agent_reasoning"),
   text: z.string(),
 });
@@ -565,7 +549,7 @@ export const CodexAgentReasoningEventSchema = z.object({
 /**
  * Token count event.
  */
-export const CodexTokenCountEventSchema = z.object({
+const CodexTokenCountEventSchema = z.object({
   type: z.literal("token_count"),
   info: CodexTokenUsageInfoSchema.nullable(),
   rate_limits: CodexRateLimitsSchema.nullable().optional(),
@@ -574,14 +558,14 @@ export const CodexTokenCountEventSchema = z.object({
 /**
  * Context compacted event.
  */
-export const CodexContextCompactedEventSchema = z.object({
+const CodexContextCompactedEventSchema = z.object({
   type: z.literal("context_compacted"),
 });
 
 /**
  * Generic item completion event.
  */
-export const CodexItemCompletedEventSchema = z
+const CodexItemCompletedEventSchema = z
   .object({
     type: z.literal("item_completed"),
     thread_id: z.string().optional(),
@@ -600,7 +584,7 @@ const CodexPersistedErrorEventSchema = z
 /**
  * Turn aborted event.
  */
-export const CodexTurnAbortedEventSchema = z
+const CodexTurnAbortedEventSchema = z
   .object({
     type: z.literal("turn_aborted"),
     reason: z.string().optional(),
@@ -614,7 +598,7 @@ export type CodexTurnAbortedEvent = z.infer<typeof CodexTurnAbortedEventSchema>;
 /**
  * Task started event - emitted at the beginning of an agent turn.
  */
-export const CodexTaskStartedEventSchema = z.object({
+const CodexTaskStartedEventSchema = z.object({
   type: z.literal("task_started"),
   turn_id: z.string(),
   model_context_window: z.number(),
@@ -624,7 +608,7 @@ export const CodexTaskStartedEventSchema = z.object({
 /**
  * Task complete event - emitted when an agent turn finishes.
  */
-export const CodexTaskCompleteEventSchema = z
+const CodexTaskCompleteEventSchema = z
   .object({
     type: z.literal("task_complete"),
     turn_id: z.string(),
@@ -634,7 +618,7 @@ export const CodexTaskCompleteEventSchema = z
   .passthrough();
 
 /** Completed apply_patch event, including provider-native structured changes. */
-export const CodexPatchApplyEndEventSchema = z
+const CodexPatchApplyEndEventSchema = z
   .object({
     type: z.literal("patch_apply_end"),
     call_id: z.string(),
@@ -648,7 +632,7 @@ export const CodexPatchApplyEndEventSchema = z
   .passthrough();
 
 /** Snapshot notification emitted after Codex thread settings change. */
-export const CodexThreadSettingsAppliedEventSchema = z
+const CodexThreadSettingsAppliedEventSchema = z
   .object({
     type: z.literal("thread_settings_applied"),
     thread_settings: z.unknown(),
@@ -695,7 +679,7 @@ const CodexSubAgentActivityEventSchema = z
 /**
  * Union of event message types.
  */
-export const CodexEventMsgPayloadSchema = z.discriminatedUnion("type", [
+const CodexEventMsgPayloadSchema = z.discriminatedUnion("type", [
   CodexUserMessageEventSchema,
   CodexAgentMessageEventSchema,
   CodexAgentReasoningEventSchema,
@@ -720,7 +704,7 @@ export const CodexEventMsgPayloadSchema = z.discriminatedUnion("type", [
 
 export type CodexEventMsgPayload = z.infer<typeof CodexEventMsgPayloadSchema>;
 
-export const CodexEventMsgEntrySchema = z.object({
+const CodexEventMsgEntrySchema = z.object({
   ...CodexPersistedEntryIdentityShape,
   timestamp: z.string(),
   type: z.literal("event_msg"),
@@ -734,7 +718,7 @@ export type CodexEventMsgEntry = z.infer<typeof CodexEventMsgEntrySchema>;
 // =============================================================================
 
 /** Token counts persisted for one response and their cumulative rollups. */
-export const CodexResponseTokenUsageSchema = z
+const CodexResponseTokenUsageSchema = z
   .object({
     input_tokens: z.number(),
     cached_input_tokens: z.number(),
@@ -749,7 +733,7 @@ export type CodexResponseTokenUsage = z.infer<
   typeof CodexResponseTokenUsageSchema
 >;
 
-export const CodexTokenUsageRecordEntrySchema = z
+const CodexTokenUsageRecordEntrySchema = z
   .object({
     ...CodexPersistedEntryIdentityShape,
     timestamp: z.string(),
@@ -780,7 +764,7 @@ export type CodexTokenUsageRecordEntry = z.infer<
 /**
  * Compaction payload for persisted replacement history snapshots.
  */
-export const CodexCompactedPayloadSchema = z
+const CodexCompactedPayloadSchema = z
   .object({
     message: z.string().optional(),
     replacement_history: z.array(z.unknown()).optional(),
@@ -789,7 +773,7 @@ export const CodexCompactedPayloadSchema = z
 
 export type CodexCompactedPayload = z.infer<typeof CodexCompactedPayloadSchema>;
 
-export const CodexCompactedEntrySchema = z.object({
+const CodexCompactedEntrySchema = z.object({
   ...CodexPersistedEntryIdentityShape,
   timestamp: z.string(),
   type: z.literal("compacted"),
@@ -805,7 +789,7 @@ export type CodexCompactedEntry = z.infer<typeof CodexCompactedEntrySchema>;
 /**
  * Sandbox policy configuration.
  */
-export const CodexSandboxPolicySchema = z.object({
+const CodexSandboxPolicySchema = z.object({
   type: z.string(),
   network_access: z.boolean().optional(),
   exclude_tmpdir_env_var: z.boolean().optional(),
@@ -815,7 +799,7 @@ export const CodexSandboxPolicySchema = z.object({
 /**
  * Turn context payload - sent at the start/end of turns.
  */
-export const CodexTurnContextPayloadSchema = z
+const CodexTurnContextPayloadSchema = z
   .object({
     cwd: z.string(),
     approval_policy: z.string(),
@@ -832,7 +816,7 @@ export type CodexTurnContextPayload = z.infer<
   typeof CodexTurnContextPayloadSchema
 >;
 
-export const CodexTurnContextEntrySchema = z.object({
+const CodexTurnContextEntrySchema = z.object({
   ...CodexPersistedEntryIdentityShape,
   timestamp: z.string(),
   type: z.literal("turn_context"),
@@ -842,7 +826,7 @@ export const CodexTurnContextEntrySchema = z.object({
 export type CodexTurnContextEntry = z.infer<typeof CodexTurnContextEntrySchema>;
 
 /** Codex Desktop workspace snapshot; retained but not rendered as conversation. */
-export const CodexWorldStateEntrySchema = z
+const CodexWorldStateEntrySchema = z
   .object({
     ...CodexPersistedEntryIdentityShape,
     timestamp: z.string(),
@@ -857,7 +841,7 @@ export const CodexWorldStateEntrySchema = z
   .passthrough();
 
 /** Local delivery metadata for provider-internal agent communication. */
-export const CodexInterAgentCommunicationMetadataEntrySchema = z
+const CodexInterAgentCommunicationMetadataEntrySchema = z
   .object({
     ...CodexPersistedEntryIdentityShape,
     timestamp: z.string(),

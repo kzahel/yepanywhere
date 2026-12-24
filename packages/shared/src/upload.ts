@@ -85,13 +85,13 @@ export interface UploadProgressMessage {
 }
 
 /** Server -> Client: Session-scoped upload complete */
-export interface UploadFileCompleteMessage {
+interface UploadFileCompleteMessage {
   type: "complete";
   file: UploadedFile;
 }
 
 /** Server -> Client: Draft-staged upload complete */
-export interface UploadStagedCompleteMessage {
+interface UploadStagedCompleteMessage {
   type: "complete";
   stagedRef: StagedAttachmentRef;
   batchId: string;

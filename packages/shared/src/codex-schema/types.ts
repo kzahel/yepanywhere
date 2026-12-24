@@ -25,8 +25,6 @@ export type {
   CodexCustomToolCallPayload,
   CodexCustomToolCallOutputPayload,
   CodexWebSearchCallPayload,
-  CodexConfigurationUpdatePayload,
-  CodexAdditionalToolsPayload,
   CodexGhostSnapshotPayload,
   CodexResponseItemPayload,
   CodexResponseItemEntry,

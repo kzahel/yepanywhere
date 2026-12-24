@@ -24,7 +24,7 @@ import { z } from "zod";
 /**
  * Function response from tool execution.
  */
-export const GeminiFunctionResponseSchema = z.object({
+const GeminiFunctionResponseSchema = z.object({
   id: z.string(),
   name: z.string(),
   response: z.object({
@@ -39,7 +39,7 @@ export type GeminiFunctionResponse = z.infer<
 /**
  * Tool call result wrapper.
  */
-export const GeminiToolCallResultSchema = z.object({
+const GeminiToolCallResultSchema = z.object({
   functionResponse: GeminiFunctionResponseSchema,
 });
 
@@ -48,7 +48,7 @@ export type GeminiToolCallResult = z.infer<typeof GeminiToolCallResultSchema>;
 /**
  * Tool call in a gemini message.
  */
-export const GeminiToolCallSchema = z.object({
+const GeminiToolCallSchema = z.object({
   id: z.string(),
   name: z.string(),
   args: z.record(z.string(), z.unknown()),
@@ -70,7 +70,7 @@ export type GeminiToolCall = z.infer<typeof GeminiToolCallSchema>;
 /**
  * A single thought/reasoning block.
  */
-export const GeminiThoughtSchema = z.object({
+const GeminiThoughtSchema = z.object({
   subject: z.string(),
   description: z.string(),
   timestamp: z.string().optional(),
@@ -85,7 +85,7 @@ export type GeminiThought = z.infer<typeof GeminiThoughtSchema>;
 /**
  * Token usage breakdown for a message.
  */
-export const GeminiTokensSchema = z.object({
+const GeminiTokensSchema = z.object({
   input: z.number().optional(),
   output: z.number().optional(),
   cached: z.number().optional(),
@@ -103,17 +103,15 @@ export type GeminiTokens = z.infer<typeof GeminiTokensSchema>;
 /**
  * Content part in array-style user messages (Gemini CLI ≥ v0.29).
  */
-export const GeminiContentPartSchema = z.object({
+const GeminiContentPartSchema = z.object({
   text: z.string(),
 });
-
-export type GeminiContentPart = z.infer<typeof GeminiContentPartSchema>;
 
 /**
  * User message in the conversation.
  * content is a string in older CLI versions, array of parts in newer ones.
  */
-export const GeminiUserMessageSchema = z.object({
+const GeminiUserMessageSchema = z.object({
   id: z.string(),
   timestamp: z.string(),
   type: z.literal("user"),
@@ -125,7 +123,7 @@ export type GeminiUserMessage = z.infer<typeof GeminiUserMessageSchema>;
 /**
  * Gemini (assistant) message in the conversation.
  */
-export const GeminiAssistantMessageSchema = z.object({
+const GeminiAssistantMessageSchema = z.object({
   id: z.string(),
   timestamp: z.string(),
   type: z.literal("gemini"),
@@ -143,7 +141,7 @@ export type GeminiAssistantMessage = z.infer<
 /**
  * Union of all message types.
  */
-export const GeminiSessionMessageSchema = z.discriminatedUnion("type", [
+const GeminiSessionMessageSchema = z.discriminatedUnion("type", [
   GeminiUserMessageSchema,
   GeminiAssistantMessageSchema,
 ]);
@@ -158,7 +156,7 @@ export type GeminiSessionMessage = z.infer<typeof GeminiSessionMessageSchema>;
  * Complete Gemini session file structure.
  * This is the top-level object in ~/.gemini/tmp/<hash>/chats/*.json
  */
-export const GeminiSessionFileSchema = z.object({
+const GeminiSessionFileSchema = z.object({
   sessionId: z.string(),
   projectHash: z.string(),
   startTime: z.string(),

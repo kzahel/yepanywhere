@@ -17,7 +17,7 @@ import { z } from "zod";
 /**
  * Session status from OpenCode.
  */
-export const OpenCodeSessionStatusSchema = z.discriminatedUnion("type", [
+const OpenCodeSessionStatusSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("idle") }),
   z.object({ type: z.literal("busy") }),
   z.object({
@@ -33,7 +33,7 @@ export type OpenCodeSessionStatus = z.infer<typeof OpenCodeSessionStatusSchema>;
 /**
  * Token usage stats from OpenCode.
  */
-export const OpenCodeTokensSchema = z.object({
+const OpenCodeTokensSchema = z.object({
   input: z.number().optional(),
   output: z.number().optional(),
   reasoning: z.number().optional(),
@@ -50,7 +50,7 @@ export type OpenCodeTokens = z.infer<typeof OpenCodeTokensSchema>;
 /**
  * Time information for parts/messages.
  */
-export const OpenCodeTimeSchema = z.object({
+const OpenCodeTimeSchema = z.object({
   start: z.number().optional(),
   end: z.number().optional(),
   created: z.number().optional(),
@@ -74,14 +74,10 @@ export const OpenCodeToolAttachmentSchema = z.object({
   messageID: z.string().optional(),
 });
 
-export type OpenCodeToolAttachment = z.infer<
-  typeof OpenCodeToolAttachmentSchema
->;
-
 /**
  * Message part - the streaming content unit.
  */
-export const OpenCodePartSchema = z.object({
+const OpenCodePartSchema = z.object({
   id: z.string(),
   sessionID: z.string(),
   messageID: z.string(),
@@ -124,7 +120,7 @@ export type OpenCodePart = z.infer<typeof OpenCodePartSchema>;
 /**
  * Message info - metadata about a message.
  */
-export const OpenCodeMessageInfoSchema = z.object({
+const OpenCodeMessageInfoSchema = z.object({
   id: z.string(),
   sessionID: z.string(),
   role: z.enum(["user", "assistant"]),
@@ -162,7 +158,7 @@ export type OpenCodeMessageInfo = z.infer<typeof OpenCodeMessageInfoSchema>;
 /**
  * Session info - metadata about a session.
  */
-export const OpenCodeSessionInfoSchema = z.object({
+const OpenCodeSessionInfoSchema = z.object({
   id: z.string(),
   version: z.string().optional(),
   projectID: z.string().optional(),
@@ -185,7 +181,7 @@ export type OpenCodeSessionInfo = z.infer<typeof OpenCodeSessionInfoSchema>;
 /**
  * Server connected event.
  */
-export const OpenCodeServerConnectedEventSchema = z.object({
+const OpenCodeServerConnectedEventSchema = z.object({
   type: z.literal("server.connected"),
   properties: z.object({}).optional(),
 });
@@ -197,7 +193,7 @@ export type OpenCodeServerConnectedEvent = z.infer<
 /**
  * Session status event.
  */
-export const OpenCodeSessionStatusEventSchema = z.object({
+const OpenCodeSessionStatusEventSchema = z.object({
   type: z.literal("session.status"),
   properties: z.object({
     sessionID: z.string(),
@@ -212,7 +208,7 @@ export type OpenCodeSessionStatusEvent = z.infer<
 /**
  * Session updated event.
  */
-export const OpenCodeSessionUpdatedEventSchema = z.object({
+const OpenCodeSessionUpdatedEventSchema = z.object({
   type: z.literal("session.updated"),
   properties: z.object({
     info: OpenCodeSessionInfoSchema,
@@ -226,7 +222,7 @@ export type OpenCodeSessionUpdatedEvent = z.infer<
 /**
  * Session idle event.
  */
-export const OpenCodeSessionIdleEventSchema = z.object({
+const OpenCodeSessionIdleEventSchema = z.object({
   type: z.literal("session.idle"),
   properties: z.object({
     sessionID: z.string(),
@@ -240,7 +236,7 @@ export type OpenCodeSessionIdleEvent = z.infer<
 /**
  * Session diff event.
  */
-export const OpenCodeSessionDiffEventSchema = z.object({
+const OpenCodeSessionDiffEventSchema = z.object({
   type: z.literal("session.diff"),
   properties: z.object({
     sessionID: z.string(),
@@ -255,7 +251,7 @@ export type OpenCodeSessionDiffEvent = z.infer<
 /**
  * Message updated event.
  */
-export const OpenCodeMessageUpdatedEventSchema = z.object({
+const OpenCodeMessageUpdatedEventSchema = z.object({
   type: z.literal("message.updated"),
   properties: z.object({
     info: OpenCodeMessageInfoSchema,
@@ -269,7 +265,7 @@ export type OpenCodeMessageUpdatedEvent = z.infer<
 /**
  * Message part updated event (streaming content).
  */
-export const OpenCodeMessagePartUpdatedEventSchema = z.object({
+const OpenCodeMessagePartUpdatedEventSchema = z.object({
   type: z.literal("message.part.updated"),
   properties: z.object({
     part: OpenCodePartSchema,
@@ -284,7 +280,7 @@ export type OpenCodeMessagePartUpdatedEvent = z.infer<
 /**
  * Message part delta event (incremental content).
  */
-export const OpenCodeMessagePartDeltaEventSchema = z.object({
+const OpenCodeMessagePartDeltaEventSchema = z.object({
   type: z.literal("message.part.delta"),
   properties: z.object({
     sessionID: z.string(),
@@ -303,7 +299,7 @@ export type OpenCodeMessagePartDeltaEvent = z.infer<
  * Permission request (opencode asks before running a gated tool). The reply
  * goes to POST /permission/{id}/reply with {reply:"once"|"always"|"reject"}.
  */
-export const OpenCodePermissionRequestSchema = z.object({
+const OpenCodePermissionRequestSchema = z.object({
   id: z.string(),
   sessionID: z.string(),
   /** Permission/tool descriptor, e.g. "bash". */
@@ -323,7 +319,7 @@ export type OpenCodePermissionRequest = z.infer<
   typeof OpenCodePermissionRequestSchema
 >;
 
-export const OpenCodePermissionAskedEventSchema = z.object({
+const OpenCodePermissionAskedEventSchema = z.object({
   type: z.literal("permission.asked"),
   properties: OpenCodePermissionRequestSchema,
 });
@@ -337,7 +333,7 @@ export type OpenCodePermissionAskedEvent = z.infer<
  * POST /question/{id}/reply with {answers: string[][]} (one array of selected
  * option labels per question, in order) or POST /question/{id}/reject.
  */
-export const OpenCodeQuestionInfoSchema = z.object({
+const OpenCodeQuestionInfoSchema = z.object({
   question: z.string(),
   header: z.string(),
   options: z.array(
@@ -349,7 +345,7 @@ export const OpenCodeQuestionInfoSchema = z.object({
 
 export type OpenCodeQuestionInfo = z.infer<typeof OpenCodeQuestionInfoSchema>;
 
-export const OpenCodeQuestionAskedEventSchema = z.object({
+const OpenCodeQuestionAskedEventSchema = z.object({
   type: z.literal("question.asked"),
   properties: z.object({
     id: z.string(),
@@ -365,7 +361,7 @@ export type OpenCodeQuestionAskedEvent = z.infer<
 /**
  * Union of all OpenCode SSE event types.
  */
-export const OpenCodeSSEEventSchema = z.discriminatedUnion("type", [
+const OpenCodeSSEEventSchema = z.discriminatedUnion("type", [
   OpenCodeServerConnectedEventSchema,
   OpenCodeSessionStatusEventSchema,
   OpenCodeSessionUpdatedEventSchema,

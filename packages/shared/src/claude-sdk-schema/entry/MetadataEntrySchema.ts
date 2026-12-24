@@ -277,5 +277,3 @@ export const MetadataEntrySchema = z.union([
   AtisLatchEntrySchema,
   CostStateEntrySchema,
 ]);
-
-export type MetadataEntry = z.infer<typeof MetadataEntrySchema>;

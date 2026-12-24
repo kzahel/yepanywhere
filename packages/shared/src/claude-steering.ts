@@ -12,7 +12,7 @@ export const DEFAULT_CLAUDE_STEER_BACKGROUND_BASH: ClaudeSteerBackgroundBashSett
   };
 
 export const MAX_CLAUDE_STEER_BACKGROUND_BASH_REGEX_LENGTH = 512;
-export const MAX_CLAUDE_STEER_BACKGROUND_BASH_COMMAND_LENGTH = 16 * 1024;
+const MAX_CLAUDE_STEER_BACKGROUND_BASH_COMMAND_LENGTH = 16 * 1024;
 
 function compileWholeCommandRegex(
   source: string,

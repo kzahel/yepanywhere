@@ -10,5 +10,3 @@ export const AttachmentEntrySchema = BaseEntrySchema.extend({
   type: z.literal("attachment"),
   attachment: z.unknown(),
 });
-
-export type AttachmentEntry = z.infer<typeof AttachmentEntrySchema>;

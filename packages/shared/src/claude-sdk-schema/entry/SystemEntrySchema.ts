@@ -182,6 +182,3 @@ export const SystemEntrySchema = z.union([
 ]);
 
 export type SystemEntry = z.infer<typeof SystemEntrySchema>;
-
-// Export InitSystemEntry type for consumers that need slash_commands
-export type InitSystemEntry = z.infer<typeof InitSystemEntrySchema>;

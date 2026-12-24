@@ -15,11 +15,11 @@ import { isEffortLevel } from "./gateway-model-effort.js";
 import type { EffortLevel, ModelInfo } from "./types.js";
 
 export const MAX_GATEWAY_SERVICES = 16;
-export const MAX_GATEWAY_SERVICE_ID_LENGTH = 32;
+const MAX_GATEWAY_SERVICE_ID_LENGTH = 32;
 export const MAX_GATEWAY_SERVICE_LABEL_LENGTH = 60;
 export const MAX_GATEWAY_SERVICE_SHORT_NAME_LENGTH = 16;
 export const MAX_GATEWAY_SERVICE_COMMAND_LENGTH = 10_000;
-export const MAX_GATEWAY_SERVICE_URL_LENGTH = 2_000;
+const MAX_GATEWAY_SERVICE_URL_LENGTH = 2_000;
 export const MAX_GATEWAY_SERVICE_API_KEY_LENGTH = 512;
 
 /** Token ceilings a declared window may state. Generous, not model-specific. */

@@ -88,7 +88,7 @@ export interface SessionProviderRetentionSnapshot {
  * Row `activity` stays `in-turn` for all three. See
  * topics/provider-wait-and-background-work.md.
  */
-export type SessionProviderPhaseKind = "generating" | "waiting" | "background";
+type SessionProviderPhaseKind = "generating" | "waiting" | "background";
 
 export interface SessionProviderPhase {
   phase: SessionProviderPhaseKind;

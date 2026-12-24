@@ -1,4 +1,4 @@
-export interface AcliSourceSpan {
+interface AcliSourceSpan {
   start: number;
   end: number;
 }

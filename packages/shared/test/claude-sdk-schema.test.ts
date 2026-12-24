@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
 import {
-  ClaudeSessionEntrySchema,
+  SessionEntrySchema,
   getLogicalParentUuid,
   isInjectedContinuationPrompt,
   isLocalCommandEchoTurn,
@@ -17,7 +17,7 @@ describe("Claude SDK schema", () => {
       provider: "firstParty",
     };
     expect(
-      ClaudeSessionEntrySchema.parse({ ...route, credential: "fixture" }),
+      SessionEntrySchema.parse({ ...route, credential: "fixture" }),
     ).toEqual(route);
   });
 
@@ -52,7 +52,7 @@ describe("Claude SDK schema", () => {
         contextLength: 278,
       },
     ]) {
-      expect(ClaudeSessionEntrySchema.safeParse(entry).success).toBe(true);
+      expect(SessionEntrySchema.safeParse(entry).success).toBe(true);
     }
   });
 
@@ -63,7 +63,7 @@ describe("Claude SDK schema", () => {
       timestamp: "2026-12-22T09:00:00.000Z",
       sessionId: "11111111-1111-4111-8111-111111111111",
     };
-    expect(ClaudeSessionEntrySchema.parse(remove)).toEqual(remove);
+    expect(SessionEntrySchema.parse(remove)).toEqual(remove);
     const delivered = {
       ...remove,
       commandUuid: "22222222-2222-4222-8222-222222222222",
@@ -71,11 +71,11 @@ describe("Claude SDK schema", () => {
       reason: "absorbed_mid_turn",
       content: "steered prompt",
     };
-    expect(ClaudeSessionEntrySchema.parse(delivered)).toEqual(delivered);
+    expect(SessionEntrySchema.parse(delivered)).toEqual(delivered);
   });
 
   it("parses session_state_changed system entries", () => {
-    const result = ClaudeSessionEntrySchema.safeParse({
+    const result = SessionEntrySchema.safeParse({
       type: "system",
       subtype: "session_state_changed",
       state: "idle",
@@ -141,7 +141,7 @@ describe("Claude SDK schema", () => {
       hasUnknownModelCost: false,
     },
   ])("parses current Claude metadata entry %#", (entry) => {
-    expect(ClaudeSessionEntrySchema.safeParse(entry).success).toBe(true);
+    expect(SessionEntrySchema.safeParse(entry).success).toBe(true);
   });
 
   it.each([
@@ -193,7 +193,7 @@ describe("Claude SDK schema", () => {
       refusedUserMessageUuid: "11111111-1111-4111-8111-111111111115",
     },
   ])("parses current Claude conversation entry %#", (entry) => {
-    const result = ClaudeSessionEntrySchema.safeParse({
+    const result = SessionEntrySchema.safeParse({
       ...entry,
       isSidechain: false,
       userType: "external",
@@ -209,7 +209,7 @@ describe("Claude SDK schema", () => {
   });
 
   it("parses assistant model fallback content", () => {
-    const result = ClaudeSessionEntrySchema.safeParse({
+    const result = SessionEntrySchema.safeParse({
       type: "assistant",
       message: {
         id: "msg-1",
@@ -266,7 +266,7 @@ describe("Claude SDK schema", () => {
   });
 
   it("uses compactMetadata preserved tail as the logical parent", () => {
-    const result = ClaudeSessionEntrySchema.safeParse({
+    const result = SessionEntrySchema.safeParse({
       type: "system",
       subtype: "compact_boundary",
       content: "Conversation compacted",

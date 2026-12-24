@@ -3390,7 +3390,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/shared/src/claude-sdk-schema/entry/ProgressEntrySchema.ts](../../../packages/shared/src/claude-sdk-schema/entry/ProgressEntrySchema.ts)
 - [ ] [packages/shared/src/claude-sdk-schema/entry/SystemEntrySchema.ts](../../../packages/shared/src/claude-sdk-schema/entry/SystemEntrySchema.ts)
 - [ ] [packages/shared/src/claude-sdk-schema/entry/UserEntrySchema.ts](../../../packages/shared/src/claude-sdk-schema/entry/UserEntrySchema.ts)
-- [ ] [packages/shared/src/claude-sdk-schema/entry/normalizeQueueOperationContent.ts](../../../packages/shared/src/claude-sdk-schema/entry/normalizeQueueOperationContent.ts)
 - [ ] [packages/shared/src/claude-sdk-schema/guards.ts](../../../packages/shared/src/claude-sdk-schema/guards.ts)
 - [ ] [packages/shared/src/claude-sdk-schema/index.ts](../../../packages/shared/src/claude-sdk-schema/index.ts)
 - [ ] [packages/shared/src/claude-sdk-schema/tool/CommonToolSchema.ts](../../../packages/shared/src/claude-sdk-schema/tool/CommonToolSchema.ts)

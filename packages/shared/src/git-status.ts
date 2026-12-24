@@ -6,10 +6,8 @@ import type { PatchHunk } from "./types.js";
 
 export {
   GIT_DIRTY_FILE_EDITOR_CAPABILITY,
-  GIT_FILE_DIFF_PROJECTIONS_CAPABILITY,
   GIT_FILE_REVISION_CAPABILITY,
   GIT_INCLUSIVE_TO_HEAD_CAPABILITY,
-  GIT_INCOMING_COMMITS_CAPABILITY,
   GIT_SOURCE_REVIEW_CAPABILITY,
   GIT_SOURCE_REVIEW_PROJECTIONS_CAPABILITY,
   GIT_SOURCE_REVIEW_SUBMISSIONS_CAPABILITY,
@@ -232,7 +230,7 @@ export interface GitWorkingTreeFile {
   cumulativeChange?: GitWorkingTreeChange;
 }
 
-export type GitWorktreeFilesystemScan = "bounded" | "complete";
+type GitWorktreeFilesystemScan = "bounded" | "complete";
 
 export interface GitWorktreeCoverage {
   tracked: boolean;
