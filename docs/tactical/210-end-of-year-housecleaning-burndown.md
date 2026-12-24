@@ -119,7 +119,7 @@ Status: **done 2026-12-24** (`170eaf5dc`..`8d382e2c5`, Opus impl + Opus review)
 
 ### 5 — Unused exports and types burn-down (`knip`)
 
-Status: in progress (Wave 2 — 5A & 5B landed; 5C queued after Slices 9–10)
+Status: **done 2026-12-24** (5A, 5B, 5C all landed, Opus impl + Opus review + full test & E2E verified; `dead-code:check` permanently gates unused exports/types/duplicates/unlisted)
 
 - **5A (`shared`, `relay`, `push-broker`) — done 2026-12-24** (`90e1b47fa`..`e16603b8d`,
   Opus impl + Opus review + full test & E2E verified): `shared` 115/46/1 → 0/0/0,
@@ -128,9 +128,9 @@ Status: in progress (Wave 2 — 5A & 5B landed; 5C queued after Slices 9–10)
   review + full test & E2E verified): 328/295/1 → 2/0/0 (plus Codex protocol
   generator trimmed so unused types stay out).
 - **5C (client, desktop, last server export) & `dead-code:check` expansion —
-  implemented 2026-12-24, pending review and full test & E2E**: exports 302,
-  types 233, duplicates 3 and unlisted 5 → 0 across the workspace. The
-  client's knip globs had excluded `__tests__`, `__fixtures__` and `lib/e2e`
+  done 2026-12-24** (Opus impl + Opus review + full test & E2E verified):
+  exports 302, types 233, duplicates 3 and unlisted 5 → 0 across the workspace.
+  The client's knip globs had excluded `__tests__`, `__fixtures__` and `lib/e2e`
   helpers from the default pass as well as from production, hiding their
   imports and findings; they are now excluded from production only.
   `dead-code:check` enforces `exports,types,duplicates,unlisted` in its
