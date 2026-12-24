@@ -19,6 +19,10 @@ import {
   portListenerControlAvailable,
   stopIdentifiedListener,
 } from "../../utils/portListener.js";
+import {
+  processTreeSpawnOptions,
+  signalProcessTree,
+} from "../../utils/processTree.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 
 const DEFAULT_PROBE_TIMEOUT_MS = 500;
@@ -180,25 +184,9 @@ function spawnGatewayCommand(command: string): ChildProcess {
   return spawn("bash", ["-c", command], {
     cwd: process.cwd(),
     env: stripYaControlPlaneCredentials(process.env),
-    detached: process.platform !== "win32",
+    ...processTreeSpawnOptions,
     stdio: ["ignore", "inherit", "inherit"],
   });
-}
-
-function signalGatewayChild(child: ChildProcess, signal: NodeJS.Signals): void {
-  try {
-    if (process.platform !== "win32" && child.pid) {
-      process.kill(-child.pid, signal);
-      return;
-    }
-    child.kill(signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      // The process has already exited.
-    }
-  }
 }
 
 function configKey(config: ClaudeGatewayLaunchConfig): string {
@@ -262,7 +250,7 @@ export class ClaudeGatewayLauncher {
   constructor(options: ClaudeGatewayLauncherOptions = {}) {
     this.probe = options.probe ?? resolveClaudeGatewayEndpoint;
     this.spawnCommand = options.spawnCommand ?? spawnGatewayCommand;
-    this.signalChild = options.signalChild ?? signalGatewayChild;
+    this.signalChild = options.signalChild ?? signalProcessTree;
     this.wait = options.delay ?? delay;
     this.now = options.now ?? Date.now;
     this.readinessTimeoutMs =

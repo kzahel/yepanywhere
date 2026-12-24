@@ -1,10 +1,15 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import {
   isProjectQueueReadinessCommand,
   type ProjectQueueReadinessCommand,
 } from "@yep-anywhere/shared";
 import { stripVTControlCharacters } from "node:util";
 import { stripYaControlPlaneCredentials } from "../sdk/providers/env-filter.js";
+import {
+  processTreeSpawnOptions,
+  signalProcessTree,
+  terminateWindowsProcessTree,
+} from "../utils/processTree.js";
 
 export type { ProjectQueueReadinessCommand } from "@yep-anywhere/shared";
 
@@ -56,7 +61,7 @@ export class ProjectQueueReadinessCheck {
         env: stripYaControlPlaneCredentials(process.env),
         windowsHide: true,
         shell: false,
-        detached: process.platform !== "win32",
+        ...processTreeSpawnOptions,
       });
       child.stdin.end();
       this.children.add(child);
@@ -130,38 +135,19 @@ export class ProjectQueueReadinessCheck {
       child.exitCode === null &&
       child.signalCode === null
     ) {
-      const termination = new Promise<void>((resolve) => {
-        // Windows has no POSIX process groups. Bound the native tree-kill
-        // helper, then enforce direct-child/pipe cleanup if it cannot finish.
-        execFile(
-          "taskkill",
-          ["/PID", String(child.pid), "/T", "/F"],
-          {
-            timeout: 1000,
-            killSignal: "SIGKILL",
-            maxBuffer: 1024,
-            windowsHide: true,
-            env: stripYaControlPlaneCredentials(process.env),
-          },
-          () => {
-            child.kill("SIGKILL");
-            child.stdout?.destroy();
-            child.stderr?.destroy();
-            resolve();
-          },
-        );
-      });
+      // dispose() waits for the bounded tree kill. Direct-child and pipe
+      // cleanup follow whether or not it finished.
+      const termination = terminateWindowsProcessTree(child)
+        .catch(() => {})
+        .then(() => {
+          child.kill("SIGKILL");
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        });
       this.terminations.add(termination);
       void termination.then(() => this.terminations.delete(termination));
       return;
     }
-    if (process.platform !== "win32" && child.pid) {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
-    }
-    child.kill("SIGKILL");
+    signalProcessTree(child, "SIGKILL");
   }
 }

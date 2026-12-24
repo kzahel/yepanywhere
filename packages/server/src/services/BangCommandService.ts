@@ -19,6 +19,10 @@ import type {
   TranscriptDisplayObject,
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import {
+  processTreeSpawnOptions,
+  signalProcessTree,
+} from "../utils/processTree.js";
 
 const STDOUT_PREVIEW_MAX_CHARS = 4096;
 const STDERR_PREVIEW_MAX_CHARS = 2048;
@@ -316,8 +320,8 @@ export class BangCommandService {
         throw error;
       }
       try {
-        // detached: the child leads its own process group so kill() can signal
-        // the whole pipeline, not just the bash wrapper.
+        // Spawned as a process tree so kill() stops the whole pipeline, not
+        // just the bash wrapper.
         // Login startup runs before this string. The sentinel on both streams
         // marks where it returned: earlier bytes are startup's, and a run
         // with no sentinel never reached its command. Apply cwd and the
@@ -340,7 +344,7 @@ export class BangCommandService {
           {
             cwd: projectPath,
             env,
-            detached: true,
+            ...processTreeSpawnOptions,
             stdio: ["ignore", "pipe", "pipe"],
           },
         );
@@ -583,7 +587,7 @@ export class BangCommandService {
     );
   }
 
-  /** Request termination of a running command's process group. */
+  /** Request termination of a running command's process tree. */
   kill(objectId: string, reason = "Cancelled"): boolean {
     return this.killEntry(objectId, reason);
   }
@@ -594,30 +598,13 @@ export class BangCommandService {
       return false;
     }
     entry.killedReason = reason;
-    this.signalEntry(entry, "SIGTERM");
+    signalProcessTree(entry.child, "SIGTERM");
     setTimeout(() => {
       if (this.running.has(objectId)) {
-        this.signalEntry(entry, "SIGKILL");
+        signalProcessTree(entry.child, "SIGKILL");
       }
     }, SIGKILL_GRACE_MS).unref();
     return true;
-  }
-
-  private signalEntry(entry: RunningEntry, signal: NodeJS.Signals): void {
-    const pid = entry.child.pid;
-    try {
-      if (pid) {
-        process.kill(-pid, signal);
-      } else {
-        entry.child.kill(signal);
-      }
-    } catch {
-      try {
-        entry.child.kill(signal);
-      } catch {
-        // Process already gone.
-      }
-    }
   }
 
   async readOutput(

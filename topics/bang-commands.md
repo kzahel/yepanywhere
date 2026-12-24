@@ -111,8 +111,9 @@ project directory:
 - **Execution.** Server-side `bash -lc` loads the user's login startup,
   including functions and aliases (pipes, globs, redirects work — the
   acli composition story assumes pipeable verbs), `cwd` = the session's
-  project directory, child in its own process group so kill reaches the
-  whole pipeline. Command resolution: PATH first, then the project
+  project directory. A kill reaches the whole pipeline: the child leads its
+  own process group on POSIX, and Windows force-stops its process tree with
+  `taskkill`. Command resolution: PATH first, then the project
   directory as an implicit final PATH entry, applied after login startup
   along with the project working directory (a project-root executable
   `foo` runs as `./foo`; no subdirectory search). Login startup is not an
@@ -177,7 +178,7 @@ project directory:
   our own UI.
 - **Concurrency and lifecycle.** At most four commands run concurrently per
   session. The app owns one service instance. Graceful restart/shutdown
-  terminates every running process group, waits for each completion, and
+  terminates every running process tree, waits for each completion, and
   records a visible shutdown reason. A 10-minute wall-clock cap records a
   timed-out kill reason; cancel is always available. Write-stream and metadata
   failures settle the run as an error rather than crashing the server or

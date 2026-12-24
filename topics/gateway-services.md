@@ -151,7 +151,8 @@ editor, so late metadata cannot replace an editor while input is underway.
   throughout. Otherwise YA asks the command what it is — `<command> status`
   exiting cleanly means verbs; a status invocation that keeps running means the
   command is the server itself, which YA then owns as a foreground child and
-  terminates by process group; an ambiguous answer tries the start verb once
+  terminates with the processes it started (its process group on POSIX, a
+  forced process-tree stop on Windows); an ambiguous answer tries the start verb once
   and then the bare command.
 - Stopping asks the command, then re-probes the port after a delay and signals
   the listener only if it is still there. A service that defers shutdown until
