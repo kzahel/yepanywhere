@@ -1284,6 +1284,42 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
     session.abort();
   });
 
+  it("sends the prompt only after a slow event stream has connected", async () => {
+    const sessionId = "ses_slow_events";
+    const order: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes("/event")) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        order.push("events connected");
+        return sseResponse([
+          { type: "session.idle", properties: { sessionID: sessionId } },
+        ]);
+      }
+      if (url.endsWith(`/session/${sessionId}/message`)) {
+        order.push("prompt sent");
+        return jsonResponse({ ok: true });
+      }
+      if (init?.method === "POST") return jsonResponse({ id: sessionId });
+      return jsonResponse({ sessions: [] });
+    });
+
+    const { OpenCodeProvider } = await import(
+      "../../../src/sdk/providers/opencode.js"
+    );
+    const provider = new OpenCodeProvider({ opencodePath: "/fake/opencode" });
+    const session = await provider.startSession({
+      cwd: "/tmp/test",
+      initialMessage: { text: "hello" },
+    });
+    for (let i = 0; i < 6; i += 1) {
+      const next = await session.iterator.next();
+      if (next.done || next.value.type === "result") break;
+    }
+    expect(order).toEqual(["events connected", "prompt sent"]);
+
+    session.abort();
+  });
+
   it("yields live output while the prompt POST is still pending", async () => {
     const sessionId = "ses_pending_post";
     // OpenCode answers the prompt POST only once the turn has finished.

@@ -43,6 +43,7 @@ import {
 import { getLogger } from "../../logging/logger.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
+import { openOpenCodeEventStream } from "./opencode-event-stream.js";
 import {
   isOpenCodeProcessAlive,
   stopOpenCodeProcess,
@@ -1007,16 +1008,15 @@ export class OpenCodeProvider implements AgentProvider {
       resolveWaiting: null as (() => void) | null,
     };
 
-    // Start SSE connection immediately (runs in background)
+    const eventStream = openOpenCodeEventStream(
+      sseUrl,
+      authorizationHeaders(runtime.authorization),
+      sseController.signal,
+    );
+    // Drain the event stream in the background.
     const ssePromise = (async () => {
       try {
-        const response = await fetch(sseUrl, {
-          headers: {
-            Accept: "text/event-stream",
-            ...authorizationHeaders(runtime.authorization),
-          },
-          signal: sseController.signal,
-        });
+        const response = await eventStream.response;
 
         if (!response.ok || !response.body) {
           // The prompt POST body still supplies the reply without events.
@@ -1129,8 +1129,7 @@ export class OpenCodeProvider implements AgentProvider {
       }
     })();
 
-    // Wait briefly for SSE connection to establish
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await eventStream.settled;
 
     // Send the message. OpenCode answers this POST only when the whole turn
     // has finished, so it runs alongside the drain below; awaiting it first
