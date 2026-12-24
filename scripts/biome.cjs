@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 /**
- * Small launcher for Biome that forces the statically-linked musl binary on Linux.
+ * Small launcher for Biome that picks a Linux binary the host can run.
  *
- * This makes `pnpm lint` / `pnpm format` work on older glibc distros (Rocky 8, RHEL 8,
- * certain containers, NixOS, etc.) while remaining a no-op on macOS/Windows and on
- * modern glibc Linux (where either binary would work).
+ * Biome's glibc build does not start on older distros (Rocky 8, RHEL 8), so
+ * those hosts, and ones without glibc, get the statically linked musl build.
+ * Everywhere else the glibc build is used: the type-aware rules allocate from
+ * every core at once, and musl's allocator serializes that. On a 16-core host
+ * linting one file took 107s with musl and 4s with glibc.
  *
- * The musl binary is fully static and is what Biome itself recommends for maximum
- * host compatibility. We keep this thin wrapper instead of setting BIOME_BINARY in
- * package.json scripts directly for cross-platform cleanliness and future flexibility
- * (e.g. allowing a BIOME_HOST_BINARY escape hatch for local source builds).
+ * Set BIOME_BINARY to override the choice.
  */
 
 const { existsSync } = require("node:fs");
@@ -17,9 +16,14 @@ const { spawnSync } = require("node:child_process");
 
 const env = { ...process.env };
 const MAX_WINDOWS_COMMAND_CHARS = 24_000;
+// Biome 2.5.15's x64 build needs 2.30; the margin covers a later toolchain.
+const MIN_GLIBC_MINOR = 34;
 
-if (process.platform === "linux" && !env.BIOME_BINARY) {
-  // Force the static musl build that has no glibc dependency.
+if (
+  process.platform === "linux" &&
+  !env.BIOME_BINARY &&
+  !hasGlibc(MIN_GLIBC_MINOR)
+) {
   // The package is already an optionalDependency of @biomejs/biome.
   env.BIOME_BINARY =
     process.arch === "arm64"
@@ -53,6 +57,14 @@ for (const biomeArgs of biomeArgSets) {
 }
 
 process.exit(exitStatus);
+
+/** Whether the host runs glibc 2.`minor` or later. */
+function hasGlibc(minor) {
+  process.report.excludeNetwork = true;
+  const version = process.report.getReport().header.glibcVersionRuntime;
+  const [major, hostMinor] = (version ?? "0.0").split(".").map(Number);
+  return major > 2 || (major === 2 && hostMinor >= minor);
+}
 
 function resolveBiomeBin() {
   try {

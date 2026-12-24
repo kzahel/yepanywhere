@@ -18,7 +18,8 @@ const fixture = path.join(
 afterEach(() => fs.rmSync(fixture, { force: true }));
 
 describe("Biome CSS Module policy", () => {
-  it("rejects module-only lint violations", () => {
+  // Biome indexes the project for its type-aware rules before linting.
+  it("rejects module-only lint violations", { timeout: 30_000 }, () => {
     fs.writeFileSync(
       fixture,
       `
