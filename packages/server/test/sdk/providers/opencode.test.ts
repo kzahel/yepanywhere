@@ -1320,6 +1320,51 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
     session.abort();
   });
 
+  it("ends an aborted turn without waiting for its event stream", async () => {
+    const sessionId = "ses_stuck_events";
+    let connecting: (() => void) | undefined;
+    const connectStarted = new Promise<void>((resolve) => {
+      connecting = resolve;
+    });
+    let promptSent = false;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const signal = init?.signal;
+      if (url.includes("/event")) {
+        connecting?.();
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        });
+      }
+      if (url.endsWith(`/session/${sessionId}/message`)) {
+        // Fetch sends nothing once its signal has aborted.
+        if (signal?.aborted) return Promise.reject(signal.reason);
+        promptSent = true;
+      }
+      return Promise.resolve(jsonResponse({ id: sessionId }));
+    });
+
+    const { OpenCodeProvider } = await import(
+      "../../../src/sdk/providers/opencode.js"
+    );
+    const provider = new OpenCodeProvider({ opencodePath: "/fake/opencode" });
+    const session = await provider.startSession({
+      cwd: "/tmp/test",
+      initialMessage: { text: "hello" },
+    });
+    await session.iterator.next(); // init
+    await session.iterator.next(); // user
+    const turnEnd = session.iterator.next();
+    await connectStarted;
+    session.abort();
+
+    const outcome = await Promise.race([
+      turnEnd.then((next) => next.value?.type),
+      new Promise((resolve) => setTimeout(resolve, 2000, "still waiting")),
+    ]);
+    expect(outcome).toBe("result");
+    expect(promptSent).toBe(false);
+  });
+
   it("yields live output while the prompt POST is still pending", async () => {
     const sessionId = "ses_pending_post";
     // OpenCode answers the prompt POST only once the turn has finished.

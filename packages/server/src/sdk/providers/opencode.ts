@@ -1012,6 +1012,7 @@ export class OpenCodeProvider implements AgentProvider {
       sseUrl,
       authorizationHeaders(runtime.authorization),
       sseController.signal,
+      signal,
     );
     // Drain the event stream in the background.
     const ssePromise = (async () => {
