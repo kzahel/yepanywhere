@@ -4,21 +4,19 @@ import {
 } from "./composerSearchShortcuts";
 import messageInputStyles from "./MessageInput.module.css";
 import { reuseEqualSet } from "../lib/sessionDetail/transcriptSetReuse";
-import { btwAsideStatusClasses } from "./btwAsideStatusClasses";
 import type { BtwAsideTimelineItem } from "./chunkedTimelinePrepend";
 import {
   getTimelineRowRenderWeight,
   getTimelineRowTargetIds,
   useChunkedTimelinePrepend,
 } from "./chunkedTimelinePrepend";
-import btwStyles from "./BtwAsideTranscript.module.css";
+import { BtwAsideTimelineCard } from "./BtwAsideTimelineCard";
 import itemStyles from "./RenderItemComponent.module.css";
 import promptStyles from "./blocks/UserPromptBlock.module.css";
 import { TranscriptRenderProgress } from "./TranscriptRenderProgress";
 import type {
   MarkdownAugment,
   ProjectQueueItemStatus,
-  SessionQueuedClearloopProgress,
   SessionQueuedMessageSummary,
   TranscriptDisplayObject,
   UploadedFile,
@@ -35,7 +33,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useAsyncQuestions } from "../contexts/AsyncQuestionsContext";
@@ -59,7 +56,7 @@ import { useRenderedTranscriptMessages } from "../hooks/useRenderedTranscriptMes
 import { useMessageListIsearch } from "../hooks/useMessageListIsearch";
 import { useSearchMatchHighlight } from "../hooks/useSearchMatchHighlight";
 import { useSelectionActions } from "../hooks/useMessageListSelectionQuote";
-import { useRelativeNow, useSecondNow } from "../hooks/useRelativeNow";
+import { useRelativeNow } from "../hooks/useRelativeNow";
 import { useRecentProjectPathLinks } from "../hooks/useRecentProjectPathLinks";
 import { useTranscriptRenderWindow } from "../hooks/useTranscriptRenderWindow";
 import { useTranscriptDragSelection } from "../hooks/useTranscriptDragSelection";
@@ -88,11 +85,17 @@ import {
   type TranscriptPositionStore,
 } from "../lib/transcriptPositionStore";
 import {
-  formatCompactRelativeAge,
   getEarliestMessageTimestampMs,
-  getLatestMessageTimestampMs,
   MESSAGE_STALE_THRESHOLD_MS,
 } from "../lib/messageAge";
+import {
+  isAtScrollBottom,
+  isNearScrollBottom,
+} from "../lib/messageListScrollGeometry";
+import {
+  eventTargetIsInside,
+  isInteractiveScrollTarget,
+} from "../lib/messageListScrollTargets";
 import { programmaticFocus } from "../lib/programmaticFocus";
 import type { ActiveToolApproval } from "@yep-anywhere/shared/transcript/types";
 import {
@@ -126,10 +129,7 @@ import {
   restoreScrollToAnchorRow,
 } from "../lib/scrollAnchors";
 import type { MessageHydration } from "../lib/sessionDetail/messageHydration";
-import {
-  buildComposerTailDisplayRows,
-  type ComposerTailLanePosition,
-} from "../lib/sessionDetail/composerTail";
+import { buildComposerTailDisplayRows } from "../lib/sessionDetail/composerTail";
 import {
   projectConversationView,
   windowConversationViewItems,
@@ -137,9 +137,7 @@ import {
 import {
   buildSessionDetailRenderItems,
   getDisplayRenderItems,
-  getLastTimestampedRenderItem,
   getLatestVisibleTimestampMs,
-  groupEndsVisibleTurn,
   groupRenderItemsIntoTurns,
   stabilizeRenderTurnGroups,
   type RenderTurnGroup,
@@ -151,6 +149,7 @@ import {
   getThinkingItemIds,
   getThinkingTextLengths,
   hasVisibleThinkingTextDelta,
+  providerExpandsHistoricalThinking,
   reconcileAutoExpandedThinkingItemIds,
 } from "../lib/sessionDetail/thinking";
 import {
@@ -164,7 +163,17 @@ import {
 } from "../lib/sessionDetail/timeline";
 import type { CommentAnchor } from "../lib/commentAnchors";
 import { stabilizeRenderItems } from "../lib/stableRenderItems";
-import { UI_KEYS } from "../lib/storageKeys";
+import {
+  loadSessionThinkingLatestOnly,
+  loadSessionThinkingVisible,
+  saveSessionThinkingLatestOnly,
+  saveSessionThinkingVisible,
+} from "../lib/sessionThinkingPreference";
+import { getTranscriptPositionTimestampMs } from "../lib/transcriptPositionTimestamp";
+import {
+  getAdjacentHiddenUserTurnTarget,
+  getUserTurnNavigationDirection,
+} from "../lib/userTurnNavigation";
 import type { Message } from "../types";
 import type {
   ConversationThinkingPreviewSlot,
@@ -172,9 +181,13 @@ import type {
 } from "@yep-anywhere/shared/transcript/items";
 import { AttachmentChip } from "./AttachmentChip";
 import { useSessionViewerSessionId } from "./SessionManagedViewer";
-import { BtwAsideTranscript } from "./BtwAsidePane";
 import { MessageAge } from "./MessageAge";
 import { ProcessingIndicator } from "./ProcessingIndicator";
+import { PlayIcon, QueuedMessageActions, XIcon } from "./QueuedMessageActions";
+import {
+  ClearloopCountdown,
+  getDeferredMessageStatus,
+} from "./QueuedMessageStatus";
 import type { BangCommandHandlers } from "./BangCommandDisplayObject";
 import { RenderItemComponent } from "./RenderItemComponent";
 import { useWorkflowTags } from "../hooks/useWorkflowTags";
@@ -187,10 +200,9 @@ import {
   UserTurnNavigator,
   type UserTurnNavMotionCue,
 } from "./UserTurnNavigator";
-import type { UserTurnNavAnchor } from "./userTurnRailLayout";
 import { Badge } from "./ui/Badge";
 import { Banner } from "./ui/Banner";
-import { Button, ButtonBase } from "./ui/Button";
+import { Button } from "./ui/Button";
 import { CopyTextButton } from "./ui/CopyTextButton";
 import { LinkifiedText } from "./ui/LinkifiedText";
 import { Spinner } from "./ui/Spinner";
@@ -211,125 +223,13 @@ const TRANSCRIPT_RENDER_MARKER_STYLE = {
   pointerEvents: "none",
 } as const;
 
-function getVisibleTurnEndTimestampMs(
-  scrollContainer: HTMLElement,
-  groups: readonly RenderTurnGroup[],
-  rowsById: ReadonlyMap<string, HTMLElement>,
-): number | null {
-  const containerRect = scrollContainer.getBoundingClientRect();
-  let timestampMs: number | null = null;
-
-  for (let index = 0; index < groups.length; index += 1) {
-    const group = groups[index];
-    if (!group || !groupEndsVisibleTurn(group, groups[index + 1])) {
-      continue;
-    }
-    const item = getLastTimestampedRenderItem(group.items);
-    if (!item) {
-      continue;
-    }
-    const row = rowsById.get(item.id);
-    if (!row) {
-      continue;
-    }
-    const rowRect = row.getBoundingClientRect();
-    if (
-      rowRect.bottom >= containerRect.top &&
-      rowRect.bottom <= containerRect.bottom
-    ) {
-      timestampMs = getLatestMessageTimestampMs(item.sourceMessages);
-    }
-  }
-
-  return timestampMs;
-}
-
-function getMiddleVisibleTimestampMs(
-  scrollContainer: HTMLElement,
-  items: readonly RenderItem[],
-  rows: readonly HTMLElement[],
-): number | null {
-  const containerRect = scrollContainer.getBoundingClientRect();
-  const middleY = containerRect.top + containerRect.height / 2;
-  const timestampsById = new Map<string, number>();
-
-  for (const item of items) {
-    const timestampMs = getLatestMessageTimestampMs(item.sourceMessages);
-    if (timestampMs !== null) {
-      timestampsById.set(item.id, timestampMs);
-    }
-  }
-
-  let best: { distance: number; timestampMs: number } | null = null;
-  for (const row of rows) {
-    const id = row.dataset.renderId;
-    if (!id) {
-      continue;
-    }
-    const timestampMs = timestampsById.get(id);
-    if (timestampMs === undefined) {
-      continue;
-    }
-    const rowRect = row.getBoundingClientRect();
-    const visible =
-      rowRect.bottom >= containerRect.top &&
-      rowRect.top <= containerRect.bottom;
-    if (!visible) {
-      continue;
-    }
-    const distance =
-      rowRect.top <= middleY && rowRect.bottom >= middleY
-        ? 0
-        : Math.min(
-            Math.abs(rowRect.top - middleY),
-            Math.abs(rowRect.bottom - middleY),
-          );
-    if (!best || distance <= best.distance) {
-      best = { distance, timestampMs };
-    }
-  }
-
-  return best?.timestampMs ?? null;
-}
-
-function getTranscriptPositionTimestampMs(
-  messageList: HTMLDivElement,
-  scrollContainer: HTMLElement,
-  groups: readonly RenderTurnGroup[],
-  items: readonly RenderItem[],
-): number | null {
-  const rows = Array.from(
-    messageList.querySelectorAll<HTMLElement>("[data-render-id]"),
-  );
-  const rowsById = new Map<string, HTMLElement>();
-  for (const row of rows) {
-    const id = row.dataset.renderId;
-    if (id && !rowsById.has(id)) {
-      rowsById.set(id, row);
-    }
-  }
-  return (
-    getVisibleTurnEndTimestampMs(scrollContainer, groups, rowsById) ??
-    getMiddleVisibleTimestampMs(scrollContainer, items, rows)
-  );
-}
-
 const NAV_MOTION_CUE_CLEAR_MS = 760;
-const MIN_BOTTOM_FOLLOW_THRESHOLD_PX = 120;
-const MAX_BOTTOM_FOLLOW_THRESHOLD_PX = 520;
-const BOTTOM_FOLLOW_VIEWPORT_FRACTION = 0.45;
 const FOLLOW_CATCH_UP_DELAYS_MS = [50, 120, 240, 480, 960, 1600, 2400];
 const SEND_CATCH_UP_DELAYS_MS = [80, 240, 640];
 const TOUCH_SCROLL_CANCEL_THRESHOLD_PX = 6;
 /** A follow-pausing press that moves less than this was a click. */
 const FOLLOW_PRESS_CLICK_DISTANCE_PX = 3;
-const USER_TURN_NAV_SCROLL_OFFSET_PX = 12;
-const USER_TURN_NAV_VISIBILITY_TOLERANCE_PX = 1;
 const EMPTY_RENDER_ID_SET: ReadonlySet<string> = new Set();
-const INTERACTIVE_SCROLL_TARGET_SELECTOR =
-  "button, input, textarea, select, a[href], [contenteditable='true']";
-const EDITABLE_KEYBOARD_TARGET_SELECTOR =
-  "input, textarea, select, [contenteditable='true']";
 
 function highResolutionNowMs(): number {
   return typeof performance !== "undefined" &&
@@ -338,211 +238,10 @@ function highResolutionNowMs(): number {
     : Date.now();
 }
 
-function isNearScrollBottom(container: HTMLElement): boolean {
-  const followThreshold = Math.min(
-    MAX_BOTTOM_FOLLOW_THRESHOLD_PX,
-    Math.max(
-      MIN_BOTTOM_FOLLOW_THRESHOLD_PX,
-      container.clientHeight * BOTTOM_FOLLOW_VIEWPORT_FRACTION,
-    ),
-  );
-  return (
-    container.scrollHeight - container.scrollTop - container.clientHeight <
-    followThreshold
-  );
-}
-
 // Scroll snapshots are warm-restore hints, not live state: capture involves a
 // full anchor walk (rect reads), so per-tick publishes coalesce to a trailing
 // capture; leave/settle paths still publish immediately.
 const SCROLL_SNAPSHOT_PUBLISH_DEBOUNCE_MS = 200;
-
-// "At bottom" for follow purposes = the last rendered line is in view (its
-// bottom edge at or above the viewport bottom), not that scrollTop reached the
-// literal pixel-bottom. So trailing padding below the processing indicator
-// needn't be scrolled past ("as soon as the fun-text line shows, we're
-// following"), and the indicator being absent is handled for free —
-// lastElementChild is then the last message row. The generous isNearScrollBottom
-// stays only for *continuing* an already-on follow through fast-streaming gaps;
-// re-acquiring follow is governed here.
-//
-// Deliberately position-only, with no scroll-direction inference. Momentum
-// scrolling fires scroll events after the finger has lifted, and iOS rubber-band
-// bounce briefly overshoots the bottom then springs back — both corrupt any
-// velocity/direction reading. "Is the bottom line visible right now" stays
-// consistent through momentum and bounce (during a bottom bounce the last line
-// is *more* in view, which correctly reads as at-bottom), so it needs no
-// direction tracking and no settle timer. Exit-follow uses the directional
-// wheel/touch/key handlers plus displacement above the latest follow write, so a
-// missed input precursor cannot let animated layout work trap the reader.
-function isAtScrollBottom(
-  viewport: HTMLElement,
-  content: HTMLElement,
-): boolean {
-  const lastLine = content.lastElementChild;
-  if (!lastLine) {
-    return (
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <=
-      FOLLOW_BOTTOM_TOLERANCE_PX
-    );
-  }
-  return (
-    lastLine.getBoundingClientRect().bottom <=
-    viewport.getBoundingClientRect().bottom + FOLLOW_BOTTOM_TOLERANCE_PX
-  );
-}
-
-function eventTargetIsInside(
-  target: EventTarget | null,
-  container: HTMLElement,
-): boolean {
-  return target instanceof Node && container.contains(target);
-}
-
-function isInteractiveScrollTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest(INTERACTIVE_SCROLL_TARGET_SELECTOR) !== null
-  );
-}
-
-function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest(EDITABLE_KEYBOARD_TARGET_SELECTOR) !== null
-  );
-}
-
-function getAdjacentHiddenUserTurnTarget(
-  anchors: readonly UserTurnNavAnchor[],
-  messageList: HTMLDivElement,
-  scrollContainer: HTMLElement,
-  direction: "previous" | "next",
-  getRenderIdTop?: (id: string) => number | null,
-): string | null {
-  const viewport = scrollContainer.getBoundingClientRect();
-  const viewportTop = scrollContainer.scrollTop;
-  const viewportBottom = viewportTop + scrollContainer.clientHeight;
-  const alignmentTop = viewportTop + USER_TURN_NAV_SCROLL_OFFSET_PX;
-  let candidate: { id: string; top: number } | null = null;
-
-  for (const anchor of anchors) {
-    const targetId = anchor.targetId ?? anchor.id;
-    const row = findRenderRow(messageList, targetId);
-    const rect = row?.getBoundingClientRect();
-    const top = rect
-      ? scrollContainer.scrollTop + rect.top - viewport.top
-      : getRenderIdTop?.(targetId);
-    if (top === null || top === undefined) continue;
-    const bottom = rect ? top + rect.height : top + 1;
-    const fullyVisible =
-      top >= viewportTop - USER_TURN_NAV_VISIBILITY_TOLERANCE_PX &&
-      bottom <= viewportBottom + USER_TURN_NAV_VISIBILITY_TOLERANCE_PX;
-    if (fullyVisible) continue;
-
-    if (
-      direction === "previous" &&
-      top < alignmentTop - USER_TURN_NAV_VISIBILITY_TOLERANCE_PX &&
-      (!candidate || top > candidate.top)
-    ) {
-      candidate = { id: targetId, top };
-    }
-    if (
-      direction === "next" &&
-      top > alignmentTop + USER_TURN_NAV_VISIBILITY_TOLERANCE_PX &&
-      (!candidate || top < candidate.top)
-    ) {
-      candidate = { id: targetId, top };
-    }
-  }
-
-  return candidate?.id ?? null;
-}
-
-function getUserTurnNavigationDirection(
-  event: KeyboardEvent,
-): "previous" | "next" | null {
-  const plainTurnKey =
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    !isEditableKeyboardTarget(event.target);
-  if (plainTurnKey && (event.key === "Home" || event.code === "Home")) {
-    return "previous";
-  }
-  if (plainTurnKey && (event.key === "End" || event.code === "End")) {
-    return "next";
-  }
-  if (
-    event.altKey &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.getModifierState("AltGraph")
-  ) {
-    if (event.key === "ArrowUp" || event.code === "ArrowUp") {
-      return "previous";
-    }
-    if (event.key === "ArrowDown" || event.code === "ArrowDown") {
-      return "next";
-    }
-  }
-  return null;
-}
-
-function loadSessionThinkingVisible(): boolean {
-  try {
-    return (
-      globalThis.localStorage?.getItem(UI_KEYS.sessionThinkingVisible) !==
-      "false"
-    );
-  } catch {
-    return true;
-  }
-}
-
-function saveSessionThinkingVisible(visible: boolean) {
-  try {
-    globalThis.localStorage?.setItem(
-      UI_KEYS.sessionThinkingVisible,
-      visible ? "true" : "false",
-    );
-  } catch {
-    // localStorage is only a display preference; in-memory state still applies.
-  }
-}
-
-// Auto-expand policy for thinking blocks. Off (default): every newly-arriving
-// block stays expanded ("all-new"). On: only the most-recent block is
-// auto-open; it auto-collapses once a newer block appears ("latest-only").
-// Manual per-block toggles win over either policy. See
-// topics/thinking-expand-latest-only.md.
-function loadSessionThinkingLatestOnly(): boolean {
-  try {
-    return (
-      globalThis.localStorage?.getItem(UI_KEYS.sessionThinkingLatestOnly) ===
-      "true"
-    );
-  } catch {
-    return false;
-  }
-}
-
-function saveSessionThinkingLatestOnly(latestOnly: boolean) {
-  try {
-    globalThis.localStorage?.setItem(
-      UI_KEYS.sessionThinkingLatestOnly,
-      latestOnly ? "true" : "false",
-    );
-  } catch {
-    // localStorage is only a display preference; in-memory state still applies.
-  }
-}
-
-function providerExpandsHistoricalThinking(provider: string | undefined) {
-  return provider === "pi";
-}
 
 /** Pending message waiting for server confirmation */
 interface PendingMessage {
@@ -568,41 +267,6 @@ interface InlineProjectQueueMessage {
   lastError?: string;
   isMutating?: boolean;
   canEdit?: boolean;
-}
-
-function formatQueuedAge(timestampMs: number, nowMs: number): string {
-  const label = formatCompactRelativeAge(timestampMs, nowMs);
-  return label === "now" ? "now" : `${label} ago`;
-}
-
-function getDeferredMessageStatus({
-  isPatient,
-  lanePosition,
-  timestampMs,
-  nowMs,
-}: {
-  isPatient: boolean;
-  lanePosition: ComposerTailLanePosition | undefined;
-  timestampMs: number | null;
-  nowMs: number;
-}): string {
-  if (isPatient) {
-    const age =
-      timestampMs !== null ? formatQueuedAge(timestampMs, nowMs) : null;
-    const position =
-      lanePosition?.patientIndex === undefined
-        ? ""
-        : lanePosition.patientIndex === 0
-          ? "waiting"
-          : `#${lanePosition.patientIndex + 1}`;
-    const detail = [position, age].filter(Boolean).join(", ");
-    return detail ? `Patient (${detail})` : "Patient queued";
-  }
-
-  const regularIndex = lanePosition?.regularIndex ?? 0;
-  return regularIndex === 0
-    ? "Queued (next regular)"
-    : `Queued regular (#${regularIndex + 1})`;
 }
 
 interface Props {
@@ -768,323 +432,6 @@ interface Props {
   onToggleForkSummaryAutoOpen?: (objectId: string, value: boolean) => void;
   onFollowForkSummary?: (objectId: string) => void;
   bangCommandHandlers?: BangCommandHandlers;
-}
-
-function XIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </svg>
-  );
-}
-
-function PencilIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-    </svg>
-  );
-}
-
-function PlayIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m8 5 11 7-11 7V5Z" />
-    </svg>
-  );
-}
-
-function BtwAsideTimelineCard({
-  aside,
-  onFocus,
-  onDone,
-  onStop,
-  onToggleExpanded,
-  onTransferTurn,
-}: {
-  aside: BtwAsideTimelineItem;
-  onFocus?: (asideId: string) => void;
-  onDone?: () => void;
-  onStop?: (asideId: string) => void;
-  onToggleExpanded?: (asideId: string) => void;
-  onTransferTurn?: (text: string) => void;
-}) {
-  const { t } = useI18n();
-  const canExpand = Boolean(
-    aside.request ||
-      aside.followUps.length > 0 ||
-      aside.responses.length > 0 ||
-      (aside.turns?.length ?? 0) > 0,
-  );
-
-  return (
-    <div
-      className={`${btwStyles.btwAsideCard} ${btwStyles.btwAsideCardHistory} ${btwAsideStatusClasses[aside.status] ?? ""} ${aside.isFocused ? `${btwStyles["is-focused"]}` : ""}`}
-      data-btw-aside-card
-      data-is-failed={aside.status === "failed" || undefined}
-      data-is-stopped={aside.status === "stopped" || undefined}
-      data-btw-aside-card-history
-      data-is-focused={aside.isFocused || undefined}
-      data-render-id={`btw-${aside.id}`}
-    >
-      <ButtonBase
-        className={btwStyles.btwAsideMain}
-        data-btw-aside-main
-        onClick={() => onFocus?.(aside.id)}
-      >
-        <span className={btwStyles.btwAsideMeta} data-btw-aside-meta>
-          /btw {aside.status}
-        </span>
-        <span className={btwStyles.btwAsideRequest} data-btw-aside-request>
-          {aside.request || "New aside"}
-        </span>
-        {aside.followUps.length > 0 && (
-          <span
-            className={btwStyles.btwAsideFollowups}
-            data-btw-aside-followups
-          >
-            +{aside.followUps.length} follow-up
-            {aside.followUps.length === 1 ? "" : "s"}
-          </span>
-        )}
-        {aside.preview && (
-          <span className={btwStyles.btwAsidePreview} data-btw-aside-preview>
-            {aside.preview}
-          </span>
-        )}
-      </ButtonBase>
-      {aside.error && (
-        <Banner tone="error" compact className={styles.btwAsideError}>
-          {aside.error}
-        </Banner>
-      )}
-      {aside.expanded && canExpand && (
-        <BtwAsideTranscript
-          aside={aside}
-          autoScrollLatest
-          onTransferToComposer={onTransferTurn}
-        />
-      )}
-      <div className={btwStyles.btwAsideActions} data-btw-aside-actions>
-        {canExpand && (
-          <Button
-            size="small"
-            className={btwStyles.btwAsideAction}
-            data-btw-aside-action
-            onClick={() => onToggleExpanded?.(aside.id)}
-          >
-            {aside.expanded ? "Less" : "Show"}
-          </Button>
-        )}
-        {aside.isFocused ? (
-          <Button
-            size="small"
-            className={btwStyles.btwAsideAction}
-            data-btw-aside-action
-            onClick={onDone}
-            title={t("btwAsideReturnComposerTitle")}
-          >
-            Done
-          </Button>
-        ) : (
-          <Button
-            size="small"
-            className={btwStyles.btwAsideAction}
-            data-btw-aside-action
-            onClick={() => onFocus?.(aside.id)}
-          >
-            Focus
-          </Button>
-        )}
-        {aside.canStop && (
-          <Button
-            size="small"
-            className={btwStyles.btwAsideAction}
-            data-btw-aside-action
-            onClick={() => onStop?.(aside.id)}
-            title={
-              aside.isFocused
-                ? "Stop this /btw aside and return to the main session"
-                : "Stop this /btw aside"
-            }
-          >
-            Stop
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-interface QueuedMessageActionsProps {
-  variant: "session" | "project";
-  text: string;
-  composerEditAvailabilityStore?: ComposerEditAvailabilityStore;
-  itemCanEdit?: boolean;
-  disabled?: boolean;
-  onResume?: () => void;
-  onEdit?: () => void;
-  onSteer?: () => void;
-  steerLabel?: string;
-  onCancel?: () => void;
-  /** Overrides the default cancel label (used by the /clearloop entry). */
-  cancelLabel?: string;
-}
-
-/**
- * Client-side countdown to the next /clearloop rewind: the server publishes
- * the quiet anchor and window (topics/session-rewind.md), and this ticks once
- * a second locally; no server update drives the seconds.
- */
-function ClearloopCountdown({
-  progress,
-}: {
-  progress: SessionQueuedClearloopProgress;
-}) {
-  const { t } = useI18n();
-  const nowMs = useSecondNow();
-  const quietSinceMs = progress.quietSince
-    ? Date.parse(progress.quietSince)
-    : Number.NaN;
-  // A patient loop has already waited out its window; what it is waiting for
-  // now is the rest of the project (topics/session-rewind.md § Patience).
-  if (progress.projectBlockers?.length) {
-    return (
-      <>
-        {t("clearloopWaitingForProject", {
-          blockers: progress.projectBlockers.join(", "),
-        })}
-      </>
-    );
-  }
-  if (Number.isNaN(quietSinceMs) || progress.windowSeconds === undefined) {
-    return <>{t("clearloopWorking")}</>;
-  }
-  const remaining = Math.max(
-    0,
-    Math.ceil((quietSinceMs + progress.windowSeconds * 1000 - nowMs) / 1000),
-  );
-  return <>{t("clearloopCountdown", { seconds: String(remaining) })}</>;
-}
-
-const subscribeComposerEditAvailable = () => () => {};
-const getComposerEditAvailable = () => true;
-
-function QueuedMessageActions({
-  variant,
-  text,
-  composerEditAvailabilityStore,
-  itemCanEdit = true,
-  disabled = false,
-  onResume,
-  onEdit,
-  onSteer,
-  steerLabel,
-  onCancel,
-  cancelLabel: cancelLabelOverride,
-}: QueuedMessageActionsProps) {
-  const { t } = useI18n();
-  const composerCanEdit = useSyncExternalStore(
-    composerEditAvailabilityStore?.subscribe ?? subscribeComposerEditAvailable,
-    composerEditAvailabilityStore?.getSnapshot ?? getComposerEditAvailable,
-    getComposerEditAvailable,
-  );
-  const canEdit = itemCanEdit && composerCanEdit;
-  const isProject = variant === "project";
-  const editLabel = isProject
-    ? t("projectQueueInlineEdit")
-    : t("sessionQueuedEdit");
-  const cancelLabel =
-    cancelLabelOverride ??
-    (isProject ? t("projectQueueInlineCancel") : t("sessionQueuedCancel"));
-
-  return (
-    <div className={styles.deferredMessageActions} data-queue-actions={variant}>
-      <CopyTextButton
-        text={text}
-        label={isProject ? t("projectQueueInlineCopy") : t("sessionQueuedCopy")}
-        variant="ghost"
-        size="small"
-        showTextLabel
-        onClick={(event) => event.stopPropagation()}
-      />
-      {onResume ? (
-        <Button size="small" disabled={disabled} onClick={onResume}>
-          <PlayIcon />
-          <span>{t("projectQueueResume")}</span>
-        </Button>
-      ) : null}
-      {canEdit && onEdit ? (
-        <Button
-          size="small"
-          disabled={disabled}
-          onClick={onEdit}
-          aria-label={editLabel}
-          title={editLabel}
-        >
-          <PencilIcon />
-          <span>{t("projectQueueEdit")}</span>
-        </Button>
-      ) : null}
-      {onSteer ? (
-        <Button
-          size="small"
-          disabled={disabled}
-          onClick={onSteer}
-          aria-label={steerLabel ?? t("sessionSteerQueuedMessageNow")}
-          title={steerLabel ?? t("sessionSteerQueuedMessageNow")}
-        >
-          <PlayIcon />
-          <span>{t("sessionSteerNow")}</span>
-        </Button>
-      ) : null}
-      {onCancel ? (
-        <Button
-          variant="danger-outline"
-          size="small"
-          disabled={disabled}
-          onClick={onCancel}
-          aria-label={cancelLabel}
-          title={cancelLabel}
-        >
-          <XIcon />
-          <span>{t("projectQueueCancel")}</span>
-        </Button>
-      ) : null}
-    </div>
-  );
 }
 
 export const MessageList = memo(function MessageList({

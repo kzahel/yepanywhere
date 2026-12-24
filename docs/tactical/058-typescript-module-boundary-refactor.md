@@ -347,6 +347,7 @@ and props stable.
 | 2.51 | Implemented 2026-11-10 under [plan 191](191-css-ownership-and-leak-closure.md), step 2 | Follow and tool-header copy controls | Extract `MessageFollowButton` and `ToolHeaderCopyButton` from frozen render hubs before adding shared elevation and keyboard activation ownership. | Presentation seams only; follow receives the existing click handler and output state, while copy retains its local clipboard feedback. Deliberate look/key changes belong to plan 191. Budgets: `MessageList.tsx` 5,701 → 5,676; `ToolCallRow.tsx` 1,927 → 1,859. Workspace checks and focused browser coverage, including native Tab/Enter and typing during updates. |
 | 2.52 | Done 2026-12-08 | Appearance typography specimen | Move the preview and its static math sample into `TypographySpecimen`. The pane still owns the controls and checkpoint. | The preview reads translations and inherits the pane's font variables. The appearance tests and WebFont browser cases exercise it in place. |
 | 2.53 | Done 2026-12-10 | Modal quote-selection marker | Let dialogs mark selectable content without loading the Markdown range mapper at startup. | See the production build sizes in the landing note. |
+| 2.54 | Done 2026-12-24 | `MessageList.tsx` helpers and standalone components | Move the module-level DOM geometry, turn navigation and thinking-preference helpers, and the `/btw` card and queued-message pieces, to their own files. | Move-only: everything above the `MessageList` function that is not a scroll-timing constant; the function itself is byte-identical. `MessageList.tsx` 5,321 -> 4,668. No scroll or follow hook, ref or effect moves (row 2.5). Tier 2. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -502,6 +503,56 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.54 — Message List Helpers And Standalone Components (Landed 2026-12-24, this commit)
+
+First part of item 5 in the
+[session page hub gap](../../gaps/session-page-react-hub.md), under plan 210.
+
+Moved from `packages/client/src/components/MessageList.tsx`:
+- `getVisibleTurnEndTimestampMs`, `getMiddleVisibleTimestampMs`,
+  `getTranscriptPositionTimestampMs` -> new
+  `lib/transcriptPositionTimestamp.ts`.
+- `isNearScrollBottom`, `isAtScrollBottom` and the three bottom-follow
+  threshold constants -> new `lib/messageListScrollGeometry.ts`.
+- `eventTargetIsInside`, `isInteractiveScrollTarget` and its selector -> new
+  `lib/messageListScrollTargets.ts`.
+- `getAdjacentHiddenUserTurnTarget`, `getUserTurnNavigationDirection`,
+  `isEditableKeyboardTarget` and their constants -> new
+  `lib/userTurnNavigation.ts`.
+- The four `load`/`saveSessionThinking*` functions -> new
+  `lib/sessionThinkingPreference.ts`.
+- `providerExpandsHistoricalThinking` -> existing
+  `lib/sessionDetail/thinking.ts`, beside the auto-expand reconciliation it
+  feeds. It reads no preference.
+- `BtwAsideTimelineCard` -> new `components/BtwAsideTimelineCard.tsx`.
+- `getDeferredMessageStatus`, `formatQueuedAge`, `ClearloopCountdown` -> new
+  `components/QueuedMessageStatus.tsx`.
+- `QueuedMessageActions`, its always-available fallback store and `XIcon`,
+  `PencilIcon`, `PlayIcon` -> new `components/QueuedMessageActions.tsx`.
+
+Stayed: `highResolutionNowMs` (render timing, not geometry) and the follow,
+catch-up, touch, press and snapshot timing constants, which belong to row 2.5.
+
+Signature conversions (closure -> parameter):
+- None; all of these were already module-level.
+Behavior changes:
+- None.
+Verification:
+- Every moved block checked as an exact substring of its new module, apart
+  from added `export` keywords and one signature the formatter wrapped. The
+  `MessageList` function and its props are byte-identical.
+- Tier 1: shared build; client `tsc --noEmit`; Biome lint and format on the
+  changed files; `git diff --check`; the `MessageList`, managed viewer,
+  public share, child session, `/btw`, effort badge and scroll helper tests
+  (24 files, 290 passed).
+- Tier 2: root `pnpm lint`, `pnpm format:check` and `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  the series before it merges, under plan 210's execution discipline.
+Follow-ups recorded:
+- The private `PencilIcon` in `QueuedMessageActions.tsx` has the same name as
+  `components/PencilIcon.tsx` but draws a different glyph on a different
+  grid. Merging them would change how one of them looks.
 
 ### Slice 4.18 — Codex child-session records (Landed 2026-12-24, this commit)
 

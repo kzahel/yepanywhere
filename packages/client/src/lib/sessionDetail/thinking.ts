@@ -182,3 +182,9 @@ export function reconcileAutoExpandedThinkingItemIds({
 
   return changed ? next : previousExpandedIds;
 }
+
+export function providerExpandsHistoricalThinking(
+  provider: string | undefined,
+) {
+  return provider === "pi";
+}
