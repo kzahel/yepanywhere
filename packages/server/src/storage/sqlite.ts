@@ -7,6 +7,8 @@
 export {
   loadSqliteDriver,
   openSqliteOrThrow,
+  SQLITE_STATEMENT_CACHE_SIZE,
+  SqliteStatementCeilingError,
   type SqliteCachedStatement,
   type SqliteDatabase,
   type SqliteDriver,

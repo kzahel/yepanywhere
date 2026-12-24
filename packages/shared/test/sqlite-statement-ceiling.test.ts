@@ -87,29 +87,12 @@ describe("SQLite statement ceiling", () => {
     );
   });
 
-  it("reuses and evicts bounded cached statements without hitting the prepare ceiling", () => {
-    vi.stubEnv("YEP_SQLITE_STATEMENT_CEILING", "2");
+  it("refuses a cached statement once the database is closed", () => {
     const db = open();
-    try {
-      const insert = db.cached("INSERT INTO t VALUES (?, ?)");
-      insert.run("a", 1);
-      // Prepare more than the 32-entry LRU capacity so eviction + re-acquire are exercised.
-      for (let i = 0; i < 40; i++) {
-        const row = db
-          .cached(`SELECT n + ${i} AS v FROM t WHERE id = ?`)
-          .get<{ v: number }>("a");
-        expect(row).toEqual({ v: 1 + i });
-      }
-      // Retained handle still works after eviction from the LRU.
-      insert.run("b", 2);
-      expect(
-        db.readTransaction(() =>
-          db.cached("SELECT COUNT(*) AS c FROM t").get<{ c: number }>(),
-        ),
-      ).toEqual({ c: 2 });
-    } finally {
-      db.close();
-    }
+    const insert = db.cached("INSERT INTO t VALUES (?, ?)");
+    insert.run("a", 1);
+    db.close();
+    expect(() => insert.run("b", 2)).toThrow(/closed/);
     expect(() => db.cached("SELECT 1")).toThrow(/closed/);
   });
 

@@ -86,6 +86,14 @@ function statementCeiling(): number | undefined {
   return ceiling;
 }
 
+/**
+ * A caller defect rather than a storage condition: retrying cannot clear it, so
+ * code that degrades on a database error must rethrow this one.
+ */
+export class SqliteStatementCeilingError extends Error {
+  override readonly name = "SqliteStatementCeilingError";
+}
+
 function ceilingExceeded(live: Map<NativeStatement, string>, ceiling: number) {
   const repeats = new Map<string, number>();
   for (const sql of live.values())
@@ -93,16 +101,16 @@ function ceilingExceeded(live: Map<NativeStatement, string>, ceiling: number) {
   const [worstSql = "", worstCount = 0] = [...repeats].sort(
     (a, b) => b[1] - a[1],
   )[0] ?? ["", 0];
-  return new Error(
+  return new SqliteStatementCeilingError(
     `SQLite statements live (${live.size}) passed YEP_SQLITE_STATEMENT_CEILING=${ceiling}. ` +
       `Most repeated (${worstCount}x): ${worstSql.replace(/\s+/g, " ").trim()}. ` +
       "Reuse one prepared statement per SQL instead of preparing per call, or finalize when done.",
   );
 }
 
-// Above the session collection query's fixed statement vocabulary, so a
-// list read reuses every statement instead of re-preparing evicted ones.
-const DEFAULT_STATEMENT_CACHE_SIZE = 128;
+// Above what a server's list reads, catalog updates, summaries and issue index
+// use together on one connection, so none evicts a statement another reuses.
+export const SQLITE_STATEMENT_CACHE_SIZE = 128;
 
 function wrapDatabase(native: NativeDatabase): SqliteDatabase {
   let closed = false;
@@ -123,7 +131,7 @@ function wrapDatabase(native: NativeDatabase): SqliteDatabase {
       statementCache.set(sql, existing);
       return existing;
     }
-    if (statementCache.size >= DEFAULT_STATEMENT_CACHE_SIZE) {
+    if (statementCache.size >= SQLITE_STATEMENT_CACHE_SIZE) {
       const oldestEntry = statementCache.entries().next().value;
       if (oldestEntry) {
         statementCache.delete(oldestEntry[0]);
