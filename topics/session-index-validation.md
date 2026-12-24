@@ -66,8 +66,12 @@ this run, or loaded from its durable SQL scope — the
 request is served from that index immediately (watcher-flagged dirty
 sessions still get their cheap row-level refresh first) and the walk runs
 in the background. Background walks are deduped per (scope, options)
-validation key and serialized across scopes so the per-project walk behind
-`/api/sessions` cannot stampede the filesystem.
+validation key. Different scopes validate side by side, four at most, so one
+slow store does not hold back the others and the per-project walk behind
+`/api/sessions` cannot stampede the filesystem. Option variants of one scope
+write the same index and take turns. Changed files are still parsed one at a
+time across all scopes, so a scope with changes can wait for another scope's
+current file, but not for its whole walk.
 
 Changes the background walk finds are pushed to clients as bus events
 (`session-updated` for changed rows, `session-created` for rows not

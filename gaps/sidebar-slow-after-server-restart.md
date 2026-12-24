@@ -93,7 +93,8 @@ second at the cost of trusting rows never stat'ed; it is not worth building
 on this evidence. Retained
 list and sidebar reads now share one run among identical waiting requests
 (`RetainedSessionQuery.runShared`), which bounds the reconnect herd on those
-two routes.
+two routes. Background validation runs up to four scopes at once
+(`BackgroundValidationQueue`) instead of one.
 
 Contributing-model: fable-5.2
 

@@ -67,7 +67,7 @@
       "maxLines": 1794
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
-      "maxLines": 2396
+      "maxLines": 2386
     },
     "packages/server/src/projects/projectWorktreeSubscriptionManager.ts": {
       "maxLines": 1741

@@ -39,10 +39,12 @@ import {
 import type { ISessionIndexService, SessionIndexListOptions } from "./types.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import { SqliteSessionSummaryIndex } from "./SqliteSessionSummaryIndex.js";
+import { BackgroundValidationQueue } from "./background-validation-queue.js";
 import { contextSummaryTitle } from "../sessions/injected-context-title.js";
 
 const LOG_CACHE_PERF = process.env.SESSION_INDEX_LOG_PERF === "true";
 const DEFAULT_SUMMARY_PARSE_CONCURRENCY = 1;
+const MAX_CONCURRENT_BACKGROUND_VALIDATION_SCOPES = 4;
 const DEFAULT_WARMUP_PROGRESS_LOG_INTERVAL_MS = 5000;
 
 export interface CachedSessionSummary {
@@ -331,10 +333,9 @@ export class SessionIndexService implements ISessionIndexService {
   private lastDirtyRevision = 0;
   /** Scopes with a persisted SQL index (loaded or written this run). */
   private persistedIndexScopes: Set<string> = new Set();
-  /** In-flight background full validations, keyed by validation key. */
-  private backgroundValidations: Map<string, Promise<void>> = new Map();
-  /** Serializes background validations to bound concurrent I/O. */
-  private backgroundValidationChain: Promise<void> = Promise.resolve();
+  private readonly backgroundValidations = new BackgroundValidationQueue(
+    MAX_CONCURRENT_BACKGROUND_VALIDATION_SCOPES,
+  );
   private inFlightSessionLoads: Map<string, Promise<SessionSummary[]>> =
     new Map();
   private inFlightSessionSummaryLoads: Map<
@@ -1968,37 +1969,26 @@ export class SessionIndexService implements ISessionIndexService {
     return full.summaries;
   }
 
-  /**
-   * Queue a background full validation for a scope/options variant, deduped
-   * while one is pending and serialized across scopes so a burst of
-   * stale-served requests (the per-project walk behind /api/sessions) does
-   * not stampede the filesystem.
-   */
+  /** Queue a background full validation, unless this variant already has one. */
   private scheduleBackgroundValidation(
     sessionDir: string,
     projectId: UrlProjectId,
     reader: ISessionReader,
     options?: SessionIndexListOptions,
   ): void {
-    const validationKey = this.getValidationKey(sessionDir, reader, options);
-    if (this.backgroundValidations.has(validationKey)) {
-      return;
-    }
-    const run = this.backgroundValidationChain
-      .then(() =>
+    const key = this.getValidationKey(sessionDir, reader, options);
+    this.backgroundValidations.enqueue({
+      key,
+      scope: this.getScopeKey(sessionDir, reader),
+      run: () =>
         this.runBackgroundValidation(sessionDir, projectId, reader, options),
-      )
-      .catch((error) => {
+      onError: (error) => {
         getLogger().warn(
           { err: error },
-          `[SessionIndexService] Background validation failed for ${validationKey}`,
+          `[SessionIndexService] Background validation failed for ${key}`,
         );
-      })
-      .finally(() => {
-        this.backgroundValidations.delete(validationKey);
-      });
-    this.backgroundValidations.set(validationKey, run);
-    this.backgroundValidationChain = run;
+      },
+    });
   }
 
   private async runBackgroundValidation(
@@ -2008,7 +1998,7 @@ export class SessionIndexService implements ISessionIndexService {
     options?: SessionIndexListOptions,
   ): Promise<void> {
     const validationKey = this.getValidationKey(sessionDir, reader, options);
-    // A queued validation may have been satisfied while waiting in the chain.
+    // A queued validation may have been satisfied while it waited.
     const lastFullValidation =
       this.lastFullValidationAt.get(validationKey) ?? 0;
     if (
