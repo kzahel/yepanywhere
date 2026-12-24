@@ -276,7 +276,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.8 | In progress 2026-11-06 | `app.ts` route composition cleanup | `createApp` is one ~4,000-line function that interleaves service construction with route mounting. Keep it as the composition root, but have it call domain `mount*Routes(app, options, deps)` functions and domain service builders in today's order. Each sub-slice below moves one contiguous group. | Do not alter middleware order, auth policy, or hosted-client endpoint selection. Coordinate with doc 054: workstreams slices (WS-004, WS-008, and later) actively mount routes in `app.ts`. Stop condition specific to this file: late-assigned `let` bindings (`artifactServer`, `supervisor`, `pushNotifier`, `retainedCollections`, `conversationSubscriptions`, `apiCommands`, `agentApiController`, `knownProjectsForGrants`) are read from closures; a group that reads one before assignment cannot move as-is. |
 | 1.8a | Done 2026-11-06 | Public-share mounting | Move the public-share loopback loaders and the five public-share route mounts into `routes/public-share-mounting.ts`. | Self-contained: reads only `options` and four already-initialized locals. Mount position preserved. Tier 3 substitute: public-share Playwright specs. |
 | 1.8b | Done 2026-12-24 | Project file and git route mounting | Move the contiguous `/api/projects` file, glossary, git status/browse/revision, file completion/view search, working-tree, file-owner, incoming-commit and projection mounts into one domain mounting module. | Several routers share the `/api/projects` prefix, so their relative order is load-bearing; move the group whole. `createConversationContextRoutes({ supervisor })` sits inside the run and reads `supervisor` after assignment, which is safe at that point. Tier 3: client E2E for file viewer and source control. |
-| 1.8c | Not started | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
+| 1.8c | Done 2026-12-24 | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
 | 1.8d | Not started | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
 | 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
 
@@ -5492,3 +5492,33 @@ format check and typecheck; focused API, auth-boundary, files, git, glossary,
 commentary, project and public-share route tests (478 passed, 2 skipped).
 The full unit suite and the Tier 3 client and SDK E2E runs happen once for
 slices 1.8b-1.8d before merge.
+
+## 2026-12-24 — Slice 1.8c: session reader factories
+
+Moved from `createApp` to `sessions/session-readers.ts` as
+`createSessionReaders(options, deps)`: `readerCache` with its 500-reader LRU
+admission, `closeReader`, `getOrCreateReader`, `createPiReader`,
+`readerFactory`, `codexReaderFactory`, `grokReaderFactory`, `piReaderFactory`,
+the cached disposal promise and `disposeSessionReaders`. Cache keys, factory
+bodies and the close-failure warning are unchanged.
+
+**Disposal.** `disposeSessionReaders` was also the teardown of most of
+`createApp`, between the `sessionReadLifetime` abort and the closing of the
+cached readers. Those steps read late-assigned bindings, so they stay in
+`createApp` as `closeReaderUsers`, in the same order, and still read each
+binding when they run. The module aborts reads, awaits `closeReaderUsers`,
+then closes the readers, under the same single cached promise.
+
+Closure to parameter: `options` (narrowed to five values), the session
+directories, `sessionReadLifetime`, `claudeTranscripts`,
+`getCodexDiscoveryIndex`, `claudeSandboxSessionDirs` and `readCatalogRows`,
+which still reads `retainedCollections` when called. The two summary readers
+left in `createApp` tested the disposal promise directly; they now call the
+returned `sessionReadersDisposed()`, which tests the same variable.
+
+No behavior changes. The cache map is created a few statements later and the
+extra `await` adds a microtask before the readers close; nothing runs in
+either gap. Budget: `app.ts` 4,068 -> 3,787. Tier 2: root lint, format check
+and typecheck; the whole `test/sessions` directory plus the app setup and
+disposal, API, auth, conversation, project, core API and perf-budget tests
+(2,133 passed, 13 skipped).

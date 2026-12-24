@@ -8,7 +8,7 @@ import type { ProviderObservationCallbacks } from "./watcher/ProviderSessionWatc
 import { wireProviderObservations } from "./watcher/provider-observation-wiring.js";
 import type { AppResult } from "./app-result.js";
 import { createClaudeTranscriptCache } from "./sessions/claude-transcript-cache.js";
-import { createSessionReaderAdmission } from "./sessions/session-reader-admission.js";
+import { createSessionReaders } from "./sessions/session-readers.js";
 import {
   effectiveGlobalInstructions,
   reviewLaunchDefaults,
@@ -26,7 +26,6 @@ import {
   parseNativeSessionId,
   nativeSessionFamily,
   parseYaSessionId,
-  type NativeSessionRef,
 } from "@yep-anywhere/shared";
 import { getAuthenticatedSrpTransport } from "./middleware/authenticated-transport.js";
 import type { PeerAccessManager } from "./peer-api/manager.js";
@@ -173,7 +172,6 @@ import type {
   SessionDiscoveryIndexRegistry,
   SessionIndexService,
 } from "./indexes/index.js";
-import { createLruMap } from "./lib/lruCollections.js";
 import type {
   ProjectMetadataService,
   SessionMetadataService,
@@ -181,7 +179,6 @@ import type {
 import { ToolResultMediaStore } from "./media/ToolResultMediaStore.js";
 import {
   getClaudeSandboxProjectDir,
-  getCodexSandboxSessionsDir,
   getSessionSandboxAvailability,
   listSandboxPrivateTempRoots,
 } from "./session-sandbox.js";
@@ -396,15 +393,8 @@ import { VocabularyLearning } from "./services/voice/VocabularyLearning.js";
 import { VocabularyKeyterms } from "./services/voice/VocabularyKeyterms.js";
 import { vocabularySessions } from "./services/voice/vocabulary-sessions.js";
 import { createSpeechVocabularyRoutes } from "./routes/speech-vocabulary.js";
-import { CodexSessionReader } from "./sessions/codex-reader.js";
 import { createCodexSessionDiscoveryIndex } from "./sessions/codex-discovery.js";
 import { nativeCatalogAdapters } from "./sessions/catalog-adapters/native-catalog-registry.js";
-import { AntigravitySessionReader } from "./sessions/antigravity-reader.js";
-import { GrokSessionReader } from "./sessions/grok-reader.js";
-import { MergedSessionReader } from "./sessions/merged-reader.js";
-import { OpenCodeSessionReader } from "./sessions/opencode-reader.js";
-import { PiSessionReader } from "./sessions/pi-reader.js";
-import { CopilotSessionReader } from "./sessions/copilot-reader.js";
 import {
   boundSessionSource,
   resolveLegacySessionSource,
@@ -414,13 +404,9 @@ import {
 } from "./sessions/provider-resolution.js";
 import { applyRecapOverlayToSummary } from "./sessions/recap-overlays.js";
 import { normalizeSession } from "./sessions/normalization.js";
-import { ClaudeSessionReader } from "./sessions/reader.js";
 import { isAutomaticSessionResumeAllowed } from "./sessions/resume-exemption.js";
 import type { SummaryParserWorkerMode } from "./sessions/summary-parser-worker-protocol.js";
-import type {
-  GetSessionSummaryOptions,
-  ISessionReader,
-} from "./sessions/types.js";
+import type { GetSessionSummaryOptions } from "./sessions/types.js";
 import { ExternalSessionTracker } from "./supervisor/ExternalSessionTracker.js";
 import { createObservedSessionResolver } from "./supervisor/observed-native-session.js";
 import {
@@ -428,7 +414,6 @@ import {
   focusedNativeFile,
 } from "./watcher/focused-native-file.js";
 import { Supervisor } from "./supervisor/Supervisor.js";
-import type { Project } from "./supervisor/types.js";
 import { FocusedSessionWatchManager, type EventBus } from "./watcher/index.js";
 import { LifecycleWebhookService } from "./webhooks/LifecycleWebhookService.js";
 
@@ -1483,8 +1468,6 @@ export function createApp(options: AppOptions): AppResult {
           eventBus: options.eventBus,
         })
       : null;
-  /** Least recently used first; admission is capped at 500 readers. */
-  const readerCache = createLruMap<string, ISessionReader>();
   const relationshipRead = options.sessionMetadataService
     ? createSessionRelationshipRead({
         serverId: publicServerId,
@@ -1563,17 +1546,6 @@ export function createApp(options: AppOptions): AppResult {
   const claudeTranscripts = createClaudeTranscriptCache(
     discoverySqlite.getCacheDatabase(),
   );
-  const closeReader = async (
-    key: string,
-    reader: ISessionReader,
-  ): Promise<void> => {
-    if (!reader.close) return;
-    try {
-      await reader.close();
-    } catch (error) {
-      console.warn(`[App] Failed to close session reader ${key}:`, error);
-    }
-  };
   const focusedSessionWatchManager = new FocusedSessionWatchManager({
     scanner,
     codexScanner,
@@ -1646,7 +1618,6 @@ export function createApp(options: AppOptions): AppResult {
           }),
       )
     : undefined;
-  let sessionReadersDisposal: Promise<void> | undefined;
   const rendezCompose =
     draftStore && options.serverSettingsService && process.platform !== "win32"
       ? new RendezCompose(
@@ -1693,340 +1664,88 @@ export function createApp(options: AppOptions): AppResult {
           onRendezUserTurn,
         )
       : undefined;
-  const disposeSessionReaders = (): Promise<void> => {
-    // Explicit shutdown and fixture ownership may join the same disposal.
-    // Cache the promise before asynchronous cleanup can close shared services.
-    sessionReadersDisposal ??= (async () => {
-      sessionReadLifetime.abort();
-      await mediaGallery.close();
-      providerObservations.dispose();
-      await providerChildRelationships.close();
-      authorizedRelationships.dispose();
-      await harnessRelationships.close();
-      await relationshipReconciliation;
-      unsubscribeCreationStatus?.();
-      hostAgentProcessService?.close();
-      externalTracker?.dispose();
-      await options.peerAccess?.close();
-      apiCommands?.close();
-      await scheduleRuntime?.waitForClose();
-      await apiCommands?.idle();
-      apiReceipts?.close();
-      await supervisor.stopBackgroundTasks();
-      await agentAuthRouter.close();
-      await rendezCompose?.close();
-      await rendezDraftDelivery?.close();
-      await rendezWatch?.close();
-      await projectApps.close();
-      await projectAppStore.close();
-      await templateCreations.close();
-      await legacyRetirement;
-      conversationSubscriptions?.close();
-      focusedSessionWatchManager.dispose();
-      for (const dispose of issueDisposers) dispose();
-      await issueIndexer?.close();
-      await issueConfirmer?.close();
-      await issueContent?.close();
-      await issueStatuses?.close();
-      unsubscribeVocabulary?.();
-      options.speechBackendRegistry?.setVocabularySource(undefined);
-      await vocabularyKeyterms?.close();
-      await vocabularyLearning?.close();
-      if (draftCleanup) clearInterval(draftCleanup);
-      draftStore?.close();
-      await retainedCollections?.dispose();
-      await claudeTranscripts.close();
-      if (ownsDiscoverySqlite) discoverySqlite.close();
-      await projectQueueScheduler?.dispose();
-      artifactPreviews.close();
-      await artifactServer.close();
-      await projectFileCompletion.dispose();
-      await bangCommandService?.dispose();
-      await scanner.dispose();
-      await settleGitAuthorPaletteRefreshes();
-      const entries = Array.from(readerCache.entries());
-      readerCache.clear();
-      await Promise.all(
-        entries.map(([key, reader]) => closeReader(key, reader)),
-      );
-    })();
-    return sessionReadersDisposal;
+  // Everything that may still read a session, in closing order. The session
+  // readers run this between aborting reads and closing the cached readers.
+  const closeReaderUsers = async (): Promise<void> => {
+    await mediaGallery.close();
+    providerObservations.dispose();
+    await providerChildRelationships.close();
+    authorizedRelationships.dispose();
+    await harnessRelationships.close();
+    await relationshipReconciliation;
+    unsubscribeCreationStatus?.();
+    hostAgentProcessService?.close();
+    externalTracker?.dispose();
+    await options.peerAccess?.close();
+    apiCommands?.close();
+    await scheduleRuntime?.waitForClose();
+    await apiCommands?.idle();
+    apiReceipts?.close();
+    await supervisor.stopBackgroundTasks();
+    await agentAuthRouter.close();
+    await rendezCompose?.close();
+    await rendezDraftDelivery?.close();
+    await rendezWatch?.close();
+    await projectApps.close();
+    await projectAppStore.close();
+    await templateCreations.close();
+    await legacyRetirement;
+    conversationSubscriptions?.close();
+    focusedSessionWatchManager.dispose();
+    for (const dispose of issueDisposers) dispose();
+    await issueIndexer?.close();
+    await issueConfirmer?.close();
+    await issueContent?.close();
+    await issueStatuses?.close();
+    unsubscribeVocabulary?.();
+    options.speechBackendRegistry?.setVocabularySource(undefined);
+    await vocabularyKeyterms?.close();
+    await vocabularyLearning?.close();
+    if (draftCleanup) clearInterval(draftCleanup);
+    draftStore?.close();
+    await retainedCollections?.dispose();
+    await claudeTranscripts.close();
+    if (ownsDiscoverySqlite) discoverySqlite.close();
+    await projectQueueScheduler?.dispose();
+    artifactPreviews.close();
+    await artifactServer.close();
+    await projectFileCompletion.dispose();
+    await bangCommandService?.dispose();
+    await scanner.dispose();
+    await settleGitAuthorPaletteRefreshes();
   };
 
-  const getOrCreateReader = createSessionReaderAdmission(
-    readerCache,
-    500,
-    closeReader,
-  );
   const readCatalogRows = async () =>
     (await retainedCollections?.read())?.rows ?? [];
-  const createPiReader = (sessionsDir: string, projectPath: string) =>
-    new PiSessionReader({
-      sessionsDir,
-      projectPath,
-      getContextWindow: (model) =>
-        options.modelInfoService?.getContextWindow(model, "pi"),
-    });
-  const readerFactory = (
-    project: Project,
-    native?: NativeSessionRef,
-  ): ISessionReader => {
-    if (native) {
-      if (nativeSessionFamily(project.provider) !== native.family) {
-        throw new Error("Native reader family does not match the YA session");
-      }
-      switch (native.family) {
-        case "claude": {
-          const mis = options.modelInfoService;
-          return getOrCreateReader(
-            `claude-bound::${native.storageScope}`,
-            () =>
-              new ClaudeSessionReader({
-                sessionDir: native.storageScope,
-                transcriptCache: claudeTranscripts,
-                summaryParserWorkerMode: options.claudeSummaryParserWorkerMode,
-                getContextWindow: mis
-                  ? (model, provider) => mis.getContextWindow(model, provider)
-                  : undefined,
-              }),
-          );
-        }
-        case "codex":
-          return getOrCreateReader(
-            `codex-extra::${native.storageScope}::${project.path}`,
-            () => {
-              const discoveryIndex = getCodexDiscoveryIndex(
-                native.storageScope,
-              );
-              return new CodexSessionReader({
-                sessionsDir: native.storageScope,
-                projectPath: project.path,
-                summaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-                ...(discoveryIndex ? { discoveryIndex } : {}),
-              });
-            },
-          );
-        case "opencode":
-          return getOrCreateReader(
-            `opencode-bound::${native.storageScope}::${project.path}`,
-            () =>
-              new OpenCodeSessionReader({
-                projectPath: project.path,
-                databasePath: join(native.storageScope, "opencode.db"),
-                storageDir: join(native.storageScope, "storage"),
-                nativeStorageScope: native.storageScope,
-              }),
-          );
-        case "antigravity":
-          return getOrCreateReader(
-            `antigravity-bound::${native.storageScope}::${project.path}`,
-            () =>
-              new AntigravitySessionReader({
-                projectPath: project.path,
-                nativeStorageScope: native.storageScope,
-                catalogRows: readCatalogRows,
-              }),
-          );
-        case "grok":
-          return getOrCreateReader(
-            JSON.stringify(["grok-bound", native.storageScope, project.path]),
-            () =>
-              new GrokSessionReader({
-                sessionsDir: native.storageScope,
-                projectPath: project.path,
-              }),
-          );
-        case "pi":
-          return getOrCreateReader(
-            `pi-bound::${native.storageScope}::${project.path}`,
-            () => createPiReader(native.storageScope, project.path),
-          );
-        case "copilot":
-          return new CopilotSessionReader(project.path, native.storageScope);
-      }
-    }
-    const mergedKey =
-      project.mergedSessionDirs && project.mergedSessionDirs.length > 0
-        ? `::merged=${project.mergedSessionDirs.join(",")}`
-        : "";
-
-    switch (project.provider) {
-      case "codex": {
-        const sandboxSessionRoots = [
-          ...new Map(
-            (
-              options.sessionMetadataService?.getProjectWriteSandboxSessions() ??
-              []
-            ).flatMap((metadata) => {
-              if (
-                metadata.provider !== "codex" ||
-                metadata.sandboxLevel !== "project-write" ||
-                !metadata.sandboxStateKey ||
-                metadata.workingProjectId !== project.id
-              ) {
-                return [];
-              }
-              const root = {
-                sessionsDir: getCodexSandboxSessionsDir({
-                  dataDir: effectiveDataDir,
-                  stateKey: metadata.sandboxStateKey,
-                }),
-                projectPath: metadata.sandboxProjectPath ?? project.path,
-              };
-              return [
-                [`${root.sessionsDir}\0${root.projectPath}`, root] as const,
-              ];
-            }),
-          ).values(),
-        ];
-        const sandboxKey =
-          sandboxSessionRoots.length > 0
-            ? `::sandbox=${sandboxSessionRoots
-                .map(
-                  ({ sessionsDir, projectPath }) =>
-                    `${sessionsDir}:${projectPath}`,
-                )
-                .join(",")}`
-            : "";
-        return getOrCreateReader(
-          `codex::${project.sessionDir}::${project.path}${sandboxKey}`,
-          () => {
-            const discoveryIndex = getCodexDiscoveryIndex(project.sessionDir);
-            const globalReader = new CodexSessionReader({
-              sessionsDir: project.sessionDir,
-              projectPath: project.path,
-              summaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-              ...(discoveryIndex ? { discoveryIndex } : {}),
-            });
-            if (sandboxSessionRoots.length === 0) {
-              return globalReader;
-            }
-            return new MergedSessionReader([
-              ...sandboxSessionRoots.map(
-                ({ sessionsDir, projectPath }) =>
-                  new CodexSessionReader({
-                    sessionsDir,
-                    projectPath,
-                    summaryParserWorkerMode:
-                      options.codexSummaryParserWorkerMode,
-                  }),
-              ),
-              globalReader,
-            ]);
-          },
-        );
-      }
-      case "codex-oss":
-        return getOrCreateReader(
-          `codex-oss::${project.sessionDir}::${project.path}`,
-          () => {
-            const discoveryIndex = getCodexDiscoveryIndex(project.sessionDir);
-            return new CodexSessionReader({
-              sessionsDir: project.sessionDir,
-              projectPath: project.path,
-              summaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-              ...(discoveryIndex ? { discoveryIndex } : {}),
-            });
-          },
-        );
-      case "claude":
-      case "claude-gateway":
-      case "claude-ollama": {
-        const mis = options.modelInfoService;
-        const sandboxSessionDirs = (
-          claudeSandboxSessionDirs().get(project.id) ?? []
-        ).filter((dir) => !project.mergedSessionDirs?.includes(dir));
-        const allAdditionalDirs = [
-          ...(project.mergedSessionDirs ?? []),
-          ...sandboxSessionDirs,
-        ];
-        const sandboxKey =
-          sandboxSessionDirs.length > 0
-            ? `::sandbox=${sandboxSessionDirs.join(",")}`
-            : "";
-        return getOrCreateReader(
-          `claude::${project.sessionDir}${mergedKey}${sandboxKey}`,
-          () =>
-            new ClaudeSessionReader({
-              sessionDir: project.sessionDir,
-              transcriptCache: claudeTranscripts,
-              additionalDirs: allAdditionalDirs,
-              summaryParserWorkerMode: options.claudeSummaryParserWorkerMode,
-              getContextWindow: mis
-                ? (model, provider) => mis.getContextWindow(model, provider)
-                : undefined,
-            }),
-        );
-      }
-      case "copilot":
-        return new CopilotSessionReader(project.path);
-      case "opencode":
-        return getOrCreateReader(
-          `opencode::${project.path}`,
-          () =>
-            new OpenCodeSessionReader({
-              projectPath: project.path,
-            }),
-        );
-      case "antigravity":
-        return getOrCreateReader(`antigravity::${project.path}`, () =>
-          AntigravitySessionReader.create({
-            projectPath: project.path,
-            sessionsDir: options.antigravitySessionsDir,
-            catalogRows: readCatalogRows,
-          }),
-        );
-      case "grok":
-        return getOrCreateReader(
-          `grok::${grokSessionsDir}::${project.path}`,
-          () =>
-            new GrokSessionReader({
-              sessionsDir: grokSessionsDir,
-              projectPath: project.path,
-            }),
-        );
-      case "pi":
-        return getOrCreateReader(`pi::${piSessionsDir}::${project.path}`, () =>
-          createPiReader(piSessionsDir, project.path),
-        );
-    }
-  };
-  const codexReaderFactory = (
-    projectPath: string,
-    nativeScope = codexSessionsDir,
-  ): CodexSessionReader =>
-    getOrCreateReader(`codex-extra::${nativeScope}::${projectPath}`, () => {
-      const discoveryIndex = getCodexDiscoveryIndex(nativeScope);
-      return new CodexSessionReader({
-        sessionsDir: nativeScope,
-        projectPath,
-        summaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-        ...(discoveryIndex ? { discoveryIndex } : {}),
-      });
-    });
-  const grokReaderFactory = (projectPath: string): GrokSessionReader =>
-    getOrCreateReader(
-      `grok-extra::${grokSessionsDir}::${projectPath}`,
-      () =>
-        new GrokSessionReader({
-          sessionsDir: grokSessionsDir,
-          projectPath,
-        }),
-    );
-  const piReaderFactory = (projectPath: string): PiSessionReader =>
-    getOrCreateReader(`pi-extra::${piSessionsDir}::${projectPath}`, () =>
-      createPiReader(piSessionsDir, projectPath),
-    );
+  const {
+    readerFactory,
+    codexReaderFactory,
+    grokReaderFactory,
+    piReaderFactory,
+    disposeSessionReaders,
+    sessionReadersDisposed,
+  } = createSessionReaders(options, {
+    sessionReadLifetime,
+    closeReaderUsers,
+    effectiveDataDir,
+    codexSessionsDir,
+    grokSessionsDir,
+    piSessionsDir,
+    claudeTranscripts,
+    getCodexDiscoveryIndex,
+    claudeSandboxSessionDirs,
+    readCatalogRows,
+  });
   const getSessionSummary = async (
     sessionId: string,
     projectId: string,
     summaryOptions?: GetSessionSummaryOptions,
   ) => {
-    if (sessionReadersDisposal) return null;
+    if (sessionReadersDisposed()) return null;
     const project = isUrlProjectId(projectId)
       ? await scanner.getOrCreateProject(projectId)
       : null;
-    if (!project || sessionReadersDisposal) return null;
+    if (!project || sessionReadersDisposed()) return null;
     const resolved = await findSessionSummaryAcrossProviders(
       project,
       sessionId,
@@ -2067,11 +1786,11 @@ export function createApp(options: AppOptions): AppResult {
     sessionId: string,
     projectId: string,
   ) => {
-    if (sessionReadersDisposal) return null;
+    if (sessionReadersDisposed()) return null;
     const project = isUrlProjectId(projectId)
       ? await scanner.getOrCreateProject(projectId)
       : null;
-    if (!project || sessionReadersDisposal) return null;
+    if (!project || sessionReadersDisposed()) return null;
     const resolved = await findSessionListSummaryAcrossProviders(
       project,
       sessionId,

@@ -649,7 +649,7 @@ in-process under Plan B.
 active-leaf→root path, and maps nodes to normalized YA messages (assistant
 thinking/text/toolCall, `toolResult`→`tool_result`). Wired as a cross-provider
 source in `provider-resolution.ts` (cwd filter is the membership test, like
-Grok), in `app.ts` `readerFactory` `case "pi"`, and as a fallback in the
+Grok), in `session-readers.ts` `readerFactory` `case "pi"`, and as a fallback in the
 sessions route's transcript-load chain. `UnifiedSession` gained a `pi` variant;
 `normalizeSession` passes pi messages through. Verified against a real session
 (reload of a restart-orphaned pi session now returns its full transcript, not
