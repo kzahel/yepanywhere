@@ -142,7 +142,8 @@ for (const phone of [false, true]) {
       if (new URL(request.url()).pathname.startsWith("/api/"))
         apiRequests.push(request.url());
     });
-    for (const theme of ["verydark", "dark", "light"]) {
+    // Themes change colors, not phone layout; one phone theme covers reflow.
+    for (const theme of phone ? ["dark"] : ["verydark", "dark", "light"]) {
       await page.goto(`${base}design.html#/scenes-composer?theme=${theme}`);
       await expect(page.locator("[data-design-ready]")).toBeVisible();
       await expect(

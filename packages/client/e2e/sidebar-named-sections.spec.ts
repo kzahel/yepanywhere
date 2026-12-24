@@ -1,9 +1,8 @@
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { readCollectionsOverRest } from "./support/managed-routes";
 import { recordUiCapture } from "./support/ui-capture";
-import { createTestViteServer } from "./support/vite-server";
 import {
   disposeYaServerProcess,
   startYaServerProcess,
@@ -17,18 +16,11 @@ test.use({ serviceWorkers: "block" });
 test("sidebar lists limited-user and API-client sections past the recent page", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(60_000);
   const projectPath = dirname(dirname(fileURLToPath(import.meta.url)));
-  const backend = await startYaServerProcess({ label: "sidebar sections" });
-  const source = await createTestViteServer({
-    configFile: join(projectPath, "vite.config.ts"),
-    define: { __VITE_DEV_PORT__: "-1" },
-    server: {
-      port: 0,
-      strictPort: false,
-      host: "127.0.0.1",
-      proxy: { "/api": { target: backend.baseUrl, ws: true } },
-    },
+  const backend = await startYaServerProcess({
+    label: "sidebar sections",
+    serveBuiltClient: true,
   });
   const projectId = Buffer.from(projectPath).toString("base64url");
   const now = Date.now();
@@ -126,11 +118,7 @@ test("sidebar lists limited-user and API-client sections past the recent page", 
     route.fulfill({ json: { process: null } }),
   );
   try {
-    await source.listen();
-    const address = source.httpServer?.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing Vite port");
-    const origin = `http://127.0.0.1:${address.port}`;
+    const origin = backend.baseUrl;
     for (const viewport of [
       { name: "desktop", width: 1000, height: 600 },
       { name: "phone", width: 375, height: 812 },
@@ -176,7 +164,6 @@ test("sidebar lists limited-user and API-client sections past the recent page", 
     }
     expect(errors).toEqual([]);
   } finally {
-    await source.close();
     await disposeYaServerProcess(backend);
   }
 });

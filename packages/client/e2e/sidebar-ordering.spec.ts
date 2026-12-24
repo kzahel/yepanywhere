@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
@@ -7,7 +7,6 @@ import {
 } from "@yep-anywhere/shared";
 import { readCollectionsOverRest } from "./support/managed-routes";
 import { recordUiCapture } from "./support/ui-capture";
-import { createTestViteServer } from "./support/vite-server";
 import {
   startYaServerProcess,
   disposeYaServerProcess,
@@ -18,18 +17,11 @@ test.use({ serviceWorkers: "block" });
 test("sidebar follows user sends while visits and background work stay put", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(60_000);
   const projectPath = dirname(dirname(fileURLToPath(import.meta.url)));
-  const backend = await startYaServerProcess({ label: "sidebar order test" });
-  const source = await createTestViteServer({
-    configFile: join(projectPath, "vite.config.ts"),
-    define: { __VITE_DEV_PORT__: "-1" },
-    server: {
-      port: 0,
-      strictPort: false,
-      host: "127.0.0.1",
-      proxy: { "/api": { target: backend.baseUrl, ws: true } },
-    },
+  const backend = await startYaServerProcess({
+    label: "sidebar order test",
+    serveBuiltClient: true,
   });
   const projectId = Buffer.from(projectPath).toString("base64url");
   const now = Date.now();
@@ -167,11 +159,11 @@ test("sidebar follows user sends while visits and background work stay put", asy
     });
   });
   try {
-    await source.listen();
-    const address = source.httpServer?.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing Vite port");
-    const origin = `http://127.0.0.1:${address.port}`;
+    const origin = backend.baseUrl;
+    // Another tab of this browser: it shares storage but none of the routes.
+    const elsewhere = await page.context().newPage();
+    await elsewhere.goto(`${origin}/api/version`);
+    await page.bringToFront();
     for (const viewport of [
       { name: "desktop", width: 1000, height: 600 },
       { name: "phone", width: 375, height: 812 },
@@ -318,11 +310,12 @@ test("sidebar follows user sends while visits and background work stay put", asy
       // send's user activity. No provider is invoked: the test endpoint
       // rejects it.
       await page.keyboard.press("Escape");
-      const activityModule = "/src/lib/sessionInteractionOrder.ts";
-      await page.evaluate(async (modulePath) => {
-        const module = await import(modulePath);
-        module.recordSessionInteraction("local", "sidebar-a");
-      }, activityModule);
+      await elsewhere.evaluate(() =>
+        localStorage.setItem(
+          "yep-sidebar-submissions:local",
+          JSON.stringify([["sidebar-a", Date.now()]]),
+        ),
+      );
       await composer.fill("User submission raises B again");
       const previousSendCount = sendCount;
       await composer.press("Enter");
@@ -336,8 +329,6 @@ test("sidebar follows user sends while visits and background work stay put", asy
         )
         .toBe("sidebar-b");
       await page.reload();
-      // A reload reboots the dev client with the browser cache off (routes
-      // are installed); a slow runner can spend over 5 s refetching modules.
       await expect(composer).toBeVisible({ timeout: 30_000 });
       await page
         .getByRole("button", { name: "Open sidebar", exact: true })
@@ -350,7 +341,6 @@ test("sidebar follows user sends while visits and background work stay put", asy
     }
     expect(errors).toEqual([]);
   } finally {
-    await source.close();
     await disposeYaServerProcess(backend);
   }
 });

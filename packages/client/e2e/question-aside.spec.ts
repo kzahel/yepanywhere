@@ -1,10 +1,8 @@
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
 } from "@yep-anywhere/shared";
-import { createTestViteServer as createServer } from "./support/vite-server";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
@@ -233,23 +231,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
     });
   });
 
-  const server = await createServer({
-    configFile: join(
-      dirname(fileURLToPath(import.meta.url)),
-      "../vite.config.ts",
-    ),
-    define: { __VITE_DEV_PORT__: "-1" },
-    server: {
-      port: 0,
-      host: "127.0.0.1",
-      proxy: { "/api": { target: baseURL, ws: true } },
-    },
-  });
   try {
-    await server.listen();
-    const address = server.httpServer?.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing Vite port");
     const device = await page.context().newCDPSession(page);
     for (const viewport of [
       { name: "desktop", width: 1000, height: 600 },
@@ -261,9 +243,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
         enabled: !desktop,
       });
       await page.setViewportSize(viewport);
-      await page.goto(
-        `http://127.0.0.1:${address.port}/projects/${projectId}/sessions/${sessionId}`,
-      );
+      await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
       const composer = page.locator("[data-composer-input]");
       await expect(composer).toBeVisible({ timeout: 30000 });
       await expect(
@@ -466,9 +446,7 @@ test("question cards use existing forks, keep main typing, and save on empty", a
       { name: "phone", width: 375, height: 812 },
     ]) {
       await page.setViewportSize(viewport);
-      await page.goto(
-        `http://127.0.0.1:${address.port}/settings/message-delivery`,
-      );
+      await page.goto(`${baseURL}/settings/message-delivery`);
       const warning = page.getByText(
         /100% of measured Codex quick-answer forks/,
       );
@@ -478,6 +456,5 @@ test("question cards use existing forks, keep main typing, and save on empty", a
     }
   } finally {
     await page.close();
-    await server.close();
   }
 });

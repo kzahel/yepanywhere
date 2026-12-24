@@ -186,6 +186,9 @@ for (const hosted of [false, true])
               .delivery,
         )
         .toBe("consumed");
+      await expect(
+        page.getByText("OWNED_CODEX_CREATION_REPLY", { exact: true }).first(),
+      ).toBeVisible();
       await context.close();
       await owned.restart();
       expect(

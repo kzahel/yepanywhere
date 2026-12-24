@@ -40,6 +40,14 @@ records the measurements.
 - The sidebar performance harness retains mounted-session lifecycle state across
   timing-buffer resets. Its Linux run passes the unchanged 200 ms switch p95
   ceiling at 26.8 ms and verifies cleanup; this is local ARM64 evidence.
+- 2026-12-24: 53 specs lost dead or avoidable waits. No onboarding dialog can
+  appear in a suite build, yet 34 copied helpers waited up to 2s per call for
+  one. Six specs that started a cold Vite server now use the invocation's
+  built client, lazy sleeps became waits on conditions, and duplicated
+  session-creation variants were removed. The 49 specs with a before-and-after
+  measurement went from 626 to 430 case-seconds on one busy 14-core Mac (one
+  run before, the mean of two after). Biome now rejects `networkidle` and
+  forced clicks.
 
 November 11 hosted follow-up: source `23021f5e6` confirms the account and
 copy-control repairs, but still fails removed menu/retained-layer selectors,
@@ -108,6 +116,11 @@ new identity, authorization or protocol boundary.
      `record --run` refresh would therefore probably exceed the 3,000s budget
      and fail CI planning. Trim the suite or raise the budget deliberately
      before that refresh.
+   - 2026-12-24, later: 27 entries were scaled by their local before-and-after
+     ratio, because CI has not run the faster specs. The record now plans
+     2,593s. Taking the same saving from the 3,163s hosted median would put a
+     full refresh near 2,920s, inside the budget but with little room. Refresh
+     from a green `main` run to replace both estimates.
 2. **Session creation consolidations (most completed 2026-12-10):**
    - Done: moved `opencode-session-creation.spec.ts` HTTP-only refusal/fileless
      cases into `packages/server/test/sessions/session-identity-opencode-creation-refusal.test.ts`,
@@ -117,9 +130,15 @@ new identity, authorization or protocol boundary.
      `project-queue-session-creation.spec.ts`, made the hosted Pi variant
      HTTP-only, and shared one remote-client Vite server in
      `session-creation-remote-qualification.spec.ts`.
-   - Remaining maintainer judgment: whether to drop or make HTTP-only the
-     hosted variant of `codex-session-creation.spec.ts` (~32 case-seconds; the
-     only remaining case pairing an auto-started provider host with the browser
-     New Session form).
+   - Done 2026-12-24: dropped the hosted variant of
+     `codex-session-creation.spec.ts`. `session-creation-attachments.spec.ts`
+     already takes an auto-started provider host through the browser New Session
+     form and a restart, and now also checks that the hosted reply reaches the
+     open page; `session-creation-callers.spec.ts` covers a browser's cold
+     continuation under that host. Two `session-creation-client.spec.ts` cases
+     no longer repeat at a second width.
+   - Kept in the default suite: `mockup-export.spec.ts` and
+     `design-playground.spec.ts`. The first has caught product regressions, and
+     no other CI job would run either.
 
 Found 2026-11-08 while answering why a full local E2E run could take two hours.

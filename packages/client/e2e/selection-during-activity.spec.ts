@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import {
@@ -6,7 +6,6 @@ import {
   type RemoteClientMessage,
 } from "@yep-anywhere/shared";
 import { readCollectionsOverRest } from "./support/managed-routes";
-import { createTestViteServer } from "./support/vite-server";
 import {
   disposeYaServerProcess,
   startYaServerProcess,
@@ -64,30 +63,12 @@ async function textPoint(page: Page, marker: string) {
 
 async function openLiveSession(page: Page) {
   const projectPath = dirname(dirname(fileURLToPath(import.meta.url)));
-  const backend = await startYaServerProcess({ label: "selection activity" });
-  let source: Awaited<ReturnType<typeof createTestViteServer>> | undefined;
-  const close = async () => {
-    const results = await Promise.allSettled([
-      source?.close(),
-      disposeYaServerProcess(backend),
-    ]);
-    const errors = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
-    );
-    if (errors.length)
-      throw new AggregateError(errors, "Selection fixture cleanup failed");
-  };
+  const backend = await startYaServerProcess({
+    label: "selection activity",
+    serveBuiltClient: true,
+  });
+  const close = () => disposeYaServerProcess(backend);
   try {
-    source = await createTestViteServer({
-      configFile: join(projectPath, "vite.config.ts"),
-      define: { __VITE_DEV_PORT__: "-1" },
-      server: {
-        port: 0,
-        strictPort: false,
-        host: "127.0.0.1",
-        proxy: { "/api": { target: backend.baseUrl, ws: true } },
-      },
-    });
     const projectId = Buffer.from(projectPath).toString("base64url");
     // Response Streaming defaults off, which drops the delta-only live tail.
     await page.addInitScript(() =>
@@ -173,22 +154,18 @@ async function openLiveSession(page: Page) {
         upstream.send(message);
       });
     });
-    await source.listen();
-    const address = source.httpServer?.address();
-    if (!address || typeof address === "string") {
-      throw new Error("Missing Vite port");
-    }
     await page.setViewportSize({ width: 1200, height: 700 });
-    await page.goto(
-      `http://127.0.0.1:${address.port}/projects/${projectId}/sessions/sel-a`,
-    );
+    await page.goto(`${backend.baseUrl}/projects/${projectId}/sessions/sel-a`);
     await expect(page.locator("[data-composer-input]")).toBeVisible({
       timeout: 30_000,
     });
     await expect
       .poll(() => emitters.length, { timeout: 15_000 })
       .toBeGreaterThan(0);
-    await page.waitForTimeout(1000);
+    // The opening read has rendered and following has reached its tail.
+    await expect(
+      page.getByText(`Reply ${ROWS - 1} closes here`),
+    ).toBeInViewport();
 
     const emit = emitters[0]!;
     let messages = 0;
@@ -281,7 +258,7 @@ test("a drag keeps its press point when the browser loses it mid-drag", async ({
   context,
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(60_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const session = await openLiveSession(page);
   let activity: ReturnType<typeof session.startActivity> | undefined;
@@ -303,6 +280,21 @@ test("a drag keeps its press point when the browser loses it mid-drag", async ({
           offset: s?.anchorOffset ?? -1,
         };
       });
+    const dragSteps = async (from: number, to: number) => {
+      for (let step = from; step <= to; step++) {
+        await page.mouse.move(
+          start.x + ((end.x - start.x) * step) / 12,
+          start.y + ((end.y - start.y) * step) / 12,
+        );
+        await page.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(resolve)),
+        );
+      }
+    };
+    const liveRow = (row: number) =>
+      expect(
+        transcript.getByText(`Live message ${row} arrives.`, { exact: true }),
+      ).toBeAttached();
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await expect
@@ -312,13 +304,10 @@ test("a drag keeps its press point when the browser loses it mid-drag", async ({
     // Start updates after the press so the first layout shift happens during
     // the drag, when the selection anchor must survive it.
     activity = session.startActivity();
-    for (let step = 1; step <= 6; step++) {
-      await page.mouse.move(
-        start.x + ((end.x - start.x) * step) / 12,
-        start.y + ((end.y - start.y) * step) / 12,
-      );
-      await page.waitForTimeout(80);
-    }
+    await dragSteps(1, 3);
+    // Both halves of the drag continue across a live row's commit.
+    await liveRow(1);
+    await dragSteps(4, 6);
     // What live activity was observed to cause: the browser restarts the
     // selection where the pointer is instead of extending from the press.
     const lost = await textPoint(page, "Reply 21 opens");
@@ -333,15 +322,12 @@ test("a drag keeps its press point when the browser loses it mid-drag", async ({
       },
       { x: lost.x + 20, y: lost.y },
     );
-    for (let step = 7; step <= 12; step++) {
-      await page.mouse.move(
-        start.x + ((end.x - start.x) * step) / 12,
-        start.y + ((end.y - start.y) * step) / 12,
-      );
-      await page.waitForTimeout(80);
-    }
+    await dragSteps(7, 9);
+    await liveRow(activity.messages() + 1);
+    await dragSteps(10, 12);
     await page.mouse.up();
-    await page.waitForTimeout(600);
+    // The released range must also survive the next live row.
+    await liveRow(activity.messages() + 1);
 
     // Snapshot at the native copy event: live rows can arrive between an
     // earlier evaluate and the shortcut (CI 36977077788 inserted message 7).
@@ -384,7 +370,7 @@ test("a drag keeps its press point when the browser loses it mid-drag", async ({
 test("a held button stops follow scrolling and a click resumes it", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(60_000);
   const session = await openLiveSession(page);
   const scroller = page.locator("main[data-session-messages]");
   const metrics = () =>

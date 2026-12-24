@@ -1,11 +1,9 @@
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
 } from "@yep-anywhere/shared";
-import { createTestViteServer as createServer } from "./support/vite-server";
 import { e2ePaths, expect, test } from "./fixtures.js";
 
 test.use({ serviceWorkers: "block" });
@@ -100,24 +98,8 @@ test("warns before compacting an active Codex turn and enables it when idle", as
     });
   });
 
-  const devServer = await createServer({
-    configFile: join(
-      dirname(fileURLToPath(import.meta.url)),
-      "../vite.config.ts",
-    ),
-    define: { __VITE_DEV_PORT__: "-1" },
-    server: {
-      port: 0,
-      host: "127.0.0.1",
-      proxy: { "/api": { target: baseURL, ws: true } },
-    },
-  });
   try {
-    await devServer.listen();
-    const address = devServer.httpServer?.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing dev-server port");
-    const url = `http://127.0.0.1:${address.port}/projects/${projectId}/sessions/${sessionId}`;
+    const url = `${baseURL}/projects/${projectId}/sessions/${sessionId}`;
     const captureDir = process.env.YEP_E2E_UI_CAPTURE_DIR;
     if (captureDir) mkdirSync(captureDir, { recursive: true });
 
@@ -182,6 +164,5 @@ test("warns before compacting an active Codex turn and enables it when idle", as
     await expect.poll(() => compactRequests).toBe(1);
   } finally {
     await page.close();
-    await devServer.close();
   }
 });

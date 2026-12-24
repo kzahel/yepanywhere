@@ -101,6 +101,11 @@ Move API-only checks to server tests and pure state checks to unit/component
 tests when doing so preserves their contract. Do not skip or weaken a failing
 case to improve suite time.
 
+Navigate the shared `baseURL`, or a private server started with
+`serveBuiltClient: true`. A Vite server costs a cold module load per case, so
+start one only when the case imports source modules or a fixture page. Every
+suite build disables onboarding: do not wait for or dismiss its dialog.
+
 ## Verification cadence
 
 During implementation, run the relevant unit, component, route, and focused

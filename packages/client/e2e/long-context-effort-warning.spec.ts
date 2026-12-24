@@ -1,8 +1,7 @@
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { readCollectionsOverRest } from "./support/managed-routes";
-import { createTestViteServer } from "./support/vite-server";
 import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startYaServerProcess,
@@ -19,20 +18,11 @@ test.use({ serviceWorkers: "block" });
 test("a long-context effort change asks first and can fork at the new effort", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(60_000);
   const projectPath = dirname(dirname(fileURLToPath(import.meta.url)));
   const backend = await startYaServerProcess({
     label: "long-context effort warning",
-  });
-  const source = await createTestViteServer({
-    configFile: join(projectPath, "vite.config.ts"),
-    define: { __VITE_DEV_PORT__: "-1" },
-    server: {
-      port: 0,
-      strictPort: false,
-      host: "127.0.0.1",
-      proxy: { "/api": { target: backend.baseUrl, ws: true } },
-    },
+    serveBuiltClient: true,
   });
   const projectId = Buffer.from(projectPath).toString("base64url");
   const now = Date.now();
@@ -195,11 +185,7 @@ test("a long-context effort change asks first and can fork at the new effort", a
   );
 
   try {
-    await source.listen();
-    const address = source.httpServer?.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing Vite port");
-    const origin = `http://127.0.0.1:${address.port}`;
+    const origin = backend.baseUrl;
     // The modal's dialog role carries no accessible name; match its title.
     const dialog = page
       .getByRole("dialog")
@@ -261,7 +247,6 @@ test("a long-context effort change asks first and can fork at the new effort", a
     expect(configBodies).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
-    await source.close();
     await disposeYaServerProcess(backend);
   }
 });

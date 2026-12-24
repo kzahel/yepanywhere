@@ -49,157 +49,147 @@ async function fixture(browser: Browser) {
   };
 }
 
-for (const width of [1000, 375])
-  test(`limited New Session retains typing through initial account binding at ${width}px`, async ({
-    browser,
-  }) => {
-    const f = await fixture(browser);
-    let releasePrincipal: () => void = () => {};
-    try {
-      expect(
-        (
-          await fetch(`${f.owned.server.baseUrl}/api/settings`, {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Yep-Anywhere": "true",
-            },
-            body: JSON.stringify({ limitedUsersEnabled: true }),
-          })
-        ).status,
-      ).toBe(200);
-      expect(
-        (
-          await f.owned.request("/users", {
-            username: "alice",
-            password: "owned-creation-password",
-            newSessionProjects: [f.projectId],
-            lock: { provider: "codex", model: "gpt-6.1-sol" },
-          })
-        ).status,
-      ).toBe(201);
-      const page = await f.context.newPage();
-      await page.setViewportSize({ width, height: width === 1000 ? 600 : 812 });
-      const principalReady = new Promise<void>((resolve) => {
-        releasePrincipal = resolve;
-      });
-      await page.route("**/api/users/me", async (route) => {
-        await principalReady;
-        await route.continue();
-      });
-      expect(
-        (
-          await page.request.post(`${f.origin}/api/users/switch`, {
-            data: { username: "alice" },
-            headers: { "X-Yep-Anywhere": "true" },
-          })
-        ).status(),
-      ).toBe(200);
-      const paths: string[] = [];
-      page.on("request", (r) => {
-        if (r.method() === "POST") paths.push(new URL(r.url()).pathname);
-      });
-      await page.goto(`${f.origin}/new-session?projectId=${f.projectId}`);
-      const input = page.locator("textarea[data-new-session-form-textarea]");
-      await input.click();
-      await startTypingDiagnostics(input);
-      const originalInput = await input.elementHandle();
-      let expected = "";
-      for (const character of "OWNED_LIMITED_CREATION") {
-        if (expected.length === 9) releasePrincipal();
-        expected += character;
-        await page.keyboard.type(character);
-        await input.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => resolve()),
-              ),
-            ),
-        );
-        await expect(input).toHaveValue(expected);
-        await expect(input).toBeFocused();
-      }
-      releasePrincipal();
-      expect(
-        await input.evaluate(
-          (element, original) => element === original,
-          originalInput,
-        ),
-      ).toBe(true);
-      const samples = await input.evaluate(
-        (element) =>
-          (
-            element as HTMLTextAreaElement & {
-              typingDiagnostics: {
-                keys: Array<{ secondFrameMs: number; retained: boolean }>;
-              };
-            }
-          ).typingDiagnostics.keys,
+test("limited New Session retains typing through initial account binding", async ({
+  browser,
+}) => {
+  const f = await fixture(browser);
+  let releasePrincipal: () => void = () => {};
+  try {
+    expect(
+      (
+        await fetch(`${f.owned.server.baseUrl}/api/settings`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Yep-Anywhere": "true",
+          },
+          body: JSON.stringify({ limitedUsersEnabled: true }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await f.owned.request("/users", {
+          username: "alice",
+          password: "owned-creation-password",
+          newSessionProjects: [f.projectId],
+          lock: { provider: "codex", model: "gpt-6.1-sol" },
+        })
+      ).status,
+    ).toBe(201);
+    const page = await f.context.newPage();
+    const principalReady = new Promise<void>((resolve) => {
+      releasePrincipal = resolve;
+    });
+    await page.route("**/api/users/me", async (route) => {
+      await principalReady;
+      await route.continue();
+    });
+    expect(
+      (
+        await page.request.post(`${f.origin}/api/users/switch`, {
+          data: { username: "alice" },
+          headers: { "X-Yep-Anywhere": "true" },
+        })
+      ).status(),
+    ).toBe(200);
+    const paths: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") paths.push(new URL(r.url()).pathname);
+    });
+    await page.goto(`${f.origin}/new-session?projectId=${f.projectId}`);
+    const input = page.locator("textarea[data-new-session-form-textarea]");
+    await input.click();
+    await startTypingDiagnostics(input);
+    const originalInput = await input.elementHandle();
+    let expected = "";
+    for (const character of "OWNED_LIMITED_CREATION") {
+      if (expected.length === 9) releasePrincipal();
+      expected += character;
+      await page.keyboard.type(character);
+      await input.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
       );
-      expect(samples).toHaveLength(expected.length);
-      expect(
-        samples.every(
-          (sample) => sample.retained && sample.secondFrameMs < 100,
-        ),
-      ).toBe(true);
-      console.log(
-        `Initial account typing ${width}px: ${Math.max(...samples.map((sample) => sample.secondFrameMs)).toFixed(1)}ms maximum`,
-      );
-      await page.locator('input[type="file"]').setInputFiles({
-        name: "limited.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.from("owned account file"),
-      });
-      await expect(input).toHaveValue("OWNED_LIMITED_CREATION");
-      await recordUiCapture(page, `initial-account-typing-${width}`);
-      const accepted = page.waitForResponse(
-        (r) =>
-          r.request().method() === "POST" &&
-          new URL(r.url()).pathname.endsWith("/session-creations"),
-      );
-      await page
-        .getByRole("button", { name: "Start session", exact: true })
-        .click();
-      const response = await accepted;
-      expect(response.status(), await response.text()).toBe(202);
-      const receipt = await response.json();
-      const body = response.request().postDataJSON();
-      expect(body.message).toBe("OWNED_LIMITED_CREATION");
-      expect(body.stagedAttachments).toHaveLength(1);
-      expect(body.sandboxLevel).toBe("project-write");
-      await expect(page).toHaveURL(
-        new RegExp(`/sessions/${receipt.sessionId}$`),
-      );
-      expect(
-        paths.filter((p) =>
-          /\/sessions(?:\/create|\/[^/]+\/messages)?$/.test(p),
-        ),
-      ).toEqual([]);
-      const detail = await (
-        await page.request.get(
-          `${f.origin}/api/projects/${f.projectId}/sessions/${receipt.sessionId}`,
-        )
-      ).json();
-      expect(detail.session).toMatchObject({
-        initialPrompt: "OWNED_LIMITED_CREATION",
-      });
-      expect(
-        (
-          await page.request.get(
-            `${f.origin}/api/session-creations/${body.requestId}`,
-          )
-        ).status(),
-      ).toBe(200);
-      expect(
-        (await f.owned.request(`/session-creations/${body.requestId}`)).status,
-      ).toBe(404);
-    } finally {
-      releasePrincipal();
-      await f.context.unrouteAll({ behavior: "wait" });
-      await f.dispose();
+      await expect(input).toHaveValue(expected);
+      await expect(input).toBeFocused();
     }
-  });
+    releasePrincipal();
+    expect(
+      await input.evaluate(
+        (element, original) => element === original,
+        originalInput,
+      ),
+    ).toBe(true);
+    const samples = await input.evaluate(
+      (element) =>
+        (
+          element as HTMLTextAreaElement & {
+            typingDiagnostics: {
+              keys: Array<{ secondFrameMs: number; retained: boolean }>;
+            };
+          }
+        ).typingDiagnostics.keys,
+    );
+    expect(samples).toHaveLength(expected.length);
+    expect(
+      samples.every((sample) => sample.retained && sample.secondFrameMs < 100),
+    ).toBe(true);
+    console.log(
+      `Initial account typing: ${Math.max(...samples.map((sample) => sample.secondFrameMs)).toFixed(1)}ms maximum`,
+    );
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "limited.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("owned account file"),
+    });
+    await expect(input).toHaveValue("OWNED_LIMITED_CREATION");
+    await recordUiCapture(page, `initial-account-typing-1000`);
+    const accepted = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        new URL(r.url()).pathname.endsWith("/session-creations"),
+    );
+    await page
+      .getByRole("button", { name: "Start session", exact: true })
+      .click();
+    const response = await accepted;
+    expect(response.status(), await response.text()).toBe(202);
+    const receipt = await response.json();
+    const body = response.request().postDataJSON();
+    expect(body.message).toBe("OWNED_LIMITED_CREATION");
+    expect(body.stagedAttachments).toHaveLength(1);
+    expect(body.sandboxLevel).toBe("project-write");
+    await expect(page).toHaveURL(new RegExp(`/sessions/${receipt.sessionId}$`));
+    expect(
+      paths.filter((p) => /\/sessions(?:\/create|\/[^/]+\/messages)?$/.test(p)),
+    ).toEqual([]);
+    const detail = await (
+      await page.request.get(
+        `${f.origin}/api/projects/${f.projectId}/sessions/${receipt.sessionId}`,
+      )
+    ).json();
+    expect(detail.session).toMatchObject({
+      initialPrompt: "OWNED_LIMITED_CREATION",
+    });
+    expect(
+      (
+        await page.request.get(
+          `${f.origin}/api/session-creations/${body.requestId}`,
+        )
+      ).status(),
+    ).toBe(200);
+    expect(
+      (await f.owned.request(`/session-creations/${body.requestId}`)).status,
+    ).toBe(404);
+  } finally {
+    releasePrincipal();
+    await f.context.unrouteAll({ behavior: "wait" });
+    await f.dispose();
+  }
+});
 
 test("Session-page Start now uses one acceptance and keeps newer typing while its reply is held", async ({
   browser,
@@ -826,141 +816,137 @@ const creationPosts = (page: Page, outage: () => boolean) => {
   };
 };
 
-for (const width of [1000, 375])
-  test(`never-arrived New Session request offers Start fresh and sends corrected input once at ${width}px`, async ({
-    browser,
-  }) => {
-    const f = await fixture(browser);
-    let down = true;
-    try {
-      await f.owned.releaseAck();
-      await f.owned.releaseReply();
-      const page = await f.context.newPage();
-      await page.setViewportSize({ width, height: width === 1000 ? 600 : 812 });
-      const { posted, ready } = creationPosts(page, () => down);
-      await ready;
-      const formUrl = `${f.origin}/new-session?projectId=${f.projectId}&provider=codex&model=gpt-6.1-sol`;
-      await page.goto(formUrl);
-      const input = page.locator("textarea[data-new-session-form-textarea]");
-      const start = page.getByRole("button", {
-        name: "Start session",
-        exact: true,
-      });
-      const check = page.getByRole("button", {
-        name: "Check saved session",
-        exact: true,
-      });
-      const fresh = page.getByRole("button", {
-        name: "Start fresh",
-        exact: true,
-      });
-      await input.pressSequentially("Push to remote");
-      await start.click();
-      await expect(check).toBeVisible();
-      await expect(fresh).toBeVisible();
-      await expect(input).toHaveValue("Push to remote");
+// Phone width; the Session-page case below covers the desktop notice.
+test("never-arrived New Session request offers Start fresh and sends corrected input once", async ({
+  browser,
+}) => {
+  const f = await fixture(browser);
+  let down = true;
+  try {
+    await f.owned.releaseAck();
+    await f.owned.releaseReply();
+    const page = await f.context.newPage();
+    await page.setViewportSize({ width: 375, height: 812 });
+    const { posted, ready } = creationPosts(page, () => down);
+    await ready;
+    const formUrl = `${f.origin}/new-session?projectId=${f.projectId}&provider=codex&model=gpt-6.1-sol`;
+    await page.goto(formUrl);
+    const input = page.locator("textarea[data-new-session-form-textarea]");
+    const start = page.getByRole("button", {
+      name: "Start session",
+      exact: true,
+    });
+    const check = page.getByRole("button", {
+      name: "Check saved session",
+      exact: true,
+    });
+    const fresh = page.getByRole("button", {
+      name: "Start fresh",
+      exact: true,
+    });
+    await input.pressSequentially("Push to remote");
+    await start.click();
+    await expect(check).toBeVisible();
+    await expect(fresh).toBeVisible();
+    await expect(input).toHaveValue("Push to remote");
 
-      // The server is reachable again, but the saved request outlives the
-      // outage, a reload, and a check that finds nothing.
-      down = false;
-      await page.reload();
-      await expect(input).toHaveValue("Push to remote");
-      await check.click();
-      await expect(page.getByText(/no record of that request/)).toBeVisible();
+    // The server is reachable again, but the saved request outlives the
+    // outage, a reload, and a check that finds nothing.
+    down = false;
+    await page.reload();
+    await expect(input).toHaveValue("Push to remote");
+    await check.click();
+    await expect(page.getByText(/no record of that request/)).toBeVisible();
 
-      // Corrected input is typed with real keys while a sibling tab churns
-      // the storage the notice observes.
-      const sibling = await f.context.newPage();
-      await sibling.goto(`${f.origin}/settings`);
-      await input.click();
-      await input.press("End");
-      await startTypingDiagnostics(input);
-      let expected = "Push to remote";
-      for (const character of " on origin") {
-        expected += character;
-        await sibling.evaluate(
-          (value) => localStorage.setItem("owned-sibling-churn", value),
-          expected,
-        );
-        await page.keyboard.type(character);
-        await input.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => resolve()),
-              ),
-            ),
-        );
-        await expect(input).toHaveValue(expected);
-        await expect(input).toBeFocused();
-      }
-      const samples = await input.evaluate(
-        (element) =>
-          (
-            element as HTMLTextAreaElement & {
-              typingDiagnostics: {
-                keys: Array<{ secondFrameMs: number; retained: boolean }>;
-              };
-            }
-          ).typingDiagnostics.keys,
+    // Corrected input is typed with real keys while a sibling tab churns
+    // the storage the notice observes.
+    const sibling = await f.context.newPage();
+    await sibling.goto(`${f.origin}/settings`);
+    await input.click();
+    await input.press("End");
+    await startTypingDiagnostics(input);
+    let expected = "Push to remote";
+    for (const character of " on origin") {
+      expected += character;
+      await sibling.evaluate(
+        (value) => localStorage.setItem("owned-sibling-churn", value),
+        expected,
       );
-      expect(samples).toHaveLength(" on origin".length);
-      expect(
-        samples.every(
-          (sample) => sample.retained && sample.secondFrameMs < 100,
-        ),
-      ).toBe(true);
-      console.log(
-        `Unconfirmed creation typing ${width}px: ${Math.max(...samples.map((sample) => sample.secondFrameMs)).toFixed(1)}ms maximum`,
+      await page.keyboard.type(character);
+      await input.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
       );
-
-      // Different input is refused without sending while the earlier request
-      // is unresolved, and the way out is on the form.
-      await start.click();
-      await expect(
-        page.getByText(/earlier request is still unconfirmed/).first(),
-      ).toBeVisible();
-      expect(posted).toHaveLength(0);
-      await expect(page.getByText(/no record of that request/)).toBeVisible();
-      await fresh.evaluate((node) =>
-        node.closest('[role="status"]')?.scrollIntoView({ block: "start" }),
-      );
-      await recordUiCapture(page, `creation-start-fresh-${width}`);
-      await fresh.click();
-      await expect(check).toHaveCount(0);
       await expect(input).toHaveValue(expected);
       await expect(input).toBeFocused();
-
-      const accepted = page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" &&
-          new URL(response.url()).pathname.endsWith("/session-creations"),
-      );
-      await start.click();
-      const receipt = await (await accepted).json();
-      await expect.poll(() => viewedSessionId(page)).toBe(receipt.sessionId);
-      expect(posted.map((body) => body.message)).toEqual([expected]);
-      // The sibling tab's form is released too, without a reload.
-      await sibling.goto(formUrl);
-      await expect(
-        sibling.locator("textarea[data-new-session-form-textarea]"),
-      ).toHaveValue("");
-      await expect(
-        sibling.getByRole("button", { name: "Start fresh", exact: true }),
-      ).toHaveCount(0);
-      await expect
-        .poll(
-          async () =>
-            (await f.owned.requests()).filter(
-              (request) => request.method === "thread/start",
-            ).length,
-        )
-        .toBe(1);
-    } finally {
-      await f.context.unrouteAll({ behavior: "wait" });
-      await f.dispose();
     }
-  });
+    const samples = await input.evaluate(
+      (element) =>
+        (
+          element as HTMLTextAreaElement & {
+            typingDiagnostics: {
+              keys: Array<{ secondFrameMs: number; retained: boolean }>;
+            };
+          }
+        ).typingDiagnostics.keys,
+    );
+    expect(samples).toHaveLength(" on origin".length);
+    expect(
+      samples.every((sample) => sample.retained && sample.secondFrameMs < 100),
+    ).toBe(true);
+    console.log(
+      `Unconfirmed creation typing: ${Math.max(...samples.map((sample) => sample.secondFrameMs)).toFixed(1)}ms maximum`,
+    );
+
+    // Different input is refused without sending while the earlier request
+    // is unresolved, and the way out is on the form.
+    await start.click();
+    await expect(
+      page.getByText(/earlier request is still unconfirmed/).first(),
+    ).toBeVisible();
+    expect(posted).toHaveLength(0);
+    await expect(page.getByText(/no record of that request/)).toBeVisible();
+    await fresh.evaluate((node) =>
+      node.closest('[role="status"]')?.scrollIntoView({ block: "start" }),
+    );
+    await recordUiCapture(page, `creation-start-fresh-375`);
+    await fresh.click();
+    await expect(check).toHaveCount(0);
+    await expect(input).toHaveValue(expected);
+    await expect(input).toBeFocused();
+
+    const accepted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith("/session-creations"),
+    );
+    await start.click();
+    const receipt = await (await accepted).json();
+    await expect.poll(() => viewedSessionId(page)).toBe(receipt.sessionId);
+    expect(posted.map((body) => body.message)).toEqual([expected]);
+    // The sibling tab's form is released too, without a reload.
+    await sibling.goto(formUrl);
+    await expect(
+      sibling.locator("textarea[data-new-session-form-textarea]"),
+    ).toHaveValue("");
+    await expect(
+      sibling.getByRole("button", { name: "Start fresh", exact: true }),
+    ).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await f.owned.requests()).filter(
+            (request) => request.method === "thread/start",
+          ).length,
+      )
+      .toBe(1);
+  } finally {
+    await f.context.unrouteAll({ behavior: "wait" });
+    await f.dispose();
+  }
+});
 
 test("never-arrived Session-page Start offers Start fresh and sends corrected input and files once", async ({
   browser,
