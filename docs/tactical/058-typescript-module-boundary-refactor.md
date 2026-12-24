@@ -34,7 +34,7 @@ shared, and how risky it is to touch today.
    continuation's records wait on the clone working-directory gap.
 2. **Session page and message composer split** (client). `SessionPage.tsx`
    (about 6,600 lines), `NewSessionForm.tsx` (about 5,500), `MessageInput.tsx`
-   (about 4,000) and `MessageInputToolbar.tsx` (about 3,800) are where most UI
+   (about 4,000) and `MessageInputToolbar.tsx` (about 1,900) are where most UI
    work lands. Their size makes each change slow to review and easy to
    regress, including the keystroke-latency contract. Phase 2 below holds the
    slice rows; slices 2.12 to 2.24 (the composer's bang completion state and
@@ -57,7 +57,8 @@ shared, and how risky it is to touch today.
    [Plan 188](188-shared-composer-draft-attachments.md) replaces the three
    copies of the composer's draft attachments (the session page, New
    Session and the Project Queue editor) with one hook (slices 2.48 to
-   2.50, 2026-11-09).
+   2.50, 2026-11-09). Slices 2.56 to 2.58 split the toolbar's view into a
+   component per region (2026-12-24).
    Moving small features out one at a time leaves these files
    structurally as they were; the burn-down order and the consolidations
    it needs (one shared message-box core, then sending as plain
@@ -351,6 +352,7 @@ and props stable.
 | 2.55 | Done 2026-12-24 | `MessageList.tsx` pending and queued rows | Move the pending, queued and Project Queue rows below the transcript into one component. | Move-only: the row callback moves whole into `ComposerTailRows`, which owns no ref or effect. `MessageList.tsx` 4,668 -> 4,182. Rows of every kind stay one component's elements, so a pending row that becomes a queued one keeps its DOM node. The load-older boundary and row window markers stay with their refs. Tier 2. |
 | 2.56 | Done 2026-12-24 | `MessageInputToolbar.tsx` browser-debug control and hide popover | Move the two standalone controls at the top of the file into their own modules. | Move-only: `ComposerToolbarBrowserDebug.tsx`, `ComposerToolbarHidePopover.tsx` and the marker type both use, in `composerToolbarPlacement.ts`. 3,771 -> 3,465 lines. |
 | 2.57 | Done 2026-12-24 | `MessageInputToolbar.tsx` status and help readouts | Move the view's status ages, context usage, `/btw`, transcript search and shortcuts help into components. | Move-only: five `ComposerToolbar*.tsx` components and the action prop types in `composerToolbarActions.ts`. 3,465 -> 2,786 lines; view complexity 199 -> 184. |
+| 2.58 | Done 2026-12-24 | `MessageInputToolbar.tsx` view regions | Split what is left of `MessageInputToolbarView` into a component per region: session options, microphone, delivery actions, Project Queue buttons and the overflow menu. | Move-only: five `ComposerToolbar*.tsx` components; hooks and layout decisions stay in the view. 2,786 -> 1,921 lines; view complexity 184 -> 105. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -506,6 +508,58 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.58 — Toolbar View Regions (Landed 2026-12-24, this commit)
+
+Moved, each from `MessageInputToolbarView` to a new file under
+`packages/client/src/components/`:
+- The left group (mode, attachments, slash, thinking, render mode,
+  Conversation view, browser debug, Done), `ToolbarDoneIcon` and the seven
+  control prop types -> `ToolbarSessionOptions` in
+  `ComposerToolbarSessionOptions.tsx`.
+- The live and preview microphone, `ToolbarSpeechControl` and
+  `ToolbarVoiceButtonControl` -> `ToolbarMicrophone` in
+  `ComposerToolbarMicrophone.tsx`.
+- `renderSteerNowToggle`, `renderTopicShiftButton`, the Stop button and the
+  queue, steer, alternate and primary send buttons -> `ToolbarSteerNowToggle`,
+  `ToolbarTopicShiftButton`, `ToolbarStopButton` and
+  `ToolbarDeliveryActions` in `ComposerToolbarDeliveryActions.tsx`.
+- `renderProjectQueueButtons` -> `ToolbarProjectQueueButtons` in
+  `ComposerToolbarProjectQueueButtons.tsx`.
+- The `...` button and its menu -> `ToolbarOverflowMenu` in
+  `ComposerToolbarOverflowMenu.tsx`.
+
+Signature conversions (closure -> parameter):
+- View locals the markup closed over become props of the same names. Four
+  object literals in the view (`placement`, `sessionOptions`, `statusAges`,
+  `projectQueueButtons`) carry those shared by the inline row and the menu.
+- No hook moved, and their order is unchanged. The long-press timers, the
+  click suppression ref, the Stop menu and the open state stay in the view
+  because the inline controls and their menu copies share them.
+
+Behavior changes:
+- None. The elements, classes, attributes and handlers are the same.
+
+Verification:
+- Tier 2, without the full `pnpm test`: every part of `pnpm lint`,
+  `pnpm format:check`, `pnpm typecheck`, `pnpm i18n:scan` and the 45 client
+  toolbar, composer, speech and queue test files (751 passed).
+- 15 client browser spec files covering quick hide, the overflow strip, the
+  thinking menu, Project Queue options, send paths, the file viewer, browser
+  debug, questions and typing during dictation (57 passed).
+- Unminified builds: the normal client's CSS is byte-identical to `main`. The
+  remote client's differs in one file, where the voice button's rules now
+  follow the delivery glyph, prefix cue and speech menu rules, as they
+  already do in `main`'s normal client.
+- Series gates as for slice 2.56.
+
+Follow-ups recorded:
+- What keeps the view at 105 is `hasBottomOverflowControls` and
+  `bottomOverflowLayoutKey`, two long expressions over the same visibility
+  tests. A `composerToolbar*` module for them would take it under 50.
+  `MessageInputToolbar` itself (124) is the other function over the limit.
+- The inline and menu copies of each session option differ only in their
+  ARIA roles, tier class and priority test. Merging them is not move-only.
 
 ### Slice 2.57 — Toolbar Status And Help Readouts (Landed 2026-12-24, this commit)
 

@@ -39,8 +39,8 @@ Measured 2026-11-07 at `097d8298d` (`packages/client/src`):
   in `NewSessionForm.tsx`, beside about 600 lines of option pickers (provider,
   model, effort, recap, suggestions, permissions, sandbox) whose state is most
   of the form's 40 `useState` calls.
-- **The toolbar's view is one 1,783-line function**
-  (`MessageInputToolbarView`), mostly layout.
+- **The toolbar's view was one 1,783-line function**
+  (`MessageInputToolbarView`), mostly layout. Fixed by proposal 6.
 - **The message list's scroll machinery** (61 refs, 21 layout effects) is
   interleaved with row rendering; doc 058 slice 2.5 marks it high risk.
 
@@ -76,11 +76,14 @@ its own commit with a test, and one a user could see is asked about. Proposals
    `SessionPage.tsx` went from 6,560 to 5,157 lines.
 5. **Message list** (move-only). The components, icons and pure helpers
    defined above the `MessageList` function, and the pending and queued
-   rows, moved to their own files on 2026-12-23 and 2026-12-24 (slices 2.54
-   and 2.55); `MessageList.tsx` is 4,182 lines. What remains, last and with
-   a manual browser pass, is the scroll machinery (slice 2.5).
-6. **Toolbar view sections.** Split `MessageInputToolbarView` into a
-   component per toolbar region.
+   rows, moved to their own files on 2026-12-24 (slices 2.54 and 2.55);
+   `MessageList.tsx` is 4,182 lines. What remains, last and with a manual
+   browser pass, is the scroll machinery (slice 2.5).
+6. **Toolbar view sections** (move-only). Split `MessageInputToolbarView`
+   into a component per toolbar region. Done 2026-12-24 in doc 058 slices
+   2.56 to 2.58: `MessageInputToolbar.tsx` went from 3,771 to 1,921 lines.
+   The view keeps the hooks and the overflow decisions; the 2.58 landing
+   note names what is left.
 7. **Session page header, footer and pop-ups** (move-only, taken before 5
    and 6 because the header changes most often). Done 2026-11-08 in
    [plan 182](../docs/tactical/182-session-page-header-and-footer.md): the

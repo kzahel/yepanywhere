@@ -10,10 +10,6 @@ import {
   ToolbarStatusAges,
   type ToolbarStatusControl,
 } from "./ComposerToolbarStatusAges";
-import voiceStyles from "./VoiceInputButton.module.css";
-import attachStyles from "./AttachmentButton.module.css";
-import actionStyles from "./ComposerActions.module.css";
-import { AttachmentButton } from "./AttachmentButton";
 import { useSourceContextMenu } from "./SourceContextMenu";
 import { useEscapeInterruptDisabled } from "../hooks/useEscapeInterruptDisabled";
 import type {
@@ -43,8 +39,6 @@ import {
 } from "react";
 import { useOptionalRenderModeContext } from "../contexts/RenderModeContext";
 import { useOptionalToastContext } from "../contexts/ToastContext";
-import { ConversationViewIcon } from "./ConversationViewIcon";
-import { DeliveryGlyph } from "./DeliveryGlyph";
 import {
   type EffortLevel,
   type ThinkingMode,
@@ -59,10 +53,7 @@ import {
   type MessageInputToolbarLayoutRefs,
   useMeasuredComposerOverflow,
 } from "../hooks/useMessageInputToolbarLayout";
-import {
-  getTextTooltipAttributes,
-  useTooltipMode,
-} from "../hooks/useTooltipAppearance";
+import { useTooltipMode } from "../hooks/useTooltipAppearance";
 import { useProviders } from "../hooks/useProviders";
 import { useRelativeNow } from "../hooks/useRelativeNow";
 import {
@@ -112,8 +103,6 @@ import {
   type SessionIsearchScope,
 } from "../lib/sessionIsearchGuide";
 import toolbarModuleStyles from "./MessageInputToolbar.module.css";
-import { NewSessionQueueMark } from "./NewSessionQueueMark";
-import { ToolbarContextUsage } from "./ComposerToolbarContextUsage";
 import {
   DEFAULT_SPEECH_METHOD,
   canSpeechMethodStream,
@@ -133,24 +122,31 @@ import type {
 import type { SpeechCommitOutcome } from "../lib/speechDraftTransaction";
 import type { TranscriptPositionStore } from "../lib/transcriptPositionStore";
 import type { ContextUsage, PermissionMode } from "../types";
-import { SpeechPrefixActionCue } from "./SpeechPrefixActionCue";
 import type { FilterOption } from "./FilterDropdown";
-import { MicrophoneIcon } from "./MicrophoneIcon";
-import { ModeSelector } from "./ModeSelector";
-import { SlashCommandButton } from "./SlashCommandButton";
-import { SpeechControlMenu } from "./SpeechControlMenu";
-import { SpeechWaveform } from "./SpeechWaveform";
-import {
-  ThinkingToolbarControl,
-  type ToolbarThinkingControl,
-} from "./ThinkingToolbarControl";
-import {
-  LazyBrowserDebugToolbarButton,
-  type ToolbarBrowserDebugControl,
-} from "./ComposerToolbarBrowserDebug";
+import type { ToolbarThinkingControl } from "./ThinkingToolbarControl";
+import type { ToolbarBrowserDebugControl } from "./ComposerToolbarBrowserDebug";
 import type { ToolbarActionsControl } from "./composerToolbarActions";
+import { ToolbarOverflowMenu } from "./ComposerToolbarOverflowMenu";
 import { ToolbarBtwButton } from "./ComposerToolbarBtwButton";
+import { ToolbarContextUsage } from "./ComposerToolbarContextUsage";
+import {
+  ToolbarDeliveryActions,
+  ToolbarStopButton,
+} from "./ComposerToolbarDeliveryActions";
+import {
+  ToolbarMicrophone,
+  type ToolbarSpeechControl,
+} from "./ComposerToolbarMicrophone";
 import type { ToolbarControlMarker } from "./composerToolbarPlacement";
+import {
+  type ToolbarAttachmentControl,
+  type ToolbarConversationViewControl,
+  type ToolbarDoneControl,
+  type ToolbarModeControl,
+  type ToolbarRenderModeControl,
+  ToolbarSessionOptions,
+  type ToolbarSlashControl,
+} from "./ComposerToolbarSessionOptions";
 import {
   type ToolbarShortcutsControl,
   ToolbarShortcutsHelp,
@@ -161,13 +157,12 @@ import {
   ToolbarHidePopover,
   type ToolbarHidePopoverState,
 } from "./ComposerToolbarHidePopover";
-import { RenderModeGlyph } from "./ui/RenderModeGlyph";
+import { SpeechWaveform } from "./SpeechWaveform";
 import { SessionViewerToolbarController } from "./SessionViewerToolbarController";
-import {
-  VoiceInputButton,
-  type SpeechCycleSettlement,
-  type SpeechPendingKind,
-  type VoiceInputButtonRef,
+import type {
+  SpeechCycleSettlement,
+  SpeechPendingKind,
+  VoiceInputButtonRef,
 } from "./VoiceInputButton";
 
 type ToolbarTranslate = ReturnType<typeof useI18n>["t"];
@@ -328,87 +323,6 @@ function getCompactStatusMatchMedia() {
   return window.matchMedia(COMPACT_STATUS_QUERY);
 }
 
-type ToolbarRenderModeState = "rendered" | "source" | "mixed";
-
-interface ToolbarModeControl {
-  mode: PermissionMode;
-  onModeChange: (mode: PermissionMode) => void;
-  modes?: readonly PermissionMode[];
-  changesApplyNextTurn?: boolean;
-  modeChangePending?: boolean;
-}
-
-interface ToolbarAttachmentControl {
-  onAttachmentPanel?: () => void;
-  onRecordAudioMemo?: () => void;
-  canAttach?: boolean;
-  attachmentCount: number;
-  onAttachClick?: () => void;
-}
-
-interface ToolbarSlashControl {
-  commands: SlashCommand[];
-  onSelectCommand: (command: SlashCommand) => void;
-  disabled?: boolean;
-}
-
-interface ToolbarRenderModeControl {
-  state: ToolbarRenderModeState;
-  title: string;
-  onToggle: () => void;
-}
-
-interface ToolbarConversationViewControl {
-  enabled: boolean;
-  title: string;
-  onToggle: () => void;
-}
-
-type ToolbarVoiceButtonControl =
-  | {
-      kind: "live";
-      ref?: RefObject<VoiceInputButtonRef | null>;
-      onTranscript: (
-        transcript: string,
-        metadata?: SpeechTranscriptionResultMetadata,
-      ) => SpeechCommitOutcome | undefined;
-      onInterimTranscript: (transcript: string) => void;
-      onListeningStart?: () => void;
-      onListeningStop?: () => boolean | undefined;
-      onPendingSpeechChange?: (
-        kind: SpeechPendingKind | null,
-        settlement?: SpeechCycleSettlement,
-      ) => void;
-      onTranscriptionSettled?: (
-        settlement: SpeechTranscriptionSettlement,
-      ) => void;
-      showWaveform?: boolean;
-      disabled?: boolean;
-      speechMethod: SpeechMethodId | null;
-      getTranscriptionContext?: () => SpeechTranscriptionContext | undefined;
-      smartTurn?: SpeechSmartTurnSettings;
-    }
-  | {
-      kind: "preview";
-      disabled?: boolean;
-    };
-
-interface ToolbarSpeechControl {
-  showMethodSelector: boolean;
-  methodOptions: FilterOption<SpeechMethodId>[];
-  selectedMethod: SpeechMethodId | null;
-  onMethodChange: (selected: string[]) => void;
-  smartTurnSettings?: SpeechSmartTurnSettings;
-  onSmartTurnSettingsChange?: (settings: SpeechSmartTurnSettings) => void;
-  smartTurnDisabled?: boolean;
-  voiceButton?: ToolbarVoiceButtonControl;
-}
-
-interface ToolbarDoneControl {
-  onDone: () => void;
-  title: string;
-}
-
 export interface MessageInputToolbarViewProps {
   t: ToolbarTranslate;
   refs?: MessageInputToolbarLayoutRefs;
@@ -435,25 +349,6 @@ export interface MessageInputToolbarViewProps {
   shortcutsControl: ToolbarShortcutsControl;
   actionsControl: ToolbarActionsControl;
   hidePrimaryDeliveryActions?: boolean;
-}
-
-function ToolbarDoneIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="m8 12 2.5 2.5L16 9" />
-    </svg>
-  );
 }
 
 const TOOLBAR_HIDE_TOUCH_CONTEXT_WINDOW_MS = 1_500;
@@ -556,7 +451,6 @@ export function MessageInputToolbarView({
   };
   const isPriorityCollapsible = (key: SessionToolbarVisibilityKey): boolean =>
     effectivePriority(key) !== "pin";
-  const shortcutsPopoverOpen = shortcutsControl.open;
   // The status ages float whenever the inline expanded row is unavailable:
   // compact viewport, mobile layout, or the sessionStatus toggle off.
   const statusFloats = isCompactStatusMode || !visibility.sessionStatus;
@@ -616,165 +510,6 @@ export function MessageInputToolbarView({
     showTopicShiftButton ||
     showSendButton ||
     canToggleSteerNow;
-  const renderSteerNowToggle = (className: string) => {
-    if (!canToggleSteerNow || !actionsControl.send) {
-      return null;
-    }
-    return (
-      <label
-        className={className}
-        title={t("toolbarSteerNowTooltip")}
-        data-steer-now-toggle
-        {...toolbarControlMarker("steerNow")}
-      >
-        <input
-          type="checkbox"
-          checked={!!actionsControl.send.steerNowEnabled}
-          onChange={actionsControl.send.onToggleSteerNow}
-          disabled={actionsControl.disabled}
-          aria-label={t("toolbarSteerNowLabel")}
-        />
-        <span>{t("toolbarSteerNowShortLabel")}</span>
-      </label>
-    );
-  };
-  const renderTopicShiftButton = (menu = false) => {
-    const topicShift = actionsControl.topicShift;
-    if (
-      !showTopicShiftButton ||
-      !topicShift ||
-      (menu && !isPriorityCollapsible("topicShift"))
-    ) {
-      return null;
-    }
-    return (
-      <button
-        type="button"
-        {...toolbarControlMarker("topicShift")}
-        onClick={topicShift.onTopicShift}
-        disabled={actionsControl.disabled || topicShift.canSend === false}
-        className={(menu ? menuTierClass : inlineTierClass)(
-          "topicShift",
-          actionStyles.sendButton,
-          actionStyles.patientQueueAction,
-        )}
-        aria-label={t("toolbarTopicShiftLabel")}
-        title={t("toolbarTopicShiftTooltip")}
-        role={menu ? "menuitem" : undefined}
-      >
-        <DeliveryGlyph className={actionStyles.sendIcon}>↷</DeliveryGlyph>
-      </button>
-    );
-  };
-  const renderProjectQueueButtons = (menu = false) => {
-    if (
-      !showProjectQueueButton ||
-      !actionsControl.projectQueue ||
-      !actionsControl.send
-    ) {
-      return null;
-    }
-    const projectQueue = actionsControl.projectQueue;
-    const disabled = actionsControl.disabled || !projectQueue.canSend;
-    const openNewSessionOptions = projectQueue.onProjectQueueNewSessionOptions;
-    const speechPrefix = actionsControl.send.speechMessagePrefix;
-    const deliveryLabel = (label: string) =>
-      speechPrefix
-        ? t("speechPrefixDeliveryLabel", {
-            action: label,
-            prefix: speechPrefix,
-          })
-        : label;
-    const deliveryTooltip = (tooltip: string | undefined) =>
-      speechPrefix && tooltip
-        ? t("speechPrefixDeliveryTooltip", {
-            tooltip,
-            prefix: speechPrefix,
-          })
-        : tooltip;
-    const classNameFor = (
-      key: "projectQueue" | "projectQueueNewSessionShortcut",
-      ...extra: (string | undefined)[]
-    ) =>
-      (menu ? menuTierClass : inlineTierClass)(
-        key,
-        actionStyles.sendButton,
-        actionStyles.projectQueueButton,
-        ...extra,
-      );
-    return (
-      <>
-        {showCurrentSessionProjectQueueButton &&
-          (!menu || isPriorityCollapsible("projectQueue")) && (
-            <button
-              type="button"
-              {...toolbarControlMarker("projectQueue")}
-              onClick={projectQueue.onProjectQueue}
-              disabled={disabled}
-              className={classNameFor("projectQueue")}
-              data-project-queue-button
-              aria-label={deliveryLabel(t("toolbarProjectQueueLabel"))}
-              title={deliveryTooltip(projectQueue.tooltip)}
-              role={menu ? "menuitem" : undefined}
-            >
-              <DeliveryGlyph className={actionStyles.sendIcon}>⇥</DeliveryGlyph>
-              {speechPrefix && <SpeechPrefixActionCue prefix={speechPrefix} />}
-            </button>
-          )}
-        {showNewSessionProjectQueueButton &&
-          (!menu ||
-            isPriorityCollapsible("projectQueueNewSessionShortcut")) && (
-            <button
-              type="button"
-              {...toolbarControlMarker(
-                "projectQueueNewSessionShortcut",
-                !!openNewSessionOptions,
-              )}
-              onClick={() => {
-                if (suppressNewSessionQueueClickRef.current) {
-                  suppressNewSessionQueueClickRef.current = false;
-                  return;
-                }
-                projectQueue.onProjectQueueNewSession?.();
-              }}
-              onContextMenu={
-                openNewSessionOptions
-                  ? (event) => {
-                      event.preventDefault();
-                      clearNewSessionOptionsLongPress();
-                      openNewSessionOptions();
-                    }
-                  : undefined
-              }
-              onTouchStart={
-                openNewSessionOptions
-                  ? () => startNewSessionOptionsLongPress(openNewSessionOptions)
-                  : undefined
-              }
-              onTouchEnd={clearNewSessionOptionsLongPress}
-              onTouchCancel={clearNewSessionOptionsLongPress}
-              onTouchMove={clearNewSessionOptionsLongPress}
-              aria-haspopup={openNewSessionOptions ? "dialog" : undefined}
-              disabled={disabled}
-              className={classNameFor(
-                "projectQueueNewSessionShortcut",
-                actionStyles.projectQueueNewSessionButton,
-              )}
-              data-project-queue-new-session-button
-              aria-label={deliveryLabel(
-                t("toolbarProjectQueueNewSessionLabel"),
-              )}
-              title={deliveryTooltip(projectQueue.newSessionTooltip)}
-              role={menu ? "menuitem" : undefined}
-            >
-              <DeliveryGlyph className={actionStyles.sendIcon}>⇥</DeliveryGlyph>
-              <NewSessionQueueMark />
-              {speechPrefix && <SpeechPrefixActionCue prefix={speechPrefix} />}
-            </button>
-          )}
-      </>
-    );
-  };
   const hasBottomOverflowControls = !!(
     hasAsyncQuestions ||
     (visibility.modeSelector &&
@@ -1014,6 +749,48 @@ export function MessageInputToolbarView({
     });
   };
 
+  const placement = {
+    toolbarControlMarker,
+    inlineTierClass,
+    menuTierClass,
+    isPriorityCollapsible,
+  };
+  const sessionOptions = {
+    t,
+    visibility,
+    onHideControl,
+    modeControl,
+    attachmentControl,
+    slashControl,
+    thinkingControl,
+    renderModeControl,
+    conversationViewControl,
+    browserDebugControl,
+    doneControl,
+  };
+  const statusAges = {
+    t,
+    toolbarControlMarker,
+    showToolbarStatus,
+    livenessDisplay,
+    providerRuntimeDisplay,
+    statusControl,
+    showLivenessChip,
+    showProviderRuntimeChip,
+    showPositionChip,
+    showLastActivityChip,
+  };
+  const projectQueueButtons = {
+    t,
+    actionsControl,
+    showProjectQueueButton,
+    showCurrentSessionProjectQueueButton,
+    showNewSessionProjectQueueButton,
+    suppressNewSessionQueueClickRef,
+    clearNewSessionOptionsLongPress,
+    startNewSessionOptionsLongPress,
+  };
+
   return (
     <div
       ref={setToolbarRef}
@@ -1039,217 +816,18 @@ export function MessageInputToolbarView({
           className={toolbarModuleStyles.messageInputLeft}
           data-message-input-left
         >
-          {visibility.modeSelector && modeControl && (
-            <span
-              className={inlineTierClass("modeSelector")}
-              {...toolbarControlMarker("modeSelector")}
-            >
-              <ModeSelector
-                mode={modeControl.mode}
-                onModeChange={modeControl.onModeChange}
-                modes={modeControl.modes}
-                changesApplyNextTurn={modeControl.changesApplyNextTurn}
-                modeChangePending={modeControl.modeChangePending}
-              />
-            </span>
-          )}
-          {visibility.attachments && (
-            <AttachmentButton
-              className={inlineTierClass(
-                "attachments",
-                attachStyles.attachButton,
-              )}
-              onFiles={attachmentControl.onAttachClick}
-              onMemo={attachmentControl.onRecordAudioMemo}
-              onPanel={attachmentControl.onAttachmentPanel}
-              onHide={
-                onHideControl ? () => onHideControl("attachments") : undefined
-              }
-              disabled={!attachmentControl.canAttach}
-              count={attachmentControl.attachmentCount}
-            />
-          )}
-          {visibility.slashMenu && slashControl && (
-            <span
-              className={inlineTierClass("slashMenu")}
-              {...toolbarControlMarker("slashMenu")}
-            >
-              <SlashCommandButton
-                commands={slashControl.commands}
-                onSelectCommand={slashControl.onSelectCommand}
-                disabled={slashControl.disabled}
-              />
-            </span>
-          )}
-          {visibility.thinkingToggle && thinkingControl && (
-            <span
-              className={inlineTierClass("thinkingToggle")}
-              {...toolbarControlMarker("thinkingToggle", true)}
-            >
-              <ThinkingToolbarControl control={thinkingControl} t={t} />
-            </span>
-          )}
-          {visibility.renderMode && renderModeControl && (
-            <button
-              type="button"
-              {...toolbarControlMarker("renderMode")}
-              className={inlineTierClass(
-                "renderMode",
-                toolbarModuleStyles.renderModeToolbarButton,
-                renderModeControl.state === "rendered"
-                  ? toolbarModuleStyles["is-rendered"]
-                  : renderModeControl.state === "mixed"
-                    ? toolbarModuleStyles["is-mixed"]
-                    : "",
-              )}
-              onClick={renderModeControl.onToggle}
-              title={renderModeControl.title}
-              aria-label={renderModeControl.title}
-              aria-pressed={
-                renderModeControl.state === "mixed"
-                  ? "mixed"
-                  : renderModeControl.state === "rendered"
-              }
-            >
-              <RenderModeGlyph />
-            </button>
-          )}
-          {visibility.conversationView && conversationViewControl && (
-            <button
-              type="button"
-              {...toolbarControlMarker("conversationView")}
-              data-conversation-view-toolbar-button
-              className={inlineTierClass(
-                "conversationView",
-                toolbarModuleStyles.conversationViewToolbarButton,
-                conversationViewControl.enabled
-                  ? toolbarModuleStyles.active
-                  : "",
-              )}
-              onClick={conversationViewControl.onToggle}
-              title={conversationViewControl.title}
-              aria-label={conversationViewControl.title}
-              aria-pressed={conversationViewControl.enabled}
-            >
-              <ConversationViewIcon />
-            </button>
-          )}
-          {visibility.browserDebug && browserDebugControl && (
-            <LazyBrowserDebugToolbarButton
-              t={t}
-              control={browserDebugControl}
-              dataAttributes={toolbarControlMarker("browserDebug", true)}
-              className={[
-                inlineTierClass("browserDebug"),
-                toolbarModuleStyles.browserDebugButton,
-                browserDebugControl.active
-                  ? toolbarModuleStyles.browserDebugButtonActive
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            />
-          )}
-
-          {visibility.syntheticDone && doneControl && (
-            <button
-              type="button"
-              {...toolbarControlMarker("syntheticDone")}
-              className={`${inlineTierClass("syntheticDone")} ${toolbarModuleStyles.doneButton}`}
-              onClick={doneControl.onDone}
-              title={doneControl.title}
-              aria-label={doneControl.title}
-              data-testid="synthetic-done-toolbar-button"
-            >
-              <ToolbarDoneIcon />
-            </button>
-          )}
-          {visibility.microphone &&
-            speechControl?.voiceButton?.kind === "preview" && (
-              <SpeechControlMenu
-                rootDataAttributes={toolbarControlMarker("microphone", true)}
-                showMethodSelector={speechControl.showMethodSelector}
-                methodOptions={speechControl.methodOptions}
-                selectedMethod={selectedSpeechMethod}
-                onMethodChange={speechControl.onMethodChange}
-                smartTurnSettings={speechControl.smartTurnSettings}
-                onSmartTurnSettingsChange={
-                  speechControl.onSmartTurnSettingsChange
-                }
-                smartTurnDisabled={speechControl.smartTurnDisabled}
-                trigger={
-                  <button
-                    type="button"
-                    className={voiceStyles.voiceInputButton}
-                    data-voice-input-button
-                    disabled={speechControl.voiceButton.disabled}
-                    title={t("voiceInputStart" as never)}
-                    aria-label={t("voiceInputStartLabel" as never)}
-                  >
-                    <MicrophoneIcon />
-                  </button>
-                }
-              />
-            )}
-          {visibility.microphone &&
-            speechControl?.voiceButton?.kind === "live" &&
-            speechControl.voiceButton.ref && (
-              <SpeechControlMenu
-                rootDataAttributes={toolbarControlMarker("microphone", true)}
-                showMethodSelector={speechControl.showMethodSelector}
-                methodOptions={speechControl.methodOptions}
-                selectedMethod={selectedSpeechMethod}
-                onMethodChange={speechControl.onMethodChange}
-                smartTurnSettings={speechControl.smartTurnSettings}
-                onSmartTurnSettingsChange={
-                  speechControl.onSmartTurnSettingsChange
-                }
-                smartTurnDisabled={speechControl.smartTurnDisabled}
-                onBeforeOpen={() => {
-                  if (speechControl.voiceButton?.kind !== "live") return;
-                  speechControl.voiceButton.onListeningStop?.();
-                  speechControl.voiceButton.ref?.current?.stopAndFinalize();
-                  speechControl.voiceButton.onInterimTranscript("");
-                }}
-                onBeforeCaptureChange={() => {
-                  if (speechControl.voiceButton?.kind !== "live") return;
-                  speechControl.voiceButton.onListeningStop?.();
-                  speechControl.voiceButton.ref?.current?.stopAndFinalize();
-                  speechControl.voiceButton.onInterimTranscript("");
-                }}
-                onPointerNearTrigger={() =>
-                  speechControl.voiceButton?.kind === "live"
-                    ? speechControl.voiceButton.ref?.current?.prewarm?.()
-                    : undefined
-                }
-                trigger={
-                  <VoiceInputButton
-                    ref={speechControl.voiceButton.ref}
-                    onTranscript={speechControl.voiceButton.onTranscript}
-                    onInterimTranscript={
-                      speechControl.voiceButton.onInterimTranscript
-                    }
-                    onListeningStart={
-                      speechControl.voiceButton.onListeningStart
-                    }
-                    onListeningStop={speechControl.voiceButton.onListeningStop}
-                    onPendingSpeechChange={
-                      speechControl.voiceButton.onPendingSpeechChange
-                    }
-                    onTranscriptionSettled={
-                      speechControl.voiceButton.onTranscriptionSettled
-                    }
-                    disabled={speechControl.voiceButton.disabled}
-                    speechMethod={speechControl.voiceButton.speechMethod}
-                    getTranscriptionContext={
-                      speechControl.voiceButton.getTranscriptionContext
-                    }
-                    smartTurn={speechControl.voiceButton.smartTurn}
-                    showWaveform={speechControl.voiceButton.showWaveform}
-                  />
-                }
-              />
-            )}
+          <ToolbarSessionOptions
+            {...sessionOptions}
+            toolbarControlMarker={toolbarControlMarker}
+            inlineTierClass={inlineTierClass}
+          />
+          <ToolbarMicrophone
+            t={t}
+            visibility={visibility}
+            speechControl={speechControl}
+            selectedSpeechMethod={selectedSpeechMethod}
+            toolbarControlMarker={toolbarControlMarker}
+          />
         </div>
         {fileViewerController && (
           <SessionViewerToolbarController
@@ -1267,7 +845,7 @@ export function MessageInputToolbarView({
         )}
       </div>
       <ToolbarStatusAges
-        t={t}
+        {...statusAges}
         className={
           visibility.sessionStatus
             ? inlineTierClass(
@@ -1277,289 +855,23 @@ export function MessageInputToolbarView({
             : toolbarModuleStyles.composerStatusAges
         }
         containerRef={refs?.status}
-        toolbarControlMarker={toolbarControlMarker}
-        showToolbarStatus={showToolbarStatus}
-        livenessDisplay={livenessDisplay}
-        providerRuntimeDisplay={providerRuntimeDisplay}
-        statusControl={statusControl}
-        showLivenessChip={showLivenessChip}
-        showProviderRuntimeChip={showProviderRuntimeChip}
-        showPositionChip={showPositionChip}
-        showLastActivityChip={showLastActivityChip}
       />
       {showBottomOverflow && (
-        <div
-          className={`${toolbarModuleStyles.overflow} ${toolbarModuleStyles.composerBottomOverflow} `}
-          data-composer-bottom-overflow
-        >
-          <button
-            type="button"
-            className={toolbarModuleStyles.composerBottomOverflowButton}
-            aria-label={t("toolbarOverflowMenu")}
-            aria-expanded={bottomOverflowOpen}
-            onClick={() => setBottomOverflowOpen((open) => !open)}
-          >
-            ...
-          </button>
-          {bottomOverflowOpen && (
-            <div
-              className={toolbarModuleStyles.composerBottomOverflowMenu}
-              data-composer-bottom-overflow-menu
-              role="menu"
-            >
-              <div
-                className={`${toolbarModuleStyles.composerBottomOverflowMenuGroup} ${toolbarModuleStyles.composerBottomOverflowMenuLeft}`}
-                data-composer-bottom-overflow-menu-group
-              >
-                {visibility.modeSelector &&
-                  modeControl &&
-                  isPriorityCollapsible("modeSelector") && (
-                    <span
-                      className={menuTierClass("modeSelector")}
-                      {...toolbarControlMarker("modeSelector")}
-                    >
-                      <ModeSelector
-                        mode={modeControl.mode}
-                        onModeChange={modeControl.onModeChange}
-                        modes={modeControl.modes}
-                        changesApplyNextTurn={modeControl.changesApplyNextTurn}
-                        modeChangePending={modeControl.modeChangePending}
-                      />
-                    </span>
-                  )}
-                {visibility.attachments &&
-                  isPriorityCollapsible("attachments") && (
-                    <AttachmentButton
-                      className={menuTierClass(
-                        "attachments",
-                        attachStyles.attachButton,
-                      )}
-                      onFiles={attachmentControl.onAttachClick}
-                      onMemo={attachmentControl.onRecordAudioMemo}
-                      onPanel={attachmentControl.onAttachmentPanel}
-                      onHide={
-                        onHideControl
-                          ? () => onHideControl("attachments")
-                          : undefined
-                      }
-                      disabled={!attachmentControl.canAttach}
-                      count={attachmentControl.attachmentCount}
-                    />
-                  )}
-                {visibility.sessionStatus &&
-                  isPriorityCollapsible("sessionStatus") && (
-                    <ToolbarStatusAges
-                      t={t}
-                      className={menuTierClass(
-                        "sessionStatus",
-                        toolbarModuleStyles.composerStatusAges,
-                      )}
-                      toolbarControlMarker={toolbarControlMarker}
-                      showToolbarStatus={showToolbarStatus}
-                      livenessDisplay={livenessDisplay}
-                      providerRuntimeDisplay={providerRuntimeDisplay}
-                      statusControl={statusControl}
-                      showLivenessChip={showLivenessChip}
-                      showProviderRuntimeChip={showProviderRuntimeChip}
-                      showPositionChip={showPositionChip}
-                      showLastActivityChip={showLastActivityChip}
-                    />
-                  )}
-              </div>
-              <div
-                className={`${toolbarModuleStyles.composerBottomOverflowMenuGroup} ${toolbarModuleStyles.composerBottomOverflowMenuRight}`}
-                data-composer-bottom-overflow-menu-group
-              >
-                {visibility.slashMenu &&
-                  slashControl &&
-                  isPriorityCollapsible("slashMenu") && (
-                    <span
-                      className={menuTierClass("slashMenu")}
-                      {...toolbarControlMarker("slashMenu")}
-                    >
-                      <SlashCommandButton
-                        commands={slashControl.commands}
-                        onSelectCommand={slashControl.onSelectCommand}
-                        disabled={slashControl.disabled}
-                      />
-                    </span>
-                  )}
-                {visibility.thinkingToggle &&
-                  thinkingControl &&
-                  isPriorityCollapsible("thinkingToggle") && (
-                    <span
-                      className={menuTierClass("thinkingToggle")}
-                      {...toolbarControlMarker("thinkingToggle", true)}
-                    >
-                      <ThinkingToolbarControl control={thinkingControl} t={t} />
-                    </span>
-                  )}
-                {visibility.renderMode &&
-                  renderModeControl &&
-                  isPriorityCollapsible("renderMode") && (
-                    <button
-                      type="button"
-                      {...toolbarControlMarker("renderMode")}
-                      className={menuTierClass(
-                        "renderMode",
-                        toolbarModuleStyles.renderModeToolbarButton,
-                        renderModeControl.state === "rendered"
-                          ? toolbarModuleStyles["is-rendered"]
-                          : renderModeControl.state === "mixed"
-                            ? toolbarModuleStyles["is-mixed"]
-                            : "",
-                      )}
-                      onClick={renderModeControl.onToggle}
-                      title={renderModeControl.title}
-                      aria-label={renderModeControl.title}
-                      role="menuitemcheckbox"
-                      aria-checked={
-                        renderModeControl.state === "mixed"
-                          ? "mixed"
-                          : renderModeControl.state === "rendered"
-                      }
-                    >
-                      <RenderModeGlyph />
-                    </button>
-                  )}
-                {visibility.conversationView &&
-                  conversationViewControl &&
-                  isPriorityCollapsible("conversationView") && (
-                    <button
-                      type="button"
-                      {...toolbarControlMarker("conversationView")}
-                      data-conversation-view-toolbar-button
-                      className={menuTierClass(
-                        "conversationView",
-                        toolbarModuleStyles.conversationViewToolbarButton,
-                        conversationViewControl.enabled
-                          ? toolbarModuleStyles.active
-                          : "",
-                      )}
-                      onClick={conversationViewControl.onToggle}
-                      title={conversationViewControl.title}
-                      aria-label={conversationViewControl.title}
-                      role="menuitemcheckbox"
-                      aria-checked={conversationViewControl.enabled}
-                    >
-                      <ConversationViewIcon />
-                    </button>
-                  )}
-                {visibility.browserDebug &&
-                  browserDebugControl &&
-                  isPriorityCollapsible("browserDebug") && (
-                    <LazyBrowserDebugToolbarButton
-                      t={t}
-                      control={browserDebugControl}
-                      menuItem
-                      dataAttributes={toolbarControlMarker(
-                        "browserDebug",
-                        true,
-                      )}
-                      className={[
-                        menuTierClass("browserDebug"),
-                        toolbarModuleStyles.browserDebugButton,
-                        browserDebugControl.active
-                          ? toolbarModuleStyles.browserDebugButtonActive
-                          : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                    />
-                  )}
-
-                {visibility.syntheticDone &&
-                  doneControl &&
-                  isPriorityCollapsible("syntheticDone") && (
-                    <button
-                      type="button"
-                      {...toolbarControlMarker("syntheticDone")}
-                      className={`${menuTierClass("syntheticDone")} ${toolbarModuleStyles.doneButton}`}
-                      onClick={doneControl.onDone}
-                      title={doneControl.title}
-                      aria-label={doneControl.title}
-                      role="menuitem"
-                      data-testid="synthetic-done-overflow-button"
-                    >
-                      <ToolbarDoneIcon />
-                    </button>
-                  )}
-                {isPriorityCollapsible("transcriptSearch") && (
-                  <ToolbarTranscriptSearchButton
-                    t={t}
-                    className={`${menuTierClass("transcriptSearch")} ${toolbarModuleStyles.transcriptSearchButton}`}
-                    menu
-                    visibility={visibility}
-                    shortcutsControl={shortcutsControl}
-                    setBottomOverflowOpen={setBottomOverflowOpen}
-                    toolbarControlMarker={toolbarControlMarker}
-                  />
-                )}
-                {visibility.shortcutsHelp &&
-                  isPriorityCollapsible("shortcutsHelp") && (
-                    <button
-                      type="button"
-                      {...toolbarControlMarker("shortcutsHelp", true)}
-                      className={menuTierClass(
-                        "shortcutsHelp",
-                        toolbarModuleStyles.sessionShortcutsHelpButton,
-                      )}
-                      aria-label={t("toolbarKeyboardShortcutsAria")}
-                      aria-expanded={shortcutsPopoverOpen}
-                      onClick={() => shortcutsControl.setOpen((open) => !open)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        openShortcutSettings();
-                      }}
-                      onTouchStart={startShortcutsLongPress}
-                      onTouchEnd={clearShortcutsLongPress}
-                      onTouchCancel={clearShortcutsLongPress}
-                      onTouchMove={clearShortcutsLongPress}
-                      role="menuitem"
-                    >
-                      ?
-                    </button>
-                  )}
-                {isPriorityCollapsible("contextUsage") && (
-                  <ToolbarContextUsage
-                    className={menuTierClass(
-                      "contextUsage",
-                      toolbarModuleStyles.contextToolbarControl,
-                    )}
-                    visibility={visibility}
-                    actionsControl={actionsControl}
-                    toolbarControlMarker={toolbarControlMarker}
-                  />
-                )}
-                {isPriorityCollapsible("btw") && (
-                  <ToolbarBtwButton
-                    className={menuTierClass(
-                      "btw",
-                      toolbarModuleStyles.btwToolbarButton,
-                      actionsControl.btw?.pressed
-                        ? toolbarModuleStyles.active
-                        : "",
-                      actionsControl.btw?.mode === "focus-existing"
-                        ? toolbarModuleStyles.hasAsides
-                        : "",
-                    )}
-                    menu
-                    visibility={visibility}
-                    actionsControl={actionsControl}
-                    toolbarControlMarker={toolbarControlMarker}
-                  />
-                )}
-                {isPriorityCollapsible("steerNow") &&
-                  renderSteerNowToggle(
-                    menuTierClass("steerNow", actionStyles.steerNowToggle),
-                  )}
-                {renderTopicShiftButton(true)}
-                {renderProjectQueueButtons(true)}
-              </div>
-              <AsyncQuestionsButton overflow />
-            </div>
-          )}
-        </div>
+        <ToolbarOverflowMenu
+          {...sessionOptions}
+          statusAges={statusAges}
+          shortcutsControl={shortcutsControl}
+          openShortcutSettings={openShortcutSettings}
+          startShortcutsLongPress={startShortcutsLongPress}
+          clearShortcutsLongPress={clearShortcutsLongPress}
+          actionsControl={actionsControl}
+          canToggleSteerNow={canToggleSteerNow}
+          showTopicShiftButton={showTopicShiftButton}
+          projectQueueButtons={projectQueueButtons}
+          bottomOverflowOpen={bottomOverflowOpen}
+          setBottomOverflowOpen={setBottomOverflowOpen}
+          {...placement}
+        />
       )}
       <div
         ref={refs?.actions}
@@ -1628,203 +940,26 @@ export function MessageInputToolbarView({
           actionsControl={actionsControl}
           toolbarControlMarker={toolbarControlMarker}
         />
-        {showStopButton && actionsControl.stop && (
-          <button
-            type="button"
-            {...stopMenu.targetProps(
-              [
-                {
-                  label: t(
-                    escapeInterruptDisabled
-                      ? "toolbarEnableEscInterrupt"
-                      : "toolbarDisableEscInterrupt",
-                  ),
-                  onSelect: () =>
-                    setEscapeInterruptDisabled(!escapeInterruptDisabled),
-                },
-              ],
-              actionsControl.stop.onStop,
-            )}
-            className={actionStyles.stopButton}
-            aria-label={t("toolbarStop")}
-            aria-haspopup="menu"
-            title={`${t("toolbarStop")}${escapeInterruptDisabled ? "" : " (Esc)"} — ${t("toolbarStopOptionsHint")}`}
-          >
-            <span className={actionStyles.stopIcon} />
-          </button>
-        )}
-        {showActionsControl && actionsControl.send ? (
-          <>
-            {renderSteerNowToggle(
-              inlineTierClass("steerNow", actionStyles.steerNowToggle),
-            )}
-            {!hidePrimaryDeliveryActions &&
-              queueControl?.hasDualActions &&
-              actionsControl.send.primaryActionKind !== "queue" &&
-              queueControl.onQueue && (
-                <button
-                  type="button"
-                  onClick={queueControl.onQueue}
-                  disabled={
-                    actionsControl.disabled || !actionsControl.send.canSend
-                  }
-                  className={`${actionStyles.sendButton} ${actionStyles.queueButton}`}
-                  data-send-button
-                  aria-label={
-                    actionsControl.send.speechMessagePrefix
-                      ? t("speechPrefixDeliveryLabel", {
-                          action: t("toolbarQueueLabel"),
-                          prefix: actionsControl.send.speechMessagePrefix,
-                        })
-                      : t("toolbarQueueLabel")
-                  }
-                  title={
-                    actionsControl.send.speechMessagePrefix
-                      ? t("speechPrefixDeliveryTooltip", {
-                          tooltip: queueControl.queueTooltip,
-                          prefix: actionsControl.send.speechMessagePrefix,
-                        })
-                      : queueControl.queueTooltip
-                  }
-                >
-                  <DeliveryGlyph className={actionStyles.sendIcon}>
-                    →
-                  </DeliveryGlyph>
-                  {actionsControl.send.speechMessagePrefix && (
-                    <SpeechPrefixActionCue
-                      prefix={actionsControl.send.speechMessagePrefix}
-                    />
-                  )}
-                </button>
-              )}
-            {!hidePrimaryDeliveryActions &&
-              queueControl?.hasDualActions &&
-              actionsControl.send.primaryActionKind === "queue" &&
-              queueControl.onSteer && (
-                <button
-                  type="button"
-                  onClick={queueControl.onSteer}
-                  disabled={
-                    actionsControl.disabled || !actionsControl.send.canSend
-                  }
-                  className={actionStyles.sendButton}
-                  data-send-button
-                  aria-label={
-                    actionsControl.send.speechMessagePrefix
-                      ? t("speechPrefixDeliveryLabel", {
-                          action: t("toolbarSteerTooltip"),
-                          prefix: actionsControl.send.speechMessagePrefix,
-                        })
-                      : t("toolbarSteerTooltip")
-                  }
-                  title={
-                    actionsControl.send.speechMessagePrefix
-                      ? t("speechPrefixDeliveryTooltip", {
-                          tooltip: t("toolbarSteerTooltip"),
-                          prefix: actionsControl.send.speechMessagePrefix,
-                        })
-                      : t("toolbarSteerTooltip")
-                  }
-                >
-                  <DeliveryGlyph className={actionStyles.sendIcon}>
-                    ↗
-                  </DeliveryGlyph>
-                  {actionsControl.send.speechMessagePrefix && (
-                    <SpeechPrefixActionCue
-                      prefix={actionsControl.send.speechMessagePrefix}
-                    />
-                  )}
-                </button>
-              )}
-            {!hidePrimaryDeliveryActions && actionsControl.send.alternate && (
-              <button
-                type="button"
-                onClick={actionsControl.send.alternate.onClick}
-                disabled={
-                  actionsControl.disabled || !actionsControl.send.canSend
-                }
-                className={actionStyles.sendButton}
-                data-send-button
-                aria-label={
-                  actionsControl.send.speechMessagePrefix
-                    ? t("speechPrefixDeliveryLabel", {
-                        action: actionsControl.send.alternate.label,
-                        prefix: actionsControl.send.speechMessagePrefix,
-                      })
-                    : actionsControl.send.alternate.label
-                }
-                title={
-                  actionsControl.send.speechMessagePrefix
-                    ? t("speechPrefixDeliveryTooltip", {
-                        tooltip: actionsControl.send.alternate.tooltip,
-                        prefix: actionsControl.send.speechMessagePrefix,
-                      })
-                    : actionsControl.send.alternate.tooltip
-                }
-              >
-                <DeliveryGlyph className={actionStyles.sendIcon}>
-                  {actionsControl.send.alternate.icon}
-                </DeliveryGlyph>
-                {actionsControl.send.speechMessagePrefix && (
-                  <SpeechPrefixActionCue
-                    prefix={actionsControl.send.speechMessagePrefix}
-                  />
-                )}
-              </button>
-            )}
-            {renderTopicShiftButton()}
-            {renderProjectQueueButtons()}
-            {showSendButton && (
-              <button
-                type="button"
-                onClick={actionsControl.send?.onSend}
-                onContextMenu={
-                  actionsControl.send.onSendOptions
-                    ? (event) => {
-                        event.preventDefault();
-                        actionsControl.send?.onSendOptions?.();
-                      }
-                    : undefined
-                }
-                disabled={
-                  actionsControl.disabled || !actionsControl.send.canSend
-                }
-                className={`${actionStyles.sendButton} ${actionsControl.send.primaryActionKind === "queue" ? actionStyles.queueMode : ""}`}
-                data-send-button-with-help=""
-                data-send-button
-                data-queue-mode={
-                  actionsControl.send.primaryActionKind === "queue" || undefined
-                }
-                aria-label={
-                  actionsControl.send.primarySpeechMessagePrefix
-                    ? t("speechPrefixDeliveryLabel", {
-                        action: actionsControl.send.primaryActionLabel,
-                        prefix: actionsControl.send.primarySpeechMessagePrefix,
-                      })
-                    : actionsControl.send.primaryActionLabel
-                }
-                {...getTextTooltipAttributes(
-                  actionsControl.send.primarySpeechMessagePrefix
-                    ? t("speechPrefixDeliveryTooltip", {
-                        tooltip: actionsControl.send.tooltip,
-                        prefix: actionsControl.send.primarySpeechMessagePrefix,
-                      })
-                    : actionsControl.send.tooltip,
-                  tooltipMode,
-                )}
-              >
-                <DeliveryGlyph className={actionStyles.sendIcon}>
-                  {actionsControl.send.icon}
-                </DeliveryGlyph>
-                {actionsControl.send.primarySpeechMessagePrefix && (
-                  <SpeechPrefixActionCue
-                    prefix={actionsControl.send.primarySpeechMessagePrefix}
-                  />
-                )}
-              </button>
-            )}
-          </>
-        ) : null}
+        <ToolbarStopButton
+          t={t}
+          actionsControl={actionsControl}
+          showStopButton={showStopButton}
+          stopMenu={stopMenu}
+          escapeInterruptDisabled={escapeInterruptDisabled}
+          setEscapeInterruptDisabled={setEscapeInterruptDisabled}
+        />
+        <ToolbarDeliveryActions
+          t={t}
+          actionsControl={actionsControl}
+          hidePrimaryDeliveryActions={hidePrimaryDeliveryActions}
+          showActionsControl={showActionsControl}
+          showSendButton={showSendButton}
+          showTopicShiftButton={showTopicShiftButton}
+          canToggleSteerNow={canToggleSteerNow}
+          projectQueueButtons={projectQueueButtons}
+          tooltipMode={tooltipMode}
+          {...placement}
+        />
       </div>
       {stopMenu.menu}
       {hidePopover && onHideControl && (
