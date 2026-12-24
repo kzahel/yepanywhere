@@ -64,12 +64,12 @@ import {
 import { readImageMediaSource } from "../../../lib/transcriptMediaSources";
 import { FilePathDisplay } from "../../ui/FilePathDisplay";
 import { SessionFilePathLink } from "../../SessionFilePathLink";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import {
   FixedFontMathToggle,
   renderFixedFontMath,
   renderFixedFontRichContent,
 } from "../../ui/FixedFontMathToggle";
-import { InnerHtml } from "../../ui/InnerHtml";
 import { ButtonBase, Button, IconButton } from "../../ui/Button";
 import toggleStyles from "../../ui/FixedFontRenderToggle.module.css";
 import { RenderModeGlyph } from "../../ui/RenderModeGlyph";
@@ -170,18 +170,11 @@ function getReadInputLineRange(input: ReadInput): {
 
 function renderReadMathPanel(html: string) {
   return (
-    <div
-      className={`${viewerStyles.fileViewerCode} ${codeStyles.fixedFontRenderedPanel}`}
+    <FixedFontMathPanel
+      html={html}
+      className={viewerStyles.fileViewerCode}
       data-file-viewer-code
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={codeStyles.fixedFontRenderedContent}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
+    />
   );
 }
 

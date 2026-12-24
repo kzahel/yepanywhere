@@ -17,6 +17,7 @@ import { useVisibilityAwareTextTooltip } from "../../../hooks/useTooltipAppearan
 import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
 import { getPathBasename, makeDisplayPath } from "../../../lib/text";
 import { FileVersionControlLinks } from "../../FilePathLink";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import {
   FixedFontMathToggle,
   type FixedFontRenderMode,
@@ -251,22 +252,6 @@ export function getPatchFileLineRange(
   };
 }
 
-function renderFixedFontMathPanel(html: string, className: string) {
-  return (
-    <div
-      className={`${className} ${codeStyles.fixedFontRenderedPanel}`}
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={codeStyles.fixedFontRenderedContent}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
-  );
-}
-
 function DiffCopyButton({ text }: { text: string }) {
   const [copied, markCopied] = useCopiedFeedback();
 
@@ -409,7 +394,10 @@ export function DiffMathView({
           {...tooltipAttributes}
         >
           <div className={diffStyles.diffView} data-diff-view>
-            {renderFixedFontMathPanel(html, diffStyles.diffContent ?? "")}
+            <FixedFontMathPanel
+              html={html}
+              className={diffStyles.diffContent}
+            />
           </div>
           {effectiveCopyText && <DiffCopyButton text={effectiveCopyText} />}
           {truncated && (
@@ -726,7 +714,7 @@ export function RawPatchPreview({
           {...tooltipAttributes}
         >
           <div className={diffStyles.diffView} data-diff-view>
-            {renderFixedFontMathPanel(html, codeStyles.codeBlock ?? "")}
+            <FixedFontMathPanel html={html} />
           </div>
           {preview.truncated && (
             <div
@@ -785,9 +773,7 @@ export function RawPatchModalContent({
             <code>{rawPatch}</code>
           </pre>
         }
-        renderRenderedView={(html) =>
-          renderFixedFontMathPanel(html, codeStyles.codeBlock ?? "")
-        }
+        renderRenderedView={(html) => <FixedFontMathPanel html={html} />}
       />
     </div>
   );

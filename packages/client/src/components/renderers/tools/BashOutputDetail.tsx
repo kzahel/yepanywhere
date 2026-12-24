@@ -6,31 +6,13 @@ import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellTool
 import { ProjectPathLinkedText } from "../../ProjectPathLinkedText";
 import { ToolOutputText } from "../../ToolOutputText";
 import { Badge } from "../../ui/Badge";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
-import { InnerHtml } from "../../ui/InnerHtml";
 import { OutputCopyButton } from "./outputPreview";
 import { NestedHarnessLaunchLink } from "./NestedHarnessLaunchLink";
 import type { RenderContext } from "../types";
 import type { BashInput, BashResult } from "./types";
 import styles from "./BashRenderer.module.css";
-export function renderFixedFontMathPanel(
-  html: string,
-  className: string | undefined = codeStyles.codeBlock,
-) {
-  return (
-    <div
-      className={`${className} ${codeStyles.fixedFontRenderedPanel}`}
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={`${codeStyles.fixedFontRenderedContent} ${styles.fixedWidthOutput}`}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
-  );
-}
 
 function BashSectionHeader({
   label,
@@ -110,7 +92,12 @@ export function BashModalContent({
                   <ToolOutputText text={stdout} />
                 </pre>
               }
-              renderRenderedView={(html) => renderFixedFontMathPanel(html)}
+              renderRenderedView={(html) => (
+                <FixedFontMathPanel
+                  html={html}
+                  contentClassName={styles.fixedWidthOutput}
+                />
+              )}
             />
           </div>
         </div>
@@ -146,12 +133,13 @@ export function BashModalContent({
                   <ToolOutputText text={stderr} />
                 </pre>
               }
-              renderRenderedView={(html) =>
-                renderFixedFontMathPanel(
-                  html,
-                  `${codeStyles.codeBlock} ${codeStyles.codeBlockError}`,
-                )
-              }
+              renderRenderedView={(html) => (
+                <FixedFontMathPanel
+                  html={html}
+                  className={`${codeStyles.codeBlock} ${codeStyles.codeBlockError}`}
+                  contentClassName={styles.fixedWidthOutput}
+                />
+              )}
             />
           </div>
         </div>

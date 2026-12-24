@@ -2,11 +2,7 @@ import codeStyles from "../CodeOutput.module.css";
 import expandStyles from "../ExpandOutput.module.css";
 import { toolDisplayContracts } from "./toolDisplayContracts";
 import { normalizeBashResult } from "@yep-anywhere/shared/transcript/bashResult";
-import {
-  BashModalContent,
-  BashResultMetaBadges,
-  renderFixedFontMathPanel,
-} from "./BashOutputDetail";
+import { BashModalContent, BashResultMetaBadges } from "./BashOutputDetail";
 import { defineTool } from "./defineTool";
 import {
   type CSSProperties,
@@ -32,6 +28,7 @@ import { SchemaWarning } from "../../SchemaWarning";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { ToolOutputText } from "../../ToolOutputText";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import {
   FixedFontMathToggle,
   type RenderedMathResult,
@@ -301,7 +298,12 @@ function BashToolResult({
                 <ToolOutputText text={displayStdout} />
               </pre>
             }
-            renderRenderedView={(html) => renderFixedFontMathPanel(html)}
+            renderRenderedView={(html) => (
+              <FixedFontMathPanel
+                html={html}
+                contentClassName={styles.fixedWidthOutput}
+              />
+            )}
           />
           {needsCollapse && (
             <Button
@@ -352,12 +354,13 @@ function BashToolResult({
                 <ToolOutputText text={stderr} />
               </pre>
             }
-            renderRenderedView={(html) =>
-              renderFixedFontMathPanel(
-                html,
-                `${codeStyles.codeBlock} ${codeStyles.codeBlockError}`,
-              )
-            }
+            renderRenderedView={(html) => (
+              <FixedFontMathPanel
+                html={html}
+                className={`${codeStyles.codeBlock} ${codeStyles.codeBlockError}`}
+                contentClassName={styles.fixedWidthOutput}
+              />
+            )}
           />
         </div>
       )}

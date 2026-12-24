@@ -9,7 +9,7 @@ import { CodeModeOutput } from "./CodeModeOutput";
 import styles from "./WriteStdinRenderer.module.css";
 import { toolDisplayContracts } from "./toolDisplayContracts";
 import { defineTool } from "./defineTool";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { countOutputLines } from "@yep-anywhere/shared/transcript/toolOutputCounts";
 import { readShellPoll } from "@yep-anywhere/shared/transcript/shellPollResult";
 import {
@@ -24,8 +24,8 @@ import { shellPollOutcome } from "./shellPollOutcome";
 import { ActivityDetailModal } from "../../ActivityDetailModal";
 import { AnsiText } from "../../ui/AnsiText";
 import { Button } from "../../ui/Button";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
-import { InnerHtml } from "../../ui/InnerHtml";
 import type { ToolSummaryContext } from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -217,25 +217,6 @@ function getResultMetaLine(result: unknown, text: string): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function renderFixedFontMathPanel(
-  html: string,
-  className = codeStyles.codeBlock,
-): ReactNode {
-  return (
-    <div
-      className={`${className} ${codeStyles.fixedFontRenderedPanel}`}
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={codeStyles.fixedFontRenderedContent}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
-  );
-}
-
 function ReadViaPtyFile({
   filePath,
   output,
@@ -424,12 +405,12 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
               <AnsiText text={parsed.output} />
             </pre>
           }
-          renderRenderedView={(html) =>
-            renderFixedFontMathPanel(
-              html,
-              `${codeStyles.codeBlock} ${isError ? codeStyles.codeBlockError : ""}`.trim(),
-            )
-          }
+          renderRenderedView={(html) => (
+            <FixedFontMathPanel
+              html={html}
+              className={`${codeStyles.codeBlock} ${isError ? codeStyles.codeBlockError : ""}`.trim()}
+            />
+          )}
         />
         {metaRow}
       </div>

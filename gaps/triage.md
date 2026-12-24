@@ -41,7 +41,7 @@ before working on one: several closed in this pass had been fixed for weeks.
 | Plan 210 step | Gaps |
 | --- | --- |
 | 1 and 3 — lint, diagnostics gate and E2E hygiene | Named in the plan |
-| 7 — duplicated helpers and timers | [math panels](fixed-font-math-panel-duplicates.md), [token counts](duplicate-token-count-formatters.md), [search highlight](transcript-search-highlight-duplicates-find-engine.md), [atomic writes](atomic-file-writes-have-many-private-copies.md), [process groups](process-group-signalling-copies.md), [replay bucket swap](replay-bucket-swap-is-a-per-session-interval.md) |
+| 7 — duplicated helpers and timers | [token counts](duplicate-token-count-formatters.md), [search highlight](transcript-search-highlight-duplicates-find-engine.md), [atomic writes](atomic-file-writes-have-many-private-copies.md), [process groups](process-group-signalling-copies.md), [replay bucket swap](replay-bucket-swap-is-a-per-session-interval.md) |
 | 8 — test speed and platform coverage | [CI platform holes](ci-platform-coverage-holes.md) |
 | 11 — diagnosed correctness fixes | About twelve, listed in the plan |
 

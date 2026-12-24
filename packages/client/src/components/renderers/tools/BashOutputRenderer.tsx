@@ -13,8 +13,8 @@ import { SchemaWarning } from "../../SchemaWarning";
 import { AnsiText } from "../../ui/AnsiText";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
-import { InnerHtml } from "../../ui/InnerHtml";
 import type { BashOutputInput, BashOutputResult } from "./types";
 
 const MAX_LINES_COLLAPSED = 20;
@@ -60,25 +60,6 @@ function StatusIndicator({ status }: { status: string }) {
     >
       {config.icon} {status}
     </span>
-  );
-}
-
-function renderFixedFontMathPanel(
-  html: string,
-  className = codeStyles.codeBlock,
-) {
-  return (
-    <div
-      className={`${className} ${codeStyles.fixedFontRenderedPanel}`}
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={codeStyles.fixedFontRenderedContent}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
   );
 }
 
@@ -188,12 +169,12 @@ function BashOutputToolResult({ result }: { result: BashOutputResult }) {
                   <AnsiText text={displayStdout.join("\n")} />
                 </pre>
               }
-              renderRenderedView={(html) =>
-                renderFixedFontMathPanel(
-                  html,
-                  `${bashStyles.bashStdout} ${codeStyles.codeBlock}`,
-                )
-              }
+              renderRenderedView={(html) => (
+                <FixedFontMathPanel
+                  html={html}
+                  className={`${bashStyles.bashStdout} ${codeStyles.codeBlock}`}
+                />
+              )}
             />
           )}
           {result.stderr && (
@@ -208,12 +189,12 @@ function BashOutputToolResult({ result }: { result: BashOutputResult }) {
                   <AnsiText text={result.stderr} />
                 </pre>
               }
-              renderRenderedView={(html) =>
-                renderFixedFontMathPanel(
-                  html,
-                  `${bashStyles.bashStderr} ${codeStyles.codeBlock}`,
-                )
-              }
+              renderRenderedView={(html) => (
+                <FixedFontMathPanel
+                  html={html}
+                  className={`${bashStyles.bashStderr} ${codeStyles.codeBlock}`}
+                />
+              )}
             />
           )}
           {needsCollapse && (
