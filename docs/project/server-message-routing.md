@@ -256,7 +256,7 @@ fix one," not a list of named refactors.
 ```
 provider CLI ──► SDK iterator ──► Process ──► listeners ──► createSendFn ──► ws.send
                                      │                          ▲
-                                     ├──► currentBucket ────────┘  (replay on subscribe)
+                                     ├──► replayBuffer ─────────┘  (replay on subscribe)
                                      └──► _streamingText ───────┘  (catch-up on subscribe)
 
 EventBus ──► activity listeners ──► createSendFn ──► ws.send

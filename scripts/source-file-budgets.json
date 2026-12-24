@@ -79,7 +79,7 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5131
+      "maxLines": 5127
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
       "maxLines": 2934
