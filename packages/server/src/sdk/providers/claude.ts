@@ -19,6 +19,11 @@ import { claudeChildDiagnostics } from "./claude-child-diagnostics.js";
 import { extractPromptCacheRefreshUsage } from "./claude-prompt-cache-usage.js";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
+  isChildRunning,
+  processTreeSpawnOptions,
+} from "../../utils/processTree.js";
+import { ownedClaudeProcess } from "./claude-child-process.js";
+import {
   type ClaudeBootLaunch,
   type GatewayRoute,
   claudeRouterSettings,
@@ -283,6 +288,7 @@ function createSandboxedClaudeSpawn(
     const child = (() => {
       try {
         return spawn(sandboxed.command, sandboxed.args, {
+          ...processTreeSpawnOptions,
           cwd: sandboxed.cwd,
           env: sandboxed.env,
           stdio: sandboxed.stdio,
@@ -292,12 +298,7 @@ function createSandboxedClaudeSpawn(
         sandboxed.release();
       }
     })();
-    const abort = () => child.kill("SIGTERM");
-    options.signal.addEventListener("abort", abort, { once: true });
-    child.once("exit", () => {
-      options.signal.removeEventListener("abort", abort);
-    });
-    return child;
+    return ownedClaudeProcess(child, options.signal);
   };
 }
 
@@ -1730,7 +1731,7 @@ export class ClaudeProvider implements AgentProvider {
           opts: import("@anthropic-ai/claude-agent-sdk").SpawnOptions,
         ) => SpawnedProcess)
       | undefined;
-    let capturedProcess: SpawnedProcess | null = null;
+    let capturedProcess: ChildProcess | null = null;
     const pathToClaudeCodeExecutable = resolveLocalClaudeCodeExecutable();
 
     if (USE_SPAWN_WRAPPER || sessionSandbox) {
@@ -1752,6 +1753,7 @@ export class ClaudeProvider implements AgentProvider {
               sandboxed?.command ?? spawnOpts.command,
               sandboxed?.args ?? spawnOpts.args,
               {
+                ...processTreeSpawnOptions,
                 cwd: sandboxed?.cwd ?? spawnOpts.cwd,
                 env: sandboxed?.env ?? (spawnOpts.env as NodeJS.ProcessEnv),
                 stdio: sandboxed?.stdio ?? ["pipe", "pipe", "pipe"],
@@ -1847,17 +1849,8 @@ export class ClaudeProvider implements AgentProvider {
           );
         });
 
-        // Forward abort to the owned local provider process.
-        const abortHandler = () => {
-          proc.kill("SIGTERM");
-        };
-        spawnOpts.signal.addEventListener("abort", abortHandler);
-        proc.on("exit", () => {
-          spawnOpts.signal.removeEventListener("abort", abortHandler);
-        });
-
         capturedProcess = proc;
-        return proc;
+        return ownedClaudeProcess(proc, spawnOpts.signal);
       };
     }
 
@@ -2011,10 +2004,7 @@ export class ClaudeProvider implements AgentProvider {
       ? withCleanup(previewedIterator, () => agentctlSessionEnvBridge.cleanup())
       : previewedIterator;
     const isCapturedProcessAlive = USE_SPAWN_WRAPPER
-      ? () =>
-          capturedProcess !== null &&
-          capturedProcess.exitCode === null &&
-          !capturedProcess.killed
+      ? () => capturedProcess !== null && isChildRunning(capturedProcess)
       : undefined;
 
     return {
