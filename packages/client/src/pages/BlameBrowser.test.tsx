@@ -409,7 +409,10 @@ describe("BlameBrowser", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "sourceViewBlame" }));
     await waitFor(() =>
-      expect(getGitBlame).toHaveBeenCalledWith("p1", "README.md"),
+      expect(getGitBlame.mock.calls[0]?.slice(0, 2)).toEqual([
+        "p1",
+        "README.md",
+      ]),
     );
   });
 

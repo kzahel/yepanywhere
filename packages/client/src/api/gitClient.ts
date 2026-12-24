@@ -23,6 +23,7 @@ import type {
   GitWorktreeCoverage,
 } from "@yep-anywhere/shared";
 import { fetchJSON } from "./sourceApiFetch";
+import { viewReadSignal } from "./viewReadSignal";
 
 export const gitApi = {
   getGitStatus: (
@@ -230,11 +231,17 @@ export const gitApi = {
       },
     ),
 
-  getGitBlame: (projectId: string, path: string, rev?: string) => {
+  getGitBlame: (
+    projectId: string,
+    path: string,
+    rev?: string,
+    signal?: AbortSignal,
+  ) => {
     const query = new URLSearchParams({ path });
     if (rev) query.set("rev", rev);
     return fetchJSON<GitBlameResult>(
       `/projects/${projectId}/git/blame?${query.toString()}`,
+      { signal: viewReadSignal(signal) },
     );
   },
 

@@ -92,11 +92,12 @@ export function ReviewSubmitModal({
   }, [recentReviewSessionId, sessions]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     api
-      .previewReview(projectId)
+      .previewReview(projectId, signal)
       .then((result) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setItems(result.items);
         // Default: include everything the server did not flag for discard.
         setIncluded(
@@ -108,13 +109,11 @@ export function ReviewSubmitModal({
         );
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!signal.aborted) {
           setError(err instanceof Error ? err.message : "Failed to preview");
         }
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [projectId]);
 
   const toggle = useCallback((id: string) => {
