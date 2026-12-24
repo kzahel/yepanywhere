@@ -4,16 +4,6 @@
  */
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
-  chmodSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ownedClaudeProcess } from "../../../src/sdk/providers/claude-child-process.js";
 import { ClaudeProvider } from "../../../src/sdk/providers/claude.js";
@@ -21,10 +11,11 @@ import { CodexAppServerClient } from "../../../src/sdk/providers/codex-app-serve
 import { OpenCodeProvider } from "../../../src/sdk/providers/opencode.js";
 import { PiProvider } from "../../../src/sdk/providers/pi.js";
 import { processTreeSpawnOptions } from "../../../src/utils/processTree.js";
-
-const standIn = fileURLToPath(
-  new URL("./fixtures/provider-with-helper.mjs", import.meta.url),
-);
+import {
+  expectTreeStops,
+  standIn,
+  standInCommand,
+} from "../../support/provider-with-helper.js";
 
 // The real SDK transport, launching the stand-in as Claude Code.
 vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => {
@@ -38,56 +29,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => {
       }),
   };
 });
-
-/** The stand-in as a command, without relying on its executable bit. */
-function standInCommand(dir: string): string {
-  const windows = process.platform === "win32";
-  const command = join(dir, windows ? "stand-in.cmd" : "stand-in");
-  writeFileSync(
-    command,
-    windows
-      ? `@"${process.execPath}" "${standIn}" %*\r\n`
-      : `#!/bin/sh\nexec "${process.execPath}" "${standIn}" "$@"\n`,
-  );
-  chmodSync(command, 0o755);
-  return command;
-}
-
-function running(pids: number[]): number[] {
-  return pids.filter((pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-}
-
-/** Start a stand-in in `dir`, stop it, and require its whole tree to end. */
-async function expectTreeStops(
-  start: (dir: string) => Promise<() => unknown>,
-): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "ya-provider-stop-"));
-  let pids: number[] = [];
-  try {
-    const stop = await start(dir);
-    await vi.waitFor(
-      () => {
-        pids = JSON.parse(readFileSync(join(dir, "pids.json"), "utf8"));
-      },
-      { timeout: 10_000 },
-    );
-    expect(pids).toHaveLength(2);
-    await stop();
-    await vi.waitFor(() => expect(running(pids)).toEqual([]), {
-      timeout: 8_000,
-    });
-  } finally {
-    for (const pid of running(pids)) process.kill(pid, "SIGKILL");
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-  }
-}
 
 // The cases mostly wait out each provider's grace period, so they overlap.
 describe.concurrent("stopping a provider", { timeout: 30_000 }, () => {
@@ -156,15 +97,13 @@ describe.concurrent("stopping a provider", { timeout: 30_000 }, () => {
       };
     }));
 
-  it("stops an OpenCode server whose worker exits during startup", () =>
+  it("stops an OpenCode server whose worker exits during startup", ({
+    onTestFinished,
+  }) =>
     expectTreeStops(async (cwd) => {
-      const module = pathToFileURL(
-        fileURLToPath(
-          new URL(
-            "../../../src/sdk/providers/opencode-process.ts",
-            import.meta.url,
-          ),
-        ),
+      const module = new URL(
+        "../../../src/sdk/providers/opencode-process.ts",
+        import.meta.url,
       );
       const worker = spawn(
         process.execPath,
@@ -183,6 +122,9 @@ describe.concurrent("stopping a provider", { timeout: 30_000 }, () => {
           stdio: ["pipe", "ignore", "inherit"],
         },
       );
+      onTestFinished(() => {
+        worker.kill("SIGKILL");
+      });
       return () => worker.stdin?.write("exit\n");
     }));
 });

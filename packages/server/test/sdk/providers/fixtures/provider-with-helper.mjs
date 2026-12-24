@@ -1,8 +1,9 @@
 /**
  * Stands in for the `pi`, `opencode`, `claude` and `codex` CLIs in stop tests.
  * It starts a helper, writes both pids to `pids.json` in its working directory
- * and then answers enough of each protocol for a session to start. Both ignore
- * SIGTERM unless STAND_IN_HONORS_SIGTERM is set.
+ * and then answers enough of each protocol for a session to start. Both ignore SIGTERM unless STAND_IN_HONORS_SIGTERM
+ * is set. Both end by themselves after a minute, so no failed or interrupted
+ * test can leave them running.
  */
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -16,6 +17,8 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 
+const LIFETIME_MS = 60_000;
+setTimeout(() => process.exit(1), LIFETIME_MS);
 const stubborn = !process.env.STAND_IN_HONORS_SIGTERM;
 if (stubborn) process.on("SIGTERM", () => {});
 const helper = spawn(
@@ -23,7 +26,7 @@ const helper = spawn(
   [
     "-e",
     `${stubborn ? 'process.on("SIGTERM", () => {});' : ""}
-     setInterval(() => {}, 1000);
+     setTimeout(() => process.exit(1), ${LIFETIME_MS});
      console.log("ready");`,
   ],
   { stdio: ["ignore", "pipe", "ignore"] },
@@ -31,7 +34,6 @@ const helper = spawn(
 await once(helper.stdout, "data");
 writeFileSync("pids.tmp", JSON.stringify([process.pid, helper.pid]));
 renameSync("pids.tmp", "pids.json");
-setInterval(() => {}, 1000);
 
 if (args[0] === "serve") {
   createServer((request, response) => {
