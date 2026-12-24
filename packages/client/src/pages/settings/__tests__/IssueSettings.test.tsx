@@ -211,13 +211,22 @@ describe("IssueSettings tracker confirmation", () => {
     });
     expect(toggle.checked).toBe(false);
     expect(screen.queryByText("GITHUB_TOKEN")).toBeNull();
-    expect(
-      state.fetch.mock.calls.some((call) =>
+    const credentialReads = () =>
+      state.fetch.mock.calls.filter((call) =>
         String(call[0]).includes("/issues/credentials"),
-      ),
-    ).toBe(false);
+      ).length;
+    // Reading the inventory probes the environment and the gh CLI. Let every
+    // effect of the load run, so a read that is still to come cannot hide.
+    await act(async () => {});
+    expect(credentialReads()).toBe(0);
 
+    state.fetch.mockImplementation(async (path, init) =>
+      String(path).startsWith("/issues/credentials")
+        ? CREDENTIALS
+        : coverage(JSON.parse(init.body)),
+    );
     await act(async () => fireEvent.click(toggle));
+    await waitFor(() => expect(credentialReads()).toBe(1));
     expect(state.fetch).toHaveBeenCalledWith(
       "/issues/settings",
       expect.objectContaining({

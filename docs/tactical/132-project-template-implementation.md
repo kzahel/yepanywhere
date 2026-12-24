@@ -139,9 +139,8 @@ Apply this scope to the two-template acceptance cases below as well.
   `635f865044709f8262f3c6f9620ed75225989687` composes all three templates;
   repeating the update reports Already up to date. Lint, formatting,
   typechecking and the capability audit pass. The full workspace unit run
-  passes outside the existing client credential-fetch race documented in
-  `gaps/issue-settings-fetches-credentials-before-opt-in.md`; no claim of a
-  fully green unit suite. The full browser suite finished with 290 passing,
+  passes outside a client credential-fetch race that existed then and has since
+  been fixed; no claim of a fully green unit suite. The full browser suite finished with 290 passing,
   seven skipped and one unrelated effort-dialog failure, recorded in
   `gaps/long-context-effort-fork-browser-race.md`. All five template browser
   cases passed, including v0.8.0/v0.8.1 fallback checks.

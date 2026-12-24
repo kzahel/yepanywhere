@@ -6,8 +6,8 @@ Kyle wants the Chrome extension session panel to identify merged PRs and
 collapse them, with clear controls over read-only GitHub requests and gh
 credentials. Extend [152](152-tracker-status-badges.md) and the existing
 [issue association contract](../../topics/issue-session-associations.md).
-The earlier [credential inventory gap](../../gaps/issue-settings-fetches-credentials-before-opt-in.md)
-is already gated in current source; preserve that no-probe-before-opt-in rule.
+The credential inventory is not read before opting in; preserve that
+no-probe-before-opt-in rule.
 
 ### 1 — GitHub controls
 
