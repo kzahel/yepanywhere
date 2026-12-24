@@ -103,13 +103,22 @@
   white-space: normal;
 }
 
-.summaryPatternMeasure {
+/* Fitting a pattern measures several candidates. Containment keeps each one
+   from laying out the whole transcript. */
+.summaryPatternMeasureBox {
   position: absolute;
   left: -9999px;
   top: 0;
+  width: 1px;
+  height: 1px;
+  contain: strict;
   visibility: hidden;
-  white-space: nowrap;
   pointer-events: none;
+}
+
+.summaryPatternMeasure {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .summaryScope {

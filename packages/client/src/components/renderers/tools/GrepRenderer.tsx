@@ -713,7 +713,9 @@ function GrepSummaryPattern({
           </span>
         )}
       </span>
-      <span className={styles.summaryPatternMeasure} ref={measureRef} />
+      <span className={styles.summaryPatternMeasureBox}>
+        <span className={styles.summaryPatternMeasure} ref={measureRef} />
+      </span>
       {expanded && <span className={styles.summaryPatternFull}>{summary}</span>}
     </span>
   );
