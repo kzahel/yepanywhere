@@ -138,7 +138,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "TextEncoder",
     class extends Encoder {
-      encode(text?: string) {
+      override encode(text?: string) {
         return Uint8Array.from(super.encode(text));
       }
     },

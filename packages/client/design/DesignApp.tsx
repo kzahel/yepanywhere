@@ -32,13 +32,13 @@ class StateBoundary extends Component<
   { children: ReactNode },
   { error: Error | null }
 > {
-  state = { error: null as Error | null };
+  override state = { error: null as Error | null };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     // Reported so design:shot fails rather than photographing the message.
     console.error(
       "Specimen state failed to render",
@@ -47,7 +47,7 @@ class StateBoundary extends Component<
     );
   }
 
-  render() {
+  override render() {
     return this.state.error ? (
       <div className={styles.stateError}>{this.state.error.message}</div>
     ) : (

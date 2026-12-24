@@ -32,8 +32,8 @@ describe("public share attachments", () => {
     vi.stubGlobal(
       "URL",
       class extends URL {
-        static createObjectURL = vi.fn(() => "blob:shared-attachment");
-        static revokeObjectURL = vi.fn();
+        static override createObjectURL = vi.fn(() => "blob:shared-attachment");
+        static override revokeObjectURL = vi.fn();
       },
     );
     vi.mocked(fetchPublicShareBlobViaRelay).mockResolvedValue(

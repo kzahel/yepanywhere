@@ -11,8 +11,8 @@ it("evicts by recency and byte cost while retaining the image on screen", async 
   vi.stubGlobal(
     "URL",
     class extends URL {
-      static createObjectURL = () => `blob:${++nextUrl}`;
-      static revokeObjectURL = revoke;
+      static override createObjectURL = () => `blob:${++nextUrl}`;
+      static override revokeObjectURL = revoke;
     },
   );
   const cache = new MediaSlideCache(3, 6);

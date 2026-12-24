@@ -47,7 +47,7 @@ export class WebSocketCloseError extends Error {
  */
 export class RelayReconnectRequiredError extends Error {
   /** The underlying error that caused the reconnection to fail */
-  readonly cause?: Error;
+  override readonly cause?: Error;
 
   constructor(cause?: Error) {
     // Use a user-friendly message based on the underlying cause

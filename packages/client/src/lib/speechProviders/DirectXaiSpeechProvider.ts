@@ -144,7 +144,6 @@ export class DirectXaiSpeechProvider implements SpeechProvider {
   private stopWaveformMonitor: (() => void) | null = null;
   private stopMutedTrackWatcher: (() => void) | null = null;
   private batchRecording: DirectBatchRecording | null = null;
-  private mimeType = "audio/webm";
   private startToken = 0;
   // See YaServerProvider: cancel() marks only the in-flight batch token so its
   // late result is discarded, without affecting an overlapping recording's
@@ -315,7 +314,6 @@ export class DirectXaiSpeechProvider implements SpeechProvider {
       this.options.onAudioSamples,
     );
     const mimeType = preferredMimeType();
-    this.mimeType = mimeType;
     const recording: DirectBatchRecording = {
       token,
       chunks: [],

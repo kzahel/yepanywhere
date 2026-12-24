@@ -11,8 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import * as zlib from "node:zlib";
 import type { CodexSessionEntry, UrlProjectId } from "@yep-anywhere/shared";
 import {
@@ -47,8 +46,6 @@ import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const zstdCompressSync = (
   zlib as typeof zlib & {

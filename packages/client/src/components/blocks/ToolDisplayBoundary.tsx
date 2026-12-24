@@ -66,7 +66,7 @@ export class ToolDisplayBoundary extends Component<
   BoundaryProps,
   BoundaryState
 > {
-  state: BoundaryState = { error: null, record: this.props };
+  override state: BoundaryState = { error: null, record: this.props };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
@@ -86,11 +86,11 @@ export class ToolDisplayBoundary extends Component<
     return null;
   }
 
-  componentDidCatch() {
+  override componentDidCatch() {
     toolDisplayDiagnostics.renderCatches++;
   }
 
-  render() {
+  override render() {
     return this.state.error ? (
       <RawToolDisplay {...this.props} error={this.state.error} />
     ) : (

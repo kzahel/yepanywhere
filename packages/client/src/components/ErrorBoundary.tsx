@@ -201,7 +201,7 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error, crashContext: captureCrashContext() };
   }
 
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+  override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     const crashContext = this.state.crashContext ?? captureCrashContext();
     this.setState({ errorInfo, crashContext, versionLoading: true });
     // The crash report must not sit under a composer that will never load.
@@ -279,7 +279,7 @@ export class ErrorBoundary extends Component<Props, State> {
     return serverVersion !== getClientVersion();
   }
 
-  render() {
+  override render() {
     if (this.state.hasError) {
       const {
         error,

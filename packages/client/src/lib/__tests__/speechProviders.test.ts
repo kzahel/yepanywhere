@@ -592,7 +592,7 @@ describe("browser-native speech provider", () => {
 
   it("accepts the final result after stop and settles only on end", () => {
     class DelayedRecognition extends FakeSpeechRecognition {
-      stop() {}
+      override stop() {}
     }
     const Recognition = installFakeSpeechRecognition(DelayedRecognition);
     const onResult = vi.fn();
@@ -614,7 +614,7 @@ describe("browser-native speech provider", () => {
   it("fails a stalled finalization and ignores late results", () => {
     vi.useFakeTimers();
     class DelayedRecognition extends FakeSpeechRecognition {
-      stop() {}
+      override stop() {}
     }
     const Recognition = installFakeSpeechRecognition(DelayedRecognition);
     const onResult = vi.fn();

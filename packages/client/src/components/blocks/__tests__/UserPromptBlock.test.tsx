@@ -21,8 +21,8 @@ function mockImageFetch() {
   vi.stubGlobal(
     "URL",
     class extends URL {
-      static createObjectURL = () => "blob:attachment-image";
-      static revokeObjectURL = () => {};
+      static override createObjectURL = () => "blob:attachment-image";
+      static override revokeObjectURL = () => {};
     },
   );
   return fetch;

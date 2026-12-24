@@ -168,8 +168,8 @@ describe("useMediaThumb", () => {
     vi.stubGlobal(
       "URL",
       class extends URL {
-        static createObjectURL = vi.fn(() => "blob:preview");
-        static revokeObjectURL = vi.fn();
+        static override createObjectURL = vi.fn(() => "blob:preview");
+        static override revokeObjectURL = vi.fn();
       },
     );
     fetchResponse.mockResolvedValue(
@@ -198,8 +198,8 @@ describe("useMediaThumb", () => {
       vi.stubGlobal(
         "URL",
         class extends URL {
-          static createObjectURL = vi.fn(() => "blob:preview");
-          static revokeObjectURL = vi.fn();
+          static override createObjectURL = vi.fn(() => "blob:preview");
+          static override revokeObjectURL = vi.fn();
         },
       );
       fetchResponse.mockResolvedValue(
@@ -216,8 +216,8 @@ describe("useMediaThumb", () => {
     vi.stubGlobal(
       "URL",
       class extends URL {
-        static createObjectURL = vi.fn(() => "blob:video-poster");
-        static revokeObjectURL = vi.fn();
+        static override createObjectURL = vi.fn(() => "blob:video-poster");
+        static override revokeObjectURL = vi.fn();
       },
     );
     fetchResponse.mockResolvedValue(

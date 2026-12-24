@@ -34,7 +34,7 @@ type StartWorker = (
 ) => Promise<Process>;
 
 export class RetryableSessionLaunchError extends Error {
-  readonly cause: unknown;
+  override readonly cause: unknown;
 
   constructor(cause: unknown) {
     const detail = cause instanceof Error ? cause.message : String(cause);
