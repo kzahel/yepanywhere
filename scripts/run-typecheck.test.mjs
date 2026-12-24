@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   collectProjects,
   parseTscScript,
@@ -7,6 +9,8 @@ import {
   runTasks,
   SLOWEST_PROJECTS,
 } from "./run-typecheck.mjs";
+
+const script = fileURLToPath(new URL("./run-typecheck.mjs", import.meta.url));
 
 const nodeTask = (label, source) => ({
   label,
@@ -86,6 +90,20 @@ describe("resolveConcurrency", () => {
   });
 });
 
+describe("command line", () => {
+  it("explains an invalid concurrency without a stack trace", () => {
+    const result = spawnSync(process.execPath, [script], {
+      env: { ...process.env, YEP_TYPECHECK_CONCURRENCY: "fast" },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.equal(
+      result.stderr.trim(),
+      "[typecheck] YEP_TYPECHECK_CONCURRENCY must be a positive integer, got: fast",
+    );
+  });
+});
+
 describe("runTasks", () => {
   it("runs everything and reports each failure with its own output", async () => {
     const lines = [];
@@ -105,6 +123,11 @@ describe("runTasks", () => {
     assert.match(lines[3], /FAIL absent/);
     assert.match(lines[4], /Failed to start/);
     assert.equal(lines.length, 5);
+  });
+
+  it("accepts a limit far above the number of tasks", async () => {
+    const failed = await runTasks([nodeTask("a", "")], 1e12, () => {});
+    assert.deepEqual(failed, []);
   });
 
   it("fills its slots without exceeding the limit", async () => {

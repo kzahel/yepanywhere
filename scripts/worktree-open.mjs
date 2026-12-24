@@ -125,10 +125,19 @@ function isInside(path, directory) {
 }
 
 function remove(slug, { base, force }) {
-  const { main, worktrees, branch } = describeTarget(slug);
+  const { main, worktrees, branch, path } = describeTarget(slug);
   const commit = git(main, ["rev-parse", "--verify", `refs/heads/${branch}`]);
   // Look it up by branch, so a checkout that switched to other work is safe.
   const worktree = worktrees.find((entry) => entry.branch === branch);
+
+  // Deleting only the branch would strand this directory, and a detached HEAD
+  // (including a rebase in progress) may hold commits no branch has.
+  const occupant = worktrees.find((entry) => resolve(entry.path) === path);
+  if (!worktree && occupant && existsSync(path)) {
+    throw new CommandError(
+      `${path} has ${occupant.branch ?? "a detached HEAD"} checked out, not ${branch}. Run "git switch ${branch}" there first, or remove that worktree yourself.`,
+    );
+  }
 
   if (!force && !isAncestor(main, commit, base)) {
     throw new CommandError(
@@ -142,6 +151,9 @@ function remove(slug, { base, force }) {
       );
     }
     git(main, [
+      // Git's own check skips untracked files when the user's config hides them.
+      "-c",
+      "status.showUntrackedFiles=normal",
       "worktree",
       "remove",
       ...(force ? ["--force"] : []),

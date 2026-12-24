@@ -165,13 +165,22 @@ export async function runTasks(tasks, concurrency, log = console.log) {
       }
     }
   }
-  await Promise.all(Array.from({ length: concurrency }, worker));
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, tasks.length) }, worker),
+  );
   return failed;
 }
 
 async function main() {
   const start = performance.now();
-  const concurrency = resolveConcurrency();
+  let concurrency;
+  try {
+    concurrency = resolveConcurrency();
+  } catch (error) {
+    console.error(`[typecheck] ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
   const projects = collectProjects();
 
   // Most projects resolve @yep-anywhere/shared through its emitted

@@ -86,7 +86,8 @@ prints how to finish.
 `--remove` deletes the worktree and its branch. It refuses while the branch has
 commits missing from `main` (or `--base <ref>`) or the worktree has uncommitted
 or untracked files. `--force` discards both and prints the deleted branch's
-last commit. Ignored files, such as `.env`, are deleted without a prompt.
+last commit. A worktree that has a detached HEAD or another branch checked out
+is always refused. Ignored files, such as `.env`, are deleted without a prompt.
 
 ## Port Configuration
 

@@ -116,6 +116,37 @@ test("removes a merged worktree and its branch", (t) => {
   assert.equal(branches(), "");
 });
 
+test("keeps untracked files that the user's Git config hides", (t) => {
+  const { repo, git, run, worktree } = createFixture(t);
+  run(repo, "hidden", "--skip-install");
+  git(repo, "config", "status.showUntrackedFiles", "no");
+  const draft = join(worktree("hidden"), "draft");
+  writeFileSync(draft, "draft");
+
+  const refused = run(repo, "--remove", "hidden");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /untracked/);
+  assert.ok(existsSync(draft));
+});
+
+test("refuses a worktree that no longer has its branch checked out", (t) => {
+  const { repo, git, run, worktree, branches } = createFixture(t);
+  run(repo, "moved", "--skip-install");
+
+  git(worktree("moved"), "switch", "--detach");
+  const detached = run(repo, "--remove", "moved", "--force");
+  assert.equal(detached.status, 1);
+  assert.match(detached.stderr, /detached HEAD/);
+
+  git(worktree("moved"), "switch", "-c", "other");
+  const switched = run(repo, "--remove", "moved");
+  assert.equal(switched.status, 1);
+  assert.match(switched.stderr, /has other checked out/);
+
+  assert.ok(existsSync(worktree("moved")));
+  assert.equal(branches(), "work/moved");
+});
+
 test("keeps unmerged or uncommitted work unless forced", (t) => {
   const { repo, git, run, commit, worktree, branches } = createFixture(t);
   run(repo, "wip", "--skip-install");
