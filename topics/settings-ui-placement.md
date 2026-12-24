@@ -632,7 +632,7 @@ change and should be documented when it lands.
 
 Server Connections is an owner-only, `peer-connections` capability-gated category
 beside Local/Remote Access. It owns server identity, direct/relay pairing,
-independent control directions and their audit. Supported-but-disabled profiles
-show enablement; absent support hides list/search and typed URLs show update
+independent control directions and their audit. The page has no enable
+switch; `YEP_PEER_API_ENABLED=false` disables routing and pairing. Absent support hides list/search and typed URLs show update
 guidance without mounting the pane. Remote Access retains the human login and
 links to Server Connections for separately revoking incoming server control.

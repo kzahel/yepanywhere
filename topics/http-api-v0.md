@@ -204,9 +204,9 @@ separately from effective caller permissions and reachability.
 model and executable examples for implemented operations. Operation summaries,
 descriptions, field semantics, errors and examples should live with the
 operation contracts and generate both the readable reference and OpenAPI.
-Identity/access discovery alone is not sufficient documentation. See
-[the review plan](../docs/tactical/166-agent-api-bootstrap-and-documentation.md)
-for delivery and acceptance evidence.
+Identity/access discovery alone is not sufficient documentation. The
+[bootstrap eval](../scripts/agent-api-eval/README.md) checks that agents can
+use it.
 
 `GET /v0/me` describes the authenticated caller. A launch-bound session credential
 may identify its owning `{serverId, sessionId}`; an ordinary operator or peer
@@ -742,9 +742,9 @@ message commands as parent/child creation. No response fields or authorization
 rules are changed by that proposal; extensions need their explicit contract.
 
 Both ends retain source/destination public server ids, trusted source session,
-launch, principal, request id and time. Source/destination are currently this
-same local profile; server-granted peer identity and cross-host routing remain
-future work. Audit reads require operator authority and never disclose related
+launch, principal, request id and time. For a paired server, source and
+destination are different profiles; [peer access](peer-access.md) owns that
+identity and routing. Audit reads require operator authority and never disclose related
 private session ids to limited users. Canonical-id remaps share a multi-subscriber
 Supervisor observer so provenance does not replace existing issue remapping.
 
@@ -1145,6 +1145,13 @@ origin when curl uses the socket; no DNS or TCP access is required. The transpor
 factory also supports loopback on Unix for qualification. These listeners mount
 only v0, reject browser Origins and do not use desktop master credentials.
 
+Native Windows uses authenticated loopback TCP rather than a named pipe because
+Bun's HTTP listener and ordinary client tools had not been qualified over named
+pipes (2026-10-30). A Windows policy that forbids every TCP listener therefore
+cannot use this API. YA and an agent both inside WSL use the Unix socket. A
+native-Windows-to-WSL launch needs its own proven channel; do not assume shared
+loopback or translate socket paths.
+
 ```sh
 curl --unix-socket "$AGENT_YA_V0_SOCKET" -H "Authorization: $AGENT_YA_V0_AUTHORIZATION" "$AGENT_YA_V0_URL/v0/me"
 ```
@@ -1247,11 +1254,10 @@ mutation on another route without its defined idempotency behavior.
 
 ## Isolated two-peer adapter
 
-Revision `2026-10-31.1` adds an independently constructible v0 peer receiver,
-router and durable outbound ledger. This is development enrollment: normal YA
-startup does not install the peer receiver or issue peer-capable launch leases.
-Production enrollment, HTTPS/SRP/relay qualification and grant UI remain later
-work under [plan 168](../docs/tactical/168-peer-access-and-enrollment.md).
+Revision `2026-10-31.1` added an independently constructible v0 peer receiver,
+router and durable outbound ledger. This section describes that isolated
+adapter, which tests still use. [Peer access](peer-access.md) owns production
+enrollment, transport and grant UI.
 
 The isolated receiver authenticates a distinct high-entropy peer bearer into a
 v0-only `peer` principal with explicit operation/project grants and expiry.
@@ -1348,9 +1354,9 @@ credentials must not enable an undocumented production authentication bypass.
 Plain HTTP peer fixtures bind to loopback. Non-loopback use needs an explicitly
 qualified protected transport: existing direct SRP, encrypted relay, or an
 authenticated HTTPS connection. Reuse the audited SRP machinery when qualifying
-it; do not implement SRP in the core API. The exact production peer credential,
-revocation, caller-session attestation and enrollment contract remains a review
-gate before deploying remote access. Deferring its UI does not approve it.
+it; do not implement SRP in the core API. [Peer access](peer-access.md) owns
+the production peer credential, revocation, caller-session attestation and
+enrollment contract.
 
 Incoming access and outgoing relationships are directional and non-transitive.
 A → B grants neither B → A nor A → C through B. Server discovery exposes only
@@ -1470,9 +1476,11 @@ POSIX process groups; native Windows HTTP/bootstrap qualification remains
 separate. Saved ChatGPT access is copied without refresh or API-key authority;
 local Ollama is an optional diagnostic lane.
 
-The [initial evidence](../docs/tactical/166-agent-api-bootstrap-and-documentation.md#delivered-eval-evidence--2026-10-30)
-records 12/12 Sol medium trials across documentation variants, three extra Sol
-high tasks and one local Qwen identity trial. Keep the short bootstrap plus
+Initial evidence (2026-10-30, Codex, Sol 6.1 medium): the minimal, served-help
+and inline-guide variants each passed 4/4 tasks, with 292, 696 and 8,353
+bootstrap bytes and 13, 14 and 22 API requests. Inlining the guide showed no
+benefit. Three extra Sol high tasks and one local Qwen identity trial also
+passed. Keep the short bootstrap plus
 served help for now; this small sample does not establish cache savings or a
 statistical model-quality ranking. Narrower operation docs/schema are a useful
 next context-cost experiment. The runner reports bytes and provider usage

@@ -2,11 +2,11 @@
 
 Claude's `AskUserQuestion` stops the turn until it is answered. When an agent
 launches a session through HTTP v0, nobody may be watching the YA UI, and v0
-cannot answer questions. [Plan 192](../docs/tactical/192-v0-session-control-and-peer-contracts.md)
+cannot answer questions. Plan 192
 lists questions in `requests` with `canRespond: false`. The scoped API recovery
 is to interrupt or stop the session. If interruption keeps the process alive,
-a new `prompt` can contain the answer; a hard abort needs the existing YA
-resume facilities first. Automatic resume is outside plan 192.
+`createInput` can carry the answer; a stopped session needs `resumeSession`
+first. Nothing resumes it automatically.
 
 Codex's question works differently: it is a soft prompt, and the turn
 continues. It needs no blocking treatment, but an agent should still be able

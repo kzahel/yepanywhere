@@ -12,8 +12,13 @@ an explicitly saved disabled setting is respected when the variable is unset.
 Empty or unrecognized supplied values retain the disabled behavior; they cannot
 override saved disablement by accidentally selecting the new default.
 Settings has no global enable switch. Pairing/removing devices are its controls.
-The qualification record in the plan distinguishes tested adapters from the
-remaining packaging and platform matrix.
+
+Qualified as of 2026-10-31: create, message, follow and revoke in both
+directions between Node 22.23.3 and Bun 1.3.14, and a native Windows ARM64 Node
+profile over Mac-to-Windows relay and Windows-to-Mac direct routes. Automatic
+authentication refresh is qualified on macOS with Node 22 only. Not qualified:
+packaged providers and desktop UI, refresh and public-relay channel reuse on
+Windows or Linux, a Windows-hosted Identity Service, and live OIDC vendors.
 
 ## Authority and identity
 
@@ -364,9 +369,9 @@ by the identity-service topic; SRP remains the existing authenticated transport.
 
 ## Owner UI direction: relay pairing and audit
 
-Maintainer-agreed direction, 2026-10-31. This section describes the next UI
-slice and future topology options; the owner HTTP and transport implementation
-above does not yet provide these screens or guided browser orchestration.
+Maintainer-agreed direction, 2026-10-31.
+[Server Connections settings](#server-connections-settings) owns what shipped;
+this section keeps the reasoning and the options not delivered.
 Authentication, a durable directional grant and a route remain distinct under
 [principals and grants](principals-and-grants.md).
 
@@ -621,8 +626,11 @@ no session, so work that may exist on the target is not hidden from its owner.
 No password, invitation secret, verifier, owner resume key or prompt body enters
 these projections. Changing human Remote Access credentials keeps independent
 peer credentials; Remote Access links to the incoming-control revocation view.
-Read-only UI, richer scopes, route discovery, full mesh and identity-service/OIDC settings
-remain separate follow-ups.
+
+Separate follow-ups: revoking incoming peers in the same step as a Remote Access
+password change, paging audit history beyond the 20 most recent events,
+read-only UI, richer scopes, route discovery, full mesh and Identity
+Service/OIDC settings.
 
 
 ### Agent-visible server details

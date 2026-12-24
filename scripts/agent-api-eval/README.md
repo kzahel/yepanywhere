@@ -1,6 +1,6 @@
 # Agent HTTP API documentation eval
 
-Opt-in behavioral checks for [plan 166](../../docs/tactical/166-agent-api-bootstrap-and-documentation.md).
+Opt-in behavioral checks for the [HTTP v0 agent bootstrap](../../topics/http-api-v0.md).
 Normal tests call no models. The fixture imports the real CoreApi and private
 HTTP adapter with deterministic sources: no full YA app, profile discovery,
 scanner, real project tree or public listener. A test-only private proxy records
@@ -143,7 +143,8 @@ there is no arbitrary token ceiling or full-prose snapshot.
 
 Initial macOS byte baseline (2026-10-30): minimal 292, help 696, inline 8,353;
 served help 7,655 and launch-bound OpenAPI JSON 57,517 bytes. These are UTF-8
-bytes, not model tokens. Evidence and sample sizes are recorded in plan 166.
+bytes, not model tokens. The [HTTP v0 topic](../../topics/http-api-v0.md) records evidence and sample
+sizes.
 
 Codex `exec`, JSONL usage and ephemeral/controlled-config behavior follow the
 [official non-interactive documentation](https://developers.openai.com/codex/noninteractive).
@@ -187,7 +188,7 @@ and bootstrap growth, new-task qualification, and the limit on timing claims.
 
 ## Target-owned API and control tasks
 
-[Plan 192](../../docs/tactical/192-v0-session-control-and-peer-contracts.md)
+Plan 192
 adds three tasks to the same protected peer fixture. `target_contract` discovers
 an operation absent from the access table, reads the target's focused schema,
 submits its required query and returns the unfamiliar result. `approval` inspects

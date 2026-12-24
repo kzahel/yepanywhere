@@ -391,8 +391,8 @@ turn, patient only adds its quiet window. But "end of turn" and "agent is
 really done unless we say something" differ exactly when turns chain
 without user input: Claude background tasks settle and inject
 `task-notification` commands at priority `next` (waking a new turn),
-and cron/loop prompts fire at `later`. The unattended-for-hours scenario is the one where
-chaining is common, so the patient lane is the only "wait for true
+and cron/loop prompts fire at `later`. The unattended-for-hours scenario is
+the one where chaining is common, so the patient lane is the only "wait for true
 quiet" option. Keep: queue = end of turn (default), patient = optional
 quiet window in seconds.
 
