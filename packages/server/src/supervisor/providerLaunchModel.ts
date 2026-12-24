@@ -6,7 +6,7 @@ import {
   isAntigravityEffortLevel,
   splitAntigravityLegacyModel,
 } from "../sdk/providers/antigravity-models.js";
-import type { ModelSettings } from "./SessionActivationCoordinator.js";
+import type { ModelSettings } from "./model-settings.js";
 
 export async function resolveProviderLaunchModel(
   provider: AgentProvider,

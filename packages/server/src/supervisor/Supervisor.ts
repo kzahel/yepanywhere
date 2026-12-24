@@ -195,7 +195,6 @@ import {
   type SessionDoneResult,
 } from "./SessionDoneCoordinator.js";
 import {
-  type ModelSettings,
   type ReadSessionProvider,
   SessionActivationCoordinator,
   type SessionReactivationOptions,
@@ -234,10 +233,10 @@ import {
   type SessionSummary,
   encodeProjectId,
 } from "./types.js";
+import type { ModelSettings } from "./model-settings.js";
 
 export {
   SessionConfigurationConflictError,
-  type ModelSettings,
   type SessionReactivationOptions,
   type SessionReactivationOverrides,
 } from "./SessionActivationCoordinator.js";

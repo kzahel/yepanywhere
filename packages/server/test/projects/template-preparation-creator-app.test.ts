@@ -21,15 +21,13 @@ import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import { probeSessionSandboxAvailability } from "../../src/session-sandbox.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import type { Process } from "../../src/supervisor/Process.js";
-import type {
-  ModelSettings,
-  SessionLaunchOptions,
-} from "../../src/supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../../src/supervisor/Supervisor.js";
 import { createApp } from "../setup/create-app.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
 } from "../utils/session-metadata-database.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 /**
  * The preparation session a template creation launches is a session its

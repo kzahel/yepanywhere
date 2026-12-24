@@ -6,11 +6,11 @@ import {
   parseSessionLabels,
 } from "@yep-anywhere/shared";
 import { routerIdError } from "../services/router-launch-selection.js";
-import type { ModelSettings } from "../supervisor/SessionActivationCoordinator.js";
 import {
   parseApiClient,
   parseBootInstructions,
 } from "./session-boot-instructions.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 /** Submitted launch choices; credentials and current authorization stay live. */
 export type CreationLaunchSnapshot = Pick<

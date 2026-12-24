@@ -14,12 +14,12 @@ import {
   applyLimitedResumePolicy,
   limitQueuedLaunch,
 } from "../../src/auth/limitedLaunchPolicy.js";
-import type { ModelSettings } from "../../src/supervisor/Supervisor.js";
 import { buildUserMessageMetadata } from "../../src/routes/session-request-helpers.js";
 import {
   PRINCIPAL_VARIABLE,
   signActingUser,
 } from "../../src/auth/principal.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 /** topics/limited-users.md § Delivery v1 — Authorization. */
 

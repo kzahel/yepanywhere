@@ -1,7 +1,7 @@
 import { type ProviderName, getModelContextWindow } from "@yep-anywhere/shared";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
-import type { ModelSettings } from "../supervisor/Supervisor.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 /**
  * Per-model compact-early percent (task 029): a direct lookup of the resolved

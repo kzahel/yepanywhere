@@ -5,8 +5,8 @@ import {
   type BootInstructionsLaunch,
   settledSessionBoot,
 } from "../sessions/session-boot-instructions.js";
-import type { ModelSettings } from "./SessionActivationCoordinator.js";
 import type { SupervisorOptions } from "./Supervisor.js";
+import type { ModelSettings } from "./model-settings.js";
 
 /** The Supervisor options a launch's instruction settings read. */
 export type InstructionLaunchDeps = Pick<

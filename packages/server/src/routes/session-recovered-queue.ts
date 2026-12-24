@@ -6,7 +6,7 @@ import type {
 import type { UserMessage } from "../sdk/types.js";
 import { whilePreparingInput } from "../supervisor/input-preparation.js";
 import type { Process } from "../supervisor/Process.js";
-import type { ModelSettings, Supervisor } from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
 import { persistLaunchMetadata } from "../sessions/session-launch-metadata.js";
 import { retiredExecutorError } from "../sessions/session-launch-settings.js";
 import {
@@ -15,6 +15,7 @@ import {
   recoveredPatientUserMessage,
   sessionQueueSummaries,
 } from "./session-queue-summaries.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 export interface RecoveredQueueDeps {
   sessionQueuePersistenceService?: SessionQueuePersistenceService;

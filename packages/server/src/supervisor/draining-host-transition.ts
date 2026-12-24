@@ -29,11 +29,9 @@ import type { UserMessage } from "../sdk/types.js";
 import { hasOtherInputPreparation } from "./input-preparation.js";
 import { launchAdmissionTier } from "./launch-admission-tier.js";
 import type { Process } from "./Process.js";
-import type {
-  ModelSettings,
-  SessionActivationCoordinator,
-} from "./SessionActivationCoordinator.js";
+import type { SessionActivationCoordinator } from "./SessionActivationCoordinator.js";
 import type { WorkerQueue } from "./WorkerQueue.js";
+import type { ModelSettings } from "./model-settings.js";
 
 /**
  * Providers whose retention reports every kind of background work. Codex

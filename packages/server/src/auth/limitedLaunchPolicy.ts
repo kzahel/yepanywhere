@@ -33,7 +33,7 @@ import {
   thinkingOptionToConfig,
 } from "@yep-anywhere/shared";
 import { type Principal, PRINCIPAL_VARIABLE } from "./principal.js";
-import type { ModelSettings } from "../supervisor/Supervisor.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 export interface LimitedLaunchBody {
   provider?: string;

@@ -20,10 +20,7 @@ import { CreationAttachments } from "../../src/sessions/creation-attachments.js"
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { snapshotCreationLaunch } from "../../src/sessions/session-creation-launch.js";
 import type { SessionCreationStore } from "../../src/sessions/SessionCreationStore.js";
-import type {
-  ModelSettings,
-  SessionLaunchOptions,
-} from "../../src/supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../../src/supervisor/Supervisor.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
@@ -39,6 +36,7 @@ import { ProjectQueueService } from "../../src/services/ProjectQueueService.js";
 import type { Project } from "../../src/supervisor/types.js";
 import { AttachmentStagingService } from "../../src/uploads/index.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 /**
  * Project Queue attachments of limited users, end to end through the queue

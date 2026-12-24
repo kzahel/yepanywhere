@@ -43,7 +43,6 @@ import {
 import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
 import type {
-  ModelSettings,
   SessionReactivationOverrides,
   Supervisor,
 } from "../supervisor/Supervisor.js";
@@ -84,6 +83,7 @@ import {
   resolveExistingSessionIdentity,
 } from "./session-existing-identity.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 const REACTIVATE_SHOW_THINKING_OPTIONS: ReadonlySet<unknown> = new Set([
   "default",

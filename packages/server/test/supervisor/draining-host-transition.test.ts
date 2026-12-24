@@ -16,12 +16,10 @@ import {
   type DrainingHostTransitionOptions,
 } from "../../src/supervisor/draining-host-transition.js";
 import type { Process } from "../../src/supervisor/Process.js";
-import {
-  type ModelSettings,
-  Supervisor,
-} from "../../src/supervisor/Supervisor.js";
+import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import { createControllableIterator } from "../process.test-support.js";
 import { controlledProvider } from "../support/scripted-provider.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 /** Which host owns each session's worker, as the pool would report it. */
 const hosts = vi.hoisted(() => ({

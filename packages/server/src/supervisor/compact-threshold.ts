@@ -1,5 +1,5 @@
 import type { AgentProvider } from "../sdk/providers/types.js";
-import type { ModelSettings } from "./SessionActivationCoordinator.js";
+import type { ModelSettings } from "./model-settings.js";
 
 /**
  * Pure gate for the per-model compact-early threshold (task 029): true when a

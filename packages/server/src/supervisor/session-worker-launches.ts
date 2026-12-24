@@ -6,10 +6,7 @@ import type { AuthorizeSessionCreation } from "../sessions/session-creation-auth
 import type { CreationAttemptFence } from "../sessions/SessionCreationStore.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import type { Process } from "./Process.js";
-import type {
-  ModelSettings,
-  SessionActivationCoordinator,
-} from "./SessionActivationCoordinator.js";
+import type { SessionActivationCoordinator } from "./SessionActivationCoordinator.js";
 import { encodeProjectId } from "./types.js";
 import {
   isQueueFullError,
@@ -19,6 +16,7 @@ import {
   type QueueFullError,
   type WorkerQueue,
 } from "./WorkerQueue.js";
+import type { ModelSettings } from "./model-settings.js";
 
 type StartWorker = (
   projectPath: string,

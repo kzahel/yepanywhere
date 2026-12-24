@@ -2,7 +2,7 @@ import type { AdmissionTier } from "../sdk/providers/provider-memory-budget.mjs"
 import type { UserMessage } from "../sdk/types.js";
 import { creationProvenanceForHeaders } from "../sessions/creation-provenance.js";
 import type { CreationContext } from "../sessions/SessionCreationStore.js";
-import type { ModelSettings } from "./SessionActivationCoordinator.js";
+import type { ModelSettings } from "./model-settings.js";
 
 /**
  * Tier a saved creation's trusted context decides by itself. A web or desktop

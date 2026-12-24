@@ -38,7 +38,6 @@ import { RouterRefusedBeforeProvider } from "./AgentAuthRouter.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
 import {
   RetryableSessionLaunchError,
-  type ModelSettings,
   type SessionLaunchOptions,
 } from "../supervisor/Supervisor.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
@@ -63,6 +62,7 @@ import {
   type ProjectWorkProcessSnapshot,
   type ProjectWorkSupervisor,
 } from "./projectWorkIdle.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 const DEFAULT_IDLE_GRACE_MS = DEFAULT_PROJECT_QUEUE_QUIET_SECONDS * 1000;
 const BLOCKED_RETRY_MS = 30_000;

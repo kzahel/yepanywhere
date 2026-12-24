@@ -22,7 +22,6 @@ import type { SessionMetadataService } from "../../src/metadata/index.js";
 import type { UserMessage } from "../../src/sdk/types.js";
 import { ClearloopService } from "../../src/services/ClearloopService.js";
 import type {
-  ModelSettings,
   SessionLaunchOptions,
   Supervisor,
 } from "../../src/supervisor/Supervisor.js";
@@ -37,6 +36,7 @@ import {
 import { ProjectQueueService } from "../../src/services/ProjectQueueService.js";
 import { SessionQueuePersistenceService } from "../../src/services/SessionQueuePersistenceService.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 const PROJECT_PATH = "/tmp/project-queue-scheduler";
 

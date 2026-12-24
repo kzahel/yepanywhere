@@ -14,12 +14,13 @@ import type {
  */
 
 import type { ReviewNewSessionOptions } from "@yep-anywhere/shared";
-import type { ModelSettings, Supervisor } from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
   RouterRefusedBeforeProvider,
   type RouterBindingRef,
   routerSelectionFromBinding,
 } from "../services/AgentAuthRouter.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 /**
  * What a review session's launch takes from the server and from the session

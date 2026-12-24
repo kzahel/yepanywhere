@@ -10,7 +10,6 @@ import type {
   SessionMetadataService,
 } from "../metadata/index.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
-import type { ModelSettings } from "../supervisor/Supervisor.js";
 import {
   type SuccessorLaunchSettings,
   inheritSuccessorLaunchSettings,
@@ -20,6 +19,7 @@ import {
   resolveCompactModelSettings,
 } from "./session-compact-thresholds.js";
 import { persistedSandboxNetworkFirewall } from "./session-sandbox-inheritance.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 /**
  * Why a launch naming this executor is refused, from a request or a session's
