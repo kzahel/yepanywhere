@@ -310,6 +310,38 @@ describe("FileWatcher", () => {
     });
   });
 
+  it("reports a directory removed only once it is gone", async () => {
+    const watchDir = join(tmpdir(), `file-watcher-${randomUUID()}`);
+    tempDirs.push(watchDir);
+    const directory = join(watchDir, "project");
+    await mkdir(directory, { recursive: true });
+    const events: FileChangeEvent[] = [];
+    const eventBus = new EventBus();
+    eventBus.subscribe((event) => {
+      if (event.type === "file-change") events.push(event);
+    });
+    const watcher = new FileWatcher({
+      watchDir,
+      provider: "claude",
+      eventBus,
+      rescanSlowLogThresholdMs: 60_000,
+    });
+    (watcher as unknown as FileWatcherTestAccess).emitEvent(
+      directory,
+      "rename",
+    );
+    events.length = 0;
+
+    // A walk lists files only, so the directory is absent from every one.
+    await forceRescan(watcher);
+    expect(events).toEqual([]);
+    await rm(directory, { recursive: true });
+    await forceRescan(watcher);
+    expect(events).toEqual([
+      expect.objectContaining({ path: directory, changeType: "delete" }),
+    ]);
+  });
+
   it("records fallback rescan metrics and emitted change counts", async () => {
     const watchDir = join(tmpdir(), `file-watcher-${randomUUID()}`);
     tempDirs.push(watchDir);

@@ -223,6 +223,11 @@ export class FileWatcher {
   private rescanPromise: Promise<void> | null = null;
   private periodicRescanTimer: NodeJS.Timeout | null = null;
   private knownFileFingerprints: Map<string, FileFingerprint> = new Map();
+  /**
+   * Directories among them, known from events. A tree walk otherwise lists only
+   * files, so it carries these over while it still finds them.
+   */
+  private readonly knownDirectories = new Set<string>();
   private lastRescanMetrics: FileWatcherRescanMetrics | null = null;
   private rescanOverlapSkipsSinceLast = 0;
   private rescanOverlapSkipsTotal = 0;
@@ -471,6 +476,7 @@ export class FileWatcher {
     this.recoveryAttempts = 0;
     this.detachWatch();
     this.knownFileFingerprints.clear();
+    this.knownDirectories.clear();
     this.initialBaselineState = "stopped";
     getLogger().info("[FileWatcher] Stopped");
   }
@@ -621,7 +627,11 @@ export class FileWatcher {
         }
       }
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
-        if (!recovering || this.wasTouchedDuringBaseline(filePath)) {
+        if (
+          !recovering ||
+          this.wasTouchedDuringBaseline(filePath) ||
+          (this.knownDirectories.has(filePath) && baseline.has(filePath))
+        ) {
           baseline.set(filePath, fingerprint);
         }
       }
@@ -734,6 +744,10 @@ export class FileWatcher {
         if (!this.includesPath(fullPath)) continue;
         if (entry.isDirectory()) {
           if (this.recursive) pendingDirectories.push(fullPath);
+          const known =
+            this.knownDirectories.has(fullPath) &&
+            this.knownFileFingerprints.get(fullPath);
+          if (known) index.set(fullPath, known);
         } else files.push(fullPath);
       }
 
@@ -840,6 +854,7 @@ export class FileWatcher {
       if (this.knownFileFingerprints.has(fullPath)) {
         changeType = "delete";
         this.knownFileFingerprints.delete(fullPath);
+        this.knownDirectories.delete(fullPath);
       } else if (duringInitialBaseline) {
         changeType = "delete";
       } else {
@@ -850,6 +865,7 @@ export class FileWatcher {
       try {
         const stats = fs.statSync(fullPath);
         fingerprint = { mtimeMs: stats.mtimeMs, size: stats.size };
+        if (stats.isDirectory()) this.knownDirectories.add(fullPath);
       } catch {
         // File disappeared between existsSync and statSync
         return;
@@ -1091,7 +1107,10 @@ export class FileWatcher {
         }
       }
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
-        if (this.wasTouchedDuringRescan(filePath)) {
+        if (
+          this.wasTouchedDuringRescan(filePath) ||
+          (this.knownDirectories.has(filePath) && current.has(filePath))
+        ) {
           current.set(filePath, fingerprint);
         }
       }
@@ -1156,6 +1175,7 @@ export class FileWatcher {
 
     for (const fullPath of this.knownFileFingerprints.keys()) {
       if (!current.has(fullPath)) {
+        this.knownDirectories.delete(fullPath);
         this.emitFileChangeEvent(fullPath, "delete", metrics);
         if (generation !== this.lifecycleGeneration) return false;
       }
