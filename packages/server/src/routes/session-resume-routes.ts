@@ -358,6 +358,11 @@ export function registerSessionResumeRoutes(
           ),
           identity.native?.id ?? sessionId,
           identity.transcriptProjectId,
+          {
+            // The detail read's records, so both use one saved index.
+            rewindRecords:
+              deps.sessionMetadataService?.getRewindRecords?.(sessionId),
+          },
         );
       } catch (error) {
         getLogger().warn(

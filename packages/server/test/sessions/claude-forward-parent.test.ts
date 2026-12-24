@@ -9,6 +9,7 @@ import {
   createClaudeTranscriptCache,
 } from "../../src/sessions/claude-transcript-cache.js";
 import { buildDag } from "../../src/sessions/dag.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
 
 type Row = Record<string, unknown> & { type: string; uuid: string };
@@ -80,11 +81,12 @@ function savedActive(path: string): string[] {
   }
 }
 
-/** Both indexes against `buildDag` over every row. */
+/** Both indexes and the bounded walk against `buildDag` over every row. */
 async function expectParity(rows: Row[], context = "") {
   const dag = buildDag(rows as unknown as ClaudeSessionEntry[]);
   const tip = dag.tip?.uuid ?? null;
-  const active = [...dag.activeBranchUuids].sort();
+  const branch = dag.activeBranch.map((node) => node.uuid).reverse();
+  const active = [...branch].sort();
 
   const saved = (await durable.loadIndexed(file))!.sourceIndex!;
   expect(saved, context).toBeInstanceOf(DurableClaudeSourceIndex);
@@ -101,6 +103,19 @@ async function expectParity(rows: Row[], context = "") {
     ].sort(),
     context,
   ).toEqual(active);
+
+  for (const transcriptCache of [durable, memory]) {
+    const visited: string[] = [];
+    const walk = await new ClaudeSessionReader({
+      sessionDir: dir,
+      transcriptCache,
+    }).walkCurrentBranch("session", (raw) => {
+      visited.push((raw as unknown as Row).uuid);
+      return false;
+    });
+    expect(walk, context).toBe("root");
+    expect(visited, context).toEqual(branch);
+  }
   return saved as DurableClaudeSourceIndex;
 }
 

@@ -8,6 +8,7 @@ import type { ProviderChildSource } from "./ProviderChildRelationshipService.js"
 
 import type {
   AgentStatus,
+  ClaudeSessionEntry,
   EffortLevel,
   PermissionMode,
   ProviderChildSessionSummary,
@@ -242,6 +243,12 @@ export interface RecoveredSessionLaunchSettings {
 export type RewindBoundRead = { rowId: string } | "unknown" | "absent";
 
 /**
+ * How a bounded walk ended: its visitor settled, the branch ran out, the walk
+ * could not prove its next step, or this reader holds no such transcript.
+ */
+export type CurrentBranchWalk = "settled" | "root" | "unknown" | "absent";
+
+/**
  * Common interface for session readers across providers.
  *
  * Provider-specific readers may have additional methods beyond this interface.
@@ -277,6 +284,18 @@ export interface ISessionReader {
    * Only "absent" lets a merged reader try its next root.
    */
   readRewindBound?(sessionId: string): Promise<RewindBoundRead>;
+
+  /**
+   * Bounded walk from the current branch's tip toward its root
+   * (`sessions/claude-branch-tail.ts`). `visit` returns true once it has its
+   * answer. After "unknown" the rows visited so far prove nothing. Only
+   * "absent" lets a merged reader try its next root.
+   */
+  walkCurrentBranch?(
+    sessionId: string,
+    visit: (row: ClaudeSessionEntry) => boolean,
+    options?: Pick<GetSessionOptions, "rewindRecords">,
+  ): Promise<CurrentBranchWalk>;
 
   /** Accept one verified native file observation without rescanning its store. */
   observeNativeSessionFile?(

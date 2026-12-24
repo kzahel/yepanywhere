@@ -6,6 +6,7 @@ import type {
 } from "@yep-anywhere/shared";
 import type { Message, SessionSummary } from "../supervisor/types.js";
 import type {
+  CurrentBranchWalk,
   GetSessionOptions,
   GetSessionSummaryOptions,
   ISessionReader,
@@ -166,6 +167,16 @@ export class MergedSessionReader implements ISessionReader {
     for (const reader of this.readers) {
       const read = (await reader.readRewindBound?.(sessionId)) ?? "unknown";
       if (read !== "absent") return read;
+    }
+    return "absent";
+  }
+
+  async walkCurrentBranch(
+    ...args: Parameters<NonNullable<ISessionReader["walkCurrentBranch"]>>
+  ): Promise<CurrentBranchWalk> {
+    for (const reader of this.readers) {
+      const walk = (await reader.walkCurrentBranch?.(...args)) ?? "unknown";
+      if (walk !== "absent") return walk;
     }
     return "absent";
   }

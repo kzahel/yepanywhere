@@ -2,7 +2,10 @@ import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import { ClaudeOllamaProvider } from "../sdk/providers/claude-ollama.js";
 import { DurableClaudeSourceIndex } from "./claude-durable-index.js";
 import { ClaudeProjectionChangedError } from "./claude-source-index.js";
-import { TranscriptAppendMismatchError } from "./transcript-ingestion.js";
+import {
+  readTranscriptFile,
+  TranscriptAppendMismatchError,
+} from "./transcript-ingestion.js";
 import { projectClaudeSummary } from "./claude-summary-projection.js";
 import {
   type ClaudeFullReadReason,
@@ -34,6 +37,7 @@ import type {
   SessionSummary,
 } from "../supervisor/types.js";
 import type {
+  CurrentBranchWalk,
   GetSessionOptions,
   GetSessionSummaryOptions,
   ISessionReader,
@@ -52,6 +56,7 @@ import {
 } from "@yep-anywhere/shared";
 import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import { readClaudeLatestAgentExcerpt } from "./latest-agent-excerpt.js";
+import { walkClaudeBranchTail } from "./claude-branch-tail.js";
 import { readClaudeTailRewindBound } from "./claude-rewind-bound.js";
 import { claudeChildTranscriptStatus } from "./claude-child-status.js";
 import { isAgentId } from "./agent-id.js";
@@ -896,6 +901,47 @@ export class ClaudeSessionReader implements ISessionReader {
     // The same lookup `getSession` uses, so both read one file.
     const filePath = await this.findSessionFile(sessionId);
     return filePath ? readClaudeTailRewindBound(filePath) : "absent";
+  }
+
+  /** Bounded current-branch walk; see `sessions/claude-branch-tail.ts`. */
+  async walkCurrentBranch(
+    sessionId: string,
+    visit: (row: ClaudeSessionEntry) => boolean,
+    options?: Pick<GetSessionOptions, "rewindRecords">,
+  ): Promise<CurrentBranchWalk> {
+    const filePath = await this.findSessionFile(sessionId);
+    if (!filePath) return "absent";
+    try {
+      // An unseen transcript is read once here, to build the index that the
+      // next detail read uses too.
+      const indexed = await this.transcriptCache.loadIndexed(
+        filePath,
+        options?.rewindRecords ?? [],
+      );
+      const index = indexed?.sourceIndex;
+      const fence = indexed?.appendFence;
+      if (!index || !fence) return "unknown";
+      const unchanged = () => index.generation === indexed.sourceGeneration;
+      const tip = unchanged() ? index.certifiedTip() : undefined;
+      if (tip === undefined) return "unknown";
+      const walk = await walkClaudeBranchTail(filePath, {
+        endByte: indexed.stats.size,
+        tip,
+        isOnCurrentBranch: (uuid) => index.isOnCurrentBranch(uuid),
+        visit,
+      });
+      // Throws unless the rows read still belong to the indexed version.
+      await readTranscriptFile(
+        filePath,
+        indexed.stats.size,
+        0,
+        () => null,
+        fence,
+      );
+      return unchanged() ? walk : "unknown";
+    } catch {
+      return "unknown";
+    }
   }
 
   /**
