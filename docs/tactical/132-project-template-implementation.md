@@ -140,8 +140,9 @@ Apply this scope to the two-template acceptance cases below as well.
   repeating the update reports Already up to date. Lint, formatting,
   typechecking and the capability audit pass. The full workspace unit run
   passes outside a client credential-fetch race that existed then and has since
-  been fixed; no claim of a fully green unit suite. The full browser suite finished with 290 passing,
-  seven skipped and one unrelated effort-dialog failure, recorded in
+  been fixed; no claim of a fully green unit suite. The full browser suite
+  finished with 290 passing, seven skipped and one unrelated effort-dialog
+  failure, recorded in
   `gaps/long-context-effort-fork-browser-race.md`. All five template browser
   cases passed, including v0.8.0/v0.8.1 fallback checks.
 - Final local-overlay verification: all 5,662 server tests pass (27 skipped),
