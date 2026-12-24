@@ -15,12 +15,10 @@ import {
 import type {
   FileContentResponse,
   GitFileDiffMode,
-  LocalResourceRef,
 } from "@yep-anywhere/shared";
 import {
   type ComponentType,
   memo,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -33,10 +31,7 @@ import {
 } from "react";
 import { projectRawFileApiPath } from "../api/fileClient";
 import { BackArrowIcon } from "./BackArrowIcon";
-import {
-  buildPublicShareFileHref,
-  usePublicShareContext,
-} from "../contexts/PublicShareContext";
+import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useQuoteReply } from "../contexts/QuoteReplyContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useSessionViewerComment } from "../contexts/SessionViewerCommentContext";
@@ -45,6 +40,8 @@ import {
   type FileViewerScrollMemory,
   useFileViewerScrollMemory,
 } from "../hooks/useFileViewerScrollMemory";
+import { useFileViewerCommentMode } from "../hooks/useFileViewerCommentMode";
+import { useFileViewerReload } from "../hooks/useFileViewerReload";
 import { useCopiedFeedback } from "../hooks/useCopiedFeedback";
 import { useFileVersionControl } from "../hooks/useFileVersionControl";
 import { useQuoteReplyButtonMode } from "../hooks/useQuoteReplyButtonMode";
@@ -55,14 +52,12 @@ import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
 import { DuckDbCatalog } from "./DuckDbCatalog";
 import { useDuckDbPreview } from "../lib/duckDbPreview";
-import { toBrowserAppHref } from "../lib/appHref";
 import {
   writeClipboardRichText,
   writeClipboardText,
   writeClipboardTextLater,
 } from "../lib/clipboard";
 import {
-  fileCommentLocation,
   getContentEndLine,
   getContentStartLine,
   getContentWindowLabel,
@@ -70,9 +65,6 @@ import {
   getProjectPath,
   isHtmlLikeFile,
   isImageFile,
-  markdownSelectionAfterBlock,
-  scrollToMarkdownFragment,
-  sourceLineCommentAnchor,
   versionedRawFileUrl,
 } from "../lib/fileViewerContent";
 import type {
@@ -83,7 +75,6 @@ import type {
 } from "../lib/fileViewerTypes";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
 import { formatFileSize } from "../lib/formatFileSize";
-import { extractMarkdownSnippetsFromSelection } from "../lib/markdownSelectionCopy";
 import { getRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import type { ViewerFindSource } from "../lib/viewerFind";
@@ -114,17 +105,11 @@ import {
   SessionFileCommentEditor,
 } from "./SessionFileCommentEditor";
 import { ReviewCommentSplitLayout } from "../pages/ReviewCommentSplitLayout";
-import {
-  LocalFileModal,
-  LocalMediaModal,
-  useLocalResourceClick,
-} from "./LocalMediaModal";
+import { LocalFileModal, LocalMediaModal } from "./LocalMediaModal";
+import { useFileViewerLocalLinks } from "../hooks/useFileViewerLocalLinks";
 import { useLocalMediaInlinePreviews } from "./localMediaInlinePreviews";
-import {
-  buildProjectFileViewUrl,
-  FileDiffViewLinks,
-  type FileViewSelection,
-} from "./FileDiffViewLinks";
+import { FileDiffViewLinks, type FileViewSelection } from "./FileDiffViewLinks";
+import { useStandaloneFileViewerUrl } from "../hooks/useStandaloneFileViewerUrl";
 import { FileRevisionLink } from "./FileRevisionLink";
 import { getLanguageFromPath } from "./fileViewerLanguage";
 import { FileViewerPathBreadcrumbs } from "./FileViewerPathBreadcrumbs";
@@ -417,64 +402,25 @@ export const FileViewer = memo(function FileViewer({
   );
   const markdownPreviewRef = useRef<HTMLDivElement>(null);
   const {
-    modal: localMediaModal,
+    localMediaModal,
     localFileModal,
     projectFileModal,
-    handleClick: handleLocalResourceClick,
-    handleContextMenu: handleLocalResourceContextMenu,
-    openResource: openLocalResource,
-    closeModal: closeLocalMediaModal,
+    handleLocalResourceClick,
+    handleLocalResourceContextMenu,
+    handleLocalResourceKeyDown,
+    handleMarkdownLocalResourceClick,
+    handleMarkdownLocalResourceContextMenu,
+    handleHtmlPreviewLocalResourceLink,
+    closeLocalMediaModal,
     closeLocalFileModal,
     closeProjectFileModal,
-    contextMenuElement: localResourceContextMenu,
-  } = useLocalResourceClick({
-    projectContext: { projectId, projectPath },
+    localResourceContextMenu,
+  } = useFileViewerLocalLinks({
+    projectId,
+    projectPath,
+    markdownPreviewRef,
+    fileViewerBodyRef,
   });
-  const localResourceClickRef = useRef(handleLocalResourceClick);
-  const localResourceContextMenuRef = useRef(handleLocalResourceContextMenu);
-  localResourceClickRef.current = handleLocalResourceClick;
-  localResourceContextMenuRef.current = handleLocalResourceContextMenu;
-  const handleMarkdownLocalResourceClick = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (
-        scrollToMarkdownFragment(
-          event,
-          markdownPreviewRef.current,
-          fileViewerBodyRef.current,
-        )
-      ) {
-        return;
-      }
-      localResourceClickRef.current(event);
-    },
-    [],
-  );
-  const openLocalResourceRef = useRef(openLocalResource);
-  openLocalResourceRef.current = openLocalResource;
-  const handleHtmlPreviewLocalResourceLink = useCallback(
-    (resource: LocalResourceRef, anchor: HTMLAnchorElement) => {
-      openLocalResourceRef.current(resource, anchor);
-    },
-    [],
-  );
-  const handleMarkdownLocalResourceContextMenu = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) =>
-      localResourceContextMenuRef.current(event),
-    [],
-  );
-  const handleLocalResourceKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== " ") return;
-      const target = (event.target as HTMLElement).closest?.(
-        "a[href]",
-      ) as HTMLAnchorElement | null;
-      if (!target) return;
-
-      event.preventDefault();
-      target.click();
-    },
-    [],
-  );
   const handleViewerBodyPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (
@@ -525,168 +471,25 @@ export const FileViewer = memo(function FileViewer({
       fileData.content !== undefined &&
       !(showPreview && isHtmlLikeFile(filePath, fileData.metadata.mimeType)),
   );
-  useEffect(() => {
-    if (!commentMode || commentModeSupported) return;
-    void sessionFileComments.flush();
-    setCommentMode(false);
-  }, [commentMode, commentModeSupported, sessionFileComments.flush]);
-
-  const openSelectionComment = useCallback(() => {
-    const body = fileViewerBodyRef.current;
-    if (!commentMode || !commentModeSupported || !body) return;
-    const snippets = extractMarkdownSnippetsFromSelection(body);
-    if (snippets.length === 0) return;
-    const sourceLocations = snippets
-      .map((snippet) => snippet.sourceLocation)
-      .filter((location) => location?.filePath === viewerCommentPath);
-    const lineStart =
-      sourceLocations.length === snippets.length
-        ? Math.min(
-            ...sourceLocations.map((location) => location?.lineStart ?? 1),
-          )
-        : undefined;
-    const lineEnd =
-      sourceLocations.length === snippets.length
-        ? Math.max(...sourceLocations.map((location) => location?.lineEnd ?? 1))
-        : undefined;
-    const afterBlock = showPreview
-      ? markdownSelectionAfterBlock(
-          markdownPreviewRef.current ?? body,
-          snippets.at(-1)!.range,
-        )
-      : undefined;
-    sessionFileComments.open({
-      location: fileCommentLocation(viewerCommentPath, lineStart, lineEnd),
-      quote: snippets.map((snippet) => snippet.markdown).join("\n\n"),
-      preserveSelection: true,
-      ...(!showPreview && lineEnd !== undefined ? { afterLine: lineEnd } : {}),
-      ...(afterBlock === undefined ? {} : { afterBlock }),
-    });
-  }, [
+  const {
+    handleViewerBodyClick,
+    handleCommentModeToggle,
+    handleViewerBlur,
+    handleClose,
+    handleMinimize,
+  } = useFileViewerCommentMode({
     commentMode,
+    setCommentMode,
     commentModeSupported,
-    sessionFileComments.open,
+    sessionFileComments,
+    fileData,
     showPreview,
     viewerCommentPath,
-  ]);
-
-  useEffect(() => {
-    if (!commentMode || !commentModeSupported) return;
-    const body = fileViewerBodyRef.current;
-    const doc = body?.ownerDocument;
-    if (!body || !doc) return;
-    let pointerSelecting = false;
-    let scheduled = 0;
-    const scheduleOpen = () => {
-      window.clearTimeout(scheduled);
-      scheduled = window.setTimeout(openSelectionComment, 0);
-    };
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        event.button === 0 &&
-        event.target instanceof Node &&
-        body.contains(event.target) &&
-        !(
-          event.target instanceof Element &&
-          event.target.closest("button, input, textarea, select, a[href]")
-        )
-      ) {
-        pointerSelecting = true;
-      }
-    };
-    const handlePointerUp = () => {
-      if (!pointerSelecting) return;
-      pointerSelecting = false;
-      scheduleOpen();
-    };
-    const handleSelectionChange = () => {
-      const activeElement = doc.activeElement;
-      if (
-        activeElement instanceof Element &&
-        activeElement.closest('[data-markdown-copy-ignore="true"]')
-      ) {
-        return;
-      }
-      if (!pointerSelecting) scheduleOpen();
-    };
-    doc.addEventListener("pointerdown", handlePointerDown, true);
-    doc.addEventListener("pointerup", handlePointerUp, true);
-    doc.addEventListener("pointercancel", handlePointerUp, true);
-    doc.addEventListener("selectionchange", handleSelectionChange);
-    scheduleOpen();
-    return () => {
-      window.clearTimeout(scheduled);
-      doc.removeEventListener("pointerdown", handlePointerDown, true);
-      doc.removeEventListener("pointerup", handlePointerUp, true);
-      doc.removeEventListener("pointercancel", handlePointerUp, true);
-      doc.removeEventListener("selectionchange", handleSelectionChange);
-    };
-  }, [commentMode, commentModeSupported, openSelectionComment]);
-
-  const handleViewerBodyClick = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (!commentMode || !commentModeSupported || !fileData?.content) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest(
-          "button, input, textarea, select, a[href], [contenteditable='true']",
-        )
-      ) {
-        return;
-      }
-      const selection = event.currentTarget.ownerDocument.getSelection();
-      if (selection && !selection.isCollapsed) return;
-      const line =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>("[data-line]")
-          : null;
-      const lineNumber = Number(line?.dataset.line);
-      if (!Number.isInteger(lineNumber)) return;
-      const anchor = sourceLineCommentAnchor(
-        fileData.content,
-        getContentStartLine(fileData),
-        viewerCommentPath,
-        lineNumber,
-      );
-      if (anchor) sessionFileComments.open(anchor);
-    },
-    [
-      commentMode,
-      commentModeSupported,
-      fileData,
-      sessionFileComments.open,
-      viewerCommentPath,
-    ],
-  );
-
-  const handleCommentModeToggle = useCallback(() => {
-    setCommentMode((current) => {
-      if (current) void sessionFileComments.flush();
-      return !current;
-    });
-  }, [sessionFileComments.flush]);
-  const handleViewerBlur = useCallback(
-    (event: React.FocusEvent<HTMLDivElement>) => {
-      if (!commentMode) return;
-      const next = event.relatedTarget;
-      if (!(next instanceof Node)) {
-        sessionFileComments.persist();
-        return;
-      }
-      const viewerScope =
-        event.currentTarget.closest("dialog") ?? event.currentTarget;
-      if (!viewerScope.contains(next)) void sessionFileComments.flush();
-    },
-    [commentMode, sessionFileComments.flush, sessionFileComments.persist],
-  );
-  const handleClose = useCallback(() => {
-    void sessionFileComments.flush();
-    onClose?.();
-  }, [onClose, sessionFileComments.flush]);
-  const handleMinimize = useCallback(() => {
-    void sessionFileComments.flush();
-    onMinimize?.();
-  }, [onMinimize, sessionFileComments.flush]);
+    fileViewerBodyRef,
+    markdownPreviewRef,
+    onClose,
+    onMinimize,
+  });
   const mediaSource = useMemo(
     () => source.createMediaSource?.(fileData),
     [fileData, source],
@@ -760,49 +563,14 @@ export const FileViewer = memo(function FileViewer({
 
   const duckDbEnabled = useDuckDbPreview();
   const sourceIdentity = `${projectId}\0${filePath}\0${lineNumber ?? ""}\0${lineEnd ?? ""}\0${viewMode}\0${duckDbEnabled && /\.(duckdb|ddb)$/i.test(filePath)}`;
-  // The viewer deliberately does not watch the file; reloading is a reader's
-  // explicit act. A running interactive frame remounts on the same grant so
-  // its document is fetched again from disk.
-  const [frameReloadKey, setFrameReloadKey] = useState(0);
-  // Reload runs through the load effect, so a response for a file the viewer
-  // has since left is cancelled like any other superseded load.
-  const [reloadRequest, setReloadRequest] = useState(0);
-  // Hovering the reload button probes the file's metadata and says whether
-  // the loaded copy is behind the disk; absent times (older servers) say
-  // nothing rather than guessing.
-  const [freshness, setFreshness] = useState<
-    { loadedAt: number; state: "fresh" } | { state: "stale"; at: number } | null
-  >(null);
-  // The reload button's tooltip reports freshness; its name stays the action.
-  const reloadTooltip =
-    freshness?.state === "stale"
-      ? t("fileViewerReloadStale" as never, {
-          time: new Date(freshness.at).toLocaleTimeString(),
-        })
-      : freshness?.state === "fresh"
-        ? t("fileViewerReloadFresh" as never)
-        : t("fileViewerReload" as never);
-  const checkFreshness = useCallback(() => {
-    const loaded = fileData?.metadata.modifiedAt;
-    if (!source.statFile || loaded === undefined) return;
-    void source
-      .statFile(projectId, filePath)
-      .then((current) => {
-        const at = current.metadata.modifiedAt;
-        if (at === undefined) return;
-        setFreshness(
-          at !== loaded || current.metadata.size !== fileData?.metadata.size
-            ? { state: "stale", at }
-            : { state: "fresh", loadedAt: loaded },
-        );
-      })
-      .catch(() => setFreshness(null));
-  }, [source, projectId, filePath, fileData]);
-  const reloadFromDisk = useCallback(() => {
-    setFreshness(null);
-    setFrameReloadKey((value) => value + 1);
-    setReloadRequest((value) => value + 1);
-  }, []);
+  const reload = useFileViewerReload({
+    source,
+    projectId,
+    filePath,
+    fileData,
+    t,
+  });
+  const { frameReloadKey, reloadRequest, reloadFromDisk } = reload;
 
   useEffect(() => {
     if (activeView === "source" || fileVersionControl.loading) return;
@@ -1032,64 +800,18 @@ export const FileViewer = memo(function FileViewer({
   const absoluteCopyPath = useMemo(() => {
     return getAbsoluteFilePath(filePath, projectPath);
   }, [filePath, projectPath]);
-  /**
-   * A share viewer's own link, for callers that did not supply one.
-   *
-   * The authenticated `/projects/:id/file` URL is unusable to a share reader,
-   * so a viewer opened from a share transcript anchor — which passes no
-   * `openInNewTabUrl` — must name the share's route instead.
-   */
-  const shareViewerUrl = useMemo(() => {
-    if (!publicShareContext) return null;
-    return buildPublicShareFileHref(publicShareContext, {
-      filePath,
-      lineEnd,
-      lineNumber,
-      viewMode,
-    });
-  }, [filePath, lineEnd, lineNumber, publicShareContext, viewMode]);
-  const sourceViewerUrl = useMemo(() => {
-    if (openInNewTabUrl) return openInNewTabUrl;
-    if (shareViewerUrl) return shareViewerUrl;
-    return toBrowserAppHref(
-      buildProjectFileViewUrl({
-        basePath,
-        filePath,
-        lineEnd,
-        lineNumber,
-        projectId,
-        viewMode,
-      }),
-    );
-  }, [
+  const standaloneViewerUrl = useStandaloneFileViewerUrl({
+    activeView,
     basePath,
     filePath,
+    gitRelativePath: fileVersionControl.relativePath,
     lineEnd,
     lineNumber,
     openInNewTabUrl,
     projectId,
-    shareViewerUrl,
+    publicShareContext,
     viewMode,
-  ]);
-  const standaloneViewerUrl = useMemo(() => {
-    if (activeView === "source" || shareViewerUrl) return sourceViewerUrl;
-    return toBrowserAppHref(
-      buildProjectFileViewUrl({
-        basePath,
-        diffMode: activeView,
-        filePath: fileVersionControl.relativePath ?? filePath,
-        projectId,
-      }),
-    );
-  }, [
-    activeView,
-    basePath,
-    filePath,
-    fileVersionControl.relativePath,
-    projectId,
-    shareViewerUrl,
-    sourceViewerUrl,
-  ]);
+  });
   const fileName = getPathBasename(filePath);
   const language = getLanguageFromPath(filePath);
   const loadedIsImage = fileData
@@ -1786,12 +1508,14 @@ export const FileViewer = memo(function FileViewer({
         {!diffActive && (fileData || error) && (
           <IconButton
             label={t("fileViewerReload" as never)}
-            tooltip={reloadTooltip}
+            tooltip={reload.reloadTooltip}
             variant={
-              freshness?.state === "stale" ? "attention-outline" : "ghost"
+              reload.freshness?.state === "stale"
+                ? "attention-outline"
+                : "ghost"
             }
-            onMouseEnter={checkFreshness}
-            onFocus={checkFreshness}
+            onMouseEnter={reload.checkFreshness}
+            onFocus={reload.checkFreshness}
             onClick={reloadFromDisk}
           >
             <RefreshIcon />

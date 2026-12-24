@@ -238,10 +238,6 @@
       "count": 1,
       "reason": "Chrome dispatches the adjusted touch click in the pointerup task; the guard drops on the next task. The handle is kept and cleared."
     },
-    "packages/client/src/components/FileViewer.tsx": {
-      "count": 1,
-      "reason": "Reads the selection after the browser has applied the pointer or key event that changes it; coalesced and cleared in the effect cleanup."
-    },
     "packages/client/src/components/MessageInput.tsx": {
       "count": 2,
       "reason": "One is the fallback where requestAnimationFrame is absent. The other reads the caret after the browser applies the click, with no handle."
@@ -289,6 +285,10 @@
     "packages/client/src/hooks/useComposerDelivery.ts": {
       "count": 1,
       "reason": "Fallback where requestAnimationFrame is absent, for the post-send focus boundary."
+    },
+    "packages/client/src/hooks/useFileViewerCommentMode.ts": {
+      "count": 1,
+      "reason": "Reads the selection after the browser has applied the pointer or key event that changes it; coalesced and cleared in the effect cleanup."
     },
     "packages/client/src/hooks/useMessageListIsearch.tsx": {
       "count": 1,

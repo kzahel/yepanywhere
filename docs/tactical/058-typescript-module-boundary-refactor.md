@@ -356,6 +356,7 @@ and props stable.
 | 2.57 | Done 2026-12-24 | `MessageInputToolbar.tsx` status and help readouts | Move the view's status ages, context usage, `/btw`, transcript search and shortcuts help into components. | Move-only: five `ComposerToolbar*.tsx` components and the action prop types in `composerToolbarActions.ts`. 3,465 -> 2,786 lines; view complexity 199 -> 184. |
 | 2.58 | Done 2026-12-24 | `MessageInputToolbar.tsx` view regions | Split what is left of `MessageInputToolbarView` into a component per region: session options, microphone, delivery actions, Project Queue buttons and the overflow menu. | Move-only: five `ComposerToolbar*.tsx` components; hooks and layout decisions stay in the view. 2,786 -> 1,921 lines; view complexity 184 -> 105. |
 | 2.59 | Done 2026-12-24 | `FileViewer.tsx` types, content helpers and comment components | Move everything above the `FileViewer` function except its props to modules of its own, and take the viewer out of the type-only import cycles. | Move-only: `lib/fileViewerTypes.ts`, `lib/fileViewerContent.ts`, `SessionFileCommentEditor.tsx` and `projectFileViewerSource.ts`. The function itself is byte-identical. `FileViewer.tsx` 2,404 -> 2,055 lines; client files in cycles 70 -> 65. |
+| 2.60 | Done 2026-12-24 | `FileViewer.tsx` feature hooks | Move four runs of consecutive hooks out of the component: link following, comment mode, reload and the standalone address. | Move-only: each run is contiguous, so the component calls the same hooks in the same order. `FileViewer.tsx` 2,055 -> 1,779 lines. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -515,6 +516,53 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.60 — File Viewer Feature Hooks (Landed 2026-12-24, this commit)
+
+Moved, each a run of consecutive hooks in `FileViewer`, to a new file under
+`packages/client/src/hooks/`:
+- `useLocalResourceClick` with its latest-value refs, the Markdown fragment
+  and local resource handlers and the space-key handler ->
+  `useFileViewerLocalLinks.ts`.
+- The effect that leaves an unsupported comment mode,
+  `openSelectionComment`, its selection listeners, `handleViewerBodyClick`,
+  `handleCommentModeToggle`, `handleViewerBlur`, `handleClose` and
+  `handleMinimize` -> `useFileViewerCommentMode.ts`.
+- `frameReloadKey`, `reloadRequest`, `freshness`, `reloadTooltip`,
+  `checkFreshness` and `reloadFromDisk` -> `useFileViewerReload.ts`.
+- `shareViewerUrl`, `sourceViewerUrl` and `standaloneViewerUrl` ->
+  `useStandaloneFileViewerUrl.ts`, which returns the last.
+
+Signature conversions (closure -> parameter):
+- The locals each run closed over are parameters of the same names, except
+  `gitRelativePath` for `fileVersionControl.relativePath`.
+- Lint cannot see that a ref or state setter received as a parameter never
+  changes, so `fileViewerBodyRef`, `markdownPreviewRef` and `setCommentMode`
+  join five dependency lists. Their identity is constant, so nothing re-runs
+  more often.
+
+Stayed:
+- `commentMode` and the draft store: their hooks run before the viewer's
+  header layout, quote source and link hooks, and moving them would reorder
+  effects.
+- The header layout measurement, for the same reason: its state and its
+  effect are apart.
+
+Behavior changes:
+- None. With the four hooks expanded in place, the component calls the same
+  104 hooks in the same order as before the series.
+
+Verification:
+- The checks and results of slice 2.59: every part of `pnpm lint`, format
+  check, typecheck, `pnpm i18n:scan`, the same 47 test files (376 passed),
+  byte-identical CSS in both builds and an unchanged cycle report.
+- The selection timer and pointer listener entries in
+  `scripts/timer-ownership.json` and `design/census/button-allowlist.json`
+  follow the code to its new file with their counts and reasons unchanged.
+- Series gates as for slice 2.59.
+
+Follow-ups recorded:
+- None.
 
 ### Slice 2.59 — File Viewer Types And Content Helpers (Landed 2026-12-24, this commit)
 

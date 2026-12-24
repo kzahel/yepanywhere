@@ -286,10 +286,6 @@
       "count": 1,
       "reason": "The composer toolbar's context-usage popover: plan 182's composer control swaps."
     },
-    "components/FileViewer.tsx": {
-      "count": 1,
-      "reason": "Tracks a pointer selection in the viewed document before offering a selection comment; not a dismissal."
-    },
     "components/MessageList.tsx": {
       "count": 1,
       "reason": "A window click on a search match row accepts the match and closes incremental search; it acts on the row, not as an outside dismissal."
@@ -313,6 +309,10 @@
     "hooks/useComposerBeacon.ts": {
       "count": 1,
       "reason": "Records which element holds focus for the composer beacon; not a dismissal."
+    },
+    "hooks/useFileViewerCommentMode.ts": {
+      "count": 1,
+      "reason": "Tracks a pointer selection in the viewed document before offering a selection comment; not a dismissal."
     },
     "hooks/useNativePullToRefresh.ts": {
       "count": 1,
