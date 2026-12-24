@@ -118,17 +118,17 @@ Status: queued (Wave 1) · Branch: `work/eoy-e2e-hygiene`
 
 ### 4 — Stale gaps sweep, triage refresh, and completed tactical plan retirement
 
-Status: queued (Wave 1) · Branch: `work/eoy-gaps-plans-sweep`
+Status: **done 2026-12-24** (`170eaf5dc`..`8d382e2c5`, Opus impl + Opus review)
 
-- Verify against current `main` and delete the verified already-fixed/obsolete
-  entries in `gaps/` (~12 confirmed + ~5 to check).
-- Repair broken file path references in still-open gaps (e.g.,
-  `login-recovery-hint-unstyled.md`, `claude-task-resource-links.md`).
-- Refresh `gaps/triage.md` to reflect the current backlog.
-- Audit completed Kyle-authored tactical plans (`160`–`206`, respecting
-  `docs/development/documentation.md` authorship and durable-content migration
-  rules) and retire those whose contracts live in `topics/` and follow-ups in
-  `gaps/`.
+- Closed 18 verified fixed/obsolete entries in `gaps/` and repaired broken
+  paths in 9 still-open gaps (narrowing `native-select-popup-not-themed` and
+  `vocabulary-scratch-placement-is-never-surfaced`).
+- Migrated durable contracts into `topics/*.md` and retired 27 completed
+  Kyle-authored tactical plans (`160`–`170`, `172`–`174`, `183`, `185`, `191`,
+  `192-v0`, `193`–`197`, `200`, `202`, `205`, `206`). Kept 10 finished plans
+  (`171`, `178`–`182`, `184`, `186`–`188`) pending topic ownership and filed
+  7 newly surfaced gaps (3 latent defects + 4 follow-ups).
+- Refreshed `gaps/triage.md` to the 2026-12-24 snapshot (321 open gaps).
 
 ### 5 — Unused exports and types burn-down (`knip`)
 
@@ -242,4 +242,21 @@ Status: pending (Wave 3)
 
 Record friction encountered during this burndown and fix it durably as we go:
 
-- *(Initial baseline — will log items as Wave 1–3 run.)*
+- **Fresh worktrees aren't registered in `/v0/servers/self/projects`:**
+  `createSession` requires an existing project id, so workers launch with
+  `cwd = /Users/kgraehl/code/yepanywhere` and must explicitly `cd` into their
+  sibling worktree on every shell command. Worth adding a small worktree-open
+  helper or allowing v0 `createSession` to target a verified git worktree of an
+  authorized project.
+- **Worktree bootstrap (`node_modules`):** every new git worktree needs
+  `pnpm install --frozen-lockfile --prefer-offline` (~5–15s); skipping it for
+  a docs worktree still forced the worker to install before running `pnpm lint`.
+- **Burst launches pin the same AAR account:** launching 4 sessions within
+  35 ms landed all 4 on the same `work-claude` account before reservation
+  counts updated (spacing launches slightly or reserving earlier in AAR would
+  spread load).
+- **Full `pnpm lint` took ~78 s on a docs-only worktree:** `pnpm verify`
+  skips untouched packages, whereas full `pnpm lint` runs every JS/CSS/knip
+  check even when only Markdown changed.
+- **No automated 72-column commit-body check or Markdown link checker:**
+  workers caught wrapped lines by hand.
