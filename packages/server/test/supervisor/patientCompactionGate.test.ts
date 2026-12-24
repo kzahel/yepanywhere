@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
+import { advanceUntil } from "../support/fake-clock.js";
 
 /**
  * Compact-first delivery for patient topic shifts
@@ -140,7 +141,7 @@ async function startWithQueuedTopic(harness: ReturnType<typeof createHarness>) {
   if (!("id" in started)) throw new Error("expected process");
   const process = harness.supervisor.getProcessForSession(SESSION_ID);
   if (!process) throw new Error("expected live process");
-  await vi.waitFor(() => expect(process.state.type).toBe("in-turn"));
+  await advanceUntil(() => expect(process.state.type).toBe("in-turn"));
   process.deferMessage({
     text: TOPIC,
     tempId: "topic-1",
@@ -155,14 +156,24 @@ async function startWithQueuedTopic(harness: ReturnType<typeof createHarness>) {
   return { processId: started.id, process };
 }
 
+/** Covers many patient re-checks while staying inside the idle timeout. */
+const quietWindow = () => vi.advanceTimersByTimeAsync(10_000);
+
 describe("patient compact-first delivery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("compacts above the threshold, then delivers the topic once", async () => {
     const harness = createHarness({ inputTokens: 150_000 });
     const { processId } = await startWithQueuedTopic(harness);
 
-    await vi.waitFor(() => expect(harness.delivered).toContain(TOPIC));
+    await advanceUntil(() => expect(harness.delivered).toContain(TOPIC));
     expect(harness.delivered).toEqual(["first", "/compact", TOPIC]);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await quietWindow();
     expect(harness.delivered.filter((text) => text === TOPIC)).toHaveLength(1);
     await harness.supervisor.abortProcess(processId);
   });
@@ -174,7 +185,7 @@ describe("patient compact-first delivery", () => {
     });
     const { processId } = await startWithQueuedTopic(harness);
 
-    await vi.waitFor(() => expect(harness.delivered).toContain(TOPIC));
+    await advanceUntil(() => expect(harness.delivered).toContain(TOPIC));
     expect(harness.delivered).toEqual(["first", "/compact", TOPIC]);
     await harness.supervisor.abortProcess(processId);
   });
@@ -183,7 +194,7 @@ describe("patient compact-first delivery", () => {
     const harness = createHarness({ inputTokens: 40_000 });
     const { processId } = await startWithQueuedTopic(harness);
 
-    await vi.waitFor(() => expect(harness.delivered).toContain(TOPIC));
+    await advanceUntil(() => expect(harness.delivered).toContain(TOPIC));
     expect(harness.delivered).toEqual(["first", TOPIC]);
     await harness.supervisor.abortProcess(processId);
   });
@@ -192,7 +203,7 @@ describe("patient compact-first delivery", () => {
     const harness = createHarness({ inputTokens: undefined });
     const { processId } = await startWithQueuedTopic(harness);
 
-    await vi.waitFor(() => expect(harness.delivered).toContain(TOPIC));
+    await advanceUntil(() => expect(harness.delivered).toContain(TOPIC));
     expect(harness.delivered).toEqual(["first", TOPIC]);
     await harness.supervisor.abortProcess(processId);
   });
@@ -201,20 +212,20 @@ describe("patient compact-first delivery", () => {
     const harness = createHarness({ inputTokens: 150_000, compactFails: true });
     const { processId, process } = await startWithQueuedTopic(harness);
 
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(process.getDeferredQueueSummary()[0]?.compactionGate).toEqual({
         state: "failed",
         reason: "context too large to summarize",
       }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await quietWindow();
     expect(harness.delivered).toEqual(["first", "/compact"]);
 
     expect(
       harness.supervisor.deliverPatientWithoutCompaction(process, "topic-1"),
     ).toBe(true);
-    await vi.waitFor(() => expect(harness.delivered).toContain(TOPIC));
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await advanceUntil(() => expect(harness.delivered).toContain(TOPIC));
+    await quietWindow();
     expect(harness.delivered).toEqual(["first", "/compact", TOPIC]);
     await harness.supervisor.abortProcess(processId);
   });

@@ -36,6 +36,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** Every reconcile the service has scheduled so far, plus one more, ran. */
+const reconciled = (service: RendezWatchService) =>
+  service.setComposeProject(undefined);
+
 async function readMarker(root: string) {
   return JSON.parse(await readFile(join(root, ".observer.json"), "utf8"));
 }
@@ -134,7 +138,6 @@ it.skipIf(process.platform === "win32")(
       );
     const apply = (enabled: boolean, projects: Record<string, boolean> = {}) =>
       settings.updateSettings({ rendez: { enabled, projects } });
-    const quiet = () => new Promise((resolve) => setTimeout(resolve, 300));
     // A message before the project is turned on does not count.
     const service = new RendezWatchService(
       settings,
@@ -149,7 +152,7 @@ it.skipIf(process.platform === "win32")(
     await apply(false, { [project]: true });
     await apply(false);
     await apply(false, { [project]: true });
-    await quiet();
+    await reconciled(service);
     expect(await exists()).toBe(false);
     expect(service.status().watching).toEqual([]);
 
@@ -271,7 +274,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform !== "linux")(
   "defers to another live observer and never resends a claimed upload",
   async () => {
-    const { root, sent, start, stop, refresh } = await harness();
+    const { root, sent, start, stop, refresh, service } = await harness();
     await start();
     await stop();
     const { path: inbox } = await subscribe(root, target);
@@ -284,7 +287,9 @@ it.skipIf(process.platform !== "linux")(
     await writeFile(join(root, ".observer.json"), JSON.stringify(other));
     await upload(inbox, "notes.txt", Buffer.from("for the other observer"));
     await start({ owned: false });
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await reconciled(service()!);
+    // With no observer attached, nothing is left that could send later.
+    expect(service()!.status().watching).toEqual([]);
     expect(sent).toHaveLength(0);
     expect(await readMarker(root)).toEqual(other);
     // Once it is gone, the next check takes over and delivers.

@@ -3,7 +3,7 @@ import type {
   SessionProviderRetentionSnapshot,
   UrlProjectId,
 } from "@yep-anywhere/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
 import {
   CLEARLOOP_MAX_CONSECUTIVE_FAILURES,
@@ -11,6 +11,15 @@ import {
 } from "../../src/services/ClearloopService.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
+import { advanceUntil } from "../support/fake-clock.js";
+
+// Checks are at least 250 ms apart, so the suite runs on a fake clock.
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const sessionId = "loop-session";
 const projectId = Buffer.from("/home/user/test-project").toString(
@@ -280,15 +289,15 @@ describe("ClearloopService background tasks", () => {
       retention: () => retention({ liveTaskCount: tasks }),
     });
     await started;
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await advanceUntil(() => expect(sent).toHaveLength(1));
 
     // Several busy re-checks pass without a boundary.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(sent).toHaveLength(1);
     expect(service.getProgress(sessionId)?.quietSince).toBeUndefined();
 
     tasks = 0;
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await advanceUntil(() => expect(sent).toHaveLength(2));
   });
 
   it("stops waiting once the hold limit passes", async () => {
@@ -298,7 +307,7 @@ describe("ClearloopService background tasks", () => {
     });
     await started;
 
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await advanceUntil(() => expect(sent).toHaveLength(2));
   });
 
   it("does not wait on session crons", async () => {
@@ -307,7 +316,7 @@ describe("ClearloopService background tasks", () => {
     });
     await started;
 
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await advanceUntil(() => expect(sent).toHaveLength(2));
   });
 });
 
@@ -335,18 +344,18 @@ describe("ClearloopService single flight", () => {
       total: 3,
       commandText: "/clearloop 0 3: keep going",
     });
-    await vi.waitFor(() => expect(sentIterations).toEqual([1]));
+    await advanceUntil(() => expect(sentIterations).toEqual([1]));
 
     // The timer-driven check reaches the boundary and parks in the flush that
     // records iteration 1 as completed.
     const flushes = sessionMetadataService.holdFlushes();
-    await vi.waitFor(() => expect(flushes.held()).toBe(1));
+    await advanceUntil(() => expect(flushes.held()).toBe(1));
 
     const startNow = service.startNow(sessionId);
     flushes.release();
     await expect(startNow).rejects.toThrow(/already starting an iteration/);
 
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(sessionMetadataService.getClearloop(sessionId)?.state).toBe(
         "completed",
       ),
@@ -365,7 +374,7 @@ describe("ClearloopService single flight", () => {
     expect(patient?.patient).toBe(true);
     release();
 
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(
         sessionMetadataService.getClearloop(sessionId)?.currentIteration,
       ).toBe(1),
@@ -398,8 +407,8 @@ describe("ClearloopService patience", () => {
 
     // The first iteration is sent before any boundary; the second one is what
     // the project wait gates.
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    await vi.waitFor(() =>
+    await advanceUntil(() => expect(sent).toHaveLength(1));
+    await advanceUntil(() =>
       expect(service.getProgress(sessionId)?.projectBlockers).toEqual([
         "other-session:in-turn",
       ]),
@@ -407,7 +416,7 @@ describe("ClearloopService patience", () => {
     expect(sent).toHaveLength(1);
 
     blockers = [];
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await advanceUntil(() => expect(sent).toHaveLength(2));
     expect(service.getProgress(sessionId)?.projectBlockers).toBeUndefined();
   });
 
@@ -418,7 +427,7 @@ describe("ClearloopService patience", () => {
     });
     await started;
 
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await advanceUntil(() => expect(sent).toHaveLength(2));
   });
 
   it("starts the next iteration now, skipping the project wait", async () => {
@@ -427,7 +436,7 @@ describe("ClearloopService patience", () => {
       blockers: () => ["other-session:in-turn"],
     });
     await started;
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await advanceUntil(() => expect(sent).toHaveLength(1));
 
     await service.startNow(sessionId);
     expect(sent).toHaveLength(2);
@@ -439,10 +448,10 @@ describe("ClearloopService patience", () => {
       blockers: () => ["other-session:in-turn"],
     });
     await started;
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await advanceUntil(() => expect(sent).toHaveLength(1));
 
     await service.setPatience(sessionId, false);
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await advanceUntil(() => expect(sent).toHaveLength(2));
     expect(service.getProgress(sessionId)?.patient).toBeUndefined();
   });
 });
@@ -452,10 +461,10 @@ describe("ClearloopService stop handling", () => {
     const { service, eventBus, sessionMetadataService, started, release } =
       startLoop();
     await started;
-    await vi.waitFor(() => expect(service.isRunning(sessionId)).toBe(true));
+    await advanceUntil(() => expect(service.isRunning(sessionId)).toBe(true));
 
     eventBus.emit(stopRequested());
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(sessionMetadataService.getClearloop(sessionId)?.state).toBe(
         "interrupted",
       ),
@@ -463,7 +472,7 @@ describe("ClearloopService stop handling", () => {
     expect(sessionMetadataService.getClearloop(sessionId)?.error).toBe(
       "Session was stopped",
     );
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(sessionMetadataService.notices.at(-1)).toContain("interrupted"),
     );
 
@@ -474,7 +483,7 @@ describe("ClearloopService stop handling", () => {
     const { service, eventBus, sessionMetadataService, started, release } =
       startLoop();
     await started;
-    await vi.waitFor(() => expect(service.isRunning(sessionId)).toBe(true));
+    await advanceUntil(() => expect(service.isRunning(sessionId)).toBe(true));
 
     eventBus.emit({ ...aborted(), reason: "idle-reap" });
     await Promise.resolve();
@@ -489,10 +498,10 @@ describe("ClearloopService stop handling", () => {
     const { service, eventBus, sessionMetadataService, started, attempts } =
       startFailingLoop({ failures: 0, windowSeconds: 30 });
     await started;
-    await vi.waitFor(() => expect(attempts()).toBe(1));
+    await advanceUntil(() => expect(attempts()).toBe(1));
     // Let the send settle: a refusal during the loop's own launch is counted
     // by that failed send, not by this event.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.advanceTimersByTimeAsync(0);
 
     eventBus.emit({
       type: "session-metadata-changed",
@@ -501,7 +510,7 @@ describe("ClearloopService stop handling", () => {
       rewindRecordRemoved: "rw-1",
       timestamp: new Date().toISOString(),
     });
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(sessionMetadataService.notices.at(-1)).toContain("retrying"),
     );
     expect(service.isRunning(sessionId)).toBe(true);
@@ -516,13 +525,13 @@ describe("ClearloopService stop handling", () => {
     });
     await started;
 
-    await vi.waitFor(() => expect(attempts()).toBe(2));
+    await advanceUntil(() => expect(attempts()).toBe(2));
     expect(sessionMetadataService.notices[0]).toContain(
       "iteration 1 failed; retrying",
     );
     expect(sessionMetadataService.getClearloop(sessionId)?.completed).toBe(0);
     // The retried iteration then runs its normal course.
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(sessionMetadataService.getClearloop(sessionId)?.state).toBe(
         "completed",
       ),
@@ -536,7 +545,7 @@ describe("ClearloopService stop handling", () => {
     });
     await started;
 
-    await vi.waitFor(() =>
+    await advanceUntil(() =>
       expect(sessionMetadataService.getClearloop(sessionId)?.state).toBe(
         "interrupted",
       ),
@@ -562,7 +571,7 @@ describe("ClearloopService stop handling", () => {
     // A stop request during the same window is never the loop's own: the
     // rewind aborts rather than interrupting.
     eventBus.emit(stopRequested());
-    await vi.waitFor(() => expect(service.isRunning(sessionId)).toBe(false));
+    await advanceUntil(() => expect(service.isRunning(sessionId)).toBe(false));
     expect(sessionMetadataService.getClearloop(sessionId)?.state).toBe(
       "interrupted",
     );

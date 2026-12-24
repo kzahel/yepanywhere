@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GlobalSessionItem } from "../../api/client";
 import { selectRecentSessionRecords } from "../clientSummaryQueries";
 import { asClientSummarySourceKey } from "../clientSourceIdentity";
@@ -10,8 +10,14 @@ import { FakeSourceTransport } from "../transport";
 
 const releases: Array<() => void> = [];
 
+// The feed debounces its reads for a second.
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
 afterEach(() => {
   for (const release of releases.splice(0)) release();
+  vi.useRealTimers();
 });
 
 function session(id: string, minutesAgo: number): GlobalSessionItem {
@@ -98,15 +104,14 @@ describe("background Recent feed", () => {
     host.setPage([session("read-later", 0), session("read-earlier", 30)]);
     // A catalog change carries no row; the feed's own read brings it in.
     await host.emit("session-catalog-updated", {});
-    await vi.waitFor(() => expect(host.recentIds()).toContain("read-later"), {
-      timeout: 3000,
-    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(host.recentIds()).toContain("read-later");
     expect(host.sessionReads).toHaveLength(2);
 
     releaseRail();
     releaseOverlay();
     await host.emit("session-catalog-updated", {});
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(host.sessionReads).toHaveLength(2);
   });
 

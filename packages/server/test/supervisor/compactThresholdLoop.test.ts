@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
+import { advanceUntil } from "../support/fake-clock.js";
 
 /**
  * Regression cover for the "/compact" storm of 2026-09-10. Claude Code answers
@@ -128,7 +129,8 @@ function createStormHarness() {
   );
   const supervisor = new Supervisor({
     provider,
-    idleTimeoutMs: 100,
+    // Longer than the quiet window below: a reaped owner could not re-fire.
+    idleTimeoutMs: 60_000,
     onSessionSummary,
   });
 
@@ -139,7 +141,17 @@ function createStormHarness() {
   };
 }
 
+/** Every maintenance check due in this span runs, so a runaway loop shows. */
+const quietWindow = () => vi.advanceTimersByTimeAsync(30_000);
+
 describe("threshold compaction after a completed compaction", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("does not re-fire while the usage summary is still stale", async () => {
     const { supervisor, compactCount } = createStormHarness();
     const started = await supervisor.resumeSession(
@@ -151,12 +163,12 @@ describe("threshold compaction after a completed compaction", () => {
     );
     if (!("id" in started)) throw new Error("expected process");
 
-    await vi.waitFor(() => {
+    await advanceUntil(() => {
       expect(compactCount()).toBe(1);
     });
-    // Give a runaway loop time to show itself.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await quietWindow();
     expect(compactCount()).toBe(1);
+    expect(supervisor.getProcessForSession(SESSION_ID)?.id).toBe(started.id);
     await supervisor.abortProcess(started.id);
   });
 
@@ -170,7 +182,7 @@ describe("threshold compaction after a completed compaction", () => {
       COMPACT_SETTINGS,
     );
     if (!("id" in started)) throw new Error("expected process");
-    await vi.waitFor(() => {
+    await advanceUntil(() => {
       expect(compactCount()).toBe(1);
     });
 
@@ -181,12 +193,13 @@ describe("threshold compaction after a completed compaction", () => {
       undefined,
       COMPACT_SETTINGS,
     );
-    await vi.waitFor(() => {
+    await advanceUntil(() => {
       expect(delivered).toContain("second");
       expect(compactCount()).toBe(2);
     });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await quietWindow();
     expect(compactCount()).toBe(2);
+    expect(supervisor.getProcessForSession(SESSION_ID)?.id).toBe(started.id);
     await supervisor.abortProcess(started.id);
   });
 });

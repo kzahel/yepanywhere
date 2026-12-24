@@ -1,5 +1,5 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiSessionState } from "../../src/core-api/owned-sessions.js";
 import { CodexProviderWorkTracker } from "../../src/sdk/providers/codex-provider-work.js";
 import { reviveRetention } from "../../src/sdk/providers/hosted-provider-snapshots.js";
@@ -15,7 +15,6 @@ import { type BusEvent, EventBus } from "../../src/watcher/EventBus.js";
 import {
   createControllableIterator,
   MessageQueue,
-  waitFor,
 } from "../process.test-support.js";
 import {
   activity,
@@ -29,12 +28,17 @@ import {
 } from "../support/codex-subagent-frames.js";
 import { controlledProvider } from "../support/scripted-provider.js";
 
+/** Polls in real time, or advances the fake clock when one is installed. */
+const waitFor = (assertion: () => void) =>
+  vi.waitFor(assertion, { interval: 5 });
+
 const instances: Supervisor[] = [];
 afterEach(async () => {
   for (const s of instances.splice(0)) {
     s.stopBackgroundTasks();
     for (const p of s.getAllProcesses()) await p.abort();
   }
+  vi.useRealTimers();
 });
 
 /** A Codex session whose first turn launched `probe` and then ended. */
@@ -225,13 +229,15 @@ describe("a Codex session whose turn ended while a child runs", () => {
   });
 
   it("is not reaped until the child ends, and then waits out a new idle grace", async () => {
+    vi.useFakeTimers();
     const f = await endedTurnWithChild(150);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(f.supervisor.getAllProcesses()).toEqual([f.process]);
-    const releasedAt = Date.now();
     f.observe(...succeeded("probe"));
-    await waitFor(() => expect(f.supervisor.getAllProcesses()).toEqual([]));
-    expect(Date.now() - releasedAt).toBeGreaterThanOrEqual(140);
+    await vi.advanceTimersByTimeAsync(149);
+    expect(f.supervisor.getAllProcesses()).toEqual([f.process]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.supervisor.getAllProcesses()).toEqual([]);
   });
 });
 
