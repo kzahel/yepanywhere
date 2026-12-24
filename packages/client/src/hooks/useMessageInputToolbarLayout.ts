@@ -79,7 +79,7 @@ function getControlListWidth(element: HTMLElement): number {
 
 type ComposerToolbarOverflowPriorityInput = ToolbarNarrowingPriority | "off";
 
-export interface ComposerToolbarOverflowLayoutSignatureInput {
+interface ComposerToolbarOverflowLayoutSignatureInput {
   modeSelector: ComposerToolbarOverflowPriorityInput;
   attachments: ComposerToolbarOverflowPriorityInput;
   slashMenu: ComposerToolbarOverflowPriorityInput;
