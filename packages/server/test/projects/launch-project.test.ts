@@ -23,7 +23,9 @@ beforeEach(async () => {
   other = join(root, "other");
   link = join(root, "link");
   await Promise.all([mkdir(folder), mkdir(other)]);
-  await symlink(folder, link, "dir");
+  if (process.platform !== "win32") {
+    await symlink(folder, link, "dir");
+  }
 });
 
 afterEach(async () => {

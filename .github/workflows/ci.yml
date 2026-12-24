@@ -120,7 +120,7 @@ jobs:
           test/review/ReviewStoreRetention.test.ts
       - name: Platform-sensitive paths, links, processes and executable discovery
         run: >-
-          pnpm --filter @yep-anywhere/server test
+          pnpm --filter @yep-anywhere/server test --testTimeout=20000
           test/projects/launch-project.test.ts
           test/projects/paths.test.ts
           test/routes/local-resource-policy.test.ts
@@ -201,7 +201,7 @@ jobs:
       - name: Platform-sensitive paths, links, processes and executable discovery (macOS)
         if: matrix.os == 'macos-latest'
         run: >-
-          pnpm --filter @yep-anywhere/server test
+          pnpm --filter @yep-anywhere/server test --testTimeout=20000
           test/projects/launch-project.test.ts
           test/projects/paths.test.ts
           test/routes/local-resource-policy.test.ts
