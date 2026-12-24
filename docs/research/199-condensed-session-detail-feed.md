@@ -106,11 +106,11 @@ GetSessionResult { messages, pagination? }
 
 Public share viewers do **not** read through `GET /api/projects/:projectId/sessions/:sessionId`: they read stored, integrity-witnessed frozen chunks via `/api/public-shares/:secret/session-chunks` (`public-shares.ts:1703`). Only share capture and live reads call the session-detail route internally (`public-share-mounting.ts:121`), and public shares already skip path-link augmentation and media materialization (`session-detail-routes.ts:1093, 1121`). Frozen shares also have no backing server to hydrate stripped/condensed turns on demand, and share representations require a scoped capability (`topics/server-capabilities.md:447-450`). **Public shares should therefore stay out of scope for initial condensed-feed work.**
 
-## Why Not Reuse `experimental/conversation` Directly?
+## Why Not Reuse `server/src/conversation/` Directly?
 
 `packages/server/src/conversation/conversation-projection.ts` (`topics/simple-client-api.md`) is not a drop-in replacement for `SessionPage`:
 
-| Capability | `GET /sessions/:id` (`SessionPage` pipeline) | `experimental/conversation` |
+| Capability | `GET /sessions/:id` (`SessionPage` pipeline) | `server/src/conversation/` |
 | --- | --- | --- |
 | Large-session indexed windowing (`tailCompactions`, `tailTurns`, `beforeMessageId`, `afterMessageId`) | Mature, indexed JSONL tail reads | Hard intake ceiling: **10,000 records / 8 MiB** (`conversation-projection.ts:34-35`; see `gaps/v0-conversation-unavailable-for-long-claude-session.md`) |
 | Per-turn expand & full-transcript toggle | Supported in `SessionDetailCoordinator` | Incompatible `ConversationItem[]` schema; no raw messages |

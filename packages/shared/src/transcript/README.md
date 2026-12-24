@@ -1,9 +1,9 @@
 # Shared transcript semantics
 
 This directory owns the browser-free semantic compiler used by the existing web
-adapter and the server's experimental condensed-conversation producer. Import
-from the owning module through `@yep-anywhere/shared/transcript/<module>`.
-These are internal package interfaces, not the experimental wire schema.
+adapter and the server's condensed-conversation producer. Import from the owning
+module through `@yep-anywhere/shared/transcript/<module>`. These are internal
+package interfaces, not the v0 conversation response schema.
 
 | Concern | Owner |
 | --- | --- |

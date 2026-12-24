@@ -1551,7 +1551,7 @@ following. SSE is an existing HTTP binding worth reusing; a client should not
 need YA's browser WebSocket reducer or a helper CLI.
 
 Define initial snapshot, cursor/revision scope, reconnect and explicit reset
-before promising resumable delivery. The current experimental SSE sequence is
+before promising resumable delivery. The conversation follow SSE sequence is
 binding-local and its coalesced snapshots may skip intermediate states; it is
 not a durable event-log cursor. Rewinds, compaction, scope changes and retention
 loss must not silently appear as an ordinary append. Expose truncation/unknown
