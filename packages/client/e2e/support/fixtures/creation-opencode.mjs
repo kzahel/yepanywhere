@@ -76,20 +76,28 @@ const info = (id) => {
     }
   );
 };
+// Like OpenCode's own message and part ids, these sort in creation order. YA's
+// native reader depends on that; unordered ids put a reply before its prompt.
+let lastIdMs = 0,
+  idCount = 0;
+const ascendingId = (prefix) => {
+  const now = Date.now();
+  idCount = now === lastIdMs ? idCount + 1 : 1;
+  lastIdMs = now;
+  const time = (BigInt(now) * 0x1000n + BigInt(idCount)).toString(16);
+  return `${prefix}_${time.padStart(14, "0")}${randomUUID()}`;
+};
 const putMessage = (sessionId, role, text) => {
-  const id = "msg_" + randomUUID(),
+  const id = ascendingId("msg"),
     now = Date.now(),
     meta = {
       id,
       sessionID: sessionId,
       role,
-      time: {
-        created: now,
-        ...(role === "assistant" ? { completed: now } : {}),
-      },
+      time: { created: now },
     };
   const part = {
-    id: "prt_" + randomUUID(),
+    id: ascendingId("prt"),
     sessionID: sessionId,
     messageID: id,
     type: "text",
@@ -115,6 +123,16 @@ const putMessage = (sessionId, role, text) => {
     sessionId,
   );
   return { info: meta, parts: [part] };
+};
+/** OpenCode stores an assistant row unfinished and completes it in place. */
+const completeMessage = (message) => {
+  const now = Date.now();
+  message.info.time.completed = now;
+  db.prepare("UPDATE message SET time_updated=?, data=? WHERE id=?").run(
+    now,
+    JSON.stringify(message.info),
+    message.info.id,
+  );
 };
 const server = createServer(async (req, res) => {
   if (expected && req.headers.authorization !== expected) {
@@ -193,11 +211,10 @@ const server = createServer(async (req, res) => {
         ? "OWNED_OPENCODE_CREATION_REPLY"
         : "OWNED_OPENCODE_CONTINUED_REPLY",
     );
-    event("message.updated", {
-      info: { ...answer.info, time: { created: answer.info.time.created } },
-    });
+    event("message.updated", { info: answer.info });
     event("message.part.updated", { part: answer.parts[0] });
     await ready(gate + ".reply");
+    completeMessage(answer);
     event("message.updated", { info: answer.info });
     event("session.idle", { sessionID: id });
     res.end(JSON.stringify(answer));
