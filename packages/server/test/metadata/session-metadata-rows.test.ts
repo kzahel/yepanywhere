@@ -278,10 +278,9 @@ it("answers point queries from indexes and uncommitted sessions from memory", as
     "refused",
   );
   await expect(service.setStarred("new", true)).rejects.toThrow("refused");
-  expect(service.getRecordedProviders().sort()).toEqual([
-    "claude-ollama",
-    "codex",
-  ]);
+  expect(
+    service.getRecordedProviders().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ).toEqual(["claude-ollama", "codex"]);
   expect(service.hasRecordedProvider("claude-ollama")).toBe(true);
   expect(service.getCounts()).toEqual({
     sessions: 3,
@@ -291,10 +290,9 @@ it("answers point queries from indexes and uncommitted sessions from memory", as
   await expect(service.setProvider("stored-codex", "claude")).rejects.toThrow(
     "refused",
   );
-  expect(service.getRecordedProviders().sort()).toEqual([
-    "claude",
-    "claude-ollama",
-  ]);
+  expect(
+    service.getRecordedProviders().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ).toEqual(["claude", "claude-ollama"]);
   expect(
     service.getProjectWriteSandboxSessions().map((m) => m.provider),
   ).toEqual(["claude"]);

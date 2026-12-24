@@ -85,12 +85,11 @@ afterEach(() => {
 
 describe("SettingsLayout capability gating", () => {
   it("covers the categories whose panes an older server cannot serve", () => {
-    expect(gatedCategories.map((category) => category.id).sort()).toEqual([
-      "emulator",
-      "issues",
-      "machine-control",
-      "server-connections",
-    ]);
+    expect(
+      gatedCategories
+        .map((category) => category.id)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["emulator", "issues", "machine-control", "server-connections"]);
   });
 
   it.each(gatedCategories.map((category) => [category.id, category] as const))(

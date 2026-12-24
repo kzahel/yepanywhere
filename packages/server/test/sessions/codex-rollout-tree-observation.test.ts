@@ -293,7 +293,7 @@ describe("watcher-trusted Codex rollout enumeration", () => {
     expect(
       (await reader.listSessionFiles(physical))
         .map((row) => row.sessionId)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual([first.id, second.id].sort());
     expect(reader.getLastScanMetrics()).toMatchObject({
       sharedCacheStatus: "hit",
@@ -371,7 +371,9 @@ describe("watcher-trusted Codex rollout enumeration", () => {
     const added = reported(second.filePath);
     await writeRolloutAt(second);
     await added;
-    expect((await ids()).sort()).toEqual([first.id, second.id].sort());
+    expect((await ids()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+      [first.id, second.id].sort(),
+    );
     // Create and write may arrive as separate reports; each re-reads only
     // the reported file.
     const folded = reader.getLastScanMetrics();

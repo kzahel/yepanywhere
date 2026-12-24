@@ -179,7 +179,9 @@ describe("ProjectMetadataService", () => {
           { projectId: projects[1].id, codeName: "alpi" },
           { projectId: projects[2].id, codeName: "ala" },
         ],
-        changedProjectIds: projects.map((project) => project.id).sort(),
+        changedProjectIds: projects
+          .map((project) => project.id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       });
 
       const reloaded = new ProjectMetadataService({ dataDir: tempDir });

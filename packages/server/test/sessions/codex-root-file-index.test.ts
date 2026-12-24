@@ -219,7 +219,9 @@ it("does not treat a filtered enumeration as proof that cold sessions are absent
   ).toEqual([{ sessionId: hot.id, filePath: hot.file }]);
   expect(await value.getSessionFilePath(cold.id)).toBe(cold.file);
   expect(
-    (await value.listSessionFiles(root)).map((row) => row.sessionId).sort(),
+    (await value.listSessionFiles(root))
+      .map((row) => row.sessionId)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual([cold.id, hot.id].sort());
 });
 
@@ -418,13 +420,17 @@ it("retains a freshly enumerated fallback while a full scan proves its incumbent
     const fresh = await reader(project).listSessionFiles(root, {
       activeAfterMs: 1,
     });
-    expect(fresh.map((row) => row.sessionId).sort()).toEqual(
-      [other.id, newest.id].sort(),
-    );
+    expect(
+      fresh
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([other.id, newest.id].sort());
     hold.release();
-    expect((await pending).map((row) => row.sessionId).sort()).toEqual(
-      [other.id, newest.id].sort(),
-    );
+    expect(
+      (await pending)
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([other.id, newest.id].sort());
     expect(await value.getSessionFilePath(newest.id)).toBe(survivor.file);
   } finally {
     hold.release();
@@ -451,9 +457,11 @@ it("retains newer fallback proof when an older filtered scan displaces its winne
     firstHold.release();
     await firstRead;
     fullHold.release();
-    expect((await fullRead).map((row) => row.sessionId).sort()).toEqual(
-      [other.id, newest.id].sort(),
-    );
+    expect(
+      (await fullRead)
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([other.id, newest.id].sort());
     expect(await full.getSessionFilePath(newest.id)).toBe(survivor.file);
   } finally {
     firstHold.release();

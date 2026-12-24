@@ -604,13 +604,13 @@ describe("LocalAccessSettings", () => {
       // Each connection's own logout is a session action, not a setting.
       const settingIds = () =>
         [...document.querySelectorAll("[data-settings-item]")]
-          .map((item) => item.getAttribute("data-settings-item"))
+          .map((item) => item.getAttribute("data-settings-item") ?? "")
           .filter(
             (id) =>
               id !== "local-access-logout" &&
               id !== "local-access-remote-logout",
           )
-          .sort();
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
       useDirectAccess(true);
       const direct = render(<LocalAccessSettings />);

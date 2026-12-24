@@ -623,10 +623,9 @@ describe("LocalMediaModal loading transitions", () => {
     requests.get("four.png")?.blob.resolve(new Blob(["after close"]));
     await act(async () => {});
     expect(createObjectUrl).toHaveBeenCalledTimes(2);
-    expect(revokeObjectUrl.mock.calls.sort()).toEqual([
-      ["blob:one"],
-      ["blob:three"],
-    ]);
+    expect(
+      revokeObjectUrl.mock.calls.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([["blob:one"], ["blob:three"]]);
   });
 
   it("keeps the displayed image when a replacement fails", async () => {

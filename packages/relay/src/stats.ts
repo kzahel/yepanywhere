@@ -279,7 +279,9 @@ function renderLineChartSvg(labels: string[], series: ChartSeries[]): string {
 
 function buildStatsHtml(eventsDir: string, summary: RelayStatsSummary): string {
   const { dailyStats, recentSamples } = summary;
-  const dates = Object.keys(dailyStats).sort();
+  const dates = Object.keys(dailyStats).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
   const versionSet = new Set<string>();
   for (const dayStats of Object.values(dailyStats)) {
     for (const version of Object.keys(dayStats.installsByVersion)) {

@@ -100,7 +100,7 @@ it.each(["direct", "relay"])(
     expect(
       (await instance.scanner.listProjects())
         .map((project) => project.id)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual([visibleId, privateId].sort());
     const headers = {
       "X-Yep-Anywhere": "true",

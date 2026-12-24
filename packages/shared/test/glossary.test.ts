@@ -38,7 +38,9 @@ function compile(rows: GlossaryRowInput[]): GlossaryArtifact {
 }
 
 function forms(artifact: GlossaryArtifact): string[] {
-  return artifact.terminals.map((terminal) => terminal.normalizedForm).sort();
+  return artifact.terminals
+    .map((terminal) => terminal.normalizedForm)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 describe("glossary Markdown parsing", () => {

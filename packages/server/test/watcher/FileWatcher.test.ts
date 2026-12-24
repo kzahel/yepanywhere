@@ -448,10 +448,11 @@ describe("FileWatcher", () => {
     });
 
     await forceRescan(watcher);
-    expect(events.map((event) => event.changeType).sort()).toEqual([
-      "create",
-      "create",
-    ]);
+    expect(
+      events
+        .map((event) => event.changeType)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["create", "create"]);
 
     events.length = 0;
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -461,11 +462,11 @@ describe("FileWatcher", () => {
 
     await forceRescan(watcher);
 
-    expect(events.map((event) => event.changeType).sort()).toEqual([
-      "create",
-      "delete",
-      "modify",
-    ]);
+    expect(
+      events
+        .map((event) => event.changeType)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["create", "delete", "modify"]);
     expect(events.every((event) => event.fileType === "session")).toBe(true);
 
     const metrics = watcher.getLastRescanMetrics();

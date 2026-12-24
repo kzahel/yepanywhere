@@ -14,7 +14,7 @@ function recallKeys(): string[] {
     const key = window.localStorage.key(position);
     if (key?.startsWith(COMMAND_RECALL_STORAGE_KEY)) keys.push(key);
   }
-  return keys.sort();
+  return keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function texts(sessionId: string): string[] {

@@ -173,7 +173,9 @@ it("grades all matching sessions over real pagination and measures repeated docu
       );
       cursor = body.nextCursor;
     } while (cursor);
-    expect(ids.sort()).toEqual([...REVIEW_IDS].sort());
+    expect(ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+      [...REVIEW_IDS].sort(),
+    );
     const answer = { ...empty, sessionIds: ids };
     expect(grade("pagination", answer, fixture.trace)).toBe(true);
     expect(

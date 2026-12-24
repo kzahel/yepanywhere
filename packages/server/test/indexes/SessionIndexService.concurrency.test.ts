@@ -72,7 +72,7 @@ describe("SessionIndexService concurrency", () => {
     expect(
       (await service.getSessionsWithCache(sessionDir, projectId, reader))
         .map((session) => session.id)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["session-a", "session-b"]);
     expect(read).toHaveBeenCalledTimes(1);
   });

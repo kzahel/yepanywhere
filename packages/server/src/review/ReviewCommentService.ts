@@ -1527,12 +1527,12 @@ function assertSameSubmissionRequest(
   request: ReviewSubmissionRequest,
   input: PrepareReviewSubmissionInput,
 ): void {
-  const requestedIds = [...new Set(input.commentIds)].sort();
-  const frozenIds = request.entries.map((entry) => entry.entryId).sort();
+  const frozenIds = new Set(request.entries.map((entry) => entry.entryId));
   if (
     request.requestedTarget !== input.requestedTarget ||
     (request.name ?? "") !== (input.name ?? "") ||
-    JSON.stringify(requestedIds) !== JSON.stringify(frozenIds)
+    new Set(input.commentIds).size !== request.entries.length ||
+    input.commentIds.some((id) => !frozenIds.has(id))
   ) {
     throw new HttpError(
       409,

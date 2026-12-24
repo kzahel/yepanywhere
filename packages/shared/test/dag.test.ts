@@ -209,7 +209,11 @@ describe("dag", () => {
         { id: "y", parentUuid: "x" },
       ];
       const result = orderByParentChain(items);
-      expect(result.map((i) => i.id).sort()).toEqual(["a", "x", "y"]);
+      expect(
+        result
+          .map((i) => i.id ?? "")
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["a", "x", "y"]);
       expect(result[0]?.id).toBe("a");
     });
 

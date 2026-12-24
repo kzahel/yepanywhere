@@ -71,7 +71,9 @@ it("uses actual OIDC code/PKCE/JWKS then the shared key-bound enrollment and pro
       providerId: "owned",
       displayName: "OIDC YA host",
     });
-    expect(Object.keys(started).sort()).toEqual([
+    expect(
+      Object.keys(started).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([
       "authorizationUrl",
       "expiresAt",
       "flowId",

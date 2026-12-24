@@ -803,9 +803,9 @@ describe("Antigravity dual-store native history and routed provider launch", () 
     for (const scan of scans) {
       for await (const row of scan.rows) rows.push(row);
     }
-    expect(rows.map((r) => r.sessionId).sort()).toEqual(
-      [directId, routedId].sort(),
-    );
+    expect(
+      rows.map((r) => r.sessionId).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([directId, routedId].sort());
     expect(new Set(rows.map((r) => r.nativeStorageScope)).size).toBe(2);
 
     const reader = AntigravitySessionReader.create({
@@ -814,10 +814,11 @@ describe("Antigravity dual-store native history and routed provider launch", () 
     });
     const projectId = toUrlProjectId(projectDir);
     const listed = await reader.listSessions(projectId);
-    expect(listed.map((s) => s.title).sort()).toEqual([
-      "Direct session",
-      "Routed session",
-    ]);
+    expect(
+      listed
+        .map((s) => s.title ?? "")
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["Direct session", "Routed session"]);
     assert(
       reader.getNativeSessionRef,
       "Expected native reference lookup on the merged reader",

@@ -102,6 +102,15 @@ value, every path must return explicitly. End with `return undefined;` where
 should cover a whole union, do not add a trailing return. Narrow the union so
 the compiler reports the next unhandled member, as `CoreApi.dispatch` does.
 
+## Explicit Sort Order
+
+Biome's `suspicious/useArraySortCompare` rejects `.sort()` without a comparator,
+which sorts numbers as text. It only reports arrays whose type Biome can infer,
+so pass one even where lint is silent. For strings, keep the default UTF-16 code-unit
+order with `(a, b) => (a < b ? -1 : a > b ? 1 : 0)`. Keys, hashes, signatures and
+file lists depend on that order being the same on every host. Use
+`localeCompare` only for order a person reads.
+
 ## Biome Formatting Is A Repository Invariant
 
 `pnpm lint` remains a lint-only diagnostic command. `pnpm format:check` is the

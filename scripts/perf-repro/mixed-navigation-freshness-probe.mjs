@@ -59,7 +59,7 @@ export async function installFreshnessProbe(
     [...watchers]
       .filter(([, watcher]) => watcher.getObservationEpoch() !== null)
       .map(([family]) => family)
-      .sort();
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   let claudeWatcher;
   const start = FileWatcher.prototype.start;
   FileWatcher.prototype.start = function (...args) {

@@ -59,7 +59,9 @@ function normalizeUnknown(value: unknown): unknown {
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(record).sort()) {
+    for (const key of Object.keys(record).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
       if (NON_SEMANTIC_KEYS.has(key)) continue;
       const nested = record[key];
       if (nested === undefined) continue;

@@ -67,7 +67,7 @@ function collectConfigEnvReads(): ConfigEnvReadReport {
 
   visit(sourceFile);
   return {
-    names: Array.from(names).sort(),
+    names: Array.from(names).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     dynamicReads,
   };
 }

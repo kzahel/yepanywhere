@@ -319,7 +319,9 @@ describe("SQL-authorized relationship selection", () => {
     f.allowCreators();
     const page = await f.read();
     expect(
-      page.relationships.map((r) => `${r.source}->${r.target}`).sort(),
+      page.relationships
+        .map((r) => `${r.source}->${r.target}`)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["parent->remote-worker", "remote-parent->parent"]);
   });
 });

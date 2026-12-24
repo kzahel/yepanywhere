@@ -12,7 +12,7 @@ export function sessionCreationSubmissionHash(
       return value;
     return Object.fromEntries(
       Object.keys(value)
-        .sort()
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
         .map((key) => [key, value[key]]),
     );
   });

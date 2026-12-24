@@ -148,7 +148,7 @@ it("commits exact copy/aside/successor intent with YA admission, rolls back toge
       f
         .edges(saved.sessionId)
         .map((edge) => edge.type)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(
       [
         "aside_of",
@@ -231,7 +231,7 @@ it("keeps descriptive provenance and ambiguous legacy lineage separate from trus
     f
       .edges("legacy-copy")
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["aside_of", "derived_from"]);
   await f.metadata.updateMetadata("legacy-copy", { title: "renamed" });
   expect(
@@ -247,7 +247,7 @@ it("keeps descriptive provenance and ambiguous legacy lineage separate from trus
     f
       .edges("legacy-copy")
       .map((edge) => edge.target.kind === "session" && edge.target.sessionId)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["different-mother", "old-source"]);
   await f.metadata.updateMetadata("legacy-copy", {
     parentSessionId: null,
@@ -290,7 +290,7 @@ it("retracts only metadata evidence on an explicit clear while retaining indepen
     f
       .edges(saved.sessionId)
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["aside_of", "cloned_from"]);
   expect(
     f.writer.index.evidence(aside.id).map((evidence) => evidence.producer),
@@ -555,7 +555,7 @@ it("resumes bounded SQL-only reconciliation after interruption and imports old r
     f
       .edges(saved.sessionId)
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["cloned_from", "continued_from"]);
   f.database.close();
   const reopened = await fixture(join(f.root, "profile.sqlite"));
@@ -580,7 +580,7 @@ it("resumes bounded SQL-only reconciliation after interruption and imports old r
     reopened
       .edges(saved.sessionId)
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["cloned_from", "continued_from"]);
   const before = query(
     reopened.database,

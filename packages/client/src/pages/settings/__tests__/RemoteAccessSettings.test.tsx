@@ -158,9 +158,9 @@ describe("RemoteAccessSettings host identity", () => {
     // This link's host, relay and logout are connection info, not settings.
     const settingIds = () =>
       [...document.querySelectorAll("[data-settings-item]")]
-        .map((item) => item.getAttribute("data-settings-item"))
+        .map((item) => item.getAttribute("data-settings-item") ?? "")
         .filter((id) => !id?.startsWith("remote-access-session-"))
-        .sort();
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
     const direct = render(<RemoteAccessSettings />);
     const directIds = settingIds();

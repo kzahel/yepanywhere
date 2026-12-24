@@ -60,7 +60,7 @@ export async function readProductionSources() {
   ]);
   const files = [...new Set(output.split("\0"))]
     .filter(isProductionSource)
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const sources = new Map();
   for (const file of files) {
     try {

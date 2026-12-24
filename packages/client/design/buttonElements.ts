@@ -110,7 +110,9 @@ export async function scanButtonElements(
   srcDir: string,
 ): Promise<ButtonElement[]> {
   const rows: ButtonElement[] = [];
-  for (const path of (await productionSources(srcDir)).sort()) {
+  for (const path of (await productionSources(srcDir)).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
     const file = relative(srcDir, path).split(sep).join("/");
     rows.push(...scanButtonSource(file, await readFile(path, "utf8")));
   }

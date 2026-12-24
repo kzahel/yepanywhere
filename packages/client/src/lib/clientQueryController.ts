@@ -107,7 +107,7 @@ function stableSerialize(value: unknown): string {
 
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
     .join(",")}}`;
 }

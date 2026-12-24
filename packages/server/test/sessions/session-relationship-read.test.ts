@@ -201,11 +201,9 @@ it("serves both canonical/native anchors with safe endpoints and independently p
     rows.push(...page.relationships);
     cursor = page.nextCursor;
   } while (cursor);
-  expect(rows.map((row) => row.type).sort()).toEqual([
-    "forked_from",
-    "launched_harness",
-    "provider_child",
-  ]);
+  expect(
+    rows.map((row) => row.type).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ).toEqual(["forked_from", "launched_harness", "provider_child"]);
   const child = rows.find((row) => row.type === "provider_child")!;
   expect(child.source.sessionId).toBe("parent");
   expect(child.target).toEqual({
@@ -416,7 +414,7 @@ it("withholds sessions and native children of a removed provider from supported 
       );
       cursor = related.nextCursor ?? undefined;
     } while (cursor);
-    return types.sort();
+    return types.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   };
   const http = f.routes();
   expect(

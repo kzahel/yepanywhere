@@ -323,10 +323,11 @@ describe("catalog coordinator integration", () => {
 
     // Two families landed in one project; the third project stays separate.
     const shared = await catalog.readProjectRows("/work/shared");
-    expect(shared.rows.map((row) => row.catalogFamily).sort()).toEqual([
-      "grok",
-      "pi",
-    ]);
+    expect(
+      shared.rows
+        .map((row) => row.catalogFamily)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["grok", "pi"]);
     const other = await catalog.readProjectRows("/work/other");
     expect(other.rows.map((row) => row.sessionId)).toEqual(["o-1"]);
 

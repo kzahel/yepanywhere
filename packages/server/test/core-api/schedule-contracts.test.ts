@@ -311,8 +311,14 @@ describe("operation documentation", () => {
       "runSchedule",
       "scheduleRuns",
     ]);
-    expect(Object.keys(scheduleOperationDocumentation).sort()).toEqual(
-      scheduleOperations.map((operation) => operation.id).sort(),
+    expect(
+      Object.keys(scheduleOperationDocumentation).sort((a, b) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ).toEqual(
+      scheduleOperations
+        .map((operation) => operation.id)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     );
     for (const operation of scheduleOperations) {
       const doc = scheduleOperationDocumentation[operation.id];

@@ -186,7 +186,11 @@ describe("Claude Gateway services", () => {
     });
 
     const models = await provider.getAvailableModels();
-    expect(models.map((model) => model.id).sort()).toEqual([
+    expect(
+      models
+        .map((model) => model.id)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([
       "copilot::shared-model",
       "only-copilot",
       "only-vllm",

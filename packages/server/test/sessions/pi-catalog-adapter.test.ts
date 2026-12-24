@@ -250,7 +250,9 @@ it("reconciles Pi append, arrival and deletion without opening other headers", a
       file("arrived"),
     ]);
     expect(
-      (await collection.read()).rows.map((row) => row.sessionId).sort(),
+      (await collection.read()).rows
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["arrived", "untouched"]);
   } finally {
     readHead.mockRestore();

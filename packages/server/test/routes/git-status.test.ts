@@ -130,7 +130,9 @@ describe("git-status routes", () => {
     expect(await dirtyFiles()).toEqual(["README.md"]);
     // ...and a finished git operation forgets the shared read.
     await routes.request(`/${projectId}/git/push`, { method: "POST" });
-    expect((await dirtyFiles()).sort()).toEqual(["OTHER.md", "README.md"]);
+    expect(
+      (await dirtyFiles()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["OTHER.md", "README.md"]);
   });
 
   it("reports up-to-date when push has nothing to send", async () => {

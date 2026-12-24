@@ -293,9 +293,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     const ancestorSnap = await f.snapshot([], [GRANDCHILD_ID]);
     expect(ancestorSnap.hasParentIds).toBe(true);
     expect(ancestorSnap.truncated).toBe(false);
-    expect(ancestorSnap.rows.map((r) => r.conversation_id).sort()).toEqual(
-      [PARENT_ID, CHILD_ID, GRANDCHILD_ID].sort(),
-    );
+    expect(
+      ancestorSnap.rows
+        .map((r) => String(r.conversation_id))
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([PARENT_ID, CHILD_ID, GRANDCHILD_ID].sort());
 
     // Repeated calls reuse prepared statements without exceeding statement ceilings.
     for (let i = 0; i < 40; i++) {
@@ -465,9 +467,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     // Passing a previously known child in relatedIds must still expand new descendants.
     const withRelated = await f.snapshot([PARENT_ID], [CHILD_ID]);
     expect(withRelated.truncated).toBe(false);
-    expect(withRelated.rows.map((r) => r.conversation_id).sort()).toEqual(
-      [PARENT_ID, CHILD_ID, GRANDCHILD_ID, FOURTH_ID].sort(),
-    );
+    expect(
+      withRelated.rows
+        .map((r) => String(r.conversation_id))
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([PARENT_ID, CHILD_ID, GRANDCHILD_ID, FOURTH_ID].sort());
 
     // Exact-fit 4-row tree must NOT report truncation (both unindexed and indexed).
     const exactFit = await f.snapshot([PARENT_ID], [], {
@@ -537,7 +541,9 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     });
     expect(indexedWithRelated.truncated).toBe(false);
     expect(
-      indexedWithRelated.rows.map((r) => r.conversation_id).sort(),
+      indexedWithRelated.rows
+        .map((r) => String(r.conversation_id))
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(
       [PARENT_ID, CHILD_ID, GRANDCHILD_ID, FOURTH_ID, "late-child"].sort(),
     );
@@ -1028,9 +1034,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     });
 
     await retained.refresh();
-    expect((await retained.read()).rows.map((r) => r.sessionId).sort()).toEqual(
-      [PARENT_ID, CHILD_ID, GRANDCHILD_ID].sort(),
-    );
+    expect(
+      (await retained.read()).rows
+        .map((r) => r.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([PARENT_ID, CHILD_ID, GRANDCHILD_ID].sort());
 
     // 1) WAL lineage commit BEFORE watcher startup converges on baseline handover.
     const update = f.db.prepare(
@@ -1047,9 +1055,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     await vi.waitFor(
       async () => {
         const rows = (await retained.read()).rows;
-        expect(rows.map((r) => r.sessionId).sort()).toEqual(
-          [PARENT_ID, GRANDCHILD_ID].sort(),
-        );
+        expect(
+          rows
+            .map((r) => r.sessionId)
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        ).toEqual([PARENT_ID, GRANDCHILD_ID].sort());
       },
       { timeout: 3000, interval: 25 },
     );

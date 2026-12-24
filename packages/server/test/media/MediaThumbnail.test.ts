@@ -407,7 +407,9 @@ it("generates width-bucketed WebP, coalesces reads and evicts least recently use
     const third = await get("third");
     const files = await readdir(join(dir, "cache", "media-thumbs"));
     expect(files.sort()).toEqual(
-      [first, third].map((thumb) => `${thumb!.etag.slice(1, -1)}.webp`).sort(),
+      [first, third]
+        .map((thumb) => `${thumb!.etag.slice(1, -1)}.webp`)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     );
     expect(files).not.toContain(`${second!.etag.slice(1, -1)}.webp`);
     expect(source).toHaveBeenCalledTimes(4);

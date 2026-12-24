@@ -397,7 +397,7 @@ it("forks and clones the native Claude source while keeping public lineage and d
               direction: "outgoing",
             })
             .edges.map((edge) => edge.type)
-            .sort(),
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         ).toEqual(["continued_from", "forked_from"]);
         expect(
           metadata.getMetadata(retained.sessionId)?.creationProvenance,

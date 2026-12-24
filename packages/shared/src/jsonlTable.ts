@@ -21,7 +21,9 @@ function isPlainObject(value: unknown): value is JsonObject {
 /** Order-insensitive identity of an object's key set. JSON-encoding the
  * sorted keys is unambiguous even when a key name contains a delimiter. */
 function keySignature(object: JsonObject): string {
-  return JSON.stringify(Object.keys(object).sort());
+  return JSON.stringify(
+    Object.keys(object).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
 }
 
 /** One markdown-table cell: scalars as-is, null/undefined empty, nested compact JSON. */

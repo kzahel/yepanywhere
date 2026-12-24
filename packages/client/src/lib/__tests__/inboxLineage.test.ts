@@ -266,9 +266,11 @@ it("caps only the ancestors kept for unreported rows", () => {
   const parents = Object.keys(response.parents ?? {});
   expect(parents.filter((id) => id.startsWith("fresh-"))).toEqual(fresh);
   expect(parents.filter((id) => id.startsWith("old-"))).toHaveLength(200);
-  expect(Object.keys(response.hiddenChildCounts ?? {}).sort()).toEqual(
-    parents.sort(),
-  );
+  expect(
+    Object.keys(response.hiddenChildCounts ?? {}).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    ),
+  ).toEqual(parents.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
 
 it("prunes child counts for creators the view does not hold", () => {

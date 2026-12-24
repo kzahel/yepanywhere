@@ -27,7 +27,7 @@ export function listServerProductionSources(repoRoot) {
   return [...new Set(output.split("\0"))]
     .filter((file) => SOURCE_EXTENSION.test(file))
     .filter((file) => !EXCLUDED_SOURCE.test(`/${file}`))
-    .sort();
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 export function parseSourceFile(file, source) {

@@ -318,7 +318,11 @@ describe("Inbox Routes", () => {
 
         const all = await read("1");
         expect(all.needsAttention).toEqual(visible.needsAttention);
-        expect(all.active.map((item) => item.sessionId).sort()).toEqual([
+        expect(
+          all.active
+            .map((item) => item.sessionId)
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        ).toEqual([
           "active-hidden",
           "active-visible",
           "queue-hidden",

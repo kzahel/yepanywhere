@@ -129,7 +129,7 @@ const digest = (session) => {
       : value && typeof value === "object"
         ? Object.fromEntries(
             Object.keys(value)
-              .sort()
+              .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
               .map((k) => [k, canonical(value[k])]),
           )
         : value;

@@ -86,7 +86,9 @@ describe("complete capability inventory", () => {
     );
     expect(result.errors).toEqual([]);
     expect(
-      result.rows.map(({ classification }) => classification).sort(),
+      result.rows
+        .map(({ classification }) => classification)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["fixed", "optional", "retired", "scoped"]);
     const retiredConsumer = auditCapabilityInventory(
       definitions,

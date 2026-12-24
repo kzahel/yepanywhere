@@ -55,7 +55,7 @@ test("reload cleanup preserves a concurrent live owner and serializes journal up
       (key) =>
         (JSON.parse(localStorage.getItem(key) ?? "[]") as { id: string }[])
           .map((row) => row.id)
-          .sort(),
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       journal,
     );
   await expect.poll(journalIds).toEqual(["live", "peer-0"]);

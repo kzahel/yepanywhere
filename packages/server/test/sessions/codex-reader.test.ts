@@ -1149,7 +1149,11 @@ describe("CodexSessionReader", () => {
       projectId: "test-project",
       title: "cheap summary title",
     });
-    expect(Object.keys(listSummary ?? {}).sort()).toEqual([
+    expect(
+      Object.keys(listSummary ?? {}).sort((a, b) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ).toEqual([
       "asyncQuestions",
       "createdAt",
       "fullTitle",
@@ -1596,10 +1600,11 @@ describe("CodexSessionReader", () => {
     const summaries = await filteredReader.listSessions(
       encodeProjectId("C:/Users/sox/Documents/code/mclone"),
     );
-    expect(summaries.map((summary) => summary.id).sort()).toEqual([
-      lowerSessionId,
-      upperSessionId,
-    ]);
+    expect(
+      summaries
+        .map((summary) => summary.id)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([lowerSessionId, upperSessionId]);
   });
 
   it("identifies codex based on model name (gpt-4)", async () => {

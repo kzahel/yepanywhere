@@ -312,7 +312,7 @@ describe.skipIf(!providers.includes("pi"))("native Pi 1.11.0 torture", () => {
       ).toEqual(
         [readId, bashId, editId, resumedReadId]
           .map((id) => `pi-tool-result-${id}`)
-          .sort(),
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       );
       const thoughts = commits
         .flatMap(blocks)

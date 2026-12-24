@@ -162,7 +162,7 @@ describe("searchFileView", () => {
           parts: ["out.json"],
           includeIgnored: true,
         }),
-      ).sort(),
+      ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual([
       "ignored:node_modules/pkg/out.json",
       "ignored:runs/2026/out.json",

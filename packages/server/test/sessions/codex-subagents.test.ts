@@ -1466,7 +1466,7 @@ describe("Codex subagent sessions", () => {
         expect(
           (await reader.listProviderChildSessions(parent))
             .map((c) => c.id)
-            .sort(),
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         ).toEqual([child, nested].sort());
         expect(
           (await reader.listProviderChildSessions(fork)).map((c) => c.id),

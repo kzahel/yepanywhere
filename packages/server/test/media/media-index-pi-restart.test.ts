@@ -180,16 +180,19 @@ it("rejoins Pi live read images with byte locators after losing the transient st
           );
       }
       const items = (await live.list()).items;
-      expect(items.map(({ mimeType }) => mimeType).sort()).toEqual([
-        "image/jpeg",
-        "image/png",
-      ]);
+      expect(
+        items
+          .map(({ mimeType }) => mimeType)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["image/jpeg", "image/png"]);
       expect(
         items.every(
           ({ messageId }) => messageId === piToolResultUuid("read-pictures"),
         ),
       ).toBe(true);
-      ids = items.map(({ id }) => id).sort();
+      ids = items
+        .map(({ id }) => id)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
       handles = items.map(({ mediaId }) => mediaId!);
       for (const { id, mediaId } of items) {
         expect(live.store.get(id)?.sourceLocator).toBeUndefined();
@@ -222,7 +225,9 @@ it("rejoins Pi live read images with byte locators after losing the transient st
       );
       return page.items;
     });
-    expect(items.map(({ id }) => id).sort()).toEqual(ids);
+    expect(
+      items.map(({ id }) => id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(ids);
     for (const item of items) {
       const locator = restarted.store.get(item.id)?.sourceLocator;
       expect(locator).toMatchObject({

@@ -161,7 +161,7 @@ describe("durable structural relationship evidence", () => {
       f.store
         .evidence(two.id, { history: true })
         .map((e) => e.state)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["active", "superseded"]);
     expect(
       f.store.checkpoint("codex-child", "parent-rollout")?.sourceVersion,

@@ -953,11 +953,11 @@ describe("Global Sessions Routes", () => {
         "paged-2",
       ]);
       expect(result.hasMore).toBe(true);
-      expect(childReads.mock.calls.map(([id]) => id).sort()).toEqual([
-        "paged-0",
-        "paged-1",
-        "paged-2",
-      ]);
+      expect(
+        childReads.mock.calls
+          .map(([id]) => id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["paged-0", "paged-1", "paged-2"]);
     });
 
     it("limits results to specified limit", async () => {

@@ -23,11 +23,9 @@ describe("file-access policy state", () => {
   });
 
   it("defaults to projects + uploads + temp, no home/custom", () => {
-    expect(getAllowedFilePaths().sort()).toEqual([
-      "/data/projects",
-      "/data/uploads",
-      "/tmp",
-    ]);
+    expect(
+      getAllowedFilePaths().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["/data/projects", "/data/uploads", "/tmp"]);
     expect(shouldIncludeProjects()).toBe(true);
     expect(isFileAccessEnvPinned()).toBe(false);
   });
@@ -104,11 +102,9 @@ describe("file-access policy state", () => {
       custom: ["/ignored"],
     });
     expect(isFileAccessEnvPinned()).toBe(true);
-    expect(getAllowedFilePaths().sort()).toEqual([
-      "/data/projects",
-      "/data/uploads",
-      "/srv/pinned",
-    ]);
+    expect(
+      getAllowedFilePaths().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["/data/projects", "/data/uploads", "/srv/pinned"]);
     expect(shouldIncludeProjects()).toBe(true);
     expect(getFileAccessInfo().envPaths).toEqual(["/srv/pinned"]);
   });

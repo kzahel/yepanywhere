@@ -101,7 +101,7 @@ export class TailscaleFunnel {
     return {
       host: `https://${node}/`,
       ports: funnelPorts(self.CapMap),
-      urls: urls.sort(),
+      urls: urls.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       busy: busy.sort((a, b) => a - b),
       ...(process.getuid?.() !== 0 && prefs.OperatorUser !== user
         ? { setupCommand: `sudo tailscale set --operator=${user}` }

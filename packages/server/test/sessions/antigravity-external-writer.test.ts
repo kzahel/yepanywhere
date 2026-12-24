@@ -219,10 +219,11 @@ describe("an Antigravity conversation written by another program", () => {
       mode: { kind: "complete" },
       signal: new AbortController().signal,
     });
-    expect(scan.rows.map((row) => row.sessionId).sort()).toEqual([
-      ID,
-      nonTmpId,
-    ]);
+    expect(
+      scan.rows
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([ID, nonTmpId]);
 
     const probeReader = new AntigravitySessionReader({
       projectPath: probeCwd,

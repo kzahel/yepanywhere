@@ -178,7 +178,9 @@ it.skipIf(!providers.includes("pi"))(
     const saved = await savedPrompts(f);
     expect(saved.map((message) => message.uuid)).toEqual(expected);
     expect(saved.at(-1)?.message?.content).toBe("held steer\n\ncarry on");
-    expect(getMessageIds(saved.at(-1)!).sort()).toEqual([id(7), id(8)]);
+    expect(
+      getMessageIds(saved.at(-1)!).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([id(7), id(8)]);
     // Everything YA showed live resolves to a saved row by ID alone.
     const resolvable = new Set(saved.flatMap(getMessageIds));
     for (const echo of shown) expect(resolvable).toContain(echo.uuid);
@@ -356,7 +358,9 @@ it.skipIf(!providers.includes("pi"))(
       ["OVERTAKING", expect.stringMatching(/^[0-9a-f]{8}$/)],
       ["slow steer\n\ncarry on", id(3)],
     ]);
-    expect(getMessageIds(saved[2]!).sort()).toEqual([id(2), id(3)]);
+    expect(
+      getMessageIds(saved[2]!).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([id(2), id(3)]);
     expect(f.errors).toEqual([]);
     expect(f.model.failures).toEqual([]);
   },

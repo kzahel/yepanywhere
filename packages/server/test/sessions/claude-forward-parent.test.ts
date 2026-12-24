@@ -91,7 +91,10 @@ async function expectParity(rows: Row[], context = "") {
   const saved = (await durable.loadIndexed(file))!.sourceIndex!;
   expect(saved, context).toBeInstanceOf(DurableClaudeSourceIndex);
   expect(saved.certifiedTip(), context).toBe(tip);
-  expect(savedActive(file).sort(), context).toEqual(active);
+  expect(
+    savedActive(file).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    context,
+  ).toEqual(active);
 
   const held = (await memory.loadIndexed(file))!.sourceIndex!;
   expect(held.certifiedTip(), context).toBe(tip);

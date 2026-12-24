@@ -97,10 +97,11 @@ it("does not acquire New Session collections for Settings", async () => {
   expect(outcomes.every((outcome) => outcome.status === "fulfilled")).toBe(
     true,
   );
-  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual([
-    "/api/settings",
-    "/api/version",
-  ]);
+  expect(
+    fetch.mock.calls
+      .map(([url]) => url)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ).toEqual(["/api/settings", "/api/version"]);
 });
 
 it("uses ordinary settings JSON from older servers and only existing fallback endpoints", async () => {
@@ -136,7 +137,11 @@ it("uses ordinary settings JSON from older servers and only existing fallback en
       (result) => result.status === "fulfilled",
     ),
   ).toBe(true);
-  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(
+  expect(
+    fetch.mock.calls
+      .map(([url]) => url)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ).toEqual(
     [
       "/api/settings?bootstrap=new-session-v1",
       "/api/projects?summaryMode=retained",

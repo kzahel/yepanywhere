@@ -124,7 +124,7 @@ for (const dir of opt.markdown ?? []) {
           ? [join(d, e.name)]
           : [],
     );
-  const files = walk(dir).sort();
+  const files = walk(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const file of files)
     runs.push(...segment("paper", file, readFileSync(file, "utf8")));
   log(`[sources] ${files.length} Markdown documents from ${dir}`);

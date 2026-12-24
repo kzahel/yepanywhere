@@ -309,7 +309,10 @@ describe("probeServiceEffort", () => {
       (_row, id) => id !== "unlisted",
     );
 
-    expect(asked.sort()).toEqual(["narrow", "wide"]);
+    expect(asked.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual([
+      "narrow",
+      "wide",
+    ]);
     expect(answers.get("narrow")?.levels).toEqual(["low", "medium", "xhigh"]);
     expect(answers.get("wide")?.levels).toEqual(["low", "high"]);
     // The endpoint's schema answer still says whether thinking can stop.

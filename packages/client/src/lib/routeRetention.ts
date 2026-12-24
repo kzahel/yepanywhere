@@ -125,7 +125,9 @@ function normalizeParams(
   }
   if (params instanceof URLSearchParams) {
     const normalized: Record<string, string | string[]> = {};
-    for (const key of Array.from(new Set(params.keys())).sort()) {
+    for (const key of Array.from(new Set(params.keys())).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
       const values = params.getAll(key);
       normalized[key] = values.length > 1 ? values : (values[0] ?? "");
     }
@@ -133,7 +135,9 @@ function normalizeParams(
   }
 
   const normalized: Record<string, unknown> = {};
-  for (const key of Object.keys(params).sort()) {
+  for (const key of Object.keys(params).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
     normalized[key] = normalizeParamValue(params[key]);
   }
   return normalized;
@@ -152,7 +156,7 @@ function stableSerialize(value: unknown): string {
 
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
     .join(",")}}`;
 }

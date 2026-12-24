@@ -559,10 +559,9 @@ describe("SessionIndexService", () => {
         reader,
       );
       expect(sessions2).toHaveLength(2);
-      expect(sessions2.map((s) => s.id).sort()).toEqual([
-        "session-1",
-        "session-2",
-      ]);
+      expect(
+        sessions2.map((s) => s.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-1", "session-2"]);
     });
   });
 
@@ -784,7 +783,7 @@ describe("SessionIndexService", () => {
           )
         )
           .map((session) => session.id)
-          .sort(),
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       ).toEqual(["session-a", "session-b"]);
     });
 
@@ -835,7 +834,7 @@ describe("SessionIndexService", () => {
           )
         )
           .map((session) => session.id)
-          .sort(),
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       ).toEqual(["session-a", "session-b"]);
     });
 
@@ -1202,7 +1201,9 @@ describe("SessionIndexService", () => {
         projectId,
         reader,
       );
-      expect(fresh.map((s) => s.id).sort()).toEqual(["session-1", "session-2"]);
+      expect(
+        fresh.map((s) => s.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-1", "session-2"]);
     });
 
     it("does not emit for sessions the background walk found unchanged", async () => {
@@ -1718,10 +1719,11 @@ describe("SessionIndexService", () => {
         projectId,
         reader,
       );
-      expect(archive.map((session) => session.id).sort()).toEqual([
-        "session-new",
-        "session-old",
-      ]);
+      expect(
+        archive
+          .map((session) => session.id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-new", "session-old"]);
     });
 
     it("does not prune archive rows when provider enumeration is active-window filtered", async () => {
@@ -1791,10 +1793,11 @@ describe("SessionIndexService", () => {
         projectId,
         reader,
       );
-      expect(archive.map((session) => session.id).sort()).toEqual([
-        "session-new",
-        "session-old",
-      ]);
+      expect(
+        archive
+          .map((session) => session.id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-new", "session-old"]);
     });
   });
 

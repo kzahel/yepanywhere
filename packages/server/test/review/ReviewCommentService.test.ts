@@ -173,7 +173,9 @@ describe("ReviewCommentService", () => {
       targetSessionId: "sess-42",
     });
     expect(batch.targetSessionId).toBe("sess-42");
-    expect(batch.commentIds.sort()).toEqual([c1.id, c2.id].sort());
+    expect(
+      batch.commentIds.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([c1.id, c2.id].sort());
 
     expect(await svc.listPending(dir)).toHaveLength(0);
     const all = await svc.listComments(dir);

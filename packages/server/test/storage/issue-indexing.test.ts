@@ -862,7 +862,10 @@ it("follows catalog changes: only changed rows, removals end jobs, moved session
 
   indexer.refresh({ catalogEpoch: "e", catalogGeneration: 1 });
   await indexer.settled();
-  expect(read.sort()).toEqual(["s1@one", "s2@one"]);
+  expect(read.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual([
+    "s1@one",
+    "s2@one",
+  ]);
   for (const r of answers[1]!.rows) rows.set(r.catalogKey, r);
   rows.delete("k1");
   indexer.refresh({ catalogEpoch: "e", catalogGeneration: 2 });

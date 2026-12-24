@@ -148,6 +148,7 @@
         "noFocusedTests": "error",
         "noImportCycles": "error",
         "noTsIgnore": "error",
+        "useArraySortCompare": "error",
         "useIterableCallbackReturn": "error"
       },
       "correctness": {

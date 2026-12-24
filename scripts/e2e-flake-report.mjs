@@ -193,7 +193,7 @@ const rows = [...cases]
 for (const [key, entry] of rows) {
   const last = [...entry.flaky, ...entry.failed, ...entry.targetMisses]
     .map((context) => context.createdAt)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .at(-1);
   console.log(
     `\n${entry.flaky.length} flaky, ${entry.failed.length} failed of ${entry.executions}, last ${last}  ${key}`,

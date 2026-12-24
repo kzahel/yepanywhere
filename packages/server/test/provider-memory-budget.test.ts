@@ -114,7 +114,7 @@ describe("provider memory budget", () => {
     );
     release();
     // One read per matched process and snapshot; unrelated ones are not read.
-    expect(reads.sort()).toEqual([10, 11, 12]);
+    expect(reads.sort((a, b) => a - b)).toEqual([10, 11, 12]);
   });
 
   it("charges a root that registers while memory is being sampled", async () => {

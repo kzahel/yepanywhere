@@ -759,7 +759,7 @@ async function measureSidebarSwitches(
         const activeSessionConsumerIds = [...latestBackgroundEffects.values()]
           .filter((detail) => detail.mounted === true && detail.paused !== true)
           .map((detail) => detail.sessionId)
-          .sort();
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
         const sessionLayerRenders = marks.filter(
           (mark) => mark.name === "session_dom_linger_layer_render",
         );

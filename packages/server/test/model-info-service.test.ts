@@ -78,7 +78,9 @@ describe("ModelInfoService durable observations", () => {
     expect(opus.contextWindow).toBe(1_000_000);
     expect(typeof opus.observedAt).toBe("string");
     // Only the two fields we care about — no cost/usage bloat.
-    expect(Object.keys(opus).sort()).toEqual(["contextWindow", "observedAt"]);
+    expect(
+      Object.keys(opus).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["contextWindow", "observedAt"]);
   });
 
   it("re-flushes and refreshes observedAt on a repeat identical observation", async () => {

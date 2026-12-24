@@ -1858,7 +1858,9 @@ describe("CodexProvider app-server lifecycle", () => {
       const session = await provider.startSession({ cwd: tempDir });
       try {
         // Callers treat a missing optional member as an unsupported control.
-        expect(Object.keys(session).sort()).toEqual(
+        expect(
+          Object.keys(session).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        ).toEqual(
           [
             "abort",
             "appendConversationContext",

@@ -185,7 +185,7 @@ export class AntigravitySessionCatalogAdapter
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return { sourceVersion: "absent", rows: [] };
     }
-    ids.sort();
+    ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     const rows: SessionCatalogRow[] = [];
     const version = createHash("sha256");
     for (const row of await this.readRows(

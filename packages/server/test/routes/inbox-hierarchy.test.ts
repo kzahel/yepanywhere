@@ -351,11 +351,11 @@ describe.each(["retained", "full"])("Inbox lineage (%s)", (mode) => {
     // A project filter scopes ancestors and counts to that project too.
     const filtered = await read(`${query}&projectId=${toUrlProjectId(MAIN)}`);
     expect(creatorsOf(tierRows(filtered))).toEqual(tiers);
-    expect(Object.keys(filtered.parents ?? {}).sort()).toEqual([
-      "cycle-b",
-      "middle",
-      "root",
-    ]);
+    expect(
+      Object.keys(filtered.parents ?? {}).sort((a, b) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ).toEqual(["cycle-b", "middle", "root"]);
     expect(filtered.hiddenChildCounts).toEqual({
       root: 1,
       middle: 2,
@@ -366,8 +366,8 @@ describe.each(["retained", "full"])("Inbox lineage (%s)", (mode) => {
     expect(
       tierRows(restricted)
         .map((row) => row.sessionId)
-        .sort(),
-    ).toEqual(Object.keys(tiers).sort());
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(Object.keys(tiers).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
     expect(JSON.stringify(restricted)).not.toContain("createdBySessionId");
     expect(restricted).not.toHaveProperty("parents");
     expect(restricted).not.toHaveProperty("hiddenChildCounts");

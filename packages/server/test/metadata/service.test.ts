@@ -639,10 +639,11 @@ describe("SessionMetadataService", () => {
       await service.setProvider("session-2", "codex");
       await service.setProvider("session-3", "claude-gateway");
 
-      expect(service.getRecordedProviders().sort()).toEqual([
-        "claude-gateway",
-        "codex",
-      ]);
+      expect(
+        service
+          .getRecordedProviders()
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["claude-gateway", "codex"]);
     });
   });
 

@@ -47,7 +47,8 @@ export function compareReports(before: Report, after: Report) {
       throw new Error(`Different ${field}; no comparable task matrix`);
   if (before.cliVersion !== after.cliVersion)
     throw new Error("Different CLI versions");
-  const keys = (report: Report) => report.results.map(key).sort();
+  const keys = (report: Report) =>
+    report.results.map(key).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const expected = (report: Report) =>
     report.plan.cases
       .flatMap((caseId) =>

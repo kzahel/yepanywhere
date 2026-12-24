@@ -103,7 +103,10 @@ function collectRollouts(target: string): {
   };
 
   visit(target);
-  return { plain: plain.sort(), compressed: compressed.sort() };
+  return {
+    plain: plain.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    compressed: compressed.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  };
 }
 
 function parseRollout(filePath: string): {

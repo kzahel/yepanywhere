@@ -336,7 +336,7 @@ function getVisibleUserTurnFingerprint(message: Message): string | null {
   const fingerprint = `visible-user|${normalizedText}|attachments:${Array.from(
     attachmentPaths,
   )
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .join("|")}`;
   visibleUserTurnFingerprintCache.set(message, fingerprint);
   return fingerprint;

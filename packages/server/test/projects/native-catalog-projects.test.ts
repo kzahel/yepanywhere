@@ -219,7 +219,9 @@ it("point reads share native eligibility and empty-home suppression with collect
   let enabled = true;
   setup(agy, pi, () => (enabled ? ["claude", "antigravity", "pi"] : []));
   expect(
-    (await scanner.listProjects()).map((project) => project.path).sort(),
+    (await scanner.listProjects())
+      .map((project) => project.path)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual([only, mixed].sort());
   expect(await scanner.getProject(encodeProjectId(homedir()))).toBeNull();
   expect((await scanner.getProject(encodeProjectId(only)))?.sessionCount).toBe(
