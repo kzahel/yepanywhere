@@ -17,6 +17,7 @@ import {
 } from "../../hooks/useCacheMissEventOutcomeFilter";
 import { useRelativeNow } from "../../hooks/useRelativeNow";
 import { useI18n } from "../../i18n";
+import { formatTokenCount } from "../../lib/formatTokenCount";
 import styles from "./CacheMissEventTable.module.css";
 
 interface EventGroup {
@@ -66,12 +67,6 @@ export function groupCacheMissEvents(
       ),
     }))
     .sort((a, b) => b.newestTimestampMs - a.newestTimestampMs);
-}
-
-function formatTokenCount(tokens: number): string {
-  return new Intl.NumberFormat(undefined, {
-    maximumFractionDigits: 0,
-  }).format(tokens);
 }
 
 function eventTokenCount(event: CacheMissBillingRecord): number {
@@ -461,7 +456,9 @@ export function CacheMissEventTable({
                             )}
                           </td>
                           <td className={styles.numeric}>
-                            {formatTokenCount(eventTokenCount(event))}
+                            {formatTokenCount(eventTokenCount(event), {
+                              exactBelow: Infinity,
+                            })}
                           </td>
                           <td>
                             {event.expectedCacheSource === "fork"

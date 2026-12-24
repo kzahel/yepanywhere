@@ -7,8 +7,8 @@ import type {
 import { useState } from "react";
 import type { ContextBreakdownState } from "../hooks/useContextBreakdown";
 import { useI18n } from "../i18n";
+import { formatTokenCount } from "../lib/formatTokenCount";
 import styles from "./ContextBreakdownSection.module.css";
-import { formatTokens } from "./ContextUsageIndicator";
 import { ButtonBase } from "./ui/Button";
 
 /** Item rows shown before the remainder collapses into "N more". */
@@ -55,7 +55,7 @@ function ItemRows({ items }: { items: ContextBreakdownItem[] }) {
           {item.detail && (
             <span className={styles.itemDetail}>{item.detail}</span>
           )}
-          <span className={styles.tokens}>{formatTokens(item.tokens)}</span>
+          <span className={styles.tokens}>{formatTokenCount(item.tokens)}</span>
         </li>
       ))}
       {rest.length > 0 && (
@@ -64,7 +64,7 @@ function ItemRows({ items }: { items: ContextBreakdownItem[] }) {
             {t("contextBreakdownMore", { count: String(rest.length) })}
           </span>
           <span className={styles.tokens}>
-            {formatTokens(rest.reduce((sum, item) => sum + item.tokens, 0))}
+            {formatTokenCount(rest.reduce((sum, item) => sum + item.tokens, 0))}
           </span>
         </li>
       )}
@@ -99,7 +99,7 @@ function CategoryRow({
       <span className={styles.label} title={category.name}>
         {label}
       </span>
-      <span className={styles.tokens}>{formatTokens(category.tokens)}</span>
+      <span className={styles.tokens}>{formatTokenCount(category.tokens)}</span>
       <span className={styles.share}>{share(category.tokens, usedTokens)}</span>
     </>
   );
@@ -171,19 +171,19 @@ function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
       </div>
       <div className={styles.summary}>
         {t("contextBreakdownSummary", {
-          used: formatTokens(breakdown.totalTokens),
-          max: formatTokens(breakdown.maxTokens),
+          used: formatTokenCount(breakdown.totalTokens),
+          max: formatTokenCount(breakdown.maxTokens),
           percent: String(Math.round(percentOf(breakdown.totalTokens))),
         })}
         {free &&
-          ` · ${t("contextBreakdownFree", { tokens: formatTokens(free.tokens) })}`}
+          ` · ${t("contextBreakdownFree", { tokens: formatTokenCount(free.tokens) })}`}
       </div>
       <div
         className={styles.windowMeter}
         role="img"
         aria-label={t("contextBreakdownMeterAria", {
-          used: formatTokens(breakdown.totalTokens),
-          max: formatTokens(breakdown.maxTokens),
+          used: formatTokenCount(breakdown.totalTokens),
+          max: formatTokenCount(breakdown.maxTokens),
         })}
       >
         <span
@@ -233,21 +233,21 @@ function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
         <div className={styles.aside} key={category.name}>
           {t("contextBreakdownDeferred", {
             label: categoryLabel(t, category),
-            tokens: formatTokens(category.tokens),
+            tokens: formatTokenCount(category.tokens),
           })}
         </div>
       ))}
       {reserve && (
         <div className={styles.aside}>
           {t("contextBreakdownReserve", {
-            tokens: formatTokens(reserve.tokens),
+            tokens: formatTokenCount(reserve.tokens),
           })}
         </div>
       )}
       {!reserve && breakdown.autoCompactAtTokens !== undefined && (
         <div className={styles.aside}>
           {t("contextBreakdownAutoCompact", {
-            tokens: formatTokens(breakdown.autoCompactAtTokens),
+            tokens: formatTokenCount(breakdown.autoCompactAtTokens),
           })}
         </div>
       )}

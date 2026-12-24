@@ -1,6 +1,7 @@
 import rowsStyles from "./SettingsRows.module.css";
 import type { CacheMissBillingRecord } from "@yep-anywhere/shared";
 import { useI18n } from "../../i18n";
+import { formatTokenCount } from "../../lib/formatTokenCount";
 import styles from "./CacheMissInactivityChart.module.css";
 
 export interface InactivityBucket {
@@ -54,12 +55,6 @@ export function bucketByInactivity(
   return [...buckets.values()].sort(
     (left, right) => left.fromMinutes - right.fromMinutes,
   );
-}
-
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-  return String(tokens);
 }
 
 function formatBucketEdge(minutes: number): string {
@@ -144,7 +139,9 @@ export function CacheMissInactivityChart({
   return (
     <div className={styles.chart}>
       <p className={rowsStyles.hint}>
-        {t("cacheMissChartTotal", { tokens: formatTokens(totalWasted) })}
+        {t("cacheMissChartTotal", {
+          tokens: formatTokenCount(totalWasted, { thousandsDigits: 0 }),
+        })}
       </p>
       <ol className={styles.bars}>
         {buckets.map((bucket) => (
@@ -164,7 +161,7 @@ export function CacheMissInactivityChart({
               />
             </span>
             <span className={styles.barValue}>
-              {formatTokens(bucket.wastedTokens)}
+              {formatTokenCount(bucket.wastedTokens, { thousandsDigits: 0 })}
             </span>
             <span className={styles.barCount}>
               {t("cacheMissChartRatio", {

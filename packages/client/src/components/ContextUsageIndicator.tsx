@@ -1,5 +1,6 @@
 import contextStyles from "./ContextUsageIndicator.module.css";
 import { useI18n } from "../i18n";
+import { formatTokenCount } from "../lib/formatTokenCount";
 import type { ContextUsage } from "../types";
 
 interface ContextUsageIndicatorProps {
@@ -45,12 +46,12 @@ export function ContextUsageIndicator({
   const tooltip = usage.contextWindow
     ? t("contextTooltipWithWindow", {
         percentage: tooltipPercentage,
-        used: formatTokens(usage.inputTokens),
-        total: formatTokens(usage.contextWindow),
+        used: formatTokenCount(usage.inputTokens),
+        total: formatTokenCount(usage.contextWindow),
       })
     : t("contextTooltipNoWindow", {
         percentage: tooltipPercentage,
-        used: formatTokens(usage.inputTokens),
+        used: formatTokenCount(usage.inputTokens),
       });
 
   return (
@@ -98,19 +99,6 @@ export function ContextUsageIndicator({
       )}
     </span>
   );
-}
-
-/**
- * Format token count for display (e.g., 34500 -> "34.5K")
- */
-export function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(1)}M`;
-  }
-  if (tokens >= 1_000) {
-    return `${(tokens / 1_000).toFixed(1)}K`;
-  }
-  return tokens.toString();
 }
 
 function formatPercentage(percentage: number): string {

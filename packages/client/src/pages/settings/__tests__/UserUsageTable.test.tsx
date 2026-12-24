@@ -9,7 +9,7 @@ import {
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { I18nProvider } from "../../../i18n";
-import { UserUsageTable, formatTokenCount, formatUsd } from "../UserUsageTable";
+import { UserUsageTable, formatUsd } from "../UserUsageTable";
 
 /** Contract: topics/limited-users.md § Delivery v1 — Usage. */
 
@@ -112,7 +112,7 @@ describe("UserUsageTable", () => {
       "8",
       "141",
       "4,913",
-      "12.0k",
+      "12.0K",
     ]);
   });
 
@@ -135,7 +135,7 @@ describe("UserUsageTable", () => {
     expect(rowCells(OWNER_BY_MODEL, "opus")).toEqual([
       "2,400",
       "$0.06",
-      "12.0k",
+      "12.0K",
     ]);
   });
 
@@ -154,7 +154,7 @@ describe("UserUsageTable", () => {
     expect(rowCells(OWNER_BY_PROJECT, "yepanywhere")).toEqual([
       "—",
       "$0.06",
-      "12.0k",
+      "12.0K",
     ]);
   });
 
@@ -174,7 +174,7 @@ describe("UserUsageTable", () => {
         users: [{ username: null, total: unpriced, lastWeek: unpriced }],
       }),
     );
-    expect(rowCells(OWNER_BY_MODEL, "qwen-local")).toEqual(["—", "—", "12.0k"]);
+    expect(rowCells(OWNER_BY_MODEL, "qwen-local")).toEqual(["—", "—", "12.0K"]);
   });
 
   it("omits every token line when nothing was charged", () => {
@@ -196,15 +196,6 @@ describe("UserUsageTable", () => {
   it("says nothing is recorded rather than reporting an empty span", () => {
     renderTable(report({ since: null, users: [] }));
     expect(screen.getByText(/Nothing recorded yet/)).toBeTruthy();
-  });
-});
-
-describe("formatTokenCount", () => {
-  it("is exact below ten thousand and abbreviated above", () => {
-    expect(formatTokenCount(0)).toBe("0");
-    expect(formatTokenCount(9999)).toBe("9,999");
-    expect(formatTokenCount(12_345)).toBe("12.3k");
-    expect(formatTokenCount(2_500_000)).toBe("2.5M");
   });
 });
 

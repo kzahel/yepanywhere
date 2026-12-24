@@ -4,16 +4,7 @@ import { useToastContext } from "../contexts/ToastContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
 import { activityBus } from "../lib/activityBus";
-
-function formatTokenCount(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(1)}M`;
-  }
-  if (tokens >= 1_000) {
-    return `${Math.round(tokens / 1_000)}K`;
-  }
-  return String(tokens);
-}
+import { formatTokenCount } from "../lib/formatTokenCount";
 
 export function CacheMissBillingToasts() {
   const { t } = useI18n();
@@ -30,7 +21,9 @@ export function CacheMissBillingToasts() {
       showToast(
         t("cacheMissBillingToast", {
           provider: record.provider,
-          tokens: formatTokenCount(record.wastedInputTokens),
+          tokens: formatTokenCount(record.wastedInputTokens, {
+            thousandsDigits: 0,
+          }),
         }),
         "error",
         {

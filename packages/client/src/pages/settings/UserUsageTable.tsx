@@ -10,6 +10,7 @@ import {
 import { useState } from "react";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useI18n } from "../../i18n";
+import { formatTokenCount } from "../../lib/formatTokenCount";
 import styles from "./UsersSettings.module.css";
 
 /**
@@ -52,15 +53,11 @@ export function formatActiveTime(ms: number, t: Translate): string {
 }
 
 /**
- * A token count for a table cell: exact under ten thousand, then thousands or
- * millions to one decimal, because the comparison between rows is the point
- * and nine significant digits of it do not help.
+ * Table cells are exact under ten thousand, then abbreviated, because the
+ * comparison between rows is the point and nine significant digits of it do
+ * not help.
  */
-export function formatTokenCount(tokens: number): string {
-  if (tokens < 10_000) return tokens.toLocaleString();
-  if (tokens < 1_000_000) return `${(tokens / 1_000).toFixed(1)}k`;
-  return `${(tokens / 1_000_000).toFixed(1)}M`;
-}
+const TABLE_TOKENS = { exactBelow: 10_000 };
 
 /** Dollars at a precision that still distinguishes two cheap sessions. */
 export function formatUsd(usd: number): string {
@@ -165,7 +162,9 @@ export function UserUsageTable({ report }: UserUsageTableProps) {
                             : undefined
                         }
                       >
-                        {raw > 0 ? formatTokenCount(raw) : NO_FIGURE}
+                        {raw > 0
+                          ? formatTokenCount(raw, TABLE_TOKENS)
+                          : NO_FIGURE}
                       </td>
                     </tr>
                   );
@@ -259,7 +258,10 @@ function UsageBreakdownTable({
               <td className={styles.usageNumber}>
                 {bucket.equivalentOutputTokens === null
                   ? NO_FIGURE
-                  : formatTokenCount(bucket.equivalentOutputTokens)}
+                  : formatTokenCount(
+                      bucket.equivalentOutputTokens,
+                      TABLE_TOKENS,
+                    )}
               </td>
               <td className={styles.usageNumber}>
                 {bucket.costUsd === null
@@ -267,7 +269,7 @@ function UsageBreakdownTable({
                   : formatUsd(bucket.costUsd)}
               </td>
               <td className={styles.usageNumber}>
-                {formatTokenCount(rawTokenCount(bucket.tokens))}
+                {formatTokenCount(rawTokenCount(bucket.tokens), TABLE_TOKENS)}
               </td>
             </tr>
           ))}

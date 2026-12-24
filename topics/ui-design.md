@@ -444,6 +444,12 @@ A copy control confirms on itself for two seconds (`COPIED_FEEDBACK_MS`).
 Copying again restarts the period. Use `CopyTextButton` or `CopyButton`, or
 `useCopiedFeedback` where the control needs its own markup.
 
+Token counts go through `formatTokenCount` (`src/lib/formatTokenCount.ts`):
+uppercase `K` and `M`, abbreviated from 1,000 with one decimal. A surface
+may drop the decimal on thousands where room is short, or keep more counts
+exact: user-usage cells do so below 10,000, and the cache-miss event table
+never abbreviates.
+
 **Dialogs.** `src/components/ui/Modal.tsx` is the modal surface: overlay,
 Escape through the layer stack, Android back (`closeOnBackGesture`),
 optional anchoring beside a trigger, a header with the title and close
