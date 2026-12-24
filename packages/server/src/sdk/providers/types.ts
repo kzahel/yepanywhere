@@ -483,6 +483,12 @@ export interface StartSessionOptions {
    * once no replay buffer of any backend can still hold it.
    */
   markOutputDelivery?: () => () => number | undefined;
+  /**
+   * Provider Host workers only: call as soon as this session's CLI is spawned,
+   * before awaiting anything. The CLI leads its own process group, so the host
+   * reaches it only by this pid if the worker dies during startup.
+   */
+  onProviderSpawned?: (pid: number | undefined) => void;
   /** Prepared YA host sandbox applied to every provider child for this session. */
   sessionSandbox?: SessionSandboxRuntime;
   /** Cloneable sandbox request used when a provider worker owns preparation. */

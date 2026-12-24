@@ -113,8 +113,8 @@ describe.concurrent("stopping a provider", { timeout: 30_000 }, () => {
           "tsx",
           "--input-type=module",
           "-e",
-          `const { spawnOpenCodeServer } = await import(${JSON.stringify(module.href)});
-           spawnOpenCodeServer(${JSON.stringify(standInCommand(cwd))}, { cwd: ${JSON.stringify(cwd)}, port: 0 });
+          `const { runOpenCodeServer } = await import(${JSON.stringify(module.href)});
+           runOpenCodeServer(${JSON.stringify(standInCommand(cwd))}, { cwd: ${JSON.stringify(cwd)} }, 0);
            process.stdin.once("data", () => process.exit(0));`,
         ],
         {

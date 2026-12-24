@@ -277,6 +277,7 @@ export class ProviderSessionOwner {
       nativeOwnerHost: this.nativeOwner.host(),
       observeNativeStore: (listener) => this.nativeOwner.observeStore(listener),
       markOutputDelivery: () => this.nativeOwner.markDelivery(),
+      onProviderSpawned: (pid) => this.reportProviderPid(pid),
       onAgentApiRead: (operation, _caller, input = {}) =>
         this.agentApi.read(operation, input),
       onAgentApiHttp: () => this.agentApi.http(),
@@ -1327,10 +1328,9 @@ export class ProviderSessionOwner {
     });
   }
 
-  private reportProviderPid(): void {
-    const session = this.session;
-    if (!session) return;
-    const pid = resolvedPid(session);
+  private reportProviderPid(
+    pid = this.session ? resolvedPid(this.session) : undefined,
+  ): void {
     if (!pid || pid === this.lastProviderPid) return;
     this.lastProviderPid = pid;
     this.emitSupervisor({ type: "providerPid", pid });

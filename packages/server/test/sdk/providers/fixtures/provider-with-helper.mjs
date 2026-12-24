@@ -1,7 +1,8 @@
 /**
  * Stands in for the `pi`, `opencode`, `claude` and `codex` CLIs in stop tests.
  * It starts a helper, writes both pids to `pids.json` in its working directory
- * and then answers enough of each protocol for a session to start. Both ignore SIGTERM unless STAND_IN_HONORS_SIGTERM
+ * and then answers enough of each protocol for a session to start, or nothing
+ * if STAND_IN_HANGS is set. Both ignore SIGTERM unless STAND_IN_HONORS_SIGTERM
  * is set. Both end by themselves after a minute, so no failed or interrupted
  * test can leave them running.
  */
@@ -35,7 +36,9 @@ await once(helper.stdout, "data");
 writeFileSync("pids.tmp", JSON.stringify([process.pid, helper.pid]));
 renameSync("pids.tmp", "pids.json");
 
-if (args[0] === "serve") {
+if (process.env.STAND_IN_HANGS) {
+  // The session never finishes starting.
+} else if (args[0] === "serve") {
   createServer((request, response) => {
     response.setHeader("Content-Type", "application/json");
     response.end(request.method === "POST" ? '{"id":"ses_stop"}' : "[]");

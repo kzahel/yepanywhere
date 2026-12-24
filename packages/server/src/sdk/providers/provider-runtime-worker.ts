@@ -238,6 +238,7 @@ async function main(): Promise<void> {
           onAgentApiHttp: hooks.onAgentApiHttp,
           nativeOwnerHost: hooks.nativeOwnerHost,
           markOutputDelivery: hooks.markOutputDelivery,
+          onProviderSpawned: hooks.onProviderSpawned,
           // The backend observes the store's summaries index and tells this
           // worker; on every attach it tells once more, for changes made
           // while no backend was attached.

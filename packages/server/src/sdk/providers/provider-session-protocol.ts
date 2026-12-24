@@ -80,6 +80,8 @@ export interface ProviderSessionStartHooks {
   observeNativeStore: (listener: () => void) => () => void;
   /** See `StartSessionOptions.markOutputDelivery`. */
   markOutputDelivery: () => () => number | undefined;
+  /** See `StartSessionOptions.onProviderSpawned`. */
+  onProviderSpawned: (pid: number | undefined) => void;
   onAgentApiRead: ApiReadPort;
   onAgentApiHttp: () => AgentApiHttpForward | undefined;
   onToolApproval: CanUseTool;

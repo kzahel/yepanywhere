@@ -44,7 +44,7 @@ import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
 import { openOpenCodeEventStream } from "./opencode-event-stream.js";
 import { isChildRunning, stopProcessTree } from "../../utils/processTree.js";
-import { spawnOpenCodeServer } from "./opencode-process.js";
+import { runOpenCodeServer } from "./opencode-process.js";
 import {
   execOpenCodeModels,
   selectOpenCodeBinary,
@@ -491,11 +491,7 @@ export class OpenCodeProvider implements AgentProvider {
 
     let serverProcess: ChildProcess;
     try {
-      serverProcess = spawnOpenCodeServer(opencodePath, {
-        cwd: options.cwd,
-        port,
-        password,
-      });
+      serverProcess = runOpenCodeServer(opencodePath, options, port, password);
     } catch (error) {
       return this.errorSession(
         `Failed to spawn OpenCode server: ${error instanceof Error ? error.message : String(error)}`,

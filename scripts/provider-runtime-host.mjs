@@ -1598,7 +1598,13 @@ export class ProviderRuntimeHost {
       Number.isInteger(message.pid) &&
       message.pid > 1
     ) {
-      this.rememberProviderProcessGroup(entry, message.pid);
+      if (entry.state !== "closing") {
+        this.rememberProviderProcessGroup(entry, message.pid);
+      } else if (isProcessGroupAlive(message.pid)) {
+        // A dying worker's report can follow its exit, after cleanup has
+        // already taken its targets.
+        await this.terminateGroup(captureProcessGroup(message.pid));
+      }
     }
   }
 

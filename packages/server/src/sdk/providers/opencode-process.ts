@@ -3,21 +3,20 @@ import { getLogger } from "../../logging/logger.js";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
   processTreeSpawnOptions,
-  signalProcessTree,
+  stopProcessTreeAtExit,
 } from "../../utils/processTree.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
+import type { StartSessionOptions } from "./types.js";
 
 /**
  * Start `opencode serve` on `port`; stop it with `stopProcessTree`. A password
  * marks a protected runtime, which also listens on loopback only.
  */
-export function spawnOpenCodeServer(
+export function runOpenCodeServer(
   opencodePath: string,
-  {
-    cwd,
-    port,
-    password,
-  }: { cwd: string; port: number; password: string | undefined },
+  options: Pick<StartSessionOptions, "cwd" | "onProviderSpawned">,
+  port: number,
+  password: string | undefined,
 ): ChildProcess {
   const log = getLogger();
   const server = spawnCliProcess(
@@ -31,7 +30,7 @@ export function spawnOpenCodeServer(
     ],
     {
       ...processTreeSpawnOptions,
-      cwd,
+      cwd: options.cwd,
       stdio: ["pipe", "pipe", "pipe"],
       env: stripYaControlPlaneCredentials({
         ...process.env,
@@ -44,7 +43,8 @@ export function spawnOpenCodeServer(
       }),
     },
   );
-  stopServerAtExit(server);
+  options.onProviderSpawned?.(server.pid);
+  stopProcessTreeAtExit(server);
   server.on("error", (error) => {
     log.debug({ error: error.message }, "OpenCode server process failed");
   });
@@ -61,26 +61,4 @@ export function spawnOpenCodeServer(
     );
   });
   return server;
-}
-
-const servers = new Set<ChildProcess>();
-
-function stopServersAtExit(): void {
-  for (const server of servers) signalProcessTree(server, "SIGTERM");
-}
-
-/**
- * Stop this server if YA's process exits first. It leads its own process
- * group, so ending ours does not end it, and the Provider Host learns its pid
- * only once the session has started; without this, a worker that ends during
- * startup could leave it running.
- */
-function stopServerAtExit(server: ChildProcess): void {
-  if (!server.pid) return;
-  if (servers.size === 0) process.on("exit", stopServersAtExit);
-  servers.add(server);
-  server.once("exit", () => {
-    servers.delete(server);
-    if (servers.size === 0) process.off("exit", stopServersAtExit);
-  });
 }

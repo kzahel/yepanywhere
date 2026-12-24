@@ -82,7 +82,7 @@
       "maxLines": 1844
     },
     "packages/server/src/sdk/providers/opencode.ts": {
-      "maxLines": 1895
+      "maxLines": 1891
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
       "maxLines": 1733

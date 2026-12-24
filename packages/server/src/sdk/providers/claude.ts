@@ -1735,8 +1735,7 @@ export class ClaudeProvider implements AgentProvider {
     const pathToClaudeCodeExecutable = resolveLocalClaudeCodeExecutable();
 
     if (USE_SPAWN_WRAPPER || sessionSandbox) {
-      // Local spawn wrapper: delegates to child_process.spawn but captures the
-      // SpawnedProcess reference so we can check liveness (exitCode) later.
+      // Launch here, not in the SDK, to keep the child for liveness checks.
       spawnClaudeCodeProcess = (spawnOpts) => {
         const diagnostics = claudeChildDiagnostics(
           options.routerLaunch,
@@ -1849,6 +1848,7 @@ export class ClaudeProvider implements AgentProvider {
           );
         });
 
+        options.onProviderSpawned?.(proc.pid);
         capturedProcess = proc;
         return ownedClaudeProcess(proc, spawnOpts.signal);
       };

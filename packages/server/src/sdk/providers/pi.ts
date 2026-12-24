@@ -30,6 +30,7 @@ import {
   isChildRunning,
   processTreeSpawnOptions,
   stopProcessTree,
+  stopProcessTreeAtExit,
 } from "../../utils/processTree.js";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -350,6 +351,7 @@ export class PiProvider implements AgentProvider {
           env: stripYaControlPlaneCredentials(process.env),
         },
       );
+      stopProcessTreeAtExit(proc);
       const client = new PiRpcClient(proc);
       const response = await client.request(
         { type: "get_available_models" },
@@ -561,6 +563,8 @@ export class PiProvider implements AgentProvider {
       );
     }
 
+    options.onProviderSpawned?.(proc.pid);
+    stopProcessTreeAtExit(proc);
     proc.stderr?.on("data", (chunk: Buffer) => {
       log.debug({ line: chunk.toString().trim() }, "pi stderr");
     });

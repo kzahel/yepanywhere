@@ -120,3 +120,24 @@ function hasProcessGroup(child: ChildProcess): boolean {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
+
+const stopAtExit = new Set<ChildProcess>();
+
+function stopTreesAtExit(): void {
+  for (const child of stopAtExit) signalProcessTree(child, "SIGTERM");
+}
+
+/**
+ * Ask a command's tree to exit if this process exits first; leading its own
+ * group, it no longer ends with ours. Best effort: nothing runs here when this
+ * process is killed, and nobody is left to force a tree that ignores SIGTERM.
+ */
+export function stopProcessTreeAtExit(child: ChildProcess): void {
+  if (!child.pid) return;
+  if (stopAtExit.size === 0) process.on("exit", stopTreesAtExit);
+  stopAtExit.add(child);
+  child.once("exit", () => {
+    stopAtExit.delete(child);
+    if (stopAtExit.size === 0) process.off("exit", stopTreesAtExit);
+  });
+}
