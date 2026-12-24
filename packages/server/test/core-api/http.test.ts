@@ -18,7 +18,7 @@ import {
   createConversationRead,
   createConversationFollow,
 } from "../../src/core-api/conversation.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
 import { describeBackingStore } from "../../src/core-api/backing-store.js";
 

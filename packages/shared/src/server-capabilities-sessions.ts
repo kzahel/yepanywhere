@@ -820,6 +820,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     id: CAPABILITY_ID_ALLOCATIONS.experimentalConversation.id,
     name: "experimental-simple-client-conversation",
     kind: "permanent",
+    retired: true,
     area: "sessions",
     introducedIn: "0.8.2",
     advertisement: {
@@ -827,29 +828,12 @@ export const SESSIONS_SERVER_CAPABILITIES = {
       index: CAPABILITY_ID_ALLOCATIONS.experimentalConversation.id,
     },
     description:
-      "Experimental bounded Conversation reads and snapshot subscriptions with an exact schema revision.",
+      "Retired in 0.15.2: experimental Conversation reads and subscriptions for the preview clients. ID reserved.",
     clientFallback:
-      "Show this source as update-required and offer its existing full client; send no experimental requests.",
-    serverContract: {
-      routes: [
-        "GET /api/experimental/conversation",
-        "GET /api/experimental/conversation/subscribe",
-      ],
-      requestFields: [
-        "apiRevision",
-        "subscriptionId",
-        "sessionId",
-        "maxMessages",
-        "anchorMessageId",
-        "query",
-      ],
-      responseFields: ["experimentalSimpleClientApiRevision"],
-      events: ["snapshot", "closed"],
-    },
+      "Send no experimental conversation requests; use the full client.",
     lifecycle: {
       kind: "permanent",
-      reason:
-        "The allocation remains reserved when the experimental API is promoted or retired.",
+      reason: "Cached preview clients can still ask about this allocation.",
     },
   },
   draftSync: {

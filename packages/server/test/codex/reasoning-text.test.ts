@@ -14,8 +14,8 @@ import {
   prepareConversation,
   selectConversation,
   serializeConversationSnapshot,
-} from "../../src/experimental/conversation-projection.js";
-import { readConversationFile } from "../../src/experimental/conversation-reader.js";
+} from "../../src/conversation/conversation-projection.js";
+import { readConversationFile } from "../../src/conversation/conversation-reader.js";
 import { normalizeThreadItem } from "../../src/sdk/providers/codex-item-conversion.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { readIssueTextBatch } from "../../src/sessions/issue-text-reader.js";

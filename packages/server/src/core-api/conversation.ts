@@ -7,8 +7,8 @@ import {
   FailureContentSchema,
   MediaContentSchema,
   SnapshotEnvelopeSchema,
-} from "@yep-anywhere/shared/experimental/simple-client.generated";
-import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
+} from "@yep-anywhere/shared/conversation-snapshot";
+import type { ConversationSubscriptions } from "../conversation/conversation-subscriptions.js";
 import { getLogger } from "../logging/logger.js";
 import { CoreApiError } from "./errors.js";
 

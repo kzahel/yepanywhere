@@ -2,71 +2,69 @@
 
 Topic: simple-client-api
 
-Status: The offline TypeScript/Kotlin contract, shared compiler, bounded live
-Conversation API, the multi-server web preview and the first Android Compose
-preview screen are implemented. The web preview is deliberate-entry only and the
-Compose screen opens from the existing multi-host home; indexed history
-acquisition, the SourceOverview operation review, representative cost
-measurements, and stable-contract promotion remain ahead. Partial-message token
-assembly and iOS are deferred.
+Status: The preview clients and their experimental wire API are retired
+(2026-12-24). The server-side Conversation backend they introduced is retained
+and serves the [v0 HTTP API](http-api-v0.md) conversation read and follow. This
+topic owns that backend's projection, subscription and acquisition rules; v0
+owns its public request and response contract.
 
-## Purpose and first consumers
+## Retained v0 backend
 
-YA should expose a small, transport-independent application API for basic
-clients. Each server interprets its own provider history and live activity and
-returns typed session summaries and a finished, condensed Conversation view.
-Clients should not need the existing web session reducer, provider event
-interpretation, compaction bookkeeping, or live/durable reconciliation.
+| Module | Owns |
+| --- | --- |
+| `packages/server/src/core-api/conversation.ts` | v0 queries, response schema, cursors, deadlines and clamping |
+| `packages/server/src/conversation/conversation-subscriptions.ts` | One shared, reference-counted source and projection per session and scope |
+| `packages/server/src/conversation/conversation-projection.ts`, `conversation-groups.ts` | Grouping, window selection and byte limits |
+| `packages/server/src/conversation/provider-conversation-source.ts`, `conversation-source.ts`, `live-rows.ts`, `pi-live-handoff.ts` | Native history joined with a managed process's live rows |
+| `packages/server/src/conversation/conversation-acquisition.ts`, `conversation-reader.ts` | Bounded standalone Claude/Codex file reader |
+| `packages/server/src/sessions/conversation-window.ts` | Newest whole-record window within the source budget |
+| `packages/shared/src/conversation-snapshot.ts` | Zod schemas, types and bounds for the snapshot between the owner and v0 |
 
-The first consumer is a minimal experimental web client for rapid iteration.
-It connects to multiple YA servers from its first useful slice and experiments
-with sidebar grouping by machine, project, and issue. It should be testable at
-an unlisted URL on `latest.yepanywhere.com` through the existing Latest release
-pipeline. Kotlin/Compose follows closely in small vertical slices and helps
-shape the same contract before it stabilizes. iOS is deferred until a later,
-separately scoped transport and client effort.
-React Native is not the chosen mobile direction.
+The snapshot is an in-process contract, not a wire API. Its schemas are written
+by hand: the JSON Schema source and TypeScript/Kotlin generator were removed
+with the last Kotlin consumer. The envelope still carries the preview's
+`simple-client-spike-1` marker because the envelope counts toward the 256 KiB
+limit, so dropping it would move where v0 trims an oversized window.
 
-The web demo is a real API consumer with its own small state machine. Shared
-transport/authentication primitives and design tokens may be reused, but
-importing the existing session-detail machinery would defeat this experiment.
-Shipping Android and iOS remains the product outcome; the demo is not a new
-full-web rewrite prerequisite.
+## Retired previews
 
-Implementation sequence and unresolved decisions live in
-[`docs/tactical/130-simple-client-api-and-three-client-demo.md`](../docs/tactical/130-simple-client-api-and-three-client-demo.md).
+Removed 2026-12-24 with maintainer authorization ("we dont need the
+experimental uis, but we do need the v0"):
 
-## Relationship to existing work
+- `/-/preview` in the server-served and remote web bundles, with its controller,
+  local SSE connection and grouping experiments;
+- `GET /api/experimental/conversation`, its `/subscribe` SSE route and the
+  WebSocket channel of the same name. The paths are now unknown routes, and the
+  channel gets the ordinary unknown-channel answer;
+- the Android preview models and the conversation binding in its connection
+  manager, plus the matching reconnect case in the shared Rust core.
+
+Capability `experimental-simple-client-conversation` keeps permanent ID 69 and
+is marked retired; servers no longer advertise it or
+`experimentalSimpleClientApiRevision`. A cached preview client therefore
+reports that the server needs an update and sends no experimental request.
+
+Plan 130 keeps the
+[design and verification history](../docs/tactical/130-simple-client-api-and-three-client-demo.md).
+A future simple client should start from v0, not from these routes.
+
+## Related work
 
 - [Provider history facts and queries](provider-history-facts.md) supplies the
   proposed source-fact/query architecture and full consumer inventory for
-  indexed acquisition. It connects the implemented Claude durable index and
-  Codex windows to forward ingestion without making a shared runner a
-  prerequisite for Conversation reads.
-- [Portable transcript compiler](portable-transcript-compiler.md) supplies the
-  server-ingest and semantic-projection direction. The internal web compiler
-  is useful source material, not the new wire schema. For these consumers,
-  projection runs on the server; a client-bundled compiler is not a prerequisite.
+  indexed acquisition.
+- [Portable transcript compiler](portable-transcript-compiler.md) owns the
+  semantic compiler that the projection shares with the web client.
 - [Conversation view](conversation-view.md) owns the meaning of condensed
   content: user/agent prose, media, important failures, and summarized activity.
-- [Source transport](source-transport.md),
-  [source runtimes](client-source-runtime-topology.md), and the landed
-  [multi-host monitor](../docs/tactical/066-multi-host-monitor-coexistence-harness.md)
-  provide reusable connection ownership and coexistence evidence. Reuse from the
-  monitor is transport/lifecycle, not its full existing summary data model.
-- [Android multi-host](../docs/tactical/084-android-native-multi-host-runtime.md)
-  and [mobile pairing](mobile-server-pairing.md) supply existing native
-  connection ownership. An API redesign is not a reason to rewrite crypto.
-- [Issue/session associations](issue-session-associations.md) owns association
-  discovery, canonical references, feature enablement, and coverage.
 
-## Server and client responsibilities
+## Server responsibilities
 
 Each YA server owns provider reads, stable YA session identity, live/durable
 reconciliation, message grouping, activity summaries, failure classification,
 media references, and the selection of a bounded conversation window. Its
-existing provider-native history remains authoritative. A new canonical shadow
-transcript or event-sourced database is not a prerequisite.
+existing provider-native history remains authoritative; there is no shadow
+transcript.
 
 For a stored session binding, Conversation subscriptions and returned snapshots
 keep the YA id. Native acquisition and Codex reference-backed ancestry use the
@@ -82,102 +80,41 @@ missing native source cannot fall back to a same-string ambient conversation.
 Closing the source cancels catalogue resolution before it can acquire further
 native work. Native catalogue rows and provider transcripts remain unchanged.
 
-Each client owns its saved-server catalog, source-scoped connection demand,
-aggregation, sidebar grouping, selected session, scroll state, and later local
-draft/action state. A screen consumes typed models and a small client API;
-transport or provider conditionals do not belong in the renderer.
-
 Server computations must follow [architecture mandates](architecture-mandates.md):
-shared keyed work, bounded acquisition, no transcript scan per sidebar render,
-no refetch per provider token, and subscription teardown after the final owner
-leaves. Moving interpretation server-side must not multiply full-history work
-by the number of connected clients.
+shared keyed work, bounded acquisition, no refetch per provider token, and
+teardown after the final consumer leaves.
 
-## Proposed data boundary
+## Window and content rules
 
-The first schema review should cover these semantic families without assuming
-these are final type or operation names:
-
-| Family | Required meaning |
-| --- | --- |
-| Source overview | Server display facts, projects, session summaries, attention, freshness and coverage |
-| Session summary | YA session identity, source-local project reference, title, provider, activity, latest text preview, pending-input state, and issue references where available |
-| Conversation | Ordered user/agent messages with stable IDs, structured content, compact activity, important failures, current session state, and pending requests |
-| History coverage | Whether earlier messages exist, whether the returned window is complete for the request, and explicit content/payload limits |
-| Subscription delivery | An authoritative initial state, ordered subsequent delivery, and a defined snapshot recovery/reset path |
-| Actions, later | Explicit request identity, acceptance/failure outcome, and action eligibility for reply, stop, and question answering |
-
-Message limits count logical user-visible user or agent messages, not provider
-events, stream chunks, tool calls, or ambiguous "turns". Streaming growth of one
-message does not consume another slot. The spike groups consecutive agent prose
-and activity associated with a user submission into one agent message, preserving
-failures and prose order. Synthetic producer tests now cover system boundaries, orphan agent history and
-interrupted responses; real reader/live continuity remains an integration gate.
-Pending requests and current session status remain available even when the
-message that originated them is outside the requested window.
-
-The [offline contract spike](../packages/shared/contracts/README.md) selects
-JSON Schema with a deterministic TypeScript/Zod and Kotlin/org.json emitter.
-It defines tagged content, string identities, timestamps, explicit nulls, errors,
-and generated opaque unknown-kind fallbacks. Both decoders consume the same
-serialized examples. Swift generation/decoding is future iOS work. This native
-decoding evidence does not yet establish a live producer or UI.
-
-Media travels by authenticated, source-scoped reference rather than inline
-unbounded payloads. Counts and serialized bytes both have limits, including a
-defined representation and recovery path for an oversized individual message.
-Unknown visible content gets an explicit safe fallback; unsupported pending
-actions cannot acquire an unexplained native approval button.
-
-## Simple history and synchronization
-
-A basic consumer asks for the latest `maxMessages` and may never browse older
-history. Older history is an optional explicit operation, expressed to screen
-code as "show earlier messages". Provider offsets, compaction boundaries,
-prefix-fact folds, and raw replay cursors stay on the server or below the
-small client facade.
-
-The first candidate is an authoritative snapshot on subscription and after
-recovery, with coalesced replacement snapshots for a small bounded window.
-An expanded window can likewise replace client data using stable message IDs
-to preserve the reading anchor. This is a candidate to measure, not a promise
-to resend the whole window on every token. Bounded row updates may be needed;
-their reducer must remain small and have snapshot recovery.
-
-The selected history rule applies the existing two-compaction session-detail
-scope first, groups messages, then selects the `maxMessages` tail within it.
-The client facade defaults to 20; the explicit request count is 1–100. Coverage
-separates earlier content inside that scope from older content beyond it
-(`yes`/`no`/`unknown`). A complete requested tail does not mean complete history.
-Count/scope limits, unavailable content and truncation are explicit; no new API
-bypasses the existing scope or changes the present web API contract.
-
-The candidate query uses `anchorMessageId: null` to follow the latest tail.
-A fixed anchor is the newest included message while expanding earlier history;
-new messages do not evict it. An unavailable anchor produces an explicit error.
-Every query/reconnect/reset gets a fresh binding ID, and replacement snapshots
-carry increasing sequence numbers within that binding. Clients reject old
-bindings and stale sequences. The schema does not implement atomic handoff,
-continuity recovery, or cancellation; those still need live evidence.
-
-The spike records concrete gate-2 budgets for 200 ms coalescing, encoded bytes,
-projection latency, shared computation across subscribers and teardown. Those
-are acceptance thresholds to measure during server implementation, not a
-performance claim established by offline payload decoding.
+- Message limits count logical user-visible user or agent messages, not provider
+  events, stream chunks, tool calls or turns. A message is one user submission
+  or the agent response associated with it, and streaming growth of one message
+  does not consume another slot.
+- The compaction scope applies first, then grouping, then the `maxMessages` tail
+  within it. The defaults are two compactions and 20 messages.
+- `anchorMessageId: null` follows the latest tail. A fixed anchor is the newest
+  included message while the count grows; new messages do not evict it, and an
+  unavailable anchor is an explicit error rather than a jump to the tail.
+- Coverage keeps its units separate: `earlierInScope`, `earlierOutsideScope`
+  (`yes`/`no`/`unknown`; never scan older history just to settle an unknown),
+  `completeForRequest` and `limitedBy`. A complete tail is not complete history.
+- Content and pending requests are open unions. A malformed known kind rejects;
+  an unknown kind is kept whole and never interpreted. Pending requests are
+  read-only.
+- Text bounds count Unicode code points. Count bounds alone do not bound bytes,
+  so the encoded snapshot has its own 256 KiB limit.
 
 ## Implemented projection checkpoint (2026-09-12)
 
-The internal producer now compiles normalized active-branch messages into the
-experimental Conversation contract. The reusable semantic compiler, structural
+The internal producer compiles normalized active-branch messages into the
+Conversation snapshot. The reusable semantic compiler, structural
 message/row types and parsers live under `packages/shared/src/transcript`; the
 web client retains its cache, reconciliation, rendering and DOM adapters. Both
 consumers use the same tool pairing, failure classification and shell folding.
-No experimental route or capability is advertised by this checkpoint.
 
 Preparation and window selection are separate. One prepared source revision can
 serve multiple `maxMessages`/anchor requests without compiling again. This is
-pure reuse evidence, not an implemented subscription owner or live fan-out
-benchmark. The producer reuses the existing server compaction selector before
+pure reuse, not a live fan-out benchmark. The producer reuses the existing server compaction selector before
 compilation and grouping. Intake is capped at 10,000 normalized records and
 8 MiB for the scoped input; over-budget input produces `unavailable`. The caller
 must acquire bounded data and provide honest source coverage. This function
@@ -229,21 +166,19 @@ Observable projection rules:
   `sourceBlockIndex`, not from parsing a composed row identifier, so merged
   unsupported blocks keep their position if the identifier format changes.
 
-The Claude/Codex fixtures are now exact native-input producer outputs consumed
-by TypeScript and Kotlin tests. Adapter replay also verifies grouped identities,
-prose, counts and failure metadata after fixture assembly supplies the recorded
-user IDs and coalesces repeated normalized snapshots. The adapter recordings do
-not contain YA's input queue; this does not prove a live queue/reader merger.
-Synthetic tests cover growth, interruption, scope cuts, fixed anchors, missing
-results, unknown content and count/byte limits. The wider web regression suites
-continue to exercise the extracted core through the existing web adapter.
+The Claude/Codex fixtures under `packages/shared/test/fixtures/conversation-snapshot`
+are exact native-input producer outputs. Adapter replay also verifies grouped
+identities, prose, counts and failure metadata after fixture assembly supplies
+the recorded user IDs and coalesces repeated normalized snapshots. The adapter
+recordings do not contain YA's input queue; this does not prove a live
+queue/reader merger. Synthetic tests cover growth, interruption, scope cuts,
+fixed anchors, missing results, unknown content and count/byte limits.
 
 ## Subscription-owner checkpoint (2026-09-12)
 
-The internal `ConversationSubscriptions` service now owns reference-counted
-per-session/acquisition-scope acquisition and projection. The live-operation checkpoint below
-now connects it to bounded native acquisition and experimental transport routes.
-This remains an experiment, not a shipped mobile client.
+The internal `ConversationSubscriptions` service owns reference-counted
+per-session/acquisition-scope acquisition and projection. Every v0 read and
+follow is one of its consumers.
 
 - Consumers of one session join one source lease and one in-flight read and
   compilation. A source installs invalidation observation before its initial
@@ -255,7 +190,7 @@ This remains an experiment, not a shipped mobile client.
   Initial delivery uses sequence zero; only changed deliveries advance it.
 - Last-consumer removal aborts acquisition, clears scheduled work, closes the
   lease and drops the prepared projection. Late opens are immediately closed;
-  late reads cannot publish. Server shutdown also closes transport bindings.
+  late reads cannot publish. Server shutdown also closes every consumer.
   Failed consumers are removed without blocking healthy peers. Source failures
   yield a bounded `unavailable` view and have no timer-driven retry loop.
 - One service instance admits at most 16 source leases and 128 consumers.
@@ -269,39 +204,14 @@ This remains an experiment, not a shipped mobile client.
   The service's `read` callback is not authorization for a full transcript read.
 
 Deterministic tests cover ten consumers sharing one compilation, invalidation
-races, changing and unchanged snapshots, reconnect bindings, source failure,
-transport failure, admission, pending-open/read cancellation, queued timer
+races, changing and unchanged snapshots, source failure, consumer failure, admission, pending-open/read cancellation, queued timer
 teardown and synchronous reconnect during abort. Real provider-loop queue/prefix
 continuity and representative latency/bytes measurements remain gates.
 
 ## First live-operation checkpoint (2026-09-12)
 
-The maintainer approved the exact optional contract in tactical 130 on
-2026-09-12. The server mounts `GET /api/experimental/conversation` and
-`GET /api/experimental/conversation/subscribe`. The latter is also the existing
-plain/encrypted WebSocket `subscribe` channel. All use the existing authentication;
-no alternate authentication or provider transcript store is introduced.
+The transport half of this checkpoint is retired; its acquisition rules remain.
 
-- HTTP parameters are `apiRevision`, `subscriptionId`, `sessionId`,
-  `maxMessages` (whole decimal 1–100) and optional `anchorMessageId`.
-  WebSocket subscriptions carry `apiRevision`, `subscriptionId` and generated
-  `query`. Revision mismatch returns 409 before source acquisition; malformed
-  binding/count returns 400. Replay cursors have no meaning on this channel.
-- Capability `experimental-simple-client-conversation` has permanent ID 69 and
-  is optional, never semver-implied. `/api/version` advertises
-  `experimentalSimpleClientApiRevision: "simple-client-spike-1"` with it.
-  TypeScript and Kotlin request helpers require both before making experimental
-  calls. Missing support and revision mismatch are distinct source-scoped
-  results; existing full-client navigation remains the UI fallback.
-- Each binding starts at sequence zero. SSE event `snapshot` and WebSocket
-  event type `snapshot` carry the identical generated envelope. WebSocket
-  server teardown emits `closed`; SSE closes its body. HTTP one-shot demand,
-  request abort, SSE cancellation, WebSocket unsubscribe and app shutdown all
-  release ownership. A slow SSE reader retains at most one queued frame and one
-  pending replacement, so it can skip intermediate sequence values. A one-shot
-  read that receives no snapshot within 30 seconds answers 503 and releases its
-  demand, so a source that opens but never publishes cannot hold the request
-  open until the client gives up.
 - Native acquisition resolves an unambiguous session through the retained
   catalog and reuses the existing Claude active-branch and Codex normalizers.
   Acquisition scans at most 256 MiB / 100,000 physical records with 64 KiB
@@ -363,235 +273,18 @@ no alternate authentication or provider transcript store is introduced.
   Activity/file observation can retry an unavailable source; absence of new
   evidence creates no retry timer.
 
-The TypeScript and Kotlin binding helpers reject duplicate/out-of-order frames,
-old subscription IDs, closed bindings and mismatched client-owned source IDs.
-Android's one-shot consumer uses the existing foreground connection lease and
-generated decoder. It does not alter native subscription replay semantics.
-At that checkpoint neither a web preview page nor a Compose preview screen was
-mounted, and live native subscription/reconnect integration, raw token assembly,
-provider-indexed tail acquisition, and real provider-loop identity continuity
-were open follow-ups. Both previews are recorded in the sections below.
-
-## Transport bindings
-
-Application operations and payload meanings are independent of framing:
-
-- HTTP can deliver reads and actions, with SSE for subscriptions.
-- Plain WebSocket can carry requests and subscriptions.
-- Existing authenticated encrypted WebSocket/relay connections can carry the
-  same operations and payloads.
-
-SSE is server-to-client; its actions need an accompanying request transport.
-Every binding must preserve authorization, cancellation, recovery, and error
-meanings. Existing endpoint selection and SRP/NaCl behavior stay authoritative.
-The first hosted proof needs encrypted WebSocket; adapters can land in sequence,
-but the contract must not depend on that binding or require every client to
-implement every transport.
-
-## Multi-server identity and sidebar experiments
-
-A source is explicit in every client operation and entity key. Use a client
-saved-profile/source key plus the server's YA session/project ID; equal IDs on
-two servers must remain distinct. A server response need not echo a client-only
-profile ID. Machine filtering and grouping are presentation state, not a global
-connection switch. Healthy sources stay useful when another source is loading,
-offline, incompatible, revoked, or requires sign-in.
-
-Do not identify a machine by its display name, relay username, or shared SRP
-credentials. Do not add a public installation ID as an implicit requirement.
-Route continuity follows the existing pairing/source contracts; independent
-saved profiles are not automatically deduplicated.
-
-Server data supplies facts and relationships; clients arrange them. The first
-demo should support switching these strategies without a new server endpoint:
-
-- **Machine:** source, then its sessions or projects.
-- **Project:** source-local project groups, with source badges. Cross-machine
-  project merging needs an explicit mapping or authoritative repository identity;
-  matching basenames or filesystem paths alone is insufficient.
-- **Issue:** canonical tracker identities collect associated sessions, retaining
-  source badges. Equal short keys on different tracker sites remain distinct.
-  A session can appear under several issues while sharing one selected-session
-  identity. Unassociated sessions remain reachable.
-
-Grouping preferences belong to the client. Coverage must distinguish "no known
-association" from disabled, unsupported, partial, or unavailable indexing.
-The new API must reuse permitted server association discovery; opening this
-demo must not silently enable Issues & PRs or trigger tracker requests. Audit
-the existing viewed-window capture path so the new API does not accidentally
-bypass discovery that currently happens during ordinary session reads.
-
-## Experimental hosting and compatibility
-
-All new API URLs begin with `/api/experimental/`. This explicitly marks an
-iteration surface rather than a promoted, supported public contract. Operation
-names, payload shapes, and behavior may change incompatibly during the
-experiment; publishing preview builds does not freeze them. Requests carried
-over WebSocket or encrypted WebSocket retain the same experimental operation
-identity. This namespace is separate from the web demo's entry URL.
-
-Generated models and fixtures still describe each experimental revision
-precisely. Preview clients and servers must detect unsupported revisions and
-show a source-scoped preview-version mismatch rather than misinterpret data.
-Experimental revisions identify compatible builds; they do not promise a
-long-term version-support policy or a permanent fallback for every experiment.
-The existing supported API retains its compatibility obligations.
-
-Before published mobile apps rely on this as their supported API, explicitly
-promote the contract out of `/api/experimental/`: choose its stable namespace
-and any public versioning scheme, document compatibility/support policy, and
-define the preview-to-stable client/server transition. A versioned stable URL
-is a candidate, not a decision already made. Generated types alone do not
-constitute promotion.
-
-Use an unlisted route in the reserved `/-/` namespace on the existing Latest
-origin; the exact path is a deployment detail to settle with the demo. The URL
-is a discoverability choice, not a credential. Each source still requires its
-ordinary authentication. Keep the demo absent from ordinary navigation and
-avoid changing the main app's startup, persistent settings, or service-worker
-behavior. Demo preferences should have their own storage namespace.
-
-Extend the existing
-[`latest-remote-client.yml`](../.github/workflows/latest-remote-client.yml)
-build/deployment path, preserving exact-CI-commit publication and previous
-asset-generation retention. Hosted preview code does not change the signed,
-bundled trust model selected for production native apps.
-
-The experimental API is additive and needs a capability and supported-revision
-check that distinguish its presence from schema compatibility.
-Proposed older-server behavior is a source-scoped "preview API requires a server
-update" state with an explicit route to the existing full client. Other sources
-continue working. The demo makes no new API request before support is known;
-it does not import the old transcript reducer as a hidden compatibility layer.
-
-The [compatibility review](server-capabilities.md#minimum-compatibility-horizons)
-must settle the release corpus, exact operations/events, gate, and fallback
-before implementing the wire contract. "v2" is the working name for this new
-surface, not approval to raise the existing web client's compatibility floor.
-
-
-## First web preview (2026-09-12)
-
-The remote bundle exposes `/-/preview` outside the ordinary `RemoteApp` session
-runtime. The path is unlisted; it still uses saved authenticated hosts. Latest
-receives it through the normal remote build/deployment pipeline, with no separate
-preview service or auth scheme. Local validation does not itself deploy Latest.
-
-The server-served web bundle also exposes `/-/preview`, for example
-`http://localhost:3400/-/preview`. It runs outside the full App runtime and
-automatically includes the serving origin as one local source. It uses the
-existing same-origin JSON reads and experimental Conversation SSE endpoint with
-browser cookie authentication; no saved pairing, remote-access setup, or relay
-is needed. A protected server shows a sign-in link to its ordinary login page,
-preserving the preview path and session selection for the return navigation.
-Local mode ignores saved remote hosts and inclusion preferences, defaults to
-None (recent activity), and omits Add machine, inclusion checkboxes, and machine
-grouping. It retains status, Refresh, project/issue grouping, and local full-app
-handoffs. This is the browser entry point; desktop-token-only authentication is
-not supplied to native EventSource streams.
-
-The local connection owns and cancels its pending reads and SSE subscriptions
-on refresh, route exit, or disposal. An SSE error closes the stream rather than
-allowing EventSource to retry the same binding implicitly. Reconnect creates a
-new subscription identity and sequence-zero snapshot. Closed bindings ignore
-late events. The saved-host remote preview keeps its own connection behavior.
-
-The independent preview controller owns saved-host connections, capability and
-exact revision checks, a small source-scoped session catalog, and one selected
-Conversation binding. It reuses the monitor's saved-session connection primitive
-and relay mux socket pool, not its data model. Hosts start excluded unless the
-preview's own local preference includes them. Inclusion preferences use
-`yep-experimental-preview-sources`; selection uses source/session URL query
-parameters. A selected source from the URL is included on reload.
-
-Discovery temporarily adapts `GET /api/sessions?limit=50` to identity, title,
-activity timestamp, and project metadata. This is a bounded legacy-catalog bridge,
-not a SourceOverview implementation or an additional experimental contract.
-Refresh is explicit; opening/grouping a sidebar does not read transcripts.
-Project groups retain their
-machine identity. Issue groups merge canonical issue identities across machines;
-unassociated rows stay source-scoped. Switching grouping neither reconnects nor
-changes the selected Conversation binding.
-
-“None (recent activity)” shows one flat list across included machines, newest
-session `updatedAt` first, with machine labels and no group headings. Equal
-timestamps retain source/catalog order; missing or invalid dates sort last.
-Ordering uses the last explicitly fetched catalog, not raw token activity or
-the time a machine connected. Machine grouping remains the initial default.
-
-Issue associations use the existing optional capability, settings read, and
-DB-only issue search by session ID. Disabled discovery stays disabled. Enabled
-sources read at most ten saved links for each of at most fifty catalog sessions,
-with three requests in flight per source. Coverage is explicitly partial even
-when all these reads succeed; disabled, unsupported and unavailable are separate
-states. The preview never writes issue settings or confirms or discovers links.
-Provider catalog eligibility remains governed by
-[session catalog observation](session-catalog-observation.md); a legacy catalog
-row does not guarantee that a provider is enrolled for retained acquisition.
-
-The initial Conversation window is twenty logical messages. Show more expands
-by twenty, up to one hundred, anchored at the last currently included message;
-Latest returns to the live tail. Coverage limitations remain visible. Renderers
-show plain text (including literal Markdown source), condensed tool activity,
-failures and media placeholders. Unknown variants have safe visible fallbacks;
-opaque payloads are never rendered. Pending requests are read-only with a full
-session handoff. Partial assistant text/token assembly is deferred; finalized
-message snapshots and activity changes update live.
-
-Expired authentication shows a source-scoped sign-in action. Unavailable or
-incompatible sources offer their existing full client, retaining the saved relay
-identity or direct deployment base. Direct handoffs require the known `/api/ws`
-endpoint shape; an unrecognized endpoint falls back to explicit sign-in.
-
-Connection and stream failure stops updates for that source; a retained view is
-visibly stale. Refresh/reconnect is explicit, uses a fresh binding ID and accepts
-sequence zero again. Stale or cross-source frames cannot replace current content.
-Excluding a host, changing selection, or leaving the route releases its owned
-subscriptions/connections. No background polling or automatic retry loop remains
-when the page closes. Missing capability/revision metadata requires a server
-update; a different revision reports a mismatch. Neither sends experimental
-requests, and healthy peers remain usable.
-
-
-## First Android preview (2026-09-12)
-
-The existing multi-host Compose home now opens a native Conversation activity
-from each session card. Its selected `(profileId, sessionId)` owns the same
-experimental contract through the shared native connection manager. Home summary
-catalog/grouping remains the existing adapter; SourceOverview is still a later
-operation review. The generated schema and API revision are unchanged.
-
-The screen follows the web preview's history limits, plain text rendering,
-condensed activity, failure/media placeholders and opaque unknown fallbacks.
-Pending requests are informational; the full session handles interaction.
-Visibility owns and releases its lease, capability checks precede subscription,
-and reconnect creates a new binding with sequence zero. Conversation bindings
-are deliberately excluded from the connection manager's ordinary event replay.
-Stale snapshots remain marked until replacement; no token assembler is added.
-
-Full-session handoff retains the selected direct deployment or relay URL and
-identity. Direct links use the external browser; relay links use the configured
-full web client with its separate sign-in. An explicit relay login is allowed to
-redirect only when the live connection matches both requested identity and URL,
-including connections without Remember me. No native credentials cross into the
-WebView. An unsupported direct endpoint shape has no guessed handoff URL.
-
-The [tactical checkpoint](../docs/tactical/130-simple-client-api-and-three-client-demo.md#first-android-compose-preview--2026-09-12)
-records AVD evidence and the remaining deployed/physical-device boundaries.
-
-
 ## Native reader integration — 2026-11-14
 
 Production Conversation observations now acquire normalized Claude/Codex windows
-through the app's existing native readers. The standalone experimental file
-reader retains its documented scan/cache limits for direct diagnostic callers.
+through the app's existing native readers. The standalone file
+reader (`conversation-reader.ts`) keeps the scan/cache limits above as the source
+module's default and in tests; the app always supplies the native readers.
 Provider acquisition completes branch/lineage normalization before selecting a
 bounded suffix; oversized rows become explicit unavailable content and source
 budget omissions remain incomplete coverage. Projection and output limits stay
-unchanged. The optional internal compaction scope is 1–20, default two; ordinary
-experimental clients still request two. Observations are shared by session and
+unchanged. The internal compaction scope is 1–20, default two. Observations are shared by session and
 applied scope, with the existing global source/subscription ceilings and final
-consumer teardown. v0 additionally exposes requested/applied limits and clamping
+consumer teardown. v0 exposes requested/applied limits and clamping
 through its own JSON coverage contract.
 
 The native reader may still scan complete history or finish an already started

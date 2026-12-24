@@ -209,16 +209,20 @@ Status: pending (Wave 3)
 
 ### 10 — Remove experimental conversation preview UIs and promote v0 Core API backend
 
-Status: pending (Wave 3)
+Status: implemented 2026-12-24 (Wave 3); review, E2E and merge pending
 
 - Maintainer-authorized 2026-12-24.
-- Remove `/-/preview`, `ConversationPreviewPage.tsx`,
-  `packages/client/src/lib/experimental/`,
-  `packages/server/src/routes/experimental-conversation.ts`,
-  `conversation-relay.ts`, Android `experimental/` preview code, the 2 preview
-  E2E specs, `benchmark-simple-client.mjs`, and unused Kotlin codegen.
-- Retain and promote the backend modules consumed by `core-api/conversation.ts`
-  and `sessions/conversation-window.ts` out of `experimental/`.
+- Removed `/-/preview` and its client state machine, the
+  `/api/experimental/conversation` HTTP, SSE and WebSocket operations, the
+  Android preview models and connection binding, the shared Rust core's
+  reconnect case for that channel, the 2 preview E2E specs,
+  `benchmark-simple-client.mjs`, and the JSON Schema with its TypeScript/Kotlin
+  generator. Capability ID 69 stays reserved and is marked retired.
+- Promoted the backend that `core-api/conversation.ts` consumes to
+  `packages/server/src/conversation/`, and its schemas to the hand-written
+  `packages/shared/src/conversation-snapshot.ts`.
+- v0's OpenAPI document, help text and conversation follow results over the
+  recorded Claude/Codex captures are byte-identical before and after.
 
 ### 11 — Plan 058 hub splits & crisp diagnosed `gaps/` fixes
 

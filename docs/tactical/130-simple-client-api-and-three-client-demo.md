@@ -4,7 +4,14 @@ Topic: simple-client-api
 Topic: portable-transcript-compiler
 Topic: client-source-runtime-topology
 
-Status: Offline TypeScript/Kotlin contract, shared compiler and bounded live
+Status: **Closed 2026-12-24.** The web and Android previews, the experimental
+routes and the schema generator were removed
+([plan 210](210-end-of-year-housecleaning-burndown.md) Slice 10). The server
+backend remains for v0 and is documented in the
+[owning topic](../../topics/simple-client-api.md). Everything below is history,
+and paths it names may no longer exist.
+
+Earlier status: Offline TypeScript/Kotlin contract, shared compiler and bounded live
 Conversation API implemented 2026-09-12. The first deliberate-entry multi-server
 web preview is implemented at `/-/preview`; browser validation is recorded in the
 checkpoint below. The Android Compose preview and direct-server AVD proof are
@@ -72,7 +79,7 @@ grouping and limits using actual user/agent exchanges; do not expose `turns` as
 the count unit. Enumerate null/absence, unknown variants, IDs, timestamps,
 errors, source ownership, and maximum payload behavior.
 
-The [contract spike](../../packages/shared/contracts/README.md) selects JSON
+The contract spike (`packages/shared/contracts/README.md`, now in Git history) selects JSON
 Schema with a small deterministic TypeScript/Zod and Kotlin/org.json emitter.
 Both targets compile and decode the same serialized examples, including unknown
 variants and malformed-known rejection. No Swift evidence is required now.
@@ -322,7 +329,7 @@ No new canonical transcript store is authorized.
 
 ## Remaining decisions and next action
 
-The [spike record](../../packages/shared/contracts/README.md) owns the concrete
+The spike record (`packages/shared/contracts/README.md`, now in Git history) owns the concrete
 candidate and its evidence limits. Gate 1's offline decoding work is complete;
 the first live operation/capability review was approved and implemented. The
 remote web preview now consumes Conversation snapshots from multiple servers.
@@ -394,7 +401,7 @@ unverified by this checkpoint.
 
 ### First web preview
 
-The [owning topic](../../topics/simple-client-api.md#first-web-preview-2026-09-12)
+The [owning topic](../../topics/simple-client-api.md#retired-previews)
 records the route, transitional legacy catalog adapter, saved-host lifecycle,
 grouping rules, issue coverage, history controls and safe renderer behavior.
 `/-/preview` mounts outside the full session runtime in the remote bundle.

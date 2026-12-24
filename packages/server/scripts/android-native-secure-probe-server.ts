@@ -181,7 +181,6 @@ const wss = new WebSocketServer({ noServer: true });
 const {
   app: yaApp,
   supervisor,
-  conversationSubscriptions,
   disposeSessionReaders,
   stopNotifications,
   focusedSessionWatchManager,
@@ -306,7 +305,6 @@ const wsHandler = createWsRelayRoutes({
   remoteAccessService,
   remoteSessionService,
   securityClientService,
-  conversationSubscriptions,
   focusedSessionWatchManager,
   projectGlossarySubscriptionManager,
   attachmentStagingService,
@@ -387,7 +385,6 @@ if (relayUrl) {
     remoteAccessService,
     remoteSessionService,
     securityClientService,
-    conversationSubscriptions,
     focusedSessionWatchManager,
     projectGlossarySubscriptionManager,
     attachmentStagingService,

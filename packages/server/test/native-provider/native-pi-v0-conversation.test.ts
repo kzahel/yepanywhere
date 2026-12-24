@@ -9,8 +9,8 @@ import { nativeSessionCommandOwner } from "../../src/core-api/native-session-com
 import { ApiReceiptStore } from "../../src/core-api/receipt-store.js";
 import { CoreApi } from "../../src/core-api/service.js";
 import { SessionCommands } from "../../src/core-api/session-commands.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
-import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
+import { createProviderConversationSource } from "../../src/conversation/provider-conversation-source.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
 import { PiSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/pi-catalog-adapter.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";

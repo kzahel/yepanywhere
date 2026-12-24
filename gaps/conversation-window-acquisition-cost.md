@@ -36,7 +36,7 @@ Remaining work belongs in this provider-history effort:
   request-owned scanners or permanent retry loops.
 - Readers are shared, but different compaction scopes use separate bounded
   observation leases. Consolidate equivalent source-version work when a native
-  window interface is available. The legacy experimental file acquisition
+  window interface is available. The standalone file acquisition
   implementation still hashes its complete committed prefix after appends;
   production conversation reads now use the incumbent provider readers.
 - Pi now acquires eligible conversation pages through the bounded history

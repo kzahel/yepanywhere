@@ -108,7 +108,7 @@ Public share viewers do **not** read through `GET /api/projects/:projectId/sessi
 
 ## Why Not Reuse `experimental/conversation` Directly?
 
-`packages/server/src/experimental/conversation-projection.ts` (`topics/simple-client-api.md`) is not a drop-in replacement for `SessionPage`:
+`packages/server/src/conversation/conversation-projection.ts` (`topics/simple-client-api.md`) is not a drop-in replacement for `SessionPage`:
 
 | Capability | `GET /sessions/:id` (`SessionPage` pipeline) | `experimental/conversation` |
 | --- | --- | --- |

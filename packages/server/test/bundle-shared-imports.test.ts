@@ -14,10 +14,8 @@ it("loads rewritten root, flat, directory, nested and dotted imports without wor
       "index.js": 'export const root = "root";',
       "sqlite.js": 'export const flat = "flat";',
       "pi-schema/index.js": 'export const directory = "directory";',
-      "experimental/simple-client.generated.js":
-        'export const schema = "schema";',
-      "experimental/conversation-protocol.js":
-        'export const protocol = "protocol";',
+      "conversation-snapshot.js": 'export const schema = "schema";',
+      "find/protocol.js": 'export const protocol = "protocol";',
       "transcript/compiler.js": 'export const compiler = "compiler";',
       "transcript/parsers/bash.js": 'export const parser = "parser";',
       "server-runtime.js": 'globalThis.sideEffect = "side effect";',
@@ -31,8 +29,8 @@ it("loads rewritten root, flat, directory, nested and dotted imports without wor
       import { root } from "@yep-anywhere/shared";
       import { flat } from '@yep-anywhere/shared/sqlite';
       import { directory } from "@yep-anywhere/shared/pi-schema";
-      import { schema } from "@yep-anywhere/shared/experimental/simple-client.generated";
-      export { protocol } from "@yep-anywhere/shared/experimental/conversation-protocol";
+      import { schema } from "@yep-anywhere/shared/conversation-snapshot";
+      export { protocol } from "@yep-anywhere/shared/find/protocol";
       import { compiler } from "@yep-anywhere/shared/transcript/compiler";
       import "@yep-anywhere/shared/server-runtime";
       const { parser } = await import("@yep-anywhere/shared/transcript/parsers/bash");
@@ -79,7 +77,7 @@ it("refuses a subpath that shared does not export", () => {
 });
 
 it("leaves ordinary strings and other package names unchanged", () => {
-  const source = `const name = "@yep-anywhere/shared/experimental/simple-client.generated";
+  const source = `const name = "@yep-anywhere/shared/conversation-snapshot";
 import { value } from "@yep-anywhere/shared-other";`;
   expect(rewriteSharedImports(source, "../bundled/shared/dist/index.js")).toBe(
     source,

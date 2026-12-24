@@ -60,14 +60,13 @@ import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
 import { DraftStore } from "./drafts/DraftStore.js";
 import { createDraftRoutes } from "./routes/drafts.js";
-import { ConversationSubscriptions } from "./experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import { retireLegacyComputerControl } from "./machine-control/legacy-retirement.js";
 import {
   machineControlEnabled,
   mountMachineControl,
 } from "./routes/machine-control.js";
-import { createProviderConversationSource } from "./experimental/provider-conversation-source.js";
-import { createExperimentalConversationRoutes } from "./routes/experimental-conversation.js";
+import { createProviderConversationSource } from "./conversation/provider-conversation-source.js";
 import { IssueStore } from "./services/issues/IssueStore.js";
 import { IssueContentRefresher } from "./services/issues/content.js";
 import { IssueIndexer } from "./services/issues/IssueIndexer.js";
@@ -2823,8 +2822,6 @@ export function createApp(options: AppOptions): AppResult {
       ),
       // Windows pairs only with a hosted router; local connect refuses there.
       agentAuthRouterAvailable: Boolean(options.sessionMetadataService),
-      getExperimentalConversationAvailable: () =>
-        Boolean(conversationSubscriptions),
       getSqliteStatus: () => discoverySqlite.getStatus(),
       getDraftSyncAvailable: () => Boolean(draftStore),
       getRendezComposeAvailable: () => Boolean(rendezCompose),
@@ -3368,10 +3365,6 @@ export function createApp(options: AppOptions): AppResult {
         ),
       eventBus: options.eventBus,
     }),
-  );
-  app.route(
-    "/api/experimental/conversation",
-    createExperimentalConversationRoutes(conversationSubscriptions),
   );
   if (draftStore)
     app.route(

@@ -17,7 +17,7 @@ import {
   createConversationRead,
   createConversationFollow,
 } from "../../packages/server/src/core-api/conversation.js";
-import { ConversationSubscriptions } from "../../packages/server/src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../packages/server/src/conversation/conversation-subscriptions.js";
 import type { Message } from "../../packages/shared/src/transcript/message.js";
 import {
   OWN_SESSION_ID,

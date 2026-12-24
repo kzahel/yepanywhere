@@ -265,20 +265,6 @@ describe("WebSocket limited-user login E2E", () => {
           })
         ).status,
       ).toBe(403);
-      expect(
-        (
-          await subscribe({
-            type: "subscribe",
-            channel: "/api/experimental/conversation/subscribe",
-            projectId: "granted-project",
-            query: {
-              sessionId: "some-other-users-session",
-              maxMessages: 10,
-              anchorMessageId: null,
-            },
-          })
-        ).status,
-      ).toBe(403);
       // A channel this server does not know grants a limited login nothing.
       expect(
         (

@@ -3,7 +3,7 @@ import {
   createConversationFollow,
   createConversationRead,
 } from "../../src/core-api/conversation.js";
-import type { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import type { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { captureWarnings } from "../utils/warnings.js";
 
 afterEach(() => {

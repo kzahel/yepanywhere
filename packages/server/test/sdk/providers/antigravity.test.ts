@@ -49,7 +49,7 @@ import {
   projectAntigravityLog,
 } from "../../../src/sessions/antigravity-log-projection.js";
 import { EventBus } from "../../../src/watcher/EventBus.js";
-import { createProviderConversationSource } from "../../../src/experimental/provider-conversation-source.js";
+import { createProviderConversationSource } from "../../../src/conversation/provider-conversation-source.js";
 import {
   createTestSessionMetadataService,
   closeTestDiscoveryDatabases,

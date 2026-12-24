@@ -54,10 +54,6 @@
       "count": 1,
       "reason": "The target-file Field has panel padding around its chooser; retain the editor target-picker grouping."
     },
-    "pages/ConversationPreviewPage.tsx": {
-      "count": 1,
-      "reason": "Source checkboxes are padded weighted host-selection rows; preserve the preview selector until the non-button pass."
-    },
     "pages/GlobalSessionsPage.tsx": {
       "count": 1,
       "reason": "Manager-scope checkbox needs vertical row padding in the global-search selection toolbar."

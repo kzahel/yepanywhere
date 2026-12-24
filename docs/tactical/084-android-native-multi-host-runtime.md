@@ -248,6 +248,8 @@ observed. WebView work may now proceed from this source/runtime boundary.
 
 ## Conversation consumer checkpoint — 2026-09-12
 
+Retired 2026-12-24 with the experimental Conversation API; kept as history.
+
 The [simple-client plan](130-simple-client-api-and-three-client-demo.md#first-android-compose-preview--2026-09-12)
 now adds a read-only Compose Conversation activity to native session cards.
 It consumes the experimental snapshot contract through a selected profile's

@@ -9,7 +9,7 @@ cleanup, Windows symlink privileges, POSIX path and shell assumptions, and
 watcher timing — while `pnpm test:e2e` stops in global setup at
 `packages/client/e2e/global-setup.ts:173`, which builds a fixture directory name
 by replacing only `/` and so leaves a drive colon and backslashes in it, and
-`pnpm format:check` and `simple-client:check` fail on checkout-wide CRLF content
+`pnpm format:check` fails on checkout-wide CRLF content
 rather than on authored source. Closing this needs each family split to an owner
 with native regressions, then one full Windows aggregate that passes — without
 bypassing ACL enforcement, rewriting generated contracts, or reformatting the

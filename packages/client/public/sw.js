@@ -466,7 +466,6 @@ function isAppShellRoute(url, scopeUrl) {
     relPath.startsWith("/settings/") ||
     relPath.startsWith("/provider-sign-in/") ||
     relPath === "/-/monitor" ||
-    relPath === "/-/preview" ||
     relPath.startsWith("/-/relay/")
   ) {
     return true;

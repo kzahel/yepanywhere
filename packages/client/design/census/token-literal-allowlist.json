@@ -159,10 +159,6 @@
     "count": 1,
     "reason": "Revision metadata retains 0.75rem so browser root-font preferences preserve history density; close with an approved rem-based source typography scale."
   },
-  "pages/ConversationPreviewPage.module.css": {
-    "count": 3,
-    "reason": "22/20px empty-preview glyphs and 12px preview frame corners; preserve the sparse empty-state geometry."
-  },
   "pages/FilePageLayout.module.css": {
     "count": 1,
     "reason": "Preserve the 1.25rem standalone file error heading in the move-only file-page pass."

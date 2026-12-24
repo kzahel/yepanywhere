@@ -20,7 +20,7 @@ import {
 } from "../../src/core-api/conversation.js";
 import { ApiReceiptStore } from "../../src/core-api/receipt-store.js";
 import { SessionCommands } from "../../src/core-api/session-commands.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";

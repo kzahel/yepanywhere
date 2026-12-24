@@ -784,18 +784,6 @@ impl Actor {
     }
     async fn reconnect(&mut self) -> Result<()> {
         self.fail_pending();
-        let conversations = self
-            .subscriptions
-            .iter()
-            .filter(|(_, p)| p["channel"] == "/api/experimental/conversation/subscribe")
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in conversations {
-            self.retire_subscription(
-                id,
-                json!({"errorCode":"CONNECTION_UNAVAILABLE","error":"Conversation connection interrupted"}),
-            )?;
-        }
         self.event(json!({"type":"state","phase":"RETRYING"}))?;
         for delay in QUICK_RETRY_MS {
             tokio::select! { _ = self.lease.cancel.cancelled() => return Err(Error::Closed), _ = tokio::time::sleep(Duration::from_millis(delay)) => {} }

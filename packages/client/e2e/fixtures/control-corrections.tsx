@@ -19,7 +19,6 @@ import { useI18n } from "../../src/i18n";
 import { SettingsCategoryItem } from "../../src/pages/settings/SettingsCategoryItem";
 import queueStyles from "../../src/components/NewSessionProjectQueue.module.css";
 import sideStyles from "../../src/extension/sidepanel/SidePanel.module.css";
-import previewStyles from "../../src/pages/ConversationPreviewPage.module.css";
 import submissionStyles from "../../src/pages/ReviewSubmissionsPanel.module.css";
 
 const longName = `${"a-long-file-name-without-breaks".repeat(5)}.png`;
@@ -242,7 +241,7 @@ export function Corrections() {
       </div>
       <h2>Card navigation, density and connecting state</h2>
       <div data-case="current-rows">
-        {[previewStyles.session, submissionStyles.submissionButton].map(
+        {[sideStyles.row, submissionStyles.submissionButton].map(
           (cls, index) => (
             <SelectableCard
               key={cls}

@@ -127,7 +127,6 @@ async function bindBrowserBackend(port = 0) {
       eventBus,
       uploadManager: new UploadManager(),
       upgradeWebSocket,
-      conversationSubscriptions: full.conversationSubscriptions,
       focusedSessionWatchManager: full.focusedSessionWatchManager,
       resolveAbsoluteFilePaths: full.resolveAbsoluteFilePaths,
       authorizeSubscription: full.authorizeSubscription,

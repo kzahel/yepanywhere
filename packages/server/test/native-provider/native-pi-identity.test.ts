@@ -8,8 +8,8 @@ import {
 import { isUserPromptMessage } from "@yep-anywhere/shared/transcript/messageProjection";
 import { afterEach, expect, it } from "vitest";
 import { createConversationRead } from "../../src/core-api/conversation.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
-import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
+import { createProviderConversationSource } from "../../src/conversation/provider-conversation-source.js";
 import {
   extractLiveMedia,
   extractNativeMedia,

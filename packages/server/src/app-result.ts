@@ -1,7 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import type { Hono } from "hono";
 import type { ArtifactServer } from "./artifacts/ArtifactServer.js";
-import type { ConversationSubscriptions } from "./experimental/conversation-subscriptions.js";
+import type { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import type { createMediaThumbnailService } from "./media/MediaThumbnailService.js";
 import type { GlossaryIndexService } from "./projects/glossaryIndexService.js";
 import type { ProjectScanner } from "./projects/scanner.js";
@@ -21,6 +21,7 @@ import type { NativeSessionRef } from "@yep-anywhere/shared";
 export interface AppResult {
   safeRestartService?: SafeRestartService;
   focusedSessionWatchManager: FocusedSessionWatchManager;
+  /** The owner behind v0 conversation reads, for observing its demand in tests. */
   conversationSubscriptions: ConversationSubscriptions;
   artifactServer: ArtifactServer;
   mediaThumbnails: ReturnType<typeof createMediaThumbnailService>;

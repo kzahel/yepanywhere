@@ -75,10 +75,10 @@
       "import": "./dist/find/*.js",
       "types": "./dist/find/*.d.ts"
     },
-    "./experimental/*": {
-      "source": "./src/experimental/*.ts",
-      "import": "./dist/experimental/*.js",
-      "types": "./dist/experimental/*.d.ts"
+    "./conversation-snapshot": {
+      "source": "./src/conversation-snapshot.ts",
+      "import": "./dist/conversation-snapshot.js",
+      "types": "./dist/conversation-snapshot.d.ts"
     },
     "./collection-updates": {
       "source": "./src/collection-updates.ts",

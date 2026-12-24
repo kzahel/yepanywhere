@@ -1,4 +1,3 @@
-import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context, Hono } from "hono";
 import type { WSEvents } from "hono/ws";
@@ -54,7 +53,6 @@ export interface WsRelayDeps {
   limitedUsers?: RelayHandlerDeps["limitedUsers"];
   authorizeSubscription?: RelayHandlerDeps["authorizeSubscription"];
   activityEventForIdentity?: RelayHandlerDeps["activityEventForIdentity"];
-  conversationSubscriptions?: ConversationSubscriptions;
   upgradeWebSocket: UpgradeWebSocketFn;
   app: Hono<{ Bindings: HttpBindings }>;
   /** Base URL for internal requests (e.g., "http://localhost:3400") */
@@ -98,7 +96,6 @@ export interface AcceptRelayConnectionDeps {
   limitedUsers?: RelayHandlerDeps["limitedUsers"];
   authorizeSubscription?: RelayHandlerDeps["authorizeSubscription"];
   activityEventForIdentity?: RelayHandlerDeps["activityEventForIdentity"];
-  conversationSubscriptions?: ConversationSubscriptions;
   app: Hono<{ Bindings: HttpBindings }>;
   /** Base URL for internal requests (e.g., "http://localhost:3400") */
   baseUrl: string;
@@ -236,7 +233,6 @@ export function createWsRelayRoutes(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,
@@ -263,7 +259,6 @@ export function createWsRelayRoutes(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,
@@ -440,7 +435,6 @@ export function createAcceptRelayConnection(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,
@@ -467,7 +461,6 @@ export function createAcceptRelayConnection(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,

@@ -6,7 +6,7 @@ import { SUPERUSER } from "../../src/auth/principal.js";
 import { createAgentApiRuntime } from "../../src/agent-api/runtime.js";
 import { CoreApi } from "../../src/core-api/service.js";
 import { createConversationFollow } from "../../src/core-api/conversation.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
 
 function fixture() {

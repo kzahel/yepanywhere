@@ -24,12 +24,11 @@ This is the surface a browser or hosted client uses.
   subscribe/event, upload chunks, ping/pong, speech, client capabilities. The
   server dispatches requests by calling `app.fetch` on the same Hono app. The
   relay is a transport around REST, not a second RPC.
-- **Live channels.** Session, activity, session-watch, glossary, worktree, and
-  the experimental conversation subscribe are typed event streams (SSE on
-  localhost, `type: "event"` frames on the mux). Server-push already exists;
+- **Live channels.** Session, activity, session-watch, glossary and worktree
+  are typed event streams (SSE on localhost, `type: "event"` frames on the mux). Server-push already exists;
   it is not method-call RPC.
-- **Simple Client Conversation API.** A smaller typed REST + subscribe
-  contract for non-React clients. Still HTTP-shaped, not JSON-RPC.
+- **v0 conversation read and follow.** A smaller typed REST contract for
+  non-React clients. Still HTTP-shaped, not JSON-RPC.
 - **Artifact origin.** Isolated HTTP with grant tokens. Holding the grant is
   already the permission; the bytes are just files.
 

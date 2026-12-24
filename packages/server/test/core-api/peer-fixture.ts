@@ -15,7 +15,7 @@ import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js"
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
 import type { Operation, ApiSession } from "../../src/core-api/contracts.js";
 import type { AgentApiRuntime } from "../../src/agent-api/runtime.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import {
   createConversationRead,
   createConversationFollow,

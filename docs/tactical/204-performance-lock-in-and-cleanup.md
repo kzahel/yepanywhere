@@ -454,7 +454,7 @@ have landed and verified equivalent automated assertions. Preserve all
      `antigravity-log-census.mjs` (which dynamically imports it) unless/until
      the census dependency is migrated.
    - **Do not delete `conversation-acquisition.ts` in isolation:**
-     `packages/server/src/experimental/conversation-reader.ts`,
+     `packages/server/src/conversation/conversation-reader.ts`,
      `conversation-source.ts`, and two test files depend on it. Retiring that
      legacy fallback remains outside the done bar (if done later, retire the
      complete legacy path and migrate unique test assertions together).

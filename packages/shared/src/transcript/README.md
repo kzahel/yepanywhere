@@ -21,7 +21,7 @@ These are internal package interfaces, not the experimental wire schema.
 | Typed projection augment inputs | `types.ts` |
 | Confirmed path-link data decoding | `projectPathLinks.ts` |
 | Web identity cache, diagnostics, DOM path linking and UI grouping | `packages/client/src/lib/` and its existing adapters |
-| New bounded Conversation model | `packages/server/src/experimental/conversation-projection.ts` |
+| New bounded Conversation model | `packages/server/src/conversation/conversation-projection.ts` |
 | Provider storage and normalization | Existing server provider/session modules |
 
 Preserve the existing web semantics when changing this shared core. Do not add

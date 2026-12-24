@@ -258,17 +258,29 @@
       "maxComplexity": 230,
       "functions": 1
     },
-    "packages/server/src/experimental/conversation-acquisition.ts": {
+    "packages/server/src/conversation/conversation-acquisition.ts": {
       "maxComplexity": 162,
-      "functions": 2
+      "functions": 2,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/experimental/conversation-acquisition.ts when the v0 conversation backend left experimental/. Maintainer-authorized 2026-12-24."
+      }
     },
-    "packages/server/src/experimental/conversation-groups.ts": {
+    "packages/server/src/conversation/conversation-groups.ts": {
       "maxComplexity": 90,
-      "functions": 1
+      "functions": 1,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/experimental/conversation-groups.ts when the v0 conversation backend left experimental/. Maintainer-authorized 2026-12-24."
+      }
     },
-    "packages/server/src/experimental/conversation-source.ts": {
+    "packages/server/src/conversation/conversation-source.ts": {
       "maxComplexity": 131,
-      "functions": 2
+      "functions": 2,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/experimental/conversation-source.ts when the v0 conversation backend left experimental/. Maintainer-authorized 2026-12-24."
+      }
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
       "maxComplexity": 66,

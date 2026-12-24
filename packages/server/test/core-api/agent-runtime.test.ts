@@ -7,7 +7,7 @@ import {
   type AgentApiRuntime,
 } from "../../src/agent-api/runtime.js";
 import { createConversationRead } from "../../src/core-api/conversation.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { CoreApi, CoreApiError } from "../../src/core-api/service.js";
 
 function request(

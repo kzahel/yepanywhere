@@ -22,7 +22,7 @@ import type {
   StartSessionOptions,
 } from "../../src/sdk/providers/types.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
-import { ConversationAcquisition } from "../../src/experimental/conversation-acquisition.js";
+import { ConversationAcquisition } from "../../src/conversation/conversation-acquisition.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";

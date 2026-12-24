@@ -149,7 +149,7 @@ API's SourceOverview review owns that family.
 
 ### Compatibility and staging
 
-The layer is additive: an `/api/experimental/` operation with an optional
+The layer is additive: a v0 operation with an optional
 capability, reviewed under
 [server capabilities](server-capabilities.md#minimum-compatibility-horizons).
 Older servers keep today's channels, and clients fall back to them.
@@ -159,8 +159,8 @@ Older servers keep today's channels, and clients fall back to them.
 2. Subscription and one-shot read over the existing `subscribe` framing, with
    coalescing, overflow-to-snapshot and teardown on last consumer, per
    [architecture mandates](architecture-mandates.md).
-3. First consumer: the Simple Client preview's pending-request and
-   session-status display, replacing its copy of that state.
+3. First consumer: the v0 conversation read's pending requests and activity,
+   replacing its copy of that state.
 4. Second consumer: Project Queue's idle predicate, comparing decisions with
    the current predicate before switching.
 5. Submissions with `requestId` for queue and approval actions.

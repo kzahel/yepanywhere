@@ -1,4 +1,3 @@
-import type { ConversationQuery } from "@yep-anywhere/shared/experimental/simple-client.generated";
 /**
  * Secure connection for remote access using SRP authentication and NaCl encryption.
  *
@@ -1708,14 +1707,6 @@ export class SecureConnection implements Connection {
     init?: { signal?: AbortSignal | null; headers?: HeadersInit },
   ): Promise<Response> {
     return this.protocol.fetchStream(path, init);
-  }
-
-  subscribeConversation(
-    subscriptionId: string,
-    query: ConversationQuery,
-    handlers: StreamHandlers,
-  ): Subscription {
-    return this.protocol.subscribeConversation(subscriptionId, query, handlers);
   }
 
   subscribeSession(

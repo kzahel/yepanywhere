@@ -5,9 +5,9 @@ import { expect, it } from "vitest";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
-import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
-import type { ConversationSourceDependencies } from "../../src/experimental/conversation-source.js";
+import { createProviderConversationSource } from "../../src/conversation/provider-conversation-source.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
+import type { ConversationSourceDependencies } from "../../src/conversation/conversation-source.js";
 import {
   createConversationRead,
   createConversationFollow,
@@ -19,7 +19,7 @@ import {
 import {
   prepareConversation,
   selectConversation,
-} from "../../src/experimental/conversation-projection.js";
+} from "../../src/conversation/conversation-projection.js";
 
 it.each(["claude", "codex"] as const)(
   "%s native windows preserve captured prose and failure projection",

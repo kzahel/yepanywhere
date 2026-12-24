@@ -1,7 +1,5 @@
 import { RelayOutboundScheduler } from "./ws-relay-priority-queue.js";
 import * as responsePolicy from "./ws-stream-policy.js";
-import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
-import { subscribeConversationRelay } from "../experimental/conversation-relay.js";
 /**
  * Shared WebSocket relay handler logic.
  *
@@ -396,7 +394,6 @@ function relayUploadError(
  * Dependencies for relay handlers.
  */
 export interface RelayHandlerDeps {
-  conversationSubscriptions?: ConversationSubscriptions;
   /** The main Hono app to route requests through */
   app: Hono<{ Bindings: HttpBindings }>;
   /** Base URL for internal requests (e.g., "http://localhost:3400") */
@@ -2058,7 +2055,6 @@ export function handleSubscribe(
   resolveAbsoluteFilePaths?: (
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>,
-  conversationSubscriptions?: ConversationSubscriptions,
   activityEventForViewer?: (event: BusEvent) => BusEvent | null,
 ): void {
   const { subscriptionId, channel } = msg;
@@ -2074,14 +2070,6 @@ export function handleSubscribe(
   }
 
   switch (channel) {
-    case "/api/experimental/conversation/subscribe":
-      subscribeConversationRelay(
-        subscriptions,
-        msg,
-        send,
-        conversationSubscriptions,
-      );
-      break;
     case "session":
       handleSessionSubscribe(
         subscriptions,
@@ -2747,7 +2735,6 @@ export async function handleMessage(
           () => ws.close(4004, "Legacy browser profile revoked"),
           // A linked host path would tell a limited user that the file exists.
           limitedUser === null ? deps.resolveAbsoluteFilePaths : undefined,
-          deps.conversationSubscriptions,
           deps.activityEventForIdentity
             ? (event) =>
                 (

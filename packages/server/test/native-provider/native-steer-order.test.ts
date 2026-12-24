@@ -3,8 +3,8 @@ import {
   type ApiConversation,
   createConversationRead,
 } from "../../src/core-api/conversation.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
-import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
+import { createProviderConversationSource } from "../../src/conversation/provider-conversation-source.js";
 import { readOwnedFile } from "./actions.js";
 import { nativeFixture } from "./fixture.js";
 import { findNativeFile, historyReader } from "./history.js";

@@ -1,17 +1,11 @@
 import "./lib/developmentPerformanceBootstrap";
-import { Fragment, lazy, StrictMode, type ReactNode } from "react";
+import { Fragment, lazy, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 // Toggle to disable StrictMode for easier debugging (avoids double renders)
 const STRICT_MODE = false;
 const Wrapper = STRICT_MODE ? StrictMode : Fragment;
-import {
-  BrowserRouter,
-  Navigate,
-  Route,
-  Routes,
-  useLocation,
-} from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { BootCommitNotifier } from "./components/BootCommitNotifier";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PrebootComposerRetirement } from "./components/PrebootComposerRetirement";
@@ -42,17 +36,6 @@ import "./styles/purposeGlobals";
 const App = preloadableComponent(async () => ({
   default: (await import("./App")).App,
 }));
-const ConversationPreviewPage = lazy(() =>
-  import("./pages/ConversationPreviewPage").then(
-    ({ ConversationPreviewPage }) => ({ default: ConversationPreviewPage }),
-  ),
-);
-
-/** The experimental client owns its connections without the full app runtime. */
-function LocalAppShell({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
-  return /^\/-\/preview\/?$/.test(pathname) ? children : <App>{children}</App>;
-}
 const NavigationLayout = preloadableComponent(async () => ({
   default: (await import("./layouts")).NavigationLayout,
 }));
@@ -335,12 +318,8 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
           <I18nProvider>
             <ConfirmDialogHost />
             <RouteModule>
-              <LocalAppShell>
+              <App>
                 <Routes>
-                  <Route
-                    path="/-/preview"
-                    element={routeModule(<ConversationPreviewPage local />)}
-                  />
                   <Route
                     path="/"
                     element={<Navigate to="/projects" replace />}
@@ -473,7 +452,7 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
                     element={routeModule(<ActivityPage />)}
                   />
                 </Routes>
-              </LocalAppShell>
+              </App>
             </RouteModule>
           </I18nProvider>
         </BrowserRouter>

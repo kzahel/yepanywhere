@@ -242,7 +242,7 @@ invalidation from the issue indexer, double publication) are recorded in
     - Fixed 2026-11-26: project cards with creations now use indexed counts
       in the shared retained query. [Generated rollout results](active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
       cover individual and retained-list requests.
-    - The experimental conversation source does a full read to resolve one
+    - The v0 conversation source does a full read to resolve one
       session (`app.ts:3573`).
     - Sorted issue lists without a session filter and `GET /api/issues/sessions`
       still project the complete catalog. Session-filtered issue lists now

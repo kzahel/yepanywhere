@@ -14,17 +14,15 @@ storage and acquisition planning; this topic retains semantic compilation and
 presentation ownership.
 
 Status: Architecture direction approved; the internal web-only foundation is
-complete. The 2026-09-12 consumer sequence starts with a minimal multi-server web
-demo of a server-owned Simple Client API, followed closely by Android Compose.
-The offline TypeScript/Kotlin schema and bounded server Conversation producer
-are implemented. The semantic core now lives in the shared package; live
-consumers and compatibility review remain open. iOS is deferred. The
-internal web output is not a published native contract.
+complete. The semantic core lives in the shared package, and the server's bounded
+Conversation producer uses it for v0 reads. The 2026-09-12 web and Android
+preview consumers were retired 2026-12-24. The internal web output is not a
+published native contract.
 
 See also:
 
-- [simple-client-api](simple-client-api.md) — current web/Android API direction,
-  message-based limits, and server-owned Conversation views;
+- [simple-client-api](simple-client-api.md) — the server-owned Conversation
+  backend behind v0 reads, with message-based limits;
 - [provider-output-contract](provider-output-contract.md) — the current
   provider-normalized message contract;
 - [session-detail-data-layer](session-detail-data-layer.md) — the canonical
@@ -84,7 +82,10 @@ rows show the same recorded queries, opened URL, or find pattern and URL. If
 Codex saved no action details, the expanded row shows a generic web action.
 A missing result payload does not claim the search returned no results.
 
-## Current Consumer Sequence (2026-09-12)
+## Consumer Sequence (2026-09-12; previews retired 2026-12-24)
+
+The web and Android previews below were removed; the server consumer remains
+and serves v0. This section records the earlier sequence.
 
 The [Simple Client API](simple-client-api.md) is the selected next application
 of this boundary. A minimal web demo provides fast iteration on real multi-YA
@@ -113,7 +114,7 @@ The extraction creates one compiler owner, with no forwarding facade or second
 web pipeline. These package interfaces remain internal and do not promote
 `RenderItem[]` into a native wire contract.
 
-The server's experimental Conversation producer uses that core and the existing
+The server's Conversation producer uses that core and the existing
 two-compaction selector, then groups logical messages and selects bounded
 windows. The [Simple Client API checkpoint](simple-client-api.md#implemented-projection-checkpoint-2026-09-12)
 owns its observable behavior and evidence limits. This completes the package

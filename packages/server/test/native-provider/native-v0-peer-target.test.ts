@@ -13,7 +13,7 @@ import { ApiReceiptStore } from "../../src/core-api/receipt-store.js";
 import { PeerAccessManager } from "../../src/peer-api/manager.js";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
-import { ConversationSubscriptions } from "../../src/experimental/conversation-subscriptions.js";
+import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { createConversationRead } from "../../src/core-api/conversation.js";
 
 const readyPath = process.env.YEP_NATIVE_PEER_TARGET_READY;

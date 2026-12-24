@@ -105,7 +105,7 @@ each keystroke within 100 ms (AGENTS.md).
 | Subscription misses events during the gap | Resumes from `lastEventId`; no missing or duplicated turns | possibly [live-user-turns-missing-until-reload](../live-user-turns-missing-until-reload.md) |
 | Page frozen, then resumed (Android freezes background WebView timers) | Due timers fire once, one health check, no reconnect storm | |
 | Renderer or process killed, document restored | Offline entry, drafts kept, connection acquired | Android cold-process acceptance passes; Chrome comparison records explicit URL reopening when needed |
-| Refresh or forced reconnect while connected | Source returns to `ready` durably | [experimental-preview-refresh-disconnect](../experimental-preview-refresh-disconnect.md) |
+| Refresh or forced reconnect while connected | Source returns to `ready` durably | Seen intermittently 2026-09-12 in the retired multi-host preview; cause never established |
 | Server stalls after accepting | A visible slow state before the deadline | [client-requests-have-no-deadline](../client-requests-have-no-deadline.md) |
 
 ## Test levels

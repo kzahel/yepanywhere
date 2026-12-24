@@ -1052,7 +1052,6 @@ async function startServer() {
     activityEventForIdentity,
     artifactServer,
     mediaThumbnails,
-    conversationSubscriptions,
     focusedSessionWatchManager,
     safeRestartService,
   } = createApp({
@@ -1283,7 +1282,6 @@ async function startServer() {
     storagePolicy: projectStoragePolicy,
   });
   const wsRelayHandler = createWsRelayRoutes({
-    conversationSubscriptions,
     upgradeWebSocket,
     app,
     baseUrl,
@@ -1314,7 +1312,6 @@ async function startServer() {
   // Create relay connection handler for connections from relay server (Phase 7)
   // This accepts WebSocket connections that have already been upgraded at the relay
   const acceptRelayConnection = createAcceptRelayConnection({
-    conversationSubscriptions,
     app,
     baseUrl,
     supervisor,

@@ -70,7 +70,7 @@
         "src/jsonl.ts!",
         "src/transcript/*.ts!",
         "src/find/*.ts!",
-        "src/experimental/*.ts!",
+        "src/conversation-snapshot.ts!",
         "src/collection-updates.ts!",
         "src/sidebar-snapshot.ts!",
         "src/provider-cli-installations.ts!",

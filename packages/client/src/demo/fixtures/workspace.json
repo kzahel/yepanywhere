@@ -455,7 +455,6 @@
         "agent-api-bootstrap",
         "agent-api-management",
         "claude-gateway-services",
-        "experimental-simple-client-conversation",
         "speech-vocabulary",
         "issue-session-associations-v1",
         "github-status-controls",
@@ -467,7 +466,6 @@
         "deviceBridge-available"
       ],
       "deniedCapabilityBits": [[0, 67108864]],
-      "experimentalSimpleClientApiRevision": "simple-client-spike-1",
       "sessionSandboxing": {
         "state": "unsupported-platform",
         "platform": "darwin",

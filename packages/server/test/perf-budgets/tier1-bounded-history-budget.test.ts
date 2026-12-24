@@ -20,7 +20,7 @@ import { join } from "node:path";
 import * as zlib from "node:zlib";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createProviderConversationSource } from "../../src/experimental/provider-conversation-source.js";
+import { createProviderConversationSource } from "../../src/conversation/provider-conversation-source.js";
 import { getClaudeResumeBlockerFromReader } from "../../src/routes/session-claude-resume-guard.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";

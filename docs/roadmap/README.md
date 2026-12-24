@@ -598,10 +598,9 @@ The duplicate native dashboard and Conversation presentation are
 removed, with reusable decoder/projection helpers retained.
 
 The [Simple Client API experiment](../tactical/130-simple-client-api-and-three-client-demo.md)
-remains separate work: the generated contracts and deliberate-entry web preview
-are useful independently, but native Conversation UI and SourceOverview are
-not mobile release prerequisites. The previous native preview remains
-historical evidence in Git.
+is closed: its web and Android previews were removed 2026-12-24, and its server
+backend is retained for [v0 reads](../../topics/simple-client-api.md). Native
+Conversation UI and SourceOverview are not mobile release prerequisites.
 
 **Next action:** finish store signing/distribution, notification enrollment and
 tap acceptance, and release-device/network checks for both mobile apps. The

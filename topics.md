@@ -398,8 +398,8 @@
   and PR links, durable association evidence, and SQLite schema evolution.
 - optional-sqlite - Built-in SQLite discovery storage: runtime adapters, data
   directory placement, and the transaction cost callers must respect.
-- simple-client-api - Experimental typed server views with a multi-server web
-  demo and an early Kotlin/Compose consumer; iOS deferred.
+- simple-client-api - Server-owned Conversation backend behind v0 reads; its
+  experimental web and Android preview clients are retired.
 - optional-computer-control - On-demand session-scoped native control,
   local transport and Codex/Sky execution reference findings.
 - multi-machine-architecture - Discussion map for execution ownership,

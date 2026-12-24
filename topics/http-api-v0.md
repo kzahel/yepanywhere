@@ -1507,8 +1507,9 @@ The repository's `scripts/monitor-agent-process.mjs` is a stronger existing
 example: it observes state/liveness/queue depth without fetching transcripts,
 and distinguishes verified idle from missing ownership or needed attention.
 
-The older compact API still exists: `GET /api/experimental/conversation` and
-its `/subscribe` SSE route. Read-only live checks returned usable snapshots
+The older compact API, `GET /api/experimental/conversation` and its
+`/subscribe` SSE route, was retired 2026-12-24; its backend serves the v0 read.
+Read-only live checks before v0 returned usable snapshots
 for Claude/Codex examples and a valid SSE initial snapshot. One normal reviewer
 detail response was 996,257 bytes (109 raw records; 9,484 serialized bytes of
 user/assistant text), versus 12,408 bytes for the compact view. A Claude example
@@ -1517,11 +1518,10 @@ logical visible messages with explicit coverage; these are representation
 examples, not equal raw-record windows or latency benchmarks. Evidence is in
 ignored `tasks/http-api-v0/discovery-research/response-shapes.json`.
 
-[Simple Client API](simple-client-api.md) owns the existing experiment. It
-already has shared grouping/projection, activity, important failures, pending
+[Simple Client API](simple-client-api.md) owns the retained backend. It
+has shared grouping/projection, activity, important failures, pending
 requests, bounded snapshots and subscription teardown. [House cleaning](core-house-cleaning.md)
-row 10 defers its removal; this new use does not select the alternate UI or
-promote that experimental protocol wholesale.
+row 10 records removal of the alternate UI and experimental protocol.
 
 Its acquisition is not ready to become the universal agent reader: it caps
 native history at 8 MiB/10,000 records, refuses inherited Codex rollouts, has

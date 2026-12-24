@@ -30,12 +30,6 @@ export function subscriptionAccessTarget(
       return { kind: "global" };
     case "session":
       return { kind: "scoped", projectIds: [], sessionIds: ids(msg.sessionId) };
-    case "/api/experimental/conversation/subscribe":
-      return {
-        kind: "scoped",
-        projectIds: [],
-        sessionIds: ids(msg.query?.sessionId),
-      };
     case "session-watch":
       return {
         kind: "scoped",

@@ -40,10 +40,10 @@
       "maxLines": 1882
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
-      "maxLines": 1587
+      "maxLines": 1562
     },
     "packages/client/src/lib/connection/SecureConnection.ts": {
-      "maxLines": 2080
+      "maxLines": 2071
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
       "maxLines": 1694
@@ -61,7 +61,7 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4255
+      "maxLines": 4248
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1792
@@ -82,7 +82,7 @@
       "maxLines": 5137
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
-      "maxLines": 2947
+      "maxLines": 2934
     },
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2388
@@ -97,7 +97,7 @@
       "maxLines": 1733
     },
     "packages/server/src/server-main.ts": {
-      "maxLines": 1728
+      "maxLines": 1725
     },
     "packages/server/src/services/ProjectQueueService.ts": {
       "maxLines": 1532
