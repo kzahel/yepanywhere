@@ -48,7 +48,6 @@ const SUBSET_EXPORTS = [
   { name: "ThreadResumeParams", file: "v2/ThreadResumeParams.ts" },
   { name: "ThreadReadParams", file: "v2/ThreadReadParams.ts" },
   { name: "ThreadForkParams", file: "v2/ThreadForkParams.ts" },
-  { name: "ThreadRevertParams", file: "v2/ThreadRevertParams.ts" },
   { name: "TurnStartParams", file: "v2/TurnStartParams.ts" },
   {
     name: "TurnSettingsUpdateParams",
@@ -64,11 +63,6 @@ const SUBSET_EXPORTS = [
   { name: "ThreadResumeResponse", file: "v2/ThreadResumeResponse.ts" },
   { name: "ThreadReadResponse", file: "v2/ThreadReadResponse.ts" },
   { name: "ThreadForkResponse", file: "v2/ThreadForkResponse.ts" },
-  { name: "ThreadRevertResponse", file: "v2/ThreadRevertResponse.ts" },
-  {
-    name: "ThreadRevertedNotification",
-    file: "v2/ThreadRevertedNotification.ts",
-  },
   { name: "TurnStartResponse", file: "v2/TurnStartResponse.ts" },
   {
     name: "TurnSettingsUpdateResponse",
@@ -81,8 +75,6 @@ const SUBSET_EXPORTS = [
     name: "ThreadCompactStartResponse",
     file: "v2/ThreadCompactStartResponse.ts",
   },
-  { name: "ThreadGoal", file: "v2/ThreadGoal.ts" },
-  { name: "ThreadGoalStatus", file: "v2/ThreadGoalStatus.ts" },
   { name: "ThreadGoalSetParams", file: "v2/ThreadGoalSetParams.ts" },
   {
     name: "ThreadGoalSetResponse",
@@ -157,10 +149,6 @@ const SUBSET_EXPORTS = [
     file: "v2/FileChangeOutputDeltaNotification.ts",
   },
   {
-    name: "ReasoningSummaryTextDeltaNotification",
-    file: "v2/ReasoningSummaryTextDeltaNotification.ts",
-  },
-  {
     name: "ThreadTokenUsageUpdatedNotification",
     file: "v2/ThreadTokenUsageUpdatedNotification.ts",
   },
@@ -185,11 +173,6 @@ const SUBSET_EXPORTS = [
     name: "McpServerElicitationRequestResponse",
     file: "v2/McpServerElicitationRequestResponse.ts",
   },
-  {
-    name: "McpServerElicitationAction",
-    file: "v2/McpServerElicitationAction.ts",
-  },
-  { name: "McpElicitationSchema", file: "v2/McpElicitationSchema.ts" },
   {
     name: "ListMcpServerStatusParams",
     file: "v2/ListMcpServerStatusParams.ts",
