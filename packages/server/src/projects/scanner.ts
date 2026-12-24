@@ -959,7 +959,7 @@ export class ProjectScanner {
   }
 
   private handleFileChange(event: FileChangeEvent): void {
-    if (this.projectFacts?.observe(event)) return;
+    const observed = this.projectFacts?.observe(event) ?? false;
     if (event.fileType !== "session" && event.fileType !== "agent-session") {
       return;
     }
@@ -970,13 +970,16 @@ export class ProjectScanner {
       const first = parts[0] ?? "";
       const depth = first.startsWith("-") || /^[a-zA-Z]--/.test(first) ? 1 : 2;
       if (first === ".." || parts.length <= depth) {
-        this.resetClaudeDiscovery();
+        if (!observed) this.resetClaudeDiscovery();
       } else {
+        // Even when accepted facts take the change: an invalidation can drop
+        // that point update, and only this reaches the next discovery.
         this.changedClaudeDirectories.add(
           join(this.projectsDir, ...parts.slice(0, depth)),
         );
       }
     }
+    if (observed) return;
     this.invalidateProjectSnapshot();
     if (event.provider === "codex") {
       this.codexScanner?.invalidateCache(event.path);

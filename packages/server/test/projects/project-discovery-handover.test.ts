@@ -248,6 +248,32 @@ it("rereads an unwatched Claude store on every handover", async () => {
   expect(retried.geminiFilesRead).toBeLessThanOrEqual(1);
 });
 
+it.each([false, true])(
+  "rereads a Claude change still queued when another change invalidates (Gemini watcher restarts: %s)",
+  async (geminiRestarts) => {
+    // No launch folder yet, so discovery cannot place this session.
+    const file = claudeFile("d", "claude-d");
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, `${JSON.stringify({ type: "summary" })}\n`);
+    await mkdir(cwd("d"));
+    expect((await scan()).counts).not.toHaveProperty("d");
+
+    // Accepted facts take the append for a point update; the creation then
+    // discards that update in the same turn, before it can be applied.
+    await writeClaude("d", "claude-d");
+    const created = await writeClaude("a", "claude-a2");
+    if (geminiRestarts) epochs.gemini = 2;
+    report("claude", file, "modify");
+    report("claude", created);
+
+    const next = await scan();
+    expect(next.counts.a).toEqual({ claude: 2, gemini: 1 });
+    expect(next.counts.d).toEqual({ claude: 1 });
+    // Exactly the two changed directories, not the whole store.
+    expect(next.claudeDirectoriesListed).toBe(2);
+  },
+);
+
 it("warns about a slow discovery with its discarded handovers and no paths", async () => {
   const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
   const slow = () =>

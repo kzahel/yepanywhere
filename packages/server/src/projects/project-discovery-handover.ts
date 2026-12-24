@@ -33,6 +33,7 @@ export interface ProjectScanTiming {
 export class ProjectDiscoveryHandover {
   /** One entry per native root, at most three. */
   private readonly epochs = new Map<Family, number | null>();
+  /** Discarded handover attempts since a discovery was last accepted. */
   private discards = 0;
 
   /**
@@ -57,7 +58,10 @@ export class ProjectDiscoveryHandover {
     return coverage;
   }
 
-  /** Count a discarded handover, and report a slow discovery either way. */
+  /**
+   * Count a discarded handover attempt, and report any slow discovery. Other
+   * discarded discoveries are ordinary invalidations and are not counted.
+   */
   settle(
     timing: ProjectScanTiming,
     accepted: boolean,

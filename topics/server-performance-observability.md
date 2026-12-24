@@ -411,9 +411,11 @@ never paths, session ids or error messages.
   without the index), `lineage_withheld` (Inbox rows without creator lineage),
   or `dirty_mark_failed` (the next read rebuilds the index).
 - `project_scanner_slow`: one project discovery, excluding `observeMs`, the time
-  spent waiting for watcher startup. `handoverDiscards` counts consecutive
-  discoveries discarded because a session file changed while they ran, up to
-  and including this one. A rising count means a busy host is not settling.
+  spent waiting for watcher startup. `handoverDiscards` counts the handover
+  attempts (`handover` other than `none`) discarded because a change arrived
+  while they ran, since a discovery was last accepted and including this one.
+  Discarded discoveries that were not handovers are not counted. A rising count
+  means a busy host is not completing a watcher handover.
 
 ## Bounded retention
 
