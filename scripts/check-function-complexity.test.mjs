@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   findComplexFunctions,
+  findSuppressions,
   MAX_COMPLEXITY,
   measure,
   parseReport,
@@ -51,6 +52,64 @@ test("fails on a file Biome cannot parse instead of passing it", () => {
   assert.throws(
     () => scan({ "broken.ts": "export function broken( {" }),
     /complexity report is unusable/,
+  );
+});
+
+const RULE = "lint/complexity/noExcessiveCognitiveComplexity";
+
+/** Whether Biome reports a complex function, and whether the check objects. */
+function outcomes(comments) {
+  const files = Object.fromEntries(
+    comments.map((comment, index) => [
+      `${index}.ts`,
+      `${comment}\n${branches("worst", MAX_COMPLEXITY + 9)}`,
+    ]),
+  );
+  const reported = new Set(scan(files).map((site) => site.file));
+  return comments.map((comment, index) => ({
+    comment,
+    reported: reported.has(`${index}.ts`),
+    rejected: findSuppressions("a.ts", files[`${index}.ts`]).length > 0,
+  }));
+}
+
+test("rejects every suppression with which Biome hides a function", () => {
+  const comments = [RULE, "lint/complexity", "lint"].flatMap((category) =>
+    ["", "-all", "-start"].map(
+      (form) => `// biome-ignore${form} ${category}: reason`,
+    ),
+  );
+  comments.push(
+    `/* biome-ignore-all ${RULE}: reason */`,
+    `/**\n * biome-ignore-all ${RULE}: reason\n */`,
+    `//biome-ignore-all\t${RULE}  :reason`,
+    `// biome-ignore-all lint/a11y/useButtonType ${RULE}: reason`,
+    "// biome-ignore-all lint/a11y/useButtonType(a:b) lint: reason",
+    `// biome-ignore-all ${RULE}(worst): reason`,
+    "// biome-ignore-all lint(complexity/useRegexLiterals): reason",
+  );
+  assert.deepEqual(
+    outcomes(comments),
+    comments.map((comment) => ({ comment, reported: false, rejected: true })),
+  );
+});
+
+test("leaves suppressions of other rules alone", () => {
+  const comments = [
+    "// biome-ignore lint/complexity/useRegexLiterals: lint is wrong here",
+    "// biome-ignore-all lint/a11y/useButtonType lint/style/useConst: lint",
+    "// biome-ignore-all assist: reason",
+  ];
+  assert.deepEqual(
+    outcomes(comments),
+    comments.map((comment) => ({ comment, reported: true, rejected: false })),
+  );
+});
+
+test("reports the line of the suppression", () => {
+  assert.deepEqual(
+    findSuppressions("a.ts", `const a = 1;\n// biome-ignore ${RULE}: x\n`),
+    [{ file: "a.ts", line: 2 }],
   );
 });
 

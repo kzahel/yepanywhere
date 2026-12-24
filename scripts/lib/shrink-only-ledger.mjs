@@ -226,6 +226,7 @@ function parseArgs(argv, usage) {
  * @param {string} check.advice Printed after any failure.
  * @param {(sources: Map<string, string>) => { file: string, line: number, detail: string }[]} check.findSites
  * @param {(sites: object[]) => Record<string, number>} check.measure Metrics of one file's sites.
+ * @param {(sources: Map<string, string>) => string[]} [check.findErrors] Failures no ledger entry can accept.
  */
 export async function runLedgerCheck(check) {
   const { name, metrics } = check;
@@ -266,6 +267,7 @@ export async function runLedgerCheck(check) {
     sources,
     base,
   });
+  errors.push(...(check.findErrors?.(sources) ?? []));
   if (!options.record) {
     for (const file of stale) {
       errors.push(

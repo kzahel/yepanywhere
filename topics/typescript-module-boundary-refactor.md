@@ -236,9 +236,10 @@ maintainer approval and a `raise` record compared with the same base revision
   The threshold is a constant in the script. The 2026-12-24 baseline
   grandfathered 203 functions in 164 files; a threshold of 40 would have
   recorded 314 in 241, and the functions it adds are already capped at 50.
-  Fix a failure by extracting a named function or custom hook. A suppression
-  comment is not a way around it: `pnpm lint` rejects one for this rule as
-  unused.
+  Fix a failure by extracting a named function or custom hook. A `biome-ignore`,
+  `biome-ignore-all` or `biome-ignore-start` comment covering the rule,
+  `lint/complexity` or all of `lint` fails the check, because Biome would drop
+  the diagnostic silently.
 - **Double casts** (`pnpm casts:check`, `scripts/double-cast-budgets.json`).
   `value as unknown as Type` accepts any mismatch between the two types, so
   each file keeps its `count` of them, read from the syntax tree rather than
