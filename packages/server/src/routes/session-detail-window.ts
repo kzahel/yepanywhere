@@ -3,7 +3,7 @@ import type {
   DurableRecapMessage,
   DurableSyntheticDoneMessage,
 } from "@yep-anywhere/shared";
-import { getCodexMessageSourceByteCursor } from "../sessions/normalization.js";
+import { getCodexMessageSourceByteCursor } from "../sessions/codex-message-identity.js";
 import {
   type PaginationInfo,
   sliceAtCompactAndUserTurnBoundaries,

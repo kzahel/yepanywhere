@@ -5,10 +5,8 @@ import {
   type CodexSessionEntry,
   type SessionContentDiagnostic,
 } from "@yep-anywhere/shared";
-import {
-  normalizeIssueEntries,
-  tagCodexEntrySourceByteOffset,
-} from "./normalization.js";
+import { tagCodexEntrySourceByteOffset } from "./codex-message-identity.js";
+import { normalizeIssueEntries } from "./normalization.js";
 import type { VisibleMessageText } from "./message-text.js";
 import {
   readAppendSourceBatch,

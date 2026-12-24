@@ -446,6 +446,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.16 | Done 2026-12-24 | Codex agent mappings | Move the spawn-call collector, the mapping cache record, its anchors, digest and end-of-file check, and the leaf-ordinal check from `sessions/codex-reader.ts` into `sessions/codex-agent-mappings.ts`. | 181 lines, stateless. The per-session mapping cache, its listeners and the reads that fill it stay in `CodexSessionReader`. `codex-reader.ts` 3,531 -> 3,366. Move-only, Codex provider row of the tripwire matrix. |
 | 4.17 | Done 2026-12-24 | Codex session summaries and scan metrics | Move summary-state folding, the summary stream read, both summary builders, title/count/model/provider derivation and the shared full-summary cache from `sessions/codex-reader.ts` into `sessions/codex-session-summary.ts`, and the directory-scan metrics record into `sessions/codex-scan-metrics.ts`. | 671 and 69 lines. The summary module owns its process-wide 256-entry cache entirely; the reader keeps read timing and metric recording. `codex-reader.ts` 3,366 -> 2,688. Move-only, Codex provider row of the tripwire matrix. |
 | 4.18 | Done 2026-12-24 | Codex child-session records | Move the child-record projection, its versioned snapshot and the single-child header read from `sessions/codex-reader.ts` into `sessions/codex-child-sessions.ts`. | 164 lines, stateless. `getProviderChildSource` itself stays under the shared-mutable-state stop condition; the landing note says what a later slice needs. `codex-reader.ts` 2,688 -> 2,562. Move-only, Codex provider row of the tripwire matrix. |
+| 4.19 | Done 2026-12-24 | Codex durable entry normalization | Move the Codex half of `sessions/normalization.ts` out in three layers: the entry loop, projection cache, append handling and tool lifecycle to `codex-entry-normalization.ts`; the stateless entry-to-message conversion to `codex-entry-conversion.ts`; and source offsets, cursors and fork turn ids to `codex-message-identity.ts`. | 785, 879 and 141 lines. Three modules because one would exceed 1,500 lines; imports run only downward in that order. No helper was shared with the Claude path. `normalization.ts` 2,093 -> 333. Move-only, Codex provider row of the tripwire matrix. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -510,6 +511,53 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 4.19 — Codex durable entry normalization (Landed 2026-12-24, this commit)
+
+Moved from `packages/server/src/sessions/normalization.ts` to new
+`packages/server/src/sessions/codex-entry-normalization.ts`:
+- `convertCodexEntries`, the projection cache and its source tag
+  (`tagCodexEntriesNormalizationSource`), the conversion state, append
+  detection and cloning, the MCP view, command and patch attachment, compact
+  deduplication, tool-lifecycle tracking and the correlation-log field reads.
+Moved to new `packages/server/src/sessions/codex-entry-conversion.ts`:
+- `convertCodexResponseItem`, `convertCodexEventMsg`,
+  `convertCodexCompactedEntry`, every payload converter they call, the
+  input-image and data-URL reads, `codexDurableResponseItemUuid`,
+  `isCodexExecCommandEndPayload` and `getCodexEventPayloadTurnId`.
+Moved to new `packages/server/src/sessions/codex-message-identity.ts`:
+- The byte-offset, ordinal and fork-turn tags with their readers, and
+  `parseCodexSourceByteCursor`.
+Module shape:
+- The Codex block was about 1,650 lines, so a single module would itself have
+  been oversized. The loop imports the conversion, both import the identity
+  module, and none of them imports `normalization.ts`.
+- The Claude and Codex paths shared no helper.
+- `normalizeIssueEntries` and `visibleMessageTextWithSourceId` stay: they serve
+  both providers.
+Signature conversions: none.
+Behavior changes:
+- None. The two section comments that divided Claude from Codex code are gone
+  with the sections.
+Verification:
+- Tier 1: shared build; server `tsc --noEmit`; Biome lint and format on the
+  changed files; `git diff --check`; all 81 top-level declarations of the old
+  file, doc comments included, compared with their new copies ignoring
+  whitespace, trailing commas and `export` (0 differ); the server sessions,
+  codex, conversation, media, services, perf-budget, render-parity, storage
+  and route tests through `run-with-safe-home.js`.
+- Tier 2: root `pnpm lint`, `pnpm format:check` and `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  slices 4.19-4.20 before they merge.
+- `pnpm cycles:report` is unchanged: largest server group 43, 96 files.
+Follow-ups recorded:
+- The comment about nested executions' own IDs sits above `attachCodexMcpApp`;
+  it describes `attachCodexCodeModeCommandExecution`.
+- `convertCodexEventMsg` has `agent_message` and `agent_reasoning` cases that
+  its only caller never reaches, because the loop skips those events.
+- `cloneCodexStateMessage` copies the byte offset and fork turn id but not the
+  source id. Only tool-use messages are cloned, and those have no visible text
+  for the issue index to match, so nothing reads the missing id today.
 
 ### Slice 1.10b — Public-Share Capture (Landed 2026-12-24, this commit)
 

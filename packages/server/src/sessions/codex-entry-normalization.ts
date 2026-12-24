@@ -1,0 +1,785 @@
+import type {
+  CodexEventMsgEntry,
+  CodexResponseItemEntry,
+  CodexSessionEntry,
+} from "@yep-anywhere/shared";
+import {
+  getCodexResponseItemTurnId,
+  isRecord,
+  mcpAppToolCallFromCodexItem,
+} from "@yep-anywhere/shared";
+import {
+  isCodexCorrelationDebugEnabled,
+  logCodexCorrelationDebug,
+  summarizeCodexNormalizedMessage,
+} from "../codex/correlationDebugLogger.js";
+import {
+  type CodexToolCallContext,
+  isCodexBackgroundProcessOutput,
+  isCodexInterruptedToolOutput,
+} from "../codex/normalization.js";
+import * as instructions from "../codex/instruction-messages.js";
+import {
+  isCodexCompactionOutput,
+  codexCompactionOutputHasCheckpoint,
+} from "../codex/compaction-output.js";
+import { convertCodexTaskCompleteError } from "../codex/persisted-errors.js";
+import * as subagents from "../codex/subagentActivity.js";
+import type { Message } from "../supervisor/types.js";
+import { getCodexAsyncAgentMessageItem } from "./codex-agent-message-item.js";
+import {
+  convertCodexCompactedEntry,
+  convertCodexEventMsg,
+  convertCodexResponseItem,
+  getCodexEventPayloadTurnId,
+  isCodexExecCommandEndPayload,
+} from "./codex-entry-conversion.js";
+import {
+  type CodexFileLinkBaseState,
+  cloneCodexFileLinkBaseState,
+  createCodexFileLinkBaseState,
+  observeCodexFileLinkBase,
+  tagCodexFileLinkBase,
+} from "./codex-file-link-base.js";
+import {
+  attachCodexProviderForkTurnId,
+  CODEX_MESSAGE_SOURCE_BYTE_OFFSET,
+  getCodexProviderForkTurnId,
+  type MessageWithCodexSourceByteOffset,
+  tagCodexMessageSourceByteOffset,
+} from "./codex-message-identity.js";
+import {
+  type CodexUserResponseKind,
+  classifyCodexUserResponse,
+  codexUserMessageEventClientId,
+  isCodexUserMessageEventEntry,
+  isCodexUserResponseEntry,
+} from "./codex-user-turn-provenance.js";
+
+const CODEX_CONTEXT_COMPACTED_DEDUPE_WINDOW_MS = 5000;
+const CODEX_NORMALIZATION_SOURCE = Symbol("codexNormalizationSource");
+
+interface CodexNormalizationSource {
+  source: object;
+  entries: readonly CodexSessionEntry[];
+}
+
+type CodexEntriesWithNormalizationSource = CodexSessionEntry[] & {
+  [CODEX_NORMALIZATION_SOURCE]?: CodexNormalizationSource;
+};
+
+interface CodexConversionState {
+  messageIndex: number;
+  hasUserMessageEvents: boolean;
+  toolCallContexts: Map<string, CodexToolCallContext>;
+  toolUseMessages: Map<string, Message>;
+  closedToolResultIds: Set<string>;
+  openToolUses: Map<string, Message>;
+  compactedTimestampMs: number[];
+  messagePositions: WeakMap<Message, number>;
+  fileLinkBase: CodexFileLinkBaseState;
+}
+
+interface CodexMessageCacheEntry {
+  length: number;
+  firstEntry: CodexSessionEntry | undefined;
+  lastEntry: CodexSessionEntry | undefined;
+  messages: Message[];
+  state: CodexConversionState;
+}
+
+const codexMessageCache = new WeakMap<object, CodexMessageCacheEntry>();
+
+/**
+ * Preserve one normalization identity across defensive copies of an accepted
+ * reader snapshot. Structurally mutated copies stop matching its entry sequence.
+ */
+export function tagCodexEntriesNormalizationSource(
+  entries: CodexSessionEntry[],
+  source: object,
+  sourceEntries: readonly CodexSessionEntry[],
+): CodexSessionEntry[] {
+  Object.defineProperty(entries, CODEX_NORMALIZATION_SOURCE, {
+    configurable: false,
+    enumerable: false,
+    value: {
+      source,
+      entries: sourceEntries,
+    } satisfies CodexNormalizationSource,
+    writable: false,
+  });
+  return entries;
+}
+
+function getCodexMessageCacheKey(entries: CodexSessionEntry[]): object {
+  const tagged = (entries as CodexEntriesWithNormalizationSource)[
+    CODEX_NORMALIZATION_SOURCE
+  ];
+  if (tagged && tagged.entries.length === entries.length) {
+    for (let index = 0; index < entries.length; index += 1) {
+      if (tagged.entries[index] !== entries[index]) return entries;
+    }
+    return tagged.source;
+  }
+  return entries;
+}
+
+export function convertCodexEntries(
+  entries: CodexSessionEntry[],
+  sessionId: string,
+): Message[] {
+  const cacheKey = getCodexMessageCacheKey(entries);
+  const cached = codexMessageCache.get(cacheKey);
+  const firstEntry = entries[0];
+  const lastEntry = entries[entries.length - 1];
+  if (
+    cached &&
+    cached.length === entries.length &&
+    cached.firstEntry === firstEntry &&
+    cached.lastEntry === lastEntry
+  ) {
+    return cached.messages;
+  }
+
+  const appendStart = cached ? codexAppendStart(cached, entries) : undefined;
+  const incremental = appendStart !== undefined && cached !== undefined;
+  const appendProjection = incremental
+    ? cloneCodexAppendProjection(cached)
+    : undefined;
+  const messages = appendProjection?.messages ?? [];
+  const state = appendProjection?.state ?? createCodexConversionState(entries);
+  if (incremental && appendStart < cached.length) {
+    state.messageIndex -= 1;
+  }
+
+  for (
+    let entryIndex = appendStart ?? 0;
+    entryIndex < entries.length;
+    entryIndex += 1
+  ) {
+    const entry = entries[entryIndex];
+    if (!entry) continue;
+    observeCodexFileLinkBase(state.fileLinkBase, entry);
+    const previousEntry = entries[entryIndex - 1];
+    const nextEntry = entries[entryIndex + 1];
+    const userResponseKind = isCodexUserResponseEntry(entry)
+      ? classifyCodexUserResponse(entry, nextEntry, state.hasUserMessageEvents)
+      : undefined;
+    const pairedUserEvent =
+      isCodexUserMessageEventEntry(entry) &&
+      isCodexUserResponseEntry(previousEntry);
+
+    if (
+      isCodexToolLifecycleBoundary(entry, userResponseKind, pairedUserEvent)
+    ) {
+      markOpenCodexToolUsesOrphaned(state.openToolUses);
+    }
+
+    if (entry.type === "response_item") {
+      const clientUserMessageId = isCodexUserResponseEntry(entry)
+        ? isCodexUserMessageEventEntry(nextEntry)
+          ? codexUserMessageEventClientId(nextEntry)
+          : undefined
+        : undefined;
+      const messageIndex = state.messageIndex++;
+      // A completed checkpoint owns the summary and pagination identity. Until
+      // it arrives, keep marked output inspectable as a collapsed boundary.
+      if (
+        isCodexCompactionOutput(entry) &&
+        codexCompactionOutputHasCheckpoint(entries, entryIndex)
+      ) {
+        continue;
+      }
+      const converted = convertCodexResponseItem(
+        entry,
+        messageIndex,
+        state.toolCallContexts,
+        state.toolUseMessages,
+        state.closedToolResultIds,
+        userResponseKind,
+        clientUserMessageId,
+      );
+      for (const msg of instructions.codexInstructionMessages(converted)) {
+        tagCodexMessageSourceByteOffset(msg, entry);
+        tagCodexFileLinkBase(msg, state.fileLinkBase);
+        attachCodexProviderForkTurnId(
+          msg,
+          getCodexResponseItemTurnId(entry.payload),
+        );
+        if (isCodexCorrelationDebugEnabled()) {
+          logCodexCorrelationDebug({
+            sessionId,
+            channel: "jsonl",
+            authority: "durable",
+            entryType: entry.type,
+            payloadType: entry.payload.type,
+            eventKind: getCodexResponseEventKind(entry.payload),
+            callId: getCodexResponsePayloadCallId(entry.payload),
+            itemId: getCodexResponsePayloadItemId(entry.payload),
+            ...summarizeCodexNormalizedMessage(msg),
+          });
+        }
+        messages.push(msg);
+        state.messagePositions.set(msg, messages.length - 1);
+        observeCodexToolLifecycleMessage(msg, state.openToolUses);
+      }
+    } else if (entry.type === "compacted") {
+      const msg = convertCodexCompactedEntry(entry, state.messageIndex++);
+      if (msg) {
+        tagCodexMessageSourceByteOffset(msg, entry);
+        if (isCodexCorrelationDebugEnabled()) {
+          logCodexCorrelationDebug({
+            sessionId,
+            channel: "jsonl",
+            authority: "durable",
+            entryType: entry.type,
+            eventKind: "context_compacted",
+            ...summarizeCodexNormalizedMessage(msg),
+          });
+        }
+        messages.push(msg);
+        state.messagePositions.set(msg, messages.length - 1);
+        observeCodexToolLifecycleMessage(msg, state.openToolUses);
+      }
+    } else if (entry.type === "event_msg") {
+      attachCodexCodeModeCommandExecution(
+        entry.payload,
+        state.toolCallContexts,
+        state.openToolUses,
+      );
+      if (entry.payload.type === "patch_apply_end") {
+        attachCodexCodeModePatchResult(entry.payload, state.toolCallContexts);
+      }
+      if (entry.payload.type === "mcp_tool_call_end") {
+        attachCodexMcpApp(entry.payload, state.toolUseMessages);
+      }
+      const duplicateContextCompacted = isDuplicateCodexContextCompactedEvent(
+        entry,
+        state.compactedTimestampMs,
+      );
+      const shouldIncludeUserMessage =
+        isCodexUserMessageEventEntry(entry) && !pairedUserEvent;
+      const shouldIncludeAsyncAgentMessage =
+        getCodexAsyncAgentMessageItem(entry) !== null;
+      const shouldIncludeTaskComplete = entry.payload.type === "task_complete";
+      const shouldIncludeTurnAborted = entry.payload.type === "turn_aborted";
+      const activity = subagents.persistedSubagentActivity(entry);
+      subagents.noteStartedChild(activity, state.toolCallContexts);
+      const shouldIncludeContextCompacted =
+        entry.payload.type === "context_compacted" &&
+        !duplicateContextCompacted;
+      const shouldIncludeExecCommandEnd = isCodexExecCommandEndPayload(
+        entry.payload,
+      );
+      // Ordinary agent/reasoning events duplicate full response items. The
+      // canonical completed item is the standalone async-message record.
+      if (
+        shouldIncludeUserMessage ||
+        shouldIncludeAsyncAgentMessage ||
+        shouldIncludeTaskComplete ||
+        shouldIncludeTurnAborted ||
+        activity ||
+        shouldIncludeContextCompacted ||
+        shouldIncludeExecCommandEnd
+      ) {
+        const eventMessageIndex = state.messageIndex;
+        // Rows with their own ID must not renumber later positional IDs.
+        if (!shouldIncludeTaskComplete && !activity?.hasOwnId) {
+          state.messageIndex++;
+        }
+        const msg = convertCodexEventMsg(
+          entry,
+          eventMessageIndex,
+          state.toolCallContexts,
+          state.toolUseMessages,
+          state.closedToolResultIds,
+          sessionId,
+        );
+        const eventMessages = instructions.codexInstructionMessages(msg);
+        const taskCompleteError = convertCodexTaskCompleteError(
+          entry,
+          sessionId,
+        );
+        if (taskCompleteError) {
+          eventMessages.push(taskCompleteError);
+        }
+        for (const eventMessage of eventMessages) {
+          tagCodexMessageSourceByteOffset(eventMessage, entry);
+          tagCodexFileLinkBase(eventMessage, state.fileLinkBase);
+          if (isCodexCorrelationDebugEnabled()) {
+            logCodexCorrelationDebug({
+              sessionId,
+              channel: "jsonl",
+              authority: "durable",
+              entryType: entry.type,
+              payloadType: entry.payload.type,
+              eventKind: entry.payload.type,
+              turnId: getCodexEventPayloadTurnId(entry.payload),
+              itemId: getCodexEventPayloadItemId(entry.payload),
+              ...summarizeCodexNormalizedMessage(eventMessage),
+            });
+          }
+          messages.push(eventMessage);
+          state.messagePositions.set(eventMessage, messages.length - 1);
+          observeCodexToolLifecycleMessage(eventMessage, state.openToolUses);
+        }
+      } else if (duplicateContextCompacted) {
+        // This event would previously have consumed a normalized message index.
+        // Keep that gap so later Codex message IDs remain stable while the
+        // duplicate compact boundary stops rendering and paginating.
+        state.messageIndex++;
+      }
+    }
+  }
+
+  codexMessageCache.set(cacheKey, {
+    length: entries.length,
+    firstEntry,
+    lastEntry,
+    messages,
+    state,
+  });
+  return messages;
+}
+
+function createCodexConversionState(
+  entries: readonly CodexSessionEntry[],
+): CodexConversionState {
+  return {
+    messageIndex: 0,
+    hasUserMessageEvents: entries.some((entry) =>
+      isCodexUserMessageEventEntry(entry),
+    ),
+    toolCallContexts: new Map(),
+    toolUseMessages: new Map(),
+    closedToolResultIds: new Set(),
+    openToolUses: new Map(),
+    compactedTimestampMs: collectCodexCompactedTimestampMs(entries),
+    messagePositions: new WeakMap(),
+    fileLinkBase: createCodexFileLinkBaseState(),
+  };
+}
+
+function codexAppendStart(
+  cached: CodexMessageCacheEntry,
+  entries: readonly CodexSessionEntry[],
+): number | undefined {
+  if (
+    cached.length >= entries.length ||
+    cached.firstEntry !== entries[0] ||
+    cached.lastEntry !== entries[cached.length - 1]
+  ) {
+    return undefined;
+  }
+
+  for (let index = cached.length; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (!entry) continue;
+    if (entry.type === "compacted") {
+      return undefined;
+    }
+    if (
+      !cached.state.hasUserMessageEvents &&
+      isCodexUserMessageEventEntry(entry)
+    ) {
+      return undefined;
+    }
+  }
+
+  const previousLast = entries[cached.length - 1];
+  const firstAppended = entries[cached.length];
+  if (
+    cached.state.hasUserMessageEvents &&
+    isCodexUserResponseEntry(previousLast) &&
+    isCodexUserMessageEventEntry(firstAppended)
+  ) {
+    return cached.length - 1;
+  }
+  return cached.length;
+}
+
+function cloneCodexAppendProjection(cached: CodexMessageCacheEntry): {
+  messages: Message[];
+  state: CodexConversionState;
+} {
+  const messages = cached.messages.slice();
+  const messagePositions = new WeakMap<Message, number>();
+  const clonedMessages = new Map<Message, Message>();
+
+  const cloneStateMessage = (message: Message): Message => {
+    const existing = clonedMessages.get(message);
+    if (existing) return existing;
+    const position = cached.state.messagePositions.get(message);
+    if (position === undefined) {
+      throw new Error("Missing Codex normalization state message position");
+    }
+    const cloned = cloneCodexStateMessage(message);
+    messages[position] = cloned;
+    messagePositions.set(cloned, position);
+    clonedMessages.set(message, cloned);
+    return cloned;
+  };
+
+  const toolUseMessages = new Map<string, Message>();
+  for (const [callId, message] of cached.state.toolUseMessages) {
+    toolUseMessages.set(callId, cloneStateMessage(message));
+  }
+  const openToolUses = new Map<string, Message>();
+  for (const [callId, message] of cached.state.openToolUses) {
+    openToolUses.set(callId, cloneStateMessage(message));
+  }
+
+  const toolCallContexts = new Map<string, CodexToolCallContext>();
+  for (const [callId, context] of cached.state.toolCallContexts) {
+    const message = toolUseMessages.get(callId);
+    const input = message
+      ? findCodexToolUseInput(message, callId)
+      : cloneCodexToolInput(context.input);
+    toolCallContexts.set(callId, { ...context, input });
+  }
+
+  return {
+    messages,
+    state: {
+      messageIndex: cached.state.messageIndex,
+      hasUserMessageEvents: cached.state.hasUserMessageEvents,
+      fileLinkBase: cloneCodexFileLinkBaseState(cached.state.fileLinkBase),
+      toolCallContexts,
+      toolUseMessages,
+      closedToolResultIds: new Set(cached.state.closedToolResultIds),
+      openToolUses,
+      compactedTimestampMs: cached.state.compactedTimestampMs,
+      messagePositions,
+    },
+  };
+}
+
+function cloneCodexStateMessage(message: Message): Message {
+  const content = message.message?.content;
+  const cloned: Message = {
+    ...message,
+    ...(message.orphanedToolUseIds
+      ? { orphanedToolUseIds: [...message.orphanedToolUseIds] }
+      : {}),
+    ...(message.message
+      ? {
+          message: {
+            ...message.message,
+            ...(Array.isArray(content)
+              ? {
+                  content: content.map((block) =>
+                    block.type === "tool_use"
+                      ? { ...block, input: cloneCodexToolInput(block.input) }
+                      : block,
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
+  };
+  const sourceByteOffset = (message as MessageWithCodexSourceByteOffset)[
+    CODEX_MESSAGE_SOURCE_BYTE_OFFSET
+  ];
+  if (sourceByteOffset !== undefined) {
+    Object.defineProperty(cloned, CODEX_MESSAGE_SOURCE_BYTE_OFFSET, {
+      configurable: false,
+      enumerable: false,
+      value: sourceByteOffset,
+      writable: false,
+    });
+  }
+  attachCodexProviderForkTurnId(cloned, getCodexProviderForkTurnId(message));
+  return cloned;
+}
+
+function cloneCodexToolInput(input: unknown): unknown {
+  return isRecord(input) ? { ...input } : input;
+}
+
+function findCodexToolUseInput(message: Message, callId: string): unknown {
+  const content = message.message?.content;
+  if (!Array.isArray(content)) return undefined;
+  return content.find(
+    (block) => block.type === "tool_use" && block.id === callId,
+  )?.input;
+}
+
+/** Native nested executions have their own IDs, not the outer exec call ID.
+ * Only associate a single exact command in the same turn with one open Bash
+ * call. Ambiguous/missing evidence must not turn arbitrary stdout into status.
+ */
+/**
+ * A completed MCP call records the view its tool declared; attach it to the
+ * still-open tool call so replay offers the same view as the live turn. The
+ * end event precedes the call's output, which closes the tool call.
+ */
+function attachCodexMcpApp(
+  payload: CodexEventMsgEntry["payload"],
+  toolUseMessages: Map<string, Message>,
+): void {
+  const record = payload as Record<string, unknown>;
+  const callId = typeof record.call_id === "string" ? record.call_id : null;
+  const invocation =
+    record.invocation && typeof record.invocation === "object"
+      ? (record.invocation as Record<string, unknown>)
+      : null;
+  const server =
+    typeof invocation?.server === "string" ? invocation.server : null;
+  const tool = typeof invocation?.tool === "string" ? invocation.tool : null;
+  const message = callId ? toolUseMessages.get(callId) : undefined;
+  if (!message || !server || !tool) return;
+  const mcpApp = mcpAppToolCallFromCodexItem(
+    {
+      mcpAppUi: record.mcp_app_ui,
+      mcpAppResourceUri: record.mcp_app_resource_uri,
+    },
+    server,
+    tool,
+  );
+  const content = message.message?.content;
+  if (!mcpApp || !Array.isArray(content)) return;
+  for (const block of content) {
+    if (block.type === "tool_use" && block.id === callId) {
+      block._mcpApp = mcpApp;
+    }
+  }
+}
+
+function attachCodexCodeModeCommandExecution(
+  payload: CodexEventMsgEntry["payload"],
+  contexts: Map<string, CodexToolCallContext>,
+  openToolUses: Map<string, Message>,
+): void {
+  // Without a native parent ID, concurrent tool calls make attribution ambiguous.
+  if (openToolUses.size !== 1) return;
+  if (payload.type !== "item_completed" || typeof payload.turn_id !== "string")
+    return;
+  const item = payload.item;
+  if (
+    !isRecord(item) ||
+    item.type !== "CommandExecution" ||
+    typeof item.id !== "string" ||
+    (item.status !== "completed" && item.status !== "failed") ||
+    !Array.isArray(item.parsed_cmd) ||
+    item.parsed_cmd.length !== 1
+  )
+    return;
+  const command = item.parsed_cmd[0];
+  if (!isRecord(command) || typeof command.cmd !== "string") return;
+  if (
+    item.exit_code != null &&
+    (typeof item.exit_code !== "number" || !Number.isInteger(item.exit_code))
+  )
+    return;
+  const callId = openToolUses.keys().next().value;
+  const context = callId ? contexts.get(callId) : undefined;
+  if (
+    context?.toolName !== "Bash" ||
+    context.codeModeTurnId !== payload.turn_id ||
+    !isRecord(context.input) ||
+    context.input.command !== command.cmd ||
+    context.commandExecution === null
+  )
+    return;
+  if (context.commandExecution && context.commandExecution.itemId !== item.id) {
+    context.commandExecution = null;
+    return;
+  }
+  context.commandExecution = {
+    itemId: item.id,
+    status: item.status,
+    ...(typeof item.exit_code === "number" ? { exitCode: item.exit_code } : {}),
+  };
+}
+
+function attachCodexCodeModePatchResult(
+  payload: Extract<CodexEventMsgEntry["payload"], { type: "patch_apply_end" }>,
+  toolCallContexts: Map<string, CodexToolCallContext>,
+): void {
+  const candidates = [...toolCallContexts.values()].filter(
+    (context) =>
+      context.toolName === "Edit" &&
+      isRecord(context.input) &&
+      typeof context.input._rawPatch === "string" &&
+      context.patchApplyResult === undefined,
+  );
+  if (candidates.length !== 1) return;
+
+  const context = candidates[0];
+  if (!context || !isRecord(context.input)) return;
+  context.patchApplyResult = {
+    success: payload.success,
+    ...(payload.stdout ? { stdout: payload.stdout } : {}),
+    ...(payload.stderr ? { stderr: payload.stderr } : {}),
+  };
+  if (payload.changes) {
+    context.input.changes = Object.entries(payload.changes).map(
+      ([path, change]) =>
+        isRecord(change) ? { path, ...change } : { path, change },
+    );
+  }
+}
+
+function isCodexToolLifecycleBoundary(
+  entry: CodexSessionEntry,
+  userResponseKind: CodexUserResponseKind | undefined,
+  pairedUserEvent: boolean,
+): boolean {
+  if (isCodexUserResponseEntry(entry)) {
+    return (
+      userResponseKind === "user-authored" ||
+      userResponseKind === "legacy-unknown"
+    );
+  }
+
+  if (entry.type !== "event_msg") {
+    return false;
+  }
+
+  return (
+    (isCodexUserMessageEventEntry(entry) && !pairedUserEvent) ||
+    entry.payload.type === "task_started" ||
+    entry.payload.type === "task_complete" ||
+    entry.payload.type === "turn_aborted" ||
+    entry.payload.type === "context_compacted"
+  );
+}
+
+function collectCodexCompactedTimestampMs(
+  entries: readonly CodexSessionEntry[],
+): number[] {
+  const timestamps: number[] = [];
+  for (const entry of entries) {
+    if (entry.type !== "compacted") {
+      continue;
+    }
+    const timestampMs = Date.parse(entry.timestamp);
+    if (Number.isFinite(timestampMs)) {
+      timestamps.push(timestampMs);
+    }
+  }
+  return timestamps;
+}
+
+function isDuplicateCodexContextCompactedEvent(
+  entry: CodexEventMsgEntry,
+  compactedTimestampMs: readonly number[],
+): boolean {
+  if (entry.payload.type !== "context_compacted") {
+    return false;
+  }
+
+  const eventTimestampMs = Date.parse(entry.timestamp);
+  if (!Number.isFinite(eventTimestampMs)) {
+    return false;
+  }
+
+  return compactedTimestampMs.some((compactedMs) => {
+    return (
+      compactedMs <= eventTimestampMs &&
+      eventTimestampMs - compactedMs <= CODEX_CONTEXT_COMPACTED_DEDUPE_WINDOW_MS
+    );
+  });
+}
+
+function observeCodexToolLifecycleMessage(
+  message: Message,
+  openToolUses: Map<string, Message>,
+): void {
+  const content = message.message?.content;
+  if (!Array.isArray(content)) {
+    return;
+  }
+
+  for (const block of content) {
+    if (block.type === "tool_use" && block.id) {
+      openToolUses.set(block.id, message);
+      continue;
+    }
+    if (block.type === "tool_result" && block.tool_use_id) {
+      if (
+        isCodexBackgroundProcessOutput(block.content) ||
+        isCodexInterruptedToolOutput(block.content)
+      ) {
+        continue;
+      }
+      openToolUses.delete(block.tool_use_id);
+    }
+  }
+}
+
+function markOpenCodexToolUsesOrphaned(
+  openToolUses: Map<string, Message>,
+): void {
+  for (const [toolUseId, message] of openToolUses) {
+    const orphaned = new Set(message.orphanedToolUseIds ?? []);
+    orphaned.add(toolUseId);
+    message.orphanedToolUseIds = Array.from(orphaned);
+    openToolUses.delete(toolUseId);
+  }
+}
+
+function getCodexResponseEventKind(
+  payload: CodexResponseItemEntry["payload"],
+): string {
+  if (payload.type === "message") {
+    return payload.role === "assistant" ? "assistant_message" : "user_message";
+  }
+  return payload.type;
+}
+
+function getCodexResponsePayloadCallId(
+  payload: CodexResponseItemEntry["payload"],
+): string | undefined {
+  switch (payload.type) {
+    case "function_call":
+    case "function_call_output":
+      return payload.call_id;
+    case "custom_tool_call":
+    case "custom_tool_call_output":
+    case "web_search_call":
+      return typeof payload.call_id === "string"
+        ? payload.call_id
+        : typeof payload.id === "string"
+          ? payload.id
+          : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function getCodexResponsePayloadItemId(
+  payload: CodexResponseItemEntry["payload"],
+): string | undefined {
+  switch (payload.type) {
+    case "function_call":
+    case "function_call_output":
+      return payload.call_id;
+    case "custom_tool_call":
+    case "custom_tool_call_output":
+    case "web_search_call":
+      return typeof payload.id === "string"
+        ? payload.id
+        : typeof payload.call_id === "string"
+          ? payload.call_id
+          : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function getCodexEventPayloadItemId(
+  payload: CodexEventMsgEntry["payload"],
+): string | undefined {
+  if (payload.type !== "item_completed") {
+    return undefined;
+  }
+
+  if (!payload.item || typeof payload.item !== "object") {
+    return undefined;
+  }
+
+  const item = payload.item as { id?: unknown };
+  return typeof item.id === "string" ? item.id : undefined;
+}

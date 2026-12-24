@@ -1,6 +1,6 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 import { isRealUserTurn } from "@yep-anywhere/shared/transcript/messageProjection";
-import { getCodexProviderForkTurnId } from "../sessions/normalization.js";
+import { getCodexProviderForkTurnId } from "../sessions/codex-message-identity.js";
 import type { ProviderForkBoundary } from "../sdk/providers/types.js";
 import type { Message } from "../supervisor/types.js";
 import {

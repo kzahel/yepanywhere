@@ -3,8 +3,8 @@
 Codex live app-server notifications and durable rollout JSONL still assemble
 some message shapes separately. The live path is in
 `codex-item-conversion.ts` and `codex-live-event-conversion.ts`; the durable
-path is in `sessions/normalization.ts`. They share `codexToolMessageId` and the
-tool normalizers in `codex/normalization.ts`.
+path is in `sessions/codex-entry-conversion.ts`. They share
+`codexToolMessageId` and the tool normalizers in `codex/normalization.ts`.
 
 The Codex OSS migration removed the third, exec-JSON converter. The remaining
 differences concern code-mode context and tool-row assembly:

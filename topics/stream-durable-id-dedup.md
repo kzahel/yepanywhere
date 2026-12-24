@@ -537,7 +537,7 @@ anyway (pi doesn't emit it, and YA no longer needs it; see above).
 - `packages/server/src/sdk/providers/grok-message-identity.ts` — the shared
   Grok event-id uuid, used by `grok-acp.ts` (live) and `grok-reader.ts`
   (durable).
-- `packages/server/src/sessions/normalization.ts`,
+- `packages/server/src/sessions/codex-entry-conversion.ts`,
   `packages/server/src/sessions/codex-reader.ts` — durable Codex ids.
 - `packages/shared/src/codex-schema/session.ts` — persisted Codex item and
   client-id schema.

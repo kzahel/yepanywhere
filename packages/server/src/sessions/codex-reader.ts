@@ -140,10 +140,8 @@ import {
   type CodexSessionReaderScanMetrics,
   createCodexSessionReaderScanMetrics,
 } from "./codex-scan-metrics.js";
-import {
-  normalizeSession,
-  tagCodexEntriesNormalizationSource,
-} from "./normalization.js";
+import { tagCodexEntriesNormalizationSource } from "./codex-entry-normalization.js";
+import { normalizeSession } from "./normalization.js";
 import {
   type CodexRolloutLineage,
   readCodexRolloutLineageEntries,

@@ -35,9 +35,9 @@ import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { findSessionListSummaryAcrossProviders } from "../../src/sessions/provider-resolution.js";
 import {
   getCodexMessageSourceByteCursor,
-  normalizeSession,
   parseCodexSourceByteCursor,
-} from "../../src/sessions/normalization.js";
+} from "../../src/sessions/codex-message-identity.js";
+import { normalizeSession } from "../../src/sessions/normalization.js";
 import type { SummaryParserClient } from "../../src/sessions/summary-parser-worker-client.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
 import { getCodexRolloutActivityTimeMs } from "../../src/utils/codexRolloutFiles.js";

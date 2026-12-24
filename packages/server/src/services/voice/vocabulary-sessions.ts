@@ -6,10 +6,8 @@ import {
   getSessionSourceForProvider,
   type ProviderResolutionDeps,
 } from "../../sessions/provider-resolution.js";
-import {
-  getCodexMessageSourceByteCursor,
-  normalizeSession,
-} from "../../sessions/normalization.js";
+import { getCodexMessageSourceByteCursor } from "../../sessions/codex-message-identity.js";
+import { normalizeSession } from "../../sessions/normalization.js";
 import { sessionCatalogRowKey } from "../../sessions/catalog-types.js";
 import { nativeCatalogSessionRef } from "../../sessions/catalog-identity.js";
 import type {

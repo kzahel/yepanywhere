@@ -12,10 +12,8 @@ import {
   resolveCodexRolloutLineage,
   type ResolveCodexRolloutPath,
 } from "../sessions/codex-rollout-lineage.js";
-import {
-  normalizeConversationEntries,
-  tagCodexEntrySourceByteOffset,
-} from "../sessions/normalization.js";
+import { tagCodexEntrySourceByteOffset } from "../sessions/codex-message-identity.js";
+import { normalizeConversationEntries } from "../sessions/normalization.js";
 import {
   MAX_PROJECTION_INPUT_BYTES,
   MAX_PROJECTION_RECORDS,

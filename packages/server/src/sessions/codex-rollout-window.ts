@@ -18,7 +18,7 @@ import {
 import {
   parseCodexSourceByteCursor,
   tagCodexEntrySourceByteOffset,
-} from "./normalization.js";
+} from "./codex-message-identity.js";
 
 const READ_CHUNK_BYTES = 1024 * 1024;
 const ESTIMATED_BYTES_PER_COMPACT_BOUNDARY = 2 * 1024 * 1024;
