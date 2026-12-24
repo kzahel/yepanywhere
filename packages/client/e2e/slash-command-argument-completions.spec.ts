@@ -21,17 +21,6 @@ test.use({ serviceWorkers: "block" });
 
 // Provider controls use the invocation's built client. Cold Vite imports in
 // CI 40760723114 consumed 9.6 s before session acquisition even began.
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -98,7 +87,6 @@ test("shows provider-owned slash hints and argument completions", async ({
 
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
 
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible({ timeout: 10_000 });
@@ -152,7 +140,6 @@ test("shows provider-owned slash hints and argument completions", async ({
   await capture(page, "goal-hint-desktop-1000x600.png");
 
   await page.reload();
-  await dismissOnboardingIfVisible(page);
   await expect(composer).toBeVisible({ timeout: 10_000 });
   await expect(
     page.getByText("Previous message", { exact: true }).last(),
@@ -166,7 +153,6 @@ test("shows provider-owned slash hints and argument completions", async ({
 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.reload();
-  await dismissOnboardingIfVisible(page);
   await expect(composer).toBeVisible({ timeout: 10_000 });
   await expect(
     page.getByText("Previous message", { exact: true }).last(),
@@ -186,7 +172,6 @@ test("shows provider-owned slash hints and argument completions", async ({
   await capture(page, "goal-hint-mobile-375x812.png");
 
   await page.reload();
-  await dismissOnboardingIfVisible(page);
   await expect(composer).toBeVisible({ timeout: 10_000 });
   await expect(
     page.getByText("Previous message", { exact: true }).last(),

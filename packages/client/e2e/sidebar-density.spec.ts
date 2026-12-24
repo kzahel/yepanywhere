@@ -5,14 +5,6 @@ import { expect, test } from "./fixtures.js";
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -64,7 +56,6 @@ test("keeps sidebar density spatial and the create action recognizable", async (
   });
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`${baseURL}/settings/appearance`);
-  await dismissOnboardingIfVisible(page);
 
   // Settings deliberately starts collapsed; density is measured expanded.
   await page
@@ -139,7 +130,6 @@ test("opens New Session from the header sidebar launcher middle click", async ({
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`${baseURL}/inbox`);
-  await dismissOnboardingIfVisible(page);
 
   const opener = page.getByRole("button", { name: "Open sidebar" });
   await expect(opener).toHaveAttribute(

@@ -5,17 +5,6 @@ import { expect, test } from "./fixtures.js";
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -36,7 +25,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await page.goto(`${baseURL}/settings/performance`);
-    await dismissOnboardingIfVisible(page);
 
     const row = page.locator(
       '[data-settings-item="reverse-search-pages-per-attempt"]',

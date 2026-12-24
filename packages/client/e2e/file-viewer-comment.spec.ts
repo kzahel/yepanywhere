@@ -14,26 +14,12 @@ const sessionId = "file-viewer-absolute-001";
 // These cases cover the covering viewer, which the right pane replaces.
 test.use({ draftSessionIds: [sessionId], sessionRightPane: false });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
-
 async function openRenderedMarkdown(page: Page) {
   await page.goto(`/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   const sourceLink = page.locator(
     'a[data-ya-private-project-file-link="true"]',
   );
   await expect(sourceLink).toBeVisible();
-  await dismissOnboardingIfVisible(page);
   await page.waitForTimeout(750);
   await sourceLink.click();
   const preview = page.locator(
@@ -283,7 +269,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await page.goto(`/projects/${fileBrowserProjectId}/file?path=README.md`);
-    await dismissOnboardingIfVisible(page);
 
     const viewer = page.locator("[data-file-page]");
     const sidebar = page.locator("[data-sidebar]");

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 import { routeWithDrain } from "./support/managed-routes.js";
@@ -9,17 +8,6 @@ const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "mock-session-001";
 
 test.use({ serviceWorkers: "block" });
-
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
 
 for (const viewport of [
   { name: "desktop", width: 1000, height: 600, touch: false },
@@ -64,7 +52,6 @@ for (const viewport of [
     });
     await page.setViewportSize(viewport);
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const control = page
       .locator(`[data-session-toolbar-control="${controlKey}"]`)

@@ -22,11 +22,6 @@ const viewports = [
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (await skip.isVisible().catch(() => false)) await skip.click();
-}
-
 async function bottomGap(page: Page) {
   return page.locator("[data-message-list]").evaluate((list) => {
     const viewport = list.parentElement;
@@ -91,7 +86,6 @@ for (const viewport of viewports) {
   }) => {
     await page.setViewportSize(viewport);
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     await expect(
       page.getByRole("main").getByText("Previous message"),
     ).toBeVisible({ timeout: 10_000 });
@@ -168,7 +162,6 @@ for (const viewport of viewports) {
     await page.setViewportSize(viewport);
     const sessionUrl = `${baseURL}/projects/${projectId}/sessions/${scrollMemorySessionId}`;
     await page.goto(sessionUrl);
-    await dismissOnboardingIfVisible(page);
     await expect(
       page.getByRole("main").getByText("Scroll memory fixture"),
     ).toBeVisible({ timeout: 10_000 });
@@ -267,7 +260,6 @@ for (const viewport of viewports) {
     const sessionPath = `/projects/${projectId}/sessions/${scrollMemorySessionId}`;
     const sessionUrl = `${baseURL}${sessionPath}`;
     await page.goto(sessionUrl);
-    await dismissOnboardingIfVisible(page);
     await expect(
       page.getByRole("main").getByText("Scroll memory fixture"),
     ).toBeVisible({ timeout: 10_000 });
@@ -402,7 +394,6 @@ privateTest(
     try {
       const sessionUrl = `${server.baseUrl}/projects/${restartProjectId}/sessions/${restartSessionId}`;
       await page.goto(sessionUrl);
-      await dismissOnboardingIfVisible(page);
       await expect(
         page
           .getByRole("main")

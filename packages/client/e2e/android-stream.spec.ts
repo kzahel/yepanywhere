@@ -89,25 +89,12 @@ function isLongStreamEnabled(): boolean {
   return value === "1" || value === "true";
 }
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const closeOnboarding = page.getByRole("button", { name: "Close" }).first();
-  if (await closeOnboarding.isVisible().catch(() => false)) {
-    await closeOnboarding.click({ force: true });
-  }
-
-  const skipAll = page.getByRole("button", { name: "Skip all" });
-  if (await skipAll.isVisible().catch(() => false)) {
-    await skipAll.click({ force: true });
-  }
-}
-
 async function connectToPhysicalDeviceStream(
   page: Page,
   baseURL: string,
   deviceSerial: string,
 ) {
   await page.goto(`${baseURL}/devices`);
-  await dismissOnboardingIfVisible(page);
 
   const row = page.locator('[data-testid="device-row"]', {
     hasText: deviceSerial,

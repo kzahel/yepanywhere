@@ -10,15 +10,6 @@ const paginationSessionId = "page-key-pagination-001";
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all" });
-  const appeared = await skip
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (appeared) await skip.click({ force: true });
-}
-
 async function waitForTranscript(page: Page) {
   const transcript = page.locator("[data-session-messages]");
   await expect(transcript.locator("[data-message-list]")).not.toHaveAttribute(
@@ -92,7 +83,6 @@ test("PageUp and PageDown keep scrolling after a native scrollbar drag", async (
 }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   const transcript = await waitForTranscript(page);
 
   const composer = page.getByRole("textbox", { name: /message/i });
@@ -144,7 +134,6 @@ for (const key of ["PageUp", "Home"] as const) {
     await page.goto(
       `${baseURL}/projects/${projectId}/sessions/${paginationSessionId}`,
     );
-    await dismissOnboardingIfVisible(page);
     const transcript = await waitForTranscript(page);
     await expect(
       page.getByRole("button", {

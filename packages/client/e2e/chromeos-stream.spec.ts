@@ -81,17 +81,6 @@ test("streams ChromeOS video over WebRTC when host is configured", async ({
 
   await page.goto(`${baseURL}/devices`);
 
-  // Fresh E2E temp dirs can show onboarding modal which blocks clicks.
-  const closeOnboarding = page.getByRole("button", { name: "Close" }).first();
-  if (await closeOnboarding.isVisible().catch(() => false)) {
-    await closeOnboarding.click({ force: true });
-  }
-
-  const skipAll = page.getByRole("button", { name: "Skip all" });
-  if (await skipAll.isVisible().catch(() => false)) {
-    await skipAll.click({ force: true });
-  }
-
   const deviceLabel = `ChromeOS (${host})`;
   const row = page.locator('[data-testid="device-row"]', {
     hasText: deviceLabel,

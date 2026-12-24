@@ -19,14 +19,6 @@ function gate(): Gate {
   return { promise, open };
 }
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -113,7 +105,6 @@ test.describe("New Session provider readiness", () => {
     );
 
     await page.goto(`${baseURL}/settings/providers`);
-    await dismissOnboardingIfVisible(page);
     const codexSettings = page.locator('[data-settings-item="provider-codex"]');
     await expect(codexSettings.getByText("Runtime ready")).toBeVisible();
     await expect(
@@ -256,7 +247,6 @@ test.describe("New Session provider readiness", () => {
       await page.goto(
         `${baseURL}/new-session?provider=claude-gateway&detached=1`,
       );
-      await dismissOnboardingIfVisible(page);
       await page
         .getByPlaceholder("Describe what you'd like help with...")
         .fill("Verify Gateway readiness");
@@ -351,7 +341,6 @@ test.describe("New Session provider readiness", () => {
     await page.goto(
       `${baseURL}/new-session?provider=claude-gateway&detached=1`,
     );
-    await dismissOnboardingIfVisible(page);
     await page
       .getByPlaceholder("Describe what you'd like help with...")
       .fill("Verify empty Gateway catalog");

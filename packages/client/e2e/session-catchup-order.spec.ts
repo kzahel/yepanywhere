@@ -107,9 +107,6 @@ for (const viewport of [
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         }),
     );
-    const onboarding = page.getByText("Welcome to yepanywhere");
-    if (await onboarding.isVisible())
-      await page.getByRole("button", { name: "Skip all" }).click();
     const main = page.getByRole("main");
     await expect(
       main.getByText(prefix.message.content, { exact: true }),

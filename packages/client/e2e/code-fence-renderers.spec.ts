@@ -20,18 +20,6 @@ test.beforeEach(async ({ page }) => {
   }, UI_KEYS.quoteReplyButtonMode);
 });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
-
 /**
  * Frames the block under test at the viewport the name records, rather than a
  * full-page capture that would scroll a 600px-tall viewport past the diagram.
@@ -50,7 +38,6 @@ async function capture(page: Page, name: string) {
 
 async function openTranscript(page: Page, baseURL: string) {
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   await expect(page.locator("[data-ya-code-rendered] svg")).toBeVisible({
     timeout: 20000,
   });
@@ -267,7 +254,6 @@ A["Client<br/>Send prompt"] --> B["Server<br/>Own process"] --> C["Agent<br/>Str
     await page.goto(
       `${baseURL}/projects/${projectId}/sessions/file-viewer-absolute-001`,
     );
-    await dismissOnboardingIfVisible(page);
     await page.locator('a[data-ya-private-project-file-link="true"]').click();
     const viewer = page.locator("[data-file-viewer]");
     await expect(viewer.locator("[data-ya-code-rendered] svg")).toBeVisible();

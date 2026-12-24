@@ -29,15 +29,6 @@ const tallCommitBody = Array.from(
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all" });
-  const appeared = await skip
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (appeared) await skip.click({ force: true });
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -140,7 +131,6 @@ function countGitStatusRequests(page: Page) {
 
 async function openSourceControl(page: Page, baseURL: string) {
   await page.goto(`${baseURL}/git-status?projectId=${projectId}`);
-  await dismissOnboardingIfVisible(page);
 }
 
 function prepareBrowsingFixture() {
@@ -364,6 +354,8 @@ test("status refresh follows route and page attention", async ({
   const statusRequests = countGitStatusRequests(page);
   await openSourceControl(page, baseURL);
   await expect.poll(statusRequests).toBeGreaterThan(0);
+  // The next read is scheduled only once this one has settled.
+  await expect.poll(statusRequests.settled).toBe(true);
 
   await page.clock.fastForward(1_000);
   const initialRequests = statusRequests();
@@ -432,7 +424,6 @@ test("commit search keeps the matching preview text visible", async ({
 }) => {
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/git-status?projectId=${projectId}&history=1`);
-  await dismissOnboardingIfVisible(page);
   await expect(page).toHaveURL(/(?:\?|&)history=1/);
 
   // At 1000 px the compact layout opens the preferred clean-tree commit once
@@ -488,7 +479,6 @@ test("groups semantic file sections and keeps current-content browsing distinct"
   await page.goto(
     `${baseURL}/git-status?projectId=${projectId}&worktreeFile=scratch%2Fgrouped%2Flive.txt`,
   );
-  await dismissOnboardingIfVisible(page);
 
   const changedGroup = page.getByRole("button", {
     name: /^(?:Collapse|Expand) src\/grouped\/ \(2 files\)$/,

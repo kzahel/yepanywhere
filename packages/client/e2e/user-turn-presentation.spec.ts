@@ -7,11 +7,6 @@ const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "user-turn-presentation-001";
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (await skip.isVisible().catch(() => false)) await skip.click();
-}
-
 async function waitForMeasuredLayout(
   prompt: Locator,
   expected: { actions: number; columns: number; rows: number },
@@ -110,7 +105,6 @@ for (const viewport of [
       localStorage.setItem("yep-anywhere-user-turn-font-size-offset", "4");
     });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const prompts = page.locator("[data-user-prompt-container]");
     await expect(prompts).toHaveCount(2, { timeout: 10000 });

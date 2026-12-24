@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
@@ -13,17 +12,6 @@ const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
 const sessionId = "mock-session-001";
 
 test.use({ serviceWorkers: "block" });
-
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
 
 // Queuing leaves focus in the emptied composer, so ↑ is easily pressed to
 // scroll. It must not take a still-queued message back out of the queue
@@ -114,7 +102,6 @@ test("↑ in the emptied composer leaves a queued message queued", async ({
   });
 
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible({ timeout: 30_000 });
   await composer.fill(queuedText);

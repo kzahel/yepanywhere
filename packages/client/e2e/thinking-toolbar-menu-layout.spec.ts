@@ -9,17 +9,6 @@ const sessionId = "mock-session-001";
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -58,7 +47,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const trigger = page.getByRole("button", { name: /^Thinking:/ }).first();
     await expect(trigger).toBeVisible({ timeout: 10_000 });
@@ -106,7 +94,6 @@ test("keeps the thinking menu inside the phone viewport from the overflow strip"
     );
   });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
 
   const more = page.getByRole("button", { name: "More toolbar controls" });
   await expect(more).toBeVisible({ timeout: 10_000 });

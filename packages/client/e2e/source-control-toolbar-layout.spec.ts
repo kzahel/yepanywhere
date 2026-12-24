@@ -20,15 +20,6 @@ test.beforeAll(({ workerServer }) => {
   writeFileSync(filePath, "export const toolbarLayoutFixture = true;\n");
 });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all" });
-  const appeared = await skip
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (appeared) await skip.click({ force: true });
-}
-
 async function capture(page: Page, name: string) {
   await recordUiCapture(page, name);
 }
@@ -50,7 +41,6 @@ test("narrow diff panes keep wrapping identity and controls separate", async ({
   await page.goto(
     `${baseURL}/git-status?projectId=${projectId}&worktreeFile=${encodeURIComponent(relativePath)}`,
   );
-  await dismissOnboardingIfVisible(page);
 
   const toolbar = page.locator("[data-source-diff-toolbar]");
   const identity = toolbar.locator("[data-source-diff-identity]");

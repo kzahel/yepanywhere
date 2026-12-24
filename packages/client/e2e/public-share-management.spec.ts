@@ -45,16 +45,6 @@ async function postJson(baseURL: string, pathname: string, body: unknown) {
   return response;
 }
 
-async function dismissOnboardingIfVisible(
-  page: import("@playwright/test").Page,
-) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 test("left and right click open the same share manager", async ({
   page,
   baseURL,
@@ -85,7 +75,6 @@ test("left and right click open the same share manager", async ({
 
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   await expect(
     page.getByRole("main").getByText("Previous message"),
   ).toBeVisible({
@@ -307,7 +296,6 @@ test("share type labels fit beside creation actions", async ({
 
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   await expect(
     page.getByRole("main").getByText("Previous message"),
   ).toBeVisible({ timeout: 10000 });
@@ -391,7 +379,6 @@ test("middle click on a shared file's link opens its public play view", async ({
 
   await page.setViewportSize({ width: 1200, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/file?path=${fileName}`);
-  await dismissOnboardingIfVisible(page);
   const share = page
     .locator("[data-file-viewer]")
     .getByRole("button", { name: "Share file publicly" });

@@ -9,13 +9,6 @@ const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "transcript-specimen-001";
 const otherSessionId = "user-turn-presentation-001";
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (await skip.isVisible().catch(() => false)) {
-    await skip.click();
-  }
-}
-
 async function captureMenu(page: Page, testInfo: TestInfo, name: string) {
   const captureDir =
     process.env.YEP_BROWSER_DEBUG_CAPTURE_DIR ??
@@ -57,7 +50,6 @@ for (const viewport of [
       );
     });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const inactiveControl = page.getByRole("button", {
       name: /Enable full JavaScript debugging/,

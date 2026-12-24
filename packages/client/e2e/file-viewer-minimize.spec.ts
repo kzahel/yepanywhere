@@ -23,18 +23,6 @@ const externalReadmePath = join(
   "README.md",
 );
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
-
 async function capture(page: Page, name: string) {
   const artifactDir = process.env.YEP_UI_CAPTURE_DIR;
   if (!artifactDir) return;
@@ -76,7 +64,6 @@ test("opens a successful task's log from its quiet transcript disclosure", async
         "\n",
     );
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     const glyph = page.locator('summary[aria-label="Command finished"]');
     await expect(glyph).toHaveText("···");
     await glyph.click();
@@ -100,7 +87,6 @@ test("recalls the last file after Close and reload only where the margin fits", 
   test.setTimeout(30000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   await page.locator('a[data-ya-private-project-file-link="true"]').click();
   const viewer = page.locator("[data-file-viewer]");
   await expect(viewer).toBeVisible();
@@ -187,7 +173,6 @@ test("keeps the viewer open while transcript rich text settles", async ({
 }) => {
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
 
   const absoluteLink = page.locator(
     'a[data-ya-private-project-file-link="true"]',
@@ -224,7 +209,6 @@ test("keeps the viewer open and responsive across session width changes", async 
   try {
     await page.setViewportSize({ width: 1000, height: 600 });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const absoluteLink = page.locator(
       'a[data-ya-private-project-file-link="true"]',
@@ -300,7 +284,6 @@ test("finds within the file viewer after a click in its content", async ({
   try {
     await page.setViewportSize({ width: 1200, height: 600 });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     const absoluteLink = page.locator(
       'a[data-ya-private-project-file-link="true"]',
     );
@@ -373,7 +356,6 @@ test("in the right pane, finds past a wide table and keeps its place on reload",
     await setting.locator("..").click();
     await expect(setting).toBeChecked();
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     await page.locator('a[data-ya-private-project-file-link="true"]').click();
     const pane = page.getByRole("complementary", { name: "Session pane" });
     const body = pane.locator("[data-file-viewer-body]");
@@ -413,7 +395,6 @@ test("finds past a wide table, and a reload keeps the viewer where it was", asyn
   try {
     await page.setViewportSize({ width: 1200, height: 600 });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     await page.locator('a[data-ya-private-project-file-link="true"]').click();
     const viewer = page.locator("[data-file-viewer]");
     const body = viewer.locator("[data-file-viewer-body]");
@@ -489,13 +470,11 @@ for (const viewport of [
       localStorage.setItem("yep-anywhere-glossary-hints-enabled", "true");
     });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const absoluteLink = page.locator(
       'a[data-ya-private-project-file-link="true"]',
     );
     await expect(absoluteLink).toBeVisible({ timeout: 10000 });
-    await dismissOnboardingIfVisible(page);
     // Let the initial transcript's rich-text replacement settle so this loop
     // isolates viewer presentation; the preceding regression covers
     // replacement while the viewer is already open.

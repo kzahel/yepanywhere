@@ -12,17 +12,6 @@ const sessionId = "idle-queue-session-001";
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function expectNoIdleProjectQueueAction(page: Page) {
   const action = page.getByRole("button", {
     name: "Queue for Project Queue",
@@ -46,7 +35,6 @@ test("hides the current-session Project Queue action while idle", async ({
 
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   await page
     .locator("[data-composer-input]")
     .fill("Queue this after the project is idle");

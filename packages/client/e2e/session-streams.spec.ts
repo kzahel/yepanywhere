@@ -8,16 +8,6 @@ const sessionId = "mock-session-001";
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(
-  page: import("@playwright/test").Page,
-) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 function decodeClientFrame(payload: string | Buffer): unknown {
   if (typeof payload === "string") {
     return JSON.parse(payload);
@@ -116,7 +106,6 @@ test.describe("Session streams", () => {
       sessionStream.emit = undefined;
       await page.setViewportSize(viewport);
       await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-      await dismissOnboardingIfVisible(page);
       const indicator = page.locator(
         "[data-processing-indicator]:not([data-processing-indicator--control-only])",
       );
@@ -172,7 +161,6 @@ test.describe("Session streams", () => {
     });
 
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     await expect(
       page.getByRole("main").getByText("Previous message"),

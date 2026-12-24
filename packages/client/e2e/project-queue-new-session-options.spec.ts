@@ -2,7 +2,6 @@ import type { StagedAttachmentRef } from "@yep-anywhere/shared";
 import { AttachmentStagingService } from "../../server/src/uploads/AttachmentStagingService";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import type { Page } from "@playwright/test";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
@@ -18,17 +17,6 @@ const otherProjectPath = join(e2ePaths.tempDir, "otherproject");
 const otherProjectId = Buffer.from(otherProjectPath).toString("base64url");
 
 test.use({ serviceWorkers: "block" });
-
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
 
 test("right-click queues the draft as a new session in another project", async ({
   page,
@@ -179,7 +167,6 @@ test("right-click queues the draft as a new session in another project", async (
 
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   const composer = page.locator("[data-composer-input]");
   await composer.fill("Start this over in the other project");
 

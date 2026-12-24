@@ -4,17 +4,6 @@ import { e2ePaths, expect, test } from "./fixtures.js";
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 
-async function dismissOnboardingIfVisible(
-  page: import("@playwright/test").Page,
-) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  const skipAll = page.getByRole("button", { name: "Skip all" });
-  await skipAll.click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 function projectCardForCurrentRun(page: import("@playwright/test").Page) {
   return page.locator(
     `[data-project-card-link][href*="project=${projectId}&source=projects"]`,
@@ -27,7 +16,6 @@ test.describe("Project-scoped new session CTA", () => {
     baseURL,
   }) => {
     await page.goto(`${baseURL}/projects`);
-    await dismissOnboardingIfVisible(page);
 
     const projectCard = projectCardForCurrentRun(page);
     await expect(projectCard).toBeVisible();
@@ -53,7 +41,6 @@ test.describe("Project-scoped new session CTA", () => {
     baseURL,
   }) => {
     await page.goto(`${baseURL}/projects`);
-    await dismissOnboardingIfVisible(page);
 
     const projectCard = projectCardForCurrentRun(page);
     await expect(projectCard).toBeVisible();

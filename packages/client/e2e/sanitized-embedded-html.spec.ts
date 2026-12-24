@@ -6,18 +6,6 @@ import { e2ePaths, expect, test } from "./fixtures.js";
 const projectPath = join(e2ePaths.tempDir, "file-browser-project");
 const projectId = Buffer.from(projectPath).toString("base64url");
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
-
 async function capture(page: Page, name: string) {
   const artifactDir = process.env.YEP_UI_CAPTURE_DIR;
   if (!artifactDir) return;
@@ -39,7 +27,6 @@ for (const viewport of [
     await page.goto(
       `/projects/${projectId}/file?path=${encodeURIComponent("embedded-html.md")}`,
     );
-    await dismissOnboardingIfVisible(page);
 
     const preview = page.locator("[data-markdown-preview]");
     const table = preview.getByRole("table");

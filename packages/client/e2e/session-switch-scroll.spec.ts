@@ -9,11 +9,6 @@ const pathB = `/projects/${projectId}/sessions/switch-scroll-b`;
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (await skip.isVisible().catch(() => false)) await skip.click();
-}
-
 function activeViewport(page: Page) {
   return page.locator('[data-session-dom-linger="active"] [data-message-list]');
 }
@@ -66,7 +61,6 @@ test("direct session switching keeps each scrolled-away reading position", async
     localStorage.setItem("yep-anywhere-session-dom-linger-enabled", "true");
   });
   await page.goto(`${baseURL}${pathA}`);
-  await dismissOnboardingIfVisible(page);
   await expect(
     page.getByRole("main").getByText("Switch a reply 90.").first(),
   ).toBeVisible({ timeout: 15_000 });

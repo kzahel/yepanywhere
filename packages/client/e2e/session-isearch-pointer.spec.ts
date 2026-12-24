@@ -1,22 +1,9 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "transcript-specimen-001";
-
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
 
 test.use({
   serviceWorkers: "block",
@@ -28,7 +15,6 @@ test("search result and transcript clicks keep their own actions", async ({
   baseURL,
 }) => {
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
 
   const transcript = page.locator("[data-session-messages]");
   const list = transcript.locator("[data-message-list]");

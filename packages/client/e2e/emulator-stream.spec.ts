@@ -132,20 +132,6 @@ async function assertAutoStreamConnects(
   }).toPass({ timeout: 20_000 });
 }
 
-async function dismissOnboardingIfVisible(
-  page: import("@playwright/test").Page,
-) {
-  // Fresh E2E temp dirs can show onboarding modal which blocks pointer clicks.
-  const closeOnboarding = page.getByRole("button", { name: "Close" }).first();
-  if (await closeOnboarding.isVisible().catch(() => false)) {
-    await closeOnboarding.click({ force: true });
-  }
-  const skipAll = page.getByRole("button", { name: "Skip all" });
-  if (await skipAll.isVisible().catch(() => false)) {
-    await skipAll.click({ force: true });
-  }
-}
-
 test("streams emulator video over WebRTC when ?auto is set", async ({
   page,
   baseURL,
@@ -202,7 +188,6 @@ test("emits adaptive profile downshift/upshift events via APK transport override
   );
 
   await page.goto(`${baseURL}/devices`);
-  await dismissOnboardingIfVisible(page);
 
   await expect(
     page.locator('[data-testid="device-group-title"]', {

@@ -7,18 +7,6 @@ const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "transcript-specimen-001";
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
-
 async function waitForCompletedTranscript(page: Page) {
   const list = page.locator("[data-session-messages] [data-message-list]");
   await expect(list).toBeVisible({ timeout: 10000 });
@@ -107,7 +95,6 @@ for (const specimen of [
       height: specimen.height,
     });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     const list = await waitForCompletedTranscript(page);
 
     const rows = await topLevelRenderRows(page);

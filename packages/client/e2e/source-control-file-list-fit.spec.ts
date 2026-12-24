@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
@@ -10,22 +9,12 @@ const projectId = Buffer.from(projectPath).toString("base64url");
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all" });
-  const appeared = await skip
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (appeared) await skip.click({ force: true });
-}
-
 test("the uncommitted file list fits its rows instead of a fixed width", async ({
   page,
   baseURL,
 }) => {
   await page.setViewportSize({ width: 1200, height: 600 });
   await page.goto(`${baseURL}/git-status?projectId=${projectId}`);
-  await dismissOnboardingIfVisible(page);
   const column = page.locator("[data-source-working-files]");
   await expect(column.locator("[data-source-file-item]").first()).toBeVisible();
 

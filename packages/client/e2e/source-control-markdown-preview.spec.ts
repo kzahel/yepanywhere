@@ -8,15 +8,6 @@ const projectId = Buffer.from(projectPath).toString("base64url");
 
 test.use({ serviceWorkers: "block" });
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all" });
-  const appeared = await skip
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (appeared) await skip.click({ force: true });
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -29,7 +20,6 @@ async function capture(page: Page, name: string) {
 
 async function openQuartoPreview(page: Page, baseURL: string) {
   await page.goto(`${baseURL}/git-status?projectId=${projectId}`);
-  await dismissOnboardingIfVisible(page);
   await page.getByText("report.qmd", { exact: true }).first().click();
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByRole("button", { name: "Diff" })).toHaveAttribute(

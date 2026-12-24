@@ -28,14 +28,6 @@ function decodeServerFrame(payload: string | Buffer): unknown {
   return JSON.parse(payload.subarray(1).toString("utf8"));
 }
 
-async function dismissOnboardingIfVisible(page: Page): Promise<void> {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string): Promise<void> {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
@@ -179,7 +171,6 @@ test.describe("Recovered queue stream snapshots", () => {
     await page.goto(
       `${server.baseUrl}/projects/${projectId}/sessions/${sessionId}`,
     );
-    await dismissOnboardingIfVisible(page);
 
     await expect(
       page.getByRole("main").getByText("Previous queued session context"),

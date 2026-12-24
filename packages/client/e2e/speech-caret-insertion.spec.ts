@@ -23,14 +23,6 @@ interface FakeSpeechResultInput {
   isFinal: boolean;
 }
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function installFakeSpeechRecognition(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem("yep-anywhere-voice-input-enabled", "true");
@@ -128,7 +120,6 @@ async function openBrowserSpeechComposer(
 ) {
   await installFakeSpeechRecognition(page);
   await page.goto(`${baseURL}${path}`);
-  await dismissOnboardingIfVisible(page);
   const textarea = page.locator("[data-composer-input]");
   await expect(textarea).toBeVisible();
   await startSpeechWithDraft(page, textarea, initialText);

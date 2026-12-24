@@ -12,14 +12,6 @@ test("selecting a settings category clears the search", async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${baseURL}/settings`);
 
-  const skipOnboarding = page.getByRole("button", {
-    name: "Skip all",
-    exact: true,
-  });
-  if (await skipOnboarding.isVisible()) {
-    await skipOnboarding.click();
-  }
-
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await expect(search).toBeVisible();
   await search.fill("theme");
