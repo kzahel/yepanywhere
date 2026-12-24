@@ -55,6 +55,10 @@ for (const provider of ["claude", "codex"] as const)
         }
       });
     });
+    // Partial replies are withheld from viewers with Response Streaming off.
+    await page.addInitScript(() =>
+      localStorage.setItem("yep-anywhere-streaming-enabled", "true"),
+    );
     page.on("pageerror", (error) => errors.push(error.message));
     let stopProgress: (() => Promise<void>) | undefined;
     const assertCompletedTool = async () => {

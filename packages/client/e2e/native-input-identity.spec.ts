@@ -11,6 +11,10 @@ test("native grouped input reconciles both echoes and original-input navigation"
   const f = await nativeAppFixture("claude");
   const messages: Record<string, unknown>[] = [];
   const errors: string[] = [];
+  // Partial replies are withheld from viewers with Response Streaming off.
+  await page.addInitScript(() =>
+    localStorage.setItem("yep-anywhere-streaming-enabled", "true"),
+  );
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("websocket", (socket) =>
     socket.on("framereceived", (event) => {
