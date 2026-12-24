@@ -13,6 +13,7 @@ import {
   lstat,
   mkdtemp,
   open,
+  opendir,
   readdir,
   readFile,
   rm,
@@ -248,6 +249,7 @@ describe("fs-counter helper", () => {
       await stat(trackedFile);
       await lstat(trackedFile);
       await readdir(trackedRoot);
+      await (await opendir(trackedRoot)).close();
       const hexText = await readFile(trackedFile, "hex");
       expect(Buffer.from(hexText, "hex")).toEqual(payload);
 
@@ -298,7 +300,7 @@ describe("fs-counter helper", () => {
 
     expect(counts.stat).toBe(2);
     expect(counts.lstat).toBe(2);
-    expect(counts.readdir).toBe(2);
+    expect(counts.readdir).toBe(3);
     expect(counts.readFile).toBe(3); // fsp.readFile(hex) + readFileSync(bin) + fsp.readFile(symlink)
     expect(counts.open).toBe(3); // fsp.open + createReadStream + openSync (not readFileSync!)
     expect(counts.read).toBeGreaterThanOrEqual(3); // handle.read + stream chunk + readSync

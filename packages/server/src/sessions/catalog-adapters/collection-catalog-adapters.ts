@@ -414,23 +414,24 @@ export async function collectionCatalogAdapters(
         (path) => !native.some((store) => contains(store, path)),
       ),
     );
+    const storeId = (
+      store: Pick<NativeSessionCatalogAdapter, "catalogFamily" | "storeKey">,
+    ) => JSON.stringify([store.catalogFamily, store.storeKey]);
+    // A point update to a store never read whole would accept it as complete.
+    const accepted = new Set(sources.map(storeId));
     const affected = native
       .filter((store) =>
         [...changedPaths].some((path) => contains(store, path)),
       )
       .map((store) =>
-        lookup
+        lookup && accepted.has(storeId(store))
           ? (store.forChangedPaths?.(changedPaths, previousRows) ?? store)
           : store,
       );
-    const keys = new Set(
-      affected.map((store) =>
-        JSON.stringify([store.catalogFamily, store.storeKey]),
-      ),
-    );
+    const keys = new Set(affected.map(storeId));
     const unaffected = (
       row: Pick<NativeSessionCatalogAdapter, "catalogFamily" | "storeKey">,
-    ) => !keys.has(JSON.stringify([row.catalogFamily, row.storeKey]));
+    ) => !keys.has(storeId(row));
     const targeted = await refreshChangedRows(
       deps,
       previousRows.filter(unaffected),

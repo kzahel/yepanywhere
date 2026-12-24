@@ -1206,6 +1206,16 @@ file-provider projects. Project notifications follow changed project facts,
 rather than title changes alone. There is no new polling loop or watcher per
 project.
 
+A change to one conversation's database or a SQLite sidecar of it, its WAL
+alone included, rereads that conversation: one row of the summaries index and
+no listing of the directory. The row is added, updated, or removed when the
+conversation is now a child or no longer indexed. Every other change lists the
+whole store again: a database that is gone (deleted or renamed), the directory
+itself, an unrecognized file, the summaries index, which names no conversation,
+or a store the catalog has not yet read whole. `agy` commits the index after
+each turn, so a turn still costs one such listing
+([gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
+
 The next cleanup slice shares exact reader selection for child sessions and
 vocabulary, and Project Queue title lookups read accepted catalog facts without
 provider work. This does not unify all per-project readers, focused history

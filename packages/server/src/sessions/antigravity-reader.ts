@@ -51,6 +51,7 @@ import {
 import { scanAgentExcerpt, toolExcerpt } from "./agent-excerpt.js";
 import {
   ANTIGRAVITY_SESSION_ID,
+  ANTIGRAVITY_SUMMARY_BULK_LIMIT,
   isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
@@ -154,9 +155,11 @@ export class AntigravitySessionReader implements ISessionReader {
     });
   }
 
-  private async metadata(id: string) {
+  private async metadata(id: string, summaryBulkLimit?: number) {
     try {
-      const metadata = await readAntigravityMetadata(this.directory, id);
+      const metadata = await readAntigravityMetadata(this.directory, id, {
+        summaryBulkLimit,
+      });
       return metadata &&
         !isAntigravityModelProbeCwd(metadata.cwd) &&
         (await realpath(metadata.cwd)) === (await realpath(this.projectPath))
@@ -221,7 +224,8 @@ export class AntigravitySessionReader implements ISessionReader {
     id: string,
     projectId: UrlProjectId,
   ): Promise<SessionSummary | null> {
-    const metadata = await this.metadata(id);
+    // Listing calls this for each of its rows.
+    const metadata = await this.metadata(id, ANTIGRAVITY_SUMMARY_BULK_LIMIT);
     if (!metadata || metadata.isChild) return null;
     return this.summaryFromMetadata(id, projectId, metadata);
   }

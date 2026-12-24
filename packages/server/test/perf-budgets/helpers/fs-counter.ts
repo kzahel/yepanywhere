@@ -8,6 +8,7 @@ export interface FsCounterSnapshot {
   open: number;
   stat: number;
   lstat: number;
+  /** Directory enumerations, by `readdir` or `opendir`. */
   readdir: number;
   readFile: number;
   read: number;
@@ -44,6 +45,7 @@ interface PristineOriginals {
   fspStat: typeof fsp.stat;
   fspLstat: typeof fsp.lstat;
   fspReaddir: typeof fsp.readdir;
+  fspOpendir: typeof fsp.opendir;
   fspReadFile: typeof fsp.readFile;
   fspOpen: typeof fsp.open;
   fsStatSync: typeof fs.statSync;
@@ -334,6 +336,7 @@ function installGlobalHooks(): void {
     fspStat: fsp.stat,
     fspLstat: fsp.lstat,
     fspReaddir: fsp.readdir,
+    fspOpendir: fsp.opendir,
     fspReadFile: fsp.readFile,
     fspOpen: fsp.open,
     fsStatSync: fs.statSync,
@@ -385,6 +388,15 @@ function installGlobalHooks(): void {
   mutableFsp.readdir = async function (target: PathLike, ...args: unknown[]) {
     for (const scope of findMatchingScopes(target)) scope.counts.readdir += 1;
     return (orig.fspReaddir as (...a: unknown[]) => unknown).call(
+      this,
+      target,
+      ...args,
+    );
+  };
+
+  mutableFsp.opendir = async function (target: PathLike, ...args: unknown[]) {
+    for (const scope of findMatchingScopes(target)) scope.counts.readdir += 1;
+    return (orig.fspOpendir as (...a: unknown[]) => unknown).call(
       this,
       target,
       ...args,
@@ -685,6 +697,7 @@ function uninstallGlobalHooksIfEmpty(): void {
   mutableFsp.stat = orig.fspStat;
   mutableFsp.lstat = orig.fspLstat;
   mutableFsp.readdir = orig.fspReaddir;
+  mutableFsp.opendir = orig.fspOpendir;
   mutableFsp.readFile = orig.fspReadFile;
   mutableFsp.open = orig.fspOpen;
 

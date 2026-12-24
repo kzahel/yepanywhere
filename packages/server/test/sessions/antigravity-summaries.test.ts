@@ -722,6 +722,8 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     expect(meta?.parentConversationId).toBe(PARENT_ID);
 
     // A point-read failure on a capped cache miss must propagate, never default to root.
+    // The row just read holds only until the index changes.
+    f.db.exec("UPDATE conversation_summaries SET agent_name = 'again'");
     const pointSpy = vi
       .spyOn(AntigravitySummariesReader.prototype, "readRowStrictAsync")
       .mockRejectedValueOnce(new Error("simulated sqlite point-read failure"));
