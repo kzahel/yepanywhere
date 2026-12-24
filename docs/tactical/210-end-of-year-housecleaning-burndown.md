@@ -127,10 +127,17 @@ Status: in progress (Wave 2 — 5A & 5B landed; 5C queued after Slices 9–10)
 - **5B (`packages/server`) — done 2026-12-24** (6 commits, Opus impl + Opus
   review + full test & E2E verified): 328/295/1 → 2/0/0 (plus Codex protocol
   generator trimmed so unused types stay out).
-- **5C (`packages/client`) & `dead-code:check` expansion — pending (after
-  Slices 9–10)**: clear remaining client unused exports/types (plus remaining
-  `portListener.ts` export) and expand `pnpm dead-code:check` to enforce
-  `exports,types,duplicates,unlisted`.
+- **5C (client, desktop, last server export) & `dead-code:check` expansion —
+  implemented 2026-12-24, pending review and full test & E2E**: exports 302,
+  types 233, duplicates 3 and unlisted 5 → 0 across the workspace. The
+  client's knip globs had excluded `__tests__`, `__fixtures__` and `lib/e2e`
+  helpers from the default pass as well as from production, hiding their
+  imports and findings; they are now excluded from production only.
+  `dead-code:check` enforces `exports,types,duplicates,unlisted` in its
+  default pass. The production pass stays at `files,dependencies`: without
+  tests in its graph it reports 643 exports and 125 types that tests import
+  directly, and clearing those would mean tagging each one or giving up the
+  unit tests that use them.
 
 ### 6 — Complexity, import-cycle, async-safety, and double-cast ratchets
 

@@ -68,6 +68,15 @@ list in the same commit. Never add a file to it. A barrel with only a few
 in-package consumers is better removed by pointing those imports at the
 owning modules.
 
+## No Unused Exports
+
+`pnpm lint` runs `pnpm dead-code:check`, which fails on exports and exported
+types that no other file imports, duplicate exports and unlisted dependencies.
+A test import counts as a use. Delete the symbol if nothing uses it, or drop
+`export` if only its own file does. Knip cannot see some real uses: a computed
+or served-page import, `importActual`, or a type that declaration emit must
+name. Tag those `/** @public <who uses it> */`; do not add an ignore glob.
+
 ## No Import Cycles
 
 Biome's `suspicious/noImportCycles` is an error with no exempt files. In a

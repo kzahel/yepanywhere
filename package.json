@@ -43,7 +43,7 @@
     "css:health": "tsx scripts/css-health.ts",
     "dead-code": "knip",
     "dead-code:prod": "knip --production",
-    "dead-code:check": "knip --no-config-hints --include files,dependencies,devDependencies && knip --production --include files,dependencies",
+    "dead-code:check": "knip --no-config-hints --include files,dependencies,devDependencies,exports,types,duplicates,unlisted && knip --production --include files,dependencies",
     "css:lint": "eslint --max-warnings 0 \"packages/client/src/**/*.css\" \"site/src/**/*.css\"",
     "css:modules:check": "tsx scripts/find-unused-css.ts --modules-check",
     "css:unused": "tsx scripts/find-unused-css.ts",
