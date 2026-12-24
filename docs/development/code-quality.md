@@ -17,16 +17,14 @@ rendering", "not wrapped in act(...)", and similar). Fix the cause rather
 than suppressing the report; a warning that must stand needs an inline
 justification.
 
-The client unit suite enforces this for React diagnostics (`act`,
-render-phase updates, invalid DOM, ARIA and style props, DOM nesting,
-read-only or mode-switching form fields, missing keys) and jsdom
-`Not implemented:` errors: `packages/client/vitest.setup.ts` fails the
-emitting test by name. A test that produces one on purpose spies on
-`console.error` and asserts it. Files that already emit are listed in
-`packages/client/test/unasserted-diagnostics.json`, which only shrinks: once
-a fixed file runs completely without its recorded kind, the suite fails until
-that kind (and then the empty entry) is removed. A new entry or kind needs
-maintainer approval.
+The client unit suite enforces this for anything React itself sends to
+`console.error` or `console.warn`, and for jsdom `Not implemented:` errors:
+`packages/client/vitest.setup.ts` fails the emitting test by name, including
+for its cleanups and under `it.concurrent`. A diagnostic no running test owns,
+such as one from a timer that outlived its test, fails the file and names its
+origin. A test that produces one on purpose spies on the console method with
+`vi.spyOn` and asserts the spy afterwards; a spy that only silences it still
+fails. There is no list of exempt files.
 
 “Pre-existing” is provenance, not an exemption. When a task's checks expose
 warnings or source-format debt that can be safely isolated, clear them in a

@@ -1123,7 +1123,10 @@ it("groups colliding pools by router and keeps healthy choices after partial dis
     const [value, setValue] = useState<RouterSelection | null>(null);
     return (
       <RouterPoolSelector
-        {...discovery}
+        routers={discovery.routers}
+        failedRouters={discovery.failedRouters}
+        busy={discovery.busy}
+        error={discovery.error}
         retry={() => void discovery.reload()}
         provider="claude"
         model="opus"

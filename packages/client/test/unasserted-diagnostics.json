@@ -1,5 +1,0 @@
-{
-  "$comment": "Client unit test files that emit an unasserted React or jsdom diagnostic, checked by packages/client/test/unassertedDiagnostics.ts. Owned by docs/development/code-quality.md#zero-warning-commits. Seeded from four measured full-suite runs on 2026-11-16. Remove a kind once its file stops emitting it (the suite fails until you do); a new entry or kind needs maintainer approval.",
-  "updated": "2026-12-10",
-  "files": {}
-}

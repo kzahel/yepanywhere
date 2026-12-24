@@ -11,6 +11,11 @@ describe("ErrorBoundary", () => {
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
   const writeText = vi.fn().mockResolvedValue(undefined);
 
+  const expectCrashLogged = () =>
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining("[ErrorBoundary] Fatal client render error"),
+    );
+
   beforeEach(() => {
     consoleError.mockClear();
     writeText.mockClear();
@@ -96,6 +101,7 @@ describe("ErrorBoundary", () => {
     expect(writeText).toHaveBeenCalledWith(
       details?.querySelector("pre")?.textContent,
     );
+    expectCrashLogged();
   });
 
   it("names the activity traffic the tab was reacting to", async () => {
@@ -148,12 +154,10 @@ describe("ErrorBoundary", () => {
     expect(decodeURIComponent(issueLink?.href ?? "")).toContain(
       "ThrowingSessionView",
     );
-    expect(consoleError).toHaveBeenCalledWith(
-      expect.stringContaining("[ErrorBoundary] Fatal client render error"),
-    );
+    expectCrashLogged();
   });
 
-  it("reloads through a cache-busting __ya_reload URL", () => {
+  it("reloads through a cache-busting __ya_reload URL", async () => {
     const replaceSpy = vi.fn();
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
@@ -171,6 +175,7 @@ describe("ErrorBoundary", () => {
           <ThrowingSessionView />
         </ErrorBoundary>,
       );
+      await screen.findByText("0.7.0-server");
       fireEvent.click(screen.getByRole("button", { name: "Reload Page" }));
       expect(replaceSpy).toHaveBeenCalledOnce();
       const targetUrl = new URL(String(replaceSpy.mock.calls[0]?.[0]));
@@ -178,6 +183,7 @@ describe("ErrorBoundary", () => {
       expect(targetUrl.searchParams.get("tab")).toBe("1");
       expect(targetUrl.searchParams.get("__ya_reload")).toMatch(/^\d+$/);
       expect(targetUrl.hash).toBe("#top");
+      expectCrashLogged();
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,

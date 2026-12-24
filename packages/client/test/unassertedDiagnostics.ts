@@ -1,44 +1,38 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { format } from "node:util";
-import { afterAll, afterEach, beforeEach, expect } from "vitest";
-import allowlist from "./unasserted-diagnostics.json";
+import { aroundAll, aroundEach, type MockInstance, vi } from "vitest";
 
 /**
  * Fails a client unit test that emits a React or jsdom diagnostic nobody
- * asserted, and fails an allowlisted file that no longer emits its recorded
- * kind. Console output is still forwarded unchanged. A test that deliberately
- * produces a diagnostic spies on `console.error` and asserts it, which keeps
- * the call from reaching this gate.
+ * asserted. Console output is still forwarded unchanged. A test that
+ * deliberately produces a diagnostic spies on the console method with
+ * `vi.spyOn` and asserts the spy after the emission; a spy that only silences
+ * it does not count. Assigning `console.error` directly bypasses this gate.
  * See docs/development/code-quality.md#zero-warning-commits.
  */
 
-const REACT_DIAGNOSTICS = {
-  act: /not wrapped in act\(|not configured to support act\(/,
-  "render-update":
-    /^Cannot update a component .* while rendering a different component/,
-  "dom-prop":
-    /^(?:Invalid value for prop |Invalid DOM property |Invalid event handler property |Unknown event handler property |React does not recognize the |Received `[^`]*` for a non-boolean attribute|Received NaN for the |Invalid ARIA attribute |Unknown ARIA attribute |Invalid aria props? |Unsupported style property |`NaN` is an invalid value for the )/,
-  "dom-nesting": /^In HTML, /,
-  "form-field":
-    /^You provided a `(?:value|checked)` prop to a form field without an `onChange` handler|^A component is changing an? (?:un)?controlled /,
-  key: /^Each child in a list should have a unique "key" prop|^Encountered two children with the same key/,
+const GATED_METHODS = ["error", "warn"] as const;
+type GatedMethod = (typeof GATED_METHODS)[number];
+type ConsoleMethod = (...args: unknown[]) => void;
+type ConsoleSpy = MockInstance<ConsoleMethod> & ConsoleMethod;
+
+/** React's own call sites, whatever they say; its wording changes. */
+const REACT_FRAME =
+  /\/node_modules\/(?:react|react-dom|react-reconciler|scheduler)\//;
+const ORIGINALS = Symbol.for("yep-anywhere.unassertedDiagnostics.originals");
+
+type TestRun = { name: string };
+type Emission = {
+  text: string;
+  /** The test still running when it was emitted, if any. */
+  run: TestRun | null;
+  /** Where it came from when no running test owns it. */
+  origin: string;
+  asserted: boolean;
 };
-const JSDOM_NOT_IMPLEMENTED = "jsdom-not-implemented";
-
-export const DIAGNOSTIC_KINDS: readonly string[] = [
-  ...Object.keys(REACT_DIAGNOSTICS),
-  JSDOM_NOT_IMPLEMENTED,
-];
-export const ALLOWLIST_PATH =
-  "packages/client/test/unasserted-diagnostics.json";
-const PACKAGE_DIR = "packages/client/";
-const ORIGINAL_ERROR = Symbol.for("yep-anywhere.unassertedDiagnostics.error");
-
-type Emission = { kind: string; text: string; test: string | null };
-type RunnerTask = {
-  type: string;
-  mode: string;
-  result?: { state?: string };
-  tasks?: RunnerTask[];
+type Originals = {
+  console: Record<GatedMethod, ConsoleMethod>;
+  spyOn: typeof vi.spyOn;
 };
 type JsdomHandle = {
   virtualConsole: {
@@ -46,114 +40,151 @@ type JsdomHandle = {
   };
 };
 
-function reactDiagnostic(args: unknown[]): string | undefined {
-  const [message] = args;
-  if (typeof message !== "string") return undefined;
-  return Object.entries(REACT_DIAGNOSTICS).find(([, pattern]) =>
-    pattern.test(message),
-  )?.[0];
-}
-
-/** Every test ran and passed, so a missing diagnostic is evidence. */
-function ranCompletely(task: RunnerTask): boolean {
-  if (task.type === "test") {
-    return task.mode === "run" && task.result?.state === "pass";
-  }
-  return (task.tasks ?? []).every(ranCompletely);
+/** Whether the function that called `callee` is React's. */
+function calledByReact(callee: (...args: never[]) => unknown): boolean {
+  const holder: { stack?: string } = {};
+  Error.captureStackTrace(holder, callee);
+  const caller = holder.stack?.split("\n").find((line) => /^\s*at /.test(line));
+  return REACT_FRAME.test(caller?.replaceAll("\\", "/") ?? "");
 }
 
 export function installUnassertedDiagnosticsGate(): void {
-  const pending: Emission[] = [];
-  const emitted = new Set<string>();
-  let file = "";
-  let fileTask: RunnerTask | undefined;
-  let allowed = new Set<string>();
-  let currentTest: string | null = null;
+  // Follows a test's own asynchronous work, so concurrent tests and a timer
+  // that outlives its test are each attributed to the test that started them.
+  const currentRun = new AsyncLocalStorage<TestRun>();
+  const running = new Set<TestRun>();
   let lastTest: string | null = null;
+  let emissions: Emission[] = [];
 
-  const record = (kind: string, text: string) => {
-    pending.push({
-      kind,
+  const record = (text: string): Emission => {
+    let run = currentRun.getStore();
+    if (!run && running.size === 1) [run] = running;
+    const emission: Emission = {
       text: text.split("\n", 1)[0] ?? "",
-      test: currentTest,
-    });
+      run: run && running.has(run) ? run : null,
+      origin: run
+        ? `after ${run.name}`
+        : lastTest === null
+          ? "file setup"
+          : `outside a test, after ${lastTest}`,
+      asserted: false,
+    };
+    emissions.push(emission);
+    return emission;
   };
 
-  // The setup file runs once per test file; should a worker reuse its console,
+  // The setup file runs once per test file; should a worker reuse its globals,
   // the symbol keeps the wrappers from stacking.
-  const target = console as Console & { [ORIGINAL_ERROR]?: Console["error"] };
-  const originalError = target[ORIGINAL_ERROR] ?? target.error;
-  target[ORIGINAL_ERROR] = originalError;
-  target.error = function error(this: Console, ...args: unknown[]) {
-    const kind = reactDiagnostic(args);
-    if (kind) record(kind, format(...args));
-    return originalError.apply(this, args);
+  const target = console as Console & { [ORIGINALS]?: Originals };
+  target[ORIGINALS] ??= {
+    console: { error: console.error, warn: console.warn },
+    spyOn: vi.spyOn,
   };
+  const originals = target[ORIGINALS];
+
+  let insideSpy = false;
+  for (const method of GATED_METHODS) {
+    const original = originals.console[method];
+    target[method] = function gated(this: Console, ...args: unknown[]) {
+      if (!insideSpy && calledByReact(gated)) record(format(...args));
+      return original.apply(this, args);
+    };
+  }
+
+  // A spy replaces the wrapper above, so watch the spy as well: reading its
+  // `mock` state, as every assertion does, asserts what it had received.
+  const watched = new WeakSet<object>();
+  const watch = (spy: ConsoleSpy): ConsoleSpy => {
+    let received: Emission[] = [];
+    const proxy: ConsoleSpy = new Proxy(spy, {
+      apply: function apply(_target, thisArg, args: unknown[]) {
+        if (calledByReact(apply)) received.push(record(format(...args)));
+        const nested = insideSpy;
+        insideSpy = true;
+        try {
+          return Reflect.apply(spy, thisArg, args);
+        } finally {
+          insideSpy = nested;
+        }
+      },
+      get(_target, key) {
+        const value: unknown = Reflect.get(spy, key);
+        if (key === "mock") {
+          for (const emission of received) emission.asserted = true;
+          received = [];
+        }
+        if (typeof value !== "function" || !/^(?:mock|with)/.test(String(key)))
+          return value;
+        // mockImplementation() and its siblings return the spy for chaining.
+        return (...args: unknown[]) => {
+          const result: unknown = Reflect.apply(value, spy, args);
+          return result === spy ? proxy : result;
+        };
+      },
+    });
+    watched.add(proxy);
+    return proxy;
+  };
+  const spyOn = originals.spyOn as (
+    object: object,
+    key: PropertyKey,
+    ...accessor: unknown[]
+  ) => ConsoleSpy;
+  vi.spyOn = ((object: object, key: PropertyKey, ...accessor: unknown[]) => {
+    const spy = spyOn(object, key, ...accessor);
+    const method = GATED_METHODS.find((name) => name === key);
+    if (object !== console || !method || watched.has(spy)) return spy;
+    const proxy = watch(spy);
+    target[method] = proxy;
+    return proxy;
+  }) as typeof vi.spyOn;
 
   // jsdom's default virtual console writes to the worker's original console,
-  // bypassing Vitest's per-test console and therefore the wrapper above.
+  // bypassing Vitest's per-test console and therefore the wrappers above.
   const dom =
     typeof window === "undefined"
       ? undefined
       : (window as Window & { jsdom?: JsdomHandle }).jsdom;
   dom?.virtualConsole.on("jsdomError", (error) => {
-    if (error.message.startsWith("Not implemented:")) {
-      record(JSDOM_NOT_IMPLEMENTED, error.message);
-    }
+    if (error.message.startsWith("Not implemented:")) record(error.message);
   });
 
-  const failOnUnasserted = (prefix: string) => {
-    const emissions = pending.splice(0);
-    for (const { kind } of emissions) emitted.add(kind);
-    const unasserted = emissions.filter(({ kind }) => !allowed.has(kind));
+  const failOnUnasserted = (run: TestRun | null) => {
+    const judged = emissions.filter((emission) => emission.run === run);
+    emissions = emissions.filter((emission) => emission.run !== run);
+    const unasserted = judged.filter(({ asserted }) => !asserted);
     if (unasserted.length === 0) return;
-    const lines = unasserted.map(
-      ({ kind, text, test }) =>
-        `  [${kind}]${test === null ? ` (after ${lastTest ?? "file setup"})` : ""} ${text}`,
+    const lines = unasserted.map(({ origin, text }) =>
+      run ? `  ${text}` : `  (${origin}) ${text}`,
     );
     throw new Error(
-      `${prefix}unasserted diagnostic in ${file}:\n${lines.join("\n")}\n` +
-        "Join the update through React's test boundary (await the async work, or act() around the call that triggers it), or spy on console.error and assert a deliberate diagnostic. " +
-        `Adding an entry to ${ALLOWLIST_PATH} needs maintainer approval.`,
+      `${run ? `${run.name}: ` : ""}unasserted diagnostic:\n${lines.join("\n")}\n` +
+        "Join the update through React's test boundary (await the async work, or act() around the call that triggers it), or spy on the console method with vi.spyOn and assert a deliberate diagnostic.",
     );
   };
 
-  beforeEach((context) => {
-    if (!fileTask) {
-      fileTask = context.task.file;
-      file = `${PACKAGE_DIR}${context.task.file.name}`;
-      const entries = allowlist.files as Record<
-        string,
-        { diagnostics: string[] }
-      >;
-      allowed = new Set(entries[file]?.diagnostics);
+  // The around hooks also enclose cleanups returned from beforeEach and
+  // beforeAll, which run after every afterEach and afterAll.
+  aroundEach(async (runTest, { task }) => {
+    const run = { name: task.fullTestName ?? task.name };
+    running.add(run);
+    try {
+      await currentRun.run(run, runTest);
+    } finally {
+      running.delete(run);
+      lastTest = run.name;
     }
-    // Emissions since the previous test's afterEach, such as a late timer.
-    failOnUnasserted("");
-    currentTest = context.task.fullTestName ?? context.task.name;
-  });
-
-  afterEach(() => {
-    lastTest = currentTest;
-    currentTest = null;
-    failOnUnasserted(`${lastTest}: `);
+    failOnUnasserted(run);
   });
 
   // Captured before any test can install fake timers.
   const realSetTimeout = globalThis.setTimeout;
 
-  afterAll(async () => {
+  aroundAll(async (runSuite) => {
+    await runSuite();
     // jsdom queues link navigation on a zero-delay timer; let one from the
-    // file's last test report before judging the file.
+    // file's last test report before judging what no test owned.
     await new Promise((resolve) => realSetTimeout(resolve, 0));
-    file ||= expect.getState().testPath ?? "a test file";
-    failOnUnasserted("");
-    if (!fileTask || allowed.size === 0 || !ranCompletely(fileTask)) return;
-    const stale = [...allowed].filter((kind) => !emitted.has(kind));
-    if (stale.length > 0) {
-      throw new Error(
-        `${file} no longer emits ${stale.join(", ")}. Remove ${stale.length === 1 ? "it" : "them"} from the file's entry in ${ALLOWLIST_PATH}, and delete the entry once its list is empty.`,
-      );
-    }
+    failOnUnasserted(null);
   });
 }

@@ -114,6 +114,7 @@
         "vite.config*.ts",
         "playwright*.config.ts",
         "scripts/*.{ts,mts,mjs,js}",
+        "test/fixtures/**/*.{ts,tsx}",
         "e2e/**/*.spec.{ts,tsx}",
         "e2e/tour/*.tour.ts",
         "e2e/css-component-fixture.tsx",
