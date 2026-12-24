@@ -58,10 +58,14 @@ function anchorSha(anchor: ReviewCommentAnchor): string | null {
   return anchor.revision.kind === "sha" ? anchor.revision.sha : null;
 }
 
-/** Relocate one anchor against `projectPath`'s working tree. */
+/**
+ * Relocate one anchor against `projectPath`'s working tree. Aborting `signal`
+ * rejects; it never reports the unread anchor as gone.
+ */
 export async function relocateAnchor(
   projectPath: string,
   anchor: ReviewCommentAnchor,
+  signal?: AbortSignal,
 ): Promise<AnchorRelocation> {
   const safePath = repositoryRelativePath(anchor.path);
   const citeSha = anchorSha(anchor);
@@ -88,8 +92,9 @@ export async function relocateAnchor(
   }
   let content: string;
   try {
-    content = await readFile(filePath, "utf-8");
+    content = await readFile(filePath, { encoding: "utf-8", signal });
   } catch {
+    signal?.throwIfAborted();
     return {
       status: "gone",
       path: safePath,
@@ -132,7 +137,7 @@ export async function relocateAnchor(
     path: safePath,
     line: best,
     snippet: refreshSnippet(lines, best),
-    currentSha: await blameSha(projectPath, safePath, best),
+    currentSha: await blameSha(projectPath, safePath, best, signal),
     moved: best !== recorded,
   };
 }
@@ -140,18 +145,25 @@ export async function relocateAnchor(
 /** Each relocation can spawn a `git blame`; keep the process fan-out sane. */
 const RELOCATE_CONCURRENCY = 8;
 
+/**
+ * Relocate every anchor under bounded concurrency. `signal` belongs to a
+ * caller whose result is only for viewing: aborting it starts no further
+ * anchor and stops the reads and blames in flight. Submission passes none.
+ */
 export async function relocateAnchors(
   projectPath: string,
   anchors: ReviewCommentAnchor[],
+  signal?: AbortSignal,
 ): Promise<AnchorRelocation[]> {
   const results: AnchorRelocation[] = new Array(anchors.length);
   let next = 0;
   const worker = async () => {
     for (;;) {
+      signal?.throwIfAborted();
       const index = next++;
       const anchor = anchors[index];
       if (anchor === undefined) return;
-      results[index] = await relocateAnchor(projectPath, anchor);
+      results[index] = await relocateAnchor(projectPath, anchor, signal);
     }
   };
   await Promise.all(
@@ -178,12 +190,14 @@ function refreshSnippet(
 /**
  * Blame a single line in the working tree. Returns the originating commit SHA,
  * or null when the line is not yet committed (blame reports all-zeros) or blame
- * fails. Best-effort — provenance, never correctness-critical.
+ * fails. Best-effort — provenance, never correctness-critical — except that an
+ * abort rejects.
  */
 async function blameSha(
   projectPath: string,
   path: string,
   line: number,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   try {
     const { stdout } = await runGit(
@@ -197,12 +211,13 @@ async function blameSha(
         "--",
         path,
       ],
-      { timeout: 5000 },
+      { timeout: 5000, signal },
     );
     const sha = stdout.split(/\s/u)[0] ?? "";
     if (!/^[0-9a-f]{7,40}$/u.test(sha) || /^0+$/u.test(sha)) return null;
     return sha;
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }

@@ -147,15 +147,23 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
 
   // POST /:projectId/review/preview — relocate every pending anchor and return
   // per-comment relocated|gone, gone-first and pre-selected discard. A dry run
-  // of submit; mutates nothing.
+  // of submit; mutates nothing, so it stops when its client goes away.
   routes.post("/:projectId/review/preview", async (c) => {
     const projectPath = await resolveProjectPath(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
+    const { signal } = c.req.raw;
     const pending = await service.listPending(projectPath);
-    const relocations = await relocateAnchors(
-      projectPath,
-      pending.map((comment) => comment.anchor),
-    );
+    let relocations: AnchorRelocation[];
+    try {
+      relocations = await relocateAnchors(
+        projectPath,
+        pending.map((comment) => comment.anchor),
+        signal,
+      );
+    } catch (error) {
+      if (signal.aborted) return new Response(null, { status: 499 });
+      throw error;
+    }
     const items = pending.map((comment, index) => {
       const relocation = relocations[index] as AnchorRelocation;
       return {
@@ -237,6 +245,7 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
       return c.json({ error: "No matching pending comments to submit" }, 400);
     }
 
+    // No request signal: an accepted submission outlives its client.
     const relocations = await relocateAnchors(
       projectPath,
       included.map((comment) => comment.anchor),

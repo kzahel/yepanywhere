@@ -73,6 +73,10 @@ export function buildGitArgs(
  *
  * `maxBuffer` defaults to 1 MB (fine for status/diff); pass a larger value for
  * `log`/`blame`/`show` whose output can exceed it.
+ *
+ * Aborting `signal` terminates the child, closes its output pipes and rejects;
+ * a signal that has already aborted starts no child. Pass one only for reads:
+ * an accepted mutation outlives the client that asked for it.
  */
 export async function runGit(
   cwd: string,
@@ -83,8 +87,11 @@ export async function runGit(
     maxBuffer?: number;
     input?: string;
     env?: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
   } & GitProcessOptions,
 ): Promise<{ stdout: string; stderr: string }> {
+  // execFile would spawn first and only then notice the aborted signal.
+  options?.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const timeout = options?.timeout ?? 10_000;
     const child = execFile(
@@ -93,6 +100,7 @@ export async function runGit(
       {
         maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout,
+        signal: options?.signal,
         env: {
           ...process.env,
           ...options?.env,
