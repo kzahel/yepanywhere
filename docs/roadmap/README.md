@@ -695,14 +695,10 @@ The nonfunctional YA Hosts placeholder (11), both routes, preload entry and
 Developer setting are removed; actual host switching and identity remain.
 Plan 162 records verification.
 
-**Updated direction, 2026-10-27:** freeze legacy Gemini (row 12) and move
-future Google agent support toward Antigravity (`agy`), preferably through its
-official ACP runtime. Gemini's current mapping remains unchanged for now.
-Retention is conditional: reconsider removing Gemini if it slows the core
-refactor, unless it provides useful evidence that the provider boundary works
-across genuinely different implementations. Useful controlled regressions may
-survive without the legacy runtime. See the
-[freeze and retention criteria](../../topics/core-house-cleaning.md#frozen-gemini-and-future-antigravity-support).
+**Updated direction, 2026-10-27; completed 2026-12-24:** freeze legacy Gemini
+(row 12) and move Google agent support to Antigravity (`agy`) through its
+official ACP runtime. The Gemini CLI provider has since been
+[removed completely](../../topics/core-house-cleaning.md#gemini-removal-and-antigravity-support).
 
 **Antigravity checkpoint, 2026-11-03:** a separate opt-in local ACP provider
 reuses Google's saved native login without YA authentication management.
@@ -715,7 +711,7 @@ starts no agent process; native-store changes reuse the retained refresh owner.
 This is a preview; Linux/Windows qualification, larger histories, focused native
 observation, shared-host ownership and the broader tool/media matrix remain
 open. See the
-[provider contract](../../topics/antigravity.md). Legacy Gemini remains frozen.
+[provider contract](../../topics/antigravity.md).
 
 **Antigravity default-on, 2026-11-13:** the provider now uses the ACP server
 built into Google's `agy` CLI 1.5 (`agy acp`) with the CLI's login and store,
@@ -777,15 +773,14 @@ conversation on `agy` 1.5.25. An authenticated Direct turn and the
 [scripted cold-history cases](../../gaps/antigravity-windows-scripted-cold-history.md)
 remain open in Windows qualification.
 
-**Legacy Gemini execution retired, 2026-11-21:** `gemini` and `gemini-acp`
-leave provider discovery and execution. Both IDs remain in readable history.
-See the [retirement contract](../../topics/antigravity.md#gemini-retirement-and-optional-acp-consolidation)
+**Gemini CLI provider removed, 2026-12-24:** `gemini` and `gemini-acp` left
+execution on 2026-11-21 and are now gone, including their read-only history.
+See the [removal contract](../../topics/antigravity.md#gemini-removal-and-optional-acp-consolidation)
 for allowlist upgrades and refusal behavior.
 
 **Scoping direction, 2026-11-03:** use Antigravity discovery and eventual
 legacy Gemini execution retirement to consolidate shared native-store catalog,
-project contribution and exact reader-resolution paths. Preserve read-only
-Gemini history. The [discussion scope](../../topics/antigravity.md#discovery-and-cleanup-scope--discussion-2026-11-03)
+project contribution and exact reader-resolution paths. The [discussion scope](../../topics/antigravity.md#discovery-and-cleanup-scope--discussion-2026-11-03)
 extends plan 093. Shared discovery, exact child/vocabulary reader selection and
 catalog-backed queue titles are implemented. Broader reader migration and
 owner-aware focused observation remain; Grok/Antigravity ACP transport sharing

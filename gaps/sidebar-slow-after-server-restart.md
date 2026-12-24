@@ -84,8 +84,7 @@ while it runs, and until one is accepted each attempt dropped the Codex
 enumeration and walked the store again, which about twenty live sessions
 kept from settling. A discovery handover now keeps an enumeration the
 watcher has covered (`CodexSessionScanner.invalidateUnlessObserved`), and
-`ProjectDiscoveryHandover` does the same for the Claude directory listing and
-the Gemini store. The discarded discovery itself still repeats, rereading only
+`ProjectDiscoveryHandover` does the same for the Claude directory listing. The discarded discovery itself still repeats, rereading only
 what changed; `project_scanner_slow` reports the streak. Nothing persists a per-store "last observed" mark, so a
 restart walks each store once. With the walk near a second, a persisted
 Codex mark (resuming `createCodexThreadChangeHints` from a saved

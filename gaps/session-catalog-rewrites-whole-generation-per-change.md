@@ -20,7 +20,7 @@ they do not certify all plan 190 targets. See
 
 Still open:
 
-- New Gemini files, Codex rollouts without proven membership, and Claude files in empty or ambiguous stores still require discovery. An ordinary new Codex rollout in an already cataloged Codex project now uses indexed point reads. Moves, competing thread files, subagents and the first Codex session in a project retain full discovery. The [mixed-provider replay](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout) verifies the cross-project case and the independent indexless observer cost.
+- Codex rollouts without proven membership, and Claude files in empty or ambiguous stores still require discovery. An ordinary new Codex rollout in an already cataloged Codex project now uses indexed point reads. Moves, competing thread files, subagents and the first Codex session in a project retain full discovery. The [mixed-provider replay](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout) verifies the cross-project case and the independent indexless observer cost.
 - An Antigravity conversation's own file change is a point read, but `agy` also
   commits its store-wide summaries index about a second after each turn. That
   path names no conversation, so it still lists the store and reads the whole

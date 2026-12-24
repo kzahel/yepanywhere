@@ -6,7 +6,7 @@ checked against `packages/server/src/sdk/providers/` on 2026-12-24:
 - `codex-app-server-client.ts` keeps a private `terminateChildProcess`. It spawns the
   app-server `detached` on POSIX and sends the group SIGTERM, then SIGKILL
   after a grace period. On Windows it uses `taskkill /T /F`.
-- `acp/client.ts` (Gemini ACP, Grok ACP) uses the shared
+- `acp/client.ts` (Grok ACP) uses the shared
   `signalProcessTree`, SIGTERM then SIGKILL.
 - `antigravity-runtime.ts` now uses the shared process group on POSIX and
   awaits the shared Windows tree termination for a live root.

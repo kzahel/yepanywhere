@@ -10,20 +10,13 @@ PDF/image controls, real Claude JSONL reads, multi-record lifecycle and child
 sidecar ownership checks, Grok Read/Bash, and Codex OSS shell/Read conversion
 pairs. See `topics/stream-persisted-render-parity.md` for exact evidence classes.
 
-Still missing: independent cases for the other Grok conversions, Gemini ACP
-notifications and their unavailable input/result facts, Pi extension-defined
-tools, and observed specimens for the remaining declared variants. Gemini/OpenCode cases still enter constructed session data
-after their storage readers. SDK native transport/session wiring is outside
+Still missing: independent cases for the other Grok conversions, Pi
+extension-defined tools, and observed specimens for the remaining declared
+variants. OpenCode cases still enter constructed session data after its storage
+reader. SDK native transport/session wiring is outside
 these deterministic conversion-method tests. Paid sessions are not required
 to close these gaps; extend injected adapter/reader cases and add sanitized
 shapes as specimens become available.
-
-2026-11-03: the deprecated Gemini stream-JSON execution adapter is removed.
-Its constructed live-event conversion assertions are retired; the historical
-session normalization/compiler/display assertions remain as durable-only cases.
-They do not establish Gemini ACP parity or storage-reader coverage, and the
-ACP input/result gaps above remain open. No replacement ACP behavior is invented
-to preserve the old test pairing.
 
 2026-12-22: Codex OSS now uses the existing Codex app-server conversion for
 shell and non-shell items. A real local-gateway scenario exercises command

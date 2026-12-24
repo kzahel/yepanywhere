@@ -25,7 +25,7 @@ renders is a block followed by a same-model retry, and `cyberPolicy` ends
 the turn
 ([hardware-key gap](codex-hardware-key-cyber-block-fails-the-turn.md)).
 
-No other provider YA integrates (Gemini, OpenCode, Pi, Grok, Copilot CLI,
+No other provider YA integrates (OpenCode, Pi, Grok, Copilot CLI,
 Antigravity) was found to report a refusal-driven model change. That is a
 search of YA's adapters and schemas for refusal, fallback and reroute
 fields, not an audit of each provider's current protocol.

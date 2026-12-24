@@ -32,7 +32,7 @@ the maintainer's 5% of provider-rollout storage ceiling):
   every hidden project for every candidate. Hide, re-add and reload invalidate
   it; original provider files and hidden ownership remain intact.
 - Cross-provider project merging uses identity lookup instead of searching the
-  growing project array for every Codex/Gemini candidate.
+  growing project array for every Codex candidate.
 
 The real SQLite service check seeds 256 cold metadata rows with 8 KiB prompts,
 updates 24 active sessions, deletes two, and verifies restart persistence.

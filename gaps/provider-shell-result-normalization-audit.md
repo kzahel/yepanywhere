@@ -1,4 +1,4 @@
-# Audit and normalize shell `toolUseResult` streams for Gemini and OpenCode
+# Audit and normalize shell `toolUseResult` streams for OpenCode
 
 ## Defect
 
@@ -18,19 +18,13 @@ Auditing current providers on 2026-12-17, with Pi verified during Tactical 206 S
   Antigravity (`antigravity-log-projection.ts` + `antigravity-transcript.ts`,
   fixed alongside this gap).
 - **Not yet verified / missing structured `toolUseResult`:**
-  - **Gemini** (`packages/server/src/sdk/providers/gemini-tools.ts:31`):
-    maps `run_shell_command` → `Bash` on `tool_use`, but has no shell
-    `toolUseResult` normalizer. Any provider header (e.g., `Command: ...` /
-    `Exit Code: ...` / `Output: ...` metadata lines from Gemini CLI) stays
-    in `tool_result.content` and prevents line-1 ACLI banner detection and
-    exit-code badges.
   - **OpenCode** (`packages/server/src/sdk/providers/opencode-tools.ts:113`):
     maps `bash` → `Bash` on `tool_use`, but `normalizeOpenCodeToolResult`
     only handles `read` image attachments and returns `undefined` for `bash`.
 
 ## Cheap fix
 
-For Gemini and OpenCode, inspect real captured command-tool results
+For OpenCode, inspect real captured command-tool results
 (success + nonzero exit), unwrap any provider envelope
 into `{ stdout, stderr, exitCode?, interrupted, isImage: false }` on
 `toolUseResult`, and verify `toolDeclaresCommentary()` returns `true` for a

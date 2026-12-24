@@ -1,7 +1,7 @@
 # Some providers do not retain YA's user-turn identity
 
 Grok saves a user row under its own ID and accepts no client ID, so YA's queued
-UUID exists only in the live echo. OpenCode, Gemini and other ACP adapters with
+UUID exists only in the live echo. OpenCode and other ACP adapters with
 provider-assigned user IDs need the same audit before promising stable
 live-to-saved user-turn links.
 

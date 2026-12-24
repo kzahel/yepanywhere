@@ -197,15 +197,19 @@ Status: in progress (Wave 2 — 8A landed 2026-12-24; 8B E2E sleeps/budget & CI 
 
 ### 9 — Full legacy Gemini removal
 
-Status: pending (Wave 3)
+Status: **done 2026-12-24** on `work/eoy-remove-gemini`
 
 - Maintainer-authorized 2026-12-24 (superseded by Antigravity `agy`).
-- Remove legacy Gemini readers, scanners, project map, schema, live file
-  watchers, OS process classifier, retired provider stubs, and client/shared
-  Gemini provider entries.
-- Strictly preserve Antigravity (`~/.gemini` home, `gemini-*` AAR quota
-  buckets and model names) and shared ACP (`acp/client.ts` used by Grok).
-- Update `topics/antigravity.md` and `topics/core-house-cleaning.md`.
+- Removed the Gemini CLI reader, scanner, path map, transcript schema, watcher,
+  process classification, tool normalization, and shared/client/site provider
+  entries. `GEMINI_SESSIONS_DIR` has no effect.
+- Replaced the Gemini-specific retirement refusal with a general contract for
+  [records of a removed provider](../../topics/provider-abstraction.md#records-of-a-removed-provider),
+  so saved rows, settings and older clients that still name it stay inert.
+- Preserved Antigravity (`~/.gemini` home, `gemini-*` quota buckets and model
+  names) and shared ACP (`acp/client.ts`, used by Grok).
+- Rewrote the project discovery handover race tests on Codex, which now is the
+  second native store that discovery reads.
 
 ### 10 — Remove experimental conversation preview UIs and promote v0 Core API backend
 
