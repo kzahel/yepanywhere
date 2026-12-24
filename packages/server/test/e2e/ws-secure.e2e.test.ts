@@ -425,6 +425,74 @@ describe("Secure WebSocket Transport E2E", () => {
     }
   }
 
+  /** Resolve with the first encrypted server message the predicate accepts. */
+  function waitForEncryptedMessage<T extends YepMessage>(
+    ws: WebSocket,
+    sessionKey: Uint8Array,
+    description: string,
+    predicate: (msg: YepMessage) => msg is T,
+  ): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const settle = (finish: () => void) => {
+        clearTimeout(timeout);
+        ws.off("message", onMessage);
+        ws.off("close", onClose);
+        finish();
+      };
+      const onMessage = (data: WebSocket.RawData) => {
+        if (!Buffer.isBuffer(data) && !(data instanceof ArrayBuffer)) return;
+        const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+        let decrypted: string | null = null;
+        try {
+          decrypted = decryptBinaryEnvelope(bytes, sessionKey);
+        } catch {
+          return;
+        }
+        const msg = decrypted && parseDecryptedTransportMessage(decrypted);
+        if (msg && predicate(msg)) settle(() => resolve(msg));
+      };
+      const onClose = () =>
+        settle(() => reject(new Error(`Closed before ${description}`)));
+      const timeout = setTimeout(
+        () => settle(() => reject(new Error(`Timed out: ${description}`))),
+        10000,
+      );
+      ws.on("message", onMessage);
+      ws.on("close", onClose);
+    });
+  }
+
+  /** The server admits chunks only after acknowledging the upload's start. */
+  function waitForUploadStarted(
+    ws: WebSocket,
+    sessionKey: Uint8Array,
+    uploadId: string,
+  ): Promise<YepMessage> {
+    return waitForEncryptedMessage(
+      ws,
+      sessionKey,
+      "upload start acknowledgement",
+      (msg): msg is Extract<YepMessage, { type: "upload_progress" }> =>
+        msg.type === "upload_progress" &&
+        msg.uploadId === uploadId &&
+        msg.bytesReceived === 0,
+    );
+  }
+
+  function waitForSubscriptionEvent(
+    ws: WebSocket,
+    sessionKey: Uint8Array,
+    subscriptionId: string,
+  ): Promise<RelayEvent> {
+    return waitForEncryptedMessage(
+      ws,
+      sessionKey,
+      "first subscription event",
+      (msg): msg is RelayEvent =>
+        msg.type === "event" && msg.subscriptionId === subscriptionId,
+    );
+  }
+
   const outboundSeqBySocket = new WeakMap<WebSocket, number>();
 
   function encryptSequencedClientMessage(
@@ -1282,36 +1350,11 @@ describe("Secure WebSocket Transport E2E", () => {
 
         const subscriptionId = randomUUID();
 
-        const events: RelayEvent[] = [];
-        const eventHandler = (data: WebSocket.RawData) => {
-          let decrypted: string | null = null;
-
-          if (Buffer.isBuffer(data) || data instanceof ArrayBuffer) {
-            const bytes =
-              data instanceof ArrayBuffer ? new Uint8Array(data) : data;
-            try {
-              decrypted = decryptBinaryEnvelope(bytes, sessionKey);
-            } catch {
-              return;
-            }
-          }
-
-          if (!decrypted) return;
-
-          try {
-            const event = parseDecryptedTransportMessage(decrypted);
-            if (!event) return;
-            if (
-              event.type === "event" &&
-              event.subscriptionId === subscriptionId
-            ) {
-              events.push(event);
-            }
-          } catch {
-            return;
-          }
-        };
-        ws.on("message", eventHandler);
+        const firstEvent = waitForSubscriptionEvent(
+          ws,
+          sessionKey,
+          subscriptionId,
+        );
 
         const subscribe: RelaySubscribe = {
           type: "subscribe",
@@ -1320,13 +1363,7 @@ describe("Secure WebSocket Transport E2E", () => {
         };
         ws.send(encryptSequencedClientMessage(ws, sessionKey, subscribe));
 
-        // Wait for connected event
-        await new Promise((resolve) => setTimeout(resolve, 500));
-
-        expect(events.length).toBeGreaterThanOrEqual(1);
-        const [event] = events;
-        assert(event, "Expected a connected event");
-        expect(event.eventType).toBe("connected");
+        expect((await firstEvent).eventType).toBe("connected");
       } finally {
         await closeWebSocket(ws);
       }
@@ -1453,32 +1490,11 @@ describe("Secure WebSocket Transport E2E", () => {
 
         const subscriptionId = randomUUID();
 
-        const events: RelayEvent[] = [];
-        const eventHandler = (data: WebSocket.RawData) => {
-          if (!Buffer.isBuffer(data) && !(data instanceof ArrayBuffer)) {
-            return;
-          }
-
-          const bytes =
-            data instanceof ArrayBuffer ? new Uint8Array(data) : data;
-
-          try {
-            const decrypted = decryptBinaryEnvelope(bytes, sessionKey);
-            if (!decrypted) return;
-
-            const event = parseDecryptedTransportMessage(decrypted);
-            if (!event) return;
-            if (
-              event.type === "event" &&
-              event.subscriptionId === subscriptionId
-            ) {
-              events.push(event);
-            }
-          } catch {
-            return;
-          }
-        };
-        ws.on("message", eventHandler);
+        const firstEvent = waitForSubscriptionEvent(
+          ws,
+          sessionKey,
+          subscriptionId,
+        );
 
         const subscribe: RelaySubscribe = {
           type: "subscribe",
@@ -1487,13 +1503,7 @@ describe("Secure WebSocket Transport E2E", () => {
         };
         ws.send(encryptSequencedClientMessage(ws, sessionKey, subscribe));
 
-        // Wait for connected event
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-
-        expect(events.length).toBeGreaterThanOrEqual(1);
-        const [event] = events;
-        assert(event, "Expected a connected event");
-        expect(event.eventType).toBe("connected");
+        expect((await firstEvent).eventType).toBe("connected");
       } finally {
         await closeWebSocket(ws);
       }
@@ -1655,6 +1665,7 @@ describe("Secure WebSocket Transport E2E", () => {
           uploadId,
         );
 
+        const started = waitForUploadStarted(ws, sessionKey, uploadId);
         const startMsg: RelayUploadStart = {
           type: "upload_start",
           uploadId,
@@ -1671,8 +1682,7 @@ describe("Secure WebSocket Transport E2E", () => {
         );
         ws.send(startEnvelope);
 
-        // Wait for start to process
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await started;
 
         // Send encrypted binary chunk (format 0x02)
         // Payload format: [16 bytes UUID][8 bytes offset][chunk data]
@@ -1712,8 +1722,7 @@ describe("Secure WebSocket Transport E2E", () => {
       }
     }, 15000);
 
-    // Skip: Timing-sensitive test that's flaky on slow CI runners.
-    it.skip("should upload larger file with multiple encrypted binary chunks", async () => {
+    it("should upload larger file with multiple encrypted binary chunks", async () => {
       const ws = await connectWebSocket();
 
       try {
@@ -1736,6 +1745,7 @@ describe("Secure WebSocket Transport E2E", () => {
           uploadId,
         );
 
+        const started = waitForUploadStarted(ws, sessionKey, uploadId);
         const startMsg: RelayUploadStart = {
           type: "upload_start",
           uploadId,
@@ -1747,7 +1757,7 @@ describe("Secure WebSocket Transport E2E", () => {
         };
         ws.send(encryptSequencedClientMessage(ws, sessionKey, startMsg));
 
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await started;
 
         const chunkSize = 64 * 1024;
         let offset = 0;
@@ -1779,7 +1789,7 @@ describe("Secure WebSocket Transport E2E", () => {
         const progressMsgs = messages.filter(
           (m) => m.type === "upload_progress",
         );
-        expect(progressMsgs.length).toBeGreaterThanOrEqual(1);
+        expect(progressMsgs.at(-1)).toMatchObject({ bytesReceived: fileSize });
 
         const lastMsg = messages.at(-1);
         assert(
@@ -1858,6 +1868,7 @@ describe("Secure WebSocket Transport E2E", () => {
           uploadId,
         );
 
+        const started = waitForUploadStarted(ws, sessionKey, uploadId);
         const startMsg: RelayUploadStart = {
           type: "upload_start",
           uploadId,
@@ -1869,7 +1880,7 @@ describe("Secure WebSocket Transport E2E", () => {
         };
         ws.send(encryptSequencedClientMessage(ws, sessionKey, startMsg));
 
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await started;
 
         const payload = encodeUploadChunkPayload(uploadId, 0, fileContent);
         ws.send(
