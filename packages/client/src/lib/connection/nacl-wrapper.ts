@@ -12,17 +12,16 @@ import {
   createBinaryEnvelope,
   decompressToString,
   extractFormatAndPayload,
-  isCompressionSupported,
   parseBinaryEnvelope,
   prependFormatByte,
 } from "@yep-anywhere/shared";
 import nacl from "tweetnacl";
 
 /** Nonce length for secretbox (24 bytes) */
-export const NONCE_LENGTH = nacl.secretbox.nonceLength;
+const NONCE_LENGTH = nacl.secretbox.nonceLength;
 
 /** Key length for secretbox (32 bytes) */
-export const KEY_LENGTH = nacl.secretbox.keyLength;
+const KEY_LENGTH = nacl.secretbox.keyLength;
 
 /** Generate a random 24-byte nonce */
 export function generateNonce(): Uint8Array {
@@ -293,32 +292,6 @@ export function decryptBinaryEnvelopeRaw(
 // =============================================================================
 // Phase 3: Compression Support
 // =============================================================================
-
-/**
- * Check if the browser supports compression (native CompressionStream API).
- * Re-exported from shared for convenience.
- */
-export { isCompressionSupported };
-
-/**
- * Decrypt a binary envelope and return the plaintext string.
- * Automatically handles compressed JSON (format 0x03) if supported.
- *
- * @param data - Binary envelope (ArrayBuffer or Uint8Array)
- * @param key - 32-byte secret key
- * @returns Decrypted plaintext string, or null if decryption failed
- * @throws BinaryEnvelopeError if envelope format is invalid
- */
-export async function decryptBinaryEnvelopeWithDecompression(
-  data: ArrayBuffer | Uint8Array,
-  key: Uint8Array,
-): Promise<string | null> {
-  const result = decryptBinaryEnvelopeRaw(data, key);
-  if (!result) {
-    return null;
-  }
-  return decodeJsonEnvelopePayload(result.format, result.payload);
-}
 
 /**
  * The JSON text of a decrypted payload, decompressing format 0x03.

@@ -35,8 +35,6 @@ export interface SessionDetailMemoryCacheEntryStats {
   hasScrollSnapshot: boolean;
 }
 
-export type SessionDetailStoreEntryStats = SessionDetailMemoryCacheEntryStats;
-
 interface SessionDetailEntryMetadata {
   retainCount: number;
   createdAt: number;

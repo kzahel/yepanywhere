@@ -288,7 +288,7 @@ export function getProgressiveTimelineVisibility<
   };
 }
 
-export function getRenderItemStaleNowMs(
+function getRenderItemStaleNowMs(
   item: RenderItem,
   latestVisibleTimestampMs: number | null,
   nowMs: number,

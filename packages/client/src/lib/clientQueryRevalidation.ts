@@ -24,7 +24,7 @@ import {
 } from "./clientQueryController";
 import type { ClientSummarySourceKey } from "./clientSummaryStore";
 
-export interface QueryRevalidationEvent {
+interface QueryRevalidationEvent {
   eventType: ActivityEventType;
   data: unknown;
 }

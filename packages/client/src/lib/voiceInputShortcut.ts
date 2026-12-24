@@ -10,7 +10,7 @@ interface VoiceShortcutEvent {
   shiftKey?: boolean;
 }
 
-export function isVoiceInputShortcut(event: VoiceShortcutEvent): boolean {
+function isVoiceInputShortcut(event: VoiceShortcutEvent): boolean {
   return (
     event.ctrlKey &&
     !event.metaKey &&

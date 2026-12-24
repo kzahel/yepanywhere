@@ -7,7 +7,7 @@
  * display, search indexing, and queued-chip reconciliation; provider-bound
  * text keeps them (topics/compose-time-context-anchors.md).
  */
-export const QUEUED_TURN_TIME_MARKER =
+const QUEUED_TURN_TIME_MARKER =
   /^(?:-{2,}\s*)?\((?:\d+\w* (?:ago|later)(?:, had seen: "[^"\n]*")?|had seen: "[^"\n]*")\)\s*/;
 
 const TURN_TIMESTAMP_LEADING = /^\[sent [^\]\n]+\]\s*/;

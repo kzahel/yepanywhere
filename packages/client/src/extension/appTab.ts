@@ -8,7 +8,7 @@ import { DESKTOP_BREAKPOINT } from "../hooks/useSidebarWidth";
 import { getChrome, type ChromeTab } from "./chrome";
 import { loadExtensionSettings } from "./settings";
 
-export const NAVIGATE_MESSAGE = "ya-extension-navigate";
+const NAVIGATE_MESSAGE = "ya-extension-navigate";
 
 /**
  * `chrome.storage.session` record of the tab the toolbar button was clicked
@@ -98,7 +98,7 @@ async function composeTabId(): Promise<number | undefined> {
 }
 
 /** The most recently used tab showing the YA app, if any. */
-export async function findAppTab(): Promise<ChromeTab | undefined> {
+async function findAppTab(): Promise<ChromeTab | undefined> {
   const chrome = getChrome();
   if (!chrome) return undefined;
   // Never the caller's own tab (the panel page opened in a tab, say).

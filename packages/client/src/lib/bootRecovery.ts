@@ -17,7 +17,7 @@ export function getBootReloadToken(): string | null {
   );
 }
 
-export interface YaBootGlobal {
+interface YaBootGlobal {
   onBodyReady: () => void;
   markMounted: () => void;
   reportError: (reason?: string) => void;

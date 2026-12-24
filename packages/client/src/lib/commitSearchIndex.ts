@@ -3,7 +3,7 @@ import type {
   GitRecentCommit,
 } from "@yep-anywhere/shared";
 
-export type CommitSearchMatchField =
+type CommitSearchMatchField =
   | "subject"
   | "author"
   | "shortHash"

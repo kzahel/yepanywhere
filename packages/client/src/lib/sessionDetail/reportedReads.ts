@@ -4,7 +4,7 @@ import { nextInstant } from "../receivedAt";
 import type { SourceApiClient } from "../sourceRuntime";
 
 /** What any read of a session says about its process. */
-export interface SessionRead {
+interface SessionRead {
   /** Absent when the reply does not say, which settles nothing. */
   ownership?: SessionStatus;
   session?: Partial<SessionMetadata>;

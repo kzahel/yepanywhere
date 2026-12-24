@@ -113,7 +113,7 @@ export function cleanSpeechSmartTurnSettings(
   };
 }
 
-export type GrokSpeechAudioUplinkMode = "pcm16" | "browser-compressed";
+type GrokSpeechAudioUplinkMode = "pcm16" | "browser-compressed";
 
 export interface GrokSpeechAudioSettings {
   uplinkMode: GrokSpeechAudioUplinkMode;
@@ -159,7 +159,7 @@ export interface SpeechTranscriptionSettlement {
 }
 
 /** Events emitted by a provider during a listening session. */
-export interface SpeechProviderEvents {
+interface SpeechProviderEvents {
   /** Final transcript delta (only the new text since the last final). */
   onResult?: (
     transcript: string,
@@ -275,16 +275,4 @@ export const INITIAL_SPEECH_STATE: SpeechProviderState = {
   isListening: false,
   interimTranscript: "",
   error: null,
-};
-
-/** Human-readable labels for each status. */
-export const SPEECH_STATUS_LABELS: Record<SpeechProviderStatus, string> = {
-  idle: "Ready",
-  starting: "Starting...",
-  listening: "Speak now...",
-  receiving: "Listening...",
-  processing: "Transcribing...",
-  finalizing: "Finalizing...",
-  reconnecting: "Starting...",
-  error: "Error",
 };

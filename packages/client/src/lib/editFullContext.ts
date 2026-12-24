@@ -96,7 +96,7 @@ export function locateUniqueWhitespaceInsensitive(
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
-export function replaceCharSpan(
+function replaceCharSpan(
   haystack: string,
   span: CharSpan,
   replacement: string,
@@ -104,7 +104,7 @@ export function replaceCharSpan(
   return haystack.slice(0, span.start) + replacement + haystack.slice(span.end);
 }
 
-export function replaceLineBlock(
+function replaceLineBlock(
   haystack: string,
   block: LineBlock,
   replacement: string,

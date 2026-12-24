@@ -1,4 +1,4 @@
-import { defaultSessionDetailStore as store } from "../../src/lib/sessionDetail/sessionDetailStore";
+import { defaultSessionDetailMemoryCache as store } from "../../src/lib/sessionDetail/sessionDetailStore";
 import { mountTranscript } from "./render";
 import { setConversationViewPreference } from "../../src/hooks/useConversationView";
 import {

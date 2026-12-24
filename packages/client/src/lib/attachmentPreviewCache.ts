@@ -135,14 +135,6 @@ async function writePreview(
   await completion(tx);
 }
 
-/** Deletes whatever a key holds in both stores. */
-async function deleteStored(db: IDBDatabase, key: string): Promise<void> {
-  const tx = db.transaction([STORE_NAME, BLOB_STORE_NAME], "readwrite");
-  tx.objectStore(STORE_NAME).delete(key);
-  tx.objectStore(BLOB_STORE_NAME).delete(key);
-  await completion(tx);
-}
-
 async function createThumbnailBlob(
   file: Blob,
 ): Promise<{ blob: Blob; width: number; height: number } | undefined> {
@@ -304,12 +296,6 @@ async function readPreview(
   };
 }
 
-/** The attachment id a stored path points at, when it is a pointer. */
-async function readAlias(db: IDBDatabase, key: string): Promise<string | null> {
-  const record = await getEntry<CachedAttachmentRecord>(db, STORE_NAME, key);
-  return isAlias(record) ? record.aliasFor : null;
-}
-
 function rememberMemoryPreview(entry: CachedAttachmentPreview): void {
   memoryPreviews.set(entry.attachmentId, entry);
   if (entry.path && entry.path !== entry.attachmentId) {
@@ -462,25 +448,4 @@ export async function loadCachedAttachmentPreview(
     splitPreview(updated).metadata,
   );
   return updated;
-}
-
-export async function deleteCachedAttachmentPreview(
-  path: string,
-): Promise<void> {
-  const memoryEntry = memoryPreviews.get(path);
-  if (memoryEntry) {
-    memoryPreviews.delete(memoryEntry.attachmentId);
-    if (memoryEntry.path) memoryPreviews.delete(memoryEntry.path);
-  } else {
-    memoryPreviews.delete(path);
-  }
-  const db = await getDatabase();
-  // A path may hold the preview itself or a pointer to it; both go.
-  const aliased = await readAlias(db, path);
-  if (aliased) await deleteStored(db, aliased);
-  await deleteStored(db, path);
-}
-
-export function isCacheableAttachmentMimeType(mimeType: string): boolean {
-  return isImageMimeType(mimeType);
 }

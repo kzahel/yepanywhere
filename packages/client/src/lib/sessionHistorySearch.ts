@@ -34,7 +34,7 @@ export interface SessionHistorySearchPageInput {
   transcriptDisplayObjects?: readonly TranscriptDisplayObject[];
 }
 
-export interface SessionHistorySearchMatch {
+interface SessionHistorySearchMatch {
   id: string;
   preview: string;
   targetId?: string;

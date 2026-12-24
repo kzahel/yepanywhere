@@ -52,7 +52,7 @@ export interface MarkdownSelectionSnippet {
   sourceLocation?: SelectionSourceLocation;
 }
 
-export interface SelectionSourceLocation {
+interface SelectionSourceLocation {
   projectId: string;
   filePath: string;
   lineStart: number;

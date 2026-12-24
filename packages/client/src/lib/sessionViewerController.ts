@@ -28,7 +28,7 @@ interface SessionViewerBase {
   openedBy?: "session";
 }
 
-export interface PanelViewerRegistration extends SessionViewerBase {
+interface PanelViewerRegistration extends SessionViewerBase {
   kind: "panel";
   onClose: () => void;
   title: ReactNode;
@@ -44,7 +44,7 @@ interface FileViewerBase extends SessionViewerBase {
   supportsRightPane?: boolean;
 }
 
-export type FileViewerRegistration = FileViewerBase &
+type FileViewerRegistration = FileViewerBase &
   (
     | { onClose: () => void; renderContent?: never }
     | {

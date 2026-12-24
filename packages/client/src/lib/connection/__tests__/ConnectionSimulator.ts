@@ -124,13 +124,3 @@ export class MockVisibility implements VisibilityInterface {
     }
   }
 }
-
-/**
- * Helper to create a ConnectionManager with mock timers and visibility
- * for deterministic testing.
- */
-export function createTestDeps() {
-  const timers = new MockTimers();
-  const visibility = new MockVisibility();
-  return { timers, visibility };
-}

@@ -1,9 +1,3 @@
-export interface ReloadPerfMark {
-  name: string;
-  at: number;
-  detail?: Record<string, unknown>;
-}
-
 interface ReloadPerfProbe {
   mark?: (name: string, detail?: Record<string, unknown>) => void;
 }

@@ -69,7 +69,7 @@ export interface ComposerTailItemsInput<
   projectQueueMessages?: readonly TProjectQueue[];
 }
 
-export type ProjectQueueTailStatusKind = "dispatching" | "failed" | "queued";
+type ProjectQueueTailStatusKind = "dispatching" | "failed" | "queued";
 
 interface ComposerTailDisplayRowBase {
   hasMessageAge: boolean;
@@ -132,13 +132,11 @@ export function isRecoveredDeferredMessage(
   return message.status === "paused-after-restart";
 }
 
-export function isYaCommandDeferredMessage(
-  message: RenderDeferredMessage,
-): boolean {
+function isYaCommandDeferredMessage(message: RenderDeferredMessage): boolean {
   return message.kind === "ya-command" && Boolean(message.yaCommand);
 }
 
-export function compareComposerTailItems(
+function compareComposerTailItems(
   left: ComposerTailItem,
   right: ComposerTailItem,
 ): number {

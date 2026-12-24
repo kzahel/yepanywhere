@@ -100,7 +100,7 @@ function updatePersistedTimestampWatermark(
   return maxMs;
 }
 
-export function tagJsonlMessages(messages: readonly Message[]): Message[] {
+function tagJsonlMessages(messages: readonly Message[]): Message[] {
   return collapseMessageSnapshots(
     messages.map((message) => ({
       ...message,
@@ -138,9 +138,7 @@ function replacePersistedTailForProvider(
   return maybeReconcileApprox(messages, provider);
 }
 
-export function clearStreamingPlaceholderMessages(
-  messages: Message[],
-): Message[] {
+function clearStreamingPlaceholderMessages(messages: Message[]): Message[] {
   const filtered = messages.filter((message) => !message._isStreaming);
   return filtered.length === messages.length ? messages : filtered;
 }
@@ -354,7 +352,7 @@ function applyStreamMessage(
   return messages === state.messages ? state : { ...state, messages };
 }
 
-export function upsertStreamingPlaceholderMessages(
+function upsertStreamingPlaceholderMessages(
   messages: Message[],
   streamingMessage: Message,
 ): Message[] {

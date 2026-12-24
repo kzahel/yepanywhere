@@ -32,7 +32,7 @@ export interface GalleryImageDimensions {
   width: number;
 }
 
-export interface GalleryLayoutItem {
+interface GalleryLayoutItem {
   height: number;
   id: string;
   naturalHeight: number | null;

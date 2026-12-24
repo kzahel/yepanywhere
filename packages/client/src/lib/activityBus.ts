@@ -23,7 +23,6 @@ import type {
   ProviderRuntimeStatus,
   PromptSuggestionMode,
   SafeRestartChangedEvent,
-  SafeRestartState,
   SessionCatalogUpdatedEvent,
   SessionProviderPhase,
   RecentsChangedEvent,
@@ -47,7 +46,7 @@ declare global {
 }
 
 // Event types matching what the server emits
-export type FileChangeType = "create" | "modify" | "delete";
+type FileChangeType = "create" | "modify" | "delete";
 export type FileType =
   | "session"
   | "agent-session"
@@ -121,7 +120,7 @@ export interface SessionProviderPhaseEvent {
   timestamp: string;
 }
 
-export interface ReviewResponseChangedEvent {
+interface ReviewResponseChangedEvent {
   type: "review-response-changed";
   projectId: UrlProjectId;
   submissionIds: string[];
@@ -223,14 +222,12 @@ export interface WorkerActivityEvent {
 }
 
 /** The server's listening sockets changed (Local Access). */
-export interface NetworkBindingChangedEvent {
+interface NetworkBindingChangedEvent {
   type: "network-binding-changed";
   localhostPort: number;
   network: { enabled: true; host: string | null; port: number | null } | null;
   timestamp: string;
 }
-
-export type { SafeRestartChangedEvent, SafeRestartState };
 
 export function getInterruptibleSessionCount(
   activity: Pick<
@@ -248,7 +245,7 @@ export function getInterruptibleSessionCount(
 }
 
 /** Event emitted when a browser tab connects to the activity stream */
-export interface BrowserTabConnectedEvent {
+interface BrowserTabConnectedEvent {
   type: "browser-tab-connected";
   browserProfileId: string;
   connectionId: number;
@@ -261,7 +258,7 @@ export interface BrowserTabConnectedEvent {
 }
 
 /** Event emitted when a browser tab disconnects from the activity stream */
-export interface BrowserTabDisconnectedEvent {
+interface BrowserTabDisconnectedEvent {
   type: "browser-tab-disconnected";
   browserProfileId: string;
   connectionId: number;
@@ -272,14 +269,14 @@ export interface BrowserTabDisconnectedEvent {
   timestamp: string;
 }
 
-export interface CacheMissBillingEvent {
+interface CacheMissBillingEvent {
   type: "cache-miss-billing" | "cache-miss-billing-expected-expiry";
   record: CacheMissBillingRecord;
   showToast: boolean;
   timestamp: string;
 }
 
-export interface SessionQueuePersistenceChangedEvent {
+interface SessionQueuePersistenceChangedEvent {
   type: "session-queue-persistence-changed";
   timestamp: string;
 }
@@ -326,7 +323,7 @@ type Listener<T> = (data: T) => void;
 type SourceKey = string;
 
 /** One entry of the trail {@link ActivityBus.getRecentEvents} keeps. */
-export interface RecentActivityEvent {
+interface RecentActivityEvent {
   /** `Date.now()` when the bus dispatched it. */
   atMs: number;
   /** Whether it arrived over the activity stream or was raised in this tab. */

@@ -11,8 +11,8 @@ import {
   stopSpeechStreamTracks,
 } from "./speechProviders/sharedMicCapture";
 
-export const AUDIO_MEMO_SAMPLE_RATE = 24_000;
-export const AUDIO_MEMO_MAX_SECONDS = 600;
+const AUDIO_MEMO_SAMPLE_RATE = 24_000;
+const AUDIO_MEMO_MAX_SECONDS = 600;
 
 /** Encode mono audio as a 24 kHz signed PCM16 WAV attachment. */
 export function encodeAudioMemoWav(samples: Float32Array): Blob {

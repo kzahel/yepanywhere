@@ -3,7 +3,7 @@
  * have kept failing this long. One dropped request leaves the text stored
  * locally and heals itself; a warning over the composer for it is noise.
  */
-export const SYNC_FAILURE_NOTICE_MS = 15_000;
+const SYNC_FAILURE_NOTICE_MS = 15_000;
 
 interface SyncFailureState {
   error?: string;

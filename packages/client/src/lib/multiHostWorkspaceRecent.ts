@@ -23,7 +23,7 @@ import {
 } from "./multiHostWorkspaceInbox";
 import type { YaSourceRuntime } from "./sourceRuntime";
 
-export const MULTI_HOST_RECENT_FEED_LIMIT = 30;
+const MULTI_HOST_RECENT_FEED_LIMIT = 30;
 const MULTI_HOST_RECENT_DEBOUNCE_MS = 1000;
 const MULTI_HOST_RECENT_QUERY = createGlobalSessionsCollectionQueryDescriptor({
   limit: MULTI_HOST_RECENT_FEED_LIMIT,

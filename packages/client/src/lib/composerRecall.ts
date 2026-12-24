@@ -1,7 +1,7 @@
 import type { DeferredMessage } from "../hooks/useSession";
 
 export type SentComposerSubmission = { kind: "sent"; text: string; id: string };
-export type QueuedComposerSubmission = {
+type QueuedComposerSubmission = {
   kind: "queued";
   text: string;
   tempId: string;

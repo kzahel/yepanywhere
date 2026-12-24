@@ -10,7 +10,7 @@ export type RemoteNoticeSeverity =
   | "security"
   | "blocking";
 
-export interface RemoteCompatibilityNoticeAction {
+interface RemoteCompatibilityNoticeAction {
   label: string;
   command?: string;
   commandPreview?: string;
@@ -64,12 +64,12 @@ export interface RemoteCompatibilityInput {
   recommendedRemoteCompatibilityLevel?: number;
 }
 
-export const RELAY_RESUME_SECURITY_MIN_VERSION = "0.4.0";
-export const RELAY_RESUME_SECURITY_MIN_PROTOCOL = 2;
-export const RELAY_RESUME_SERVER_PROOF_MIN_VERSION = "0.5.1";
-export const RELAY_RESUME_SERVER_PROOF_PROTOCOL = 3;
-export const REMOTE_BACKEND_API_RECOMMENDED_VERSION = "0.9.1";
-export const REQUIRED_REMOTE_COMPATIBILITY_LEVEL = 0;
+const RELAY_RESUME_SECURITY_MIN_VERSION = "0.4.0";
+const RELAY_RESUME_SECURITY_MIN_PROTOCOL = 2;
+const RELAY_RESUME_SERVER_PROOF_MIN_VERSION = "0.5.1";
+const RELAY_RESUME_SERVER_PROOF_PROTOCOL = 3;
+const REMOTE_BACKEND_API_RECOMMENDED_VERSION = "0.9.1";
+const REQUIRED_REMOTE_COMPATIBILITY_LEVEL = 0;
 export const RECOMMENDED_REMOTE_COMPATIBILITY_LEVEL = 10;
 
 const NPM_UPDATE_COMMAND = "npm update -g yepanywhere";

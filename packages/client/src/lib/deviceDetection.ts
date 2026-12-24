@@ -1,44 +1,4 @@
 /**
- * Device detection utilities.
- *
- * This module provides centralized device/capability detection for consistent
- * behavior across the app. Different detection methods serve different purposes:
- *
- * - isMobileDevice(): User agent based - for API capability checks (e.g., Notification API)
- * - hasCoarsePointer(): Input method based - for touch vs mouse interaction behavior
- * - Viewport width: Use useSidebarWidth/useViewportWidth hooks for layout decisions
- */
-
-/**
- * Detect if we're on a mobile device based on user agent.
- *
- * Use this for checking device capabilities that are hardware/OS specific,
- * such as APIs that don't work on mobile browsers (e.g., `new Notification()`).
- *
- * Note: This is NOT the same as touch detection or viewport width.
- * A desktop can have a touch screen, and mobile devices can have large viewports.
- */
-export function isMobileDevice(): boolean {
-  if (typeof window === "undefined" || typeof navigator === "undefined") {
-    return false;
-  }
-
-  const ua = navigator.userAgent.toLowerCase();
-
-  const mobileKeywords = [
-    "android",
-    "webos",
-    "iphone",
-    "ipad",
-    "ipod",
-    "blackberry",
-    "windows phone",
-  ];
-
-  return mobileKeywords.some((keyword) => ua.includes(keyword));
-}
-
-/**
  * Detect if the device has a coarse pointer (touch screen as primary input).
  *
  * Use this for input behavior decisions, like whether Enter should send
@@ -46,7 +6,7 @@ export function isMobileDevice(): boolean {
  * true if touch is the primary input method.
  *
  * This uses CSS media query `(pointer: coarse)` which detects the PRIMARY
- * pointing device. For detecting ANY touch capability, use hasTouchCapability().
+ * pointing device, not whether any touch input exists.
  */
 export function hasCoarsePointer(): boolean {
   if (typeof window === "undefined") {
@@ -54,26 +14,6 @@ export function hasCoarsePointer(): boolean {
   }
 
   return window.matchMedia("(pointer: coarse)").matches;
-}
-
-/**
- * Detect if the device has any touch capability.
- *
- * Use this when you need to know if touch events might occur, regardless
- * of whether touch is the primary input method. Useful for adding touch
- * event listeners alongside mouse events.
- */
-export function hasTouchCapability(): boolean {
-  if (typeof window === "undefined" || typeof navigator === "undefined") {
-    return false;
-  }
-
-  return (
-    "ontouchstart" in window ||
-    navigator.maxTouchPoints > 0 ||
-    // @ts-expect-error - msMaxTouchPoints is IE/Edge legacy
-    navigator.msMaxTouchPoints > 0
-  );
 }
 
 /**

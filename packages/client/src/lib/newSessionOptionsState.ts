@@ -309,7 +309,7 @@ export function seedNewSessionOptions({
  * sandbox; a side-session recap cannot run beside the forced sandbox. Not a
  * customization: a lock the server imposed is not a preference to save.
  */
-export function lockNewSessionOptions(
+function lockNewSessionOptions(
   state: NewSessionOptionsState,
   lock: LaunchLock,
 ): NewSessionOptionsPatch | null {
@@ -484,7 +484,7 @@ export function chooseNewSessionThinking(
  * reach YA, and turns a side-session recap off, which cannot run beside it
  * (T8).
  */
-export function toggleNewSessionSandbox(
+function toggleNewSessionSandbox(
   state: NewSessionOptionsState,
   enabled: boolean,
 ): NewSessionOptionsPatch {

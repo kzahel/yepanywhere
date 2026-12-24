@@ -1,13 +1,13 @@
 import type { ModelInfo, PermissionMode } from "@yep-anywhere/shared";
 
-export const BASE_PERMISSION_MODE_ORDER: readonly PermissionMode[] = [
+const BASE_PERMISSION_MODE_ORDER: readonly PermissionMode[] = [
   "default",
   "acceptEdits",
   "plan",
   "bypassPermissions",
 ] as const;
 
-export const AUTO_PERMISSION_MODE: PermissionMode = "auto";
+const AUTO_PERMISSION_MODE: PermissionMode = "auto";
 
 export type PersistentEditApprovalResponse = "approve" | "approve_accept_edits";
 
@@ -17,9 +17,7 @@ export function getPersistentEditApprovalResponse(
   return mode === "bypassPermissions" ? "approve" : "approve_accept_edits";
 }
 
-export function modelSupportsAutoPermissionMode(
-  model?: ModelInfo | null,
-): boolean {
+function modelSupportsAutoPermissionMode(model?: ModelInfo | null): boolean {
   return model?.supportsAutoMode === true;
 }
 

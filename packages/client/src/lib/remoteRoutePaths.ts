@@ -5,10 +5,7 @@ import {
   isReservedRemoteRouteSegment,
 } from "./remoteRouteSegments";
 
-export {
-  isDirectAppRouteSegment,
-  isReservedRemoteRouteSegment,
-} from "./remoteRouteSegments";
+export { isDirectAppRouteSegment } from "./remoteRouteSegments";
 
 export interface RemoteRouteLocationParts {
   pathname: string;

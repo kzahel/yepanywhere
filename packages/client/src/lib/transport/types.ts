@@ -12,12 +12,7 @@ import type {
   Subscription,
 } from "../connection/types";
 
-export type {
-  ConnectionSpeechSocket,
-  SessionSubscriptionOptions,
-  StreamHandlers,
-  Subscription,
-};
+export type { SessionSubscriptionOptions, StreamHandlers, Subscription };
 
 export type SourceTransportKind = "localhost" | "websocket" | "secure";
 
@@ -98,7 +93,7 @@ export interface DeviceSignalingChannel {
   onMessage(handler: (msg: DeviceServerMessage) => void): () => void;
 }
 
-export interface SpeechChannelFactory {
+interface SpeechChannelFactory {
   open(): Promise<ConnectionSpeechSocket>;
 }
 
@@ -231,7 +226,7 @@ export interface SourceTransport {
   dispose(): void;
 }
 
-export type SourceTransportErrorCode =
+type SourceTransportErrorCode =
   | "SOURCE_TRANSPORT_NOT_READY"
   | "SOURCE_TRANSPORT_DISCONNECTED"
   | "SOURCE_TRANSPORT_UNSUPPORTED"
@@ -250,10 +245,7 @@ interface SourceTransportErrorInit extends SourceTransportErrorShape {
   readonly cause?: unknown;
 }
 
-export class SourceTransportError
-  extends Error
-  implements SourceTransportErrorShape
-{
+class SourceTransportError extends Error implements SourceTransportErrorShape {
   readonly code: SourceTransportErrorCode;
   readonly retryable: boolean;
   readonly transportKind?: SourceTransportKind;

@@ -20,7 +20,7 @@
 export const MODIFIER_COOLDOWN_MS = 50;
 export const MODIFIER_DELIBERATE_HOLD_MS = 300;
 
-export interface Modifiers {
+interface Modifiers {
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;

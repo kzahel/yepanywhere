@@ -21,7 +21,7 @@ export interface SessionPickStore<T extends string> {
   remove(sessionId: string): void;
 }
 
-export function createSessionPickStore<T extends string>({
+function createSessionPickStore<T extends string>({
   prefix,
   decode,
   encode = (value) => value,

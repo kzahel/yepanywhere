@@ -164,10 +164,7 @@ export function getSearchPreviewFallback(text: string): string {
   return `${compactText.slice(0, 177).trimEnd()}...`;
 }
 
-export function normalizeSearchText(
-  text: string,
-  caseSensitive = false,
-): string {
+function normalizeSearchText(text: string, caseSensitive = false): string {
   const compactText = text.replace(/\s+/g, " ").trim();
   return caseSensitive ? compactText : compactText.toLowerCase();
 }
@@ -216,7 +213,7 @@ export function getSearchScopeLabel(scope: RenderSearchScope): string {
   return scope === "all" ? "All turns" : "User turns";
 }
 
-export function getSearchScopeAriaLabel(scope: RenderSearchScope): string {
+function getSearchScopeAriaLabel(scope: RenderSearchScope): string {
   if (scope === "links") {
     return "Reverse search link labels";
   }
@@ -228,7 +225,7 @@ export function getSearchScopeAriaLabel(scope: RenderSearchScope): string {
     : "Reverse search user turns";
 }
 
-export function getSearchScopeKeys(scope: RenderSearchScope): string {
+function getSearchScopeKeys(scope: RenderSearchScope): string {
   if (scope === "links") {
     return "Ctrl+Alt+K";
   }
@@ -282,7 +279,7 @@ export function getSearchNavigatorStateProjection({
     : null;
 }
 
-export function buildSearchPreview(
+function buildSearchPreview(
   text: string,
   query: string,
   caseSensitive = false,
@@ -385,14 +382,14 @@ export function getSearchSelectionProjection<TAnchor extends RenderNavAnchor>({
   };
 }
 
-export function isSessionSetupText(
+function isSessionSetupText(
   text: string,
   sources: UserPromptItem["sourceMessages"] = [],
 ): boolean {
   return isLegacyCodexSetupText(text, sources);
 }
 
-export function getSearchableUserTurnPreview(item: RenderItem): string | null {
+function getSearchableUserTurnPreview(item: RenderItem): string | null {
   if (item.type !== "user_prompt" || item.isSubagent) {
     return null;
   }
@@ -463,7 +460,7 @@ function stringifySearchValue(value: unknown): string {
   return stringify(value);
 }
 
-export function getContentBlocksText(content: string | ContentBlock[]): string {
+function getContentBlocksText(content: string | ContentBlock[]): string {
   if (typeof content === "string") {
     return content;
   }
@@ -494,16 +491,14 @@ export function getContentBlocksText(content: string | ContentBlock[]): string {
     .join("\n");
 }
 
-export function joinSearchParts(
-  parts: Array<string | null | undefined>,
-): string {
+function joinSearchParts(parts: Array<string | null | undefined>): string {
   return parts
     .map((part) => part?.trim() ?? "")
     .filter(Boolean)
     .join("\n");
 }
 
-export function getToolSearchText(item: RenderItem): string {
+function getToolSearchText(item: RenderItem): string {
   if (item.type !== "tool_call") {
     return "";
   }
@@ -518,13 +513,13 @@ export function getToolSearchText(item: RenderItem): string {
   ]);
 }
 
-export function getToolSearchPreview(item: ToolCallItem): string {
+function getToolSearchPreview(item: ToolCallItem): string {
   const input = stringifySearchValue(item.toolInput).replace(/\s+/g, " ");
   const detail = input ? `: ${getSearchPreviewFallback(input)}` : "";
   return `${item.toolName}${detail}`;
 }
 
-export function getSystemSearchText(item: RenderItem): string {
+function getSystemSearchText(item: RenderItem): string {
   if (item.type !== "system" || item.subtype === "history_search_gap") {
     return "";
   }
@@ -623,7 +618,7 @@ export function getAllTurnSearchAnchors(
   return anchors;
 }
 
-export function getFullSessionSearchAnchorForItem(
+function getFullSessionSearchAnchorForItem(
   item: RenderItem,
 ): RenderNavAnchor | null {
   switch (item.type) {
@@ -816,7 +811,7 @@ function getAssistantTextLinkLabels(item: RenderItem & { type: "text" }) {
   return labels;
 }
 
-export function getLinkSearchLabels(item: RenderItem): string[] {
+function getLinkSearchLabels(item: RenderItem): string[] {
   let labels: string[];
   switch (item.type) {
     case "user_prompt":
@@ -882,7 +877,7 @@ export function getLinkSearchAnchors(
   return anchors;
 }
 
-export function getFullSessionSearchAnchorsForSegment(
+function getFullSessionSearchAnchorsForSegment(
   segment: AssistantRenderSegment,
 ): RenderNavAnchor[] {
   if (segment.kind === "item") {

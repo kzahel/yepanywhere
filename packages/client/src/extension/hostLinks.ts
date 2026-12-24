@@ -77,7 +77,3 @@ export async function withHost<T>(
       link.idle = setTimeout(() => drop(host.id, link), IDLE_CLOSE_MS);
   }
 }
-
-export function closeHostLinks(): void {
-  for (const [hostId, link] of links) drop(hostId, link);
-}

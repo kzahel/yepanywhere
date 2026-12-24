@@ -98,7 +98,7 @@ export type GetSessionInput =
 
 export type GetSessionResult = Awaited<ReturnType<SessionApi["getSession"]>>;
 
-export interface GetSessionMetadataInput {
+interface GetSessionMetadataInput {
   projectId: string;
   sessionId: string;
   /** The session's own source; see `GetSessionBaseInput`. */
@@ -132,7 +132,7 @@ export interface SourceApiClient {
   ): Promise<HydrateSessionMessagesResult>;
 }
 
-export interface SessionDetailRuntime {
+interface SessionDetailRuntime {
   cache: SessionDetailMemoryCache;
 }
 

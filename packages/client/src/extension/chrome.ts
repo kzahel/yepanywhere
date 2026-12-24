@@ -32,7 +32,7 @@ interface ChromeEvent<Listener> {
   removeListener(listener: Listener): void;
 }
 
-export interface ChromeStorageArea {
+interface ChromeStorageArea {
   get(keys: string | string[] | null): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
   remove(keys: string | string[]): Promise<void>;
@@ -43,7 +43,7 @@ export interface ChromeStorageChange {
   newValue?: unknown;
 }
 
-export interface ChromeMessageSender {
+interface ChromeMessageSender {
   tab?: ChromeTab;
   url?: string;
 }

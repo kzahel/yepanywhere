@@ -1,13 +1,8 @@
 import type { ClientSummarySourceKey } from "./clientSummaryStore";
 
-export type RouteRetentionParamValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined;
+type RouteRetentionParamValue = string | number | boolean | null | undefined;
 
-export type RouteRetentionParamMap = Record<
+type RouteRetentionParamMap = Record<
   string,
   RouteRetentionParamValue | RouteRetentionParamValue[]
 >;
@@ -35,13 +30,13 @@ export interface RouteRetentionReadResult<T> {
   missReason?: RouteRetentionMissReason;
 }
 
-export type RouteRetentionMissReason =
+type RouteRetentionMissReason =
   | "missing"
   | "expired"
   | "source-mismatch"
   | "route-mismatch";
 
-export interface RouteRetentionDiagnosticEntry {
+interface RouteRetentionDiagnosticEntry {
   key: string;
   sourceKey: string;
   routeId: string;
@@ -53,7 +48,7 @@ export interface RouteRetentionDiagnosticEntry {
   approxBytes: number;
 }
 
-export interface RouteRetentionDiagnosticEvent {
+interface RouteRetentionDiagnosticEvent {
   type: "hit" | "miss" | "write" | "patch" | "invalidate" | "evict";
   key: string;
   sourceKey: string;
@@ -162,7 +157,7 @@ function stableSerialize(value: unknown): string {
     .join(",")}}`;
 }
 
-export function createRouteRetentionKey(
+function createRouteRetentionKey(
   input: RouteRetentionKeyInput,
 ): NormalizedRouteRetentionKey {
   const projectId = input.projectId ?? null;
@@ -446,7 +441,7 @@ export function invalidateRouteRetention(input: RouteRetentionKeyInput): void {
   deleteEntry(createRouteRetentionKey(input).key, "invalidate", at);
 }
 
-export function invalidateRouteRetentionWhere(
+function invalidateRouteRetentionWhere(
   predicate: (entry: RouteRetentionDiagnosticEntry) => boolean,
 ): void {
   const at = Date.now();

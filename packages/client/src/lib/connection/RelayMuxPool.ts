@@ -68,7 +68,7 @@ export class RelayMuxCircuitOpenError extends Error {
  * `circuit_limit` refusal, which enforces relay-wide limits and must surface,
  * local exhaustion is overflow that may use a separate `/ws` socket.
  */
-export class RelayMuxSlotsExhaustedError extends Error {
+class RelayMuxSlotsExhaustedError extends Error {
   constructor() {
     super("Relay mux socket has no free circuit slot");
     this.name = "RelayMuxSlotsExhaustedError";

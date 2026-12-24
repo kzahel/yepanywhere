@@ -32,7 +32,7 @@ import {
  */
 
 /** The message keys these decisions use. */
-export type ComposerSendMessageKey =
+type ComposerSendMessageKey =
   | "sessionCorrectionNoChanges"
   | "queuedCompactRequiresUpdate"
   | "queuedCompactSeparateAttachments"
@@ -72,14 +72,14 @@ export interface ComposerSubmissionContext {
 }
 
 /** Restore `restoreText` to the composer and show `message`. */
-export interface ComposerSubmissionRefusal {
+interface ComposerSubmissionRefusal {
   kind: "refuse";
   message: string;
   severity: "error" | "info";
   restoreText: string;
 }
 
-export type ComposerLocalOperation =
+type ComposerLocalOperation =
   | { kind: "session-boundary"; command: "done" | "archive" | "terminate" }
   | { kind: "title"; title: string | null }
   | { kind: "view"; argument: string };
@@ -269,7 +269,7 @@ export function resolveComposerSubmission(
  * keeps the caller's intent and `steerNow`; `deferred` forces deferred
  * delivery and clears `steerNow`.
  */
-export function mergeTurnEffortMetadata(
+function mergeTurnEffortMetadata(
   metadata: MessageSubmissionMetadata | undefined,
   turnEffort: TurnEffort,
   variant: "send" | "deferred",

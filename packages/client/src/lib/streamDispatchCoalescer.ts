@@ -39,7 +39,7 @@ export interface StreamDispatchCoalescer<T> {
 }
 
 export const DEFAULT_STREAM_DISPATCH_MIN_GAP_MS = 32;
-export const DEFAULT_STREAM_DISPATCH_MAX_GAP_MS = 400;
+const DEFAULT_STREAM_DISPATCH_MAX_GAP_MS = 400;
 
 export function createStreamDispatchCoalescer<T>(
   process: (event: T) => void,

@@ -28,7 +28,7 @@ import {
 import { resumeScopeKey, type ResumeScope } from "./rejectedResumeStorage";
 import type { SavedHost } from "./hostStorage";
 
-export function createServerInstanceSourceKey(
+function createServerInstanceSourceKey(
   serverInstanceId: string,
 ): ClientSummarySourceKey {
   return asClientSummarySourceKey(`server:${serverInstanceId}`);

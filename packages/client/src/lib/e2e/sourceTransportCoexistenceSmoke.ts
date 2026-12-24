@@ -25,13 +25,13 @@ import {
 
 type SourceLabel = "local" | "secondary";
 
-export interface SourceTransportCoexistenceSmokeInput {
+interface SourceTransportCoexistenceSmokeInput {
   secondaryWsUrl: string;
   projectId: string;
   sessionId: string;
 }
 
-export interface SourceTransportCoexistenceSmokeResult {
+interface SourceTransportCoexistenceSmokeResult {
   versions: Record<SourceLabel, string>;
   sessionMessageText: Record<SourceLabel, string[]>;
   connectedEvents: {

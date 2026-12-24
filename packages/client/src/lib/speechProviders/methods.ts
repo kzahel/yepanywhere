@@ -123,9 +123,7 @@ function browserNativeAvailable(): boolean {
   );
 }
 
-export function describeBrowserNative(
-  userAgent?: string,
-): SpeechMethodDescriptor {
+function describeBrowserNative(userAgent?: string): SpeechMethodDescriptor {
   const label = detectBrowserNativeLabel(userAgent);
   return {
     id: "browser-native",
@@ -171,7 +169,7 @@ function formatServerBackendLabel(id: string): string {
   return trimmed.startsWith("ya-") ? `YA ${formatted}` : formatted;
 }
 
-export function describeServerBackend(id: string): SpeechMethodDescriptor {
+function describeServerBackend(id: string): SpeechMethodDescriptor {
   const knownBackend = SERVER_BACKEND_LABELS[id];
   return {
     id,
@@ -383,13 +381,6 @@ export function getSpeechMethods(
   return directXaiAvailable(orderedServerBackends, availability)
     ? [...directMethods, ...serverMethods, describeBrowserNative(userAgent)]
     : [...serverMethods, describeBrowserNative(userAgent)];
-}
-
-/** @deprecated Use getSpeechMethods(serverBackends) instead. */
-export function getBuiltinSpeechMethods(
-  userAgent?: string,
-): SpeechMethodDescriptor[] {
-  return [describeBrowserNative(userAgent)];
 }
 
 export function isSpeechMethodId(value: string): value is SpeechMethodId {

@@ -41,7 +41,7 @@ export function preservedRelayRouteState(
 }
 
 /** The saved relay host that route state names for this relay username. */
-export function readRelayRouteHost(
+function readRelayRouteHost(
   state: unknown,
   relayUsername: string | undefined,
 ): SavedHost | null {

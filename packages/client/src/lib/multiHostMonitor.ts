@@ -34,13 +34,13 @@ export type MultiHostMonitorHostState =
   | "offline"
   | "sign-in-required";
 
-export interface MultiHostMonitorSessionSummary {
+interface MultiHostMonitorSessionSummary {
   id: string;
   projectId?: string;
   title: string;
 }
 
-export interface MultiHostMonitorSourceSummary {
+interface MultiHostMonitorSourceSummary {
   activeAgentCount: number;
   hasMoreSessions: boolean;
   needsAttentionCount: number;
@@ -75,7 +75,7 @@ export interface MultiHostMonitorConnection {
   subscribe(listener: () => void): () => void;
 }
 
-export interface MultiHostMonitorConnectorOptions {
+interface MultiHostMonitorConnectorOptions {
   signal: AbortSignal;
 }
 
@@ -362,7 +362,7 @@ class RuntimeMonitorConnection implements MultiHostMonitorConnection {
   }
 }
 
-export async function connectSavedHostForMonitor(
+async function connectSavedHostForMonitor(
   host: SavedHost,
   options: MultiHostMonitorConnectorOptions,
   relaySocketFactory?: RelaySocketFactory,

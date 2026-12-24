@@ -12,7 +12,7 @@ import type {
  * WebSocket close codes that indicate non-retryable errors.
  * The client should not attempt to reconnect for these codes.
  */
-export const NON_RETRYABLE_CLOSE_CODES = [
+const NON_RETRYABLE_CLOSE_CODES = [
   4001, // Authentication required
   4003, // Forbidden (invalid origin)
 ] as const;

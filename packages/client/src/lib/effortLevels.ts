@@ -16,7 +16,7 @@ export interface EffortLevelOption {
   description: string;
 }
 
-export type EffortLevelMessageKey =
+type EffortLevelMessageKey =
   | "effortLevelLowLabel"
   | "effortLevelMediumLabel"
   | "effortLevelHighLabel"
@@ -31,8 +31,6 @@ export type EffortLevelMessageKey =
   | "effortLevelMaxDescription";
 
 export type EffortLevelTranslate = (key: EffortLevelMessageKey) => string;
-
-export { EFFORT_LEVEL_ORDER };
 
 const GENERIC_EFFORT_LEVELS: EffortLevel[] = ["low", "medium", "high", "max"];
 
@@ -181,11 +179,7 @@ export function getEffortLevelOptions(params: {
   }));
 }
 
-export const EFFORT_LEVEL_OPTIONS = getEffortLevelOptions({});
-
-export function getFallbackEffortLevel(
-  options: EffortLevelOption[],
-): EffortLevel {
+function getFallbackEffortLevel(options: EffortLevelOption[]): EffortLevel {
   return options.at(-1)?.value ?? "high";
 }
 

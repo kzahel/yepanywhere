@@ -72,7 +72,7 @@ export const twoTurns = [
   agentReply("reply-2", "The lexer splits words.", 3, "turn-2"),
 ];
 
-export interface ApiCall {
+interface ApiCall {
   method: string;
   path: string;
   body: unknown;

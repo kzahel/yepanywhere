@@ -22,7 +22,7 @@ export interface LaunchedChild {
 }
 
 /** How one call's run ended, as the transcript tells; says nothing of others. */
-export interface SavedOutcome {
+interface SavedOutcome {
   toolUseId: string;
   status: ProviderChildStatus;
 }

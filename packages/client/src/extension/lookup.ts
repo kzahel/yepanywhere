@@ -26,7 +26,7 @@ import {
 import { getChrome } from "./chrome";
 import { withHost } from "./hostLinks";
 
-export type PanelSessionState = "approval" | "question" | "running" | "idle";
+type PanelSessionState = "approval" | "question" | "running" | "idle";
 
 export interface PanelSession {
   host: SavedHost;
@@ -45,7 +45,7 @@ export interface PanelSession {
   mentions?: number;
 }
 
-export type HostStatus = "ok" | "issues-off" | "sign-in" | "error";
+type HostStatus = "ok" | "issues-off" | "sign-in" | "error";
 
 export interface HostAnswer {
   host: SavedHost;

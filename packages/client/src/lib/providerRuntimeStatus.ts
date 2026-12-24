@@ -6,7 +6,7 @@ import { parseTimestampMs } from "./messageAge";
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
-export type ProviderRuntimeTone = "warn" | "danger";
+type ProviderRuntimeTone = "warn" | "danger";
 
 export interface ProviderRuntimeDisplay {
   label: string;
@@ -36,7 +36,7 @@ const HTTP_STATUS_PAYLOAD_TOO_LARGE = 413;
  * presentation. The recovery copy names Codex transports, so other providers
  * keep their generic presentation.
  */
-export function isProviderRuntimeRequestTooLarge(
+function isProviderRuntimeRequestTooLarge(
   status: ProviderRuntimeRequestSizeFields,
 ): boolean {
   return (

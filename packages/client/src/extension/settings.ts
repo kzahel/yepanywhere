@@ -6,7 +6,7 @@
 
 import { getChrome, type ChromeStorageChange } from "./chrome";
 
-export const EXTENSION_SETTINGS_KEY = "ya.extension.settings";
+const EXTENSION_SETTINGS_KEY = "ya.extension.settings";
 
 export interface ExtensionSettings {
   /**

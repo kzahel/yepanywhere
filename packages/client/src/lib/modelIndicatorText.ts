@@ -112,7 +112,7 @@ export function normalizeProviderKey(provider?: string): string {
   return provider?.trim().toLowerCase() ?? "unknown";
 }
 
-export function normalizeForModelGlyphMatching(value: string): string {
+function normalizeForModelGlyphMatching(value: string): string {
   let normalized = value.trim().toLowerCase();
   normalized = normalized.replace(/^openai\//u, "");
   normalized = normalized.replace(/^opencode\//u, "");

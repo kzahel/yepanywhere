@@ -45,8 +45,6 @@ export interface SessionDetailMemoryCacheStats {
   entries: SessionDetailMemoryCacheEntryStats[];
 }
 
-export type SessionDetailStoreStats = SessionDetailMemoryCacheStats;
-
 // Boundary paths (loads, snapshot writes) measure every row; per-action
 // dispatch estimates skip serializing not-yet-measured rows (the growing
 // streaming row) and charge them a calibrated flat fallback instead.

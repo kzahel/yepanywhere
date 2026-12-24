@@ -14,9 +14,9 @@ import { localWebFontKeys } from "./settingsWebFonts";
  * the server slot, so no credential or host-bound state enters the text.
  */
 export const CLIENT_SETTINGS_DOCUMENT_KIND = "ya-client-settings";
-export const CLIENT_SETTINGS_DOCUMENT_VERSION = 2;
+const CLIENT_SETTINGS_DOCUMENT_VERSION = 2;
 
-export interface ClientSettingsDocument {
+interface ClientSettingsDocument {
   kind: typeof CLIENT_SETTINGS_DOCUMENT_KIND;
   version: typeof CLIENT_SETTINGS_DOCUMENT_VERSION;
   /** Browser host the copy was made from; informational only. */

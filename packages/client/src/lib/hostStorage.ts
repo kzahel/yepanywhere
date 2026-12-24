@@ -161,41 +161,10 @@ export function upsertRelayHost(params: {
   return host;
 }
 
-/** Update just the session for a host (for session resumption) */
-export function updateHostSession(
-  id: string,
-  session: StoredSession | undefined,
-): void {
-  const data = loadSavedHosts();
-  const host = data.hosts.find((h) => h.id === id);
-
-  if (host) {
-    if (host.session?.sessionId !== session?.sessionId)
-      host.credentialRevision = generateUUID();
-    host.session = session;
-    host.lastConnected = new Date().toISOString();
-    saveSavedHosts(data);
-  }
-}
-
 /** Remove only the stored resume session for a host, preserving login config. */
 export function clearHostSession(id: string): void {
   const data = loadSavedHosts();
   const host = data.hosts.find((h) => h.id === id);
-
-  if (host) {
-    delete host.session;
-    host.credentialRevision = generateUUID();
-    saveSavedHosts(data);
-  }
-}
-
-/** Remove only the stored resume session for a relay host. */
-export function clearRelayHostSession(relayUsername: string): void {
-  const data = loadSavedHosts();
-  const host = data.hosts.find(
-    (h) => h.mode === "relay" && h.relayUsername === relayUsername,
-  );
 
   if (host) {
     delete host.session;

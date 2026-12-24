@@ -1,8 +1,8 @@
 import { englishModelWer } from "./englishModelWer";
 
-export const DEFAULT_PARAKEET_SPEECH_MODEL =
+const DEFAULT_PARAKEET_SPEECH_MODEL =
   "ai-and-i-project/parakeet-tdt-0.6b-v2-hf";
-export const UNIFIED_PARAKEET_SPEECH_MODEL = "nvidia/parakeet-unified-en-0.6b";
+const UNIFIED_PARAKEET_SPEECH_MODEL = "nvidia/parakeet-unified-en-0.6b";
 
 export type ParakeetModelBackendId = "ya-parakeet" | "ya-nemo";
 
@@ -60,7 +60,7 @@ export function getParakeetModelBackendLabel(
   return PARAKEET_MODEL_BACKEND_LABELS[backendId];
 }
 
-export function getParakeetSpeechPreset(
+function getParakeetSpeechPreset(
   model: string,
 ): ParakeetSpeechModelPreset | undefined {
   return PARAKEET_SPEECH_MODEL_PRESETS.find((preset) => preset.value === model);

@@ -22,7 +22,7 @@ export interface GlossaryArtifactStoreOptions {
   maxInactiveBytes?: number;
 }
 
-export type GlossaryArtifactState =
+type GlossaryArtifactState =
   | "idle"
   | "loading"
   | "ready"

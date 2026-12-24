@@ -1,7 +1,7 @@
 import { generateUUID } from "./uuid";
 import { bytesToUuid } from "@yep-anywhere/shared";
 
-export const NATIVE_FRAME_BYTES = 65_536;
+const NATIVE_FRAME_BYTES = 65_536;
 export const NATIVE_MESSAGE_BYTES = 32 * 1024 * 1024;
 const HEADER_BYTES = 16;
 

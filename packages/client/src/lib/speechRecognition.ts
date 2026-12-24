@@ -146,7 +146,7 @@ const COMMON_CONTINUATION_WORDS = new Set([
   "you",
   "your",
 ]);
-export const SPEECH_SELECTION_FINAL_GRACE_MS = 300;
+const SPEECH_SELECTION_FINAL_GRACE_MS = 300;
 
 export function getSpeechTranscriptSeparator(
   base: string,
@@ -167,7 +167,7 @@ export interface SpeechTranscriptReplacement extends SpeechTranscriptInsertion {
   insertedLength: number;
 }
 
-export interface SpeechOwnedChunk {
+interface SpeechOwnedChunk {
   start: number;
   end: number;
 }
@@ -271,7 +271,7 @@ function isSentenceInitialReplacementContext(
  * the insertion context is still mid-sentence. Acronyms, single letters, and
  * unlisted title-case words (Android, Google, Jay) remain provider-verbatim.
  */
-export function smoothPausedSpeechCapitalization(
+function smoothPausedSpeechCapitalization(
   base: string,
   transcript: string,
   insertionIndex: number,

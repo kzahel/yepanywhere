@@ -149,7 +149,7 @@ export interface ProjectCollectionRecord extends Project {
   snapshotObservedAt?: number;
 }
 
-export interface ProjectCollectionQueryState {
+interface ProjectCollectionQueryState {
   catalog?: RetainedProjectCollectionState;
   key: string;
   ids: string[];
@@ -157,7 +157,7 @@ export interface ProjectCollectionQueryState {
   fetchedAt: number;
 }
 
-export interface ProjectCollectionState {
+interface ProjectCollectionState {
   entities: ReadonlyMap<string, ProjectCollectionRecord>;
   queries: ReadonlyMap<string, ProjectCollectionQueryState>;
 }
@@ -175,7 +175,7 @@ export interface ProjectQueueProjectStatusRecord {
   observedAt: number;
 }
 
-export interface ProjectQueueCollectionState {
+interface ProjectQueueCollectionState {
   byProject: ReadonlyMap<string, ProjectQueueCollectionRecord>;
   globalItems: readonly ProjectQueueItemSummary[];
   globalItemsObservedAt?: number;
@@ -343,26 +343,26 @@ export function acceptInboxRows(
   };
 }
 
-export interface SessionCollectionState {
+interface SessionCollectionState {
   entities: ReadonlyMap<string, SessionCollectionRecord>;
   queries: ReadonlyMap<string, SessionCollectionQueryState>;
   /** Bounded old-ID aliases retained to absorb late activity events. */
   aliases: ReadonlyMap<string, string>;
 }
 
-export interface LocalDecorationState {
+interface LocalDecorationState {
   draftSessionIds: ReadonlySet<string>;
   draftObservedAt?: number;
 }
 
-export interface ProviderRuntimeStatusRecord {
+interface ProviderRuntimeStatusRecord {
   sessionId: string;
   projectId?: string;
   status: Exclude<ProviderRuntimeStatus, null>;
   observedAt: number;
 }
 
-export interface ProviderRuntimeState {
+interface ProviderRuntimeState {
   bySessionId: ReadonlyMap<string, ProviderRuntimeStatusRecord>;
 }
 

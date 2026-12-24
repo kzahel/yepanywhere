@@ -95,7 +95,7 @@ export function conversationRowHeightCeilingPx(
  * amplitude of the conversation-activity row's follow-mode vertical squirm.
  * Growth still publishes immediately so a wrapping line is not delayed.
  */
-export const CONVERSATION_LAYOUT_HYSTERESIS_PX = 2;
+const CONVERSATION_LAYOUT_HYSTERESIS_PX = 2;
 
 /**
  * Same-line vs wrapped decision for the current and previous thinking cards.
@@ -105,8 +105,8 @@ export const CONVERSATION_LAYOUT_HYSTERESIS_PX = 2;
  * thresholds keeps a 2px subpixel/baseline wobble from flapping the pair
  * between stacked and side-by-side.
  */
-export const SHARE_FLEX_LINE_AT_OR_BELOW_PX = 1;
-export const STACK_FLEX_LINE_ABOVE_PX = 4;
+const SHARE_FLEX_LINE_AT_OR_BELOW_PX = 1;
+const STACK_FLEX_LINE_ABOVE_PX = 4;
 
 /**
  * Fold a new measurement into the last published CSS length: grow at once,

@@ -80,7 +80,7 @@ const HIDDEN_INBOX_VIEW: InboxViewQuery = {
   },
 };
 
-export function isInboxResponse(value: unknown): value is InboxResponse {
+function isInboxResponse(value: unknown): value is InboxResponse {
   const inbox = value as Partial<InboxResponse> | null;
   return (
     !!inbox &&

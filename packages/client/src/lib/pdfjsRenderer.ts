@@ -23,7 +23,7 @@ export interface PdfjsViewport {
   height: number;
 }
 
-export interface PdfjsPage {
+interface PdfjsPage {
   getViewport(options: { scale: number }): PdfjsViewport;
   render(options: { canvas: HTMLCanvasElement; viewport: PdfjsViewport }): {
     promise: Promise<void>;

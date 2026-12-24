@@ -166,7 +166,7 @@ export function writeSessionApps(key: string, apps: SessionApps): void {
  * render cannot resurrect an announcement dismissed since. The session keeps no
  * latest app afterwards: everything it had to offer has just been dismissed.
  */
-export function dismissSessionApps(
+function dismissSessionApps(
   key: string,
   announcementIds: readonly string[],
 ): void {

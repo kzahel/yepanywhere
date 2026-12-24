@@ -35,7 +35,7 @@ import {
   readRegisteredProcess,
 } from "./process-registry.js";
 
-export interface MockClaudeSession {
+interface MockClaudeSession {
   assistantContent?: string;
   content: string;
   projectPath: string;

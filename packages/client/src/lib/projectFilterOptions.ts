@@ -2,10 +2,10 @@ import type { ProjectOption } from "../api/client";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Idle longer than this puts a project below the fold. */
-export const PROJECT_FOLD_IDLE_MS = 14 * DAY_MS;
+const PROJECT_FOLD_IDLE_MS = 14 * DAY_MS;
 /** A project this small must also be this fresh to stay above the fold. */
-export const PROJECT_FOLD_FEW_SESSIONS = 2;
-export const PROJECT_FOLD_FEW_IDLE_MS = 3 * DAY_MS;
+const PROJECT_FOLD_FEW_SESSIONS = 2;
+const PROJECT_FOLD_FEW_IDLE_MS = 3 * DAY_MS;
 
 export interface ProjectFilterGroups {
   current: ProjectOption[];

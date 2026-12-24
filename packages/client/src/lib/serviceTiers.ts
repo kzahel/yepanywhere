@@ -1,6 +1,6 @@
 import type { ModelServiceTier } from "@yep-anywhere/shared";
 
-export type ServiceTierMessageKey =
+type ServiceTierMessageKey =
   | "serviceTierStandardLabel"
   | "serviceTierFastLabel"
   | "serviceTierUltraFastLabel"

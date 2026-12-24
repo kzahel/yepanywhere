@@ -1,5 +1,5 @@
-export const ATTACHMENT_HOVER_VIEWPORT_MARGIN_PX = 12;
-export const ATTACHMENT_HOVER_GAP_PX = 8;
+const ATTACHMENT_HOVER_VIEWPORT_MARGIN_PX = 12;
+const ATTACHMENT_HOVER_GAP_PX = 8;
 
 export interface AttachmentHoverBox {
   top: number;

@@ -5,7 +5,6 @@ import type {
   ProjectQueueProjectStatus,
   ProjectQueueRecoveredSessionQueueSummary,
   ProviderRuntimeStatus,
-  UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { InboxItem, InboxResponse } from "../api/client";
 import {
@@ -264,7 +263,7 @@ function sessionRecordToInboxItem(
   };
 }
 
-export function selectInboxTierItems(
+function selectInboxTierItems(
   state: ClientSummaryState,
   tier: InboxTier,
   view: InboxSnapshotView = "default",
@@ -478,7 +477,7 @@ export function selectOlderSessionRecords(
   );
 }
 
-export function selectOlderSessionRecordsFromRecords(
+function selectOlderSessionRecordsFromRecords(
   records: readonly SessionCollectionRecord[],
   now = Date.now(),
 ): SessionCollectionRecord[] {
@@ -507,8 +506,4 @@ export function selectSessionCollectionQueryRecords(
     const record = state.sessions.entities.get(id);
     return record ? [record] : [];
   });
-}
-
-export function toProjectId(projectId: string | UrlProjectId): UrlProjectId {
-  return projectId as UrlProjectId;
 }

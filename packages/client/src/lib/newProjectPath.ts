@@ -12,7 +12,7 @@
 import type { ActingPrincipal } from "@yep-anywhere/shared";
 
 /** Longest directory name derived from a typed name. */
-export const MAX_DERIVED_DIR_NAME_LENGTH = 40;
+const MAX_DERIVED_DIR_NAME_LENGTH = 40;
 
 /**
  * Where typed names land: a limited user's project root, the only place they

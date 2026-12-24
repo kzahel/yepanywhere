@@ -221,7 +221,7 @@ Relay only sees encrypted blobs. SRP handshake passes through relay to yepanywhe
 7. Duplicate detection ensures no duplicates
 
 **Key code:**
-- `defaultSessionDetailStore` tracks the reducer-owned last persisted message
+- `defaultSessionDetailMemoryCache` tracks the reducer-owned last persisted message
   ID for each route-window entry.
 - `fetchNewMessages()` reads that cursor synchronously through the session
   detail store and uses the incremental API.

@@ -28,11 +28,11 @@ export interface RenderTurnGroup {
   items: RenderItem[];
 }
 
-export interface TimestampedTailInput {
+interface TimestampedTailInput {
   timestamp?: string | null;
 }
 
-export interface TimestampedAsideInput {
+interface TimestampedAsideInput {
   historyAt?: string | null;
   updatedAt?: string | null;
 }

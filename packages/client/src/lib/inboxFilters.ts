@@ -38,7 +38,7 @@ export function parseInboxCreationFilter(
   }
 }
 
-export function matchesInboxCreationFilter(
+function matchesInboxCreationFilter(
   item: FilterableInboxItem,
   createdVia: InboxCreationFilter,
 ): boolean {
@@ -55,7 +55,7 @@ export function matchesInboxCreationFilter(
   }
 }
 
-export function matchesInboxLabelFilter(
+function matchesInboxLabelFilter(
   item: FilterableInboxItem,
   selected: readonly string[],
 ): boolean {

@@ -76,7 +76,7 @@ export function windowConversationViewItems(
   };
 }
 
-export function groupHasFollowingConversationText(
+function groupHasFollowingConversationText(
   items: readonly RenderItem[],
 ): boolean {
   let seenThinking = false;
@@ -93,7 +93,7 @@ export function groupHasFollowingConversationText(
   return false;
 }
 
-export function getConversationViewActivityCount(item: RenderItem): number {
+function getConversationViewActivityCount(item: RenderItem): number {
   if (item.type !== "tool_call") {
     return 1;
   }

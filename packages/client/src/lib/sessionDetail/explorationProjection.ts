@@ -7,7 +7,7 @@ import type {
 import { getLatestMessageTimestampMs } from "../messageAge";
 import { getPathBasename } from "../text";
 
-export const EXPLORATION_GROUP_MAX_GAP_MS = 5 * 60 * 1000;
+const EXPLORATION_GROUP_MAX_GAP_MS = 5 * 60 * 1000;
 
 export interface ExplorationEntry {
   id: string;
@@ -204,7 +204,7 @@ export function projectExplorationParent(
   return canonicalEntry ? { item, entries: [canonicalEntry] } : null;
 }
 
-export function explorationParentsAreTooFarApart(
+function explorationParentsAreTooFarApart(
   previous: ExplorationParent,
   next: ExplorationParent,
 ): boolean {
@@ -219,7 +219,7 @@ export function explorationParentsAreTooFarApart(
   );
 }
 
-export function createExplorationProjection(
+function createExplorationProjection(
   parents: readonly ExplorationParent[],
 ): ExplorationProjection {
   const first = parents[0]?.item.id ?? "start";

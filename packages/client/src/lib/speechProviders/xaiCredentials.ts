@@ -1,14 +1,14 @@
 import { fetchJSON } from "../../api/client";
 import { BROWSER_LOCAL_KEYS } from "../storageKeys";
 
-export type XaiSttCredentialSource = "browser-local" | "server-borrowed";
+type XaiSttCredentialSource = "browser-local" | "server-borrowed";
 
 export interface XaiSttCredential {
   apiKey: string;
   source: XaiSttCredentialSource;
 }
 
-export type XaiSttStreamingSecretSource = "browser-local" | "server-ephemeral";
+type XaiSttStreamingSecretSource = "browser-local" | "server-ephemeral";
 
 export interface XaiSttStreamingSecret {
   clientSecret: string;

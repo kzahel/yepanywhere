@@ -25,7 +25,7 @@ export interface SessionProviderCapabilities {
   supportsSteerNow: boolean;
 }
 
-export function providerHasStaticSteeringFallback(
+function providerHasStaticSteeringFallback(
   providerName?: ProviderName | null,
 ): boolean {
   return providerName

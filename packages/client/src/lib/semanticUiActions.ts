@@ -1,21 +1,21 @@
 import type { MessageSubmissionMetadata } from "../types/messageSubmission";
 import type { ClientSummarySourceKey } from "./clientSummaryStore";
 
-export const SEMANTIC_UI_ACTION_SCHEMA_VERSION = 1 as const;
+const SEMANTIC_UI_ACTION_SCHEMA_VERSION = 1 as const;
 
 const DEFAULT_ANCHOR_TIMEOUT_MS = 5_000;
 const MAX_BENCHMARK_ITERATIONS = 1_000_000;
 
 export type SemanticUiComposerOperation = "send" | "defer";
 
-export interface SemanticUiActionAnchor {
+interface SemanticUiActionAnchor {
   kind: "session-stream-event";
   eventId: string;
   messageId?: string;
   delayMs: number;
 }
 
-export interface SemanticUiComposerAction {
+interface SemanticUiComposerAction {
   schemaVersion: typeof SEMANTIC_UI_ACTION_SCHEMA_VERSION;
   actionId: string;
   kind: "composer.submit";
@@ -32,7 +32,7 @@ export interface SemanticUiComposerAction {
 
 export type SemanticUiAction = SemanticUiComposerAction;
 
-export interface SemanticUiActionMeasurement {
+interface SemanticUiActionMeasurement {
   side: "client" | "server";
   name: string;
   valueMs: number;
@@ -40,7 +40,7 @@ export interface SemanticUiActionMeasurement {
   recordedAt: string;
 }
 
-export interface SemanticUiObservedEvent {
+interface SemanticUiObservedEvent {
   sourceKey: string;
   sessionId: string;
   eventId: string;
@@ -50,7 +50,7 @@ export interface SemanticUiObservedEvent {
   observedAtMonotonicMs: number;
 }
 
-export interface SemanticUiActionDivergence {
+interface SemanticUiActionDivergence {
   schemaVersion: typeof SEMANTIC_UI_ACTION_SCHEMA_VERSION;
   stage: "gather" | "anchor" | "executor" | "screen-condition";
   reason: string;
@@ -64,7 +64,7 @@ export interface SemanticUiActionDivergence {
   };
 }
 
-export interface SemanticUiActionHarnessSnapshot {
+interface SemanticUiActionHarnessSnapshot {
   schemaVersion: typeof SEMANTIC_UI_ACTION_SCHEMA_VERSION;
   actions: SemanticUiAction[];
   observedEvents: SemanticUiObservedEvent[];
@@ -74,7 +74,7 @@ export interface SemanticUiActionHarnessSnapshot {
   observedAnchorCount: number;
 }
 
-export interface SemanticUiActionReplayResult {
+interface SemanticUiActionReplayResult {
   status: "executed" | "diverged";
   actionId?: string;
   anchorMatched: boolean;
@@ -89,7 +89,7 @@ export interface SemanticUiActionReplayResult {
   divergence?: SemanticUiActionDivergence;
 }
 
-export interface SemanticUiActionDispatchOverhead {
+interface SemanticUiActionDispatchOverhead {
   iterations: number;
   gatherIterations: number;
   sampleCount: number;

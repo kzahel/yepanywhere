@@ -1,6 +1,6 @@
-export const NATIVE_HOST_PROTOCOL = 1 as const;
-export const NATIVE_NOTIFICATION_STATUS_FEATURE = "notifications.status";
-export const NATIVE_NOTIFICATION_PERMISSION_FEATURE =
+const NATIVE_HOST_PROTOCOL = 1 as const;
+const NATIVE_NOTIFICATION_STATUS_FEATURE = "notifications.status";
+const NATIVE_NOTIFICATION_PERMISSION_FEATURE =
   "notifications.requestPermission";
 /** Opens the app's own per-server notification controls. */
 export const NATIVE_NOTIFICATION_MANAGE_FEATURE = "notifications.manage";

@@ -1,4 +1,1 @@
-export {
-  isMarkdownLikeFile,
-  MARKDOWN_LIKE_FILE_EXTENSIONS,
-} from "@yep-anywhere/shared";
+export { isMarkdownLikeFile } from "@yep-anywhere/shared";

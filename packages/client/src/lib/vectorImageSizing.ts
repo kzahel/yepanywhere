@@ -7,7 +7,7 @@
  * inside a shrink-to-fit container.
  */
 
-export const SVG_CONTENT_TYPE = "image/svg+xml";
+const SVG_CONTENT_TYPE = "image/svg+xml";
 
 /** How much size information an image carries into layout. */
 export type ImageSizing = "raster" | "vector-sized" | "vector-unsized";

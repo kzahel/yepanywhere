@@ -426,7 +426,7 @@ export const SPEECH_MIC_MUTED_MESSAGE =
 
 const SPEECH_MIC_MUTED_GRACE_MS = 1000;
 
-export function hasLiveSpeechTracks(
+function hasLiveSpeechTracks(
   stream: MediaStream | null,
 ): stream is MediaStream {
   return (
@@ -434,7 +434,7 @@ export function hasLiveSpeechTracks(
   );
 }
 
-export function isSpeechStreamMuted(stream: MediaStream | null): boolean {
+function isSpeechStreamMuted(stream: MediaStream | null): boolean {
   if (!stream) return false;
   const tracks =
     typeof stream.getAudioTracks === "function"

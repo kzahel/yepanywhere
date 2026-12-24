@@ -8,7 +8,6 @@ import type {
 import {
   buildExplorationProjectionSegments,
   type ExplorationProjection,
-  projectExplorationParent,
 } from "./explorationProjection";
 
 export { getExplorationKind };
@@ -21,10 +20,6 @@ export type AssistantRenderSegment =
       items: ToolCallItem[];
       projection: ExplorationProjection;
     };
-
-export function isExplorationToolCall(item: RenderItem): item is ToolCallItem {
-  return item.type === "tool_call" && projectExplorationParent(item) !== null;
-}
 
 export function buildAssistantRenderSegments(
   items: readonly RenderItem[],
@@ -40,7 +35,7 @@ export function buildAssistantRenderSegments(
   });
 }
 
-export function getExploredEntryDisplayLabel(toolName: string): string {
+function getExploredEntryDisplayLabel(toolName: string): string {
   const kind = getExplorationKind(toolName);
   if (kind === "search") {
     if (canonicalizeToolName(toolName) === "Grep") {

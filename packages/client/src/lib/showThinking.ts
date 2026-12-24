@@ -11,9 +11,7 @@ import type { ShowThinking } from "@yep-anywhere/shared";
  * (a minor cue), never to gate behavior. When this guess is wrong for a new
  * provider the fix is one line here.
  */
-export function providerDefaultShowsThinking(
-  provider?: string | null,
-): boolean {
+function providerDefaultShowsThinking(provider?: string | null): boolean {
   const p = (provider ?? "").toLowerCase();
   return p === "codex" || p === "codex-oss";
 }

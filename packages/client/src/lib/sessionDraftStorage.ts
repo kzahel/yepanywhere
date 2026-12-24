@@ -26,7 +26,6 @@ import {
 export {
   createSessionDraftStorageKey,
   isSessionDraftStorageKey,
-  SESSION_DRAFT_KEY_PREFIX,
   type SessionDraftReference,
 } from "./sessionDraftKeys";
 

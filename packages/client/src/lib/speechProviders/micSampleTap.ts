@@ -10,7 +10,7 @@
 
 import { UI_KEYS } from "../storageKeys";
 
-export type MicCaptureMode = "worklet" | "script-processor";
+type MicCaptureMode = "worklet" | "script-processor";
 
 /** Browser-local, default on: "false" forces ScriptProcessor capture. */
 export function getSpeechAudioWorkletSetting(): boolean {

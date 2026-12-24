@@ -19,7 +19,7 @@ export const COMMAND_RECALL_STORAGE_KEY = "ya:command-recall";
 /** Sessions whose command history is kept; the least recently used drop. */
 export const MAX_COMMAND_RECALL_SESSIONS = 30;
 /** Commands kept per session. */
-export const MAX_COMMAND_RECALL_ENTRIES = 50;
+const MAX_COMMAND_RECALL_ENTRIES = 50;
 /** Earlier releases wrote one never-evicted key per session. */
 const LEGACY_KEY_PREFIX = `${COMMAND_RECALL_STORAGE_KEY}:`;
 

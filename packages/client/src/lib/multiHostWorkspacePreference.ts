@@ -12,7 +12,7 @@ import {
 import { UI_KEYS } from "./storageKeys";
 
 /** Hosts checked by default when the user has not chosen explicitly. */
-export const MULTI_HOST_WORKSPACE_DEFAULT_HOST_LIMIT = 5;
+const MULTI_HOST_WORKSPACE_DEFAULT_HOST_LIMIT = 5;
 
 export interface MultiHostWorkspacePreferences {
   enabled: boolean;
@@ -96,17 +96,6 @@ export function subscribeMultiHostWorkspaceHostIds(
   listener: () => void,
 ): () => void {
   return hostIdsStore.subscribe(listener);
-}
-
-export function subscribeMultiHostWorkspacePreferences(
-  listener: () => void,
-): () => void {
-  const unsubscribeEnabled = subscribeMultiHostWorkspaceEnabled(listener);
-  const unsubscribeHostIds = subscribeMultiHostWorkspaceHostIds(listener);
-  return () => {
-    unsubscribeEnabled();
-    unsubscribeHostIds();
-  };
 }
 
 function isWorkspaceRelayHost(host: SavedHost): boolean {

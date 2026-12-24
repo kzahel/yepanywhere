@@ -2,7 +2,7 @@ import { isNonRetryableError as isConnectionNonRetryableError } from "../connect
 import type { SourceTransport, StreamHandlers, Subscription } from "./types";
 import { isSourceTransportError } from "./types";
 
-export type ManagedStreamState =
+type ManagedStreamState =
   | "waiting"
   | "subscribing"
   | "open"
@@ -39,7 +39,7 @@ export function isManagedStreamResubscribing(
   );
 }
 
-export interface ManagedStreamSubscribeInput {
+interface ManagedStreamSubscribeInput {
   readonly transport: SourceTransport;
   readonly handlers: StreamHandlers;
   readonly lastEventId?: string;
@@ -60,7 +60,7 @@ export interface ManagedStreamScheduler {
   clearTimeout(handle: unknown): void;
 }
 
-export interface ManagedStreamRetryOptions {
+interface ManagedStreamRetryOptions {
   readonly initialDelayMs?: number;
   readonly maxDelayMs?: number;
   readonly factor?: number;

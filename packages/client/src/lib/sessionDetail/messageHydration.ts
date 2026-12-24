@@ -4,7 +4,7 @@ import type { HydrateSessionMessagesResult } from "../sourceRuntime";
 import { trimmedMessageIds } from "./trimmedBodyMerge";
 
 /** The server's limit for one hydration request. */
-export const HYDRATION_BATCH_SIZE = 500;
+const HYDRATION_BATCH_SIZE = 500;
 /** How often one demand asks again after its window was replaced. */
 export const OVERTAKEN_LIMIT = 3;
 

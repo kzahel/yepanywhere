@@ -9,8 +9,6 @@ import type { SessionRouteSnapshot } from "../../sessionRouteSnapshots";
 import {
   createSessionDetailMemoryCache,
   createSessionDetailStore,
-  defaultSessionDetailMemoryCache,
-  defaultSessionDetailStore,
   getSessionDetailEntryKey,
   SessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
@@ -65,7 +63,6 @@ describe("SessionDetailMemoryCache", () => {
       SessionDetailMemoryCache,
     );
     expect(createSessionDetailStore()).toBeInstanceOf(SessionDetailMemoryCache);
-    expect(defaultSessionDetailStore).toBe(defaultSessionDetailMemoryCache);
   });
 
   it("stores route snapshots under source-scoped keys with stats", () => {

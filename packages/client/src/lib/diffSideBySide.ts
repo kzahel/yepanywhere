@@ -30,7 +30,7 @@ export function resolveDiffViewMode(
 }
 
 /** A hunk header spanning both columns. */
-export interface SideBySideHeaderRow {
+interface SideBySideHeaderRow {
   type: "header";
   text: string;
 }
@@ -40,7 +40,7 @@ export interface SideBySideHeaderRow {
  * hunk lines — the same index the server emits as `data-diff-line`), or null
  * for an empty half. A context line uses the same index on both sides.
  */
-export interface SideBySideLineRow {
+interface SideBySideLineRow {
   type: "line";
   left: number | null;
   right: number | null;

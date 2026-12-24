@@ -4,7 +4,7 @@ import {
 } from "@yep-anywhere/shared";
 
 /** Labels offered as one-tap additions in the label editor. */
-export const COMMON_SESSION_LABELS = [
+const COMMON_SESSION_LABELS = [
   "implementor",
   "reviewer",
   "supervisor",

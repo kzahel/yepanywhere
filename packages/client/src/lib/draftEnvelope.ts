@@ -1,6 +1,6 @@
 import type { StagedAttachmentRef } from "@yep-anywhere/shared";
 
-export const DRAFT_ENVELOPE_VERSION = 1;
+const DRAFT_ENVELOPE_VERSION = 1;
 
 export interface DraftAttachmentState {
   batchId: string;
@@ -194,9 +194,7 @@ export function readDraftPendingSendValue(
   return readDraftEnvelopeValue(raw).envelope?.pendingSendAt !== undefined;
 }
 
-export function serializeDraftEnvelope(
-  envelope: DraftEnvelopeV1,
-): string | null {
+function serializeDraftEnvelope(envelope: DraftEnvelopeV1): string | null {
   if (!hasDraftEnvelopeContent(envelope)) {
     return null;
   }

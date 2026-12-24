@@ -17,7 +17,7 @@ import { onSavedHostsWritten } from "../lib/savedHostsWritten";
 import { getChrome } from "./chrome";
 import type { ExtensionSettings } from "./settings";
 
-export const SAVED_HOSTS_MIRROR_KEY = "ya.savedHosts";
+const SAVED_HOSTS_MIRROR_KEY = "ya.savedHosts";
 
 /** Copy this page's saved hosts to the mirror now and after each write. */
 export function installSavedHostsMirror(): () => void {
@@ -42,13 +42,6 @@ export async function loadMirroredHosts(): Promise<SavedHost[]> {
   const stored = await chrome.storage.local.get(SAVED_HOSTS_MIRROR_KEY);
   const hosts = stored[SAVED_HOSTS_MIRROR_KEY];
   return Array.isArray(hosts) ? (hosts as SavedHost[]) : [];
-}
-
-/** Saved hosts in the current context: the page record, else the mirror. */
-export async function loadContextHosts(): Promise<SavedHost[]> {
-  return typeof localStorage === "undefined"
-    ? loadMirroredHosts()
-    : loadSavedHosts().hosts;
 }
 
 /** Relay hosts the extension uses outside the YA tab, in saved order. */

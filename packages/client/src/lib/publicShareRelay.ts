@@ -18,7 +18,6 @@ import {
 export { fetchPublicShareV2ViaRelay } from "./publicShareFrozenTransfer";
 export {
   PublicShareRelayConnection,
-  fetchPublicShareRelayResponse,
   type PublicShareRelayRequestOptions,
 } from "./publicShareRelayConnection";
 export { PublicShareRelayError } from "./publicShareRelayResponse";

@@ -61,7 +61,7 @@ import { SecureSourceTransport } from "./transport";
 import type { SourceTransport } from "./transport/types";
 
 /** Relay mux V1 carries at most this many hosts per physical socket. */
-export const MULTI_HOST_WORKSPACE_MUX_SLOT_LIMIT = 5;
+const MULTI_HOST_WORKSPACE_MUX_SLOT_LIMIT = 5;
 
 /**
  * How long a pooled host may stay reconnecting before it reads as Offline.
@@ -71,7 +71,7 @@ export const MULTI_HOST_WORKSPACE_MUX_SLOT_LIMIT = 5;
  * with no Offline banner and no Retry. Its reconnect continues underneath,
  * so a host that comes back on its own returns to Connected.
  */
-export const MULTI_HOST_RECONNECT_OFFLINE_AFTER_MS = 10_000;
+const MULTI_HOST_RECONNECT_OFFLINE_AFTER_MS = 10_000;
 
 export type MultiHostWorkspaceHostStatus =
   | "idle"
@@ -81,7 +81,7 @@ export type MultiHostWorkspaceHostStatus =
   | "sign-in-required"
   | "error";
 
-export type MultiHostWorkspaceTransportKind = "mux" | "ws";
+type MultiHostWorkspaceTransportKind = "mux" | "ws";
 
 export interface MultiHostWorkspaceHostState {
   hostId: string;
@@ -108,7 +108,7 @@ export interface MultiHostWorkspaceAvailableHost {
   checked: boolean;
 }
 
-export interface MultiHostWorkspaceSocketSummary {
+interface MultiHostWorkspaceSocketSummary {
   /** Hosts whose connection rides a `/mux` circuit. */
   muxHostCount: number;
   /** Physical `/mux` sockets carrying those circuits. */
@@ -1228,7 +1228,7 @@ export class MultiHostWorkspaceController {
  * detaches only this connection, and keeps the runtime registered while it is
  * the route's current source.
  */
-export function createMultiHostWorkspaceConnector(
+function createMultiHostWorkspaceConnector(
   registry: SourceRuntimeRegistry = getSourceRuntimeRegistry(),
   getCurrentSourceKey: () => ClientSummarySourceKey = getCurrentClientSummarySourceKey,
 ): MultiHostWorkspaceConnector {
