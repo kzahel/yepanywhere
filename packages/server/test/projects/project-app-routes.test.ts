@@ -277,6 +277,21 @@ it("deletes only an administrator's selected app and releases every address", as
   expect((await remove()).status).toBe(200);
 });
 
+it("reads a known project's app without waiting for discovery", async () => {
+  principal = { kind: "superuser" };
+  await scanner.listProjects();
+  scanner.invalidateCache();
+  const discovery = vi
+    .spyOn(
+      scanner as unknown as { scanProjects: () => Promise<unknown> },
+      "scanProjects",
+    )
+    .mockReturnValue(new Promise(() => {}));
+  const response = await app.request(`/api/projects/${projectId}/app`);
+  expect((await response.json()).state).toBe("ready");
+  expect(discovery).not.toHaveBeenCalled();
+});
+
 it("does not show an unrelated missing project as a missing app", async () => {
   principal = { kind: "superuser" };
   await rm(projectPath, { recursive: true });

@@ -363,6 +363,17 @@ advance a local discovery revision. Complete reads validate registered-only
 directory existence in bounded batches; point reads check only the requested
 registration. Native points neither walk nor copy unrelated registrations.
 
+A retained projects read also never waits long for facts beside the list.
+Captions read files in every project, and session counts by card share the
+one-at-a-time queue of the Sessions and Inbox reads, which can be seconds long.
+Each gets 100 ms; after that the response carries the last known values (or
+none after a restart), the read finishes in the background, and
+`projects-changed` names the projects whose facts differ from what was served
+(`LateProjectFacts`). Saved caption overrides are always current.
+The list's App buttons come from `GET /projects/:id/app` per project. That read
+accepts the last known project snapshot instead of starting discovery; actions
+on the app still resolve the project afresh.
+
 At startup, retained reads can return while the first complete discovery joins
 eligible project watchers. Watcher startup remains asynchronous after listen.
 The wait is finite and ends on app shutdown. Only an exact root epoch captured

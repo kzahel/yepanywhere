@@ -1,4 +1,5 @@
 import type { ProjectCardGroup } from "../services/project-card-counts.js";
+import { LateProjectFacts } from "../services/LateProjectFacts.js";
 import { projectQueueCounts } from "./project-queue-counts.js";
 import type { ProviderChildRelationshipService } from "../sessions/ProviderChildRelationshipService.js";
 import { mergeCreationProjectCards } from "./creation-session-collections.js";
@@ -269,6 +270,9 @@ async function getProjectActivityCounts(
   return counts;
 }
 
+/** How long the retained list waits for a fact before showing the last one. */
+const RETAINED_FACT_GRACE_MS = 100;
+
 export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   const routes = new Hono();
 
@@ -334,14 +338,52 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
 
   async function captionsForProjects(
     projects: readonly Project[],
+    derive: (project: Project) => Promise<ProjectCaption | undefined> = (
+      project,
+    ) => captionForProject(project),
   ): Promise<Map<string, ProjectCaption>> {
     const captions = new Map<string, ProjectCaption>();
     await Promise.all(
       projects.map(async (project) => {
-        const caption = await captionForProject(project);
+        const caption = await derive(project);
         if (caption) captions.set(project.id, caption);
       }),
     );
+    return captions;
+  }
+
+  // The retained list is the page's first paint. Captions read files in every
+  // project, some on slow mounts, and card groups wait their turn behind the
+  // session lists, so it shows what is known and announces the rest.
+  const publishLateFacts = (projectIds: string[]) =>
+    deps.eventBus?.emit({
+      type: "projects-changed",
+      collectionRefresh: true,
+      projectIds,
+      timestamp: new Date().toISOString(),
+    });
+  const lateCaptions = new LateProjectFacts<ProjectCaption>(publishLateFacts);
+  const lateCardGroups = new LateProjectFacts<ProjectCardGroup>(
+    publishLateFacts,
+  );
+  const readCardGroups = async () =>
+    (await deps.readProjectCardGroups?.()) ??
+    new Map<string, ProjectCardGroup>();
+
+  async function retainedCaptions(
+    projects: readonly Project[],
+  ): Promise<Map<string, ProjectCaption>> {
+    const captions = await lateCaptions.read(
+      () =>
+        captionsForProjects(projects, (project) =>
+          getDerivedProjectCaption(project.path),
+        ),
+      RETAINED_FACT_GRACE_MS,
+    );
+    for (const { id } of projects) {
+      const text = deps.projectMetadataService?.getProjectCaptionOverride(id);
+      if (text) captions.set(id, { text, source: "override" });
+    }
     return captions;
   }
 
@@ -489,7 +531,14 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       retained !== undefined,
     );
     const codeNameByProjectId = await codeNamesForProjects(rawProjects);
-    const captionByProjectId = await captionsForProjects(rawProjects);
+    const [captionByProjectId, cardGroups] = await Promise.all(
+      retained
+        ? [
+            retainedCaptions(rawProjects),
+            lateCardGroups.read(readCardGroups, RETAINED_FACT_GRACE_MS),
+          ]
+        : [captionsForProjects(rawProjects), readCardGroups()],
+    );
 
     const queueCount = projectQueueCounts(
       deps.projectQueueService?.listAll() ?? [],
@@ -508,15 +557,11 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       };
     });
 
-    const projects = mergeCreationProjectCards(
-      nativeProjects,
-      (await deps.readProjectCardGroups?.()) ?? new Map(),
-      {
-        projectMetadata: deps.projectMetadataService,
-        runtimeCounts: (projectId) =>
-          getActivityCountsForProject(activityCounts, projectId),
-      },
-    );
+    const projects = mergeCreationProjectCards(nativeProjects, cardGroups, {
+      projectMetadata: deps.projectMetadataService,
+      runtimeCounts: (projectId) =>
+        getActivityCountsForProject(activityCounts, projectId),
+    });
 
     // Sort by lastActivity descending (most recent first), nulls last
     projects.sort((a, b) => {

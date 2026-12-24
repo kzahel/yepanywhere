@@ -124,6 +124,53 @@ describe("Projects Routes", () => {
     }
   });
 
+  it("shows known projects while card counts are slow, then announces them", async () => {
+    const project = {
+      ...createProject(),
+      id: toUrlProjectId("/tmp/project"),
+      sessionCount: 1,
+    };
+    const eventBus = new EventBus();
+    const events: string[][] = [];
+    eventBus.subscribe((event) => {
+      if (event.type === "projects-changed") events.push(event.projectIds);
+    });
+    const waiting: Array<() => void> = [];
+    const group = {
+      provider: "claude" as const,
+      updatedAt: "2026-12-24T08:00:00.000Z",
+      sessionCount: 7,
+      sessionCountsByProvider: { claude: 7 },
+    };
+    const routes = createProjectsRoutes({
+      scanner: {
+        readRetainedProjects: async () => ({
+          projects: [project],
+          complete: true,
+          refreshing: false,
+        }),
+      } as unknown as ProjectScanner,
+      readerFactory: vi.fn(),
+      eventBus,
+      readProjectCardGroups: () =>
+        new Promise((resolve) => {
+          waiting.push(() => resolve(new Map([[project.id, group]])));
+        }),
+    });
+    const count = async () =>
+      (await (await routes.request("/?summaryMode=retained")).json())
+        .projects[0].sessionCount;
+    expect(await count()).toBe(1);
+    expect(events).toEqual([]);
+    waiting.shift()!();
+    await vi.waitFor(() => expect(events).toEqual([[project.id]]));
+    // The refetch is as slow, but the counts are known now and did not change.
+    expect(await count()).toBe(7);
+    waiting.shift()!();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toHaveLength(1);
+  });
+
   it("uses content rather than housekeeping recency for project unread state", async () => {
     const project = { ...createProject(), provider: "grok" as const };
     const summary = { ...createSummary(), provider: "grok" as const };

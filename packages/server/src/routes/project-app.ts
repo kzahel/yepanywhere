@@ -35,7 +35,7 @@ import {
 } from "../projects/ProjectServiceManager.js";
 import type { ProjectAppHostPorts } from "../projects/ProjectAppHostPorts.js";
 import type { TailscaleFunnel } from "../projects/TailscaleFunnel.js";
-import type { ProjectScanner } from "../projects/scanner.js";
+import type { GetProjectOptions, ProjectScanner } from "../projects/scanner.js";
 import type { Principal } from "../auth/principal.js";
 import type { Project } from "../supervisor/types.js";
 import {
@@ -78,6 +78,7 @@ export function createProjectAppRoutes(deps: {
   const authorize = async (
     c: Context,
     required: "view" | "new-session" = "view",
+    options?: GetProjectOptions,
   ) => {
     const projectId = c.req.param("projectId");
     if (!projectId || !isUrlProjectId(projectId))
@@ -93,7 +94,9 @@ export function createProjectAppRoutes(deps: {
           message: "Project execution is not permitted",
         });
     }
-    const project = await deps.scanner.getProject(projectId);
+    const project =
+      (options && (await deps.scanner.getProject(projectId, options))) ||
+      (await deps.scanner.getProject(projectId));
     if (!project)
       throw new HTTPException(404, { message: "Project not found" });
     return project;
@@ -249,7 +252,10 @@ export function createProjectAppRoutes(deps: {
   };
 
   routes.get("/projects/:projectId/app", async (c) => {
-    return c.json(await appInfo(await authorize(c), principalFor(c)));
+    // The Projects list reads this for every project; a project already known
+    // must not wait for a transcript scan, and an unknown one still gets it.
+    const project = await authorize(c, "view", { allowStaleSnapshot: true });
+    return c.json(await appInfo(project, principalFor(c)));
   });
 
   const administrator = (c: Context) => {
