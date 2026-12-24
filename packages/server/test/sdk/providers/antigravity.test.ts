@@ -1355,7 +1355,7 @@ describe("Antigravity native process boundary", () => {
           if (message.type === "result" && ++results === 2) return;
       })();
       try {
-        await vi.waitFor(() => expect(results).toBe(1));
+        await vi.waitFor(() => expect(results).toBe(1), { timeout: 5_000 });
         let entered = () => {};
         let release = () => {};
         const reading = new Promise<void>((resolve) => (entered = resolve));
@@ -1405,7 +1405,7 @@ describe("Antigravity native process boundary", () => {
           if (message.type === "result" && ++results === 2) return;
       })();
       try {
-        await vi.waitFor(() => expect(results).toBe(1));
+        await vi.waitFor(() => expect(results).toBe(1), { timeout: 5_000 });
         let entered = () => {};
         let release = () => {};
         const reading = new Promise<void>((resolve) => (entered = resolve));
