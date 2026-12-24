@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AntigravityProvider } from "../../src/sdk/providers/antigravity.js";
 import { AntigravityBackground } from "../../src/sdk/providers/antigravity-background.js";
 import { AntigravitySubagentTracker } from "../../src/sdk/providers/antigravity-subagent-tracker.js";
+import type { SharedReads } from "../../src/lib/sharedReads.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
 import { AntigravityTranscript } from "../../src/sdk/providers/antigravity-transcript.js";
 import { ownAntigravitySession } from "../../src/sdk/providers/antigravity-owners.js";
@@ -1722,20 +1723,23 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       }
 
       // Combined 8-read cap MUST apply identically when 8 agent reads precede getSession.
-      const agentReadsMap = (
-        reader as unknown as { agentReads: Map<string, Promise<unknown>> }
+      const agentReads = (
+        reader as unknown as { agentReads: SharedReads<unknown> }
       ).agentReads;
-      for (let i = 0; i < 8; i++) {
-        agentReadsMap.set(`fake:${i}`, new Promise(() => {}));
-      }
+      let release: ((value: null) => void) | undefined;
+      const held = new Promise<null>((resolve) => {
+        release = resolve;
+      });
+      const reads = Array.from({ length: 8 }, (_, i) =>
+        agentReads.run(`fake:${i}`, () => held),
+      );
       try {
         await expect(reader.getSession(PARENT_ID, projectId)).rejects.toThrow(
           "Too many Antigravity history reads",
         );
       } finally {
-        for (let i = 0; i < 8; i++) {
-          agentReadsMap.delete(`fake:${i}`);
-        }
+        release?.(null);
+        await Promise.all(reads);
       }
 
       // readActiveDirectChildren discovers running direct children independently of tool-call linking.

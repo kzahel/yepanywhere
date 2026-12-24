@@ -131,6 +131,53 @@ describe("Antigravity reader over the log", () => {
     });
   });
 
+  it("answers a caller that arrives during a read from a later one", async () => {
+    const directory = await store("a", prompt("Ask") + reply(1, "Reply"));
+    const target = reader(directory);
+    const read = () =>
+      target.getSession(ID, toUrlProjectId(project), undefined, {
+        tailCompactions: 2,
+      });
+    const internals = target as unknown as {
+      readLog(...args: unknown[]): Promise<unknown>;
+    };
+    const readLog = internals.readLog.bind(target);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const loaded = vi.fn();
+    const reads = vi
+      .spyOn(internals, "readLog")
+      .mockImplementation(async (...args) => {
+        const window = await readLog(...args);
+        loaded();
+        await held;
+        return window;
+      });
+    const early = [read(), read()];
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));
+    await appendFile(
+      join(
+        root,
+        "a",
+        "brain",
+        ID,
+        ".system_generated",
+        "logs",
+        "transcript_full.jsonl",
+      ),
+      reply(2, "Later"),
+    );
+    const late = [read(), read()];
+    release();
+    for (const session of await Promise.all(early))
+      expect(texts(session)).toEqual(["Ask", "Reply"]);
+    for (const session of await Promise.all(late))
+      expect(texts(session)).toEqual(["Ask", "Reply", "Later"]);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
   it("reports a live owner's observed context usage for new and resumed sessions", async () => {
     const tokens = (step: number, input: number, cached: number) =>
       line({

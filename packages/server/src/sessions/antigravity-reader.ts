@@ -23,6 +23,7 @@ import {
 } from "../sdk/providers/antigravity-owners.js";
 import { physicalProjectPath } from "../projects/launch-project.js";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
+import { SharedReads } from "../lib/sharedReads.js";
 import { getLogger } from "../logging/logger.js";
 import { WarningThrottle } from "../logging/warning-throttle.js";
 import { AntigravityChildSourceOwner } from "./antigravity-child-source.js";
@@ -110,7 +111,7 @@ export class AntigravitySessionReader implements ISessionReader {
   private readonly directory: string;
   private readonly projectPath: string;
   // At most eight active detail reads per cached reader.
-  private details = new Map<string, Promise<LoadedSession | null>>();
+  private readonly details = new SharedReads<LoadedSession | null>();
   private readonly retireListeners = new Set<() => void>();
   private readonly nativeStorageScope?: string;
   private readonly childSourceOwner: AntigravityChildSourceOwner;
@@ -118,10 +119,10 @@ export class AntigravitySessionReader implements ISessionReader {
     scope: string;
     reader: AntigravitySummariesReader;
   };
-  private agentReads = new Map<
-    string,
-    Promise<{ messages: Message[]; status: AgentStatus } | null>
-  >();
+  private readonly agentReads = new SharedReads<{
+    messages: Message[];
+    status: AgentStatus;
+  } | null>();
   private closed = false;
 
   private readonly catalogRows?: () => Promise<
@@ -284,17 +285,13 @@ export class AntigravitySessionReader implements ISessionReader {
   ): Promise<LoadedSession | null> {
     const request = antigravityLogRequest(afterMessageId, options);
     const key = `${projectId}:${id}:${JSON.stringify(request)}`;
-    let pending = this.details.get(key);
-    if (!pending) {
-      this.assertReadCapacity();
-      pending = this.readSession(id, projectId, request);
-      this.details.set(key, pending);
-      void pending.finally(() => this.details.delete(key)).catch(() => {});
-    }
+    if (!this.details.has(key)) this.assertReadCapacity();
     // An `afterMessageId` read includes the anchor: the detail route slices
     // after it, and a list without it reads as an anchor miss, which the
     // client applies as a replacement window.
-    return pending;
+    return this.details.run(key, () =>
+      this.readSession(id, projectId, request),
+    );
   }
 
   /**
@@ -896,14 +893,10 @@ export class AntigravitySessionReader implements ISessionReader {
       return null;
     }
     const key = `${parentSessionId}:${agentId}`;
-    let pending = this.agentReads.get(key);
-    if (!pending) {
-      this.assertReadCapacity();
-      pending = this.readAgentSession(agentId, parentSessionId);
-      this.agentReads.set(key, pending);
-      void pending.finally(() => this.agentReads.delete(key)).catch(() => {});
-    }
-    return pending;
+    if (!this.agentReads.has(key)) this.assertReadCapacity();
+    return this.agentReads.run(key, () =>
+      this.readAgentSession(agentId, parentSessionId),
+    );
   }
 
   private async readAgentSession(
