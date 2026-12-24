@@ -429,29 +429,57 @@ it("reads one transcript suffix for a session-detail catch-up herd", async () =>
   await appendFile(file, row(rows + 4));
   const getSession = ClaudeSessionReader.prototype.getSession;
   let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  let held: Promise<void> | undefined;
+  const hold = () => {
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  };
+  const loadedReads = vi.fn();
   const reads = vi
     .spyOn(ClaudeSessionReader.prototype, "getSession")
     .mockImplementation(async function (this: ClaudeSessionReader, ...args) {
       const loaded = await getSession.apply(this, args);
+      loadedReads();
       await held;
       return loaded;
     });
+  hold();
   const staggered = [catchUp(rows + 3)];
-  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(loadedReads).toHaveBeenCalledTimes(1));
   while (staggered.length < CLIENTS) {
     staggered.push(catchUp(rows + 3));
     await nextTurn();
   }
+  // Nobody starts a second read beside the one in flight, and everyone who
+  // arrived during it shares the one behind it.
+  expect(reads).toHaveBeenCalledTimes(1);
   release();
   expect(await Promise.all(staggered)).toEqual(everyone([id(rows + 4)]));
-  expect(reads).toHaveBeenCalledTimes(1);
+  expect(reads).toHaveBeenCalledTimes(2);
 
   // Nothing is retained: the next version of the file is read afresh, once.
   await appendFile(file, row(rows + 5));
   const next = await herd(rows + 3);
   expect(next.result).toEqual(everyone([id(rows + 4), id(rows + 5)]));
+  expect(reads).toHaveBeenCalledTimes(3);
+
+  // A client told about an append asks while an older read is still held. That
+  // read loaded the file before the append, so it must not answer the client.
+  reads.mockClear();
+  loadedReads.mockClear();
+  hold();
+  const before = catchUp(rows + 5);
+  await vi.waitFor(() => expect(loadedReads).toHaveBeenCalledTimes(1));
+  await appendFile(file, row(rows + 6));
+  const after = [];
+  while (after.length < CLIENTS) {
+    after.push(catchUp(rows + 5));
+    await nextTurn();
+  }
+  expect(reads).toHaveBeenCalledTimes(1);
+  release();
+  expect(await before).toEqual([]);
+  expect(await Promise.all(after)).toEqual(everyone([id(rows + 6)]));
   expect(reads).toHaveBeenCalledTimes(2);
 });

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { actingUsername } from "../../src/auth/limitedLaunchPolicy.js";
 import {
   PRINCIPAL_VARIABLE,
@@ -35,7 +35,7 @@ it("runs one read for identical concurrent requests and a new one afterwards", a
   const first = app.request("/detail/a?after=1");
   const second = app.request("/detail/a?after=1");
   const other = app.request("/detail/a?after=2");
-  await new Promise((resolve) => setImmediate(resolve));
+  await vi.waitFor(() => expect(waiting).toHaveLength(2));
   expect(runs).toBe(2);
   release();
   const [a, b] = await Promise.all([first, second]);
@@ -43,10 +43,34 @@ it("runs one read for identical concurrent requests and a new one afterwards", a
   expect(await a.json()).toEqual(await b.json());
 
   const later = app.request("/detail/a?after=1");
-  await new Promise((resolve) => setImmediate(resolve));
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
   release();
   expect(((await (await later).json()) as { run: number }).run).toBe(3);
   await other;
+});
+
+it("runs a read behind one that failed in flight", async () => {
+  let runs = 0;
+  let fail = () => {};
+  const app = new Hono();
+  app.onError((error, c) => c.text(error.message, 500));
+  app.get(
+    "/detail",
+    sharedConcurrentGet(async (c) => {
+      if (++runs === 1)
+        await new Promise<void>((_, reject) => {
+          fail = () => reject(new Error("read failed"));
+        });
+      return c.json({ run: runs });
+    }),
+  );
+  const failing = app.request("/detail");
+  await vi.waitFor(() => expect(runs).toBe(1));
+  const behind = [app.request("/detail"), app.request("/detail")];
+  fail();
+  expect((await failing).status).toBe(500);
+  for (const response of await Promise.all(behind))
+    expect(await response.json()).toEqual({ run: 2 });
 });
 
 it("never answers one user's read with another user's response", async () => {
@@ -68,7 +92,7 @@ it("never answers one user's read with another user's response", async () => {
   );
   const owner = app.request("/detail");
   const lana = app.request("/detail", { headers: { "x-test-user": "lana" } });
-  await new Promise((resolve) => setImmediate(resolve));
+  await vi.waitFor(() => expect(waiting).toHaveLength(2));
   for (const resolve of waiting) resolve();
   expect(await (await owner).json()).toEqual({ user: "superuser" });
   expect(await (await lana).json()).toEqual({ user: "lana" });

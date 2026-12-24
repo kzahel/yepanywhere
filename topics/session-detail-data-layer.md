@@ -203,6 +203,13 @@ read preserve another trailing pass. This bounds concurrent parsing while
 ensuring that a file event, reconnect, or liveness heartbeat observed during a
 slow transcript read is eventually reconciled.
 
+The server shares session-detail reads between tabs and devices. One user's
+identical requests join a read that has not started. A request that arrives
+while one is running waits for the next, which every other late arrival joins,
+so a client told about an append is never answered from a read that loaded the
+transcript before it. A reconnect herd costs at most the running read and one
+more per wave, and no response is kept after it is delivered.
+
 The focused session watch requests catch-up on its initial open as well as
 after a reconnect, except while initial snapshot hydration is still pending.
 The pending snapshot already closes the pre-watch interval; another full-tail
