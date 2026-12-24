@@ -60,7 +60,7 @@ describe("FileWatcher observation diagnostics", () => {
       lease.emit("error", error);
       expect(watcher.getObservationDiagnostics()).toMatchObject({
         watching: false,
-        error: error.message,
+        error: "Error",
       });
       expect(logError).toHaveBeenCalledWith("[FileWatcher] Error:", error);
       lease.close();
@@ -166,7 +166,7 @@ describe("FileWatcher recovery", () => {
     watches[0]!.emit("error", error);
     expect(instance.getObservationDiagnostics()).toMatchObject({
       watching: false,
-      error: error.message,
+      error: error.code,
       recovering: true,
     });
     expect(instance.getObservationEpoch()).toBeNull();
@@ -232,7 +232,7 @@ describe("FileWatcher recovery", () => {
       watches[0]!.close();
       expect(instance.getObservationDiagnostics()).toMatchObject({
         watching: false,
-        error: "Directory watcher closed unexpectedly",
+        error: "WATCH_CLOSED",
         recovering: true,
       });
       const created = join(directory, "early.jsonl");
@@ -264,7 +264,7 @@ describe("FileWatcher recovery", () => {
       watches[0]!.emit("error", error);
       expect(instance.getObservationDiagnostics()).toMatchObject({
         watching: false,
-        error: error.message,
+        error: error.code,
         circuitOpen: true,
       });
       expect(instance.getObservationEpoch()).toBeNull();

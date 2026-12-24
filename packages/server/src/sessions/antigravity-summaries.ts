@@ -58,7 +58,11 @@ export interface AntigravityRelationshipSnapshot {
   rows: AntigravitySummaryRawRow[];
   /** True when seed, depth, or row bounds prevented a complete lineage read. */
   truncated: boolean;
+  /** The first bound that did, and its value. */
+  truncatedBy?: { bound: AntigravitySummaryBound; limit: number };
 }
+
+type AntigravitySummaryBound = "seeds" | "depth" | "rows" | "scan_rows";
 
 export interface AntigravityChildStatus {
   conversationId: string;
@@ -268,7 +272,7 @@ const truncationWarnings = new WarningThrottle();
 function warnTruncated(
   op: "catalog" | "relationships",
   rowsRead: number,
-  limit: number | undefined,
+  by: { bound: AntigravitySummaryBound; limit: number },
 ): void {
   truncationWarnings.warn(
     op,
@@ -276,7 +280,7 @@ function warnTruncated(
       event: "antigravity_summaries_truncated",
       op,
       rowsRead,
-      limit: limit ?? null,
+      ...by,
     },
     "ANTIGRAVITY_SUMMARIES: bounded read left rows out",
   );
@@ -564,7 +568,8 @@ export class AntigravitySummariesReader {
       const normalized = normalizeAntigravitySummaryRow(raw);
       if (normalized) rows.set(normalized.conversationId, normalized);
     }
-    if (!complete) warnTruncated("catalog", rawRows.length, limit);
+    if (!complete)
+      warnTruncated("catalog", rawRows.length, { bound: "rows", limit });
     return { rows, complete };
   }
 
@@ -603,8 +608,12 @@ export class AntigravitySummariesReader {
         expectedScopeDir: options.expectedScopeDir,
         keepOpen: options.keepOpen,
       });
-    if (snapshot?.truncated)
-      warnTruncated("relationships", snapshot.rows.length, limits.maxRows);
+    if (snapshot?.truncatedBy)
+      warnTruncated(
+        "relationships",
+        snapshot.rows.length,
+        snapshot.truncatedBy,
+      );
     return snapshot;
   }
 

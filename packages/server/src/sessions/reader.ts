@@ -13,7 +13,7 @@ import {
   type IssueReadOptions,
 } from "./issue-text-reader.js";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { iterateJsonlLines } from "../utils/jsonl.js";
 import { dirname, join } from "node:path";
@@ -371,7 +371,18 @@ export class ClaudeSessionReader implements ISessionReader {
     sessionId: string,
     projectId: UrlProjectId,
     afterMessageId?: string,
+    options?: GetSessionOptions,
+  ): Promise<LoadedSession | null> {
+    return this.readSession(sessionId, projectId, afterMessageId, options);
+  }
+
+  /** `changedFrom` is set when retrying a window whose source changed. */
+  private async readSession(
+    sessionId: string,
+    projectId: UrlProjectId,
+    afterMessageId?: string,
     _options?: GetSessionOptions,
+    changedFrom?: Stats,
   ): Promise<LoadedSession | null> {
     // Find the session file across all dirs
     const filePath = await this.findSessionFile(sessionId);
@@ -382,6 +393,7 @@ export class ClaudeSessionReader implements ISessionReader {
       const indexed = await this.transcriptCache.loadIndexed(
         filePath,
         _options.rewindRecords ?? [],
+        changedFrom,
       );
       if (indexed?.sourceIndex) {
         let projected: Awaited<
@@ -405,20 +417,22 @@ export class ClaudeSessionReader implements ISessionReader {
                 filePath,
                 indexed.sourceIndex,
               );
-            return this.getSession(
+            return this.readSession(
               sessionId,
               projectId,
               afterMessageId,
               _options,
+              changedFrom,
             );
           }
           if (!(error instanceof TranscriptAppendMismatchError)) throw error;
           this.transcriptCache.invalidateIndexed(filePath, indexed.sourceIndex);
-          return this.getSession(
+          return this.readSession(
             sessionId,
             projectId,
             afterMessageId,
             _options,
+            indexed.stats,
           );
         }
         await this.transcriptCache.accountIndexedWindow(

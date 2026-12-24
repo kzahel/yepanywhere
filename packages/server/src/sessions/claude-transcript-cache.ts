@@ -22,6 +22,7 @@ import type {
 import { type LruMap, createLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
 import {
+  changedSourceReason,
   type ClaudeFullReadReason,
   warnClaudeFullReadFallback,
 } from "./full-read-fallback.js";
@@ -130,16 +131,13 @@ function sameFileSnapshot(left: Stats, right: Stats): boolean {
   );
 }
 
-/** Why a transcript this cache already held has to be read again whole. */
-function changedSourceReason(
-  previous: Stats,
-  current: Stats,
-): ClaudeFullReadReason {
-  if (!sameFileIdentity(previous, current)) return "source_replaced";
-  if (current.size < previous.size) return "source_truncated";
-  return current.size > previous.size
-    ? "append_unverified"
-    : "source_rewritten";
+interface LoadOptions {
+  populate: boolean;
+  indexed?: boolean;
+  rewindRecords?: readonly SessionRewindRecord[];
+  rebuildReason?: ClaudeFullReadReason;
+  /** The source a caller indexed before finding that it had changed. */
+  changedFrom?: Stats;
 }
 
 export class ClaudeTranscriptCache {
@@ -195,10 +193,15 @@ export class ClaudeTranscriptCache {
     });
   }
 
-  /** Build/extend compact source metadata without retaining historical payload. */
+  /**
+   * Build/extend compact source metadata without retaining historical payload.
+   * `changedFrom` is the source a caller had indexed when it changed mid-read,
+   * so a complete rebuild is reported against it.
+   */
   async loadIndexed(
     filePath: string,
     rewindRecords: readonly SessionRewindRecord[] = [],
+    changedFrom?: Stats,
   ): Promise<ClaudeTranscriptSnapshot | null> {
     if (this.maxSourceBytes <= 0) {
       this.misses += 1;
@@ -208,6 +211,7 @@ export class ClaudeTranscriptCache {
       populate: true,
       indexed: true,
       rewindRecords,
+      changedFrom,
     });
   }
   budgetBytes(): number {
@@ -282,12 +286,7 @@ export class ClaudeTranscriptCache {
 
   private async loadInternal(
     filePath: string,
-    options: {
-      populate: boolean;
-      indexed?: boolean;
-      rewindRecords?: readonly SessionRewindRecord[];
-      rebuildReason?: ClaudeFullReadReason;
-    },
+    options: LoadOptions,
   ): Promise<ClaudeTranscriptSnapshot | null> {
     if (this.closed) return null;
     const pending = this.inFlight.get(filePath);
@@ -348,12 +347,7 @@ export class ClaudeTranscriptCache {
   }
   private async finishLoad(
     filePath: string,
-    options: {
-      populate: boolean;
-      indexed?: boolean;
-      rewindRecords?: readonly SessionRewindRecord[];
-      rebuildReason?: ClaudeFullReadReason;
-    },
+    options: LoadOptions,
     owner: {
       token: { invalidated: boolean };
       promise: Promise<CacheEntry | null>;
@@ -388,12 +382,7 @@ export class ClaudeTranscriptCache {
 
   private async refresh(
     filePath: string,
-    options: {
-      populate: boolean;
-      indexed?: boolean;
-      rewindRecords?: readonly SessionRewindRecord[];
-      rebuildReason?: ClaudeFullReadReason;
-    },
+    options: LoadOptions,
     token: { invalidated: boolean },
   ): Promise<CacheEntry | null> {
     let stats: Stats;
@@ -410,7 +399,9 @@ export class ClaudeTranscriptCache {
       return null;
     }
 
-    let rebuildReason = options.rebuildReason;
+    let rebuildReason =
+      options.rebuildReason ??
+      (options.changedFrom && changedSourceReason(options.changedFrom, stats));
     let cached = this.entriesByPath.get(filePath);
     if (cached && !!cached.sourceIndex !== !!options.indexed) {
       this.forget(filePath);
@@ -418,7 +409,9 @@ export class ClaudeTranscriptCache {
     }
     if (!cached && options.indexed && this.durableStore) {
       const durable = await this.durableStore
-        .load(filePath, stats)
+        .load(filePath, stats, (reason) => {
+          rebuildReason = reason;
+        })
         .catch((error) => {
           if (error instanceof TranscriptAppendMismatchError) return undefined;
           throw error;

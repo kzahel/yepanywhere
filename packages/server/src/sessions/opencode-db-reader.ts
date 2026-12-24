@@ -150,6 +150,7 @@ export class OpenCodeDbReader {
       }
       return reply.results;
     } catch (error) {
+      this.resetCaches();
       if (options.strict) throw error;
       return null;
     }

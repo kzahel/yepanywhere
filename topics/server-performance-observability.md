@@ -199,7 +199,7 @@ already hold. Reading it opens no file, starts no scan and starts no worker.
 | `caches.sessionIndex` | Session summary index: `requests`, `fastHits`, `incrementalRuns`, `fullScans`, `statCalls`, `parseCalls`, `avgDurationMs`, and dirty scopes |
 | `caches.sessionCatalogWorkingSet` | Catalog rows held in memory against their row and byte budgets |
 | `sessionCatalog` | Reconciliation, publication and reset counts, `lastWrite`, `legacyImport`, generation and `rowCount`. The reason for a reset is left out because it can quote a damaged row |
-| `relay.responseSerialization`, `background.*` | Relay serialization, provider watchers, external-session tracking and live worktrees |
+| `relay.responseSerialization`, `background.*` | Relay serialization, provider watchers (a failed one by error code), external-session tracking and live worktrees |
 
 ### The periodic resource sample
 
@@ -353,7 +353,7 @@ one record per kind per minute, with `suppressed` counting those held back
 | `codex_full_read_fallback` | A windowed read reads a rollout over 2 MiB per requested compaction whole | `reason`, `fileSize`, `tailCompactions` |
 | `antigravity_log_read_slow` | One log window takes 250 ms | `reason` (the requested window), `status`, `fileSize`, `bytesRead` |
 | `antigravity_read_capacity_rejected` | A history read is refused because 8 are pending (throttled) | `pendingReads`, `limit` |
-| `antigravity_summaries_truncated` | A bounded summary read left rows out (throttled) | `op`, `rowsRead`, `limit` |
+| `antigravity_summaries_truncated` | A bounded summary read left rows out (throttled) | `op`, `rowsRead`, `bound` (`seeds`, `depth`, `rows` or `scan_rows`), `limit` |
 | `provider_sqlite_worker_slow` | A worker query takes 250 ms once started | `op`, `database`, `queuedMs`, `pendingJobs`, `ok` |
 | `provider_sqlite_worker_failed` | A query fails (throttled), or the worker stalls, crashes or exits | `op`, `database`, `reason`, `errorCode` |
 | `session_catalog_reconcile_slow`, `session_catalog_projection_slow` | A catalog reconciliation or project projection takes 250 ms | Scan and write counts |
@@ -383,7 +383,8 @@ Reading them:
   `reference_backed`, `compressed`, `tail_window_unavailable`,
   `page_window_unavailable`, `catch_up_window_unavailable`. Several are
   [permitted](performance-contract.md); the warning makes their frequency
-  visible. The first index build of an unseen Claude transcript, retained
+  visible. A Claude transcript counts as known when its saved index outlived a
+  restart or eviction. The first index build of an unseen one, retained
   transcripts and explicit full-history requests do not warn.
 - **`database`** is `antigravity-summaries`, `antigravity-conversation`,
   `codex-state`, `codex-thread-history`, `opencode-db` or `other`. A database

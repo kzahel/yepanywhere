@@ -1,4 +1,8 @@
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OpenCodeDbReader } from "../../src/sessions/opencode-db-reader.js";
 import {
   ProviderSqliteWorkerHost,
   type ProviderSqliteRequest,
@@ -127,4 +131,35 @@ describe("provider SQLite worker warnings", () => {
       expect(durationMs).toBeTypeOf("number");
     expectWithout(warnings.all(), HOME, "SELECT", "secret_title", "other.db");
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "tells an OpenCode store it may not read from one that is not there",
+    async () => {
+      const warnings = captureWarnings();
+      const dir = await mkdtemp(join(tmpdir(), "ya-opencode-denied-"));
+      const store = join(dir, "store");
+      const path = join(store, "opencode.db");
+      host = new ProviderSqliteWorkerHost();
+      const reader = new OpenCodeDbReader(path, { workerHost: host });
+      try {
+        await mkdir(store);
+        expect(await reader.getProjectId("/work")).toBeNull();
+        expect(warnings.all()).toEqual([]);
+
+        await writeFile(path, "");
+        await chmod(path, 0);
+        expect(await reader.getProjectId("/work")).toBeNull();
+        await chmod(store, 0);
+        expect(await reader.getProjectId("/work")).toBeNull();
+        expect(warnings.of("provider_sqlite_worker_failed")).toMatchObject([
+          { op: "batchQuery", database: "opencode-db", reason: "query_error" },
+          { database: "opencode-db", errorCode: "EACCES" },
+        ]);
+        expectWithout(warnings.all(), dir);
+      } finally {
+        await chmod(store, 0o700);
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

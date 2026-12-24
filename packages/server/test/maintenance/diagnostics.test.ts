@@ -19,6 +19,7 @@ import {
   getProviderSqliteWorker,
 } from "../../src/storage/provider-sqlite-worker-host.js";
 import { EventBus } from "../../src/watcher/index.js";
+import * as sharedDirectoryWatcher from "../../src/watcher/SharedDirectoryWatcher.js";
 import { ProviderSessionWatcherRegistry } from "../../src/watcher/ProviderSessionWatcherRegistry.js";
 import { seedRetainedCollection } from "../utils/retained-query-fixture.js";
 import { openTestCatalog } from "../utils/session-catalog.js";
@@ -78,10 +79,23 @@ it("serves cache, worker and catalog counters from GET /status, without paths", 
   });
   cleanup.push(() => scanner.dispose());
   const eventBus = new EventBus();
+  const failure = `ENOENT: no such file or directory, watch '${dataDir}'`;
+  vi.spyOn(sharedDirectoryWatcher, "watchSharedDirectory").mockImplementation(
+    () => {
+      throw Object.assign(new Error(failure), { code: "ENOENT" });
+    },
+  );
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   const watchers = new ProviderSessionWatcherRegistry({
     eventBus,
-    specs: [],
+    specs: [{ family: "claude", provider: "claude", watchDir: dataDir }],
   });
+  cleanup.push(() => watchers.stop());
+  watchers.activate(["claude"]);
+  expect(logged).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ message: failure }),
+  );
   const worktrees = new ProjectWorktreeSubscriptionManager({ scanner });
   const maintenance = startMaintenanceServer({
     port: 0,
@@ -120,7 +134,12 @@ it("serves cache, worker and catalog counters from GET /status, without paths", 
       sessionIndex: { requests: 0, fullScans: 0, avgDurationMs: 0 },
     },
     sessionCatalog: { rowCount: 1, resetFailures: 0 },
-    background: { externalSessionTracker: null },
+    background: {
+      externalSessionTracker: null,
+      providerSessionWatchers: {
+        families: [{ family: "claude", watching: false, error: "ENOENT" }],
+      },
+    },
   });
   expect(diagnostics.sessionCatalog).not.toHaveProperty("lastResetReason");
   expectWithout([diagnostics], dataDir, PROJECT, "Private title");

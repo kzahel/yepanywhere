@@ -25,7 +25,12 @@ import {
 import { projectedClaudeSummary } from "./claude-index-summary.js";
 import { createParseState } from "./claude-summary.js";
 import {
+  changedSourceReason,
+  type ClaudeFullReadReason,
+} from "./full-read-fallback.js";
+import {
   readTranscriptFile,
+  TranscriptAppendMismatchError,
   type TranscriptAppendFence,
 } from "./transcript-ingestion.js";
 
@@ -138,9 +143,14 @@ export class ClaudeDurableIndexStore {
       this.release();
     }
   }
+  /**
+   * `onRejected` hears why a saved index does not describe the file any more.
+   * Having none saved, or one in an older format, is not a rejection.
+   */
   async load(
     path: string,
     stats: Stats,
+    onRejected?: (reason: ClaudeFullReadReason) => void,
   ): Promise<DurableClaudeSourceIndex | undefined> {
     try {
       await this.recoverAbandoned(path);
@@ -153,8 +163,10 @@ export class ClaudeDurableIndexStore {
         old.size > stats.size ||
         (old.size === stats.size &&
           (old.mtimeMs !== stats.mtimeMs || old.ctimeMs !== stats.ctimeMs))
-      )
+      ) {
+        onRejected?.(changedSourceReason(old, stats));
         return;
+      }
       // Even unchanged metadata must validate persisted byte evidence after restart.
       await readTranscriptFile(
         path,
@@ -162,7 +174,11 @@ export class ClaudeDurableIndexStore {
         0,
         () => null,
         decodeFence(accepted.header),
-      );
+      ).catch((error) => {
+        if (error instanceof TranscriptAppendMismatchError)
+          onRejected?.(changedSourceReason(old, stats));
+        throw error;
+      });
       return new DurableClaudeSourceIndex(this, path, accepted);
     } finally {
       this.release();

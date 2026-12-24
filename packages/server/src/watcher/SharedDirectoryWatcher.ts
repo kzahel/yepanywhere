@@ -4,7 +4,9 @@ import { sep } from "node:path";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { FocusedDirectoryWorker } from "./FocusedDirectoryWorker.js";
 
-export class DirectoryWatchClosedError extends Error {}
+export class DirectoryWatchClosedError extends Error {
+  readonly code = "WATCH_CLOSED";
+}
 
 type Listener = (event: string, filename: string | null) => void;
 interface WatchEntry {

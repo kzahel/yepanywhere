@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import { isCodexRolloutFileName } from "../utils/codexRolloutFiles.js";
 import {
   DirectoryWatchClosedError,
@@ -163,6 +164,7 @@ const PERIODIC_RESCAN_DEFAULT_MAX_BACKOFF_MS = 60 * 60 * 1000;
 let lastObservationEpoch = 0;
 
 export class FileWatcher {
+  /** An error code: messages quote the watched path, and this is published. */
   private observationError: string | null = null;
   private observationEpoch = 0;
   private watchDir: string;
@@ -410,8 +412,7 @@ export class FileWatcher {
     ) {
       this.recoveryAttempts = 0;
     }
-    this.observationError =
-      error instanceof Error ? error.message : String(error);
+    this.observationError = boundedErrorMetadata(error).errorCode;
     this.detachWatch();
     this.initialBaselineState = "failed";
     console.error(logMessage, error);

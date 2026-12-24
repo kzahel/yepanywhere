@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { getLogger } from "../logging/logger.js";
 
 /**
@@ -22,6 +23,21 @@ export type ClaudeFullReadReason =
   | "source_rewritten"
   /** A known transcript grew, but its old bytes did not match the index. */
   | "append_unverified";
+
+type SourceIdentity = Pick<Stats, "dev" | "ino" | "size">;
+
+/** Why facts recorded for `previous` cannot serve the transcript as it is. */
+export function changedSourceReason(
+  previous: SourceIdentity,
+  current: SourceIdentity,
+): ClaudeFullReadReason {
+  if (previous.dev !== current.dev || previous.ino !== current.ino)
+    return "source_replaced";
+  if (current.size < previous.size) return "source_truncated";
+  return current.size > previous.size
+    ? "append_unverified"
+    : "source_rewritten";
+}
 
 export type CodexFullReadReason =
   | "missing_summary_hint"

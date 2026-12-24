@@ -252,8 +252,10 @@ function runBatchQuery(req) {
   let info;
   try {
     info = statSync(req.path);
-  } catch {
+  } catch (error) {
     closePath(req.path);
+    // Only an absent store is an ordinary answer; any other failure is one.
+    if (error?.code !== "ENOENT") throw error;
     return { unavailable: true };
   }
   if (!info.isFile()) {
@@ -261,13 +263,7 @@ function runBatchQuery(req) {
     return { unavailable: true };
   }
   const stamp = statStamp(info);
-  let opened;
-  try {
-    opened = openEntry(req.path, req.path, stamp, keepOpen);
-  } catch {
-    return { unavailable: true };
-  }
-  const { entry, ephemeral } = opened;
+  const { entry, ephemeral } = openEntry(req.path, req.path, stamp, keepOpen);
   try {
     const results = [];
     const runSteps = () => {
@@ -448,7 +444,18 @@ function traverseAntigravityRelationships(
     Math.max(maxRows * 2, ANTIGRAVITY_RELATIONSHIP_MAX_SCAN_ROWS);
   const uniqueParents = [...new Set(parentIds)];
   const uniqueRelated = [...new Set(relatedIds)];
-  let truncated = uniqueParents.length > maxSeeds;
+  const limitOf = {
+    seeds: maxSeeds,
+    depth: maxDepth,
+    rows: maxRows,
+    scan_rows: maxScanRows,
+  };
+  // The first bound to leave something out; later ones follow from it.
+  let truncatedBy;
+  const truncate = (bound) => {
+    truncatedBy ??= { bound, limit: limitOf[bound] };
+  };
+  if (uniqueParents.length > maxSeeds) truncate("seeds");
   const boundedParents = uniqueParents.slice(0, maxSeeds);
   const hasParentIds = columns.has("parent_conversation_id");
   const selectCols = selectAntigravityColumns(columns);
@@ -471,7 +478,7 @@ function traverseAntigravityRelationships(
         continue;
       if (visited.has(row.conversation_id)) continue;
       if (visited.size >= maxRows) {
-        truncated = true;
+        truncate("rows");
         break;
       }
       visited.set(row.conversation_id, row);
@@ -483,7 +490,7 @@ function traverseAntigravityRelationships(
   const byIdsStmt = getStatement(entry, byIdsSql);
   if (boundedParents.length > 0) {
     const parents = byIdsStmt.all(JSON.stringify(boundedParents), maxRows + 1);
-    if (parents.length > maxRows) truncated = true;
+    if (parents.length > maxRows) truncate("rows");
     addRows(parents);
   }
 
@@ -498,7 +505,7 @@ function traverseAntigravityRelationships(
       const childrenStmt = getStatement(entry, childrenSql);
       let frontier = [...boundedParents];
       const expandedParents = new Set();
-      for (let depth = 0; frontier.length > 0 && !truncated; depth++) {
+      for (let depth = 0; frontier.length > 0 && !truncatedBy; depth++) {
         const toExpand = frontier.filter((id) => !expandedParents.has(id));
         if (!toExpand.length) break;
         for (const id of toExpand) expandedParents.add(id);
@@ -510,10 +517,10 @@ function traverseAntigravityRelationships(
           probeLimit,
         );
         if (depth >= maxDepth) {
-          if (batch.length > 0) truncated = true;
+          if (batch.length > 0) truncate("depth");
           break;
         }
-        if (batch.length > remaining) truncated = true;
+        if (batch.length > remaining) truncate("rows");
         frontier = addRows(batch);
       }
     } else {
@@ -522,7 +529,7 @@ function traverseAntigravityRelationships(
       const byParent = new Map();
       for (const { _overflow, ...row } of scanned) {
         if (_overflow === 1) {
-          truncated = true;
+          truncate("scan_rows");
           continue;
         }
         if (
@@ -555,12 +562,12 @@ function traverseAntigravityRelationships(
           }
         }
         if (depth >= maxDepth) {
-          if (nextBatch.length > 0) truncated = true;
+          if (nextBatch.length > 0) truncate("depth");
           break;
         }
         frontier = addRows(nextBatch);
         if (visited.size >= maxRows && nextBatch.length > frontier.length) {
-          truncated = true;
+          truncate("rows");
           break;
         }
       }
@@ -568,7 +575,7 @@ function traverseAntigravityRelationships(
   }
 
   const missingRelated = uniqueRelated.filter((id) => !visited.has(id));
-  if (missingRelated.length > maxSeeds) truncated = true;
+  if (missingRelated.length > maxSeeds) truncate("seeds");
   const boundedMissingRelated = missingRelated.slice(0, maxSeeds);
   if (boundedMissingRelated.length > 0 && visited.size < maxRows) {
     const remaining = maxRows - visited.size;
@@ -576,7 +583,7 @@ function traverseAntigravityRelationships(
       JSON.stringify(boundedMissingRelated),
       remaining + 1,
     );
-    if (related.length > remaining) truncated = true;
+    if (related.length > remaining) truncate("rows");
     addRows(related);
   }
 
@@ -596,16 +603,16 @@ function traverseAntigravityRelationships(
       pendingParents = new Set();
       const remaining = maxRows - visited.size;
       if (remaining <= 0) {
-        truncated = true;
+        truncate("rows");
         break;
       }
       const probeLimit = depth >= maxDepth ? 1 : remaining + 1;
       const batch = byIdsStmt.all(JSON.stringify(ids), probeLimit);
       if (depth >= maxDepth) {
-        if (batch.length > 0) truncated = true;
+        if (batch.length > 0) truncate("depth");
         break;
       }
-      if (batch.length > remaining) truncated = true;
+      if (batch.length > remaining) truncate("rows");
       const added = addRows(batch);
       for (const id of added) {
         const row = visited.get(id);
@@ -624,7 +631,12 @@ function traverseAntigravityRelationships(
   const rows = [...visited.values()].sort((a, b) =>
     String(a.conversation_id).localeCompare(String(b.conversation_id)),
   );
-  return { hasParentIds, rows, truncated };
+  return {
+    hasParentIds,
+    rows,
+    truncated: truncatedBy !== undefined,
+    truncatedBy,
+  };
 }
 
 function handleAntigravityReadRow(req) {

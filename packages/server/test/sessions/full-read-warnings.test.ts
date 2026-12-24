@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
@@ -7,9 +14,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readAntigravityLogWindow } from "../../src/sessions/antigravity-log-window.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { AntigravitySummariesReader } from "../../src/sessions/antigravity-summaries.js";
-import { ClaudeTranscriptCache } from "../../src/sessions/claude-transcript-cache.js";
+import {
+  ClaudeTranscriptCache,
+  createClaudeTranscriptCache,
+} from "../../src/sessions/claude-transcript-cache.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
+import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
 import { writeAntigravityScaleConversation } from "../utils/antigravity-scale-log.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
@@ -97,6 +108,110 @@ describe("Claude", () => {
     ]);
     expectWithout(warnings.all(), dir, SECRET);
   });
+
+  /** A cache over the saved index, as each server start opens it. */
+  async function withSavedIndex(
+    run: (cache: ClaudeTranscriptCache) => Promise<void>,
+  ) {
+    const db = openCacheDatabase({ dataDir: join(dir, "profile") });
+    const cache = createClaudeTranscriptCache(db);
+    try {
+      await run(cache);
+    } finally {
+      await cache.close();
+      db.close();
+    }
+  }
+
+  it.each<[string, (path: string) => Promise<void>]>([
+    [
+      "source_replaced",
+      async (path) => {
+        await writeFile(`${path}.new`, transcript("u2", 3 * MIB));
+        await rename(`${path}.new`, path);
+      },
+    ],
+    [
+      "source_truncated",
+      (path) => writeFile(path, transcript("u2", 2.5 * MIB)),
+    ],
+    ["source_rewritten", (path) => writeFile(path, transcript("u2", 3 * MIB))],
+    ["append_unverified", (path) => writeFile(path, transcript("u2", 4 * MIB))],
+  ])(
+    "warns %s when a saved index is refused after a restart or eviction",
+    async (reason, change) => {
+      const warnings = captureWarnings();
+      const path = join(dir, "session.jsonl");
+      const original = transcript("u1", 3 * MIB);
+      await writeFile(path, original);
+      await withSavedIndex(async (cache) => {
+        await cache.loadIndexed(path);
+      });
+      // The saved index serves an unchanged file, and one that only grew.
+      await appendFile(path, transcript("tail", 10));
+      await withSavedIndex(async (cache) => {
+        await cache.loadIndexed(path);
+      });
+      expect(warnings.all()).toEqual([]);
+
+      await writeFile(path, original);
+      await withSavedIndex(async (cache) => {
+        await cache.loadIndexed(path);
+        cache.invalidate(path);
+        warnings.clear();
+        await change(path);
+        await cache.loadIndexed(path);
+      });
+      const expected = { event: "claude_full_read_fallback", reason };
+      expect(warnings.all()).toMatchObject([expected]);
+
+      warnings.clear();
+      await rm(path);
+      await writeFile(path, original);
+      await withSavedIndex(async (cache) => {
+        await cache.loadIndexed(path);
+      });
+      warnings.clear();
+      await change(path);
+      await withSavedIndex(async (cache) => {
+        await cache.loadIndexed(path);
+      });
+      expect(warnings.all()).toMatchObject([expected]);
+      expectWithout(warnings.all(), dir, SECRET);
+    },
+  );
+
+  it.each(["in memory", "saved"])(
+    "warns once when the source of an index %s changes during a window",
+    async (kind) => {
+      const warnings = captureWarnings();
+      const id = randomUUID();
+      const path = join(dir, `${id}.jsonl`);
+      await writeFile(path, transcript("u1", 4 * MIB));
+      const read = async (cache: ClaudeTranscriptCache) => {
+        const index = (await cache.loadIndexed(path))!.sourceIndex!;
+        const window = index.window.bind(index);
+        vi.spyOn(index, "window").mockImplementationOnce(async (...args) => {
+          await writeFile(path, transcript("u2", 3 * MIB));
+          return window(...args);
+        });
+        const loaded = await new ClaudeSessionReader({
+          sessionDir: dir,
+          transcriptCache: cache,
+        }).getSession(id, projectId, undefined, { tailCompactions: 2 });
+        expect(loaded?.projectedMessages).toMatchObject([{ uuid: "u2" }]);
+      };
+      if (kind === "saved") await withSavedIndex(read);
+      else await read(new ClaudeTranscriptCache());
+      expect(warnings.all()).toMatchObject([
+        {
+          event: "claude_full_read_fallback",
+          sessionId: id,
+          reason: "source_truncated",
+        },
+      ]);
+    },
+  );
 });
 
 describe("Codex", () => {
@@ -305,9 +420,20 @@ describe("Antigravity", () => {
         event: "antigravity_summaries_truncated",
         op: "catalog",
         rowsRead: 2,
+        bound: "rows",
         limit: 2,
         suppressed: 0,
       },
+    ]);
+
+    // Names the bound that was hit, which is not always the caller's.
+    warnings.clear();
+    const seeds = Array.from({ length: 257 }, (_, index) => `seed-${index}`);
+    expect(await reader.readRelationshipSnapshotAsync(seeds)).toMatchObject({
+      truncated: true,
+    });
+    expect(warnings.all()).toMatchObject([
+      { op: "relationships", rowsRead: 0, bound: "seeds", limit: 256 },
     ]);
     expectWithout(warnings.all(), dir, SECRET);
     await reader.close();
