@@ -58,7 +58,7 @@ export function createLocalImageHandler(deps: LocalImageDeps) {
     if (!pathPolicy.isAbsolutePath(expandedPath)) {
       return c.json({ error: "Path must be absolute" }, 400);
     }
-    const scoped = deps.scope?.(c, requestedPath);
+    const scoped = await deps.scope?.(c, requestedPath);
     if (scoped && "status" in scoped) {
       return c.json({ error: scoped.error }, scoped.status);
     }

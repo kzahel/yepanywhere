@@ -55,7 +55,7 @@ export function createSessionLocalFileRoutes(deps: {
       return c.json({ error: "Expected path and local/public audience" }, 400);
     if (!isAbsolute(expandHomePath(path)))
       return c.json({ error: "Path must be absolute" }, 400);
-    const scoped = deps.scope(c, path);
+    const scoped = await deps.scope(c, path);
     if ("status" in scoped)
       return c.json({ error: scoped.error }, scoped.status);
     const allowed = await createLocalResourcePathPolicy({

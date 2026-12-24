@@ -116,7 +116,7 @@ interface SessionApp {
  * The broker socket reaching `sessionId`'s current sandbox loopback, or null
  * when the session has no live firewalled process with a broker.
  */
-export type SessionAppUpstream = (sessionId: string) => string | null;
+export type SessionAppUpstream = (sessionId: string) => Promise<string | null>;
 
 const MAX_SESSION_APPS = 256;
 
@@ -133,7 +133,7 @@ export class ArtifactServer {
    * as configured app hosts do, even after its session app is gone.
    */
   private readonly mintedSessionAppHosts = new Set<string>();
-  private sessionAppUpstream: SessionAppUpstream = () => null;
+  private sessionAppUpstream: SessionAppUpstream = async () => null;
   private projectAppDelivery?: ProjectAppDelivery;
   private fileSiteAdmitted: (site: ArtifactVhostSite) => boolean = (site) =>
     !site.ownerUsername;
@@ -574,7 +574,7 @@ export class ArtifactServer {
         });
       let brokerSocket: string | undefined;
       if (sessionApp) {
-        const upstream = this.sessionAppUpstream(sessionApp.sessionId);
+        const upstream = await this.sessionAppUpstream(sessionApp.sessionId);
         if (!upstream)
           return new Response(
             "This session's sandbox is not running, so its app is unavailable",

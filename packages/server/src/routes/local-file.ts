@@ -447,7 +447,7 @@ export function createLocalFileHandler(deps: LocalFileDeps) {
     if (!pathPolicy.isAbsolutePath(expandedPath)) {
       return c.json({ error: "Path must be absolute" }, 400);
     }
-    const scoped = deps.scope?.(c, requested.filePath);
+    const scoped = await deps.scope?.(c, requested.filePath);
     if (scoped && "status" in scoped) {
       return c.json({ error: scoped.error }, scoped.status);
     }

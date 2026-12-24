@@ -546,7 +546,11 @@ export function createProjectAppRoutes(deps: {
           message: "Artifact association is unavailable",
         });
       const scope = association.sessionId
-        ? deps.sessionPathScope(c, association.path, association.sessionId)
+        ? await deps.sessionPathScope(
+            c,
+            association.path,
+            association.sessionId,
+          )
         : { allowedPaths: () => [project.path], includeProjects: () => false };
       if ("status" in scope)
         throw new HTTPException(404, {

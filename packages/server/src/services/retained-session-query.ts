@@ -13,7 +13,6 @@ import {
   type SidebarSessionLimits,
   type SidebarSessionSnapshot,
 } from "@yep-anywhere/shared/sidebar-snapshot";
-import { realpathSync } from "node:fs";
 import { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { NotificationService } from "../notifications/NotificationService.js";
 import { resolveInboxLineage } from "./inbox-lineage.js";
@@ -161,23 +160,14 @@ export class RetainedSessionQuery {
     try {
       const metadata = deps.sessionMetadataService,
         seen = deps.notificationService;
-      const file = service.queryDatabase.prepare("PRAGMA database_list");
-      let databaseFile: string | undefined;
-      try {
-        databaseFile = file
-          .all<{ name: string; file: string }>()
-          .find((r) => r.name === "main")?.file;
-      } finally {
-        file.finalize();
-      }
-      const sameFile = (path: string) =>
-        !!databaseFile && realpathSync(path) === realpathSync(databaseFile);
+      const storesTogether = (
+        store: SessionMetadataService | NotificationService,
+      ) => store.sharesDatabaseFile(service.queryDatabase);
       if (
         (!metadata ||
           (metadata instanceof SessionMetadataService &&
-            sameFile(metadata.getFilePath()))) &&
-        (!seen ||
-          (seen instanceof NotificationService && sameFile(seen.getFilePath())))
+            storesTogether(metadata))) &&
+        (!seen || (seen instanceof NotificationService && storesTogether(seen)))
       ) {
         this.checkpointSignature = JSON.stringify([
           Boolean(metadata),

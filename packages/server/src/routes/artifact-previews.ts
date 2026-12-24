@@ -79,10 +79,10 @@ export function createArtifactPreviewRoutes(deps: {
       return;
     return lease;
   }
-  function policy(c: Context, requestedPath: string) {
+  async function policy(c: Context, requestedPath: string) {
     if (!c.req.param("sessionId"))
       return { policy: deps.policy, hostPath: requestedPath };
-    const scoped = deps.scope(c, requestedPath);
+    const scoped = await deps.scope(c, requestedPath);
     if ("status" in scoped) return;
     return {
       policy: createLocalResourcePathPolicy({
@@ -123,7 +123,7 @@ export function createArtifactPreviewRoutes(deps: {
     }
     if (!isAbsolute(requestedPath))
       return c.json({ error: "Path must be absolute" }, 400);
-    const scoped = policy(c, requestedPath);
+    const scoped = await policy(c, requestedPath);
     if (!scoped) return c.json({ error: "Session not found" }, 404);
     const allowed = await scoped.policy.resolveAllowedFilePath(scoped.hostPath);
     if (!allowed.ok) return c.json({ error: allowed.error }, allowed.status);
@@ -230,7 +230,7 @@ export function createArtifactPreviewRoutes(deps: {
     c.req.raw.signal.addEventListener("abort", stopPending, { once: true });
     if (c.req.raw.signal.aborted) stopPending();
     try {
-      const scoped = policy(c, lease.requestedPath);
+      const scoped = await policy(c, lease.requestedPath);
       if (!scoped) return c.json({ error: "Session unavailable" }, 403);
       const candidate = resolve(lease.root, path);
       if (!isPathInsideDirectory(candidate, lease.root))

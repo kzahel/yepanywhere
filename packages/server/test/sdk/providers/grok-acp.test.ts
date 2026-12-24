@@ -25,7 +25,7 @@ import {
   type ChildProcess,
   type ExecException,
 } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   afterAll,
@@ -613,14 +613,10 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
     promptNotifications = [];
     acpClientMock = vi.fn(() => new FakeACPClient());
 
-    // Mock fs for isInstalled / findGrokPath to always succeed in these tests
-    vi.doMock("node:fs", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:fs")>();
-      return {
-        ...actual,
-        existsSync: (p: string) => p.includes("grok") || actual.existsSync(p),
-      };
-    });
+    // Mock existence for isInstalled / findGrokPath to always succeed in these tests
+    vi.doMock("../../../src/utils/pathExists.js", () => ({
+      pathExists: async (p: string) => p.includes("grok") || existsSync(p),
+    }));
 
     // Mock the ACP client module used by grok-acp (relative import)
     vi.doMock(

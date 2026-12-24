@@ -46,8 +46,7 @@ import { nativeStorageScope } from "./native-storage-scope.js";
 
 import { exec, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -80,6 +79,7 @@ import {
   modelCatalogError,
 } from "./model-catalog-status.js";
 import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
+import { pathExists } from "../../utils/pathExists.js";
 import { selectCommandLookupTarget } from "../cli-detection.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
@@ -342,7 +342,7 @@ export interface GrokACPProviderConfig {
   /** Test seam for deterministic ACP client injection. */
   createClient?: () => ACPClient;
   /** Test seam for deterministic install detection. */
-  pathExists?: (path: string) => boolean;
+  pathExists?: (path: string) => boolean | Promise<boolean>;
 }
 
 /**
@@ -374,7 +374,7 @@ export class GrokACPProvider implements AgentProvider {
 
   private readonly grokPath?: string;
   private readonly createClient: () => ACPClient;
-  private readonly pathExists: (path: string) => boolean;
+  private readonly pathExists: (path: string) => boolean | Promise<boolean>;
   private ambientXaiApiKey: string | undefined;
   private useAmbientXaiApiKey = false;
   private modelCache: ModelInfo[] | undefined;
@@ -386,7 +386,7 @@ export class GrokACPProvider implements AgentProvider {
   constructor(config: GrokACPProviderConfig = {}) {
     this.grokPath = config.grokPath;
     this.createClient = config.createClient ?? (() => new ACPClient());
-    this.pathExists = config.pathExists ?? existsSync;
+    this.pathExists = config.pathExists ?? pathExists;
   }
 
   setAmbientXaiApiKey(apiKey: string | undefined): void {
@@ -443,16 +443,8 @@ export class GrokACPProvider implements AgentProvider {
     }
 
     const authPath = join(this.getGrokHome(), "auth.json");
-    if (!existsSync(authPath)) {
-      return {
-        installed: true,
-        authenticated: false,
-        enabled: false,
-      };
-    }
-
     try {
-      const rawAuth: unknown = JSON.parse(readFileSync(authPath, "utf-8"));
+      const rawAuth: unknown = JSON.parse(await readFile(authPath, "utf-8"));
       const profile = this.findAuthenticatedProfile(rawAuth);
       if (!profile) {
         return {
@@ -507,7 +499,7 @@ export class GrokACPProvider implements AgentProvider {
     let rawCache: unknown;
     try {
       rawCache = JSON.parse(
-        readFileSync(join(this.getGrokHome(), "models_cache.json"), "utf-8"),
+        await readFile(join(this.getGrokHome(), "models_cache.json"), "utf-8"),
       );
     } catch {
       rawCache = undefined;
@@ -1689,12 +1681,12 @@ export class GrokACPProvider implements AgentProvider {
    */
   private async findGrokPath(): Promise<string | null> {
     if (this.grokPath) {
-      return this.pathExists(this.grokPath) ? this.grokPath : null;
+      return (await this.pathExists(this.grokPath)) ? this.grokPath : null;
     }
 
     const home = homedir();
     const preferred = join(this.getGrokHome(), "bin", "grok");
-    if (this.pathExists(preferred)) {
+    if (await this.pathExists(preferred)) {
       return preferred;
     }
 
@@ -1706,7 +1698,7 @@ export class GrokACPProvider implements AgentProvider {
     ];
 
     for (const path of commonPaths) {
-      if (this.pathExists(path)) {
+      if (await this.pathExists(path)) {
         return path;
       }
     }
@@ -1715,7 +1707,7 @@ export class GrokACPProvider implements AgentProvider {
       const { stdout } = await execAsync(whichCommand("grok"), {
         encoding: "utf-8",
       });
-      const result = selectCommandLookupTarget(
+      const result = await selectCommandLookupTarget(
         stdout,
         "direct",
         process.platform,

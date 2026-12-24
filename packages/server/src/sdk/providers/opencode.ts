@@ -14,7 +14,7 @@ import { nativeStorageScope } from "./native-storage-scope.js";
 
 import { type ChildProcess, exec } from "node:child_process";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
-import { existsSync } from "node:fs";
+import { pathExists } from "../../utils/pathExists.js";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { realpath } from "node:fs/promises";
@@ -560,8 +560,8 @@ export class OpenCodeProvider implements AgentProvider {
     if (options.publicSessionId && !options.resumeSessionId) {
       const namespace = await this.getNewSessionNamespace(options.cwd);
       if (
-        !existsSync(join(namespace.storageScope, "opencode.db")) &&
-        !existsSync(join(namespace.storageScope, "storage", "session"))
+        !(await pathExists(join(namespace.storageScope, "opencode.db"))) &&
+        !(await pathExists(join(namespace.storageScope, "storage", "session")))
       ) {
         stopOpenCodeProcess(serverProcess);
         return this.errorSession(
@@ -1890,7 +1890,7 @@ export class OpenCodeProvider implements AgentProvider {
    */
   private async findOpenCodePath(): Promise<string | null> {
     // Use configured path if provided
-    if (this.opencodePath && existsSync(this.opencodePath)) {
+    if (this.opencodePath && (await pathExists(this.opencodePath))) {
       return this.opencodePath;
     }
 
@@ -1905,7 +1905,7 @@ export class OpenCodeProvider implements AgentProvider {
     ];
 
     for (const path of commonPaths) {
-      if (existsSync(path)) {
+      if (await pathExists(path)) {
         return path;
       }
     }

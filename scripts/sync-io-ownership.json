@@ -38,26 +38,6 @@
       "count": 1,
       "reason": "Synchronous directory dev/ino lookup used to avoid symlink cycles while traversing project paths."
     },
-    "packages/server/src/routes/onboarding.ts::loadOnboardingState::existsSync": {
-      "count": 1,
-      "reason": "Legacy synchronous existence check for the small onboarding state file in dataDir."
-    },
-    "packages/server/src/routes/onboarding.ts::loadOnboardingState::readFileSync": {
-      "count": 1,
-      "reason": "Legacy synchronous read of the small onboarding state file in dataDir."
-    },
-    "packages/server/src/routes/onboarding.ts::saveOnboardingState::writeFileSync": {
-      "count": 1,
-      "reason": "Legacy synchronous write of the small onboarding state file during one-time onboarding."
-    },
-    "packages/server/src/routes/session-path-scope.ts::createSessionPathScopeResolver::existsSync": {
-      "count": 1,
-      "reason": "Synchronous existence probe when resolving a session's accessible filesystem scope."
-    },
-    "packages/server/src/routes/sessionApps.ts::sessionAppBrokerSocket::existsSync": {
-      "count": 1,
-      "reason": "Synchronous check for the local sandbox port-broker socket path when routing session apps."
-    },
     "packages/server/src/routes/version.ts::computeCurrentVersionInfo::readFileSync": {
       "count": 1,
       "reason": "Cached once-per-process package.json version read for /api/version."
@@ -74,73 +54,25 @@
       "count": 1,
       "reason": "Synchronous binary stat invoked by routes/providers.ts to invalidate cached Antigravity catalog entries after agy updates."
     },
-    "packages/server/src/sdk/providers/claude.ts::ClaudeProvider.getAuthStatus::existsSync": {
-      "count": 1,
-      "reason": "Legacy synchronous existence check for Claude credentials file during provider auth status checks."
-    },
-    "packages/server/src/sdk/providers/claude.ts::ClaudeProvider.getAuthStatus::readFileSync": {
-      "count": 1,
-      "reason": "Legacy synchronous read of Claude credentials file during provider auth status checks."
-    },
-    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.constructor::existsSync": {
-      "count": 1,
-      "reason": "Default injected existsSync callback stored on GrokACPProvider for credential/binary checks."
-    },
-    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.getAuthStatus::existsSync": {
-      "count": 1,
-      "reason": "Legacy synchronous existence check for Grok auth configuration during provider status checks."
-    },
-    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.getAuthStatus::readFileSync": {
-      "count": 1,
-      "reason": "Legacy synchronous read of Grok auth configuration during provider status checks."
-    },
-    "packages/server/src/sdk/providers/grok-acp.ts::GrokACPProvider.getAvailableModels::readFileSync": {
-      "count": 1,
-      "reason": "Legacy synchronous read of Grok model configuration file when resolving available models."
-    },
-    "packages/server/src/sdk/providers/opencode.ts::OpenCodeProvider.findOpenCodePath::existsSync": {
-      "count": 2,
-      "reason": "Legacy synchronous binary path probes when locating the OpenCode executable."
-    },
-    "packages/server/src/sdk/providers/opencode.ts::OpenCodeProvider.startSession::existsSync": {
-      "count": 2,
-      "reason": "Legacy synchronous binary existence checks when starting an OpenCode session."
-    },
-    "packages/server/src/services/retained-session-query.ts::sameFile::realpathSync": {
-      "count": 2,
-      "reason": "Legacy synchronous canonical path comparison for retained session query file matching."
-    },
-    "packages/server/src/sessions/antigravity-metadata.ts::isAntigravityModelProbeCwd::realpathSync": {
-      "count": 2,
-      "reason": "Legacy synchronous realpath check filtering Antigravity model-probe working directories."
-    },
     "packages/server/src/sessions/antigravity-subagent-links.ts::readAntigravityTranscriptPositionSync::realpathSync": {
       "count": 4,
-      "reason": "Legacy synchronous realpath confinement checks while reading Antigravity subagent transcript position."
+      "reason": "Confinement checks for a steer's transcript position, read in the same step as the synchronous steer submission so no provider write falls between them."
     },
     "packages/server/src/sessions/antigravity-subagent-links.ts::readAntigravityTranscriptPositionSync::statSync": {
       "count": 1,
-      "reason": "Legacy synchronous stat check for Antigravity subagent transcript position."
+      "reason": "Size and identity of the transcript in the same step as the synchronous steer submission, so no provider write falls between them."
     },
     "packages/server/src/sessions/antigravity-summaries.ts::antigravityWatchOptions::realpathSync": {
       "count": 1,
       "reason": "One-time Antigravity store root realpath resolution when constructing watch options."
     },
-    "packages/server/src/sessions/catalog-adapters/antigravity-catalog-adapter.ts::AntigravitySessionCatalogAdapter.ownsPath::realpathSync": {
-      "count": 2,
-      "reason": "Legacy synchronous realpath comparison in Antigravity catalog path-ownership check."
-    },
-    "packages/server/src/watcher/FileWatcher.ts::FileWatcher.emitEvent::existsSync": {
-      "count": 1,
-      "reason": "Legacy synchronous existence check inside FileWatcher event emission callback."
-    },
     "packages/server/src/watcher/FileWatcher.ts::FileWatcher.emitEvent::statSync": {
       "count": 1,
-      "reason": "Legacy synchronous stat check inside FileWatcher event emission callback."
+      "reason": "One debounced stat per changed file. The fingerprint comparison, its update and the event stay one step, so a rescan or a second event cannot interleave and publish an older state."
     },
     "packages/server/src/watcher/FileWatcher.ts::FileWatcher.refreshFileWatches::lstatSync": {
       "count": 1,
-      "reason": "Legacy synchronous lstat check when refreshing individual file watches."
+      "reason": "Identity of a fixed, small set of files, taken in the same step that installs each native watch so a replaced file is not missed."
     },
     "packages/server/src/watcher/ProviderSessionWatcherRegistry.ts::ProviderSessionWatcherRegistry.constructor::existsSync": {
       "count": 1,

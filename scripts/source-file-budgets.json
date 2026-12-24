@@ -85,10 +85,10 @@
       "maxLines": 2934
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2388
+      "maxLines": 2385
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
-      "maxLines": 1852
+      "maxLines": 1844
     },
     "packages/server/src/sdk/providers/opencode.ts": {
       "maxLines": 1933

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import {
@@ -71,13 +70,13 @@ export class AntigravitySessionCatalogAdapter
     );
   }
 
-  ownsPath(path: string): boolean {
+  async ownsPath(path: string): Promise<boolean> {
     if (storeOwnsCandidate(this.storeKey, path)) return true;
     try {
-      const physicalRoot = realpathSync(this.storeKey);
+      const physicalRoot = await realpath(this.storeKey);
       if (storeOwnsCandidate(physicalRoot, path)) return true;
       try {
-        const physicalPath = realpathSync(path);
+        const physicalPath = await realpath(path);
         return (
           storeOwnsCandidate(this.storeKey, physicalPath) ||
           storeOwnsCandidate(physicalRoot, physicalPath)
@@ -116,7 +115,7 @@ export class AntigravitySessionCatalogAdapter
         .map((root) => CONVERSATION_FILE.exec(relative(root, path))?.[1])
         .find((name) => name && ANTIGRAVITY_SESSION_ID.test(name));
       if (id) ids.add(id);
-      else if (this.ownsPath(path)) return undefined;
+      else if (await this.ownsPath(path)) return undefined;
     }
     return ids.size ? [...ids] : undefined;
   }
@@ -239,7 +238,7 @@ export class AntigravitySessionCatalogAdapter
     if (
       !metadata ||
       metadata.isChild ||
-      isAntigravityModelProbeCwd(metadata.cwd)
+      (await isAntigravityModelProbeCwd(metadata.cwd))
     )
       return undefined;
     if (!isWithinScanMode(context.mode, metadata.updatedAtMs))

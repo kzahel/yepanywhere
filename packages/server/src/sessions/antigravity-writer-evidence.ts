@@ -101,7 +101,7 @@ export async function resolveAntigravityObservedWrite(
   if (
     !metadata ||
     metadata.isChild ||
-    isAntigravityModelProbeCwd(metadata.cwd) ||
+    (await isAntigravityModelProbeCwd(metadata.cwd)) ||
     signal.aborted
   )
     return null;

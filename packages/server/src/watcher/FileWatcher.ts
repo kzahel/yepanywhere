@@ -866,9 +866,14 @@ export class FileWatcher {
     // Determine change type
     let changeType: FileChangeType;
     let fingerprint: FileFingerprint | undefined;
-    const fileExists = fs.existsSync(fullPath);
+    let stats: fs.Stats | undefined;
+    try {
+      stats = fs.statSync(fullPath);
+    } catch {
+      // An unreadable path is a missing one.
+    }
 
-    if (!fileExists) {
+    if (!stats) {
       if (this.knownFileFingerprints.has(fullPath)) {
         changeType = "delete";
         this.knownFileFingerprints.delete(fullPath);
@@ -880,15 +885,9 @@ export class FileWatcher {
         return;
       }
     } else {
-      try {
-        const stats = fs.statSync(fullPath);
-        fingerprint = { mtimeMs: stats.mtimeMs, size: stats.size };
-        if (stats.isDirectory()) this.knownDirectories.add(fullPath);
-        else this.knownDirectories.delete(fullPath);
-      } catch {
-        // File disappeared between existsSync and statSync
-        return;
-      }
+      fingerprint = { mtimeMs: stats.mtimeMs, size: stats.size };
+      if (stats.isDirectory()) this.knownDirectories.add(fullPath);
+      else this.knownDirectories.delete(fullPath);
 
       if (this.knownFileFingerprints.has(fullPath)) {
         const previousFingerprint = this.knownFileFingerprints.get(fullPath);

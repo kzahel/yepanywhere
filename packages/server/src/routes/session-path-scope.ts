@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
@@ -7,6 +6,7 @@ import type { SessionMetadataService } from "../metadata/index.js";
 import { decodeProjectId } from "../projects/paths.js";
 import { sandboxPrivateTempDirs } from "../session-sandbox.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
+import { pathExists } from "../utils/pathExists.js";
 
 /**
  * A path as one session named it, resolved on the host, with the files the
@@ -24,7 +24,7 @@ export type SessionPathScopeResolver = (
   /** Retained source-session identity; the caller must first authorize it. */
   sessionId?: string,
   authorizedProjectId?: UrlProjectId,
-) => SessionPathScope | { status: 404; error: string };
+) => Promise<SessionPathScope | { status: 404; error: string }>;
 
 /** `path` under `root`, re-rooted at `hostRoot`; null when it is not under it. */
 function reroot(path: string, root: string, hostRoot: string): string | null {
@@ -51,7 +51,7 @@ export function createSessionPathScopeResolver(deps: {
   allowedPaths: () => string[];
   includeProjects: () => boolean;
 }): SessionPathScopeResolver {
-  return (
+  return async (
     c,
     requestedPath,
     sessionId = c.req.param("sessionId") ?? "",
@@ -89,9 +89,9 @@ export function createSessionPathScopeResolver(deps: {
         (reroot(expanded, "/tmp", temp.tempDir) ??
           reroot(expanded, "/var/tmp", temp.varTempDir))) ||
       expanded;
-    const tempRoots = temp
-      ? [temp.tempDir, temp.varTempDir].filter((dir) => existsSync(dir))
-      : [];
+    const tempRoots: string[] = [];
+    for (const dir of temp ? [temp.tempDir, temp.varTempDir] : [])
+      if (await pathExists(dir)) tempRoots.push(dir);
 
     if (principal?.kind !== "limited") {
       return {

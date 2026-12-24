@@ -44,6 +44,7 @@ import {
   profileSessionRelationships,
   type SessionRelationshipWriter,
 } from "../sessions/SessionRelationshipWriter.js";
+import { sharesDatabaseFile } from "../storage/database-file.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import {
   encodeMetadata,
@@ -1468,6 +1469,11 @@ export class SessionMetadataService {
     }
     this.dirtySessionIds.clear();
     this.workingSet.committed(sizes);
+  }
+
+  /** Whether this service's rows are in the file that `database` writes. */
+  sharesDatabaseFile(database: SqliteDatabase): boolean {
+    return sharesDatabaseFile(this.database, database);
   }
 
   /** Where session metadata is stored, for diagnostics. */

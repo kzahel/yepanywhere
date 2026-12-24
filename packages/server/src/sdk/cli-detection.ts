@@ -13,6 +13,7 @@ import {
   buildNpmCommandArgs,
   resolveNpmCommandTarget,
 } from "../utils/npmCommand.js";
+import { pathExists } from "../utils/pathExists.js";
 import { whichCommand } from "./which-command.js";
 import { fnmCodexPaths } from "./fnm-codex-discovery.js";
 import { getCliInstallationService } from "./cli-installation-context.js";
@@ -242,20 +243,19 @@ export type CommandLookupLaunchMode = "direct" | "shell";
  * launch may also use command and batch shims. Extensionless npm shims are
  * POSIX shell scripts and are not safe candidates for either Windows mode.
  */
-export function selectCommandLookupTarget(
+export async function selectCommandLookupTarget(
   stdout: string,
   launchMode: CommandLookupLaunchMode,
   platform: NodeJS.Platform = process.platform,
-  fileExists: (path: string) => boolean = existsSync,
-): string | null {
-  const candidates = parseCommandLookupOutput(stdout).filter((path) =>
-    fileExists(path),
-  );
-  if (platform !== "win32") return candidates[0] ?? null;
-
+  fileExists: (path: string) => boolean | Promise<boolean> = pathExists,
+): Promise<string | null> {
   const compatibleExtension =
     launchMode === "direct" ? /\.(?:exe|com)$/i : /\.(?:exe|com|cmd|bat)$/i;
-  return candidates.find((path) => compatibleExtension.test(path)) ?? null;
+  for (const path of parseCommandLookupOutput(stdout)) {
+    if (platform === "win32" && !compatibleExtension.test(path)) continue;
+    if (await fileExists(path)) return path;
+  }
+  return null;
 }
 
 function dedupePathKey(path: string): string {

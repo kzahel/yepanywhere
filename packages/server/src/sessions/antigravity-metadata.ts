@@ -1,4 +1,4 @@
-import { realpathSync, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -36,13 +36,15 @@ function maxDefined(...values: Array<number | undefined>): number | undefined {
  * `tmpdir()` scratch directory because `agy acp` binds auth to `app-data-dir`.
  * Exclude those probes from discovery, external-write tracking, and reading.
  */
-export function isAntigravityModelProbeCwd(cwd: string): boolean {
+export async function isAntigravityModelProbeCwd(
+  cwd: string,
+): Promise<boolean> {
   if (!basename(cwd).startsWith(ANTIGRAVITY_MODEL_PROBE_PREFIX)) return false;
   const parent = resolve(dirname(cwd));
   const tempRoot = resolve(tmpdir());
   if (parent === tempRoot) return true;
   try {
-    return realpathSync(parent) === realpathSync(tempRoot);
+    return (await realpath(parent)) === (await realpath(tempRoot));
   } catch {
     return false;
   }

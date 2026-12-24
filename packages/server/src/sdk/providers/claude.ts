@@ -32,8 +32,13 @@ import {
   execFile,
   spawn,
 } from "node:child_process";
-import { constants, existsSync, readFileSync } from "node:fs";
-import { open as openFile, realpath, type FileHandle } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  open as openFile,
+  readFile,
+  realpath,
+  type FileHandle,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -651,16 +656,8 @@ export class ClaudeProvider implements AgentProvider {
     }
 
     const credentialsPath = join(homedir(), ".claude", ".credentials.json");
-    if (!existsSync(credentialsPath)) {
-      return this.withLoginCommand({
-        installed: true,
-        authenticated: false,
-        enabled: false,
-      });
-    }
-
     try {
-      const parsed = JSON.parse(readFileSync(credentialsPath, "utf-8")) as {
+      const parsed = JSON.parse(await readFile(credentialsPath, "utf-8")) as {
         claudeAiOauth?: {
           accessToken?: string;
           refreshToken?: string;

@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs";
 import { Hono } from "hono";
 import type { ArtifactServer } from "../artifacts/ArtifactServer.js";
 import { sandboxPortBrokerSocketPath } from "../session-sandbox.js";
 import type { Process } from "../supervisor/Process.js";
+import { pathExists } from "../utils/pathExists.js";
 
 type SessionProcessLookup = (sessionId: string) => Process | undefined;
 
@@ -11,9 +11,9 @@ type SessionProcessLookup = (sessionId: string) => Process | undefined;
  * when its live process is not firewalled or its broker is not running
  * (topics/session-sandbox-network-boundary.md § Inbound).
  */
-export function sessionAppBrokerSocket(
+export async function sessionAppBrokerSocket(
   process: Pick<Process, "pid" | "sandboxEnforcement"> | undefined,
-): string | null {
+): Promise<string | null> {
   const enforcement = process?.sandboxEnforcement;
   if (
     !process?.pid ||
@@ -23,7 +23,7 @@ export function sessionAppBrokerSocket(
     return null;
   }
   const socket = sandboxPortBrokerSocketPath(process.pid);
-  return existsSync(socket) ? socket : null;
+  return (await pathExists(socket)) ? socket : null;
 }
 
 /**
@@ -67,7 +67,9 @@ export function createSessionAppRoutes(deps: {
         );
       }
       const sessionId = c.req.param("sessionId");
-      if (!sessionAppBrokerSocket(deps.getProcessForSession(sessionId))) {
+      if (
+        !(await sessionAppBrokerSocket(deps.getProcessForSession(sessionId)))
+      ) {
         return c.json(
           {
             error:

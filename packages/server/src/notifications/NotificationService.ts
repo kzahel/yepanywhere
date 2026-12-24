@@ -1,5 +1,6 @@
 /** Session seen state is canonical per-row SQLite data, shared across tabs. */
 import * as path from "node:path";
+import { sharesDatabaseFile } from "../storage/database-file.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { SessionLastSeen } from "./session-last-seen.js";
@@ -22,7 +23,6 @@ export class NotificationService {
   /** One listener per collection-query owner, removed on owner retirement. */
   private readonly changeListeners = new Set<(sessionId: string) => void>();
   private readonly rows: SessionLastSeen;
-  private readonly filePath: string;
   private readonly legacyFilePath: string;
   constructor(private readonly options: NotificationServiceOptions) {
     const dataDir =
@@ -32,7 +32,6 @@ export class NotificationService {
         ".yep-anywhere",
       );
     this.rows = new SessionLastSeen(options.database);
-    this.filePath = path.join(dataDir, "discovery.sqlite");
     this.legacyFilePath = path.join(dataDir, "notifications.json");
   }
   subscribeChanges(listener: (sessionId: string) => void): () => void {
@@ -83,8 +82,9 @@ export class NotificationService {
     if (this.options.database.transaction(() => this.rows.remove(sessionId)))
       this.changed(sessionId);
   }
-  getFilePath(): string {
-    return this.filePath;
+  /** Whether this service's rows are in the file that `database` writes. */
+  sharesDatabaseFile(database: SqliteDatabase): boolean {
+    return sharesDatabaseFile(this.options.database, database);
   }
   /** Every mutation resolves after its synchronous commit; nothing is deferred. */
   async flush(): Promise<void> {}

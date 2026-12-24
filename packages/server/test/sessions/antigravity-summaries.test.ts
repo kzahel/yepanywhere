@@ -1004,7 +1004,9 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       dir: f.cliDir,
       files: ["conversation_summaries.db", "conversation_summaries.db-wal"],
     });
-    expect(antigravityAdapter.ownsPath(`${f.dbPath}-wal`)).toBe(true);
+    await expect(antigravityAdapter.ownsPath(`${f.dbPath}-wal`)).resolves.toBe(
+      true,
+    );
 
     let baselineReady!: () => void;
     const baseline = new Promise<void>((resolve) => {

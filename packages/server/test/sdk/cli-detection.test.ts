@@ -69,34 +69,34 @@ describe("command lookup output", () => {
     ).toEqual(["/opt/homebrew/bin/pi", "/usr/local/bin/pi"]);
   });
 
-  it("selects a Windows command shim only for shell-owned launches", () => {
+  it("selects a Windows command shim only for shell-owned launches", async () => {
     const output = "C:\\npm\\codex\r\nC:\\npm\\codex.cmd\r\n";
     const exists = () => true;
 
-    expect(selectCommandLookupTarget(output, "shell", "win32", exists)).toBe(
-      "C:\\npm\\codex.cmd",
-    );
     expect(
-      selectCommandLookupTarget(output, "direct", "win32", exists),
+      await selectCommandLookupTarget(output, "shell", "win32", exists),
+    ).toBe("C:\\npm\\codex.cmd");
+    expect(
+      await selectCommandLookupTarget(output, "direct", "win32", exists),
     ).toBeNull();
   });
 
-  it("selects a native Windows executable for shell-free launches", () => {
+  it("selects a native Windows executable for shell-free launches", async () => {
     const output =
       "C:\\npm\\grok\r\nC:\\npm\\grok.cmd\r\nC:\\bin\\grok.exe\r\n";
 
     expect(
-      selectCommandLookupTarget(output, "direct", "win32", () => true),
+      await selectCommandLookupTarget(output, "direct", "win32", () => true),
     ).toBe("C:\\bin\\grok.exe");
   });
 
-  it("keeps the first existing POSIX candidate for either launch mode", () => {
+  it("keeps the first existing POSIX candidate for either launch mode", async () => {
     const output = "/stale/codex\n/usr/local/bin/codex\n";
     const exists = (path: string) => path.startsWith("/usr/local");
 
-    expect(selectCommandLookupTarget(output, "shell", "linux", exists)).toBe(
-      "/usr/local/bin/codex",
-    );
+    expect(
+      await selectCommandLookupTarget(output, "shell", "linux", exists),
+    ).toBe("/usr/local/bin/codex");
   });
 });
 

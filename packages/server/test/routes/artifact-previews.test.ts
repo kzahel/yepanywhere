@@ -63,7 +63,7 @@ function mount(maxViewerBytes?: number) {
   });
   previews = createArtifactPreviewRoutes({
     policy: createLocalResourcePathPolicy({ allowedPaths: () => allowed }),
-    scope: (_c, path) => ({
+    scope: async (_c, path) => ({
       hostPath: path,
       allowedPaths: () => allowed,
       includeProjects: () => false,

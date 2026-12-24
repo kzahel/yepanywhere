@@ -72,7 +72,7 @@ describe("?w= thumbnails on image routes", () => {
         includeProjects: () => false,
         scanner,
         // Stands in for a sandbox whose /tmp is a private directory.
-        scope: (_c, path) =>
+        scope: async (_c, path) =>
           path.startsWith("/tmp/private/")
             ? {
                 hostPath: join(projectPath, path.slice("/tmp/private/".length)),

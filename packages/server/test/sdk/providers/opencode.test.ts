@@ -7,6 +7,7 @@
  */
 
 import { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -91,14 +92,9 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
       };
     });
 
-    vi.doMock("node:fs", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:fs")>();
-      return {
-        ...actual,
-        existsSync: (p: string) =>
-          p.includes("opencode") || actual.existsSync(p),
-      };
-    });
+    vi.doMock("../../../src/utils/pathExists.js", () => ({
+      pathExists: async (p: string) => p.includes("opencode") || existsSync(p),
+    }));
 
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -190,11 +186,9 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
   });
 
   it("returns error iterator immediately when opencode binary is not found", async () => {
-    vi.doMock("node:fs", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:fs")>();
-      // existsSync returns false for everything → binary not found
-      return { ...actual, existsSync: () => false };
-    });
+    vi.doMock("../../../src/utils/pathExists.js", () => ({
+      pathExists: async () => false,
+    }));
 
     // Also make exec (which command) fail
     vi.doMock("node:child_process", async (importOriginal) => {

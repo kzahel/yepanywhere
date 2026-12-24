@@ -183,7 +183,7 @@ async function resolveOriginal(
     canonicalizeManagedAttachmentPath(item.filePath, deps.storagePolicy.dataDir)
   )
     return;
-  const scoped = deps.scope(c, item.filePath, item.sessionId, projectId);
+  const scoped = await deps.scope(c, item.filePath, item.sessionId, projectId);
   if ("status" in scoped) return;
   const policy = createLocalResourcePathPolicy({
     ...scoped,

@@ -162,7 +162,7 @@ export class AntigravitySessionReader implements ISessionReader {
         summaryBulkLimit,
       });
       return metadata &&
-        !isAntigravityModelProbeCwd(metadata.cwd) &&
+        !(await isAntigravityModelProbeCwd(metadata.cwd)) &&
         (await realpath(metadata.cwd)) === (await realpath(this.projectPath))
         ? metadata
         : null;

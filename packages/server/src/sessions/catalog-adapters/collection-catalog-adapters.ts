@@ -391,8 +391,11 @@ export async function collectionCatalogAdapters(
   if (changedPaths) {
     // Native stores own their changed paths. File readers reconcile the rest.
     const native = nativeCatalogAdapters(deps.getCatalogFamilies(), deps);
-    const contains = (store: NativeSessionCatalogAdapter, path: string) => {
-      if (store.ownsPath?.(path)) return true;
+    const contains = async (
+      store: NativeSessionCatalogAdapter,
+      path: string,
+    ) => {
+      if (await store.ownsPath?.(path)) return true;
       const child = relative(store.storeKey, path);
       return (
         child !== ".." &&
@@ -400,20 +403,22 @@ export async function collectionCatalogAdapters(
         !isAbsolute(child)
       );
     };
-    const filePaths = new Set(
-      [...changedPaths].filter(
-        (path) => !native.some((store) => contains(store, path)),
-      ),
-    );
+    const changedStores = new Set<NativeSessionCatalogAdapter>();
+    const filePaths = new Set(changedPaths);
+    for (const path of changedPaths) {
+      for (const store of native) {
+        if (!(await contains(store, path))) continue;
+        changedStores.add(store);
+        filePaths.delete(path);
+      }
+    }
     const storeId = (
       store: Pick<NativeSessionCatalogAdapter, "catalogFamily" | "storeKey">,
     ) => JSON.stringify([store.catalogFamily, store.storeKey]);
     // A point update to a store never read whole would accept it as complete.
     const accepted = new Set(sources.map(storeId));
     const affected = native
-      .filter((store) =>
-        [...changedPaths].some((path) => contains(store, path)),
-      )
+      .filter((store) => changedStores.has(store))
       .map((store) =>
         lookup && accepted.has(storeId(store))
           ? (store.forChangedPaths?.(changedPaths, previousRows) ?? store)
