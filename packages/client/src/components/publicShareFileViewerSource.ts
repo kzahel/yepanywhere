@@ -9,7 +9,7 @@ import {
   fetchPublicShareRawFileBlob,
 } from "../lib/publicShareFiles";
 import { fetchPublicShareJsonViaRelay } from "../lib/publicShareRelay";
-import type { FileViewerSource } from "./FileViewer";
+import type { FileViewerSource } from "../lib/fileViewerTypes";
 
 function rewriteRenderedMarkdownHtml(
   html: string,

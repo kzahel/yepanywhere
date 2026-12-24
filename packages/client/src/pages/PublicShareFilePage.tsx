@@ -3,7 +3,7 @@ import filePageStyles from "./FilePageLayout.module.css";
 import { DEFAULT_RELAY_URL, normalizeRelayUrl } from "@yep-anywhere/shared";
 import { useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { FileViewerSource } from "../components/FileViewer";
+import type { FileViewerSource } from "../lib/fileViewerTypes";
 import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { createPublicShareFileViewerSource } from "../components/publicShareFileViewerSource";
 import { Banner } from "../components/ui/Banner";

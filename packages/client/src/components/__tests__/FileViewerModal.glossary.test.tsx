@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicShareProvider } from "../../contexts/PublicShareContext";
 import { I18nProvider } from "../../i18n";
-import type { FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../../lib/fileViewerTypes";
 import { FileViewerModal } from "../FilePathLink";
 
 const boundaryCalls = vi.hoisted(() => [] as string[]);

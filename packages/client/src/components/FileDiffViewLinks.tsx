@@ -7,7 +7,7 @@ import type { useFileVersionControl } from "../hooks/useFileVersionControl";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
 import { toBrowserAppHref } from "../lib/appHref";
-import type { FileViewerMode } from "./FileViewer";
+import type { FileViewerMode } from "../lib/fileViewerTypes";
 import styles from "./FileDiffViewLinks.module.css";
 
 export type FileViewSelection = "source" | GitFileDiffMode;

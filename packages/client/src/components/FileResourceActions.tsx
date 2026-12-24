@@ -40,8 +40,6 @@ import {
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from "./ui/Menu";
 import styles from "./FileResourceActions.module.css";
 
-export type FileViewPresentation = "preview" | "source";
-
 export function supportsSourceAndPreview(
   filePath: string,
   renderMarkdown = false,

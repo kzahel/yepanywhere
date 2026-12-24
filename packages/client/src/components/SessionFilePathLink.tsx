@@ -1,7 +1,7 @@
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { getProjectRelativePath, makeDisplayPath } from "../lib/text";
 import { FilePathCopyButton, FilePathLink } from "./FilePathLink";
-import type { FileViewerMode } from "./FileViewer";
+import type { FileViewerMode } from "../lib/fileViewerTypes";
 import { FilePathDisplay } from "./ui/FilePathDisplay";
 
 export function SessionFilePathLink({

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { FileViewerSource } from "../../src/components/FileViewer";
+import type { FileViewerSource } from "../../src/lib/fileViewerTypes";
 import { LinkedFileViewer } from "../../src/components/LinkedFileViewer";
 import {
   type LocalMediaSource,

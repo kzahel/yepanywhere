@@ -45,28 +45,3 @@ export function annotateHighlightedHtmlLines(
     return `<span class="${classes}" data-line="${actualLine}"${marks}>`;
   });
 }
-
-function getTargetTopWithinContainer(
-  container: HTMLElement,
-  target: HTMLElement,
-): number {
-  const containerRect = container.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  return targetRect.top - containerRect.top + container.scrollTop;
-}
-
-export function getFileViewerTargetScrollTop(
-  container: HTMLElement,
-  target: HTMLElement,
-): number {
-  if (container.scrollHeight <= container.clientHeight) {
-    return 0;
-  }
-  const targetTop = getTargetTopWithinContainer(container, target);
-  const leadIn = container.clientHeight * 0.1;
-  const maxScrollTop = Math.max(
-    0,
-    container.scrollHeight - container.clientHeight,
-  );
-  return Math.max(0, Math.min(maxScrollTop, targetTop - leadIn));
-}

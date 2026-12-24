@@ -21,7 +21,7 @@ import type { YaSourceRuntime } from "../../lib/sourceRuntime";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { FakeSourceTransport } from "../../lib/transport";
-import type { FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../../lib/fileViewerTypes";
 import { FilePathLink, FileViewerModal } from "../FilePathLink";
 import { SessionViewerProvider } from "../SessionManagedViewer";
 

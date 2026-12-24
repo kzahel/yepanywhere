@@ -60,18 +60,19 @@ import {
   getPathBasename,
   getProjectRelativeFilePath,
 } from "../lib/text";
-import {
-  FileViewer,
-  type FileViewerMode,
-  type FileViewerSource,
-} from "./FileViewer";
+import type {
+  FileViewerModalProps,
+  FileViewerMode,
+  FileViewerSource,
+  FileViewPresentation,
+} from "../lib/fileViewerTypes";
+import { FileViewer } from "./FileViewer";
 import {
   buildProjectFileViewUrl,
   FileDiffViewLinks,
   FileDiffLinkCluster,
 } from "./FileDiffViewLinks";
 import {
-  type FileViewPresentation,
   type ResourceDownload,
   supportsSourceAndPreview,
   localSourceTarget,
@@ -590,38 +591,6 @@ export const FilePathLink = memo(function FilePathLink({
     </>
   );
 });
-
-/**
- * Modal wrapper for FileViewer.
- */
-export type FileViewerModalProps = {
-  nestedViewer?: boolean;
-  quoteReply?: ReturnType<typeof useQuoteReply>;
-  projectId: string;
-  filePath: string;
-  lineNumber?: number;
-  lineEnd?: number;
-  viewMode?: FileViewerMode;
-  diffMode?: GitFileDiffMode;
-  initialPresentation?: FileViewPresentation;
-  source?: FileViewerSource;
-  openInNewTabUrl?: string | null;
-  /** The publishing modal's navigation, for the copy a session host renders. */
-  onNavigateFile?: (filePath: string) => void;
-} & (
-  | {
-      managedViewerId: string;
-      inactive?: boolean;
-      rightPane?: boolean;
-      onClose?: never;
-    }
-  | {
-      managedViewerId?: never;
-      inactive?: never;
-      rightPane?: never;
-      onClose: () => void;
-    }
-);
 
 function PublishedFileViewerModal(props: FileViewerModalProps) {
   return <FileViewerModal {...props} />;

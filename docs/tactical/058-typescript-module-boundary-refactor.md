@@ -355,6 +355,7 @@ and props stable.
 | 2.56 | Done 2026-12-24 | `MessageInputToolbar.tsx` browser-debug control and hide popover | Move the two standalone controls at the top of the file into their own modules. | Move-only: `ComposerToolbarBrowserDebug.tsx`, `ComposerToolbarHidePopover.tsx` and the marker type both use, in `composerToolbarPlacement.ts`. 3,771 -> 3,465 lines. |
 | 2.57 | Done 2026-12-24 | `MessageInputToolbar.tsx` status and help readouts | Move the view's status ages, context usage, `/btw`, transcript search and shortcuts help into components. | Move-only: five `ComposerToolbar*.tsx` components and the action prop types in `composerToolbarActions.ts`. 3,465 -> 2,786 lines; view complexity 199 -> 184. |
 | 2.58 | Done 2026-12-24 | `MessageInputToolbar.tsx` view regions | Split what is left of `MessageInputToolbarView` into a component per region: session options, microphone, delivery actions, Project Queue buttons and the overflow menu. | Move-only: five `ComposerToolbar*.tsx` components; hooks and layout decisions stay in the view. 2,786 -> 1,921 lines; view complexity 184 -> 105. |
+| 2.59 | Done 2026-12-24 | `FileViewer.tsx` types, content helpers and comment components | Move everything above the `FileViewer` function except its props to modules of its own, and take the viewer out of the type-only import cycles. | Move-only: `lib/fileViewerTypes.ts`, `lib/fileViewerContent.ts`, `SessionFileCommentEditor.tsx` and `projectFileViewerSource.ts`. The function itself is byte-identical. `FileViewer.tsx` 2,404 -> 2,055 lines; client files in cycles 70 -> 65. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -514,6 +515,53 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.59 — File Viewer Types And Content Helpers (Landed 2026-12-24, this commit)
+
+First of three slices that take `FileViewer.tsx` under the size threshold.
+
+Moved from `packages/client/src/components/FileViewer.tsx`:
+- `FileViewerMode` and `FileViewerSource` -> new `lib/fileViewerTypes.ts`,
+  with `FileViewerModalProps` from `FilePathLink.tsx` and
+  `FileViewPresentation` from `FileResourceActions.tsx`. The viewer read the
+  modal's props from the file that renders the viewer, so moving only the
+  first two left the pair in a cycle.
+- `isImageFile`, `isHtmlLikeFile`, `getProjectPath`, `getContentStartLine`,
+  `getContentEndLine`, `getContentWindowLabel`, `fileCommentLocation`,
+  `sourceLineCommentAnchor`, `markdownSelectionAfterBlock`,
+  `versionedRawFileUrl` and `scrollToMarkdownFragment` -> new
+  `lib/fileViewerContent.ts`, with `getFileViewerTargetScrollTop` and its
+  private helper from `fileViewerLineHighlights.ts`. That file imports a
+  stylesheet, which a `lib/` module should not pull in.
+- `MarkdownInlineCommentHost` and `SessionFileCommentEditor` -> new
+  `components/SessionFileCommentEditor.tsx`.
+- `DEFAULT_FILE_VIEWER_SOURCE` -> new `components/projectFileViewerSource.ts`,
+  beside `publicShareFileViewerSource.ts`.
+
+Signature conversions (closure -> parameter):
+- None.
+
+Behavior changes:
+- None. The `FileViewer` function is byte-identical.
+
+Verification:
+- Tier 2, without the full `pnpm test`: the shared build, every part of
+  `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm i18n:scan` and 47
+  client file viewer, source editor, review comment, file link, media and
+  public share test files (376 passed).
+- Every added line that is not in the old files is an import, an `export`
+  keyword or a line the formatter wrapped after one.
+- Unminified builds of the normal and remote clients emit CSS files
+  byte-identical to `main`'s.
+- `pnpm cycles:report`: 70 -> 65 client files in cycles. `FileViewer.tsx`,
+  `FilePathLink.tsx` and their neighbors are in no group. The largest group
+  (43, around `api/client.ts`) is unchanged.
+- The full `pnpm test`, `pnpm test:e2e:sdk` and client E2E gate run once for
+  the series before it merges, under plan 210's execution discipline.
+
+Follow-ups recorded:
+- `getProjectPath` in `lib/fileViewerContent.ts` and in
+  `lib/projectViewerFilePath.ts` do the same thing. Keep the second.
 
 ### Slice 3.12b — Settings, Public-Share And Project Clients (Landed 2026-12-24, this commit)
 

@@ -1,8 +1,5 @@
 import { fileViewerFrameClassName } from "./fileViewerFrame";
-import {
-  annotateHighlightedHtmlLines,
-  getFileViewerTargetScrollTop,
-} from "./fileViewerLineHighlights";
+import { annotateHighlightedHtmlLines } from "./fileViewerLineHighlights";
 import {
   FileViewerSelectionActions,
   RefreshIcon,
@@ -15,13 +12,10 @@ import {
   FullscreenIcon,
   ExitFullscreenIcon,
 } from "./FileViewerActions";
-import {
-  fromUrlProjectId,
-  isUrlProjectId,
-  type FileContentResponse,
-  type FolderListingResponse,
-  type GitFileDiffMode,
-  type LocalResourceRef,
+import type {
+  FileContentResponse,
+  GitFileDiffMode,
+  LocalResourceRef,
 } from "@yep-anywhere/shared";
 import {
   type ComponentType,
@@ -30,7 +24,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -38,8 +31,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
-import { api } from "../api/client";
 import { projectRawFileApiPath } from "../api/fileClient";
 import { BackArrowIcon } from "./BackArrowIcon";
 import {
@@ -70,7 +61,26 @@ import {
   writeClipboardText,
   writeClipboardTextLater,
 } from "../lib/clipboard";
-import { getEmbeddedFileMediaBlob } from "../lib/embeddedFileMedia";
+import {
+  fileCommentLocation,
+  getContentEndLine,
+  getContentStartLine,
+  getContentWindowLabel,
+  getFileViewerTargetScrollTop,
+  getProjectPath,
+  isHtmlLikeFile,
+  isImageFile,
+  markdownSelectionAfterBlock,
+  scrollToMarkdownFragment,
+  sourceLineCommentAnchor,
+  versionedRawFileUrl,
+} from "../lib/fileViewerContent";
+import type {
+  FileViewerModalProps,
+  FileViewerMode,
+  FileViewerSource,
+  FileViewPresentation,
+} from "../lib/fileViewerTypes";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
 import { formatFileSize } from "../lib/formatFileSize";
 import { extractMarkdownSnippetsFromSelection } from "../lib/markdownSelectionCopy";
@@ -91,29 +101,25 @@ import { ShikiHtml } from "./ShikiHtml";
 import {
   SESSION_FILE_COMMENT_MODE_ATTR,
   sessionFileCommentDraftKey,
-  type SessionFileCommentDraft,
 } from "../lib/sessionFileComments";
 import {
   getAbsoluteFilePath,
   getProjectRelativeFilePath,
   getPathBasename,
   makeDisplayPath,
-  stripTrailingPathSeparators,
 } from "../lib/text";
 import { GitDiffBody } from "../pages/GitStatusDiffPreview";
-import { ReviewCommentEditor } from "../pages/ReviewCommentWindow";
 import {
-  ReviewCommentInlineLayout,
-  ReviewCommentSplitLayout,
-} from "../pages/ReviewCommentSplitLayout";
+  MarkdownInlineCommentHost,
+  SessionFileCommentEditor,
+} from "./SessionFileCommentEditor";
+import { ReviewCommentSplitLayout } from "../pages/ReviewCommentSplitLayout";
 import {
   LocalFileModal,
   LocalMediaModal,
-  type LocalMediaSource,
   useLocalResourceClick,
 } from "./LocalMediaModal";
 import { useLocalMediaInlinePreviews } from "./localMediaInlinePreviews";
-import { fetchMediaBlob } from "../lib/fetchMediaBlob";
 import {
   buildProjectFileViewUrl,
   FileDiffViewLinks,
@@ -122,11 +128,11 @@ import {
 import { FileRevisionLink } from "./FileRevisionLink";
 import { getLanguageFromPath } from "./fileViewerLanguage";
 import { FileViewerPathBreadcrumbs } from "./FileViewerPathBreadcrumbs";
+import { DEFAULT_FILE_VIEWER_SOURCE } from "./projectFileViewerSource";
 import { PublicFileShareButton } from "./PublicFileShareButton";
 import { PublicFileShareModal } from "./PublicFileShareModal";
 import {
   ResourceContextMenu,
-  type FileViewPresentation,
   supportsSourceAndPreview,
   localSourceTarget,
   useSaveResourceDownload,
@@ -145,7 +151,6 @@ import {
   MarkdownPreview,
   useFileViewerDensity,
 } from "./MarkdownPreview";
-import type { FileViewerModalProps } from "./FilePathLink";
 import { ViewerSelectAllButton } from "./ViewerSelectAllButton";
 import { ParagraphQuoteRail } from "./ParagraphQuoteRail";
 import { fileViewerWindowControlsFit } from "./fileViewerHeaderLayout";
@@ -153,46 +158,6 @@ import {
   FileViewerEmbeddedMedia,
   getEmbeddedMediaKind,
 } from "./FileViewerEmbeddedMedia";
-export interface FileViewerSource {
-  loadFile: (
-    projectId: string,
-    filePath: string,
-    highlight: boolean,
-    lineNumber?: number,
-    lineEnd?: number,
-    viewMode?: FileViewerMode,
-  ) => Promise<FileContentResponse>;
-  getRawFileUrl?: (
-    projectId: string,
-    filePath: string,
-    download: boolean,
-  ) => string | null;
-  /** Current metadata without content, for the reload button's hover check. */
-  statFile?: (
-    projectId: string,
-    filePath: string,
-  ) => Promise<FileContentResponse>;
-  fetchRawFileBlob?: (
-    fileData: FileContentResponse,
-    filePath: string,
-    download: boolean,
-  ) => Promise<Blob>;
-  createMediaSource?: (
-    fileData: FileContentResponse | null,
-  ) => LocalMediaSource | undefined;
-  transformRenderedMarkdownHtml?: (
-    html: string,
-    fileData: FileContentResponse,
-  ) => string;
-  /**
-   * One folder's entries, for clickable path segments. A public share's
-   * source never has this: its grant names files, not folders.
-   */
-  listFolder?: (
-    projectId: string,
-    folderPath: string,
-  ) => Promise<FolderListingResponse>;
-}
 
 export interface FileViewerProps {
   projectId: string;
@@ -231,322 +196,8 @@ export interface FileViewerProps {
   initialFolder?: string;
 }
 
-export type FileViewerMode = "full" | "range";
-
-/**
- * Check if file is an image.
- */
-function isImageFile(mimeType: string): boolean {
-  return mimeType.startsWith("image/");
-}
-
 /** Lines the unhighlighted fallback renders; matches server highlighting. */
 const PLAIN_RENDER_MAX_LINES = 10_000;
-
-function isHtmlLikeFile(filePath: string, mimeType: string): boolean {
-  return (
-    /\.(?:html?|xhtml)$/i.test(filePath) ||
-    mimeType === "text/html" ||
-    mimeType === "application/xhtml+xml"
-  );
-}
-
-function getProjectPath(projectId: string): string | null {
-  if (!isUrlProjectId(projectId)) {
-    return null;
-  }
-  try {
-    return stripTrailingPathSeparators(fromUrlProjectId(projectId));
-  } catch {
-    return null;
-  }
-}
-
-function getContentStartLine(fileData: FileContentResponse | null): number {
-  return fileData?.contentStartLine ?? 1;
-}
-
-function getContentEndLine(fileData: FileContentResponse): number | undefined {
-  if (fileData.contentEndLine !== undefined) {
-    return fileData.contentEndLine;
-  }
-  if (fileData.content === undefined) {
-    return undefined;
-  }
-  return (
-    getContentStartLine(fileData) + fileData.content.split("\n").length - 1
-  );
-}
-
-function getContentWindowLabel(fileData: FileContentResponse): string | null {
-  if (!fileData.contentTruncated) {
-    return null;
-  }
-  const endLine = getContentEndLine(fileData);
-  const total = fileData.contentTotalLines
-    ? ` of ${fileData.contentTotalLines}`
-    : "";
-  return `Showing lines ${getContentStartLine(fileData)}-${endLine}${total}`;
-}
-
-function fileCommentLocation(
-  filePath: string,
-  lineStart?: number,
-  lineEnd?: number,
-): string {
-  if (lineStart === undefined) return filePath;
-  return `${filePath}:${lineStart}${lineEnd && lineEnd > lineStart ? `-${lineEnd}` : ""}`;
-}
-
-function sourceLineCommentAnchor(
-  content: string,
-  contentStartLine: number,
-  filePath: string,
-  lineNumber: number,
-) {
-  const lines = content.split("\n");
-  const lineIndex = lineNumber - contentStartLine;
-  if (lineIndex < 0 || lineIndex >= lines.length) return null;
-  const snippetStart = Math.max(0, lineIndex - 3);
-  const snippetEnd = Math.min(lines.length, lineIndex + 4);
-  return {
-    location: fileCommentLocation(filePath, lineNumber),
-    quote: lines.slice(snippetStart, snippetEnd).join("\n"),
-    afterLine: lineNumber,
-  };
-}
-
-function markdownSelectionAfterBlock(
-  preview: HTMLElement,
-  range: Range,
-): number | undefined {
-  const blocks = Array.from(
-    preview.querySelectorAll<HTMLElement>(
-      "[data-markdown-rendered] > :not([data-review-comment-inline-host])",
-    ),
-  );
-  let lastIntersecting: number | undefined;
-  for (let index = 0; index < blocks.length; index += 1) {
-    try {
-      if (range.intersectsNode(blocks[index]!)) lastIntersecting = index;
-    } catch {
-      // A detached range is no longer a usable placement anchor.
-    }
-  }
-  return lastIntersecting;
-}
-
-function MarkdownInlineCommentHost({
-  afterBlock,
-  children,
-  editor,
-  previewRef,
-}: {
-  afterBlock: number | undefined;
-  children: ReactNode;
-  editor: ReactNode | null;
-  previewRef: RefObject<HTMLDivElement | null>;
-}) {
-  const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
-
-  useLayoutEffect(() => {
-    if (afterBlock === undefined) {
-      setPortalTarget(null);
-      return;
-    }
-    const preview = previewRef.current;
-    if (!preview) {
-      setPortalTarget(null);
-      return;
-    }
-    const host = preview.ownerDocument.createElement("div");
-    host.dataset.reviewCommentInlineHost = "";
-    const mount = () => {
-      const blocks = preview.querySelectorAll<HTMLElement>(
-        "[data-markdown-rendered] > :not([data-review-comment-inline-host])",
-      );
-      const block = blocks.item(afterBlock);
-      if (block && block.nextElementSibling !== host) block.after(host);
-    };
-    mount();
-    if (!host.isConnected) {
-      setPortalTarget(null);
-      return;
-    }
-    const observer = new MutationObserver(mount);
-    observer.observe(preview, { childList: true, subtree: true });
-    setPortalTarget(host);
-    return () => {
-      observer.disconnect();
-      host.remove();
-    };
-  }, [afterBlock, previewRef]);
-
-  return (
-    <div ref={previewRef}>
-      {children}
-      {portalTarget
-        ? createPortal(
-            <ReviewCommentInlineLayout editor={editor} />,
-            portalTarget,
-            "session-file-comment-editor",
-          )
-        : null}
-    </div>
-  );
-}
-
-function SessionFileCommentEditor({
-  busy,
-  cancelLabel,
-  draft,
-  error,
-  onCancel,
-  onChange,
-  onPersist,
-  onSend,
-  placeholder,
-  sendLabel,
-}: {
-  busy: boolean;
-  cancelLabel: string;
-  draft: SessionFileCommentDraft;
-  error: string | null;
-  onCancel: (id: string) => void;
-  onChange: (id: string, text: string) => void;
-  onPersist: () => void;
-  onSend: (id: string) => void;
-  placeholder: string;
-  sendLabel: string;
-}) {
-  const [text, setText] = useState(draft.text);
-  return (
-    <ReviewCommentEditor
-      anchorLabel={draft.location}
-      snippet={draft.quote}
-      text={text}
-      placeholder={placeholder}
-      autoFocus={!draft.preserveSelection}
-      error={error}
-      onBlur={onPersist}
-      onChange={(nextText) => {
-        setText(nextText);
-        onChange(draft.id, nextText);
-      }}
-      onKeyDown={(event) => {
-        if (
-          event.key !== "Enter" ||
-          event.shiftKey ||
-          event.nativeEvent.isComposing
-        ) {
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        onSend(draft.id);
-      }}
-      actions={
-        <>
-          <Button onClick={() => onCancel(draft.id)} disabled={busy}>
-            {cancelLabel}
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => onSend(draft.id)}
-            disabled={!text.trim() || busy}
-          >
-            {sendLabel}
-          </Button>
-        </>
-      }
-    />
-  );
-}
-
-const DEFAULT_FILE_VIEWER_SOURCE: FileViewerSource = {
-  loadFile: (projectId, filePath, highlight, lineNumber, lineEnd, viewMode) =>
-    api.getFile(projectId, filePath, highlight, lineNumber, lineEnd, viewMode),
-  getRawFileUrl: (projectId, filePath, download) =>
-    api.getFileRawUrl(projectId, filePath, download),
-  statFile: (projectId, filePath) => api.getFileMetadata(projectId, filePath),
-  listFolder: (projectId, folderPath) => api.listFolder(projectId, folderPath),
-  // Fetch raw bytes through the active source transport so images and downloads
-  // work when same-origin /api URLs cannot address the source.
-  fetchRawFileBlob: (fileData, _filePath, download) => {
-    const { rawUrl } = fileData;
-    if (!rawUrl) {
-      throw new Error("Raw file URL unavailable");
-    }
-    const apiPath = download
-      ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}download=true`
-      : rawUrl;
-    return fetchMediaBlob(apiPath);
-  },
-  createMediaSource: (fileData) =>
-    fileData
-      ? {
-          fetchBlob: async (_path, apiPath) => {
-            const embedded = getEmbeddedFileMediaBlob(fileData, _path);
-            return embedded ?? fetchMediaBlob(apiPath);
-          },
-        }
-      : undefined,
-};
-
-/**
- * A raw file URL that differs per file version, so a media element given it
- * after an edit requests the new bytes instead of keeping what it loaded.
- * The raw routes ignore the extra query parameter.
- */
-function versionedRawFileUrl(
-  url: string,
-  metadata: FileContentResponse["metadata"],
-): string {
-  if (metadata.modifiedAt === undefined) return url;
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}v=${metadata.modifiedAt}-${metadata.size}`;
-}
-
-/**
- * Follow a preview's in-page `#fragment` link by scrolling the viewer body.
- * Letting the browser navigate would rewrite the app's own URL and scroll
- * whatever ancestor it chose; the viewer owns its scroll offset. Returns
- * whether the click was a fragment link, followed or not.
- */
-function scrollToMarkdownFragment(
-  event: ReactMouseEvent<HTMLElement>,
-  preview: HTMLElement | null,
-  viewerBody: HTMLElement | null,
-): boolean {
-  if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey ||
-    !(event.target instanceof Element)
-  ) {
-    return false;
-  }
-  const href = event.target.closest("a[href]")?.getAttribute("href");
-  if (!preview || !href?.startsWith("#")) return false;
-  event.preventDefault();
-  let id = href.slice(1);
-  try {
-    id = decodeURIComponent(id);
-  } catch {
-    // A malformed escape names the id as written.
-  }
-  // Within this preview: another open viewer may hold the same document ids.
-  const target = Array.from(preview.querySelectorAll("[id]")).find(
-    (element) => element.id === id,
-  );
-  if (target instanceof HTMLElement && viewerBody) {
-    viewerBody.scrollTop = getFileViewerTargetScrollTop(viewerBody, target);
-  }
-  return true;
-}
 
 /**
  * FileViewer component - displays file content with appropriate formatting.

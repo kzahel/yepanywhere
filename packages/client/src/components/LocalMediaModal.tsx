@@ -66,6 +66,7 @@ import {
   presentSessionViewer,
 } from "../lib/sessionViewerController";
 import { useFileViewerController } from "../lib/fileViewerController";
+import type { FileViewPresentation } from "../lib/fileViewerTypes";
 import {
   getAbsoluteFilePath,
   getPathBasename,
@@ -82,7 +83,6 @@ import {
 } from "../lib/localResourceContentTypes";
 import {
   ResourceContextMenu,
-  type FileViewPresentation,
   supportsSourceAndPreview,
   useStartNewSessionFromFileAction,
 } from "./FileResourceActions";

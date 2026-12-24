@@ -5,7 +5,7 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicShareProvider } from "../../contexts/PublicShareContext";
 import { I18nProvider } from "../../i18n";
-import type { FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../../lib/fileViewerTypes";
 import { LinkedFileViewer } from "../LinkedFileViewer";
 
 vi.mock("../../hooks/useFileVersionControl", () => ({
