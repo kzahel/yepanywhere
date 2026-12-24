@@ -141,9 +141,9 @@ Status: **done 2026-12-24** (5A, 5B, 5C all landed, Opus impl + Opus review + fu
 
 ### 6 — Complexity, import-cycle, async-safety, and double-cast ratchets
 
-Status: core gates **done 2026-12-24** (Opus impl + Opus review + full test & E2E verified; remaining TS/Biome warning burn-downs optional follow-up)
+Status: **done 2026-12-24** (6A core gates + 6B-1 & 6B-2 strictness & async-safety gates all landed, Opus impl + Opus review + full test & E2E verified)
 
-- **Landed 2026-12-24:**
+- **6A (Core ratchets & cycles) — done 2026-12-24:**
   - Shrink-only per-function cognitive complexity ratchet
     (`scripts/check-function-complexity.mjs`, threshold 50: 203 functions in
     164 files, wired into `pnpm lint`, rejects all Biome complexity-hiding
@@ -153,9 +153,21 @@ Status: core gates **done 2026-12-24** (Opus impl + Opus review + full test & E2
     ratcheted from 68 → 64 after Slice 7C retired `StreamingMarkdownContext`).
   - Broke all 7 client import cycles with zero suppressions and enabled
     `suspicious/noImportCycles: "error"` in `biome.json`.
-- **Optional follow-up:** burn down and gate `noImplicitReturns` (91),
-  `useArraySortCompare` (122), `noFloatingPromises` (154), and
-  `noMisusedPromises` (158).
+- **6B-1 (`noImplicitReturns` + `useArraySortCompare`) — done 2026-12-24**
+  (`611616dfe`..`65de049a6`, Opus impl + Opus review + full test, SDK E2E &
+  client E2E verified): enabled `noImplicitReturns: true` in `tsconfig.base.json`
+  (79 sites fixed; made `CoreApi.dispatch` compile-time exhaustive) and
+  `useArraySortCompare: "error"` in `biome.json` (124 sites fixed, preserving
+  UTF-16 code-unit order and fixing numeric sort in `provider-memory-budget.test.ts`;
+  zero suppressions).
+- **6B-2 (`noFloatingPromises` + `noMisusedPromises`) — done 2026-12-24**
+  (`88e58321e`..`00593b86d`, Opus impl + Opus review + full test, SDK E2E &
+  client E2E verified): enabled `nursery/noFloatingPromises: "error"` (156 → 0)
+  and `nursery/noMisusedPromises: "error"` (157 → 0) in `biome.json` with zero
+  suppressions; fixed 5 real async bugs (`useEmulators` polling leak after
+  unmount, upload WS hanging / `INTERNAL_ERROR` on rejected validation,
+  `AntigravitySessionReader.close()` returning before releasing SQLite handles,
+  desktop output unmount error, and extension options error handling).
 
 ### 7 — Client & server utility deduplication and timer / sync-I/O / console-chatter burn-downs
 
@@ -187,6 +199,17 @@ Status: **done 2026-12-24** (7A, 7B, 7C, and 7D all landed, Opus impl + Opus rev
   closed the step 11 follow-ups
   `session-metadata-reads-can-reach-another-source.md` and
   `sessions-route-passes-ignored-compact-models.md`.
+- **7E (Provider child-process teardown unification & Windows CI fix) — done
+  2026-12-24** (`5e2f7cbb4`..`aaa141717`, Opus impl + Opus review + blocking
+  startup-orphan fix + full test, SDK E2E & client E2E verified): closed
+  `gaps/provider-child-stop-copies.md` by adding `stopProcessTree` and
+  `stopProcessTreeAtExit` to `utils/processTree.ts`, unifying OpenCode, Pi,
+  Claude (with `SpawnedProcess` tree wrapper and signal-code liveness check),
+  and Codex onto shared process-tree teardown, reporting spawned CLI PIDs to
+  the Provider Host right at spawn (`onProviderSpawned` + late-report cleanup),
+  and adding real child+helper escalation and startup-teardown tests. Also
+  closed `gaps/windows-ci-cli-detection-short-path.md` (`realpathSync.native`
+  in `cli-detection.test.ts`; verified green on `persistence-native (windows-latest)`).
 
 ### 8 — Test suite speed, sleep removal, giant-file decomposition, and mocked-E2E pruning
 
@@ -248,7 +271,7 @@ Status: **done 2026-12-24** (`8fc1bba13`..`b7dfefed2`, Opus impl + Opus review +
 
 ### 11 — Plan 058 hub splits & crisp diagnosed `gaps/` fixes
 
-Status: in progress (**11B done 2026-12-24**, `dca26dcc7`..`3f0e23d1b`, Opus impl + Opus review + blocking `FORMAT = 5` fix + full test & E2E verified; **11A hub splits** pending)
+Status: **done 2026-12-24** (11B, 11A Tier 1, and 11A Tier 2 `app.ts` & `sessions.ts` all landed, Opus impl + Opus review + full test, SDK E2E & client E2E verified; remaining large hubs tracked in Plan 058)
 
 - **11B (9 diagnosed client/transcript correctness fixes) — done 2026-12-24:**
   closed `login-recovery-hint-unstyled.md`, `session-created-clears-labels.md`,
@@ -265,22 +288,32 @@ Status: in progress (**11B done 2026-12-24**, `dca26dcc7`..`3f0e23d1b`, Opus imp
   `SessionPage.tsx` budget `3495 -> 3494`). The other 3 diagnosed server bugs
   (`port-listener-exit-race`, `agent-routes-redirect-to-the-session`,
   `compact-window-fallback-models-unreachable`) landed in Slice 7B.
-- **11A (Plan 058 hub splits) — pending:** retire the 5 files within <90 lines
-  of the 1,500-line budget (`ProjectQueueService.ts`, `useSessionMessages.ts`,
-  `UserTurnNavigator.tsx`, `session-sandbox.ts`, `RelayProtocol.ts`), then
-  continue priority hub splits (`app.ts` 1.8b–1.8d, `sessions.ts` 1.4–1.5,
-  `codex-reader.ts`, `Supervisor.ts`, `Process.ts`).
+- **11A Tier 1 (retire 5 files just above 1,500L) — done 2026-12-24**
+  (`e9ef6c1ae`..`96d739047`, Opus impl + Opus review + full test, SDK E2E &
+  client E2E verified): retired all 5 entries from `scripts/source-file-budgets.json`
+  (`ProjectQueueService.ts` 1,530→1,221, `session-sandbox.ts` 1,574→1,429,
+  `useSessionMessages.ts` 1,540→1,489, `RelayProtocol.ts` 1,562→1,454,
+  `UserTurnNavigator.tsx` 1,562→1,308).
+- **11A Tier 2 (`app.ts` 1.8b–1.8d & `routes/sessions.ts` 1.4–1.5) — done
+  2026-12-24** (`530df946e`..`9ff87e8c6`, Opus impl + Opus review + full test,
+  SDK E2E & client E2E verified): landed `app.ts` slices 1.8b–1.8d (4,157→3,595,
+  −562 lines) and revived/landed `routes/sessions.ts` slices 1.4a–1.4c &
+  1.5a–1.5b / SRR-027..SRR-031 (**5,127→1,250, −3,877 lines**, retiring
+  `routes/sessions.ts` from `scripts/source-file-budgets.json`; 34 over-threshold
+  files remain, down from 40). Further hub splits (`codex-reader.ts`,
+  `Supervisor.ts`, `Process.ts`, `MessageList.tsx`, `SessionPage.tsx`) remain
+  owned by Plan 058.
 
 ## Worktree & YA verification friction log
 
 Record friction encountered during this burndown and fix it durably as we go:
 
-- **Fresh worktrees aren't registered in `/v0/servers/self/projects`:**
+- **Fresh worktrees aren't registered in `/v0/servers/self/projects` (gap filed
+  2026-12-24, `gaps/v0-create-session-worktree-target.md`):**
   `createSession` requires an existing project id, so workers launch with
   `cwd = /Users/kgraehl/code/yepanywhere` and must explicitly `cd` into their
-  sibling worktree on every shell command. Worth adding a small worktree-open
-  helper or allowing v0 `createSession` to target a verified git worktree of an
-  authorized project.
+  sibling worktree on every shell command. Recorded as a gap to allow v0
+  `createSession` to target a verified git worktree of an authorized project.
 - **Worktree bootstrap (`node_modules` + unbuilt `@yep-anywhere/shared`) (fixed
   2026-12-24, `7b85bd977` / `0ccb8ffe2`):** added `pnpm worktree:open <slug>`
   (and `--remove <slug>`) to create the sibling worktree, install offline deps,
