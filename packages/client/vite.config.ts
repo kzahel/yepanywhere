@@ -39,7 +39,10 @@ function getGitVersion(): string {
 
 export default defineConfig(({ command }) => ({
   // Other dev servers must not replace this server's optimized React graph.
-  cacheDir: `node_modules/.vite-local-${vitePort}`,
+  // An ephemeral port would leave a new directory per run, so a fixture on one
+  // names a directory it removes itself.
+  cacheDir:
+    process.env.YEP_VITE_CACHE_DIR || `node_modules/.vite-local-${vitePort}`,
   build: {
     assetsInlineLimit: shouldInlineClientAsset,
     // Mermaid's core and its per-diagram-type chunks are each near 700 kB and

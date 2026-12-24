@@ -275,6 +275,8 @@ export async function nativeAppFixture(
     assertOpen();
     env.PORT = String(await freePort());
     env.VITE_PORT = String(await freePort());
+    // Under node_modules so React/Babel skips the optimized dependencies.
+    env.YEP_VITE_CACHE_DIR = join(root, "vite", "node_modules", ".vite");
     env.MAINTENANCE_PORT = "0";
     if (options.providerMemoryLimitMiB !== undefined)
       env.YEP_PROVIDER_MEMORY_LIMIT_MIB = String(

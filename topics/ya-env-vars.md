@@ -256,6 +256,7 @@ value, because the child has no other way to express one.
 | `PORT` | Base port (default 3400). Main = PORT+0, vite = PORT+2; PORT+1 is the usual maintenance port but is not derived automatically. |
 | `MAINTENANCE_PORT` | Port for the out-of-band maintenance server. Unset or 0 means it never starts, so a launch that may need to diagnose a wedged server must name it. |
 | `VITE_PORT` | Override vite dev port. |
+| `YEP_VITE_CACHE_DIR` | Directory for the Vite dev server's optimized dependencies. Defaults to a per-port directory in `packages/client/node_modules`; a fixture on an ephemeral port sets one it removes. |
 | `YEP_PROFILE` | Profile suffix → `~/.yep-anywhere-<profile>/`. |
 | `YEP_DATA_DIR` | Full data-dir path override. Either variable is an explicit placement choice; see [required SQLite](required-sqlite.md#when-ya-may-choose-the-directory-for-the-user). |
 | `CLAUDE_CONFIG_DIR` | Claude Code config dir (sessions scanned from `<dir>/projects/`). |

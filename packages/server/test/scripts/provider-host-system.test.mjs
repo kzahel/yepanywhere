@@ -58,6 +58,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
         AUTH_DISABLED: "true",
         PORT: String(port),
         VITE_PORT: String(vitePort),
+        YEP_VITE_CACHE_DIR: join(directory, "vite", "node_modules", ".vite"),
         MAINTENANCE_PORT: "0",
         VITE_DISABLE_ONBOARDING: "true",
         VITE_DISABLE_CLI_UPDATE_NOTIFICATIONS: "true",
