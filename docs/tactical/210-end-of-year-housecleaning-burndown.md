@@ -159,7 +159,7 @@ Status: core gates **done 2026-12-24** (Opus impl + Opus review + full test & E2
 
 ### 7 — Client & server utility deduplication and timer / sync-I/O / console-chatter burn-downs
 
-Status: 7A, 7B, 7C landed 2026-12-24 (Wave 2); 7D implemented, review pending
+Status: **done 2026-12-24** (7A, 7B, 7C, and 7D all landed, Opus impl + Opus review + full test & E2E verified)
 
 - **7A (Client timers & dedup) — done 2026-12-24** (`16d55ed51`..`e34520df5`,
   Opus impl + Opus review + full test & E2E verified): closed
@@ -178,8 +178,8 @@ Status: 7A, 7B, 7C landed 2026-12-24 (Wave 2); 7D implemented, review pending
   impl + Opus review + full test & E2E verified): burned ungated client
   `console.log` warnings down from **92 → 0** via `lib/diagnostics/debugLog.ts`
   and ratcheted `scripts/console-chatter-baseline.json` `limits.warnings` to `0`.
-- **7D (Replay timer & sync I/O) — implemented 2026-12-24** (review and full
-  test runs pending): closed `replay-bucket-swap-is-a-per-session-interval.md`
+- **7D (Replay timer & sync I/O) — done 2026-12-24** (`6170224f4`..`5fbfea16b`,
+  Opus impl + Opus review + full test & E2E verified): closed `replay-bucket-swap-is-a-per-session-interval.md`
   (recurring timers 55→54), made `DeviceBridgeService`'s `pgrep` asynchronous
   and took `sync-io-ownership` from 48 to 26 hot-path calls (38→21 entries).
   What stays synchronous needs its answer in the same step as what follows, has

@@ -161,6 +161,9 @@ considered together when prioritizing v0 usability:
   — explicit policy for handling blocking worker questions/approvals.
 - [v0-conversation-unavailable-for-long-claude-session.md](../v0-conversation-unavailable-for-long-claude-session.md)
   — keep `/conversation` readable for long-running worker sessions.
+- [v0-create-session-worktree-target.md](../v0-create-session-worktree-target.md)
+  — allow `createSession` to target a verified git worktree of an authorized
+  project directly so workers start in their worktree `cwd`.
 
 ## Why not fixed in place
 
