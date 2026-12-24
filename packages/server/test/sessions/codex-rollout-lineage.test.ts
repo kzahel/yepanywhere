@@ -209,7 +209,7 @@ describe("Codex reference-backed rollout lineage", () => {
         const aged = await reader.getSessionListSummary(sessionId, PROJECT_ID);
         expect(aged?.asyncQuestions).toEqual({ questions: [], omitted: false });
       } finally {
-        reader.close();
+        await reader.close();
       }
     },
   );

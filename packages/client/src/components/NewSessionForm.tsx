@@ -1571,7 +1571,7 @@ export function NewSessionForm({
       if (e.nativeEvent.isComposing) return;
       if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         e.preventDefault();
-        handleStartSession();
+        void handleStartSession();
       }
       return;
     }
@@ -1610,13 +1610,13 @@ export function NewSessionForm({
       // If voice recording is active, Enter submits (on any device)
       if (voiceButtonRef.current?.isListening) {
         e.preventDefault();
-        handleStartSession();
+        void handleStartSession();
         return;
       }
 
       if (isComposerEnterSend(e)) {
         e.preventDefault();
-        handleStartSession();
+        void handleStartSession();
       }
     }
   };
@@ -2470,7 +2470,7 @@ export function NewSessionForm({
                   (pending.draftAttachments ?? "null")))
           )
             settleSessionCreation(key, receipt.requestId);
-          navigate(
+          void navigate(
             `${basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
           );
         }}
@@ -2633,7 +2633,7 @@ export function NewSessionForm({
                       ),
                   );
                 draftControls.clearDraft();
-                navigate(
+                void navigate(
                   `${basePath}/projects/${createdProjectId}/sessions/${sessionId}`,
                 );
               }}

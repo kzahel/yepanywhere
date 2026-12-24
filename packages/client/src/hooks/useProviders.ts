@@ -222,7 +222,7 @@ export function useProviders() {
   useEffect(() => {
     if (lastFetchedSourceRef.current === sourceKey) return;
     lastFetchedSourceRef.current = sourceKey;
-    fetch();
+    void fetch();
   }, [fetch, sourceKey]);
 
   const refetch = useCallback(() => fetch(true), [fetch]);

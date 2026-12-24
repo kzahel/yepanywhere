@@ -285,9 +285,9 @@ class SharedPhysicalStore {
     return { hasParentIds, truncated, byId, byParent };
   }
 
-  close(): void {
+  close(): Promise<void> {
     this.probes.clear();
-    this.reader.close();
+    return this.reader.close();
   }
 }
 
@@ -322,19 +322,21 @@ export class AntigravityChildSourceOwner {
     },
   ) {}
 
-  close(): void {
+  async close(): Promise<void> {
+    const closing: Promise<void>[] = [];
     for (const scope of this.attachedScopes) {
       const store = sharedPhysicalStores.get(scope);
       if (!store) continue;
       store.owners.delete(this);
       if (store.owners.size === 0) {
-        store.close();
+        closing.push(store.close());
         sharedPhysicalStores.delete(scope);
       }
     }
     this.attachedScopes.clear();
     this.ownerProbes.clear();
     this.active.clear();
+    await Promise.all(closing);
   }
 
   /** Called by `SharedPhysicalStore` to gather active parent seeds across projects. */

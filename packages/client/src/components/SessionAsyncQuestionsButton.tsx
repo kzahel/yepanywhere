@@ -188,7 +188,7 @@ function QuestionButton({
       setMenuOpen,
       open(question) {
         const target = targets.get(question.id)!;
-        navigate(
+        void navigate(
           `${basePath}/projects/${encodeURIComponent(target.projectId)}/sessions/${encodeURIComponent(target.sessionId)}?tailTurns=32`,
           {
             state: {

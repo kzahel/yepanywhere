@@ -128,7 +128,7 @@ export function useReviewCommentDraft(
         notifyReviewCommentsChanged(projectId);
         if (result.sessionId) {
           immediateAttemptRef.current = null;
-          navigate(
+          void navigate(
             `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
           );
           return "navigated";

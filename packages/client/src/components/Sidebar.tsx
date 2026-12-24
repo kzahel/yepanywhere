@@ -536,7 +536,7 @@ export function Sidebar({
   const closeSwitchHostMenu = useCallback(() => setSwitchHostMenu(null), []);
   const handlePickRecentHost = (host: SwitchableRelayHost) => {
     onNavigate();
-    navigate(`${getRelayBasePath(host.relayUsername)}/projects`);
+    void navigate(`${getRelayBasePath(host.relayUsername)}/projects`);
   };
 
   const rawSections = useMemo(
@@ -633,16 +633,16 @@ export function Sidebar({
       try {
         const result = await projectQueues.promoteNow(item.projectId, item.id);
         if (result.promoted && result.sessionId) {
-          navigate(
+          void navigate(
             `${basePath}/projects/${encodeURIComponent(
               item.projectId,
             )}/sessions/${encodeURIComponent(result.sessionId)}`,
           );
         } else {
-          navigate(targetPath);
+          void navigate(targetPath);
         }
       } catch {
-        navigate(targetPath);
+        void navigate(targetPath);
       }
       onNavigate();
     },

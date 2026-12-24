@@ -114,11 +114,11 @@ test("phone-width relay interruption recovers the accepted session without a sec
       (client) => {
         const server = client.connectToServer();
         disconnects.push(() => {
-          client.close({
+          void client.close({
             code: 1011,
             reason: "owned acceptance response interruption",
           });
-          server.close();
+          void server.close();
         });
         client.onMessage((message) => server.send(message));
         server.onMessage((message) => {

@@ -325,7 +325,7 @@ describe("GrokACPProvider", () => {
 
       const messages: unknown[] = [];
       const timeout = setTimeout(() => {
-        session.abort();
+        void session.abort();
       }, 3000);
 
       try {
@@ -683,7 +683,7 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
       type: "system",
       subtype: "init",
     });
-    session.abort();
+    await session.abort();
     return session;
   }
 
@@ -1483,7 +1483,7 @@ describe("GrokACPProvider — permission handling paths", () => {
       permissionMode: "bypassPermissions",
     });
     expect(typeof session.abort).toBe("function");
-    session.abort();
+    await session.abort();
   });
 });
 

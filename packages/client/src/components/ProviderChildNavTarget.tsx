@@ -20,7 +20,7 @@ export function ProviderChildNavTarget({
       window.open(toBrowserAppHref(href), "_blank", "noopener");
       return;
     }
-    navigate(href);
+    void navigate(href);
   };
 
   return (

@@ -372,7 +372,7 @@ export class AntigravitySessionReader implements ISessionReader {
     if (this.summariesReader?.scope === scope) {
       return this.summariesReader.reader;
     }
-    this.summariesReader?.reader.close();
+    void this.summariesReader?.reader.close();
     const reader = new AntigravitySummariesReader(
       antigravitySummariesPath(scope),
     );
@@ -1026,8 +1026,8 @@ export class AntigravitySessionReader implements ISessionReader {
     this.closed = true;
     for (const listener of this.retireListeners) listener();
     this.retireListeners.clear();
-    this.childSourceOwner.close();
-    this.summariesReader?.reader.close();
+    const summaries = this.summariesReader?.reader;
     this.summariesReader = undefined;
+    await Promise.all([this.childSourceOwner.close(), summaries?.close()]);
   }
 }

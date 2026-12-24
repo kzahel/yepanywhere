@@ -118,7 +118,7 @@ export async function openSessionPage(
   let subscribes = 0;
   let sessionLoads = 0;
   let deferredMessages = options.deferredMessages ?? [];
-  let dropConnection: (() => void) | undefined;
+  let dropConnection: (() => Promise<void>) | undefined;
   let send: ((eventType: string, data: object) => void) | undefined;
   let processState =
     options.owner === "self" ? (options.processState ?? "idle") : "idle";

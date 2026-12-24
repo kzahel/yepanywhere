@@ -793,7 +793,7 @@ describe("Antigravity durable child relationships", () => {
       expect(ids).toContain(CHILD_ID);
       expect(ids).toContain(OTHER_ID);
     } finally {
-      reader.close();
+      await reader.close();
     }
   });
 

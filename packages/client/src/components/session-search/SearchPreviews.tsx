@@ -445,7 +445,7 @@ export function MatchPreview({
           href={fullHref}
           onNavigate={(event) => {
             event.preventDefault();
-            navigate(href);
+            void navigate(href);
           }}
         >
           {t("sessionSearchOpenTurn")}

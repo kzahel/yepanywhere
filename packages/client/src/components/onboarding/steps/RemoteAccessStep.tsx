@@ -79,7 +79,7 @@ export function RemoteAccessStepActions({
 
   const handleGoToSettings = () => {
     onNext(); // Complete onboarding first
-    navigate(`${basePath}/settings/remote`);
+    void navigate(`${basePath}/settings/remote`);
   };
 
   return (

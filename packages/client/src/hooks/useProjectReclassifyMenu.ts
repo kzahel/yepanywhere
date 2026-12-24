@@ -105,7 +105,7 @@ export function useProjectReclassifyMenu({
           t("sessionReclassifiedProject", { project: targetProject.name }),
           "success",
         );
-        navigate(
+        void navigate(
           `${basePath}/projects/${result.projectId}/sessions/${actualSessionId}${location.search}`,
           {
             replace: true,

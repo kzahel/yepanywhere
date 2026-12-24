@@ -188,7 +188,7 @@ export function useSessionForkActions({
           );
         }
         showToast(t("forkFromTurnStarted"), "success");
-        navigate(
+        void navigate(
           `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
         );
       } catch (error) {
@@ -229,7 +229,7 @@ export function useSessionForkActions({
           creationProvenance: getUiCreationProvenance(versionInfo),
         });
         showToast(t("forkFromTurnStarted"), "success");
-        navigate(
+        void navigate(
           `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
         );
       } catch (error) {
@@ -261,7 +261,7 @@ export function useSessionForkActions({
         creationProvenance: getUiCreationProvenance(versionInfo),
       });
       showToast(t("sessionCloneCreated"), "success");
-      navigate(
+      void navigate(
         `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
       );
     } catch (error) {

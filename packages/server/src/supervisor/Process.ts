@@ -1012,7 +1012,7 @@ export class Process {
     );
 
     // Start processing messages from the SDK
-    this.processMessages();
+    void this.processMessages();
   }
 
   get sessionId(): string {
@@ -4745,7 +4745,7 @@ export class Process {
               () => undefined,
             );
           } else if (this._state.type !== "waiting-input") {
-            this.transitionToIdle({ applyPendingEffort: false });
+            void this.transitionToIdle({ applyPendingEffort: false });
           }
           break;
         }
@@ -5554,7 +5554,7 @@ export class Process {
         );
         this.completeQueuedCompactionIfReady();
         if (!operation.started && !this.inputRejectionError())
-          this.transitionToIdle();
+          void this.transitionToIdle();
       }
     }
   }
@@ -5606,7 +5606,7 @@ export class Process {
     } else
       this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
     if (this._state.type === "idle" && !operation.failed)
-      this.transitionToIdle();
+      void this.transitionToIdle();
   }
 
   private noteDueCompactionGate(held: DeferredQueueEntry | null): void {

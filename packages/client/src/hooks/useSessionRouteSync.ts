@@ -52,7 +52,7 @@ export function useSessionRouteSync({
     }
     if (actualSessionId && actualSessionId !== sessionId) {
       // Use replace to avoid creating a history entry for the temp ID
-      navigate(
+      void navigate(
         `${basePath}/projects/${projectId}/sessions/${actualSessionId}`,
         {
           replace: true,
@@ -104,7 +104,7 @@ export function useSessionRouteSync({
       return;
     }
 
-    navigate(
+    void navigate(
       `${basePath}/projects/${canonicalProjectId}/sessions/${actualSessionId}${location.search}`,
       {
         replace: true,

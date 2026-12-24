@@ -219,7 +219,7 @@ export function QuestionAnswerPanel({
       // Escape to deny
       if (e.key === "Escape") {
         e.preventDefault();
-        handleDeny();
+        void handleDeny();
         return;
       }
 
@@ -229,7 +229,7 @@ export function QuestionAnswerPanel({
         if (currentQuestionAnswered) {
           e.preventDefault();
           if (isLastQuestion && allAnswered) {
-            handleSubmit();
+            void handleSubmit();
           } else {
             advanceToNext();
           }

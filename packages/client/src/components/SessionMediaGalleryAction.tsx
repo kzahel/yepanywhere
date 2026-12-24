@@ -58,7 +58,7 @@ const SessionGalleryButton = memo(function SessionGalleryButton({
     (href: string) => {
       clearSessionViewer(viewerId);
       setOpen(false);
-      navigate(href);
+      void navigate(href);
     },
     [navigate, viewerId],
   );

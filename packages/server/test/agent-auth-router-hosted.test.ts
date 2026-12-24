@@ -207,7 +207,7 @@ test("recovers lost pairing replies and restarts with private credentials, then 
   await expect(
     f.router.connectHosted(f.origin, "YA fixture"),
   ).rejects.toMatchObject({ code: "unavailable" });
-  f.router.close();
+  await f.router.close();
   const restarted = f.service();
   await restarted.pairingStatus();
   const pairs = f.requests.filter((r) => r.path.endsWith("/pair"));
@@ -235,7 +235,7 @@ test("recovers lost pairing replies and restarts with private credentials, then 
   ).rejects.toMatchObject({ code: "unavailable" });
   const launch = await restarted.launch("session", "codex", "model", "account");
   expect(launch?.baseUrl).toBe(`${f.origin}/codex`);
-  restarted.close();
+  await restarted.close();
   const resumed = f.service();
   const again = await resumed.launch("session", "codex", "model");
   expect(again?.bindingId).toBe(launch?.bindingId);
@@ -283,7 +283,7 @@ test("cancels approval races and keeps unreachable revocation pending until ackn
   await expect(f.router.disconnect()).rejects.toMatchObject({
     code: "unavailable",
   });
-  f.router.close();
+  await f.router.close();
   const router = f.service();
   await expect(
     router.launch("blocked", "codex", "model", "account"),

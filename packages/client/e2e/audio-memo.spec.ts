@@ -303,7 +303,7 @@ test("audio memo captures WAV, preserves draft on cancel, and uploads before sen
   await page.routeWebSocket("**/upload/ws", (socket) => {
     if (failUpload) {
       failUpload = false;
-      socket.close({ code: 1011, reason: "Test upload interruption" });
+      void socket.close({ code: 1011, reason: "Test upload interruption" });
     } else socket.connectToServer();
   });
   let transcriptions = 0;

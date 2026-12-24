@@ -285,7 +285,7 @@ function useLinkItem(href: string, external: boolean) {
     onNavigate: (event: MouseEvent<HTMLAnchorElement>) => {
       if (external) return;
       event.preventDefault();
-      navigate(href);
+      void navigate(href);
     },
   };
 }

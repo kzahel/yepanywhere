@@ -42,7 +42,7 @@ export function useBrowserProfiles() {
 
   // Fetch on mount
   useEffect(() => {
-    fetchProfiles();
+    void fetchProfiles();
   }, [fetchProfiles]);
 
   // Quietly refresh profiles when the connection re-establishes.

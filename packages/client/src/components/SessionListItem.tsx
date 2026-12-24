@@ -586,13 +586,13 @@ function SessionListItemRow({
       handleCancelEditing();
       return;
     }
-    handleSaveRename();
+    void handleSaveRename();
   };
 
   const handleRenameKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      handleSaveRename();
+      void handleSaveRename();
     } else if (e.key === "Escape") {
       e.preventDefault();
       handleCancelEditing();

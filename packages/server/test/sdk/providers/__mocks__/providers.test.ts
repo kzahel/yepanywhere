@@ -173,7 +173,7 @@ describe.each(MOCK_PROVIDER_TYPES)("%s mock provider", (providerType) => {
       for await (const msg of iterator) {
         messages.push(msg);
         if (messages.length >= 3) {
-          session.abort();
+          await session.abort();
           break;
         }
       }

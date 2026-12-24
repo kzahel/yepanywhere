@@ -114,7 +114,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   // Check auth status on mount
   useEffect(() => {
-    checkAuth();
+    void checkAuth();
   }, [checkAuth]);
 
   // Subscribe to global login required events (from 401 responses)
@@ -135,7 +135,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       !authDisabledByEnv &&
       location.pathname !== "/login"
     ) {
-      navigate("/login", { state: { from: location.pathname } });
+      void navigate("/login", { state: { from: location.pathname } });
     }
   }, [
     isLoading,
@@ -174,7 +174,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     await api.logout();
     resetLocalPrincipalCaches();
     setIsAuthenticated(false);
-    navigate("/login");
+    void navigate("/login");
   }, [navigate, resetLocalPrincipalCaches]);
 
   const enableAuth = useCallback(async (password: string) => {

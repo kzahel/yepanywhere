@@ -199,6 +199,7 @@
         "noImportantStyles": "off"
       },
       "nursery": {
+        "noFloatingPromises": "error",
         "noPlaywrightEval": "error",
         "noPlaywrightForceOption": "error",
         "noPlaywrightNetworkidle": "error",

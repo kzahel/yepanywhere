@@ -94,6 +94,25 @@ binding. `import type` does not count. To break one:
 
 Do not hide a cycle behind a dynamic `import()` or a suppression comment.
 
+## No Floating Promises
+
+Biome's `nursery/noFloatingPromises` is an error with no exempt files. A
+promise nobody holds hides its failure and lets the code after it run too
+early. Choose in this order:
+
+- `await` it when later code depends on it. Teardown nearly always does: a
+  `close()` that returns before its handles are released leaves a race for the
+  next reader or a temporary directory's removal.
+- Attach a rejection handler when it may fail and nothing else reports that.
+  The handler should leave the caller in a known state, as the upload socket
+  does by closing when its validation throws.
+- Write `void` only when the callee settles its own failures or nothing
+  follows from them, as with router navigation. `void` silences the rule; it
+  handles nothing.
+
+A `.then(schedule)` that starts another timer needs its own stop check, since
+cleanup cannot clear a timer that does not exist yet.
+
 ## Explicit Returns
 
 `noImplicitReturns` is on in `tsconfig.base.json`: once one path returns a

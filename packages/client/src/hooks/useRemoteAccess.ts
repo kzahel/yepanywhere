@@ -131,7 +131,7 @@ export function useRemoteAccess(): UseRemoteAccessResult {
 
   useEffect(() => {
     setLoading(true);
-    refresh().finally(() => setLoading(false));
+    void refresh().finally(() => setLoading(false));
   }, [refresh]);
 
   /** Send a change that may disconnect this client, then refresh. */

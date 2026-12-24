@@ -78,7 +78,10 @@ export function ServerOutputView() {
     resizeObserver.observe(termRef.current);
 
     return () => {
-      unlistenOutput.then((fn) => fn());
+      unlistenOutput.then(
+        (unlisten) => unlisten(),
+        () => {}, // Never subscribed, so there is nothing to release.
+      );
       resizeObserver.disconnect();
       term.dispose();
       terminalRef.current = null;

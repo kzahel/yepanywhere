@@ -1441,7 +1441,7 @@ describe("ClaudeSessionReader", () => {
           { agentId: "legacy", toolUseId: "legacy-call" },
         ]),
       );
-      reader.close();
+      await reader.close();
       expect(await reader.getAgentMappings("parent")).toEqual([]);
     });
 

@@ -238,7 +238,7 @@ describe("Real SDK E2E", () => {
     // Abort after a short delay
     setTimeout(() => {
       log("[abort] Aborting session...");
-      abort();
+      void abort();
     }, 2000);
 
     try {

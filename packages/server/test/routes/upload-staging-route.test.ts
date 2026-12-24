@@ -13,7 +13,7 @@ import type {
 } from "@yep-anywhere/shared";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { attachUnifiedUpgradeHandler } from "../../src/frontend/index.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
@@ -30,6 +30,7 @@ describe("staged upload direct route", () => {
   let storagePolicy: ProjectStoragePolicy;
   let projectPath: string;
   let projectId: UrlProjectId;
+  const unreadableProjectId = toUrlProjectId("/unreadable-project");
 
   async function completeStagedUpload(
     content: string,
@@ -66,8 +67,10 @@ describe("staged upload direct route", () => {
       "/api",
       createUploadRoutes({
         scanner: {
-          getOrCreateProject: async (requestedProjectId: string) =>
-            requestedProjectId === projectId
+          getOrCreateProject: async (requestedProjectId: string) => {
+            if (requestedProjectId === unreadableProjectId)
+              throw new Error("scan failed");
+            return requestedProjectId === projectId
               ? {
                   id: projectId,
                   path: projectPath,
@@ -79,7 +82,8 @@ describe("staged upload direct route", () => {
                   lastActivity: null,
                   provider: "claude",
                 }
-              : null,
+              : null;
+          },
         } as unknown as ProjectScanner,
         upgradeWebSocket,
         attachmentStagingService: stagingService,
@@ -103,6 +107,25 @@ describe("staged upload direct route", () => {
   afterEach(async () => {
     server?.close();
     await rm(testDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("rejects the connection when project validation throws", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const socket = new WebSocket(
+      `ws://localhost:${port}/api/projects/${unreadableProjectId}/sessions/s/upload/ws`,
+    );
+    const messages: UploadServerMessage[] = [];
+    socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
+    const code = await new Promise<number>((resolve, reject) => {
+      socket.on("close", resolve);
+      socket.on("error", reject);
+    });
+    expect(code).toBe(1008);
+    expect(messages).toEqual([
+      expect.objectContaining({ type: "error", code: "VALIDATION_FAILED" }),
+    ]);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
   });
 
   it("streams draft-staged uploads and returns a staged ref", async () => {

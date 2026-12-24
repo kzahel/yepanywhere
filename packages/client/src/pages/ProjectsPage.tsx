@@ -149,7 +149,7 @@ export function ProjectsPage() {
       setShowAddForm(false);
       // A just-added project has no sessions to list, so confirming the
       // form goes straight to starting its first session.
-      navigate(
+      void navigate(
         `${basePath}/new-session?projectId=${encodeURIComponent(project.id)}`,
       );
     };
@@ -221,7 +221,7 @@ export function ProjectsPage() {
       const { path } = await projectAccessApi.copy(project.id, name);
       const { project: copy } = await api.addProject(path);
       await refetch();
-      navigate(
+      void navigate(
         `${basePath}/new-session?projectId=${encodeURIComponent(copy.id)}`,
       );
     } catch (err) {
@@ -462,7 +462,7 @@ export function ProjectsPage() {
                       onBusyChange={setTemplateProjectBusy}
                       onStarted={(projectId, sessionId) => {
                         void refetch();
-                        navigate(
+                        void navigate(
                           `${basePath}/projects/${projectId}/sessions/${sessionId}`,
                         );
                       }}

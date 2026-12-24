@@ -161,7 +161,7 @@ function ActiveHostsDialog({ onClose }: { onClose: () => void }) {
                       variant="outline"
                       onClick={() => {
                         onClose();
-                        signIn(available.hostId);
+                        void signIn(available.hostId);
                       }}
                     >
                       {t("activeHostsSignIn")}

@@ -59,7 +59,7 @@ export function useConnectedDevices() {
 
   // Fetch on mount
   useEffect(() => {
-    fetchConnections();
+    void fetchConnections();
   }, [fetchConnections]);
 
   // Subscribe to real-time connection events
@@ -104,12 +104,12 @@ export function useConnectedDevices() {
     // Also refetch on reconnect to ensure we have accurate data — quietly, so
     // the device list doesn't flash a loading state on every reconnect.
     const unsubReconnect = activityBus.on("reconnect", () => {
-      fetchConnections(true);
+      void fetchConnections(true);
     });
 
     // Refetch on visibility restore (also quiet)
     const unsubRefresh = activityBus.on("refresh", () => {
-      fetchConnections(true);
+      void fetchConnections(true);
     });
 
     return () => {

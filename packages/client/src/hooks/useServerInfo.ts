@@ -34,7 +34,7 @@ export function useServerInfo() {
   useEffect(() => {
     if (hasFetchedRef.current) return;
     hasFetchedRef.current = true;
-    fetch();
+    void fetch();
   }, [fetch]);
 
   // Quietly refresh binding info when the connection re-establishes.

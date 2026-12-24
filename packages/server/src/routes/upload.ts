@@ -275,13 +275,20 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
     return {
       onOpen(_evt, ws) {
         validationPromise = validate();
-        validationPromise.then((result) => {
-          validationResult = result;
-          if (!result) {
-            sendError(ws, validationFailedMessage, "VALIDATION_FAILED");
-            ws.close(1008, "Validation failed");
-          }
-        });
+        const reject = () => {
+          sendError(ws, validationFailedMessage, "VALIDATION_FAILED");
+          ws.close(1008, "Validation failed");
+        };
+        validationPromise.then(
+          (result) => {
+            validationResult = result;
+            if (!result) reject();
+          },
+          (err) => {
+            console.error("[Upload WS] Validation error:", err);
+            reject();
+          },
+        );
       },
 
       onMessage(evt, ws) {

@@ -254,7 +254,7 @@ function HostScopeMenu({
       );
       return;
     }
-    navigate(
+    void navigate(
       { pathname, search: location.search, hash: location.hash },
       {
         replace: true,
@@ -286,7 +286,7 @@ function HostScopeMenu({
           carried,
         );
       }
-      navigate(multiHostSignInPath(host.hostId, path));
+      void navigate(multiHostSignInPath(host.hostId, path));
       return;
     }
     // The saved host id picks this host even when another saved host

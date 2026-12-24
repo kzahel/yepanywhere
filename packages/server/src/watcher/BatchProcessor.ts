@@ -195,7 +195,7 @@ export class BatchProcessor<T> {
 
     this.flushTimeout = setTimeout(() => {
       this.flushTimeout = null;
-      this.processBatch();
+      void this.processBatch();
     }, this.batchMs);
   }
 

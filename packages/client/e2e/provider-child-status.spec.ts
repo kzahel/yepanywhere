@@ -207,7 +207,7 @@ test("a child's end and a child outliving the turn show at once", async ({
   const reread = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/processes",
   );
-  session.dropConnection();
+  await session.dropConnection();
   await expect.poll(session.subscribes).toBeGreaterThan(subscribes);
   // Reconnecting reads the session at once and the process list last.
   await (await reread).finished();

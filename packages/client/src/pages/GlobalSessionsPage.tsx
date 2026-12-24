@@ -584,7 +584,7 @@ function SessionSearchPage() {
   const startSession = () => {
     if (!project) return;
     if (query.trim()) setNewSessionPrefill(sourceKey, query.trim());
-    navigate(
+    void navigate(
       `${basePath}/new-session?projectId=${encodeURIComponent(project)}`,
     );
   };

@@ -154,7 +154,7 @@ export function ToolApprovalPanel({
           clearFeedback();
         } else if (e.key === "Enter" && feedback.trim()) {
           e.preventDefault();
-          handleDenyWithFeedback();
+          void handleDenyWithFeedback();
         }
         return;
       }
@@ -165,40 +165,40 @@ export function ToolApprovalPanel({
         // ExitPlanMode: 1=auto-accept, 2=manual, 3=deny
         if (e.key === "1" && onApproveAcceptEdits) {
           e.preventDefault();
-          handleApproveAcceptEdits();
+          void handleApproveAcceptEdits();
         } else if (e.key === "2") {
           e.preventDefault();
-          handleApprove();
+          void handleApprove();
         } else if (e.key === "3") {
           e.preventDefault();
-          handleDeny();
+          void handleDeny();
         } else if (e.key === "Enter" && !e.shiftKey && onApproveAcceptEdits) {
           e.preventDefault();
-          handleApproveAcceptEdits();
+          void handleApproveAcceptEdits();
         } else if (e.key === "Escape") {
           e.preventDefault();
-          handleDeny();
+          void handleDeny();
         }
       } else {
         // Standard tool approval: 1=yes, 2=yes+auto (edit tools), 2/3=no
         if (e.key === "1") {
           e.preventDefault();
-          handleApprove();
+          void handleApprove();
         } else if (e.key === "2" && isEditTool && onApproveAcceptEdits) {
           e.preventDefault();
-          handleApproveAcceptEdits();
+          void handleApproveAcceptEdits();
         } else if (
           e.key === "3" ||
           (e.key === "2" && (!isEditTool || !onApproveAcceptEdits))
         ) {
           e.preventDefault();
-          handleDeny();
+          void handleDeny();
         } else if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
-          handleApprove();
+          void handleApprove();
         } else if (e.key === "Escape") {
           e.preventDefault();
-          handleDeny();
+          void handleDeny();
         }
       }
     },

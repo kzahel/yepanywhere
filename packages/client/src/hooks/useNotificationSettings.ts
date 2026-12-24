@@ -43,7 +43,7 @@ export function useNotificationSettings() {
       }
     };
 
-    fetchSettings();
+    void fetchSettings();
   }, []);
 
   // Quietly refresh settings when the connection re-establishes, without

@@ -215,7 +215,7 @@ export function SessionMenu({
 
   const handleAction = (action: () => void | Promise<void>) => {
     closeMenu();
-    action();
+    void action();
   };
 
   const handleTerminate = async () => {

@@ -381,7 +381,7 @@ if (!process.env.NODE_ENV) {
 
 // Handle setup commands (exit after completion)
 if (setupAuthPassword || setupRemoteAccess) {
-  runSetup(
+  void runSetup(
     setupAuthPassword,
     setupRemoteAccess,
     remoteUsername,

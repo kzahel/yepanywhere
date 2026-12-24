@@ -126,11 +126,14 @@ export function useEmulators(
     if (!enabled) return;
     mountedRef.current = true;
     consecutiveErrorsRef.current = 0;
-    refresh();
+    void refresh();
 
     // Use dynamic interval with backoff on errors
+    let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
+      // Cleanup cannot clear a timer that a read still in flight would set.
+      if (stopped) return;
       const backoff =
         consecutiveErrorsRef.current > 0
           ? Math.min(
@@ -139,13 +142,14 @@ export function useEmulators(
             )
           : pollIntervalMs;
       timer = setTimeout(() => {
-        refresh().then(schedule);
+        void refresh().then(schedule);
       }, backoff);
     };
     schedule();
 
     return () => {
       mountedRef.current = false;
+      stopped = true;
       clearTimeout(timer);
     };
   }, [refresh, pollIntervalMs, enabled]);

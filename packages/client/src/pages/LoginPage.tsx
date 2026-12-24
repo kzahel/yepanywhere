@@ -41,7 +41,7 @@ export function LoginPage() {
   // If auth is not enabled or disabled by env, redirect away from login page
   useEffect(() => {
     if (!isLoading && (!authEnabled || authDisabledByEnv)) {
-      navigate("/projects", { replace: true });
+      void navigate("/projects", { replace: true });
     }
   }, [isLoading, authEnabled, authDisabledByEnv, navigate]);
 
@@ -76,7 +76,7 @@ export function LoginPage() {
           (limitedUsersEnabled && username.trim()) || undefined,
         );
       }
-      navigate(from, { replace: true });
+      void navigate(from, { replace: true });
     } catch (err) {
       const message =
         err instanceof Error ? err.message : t("loginErrorAuthFailed");

@@ -809,7 +809,7 @@ export class AntigravitySubagentTracker {
     this.closed = true;
     this.pendingReconcile = undefined;
     this.invalidateTranscriptAnchors();
-    this.summariesReader?.close();
+    void this.summariesReader?.close();
     this.summariesReader = undefined;
   }
 }

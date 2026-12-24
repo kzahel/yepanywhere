@@ -988,7 +988,7 @@ export function LocalAccessSettings() {
         className={styles.connectionSection}
         onSubmit={(e) => {
           e.preventDefault();
-          handleApplyChanges();
+          void handleApplyChanges();
         }}
       >
         <fieldset

@@ -38,7 +38,7 @@ export function useMultiHostHostActions() {
   // disconnect keeps every pooled host signed in and warm.
   const manageHosts = useCallback(() => {
     remote?.disconnect(false);
-    navigate("/login");
+    void navigate("/login");
   }, [navigate, remote]);
 
   return { signIn, manageHosts };

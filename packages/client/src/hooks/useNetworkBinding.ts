@@ -56,7 +56,7 @@ export function useNetworkBinding() {
   useEffect(() => {
     if (hasFetchedRef.current) return;
     hasFetchedRef.current = true;
-    fetch();
+    void fetch();
   }, [fetch]);
 
   // Quietly refresh binding state when the connection re-establishes, but not

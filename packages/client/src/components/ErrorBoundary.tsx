@@ -208,7 +208,7 @@ export class ErrorBoundary extends Component<Props, State> {
     retirePrebootComposer();
 
     // Fetch server version to help diagnose version mismatches
-    this.fetchServerVersion();
+    void this.fetchServerVersion();
 
     // Keep one self-contained string so optional remote console collection
     // preserves the component stack instead of depending on object formatting.

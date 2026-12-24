@@ -244,7 +244,7 @@ for (const state of ["ready", "error"]) {
             } else {
               // The target may finish naturally before taskkill opens it,
               // with Bun delivering its close event after the killer's.
-              completion.then(() => {
+              void completion.then(() => {
                 clearTimeout(timer);
                 resolveKill();
               });

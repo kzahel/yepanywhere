@@ -1318,7 +1318,7 @@ test.describe("Full Relay Integration", () => {
       socket.onClose((code, reason) => {
         state.closed = true;
         if (probe) probeClosed = true;
-        server.close({ code, reason });
+        void server.close({ code, reason });
       });
     });
     await loginViaRelay(page, remotePreviewURL, relayWsURL);

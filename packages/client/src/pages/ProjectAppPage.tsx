@@ -85,7 +85,7 @@ function ProjectAppWorkspace({ projectId }: { projectId: string }) {
               setShowApp(false);
               setComposing(true);
             } else {
-              navigate(`${basePath}/projects`);
+              void navigate(`${basePath}/projects`);
             }
           }}
         />

@@ -83,9 +83,9 @@ export function useCodexUpdateStatus(
       };
     }
 
-    refresh();
+    void refresh();
     const onFocus = () => {
-      refresh();
+      void refresh();
     };
     window.addEventListener("focus", onFocus);
     return () => {

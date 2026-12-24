@@ -674,7 +674,7 @@ export class FileWatcher {
           this.rescanRequestedDuringBaseline = false;
           setImmediate(() => {
             if (this.isCurrentLifecycle(lifecycleGeneration)) {
-              this.runRescan("fallback");
+              void this.runRescan("fallback");
             }
           });
         }

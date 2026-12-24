@@ -47,7 +47,7 @@ export function ProjectSelector({
       if (onProjectChange) {
         onProjectChange(project);
       } else {
-        navigate(
+        void navigate(
           `${basePath}/new-session?projectId=${encodeURIComponent(project.id)}`,
         );
       }

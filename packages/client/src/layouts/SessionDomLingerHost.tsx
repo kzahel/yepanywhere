@@ -568,7 +568,11 @@ export function SessionDomLingerHost({
           targetUrl.pathname.startsWith(`${basename}/`))
           ? targetUrl.pathname.slice(basename.length) || "/"
           : targetUrl.pathname;
-      navigate({ hash: targetUrl.hash, pathname, search: targetUrl.search });
+      void navigate({
+        hash: targetUrl.hash,
+        pathname,
+        search: targetUrl.search,
+      });
     },
     [
       currentSessionRoute,

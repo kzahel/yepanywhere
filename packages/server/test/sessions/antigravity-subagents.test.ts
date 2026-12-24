@@ -1850,7 +1850,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           truncated: false,
         });
       } finally {
-        summariesReader.close();
+        await summariesReader.close();
       }
 
       // A summary comes from the summaries index and starts no agy.

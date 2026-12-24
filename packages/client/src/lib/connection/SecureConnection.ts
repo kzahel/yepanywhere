@@ -442,7 +442,7 @@ export class SecureConnection implements Connection {
 
       ws.onmessage = (event) => {
         armResumeTimeout();
-        this.handleSrpResumeResponse(
+        void this.handleSrpResumeResponse(
           event.data,
           authResolveHandler,
           authRejectHandler,
@@ -1591,7 +1591,7 @@ export class SecureConnection implements Connection {
     if (!this.sessionKey) throw new Error("Not authenticated");
     const plaintext = JSON.stringify({ seq: this.nextOutboundSeq, msg });
     this.nextOutboundSeq += 1;
-    this.crypto.send(this.ws, plaintext);
+    void this.crypto.send(this.ws, plaintext);
   }
 
   async openSpeechSocket(): Promise<ConnectionSpeechSocket> {
@@ -1628,7 +1628,7 @@ export class SecureConnection implements Connection {
     if (!this.ws || this.ws.readyState !== WEBSOCKET_OPEN_STATE) {
       throw new Error("WebSocket not connected");
     }
-    this.crypto.send(this.ws, {
+    void this.crypto.send(this.ws, {
       data: Uint8Array.from(toUint8ArrayView(data)),
       format: BinaryFormat.SPEECH_AUDIO,
     });

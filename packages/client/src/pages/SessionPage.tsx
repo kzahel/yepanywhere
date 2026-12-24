@@ -526,7 +526,7 @@ function SessionPageContent({
         params.set("tailFrom", update.tailFrom);
       }
       const search = params.toString();
-      navigate(
+      void navigate(
         {
           pathname: location.pathname,
           search: search ? `?${search}` : "",
@@ -951,7 +951,7 @@ function SessionPageContent({
     onContinueAsBtw: (childId) => {
       const params = new URLSearchParams(location.search);
       params.set("btw", childId);
-      navigate({ search: params.toString() });
+      void navigate({ search: params.toString() });
     },
   });
   const composerDraftSignal = useMemo(() => {
@@ -1259,7 +1259,7 @@ function SessionPageContent({
           getUiCreationProvenance(versionInfo),
         );
         showToast(t("forkFromTurnStarted"), "success");
-        navigate(
+        void navigate(
           `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
         );
       } catch (error) {
@@ -2432,7 +2432,7 @@ function SessionPageContent({
         );
         setPendingInputRequest(result.pendingInputRequest ?? null);
         if (response === "approve_accept_edits") {
-          setPermissionMode("acceptEdits");
+          void setPermissionMode("acceptEdits");
         }
       } catch (err) {
         await handleInputResponseError(err, t("sessionApproveFailed"));
@@ -2810,7 +2810,7 @@ function SessionPageContent({
                     archived: true,
                   });
                   showToast("Archived and hidden from lists.", "success");
-                  navigate(`${basePath}/sessions?project=${projectId}`, {
+                  void navigate(`${basePath}/sessions?project=${projectId}`, {
                     replace: true,
                   });
                 } catch (err) {

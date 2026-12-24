@@ -232,6 +232,6 @@ describe("an Antigravity conversation written by another program", () => {
     expect(
       await probeReader.getSessionSummary(probeId, toUrlProjectId(probeCwd)),
     ).toBeNull();
-    probeReader.close();
+    await probeReader.close();
   });
 });

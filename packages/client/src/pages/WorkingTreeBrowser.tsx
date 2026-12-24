@@ -315,7 +315,7 @@ export function WorkingTreeBrowser({
     navigateRef.current = navigate;
   }, [navigate]);
   const navigateTo = useCallback((href: string) => {
-    navigateRef.current(href);
+    void navigateRef.current(href);
   }, []);
   const basePath = useRemoteBasePath();
   const clientSummarySourceKey = useClientSummarySourceKey();

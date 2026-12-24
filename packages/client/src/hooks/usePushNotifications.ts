@@ -152,7 +152,7 @@ export function usePushNotifications() {
       }
     };
 
-    init();
+    void init();
   }, [hasBrowserSupport, sourceSupportsPush]);
 
   // Multiple settings components consume this hook independently. Reconcile

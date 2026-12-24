@@ -212,12 +212,12 @@ export class ACPClient {
 
     this.process.on("error", (err) => {
       this.log.error({ err }, "ACP agent process error");
-      this.close();
+      void this.close();
     });
 
     this.process.on("exit", (code, signal) => {
       this.log.debug({ code, signal }, "ACP agent process exited");
-      this.close();
+      void this.close();
     });
 
     if (!this.process.stdin || !this.process.stdout) {

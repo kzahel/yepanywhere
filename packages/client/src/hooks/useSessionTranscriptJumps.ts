@@ -233,7 +233,7 @@ export function useSessionTranscriptJumps({
 
     // Drop the consumed action fields; preserve the seed fields (status/title/
     // model/provider) so an optimistic first render is unaffected.
-    navigate(`${location.pathname}${location.search}`, {
+    void navigate(`${location.pathname}${location.search}`, {
       replace: true,
       state: createSessionNavigationState({
         ...(initialStatus ? { initialStatus } : {}),

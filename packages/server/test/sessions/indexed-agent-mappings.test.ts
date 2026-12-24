@@ -134,7 +134,7 @@ it("recovers scoped SQL launch anchors without native files and merges fresh pen
     }
     expect(errors).toEqual([]);
     await seed.close();
-    for (const reader of readers) reader.close();
+    for (const reader of readers) await reader.close();
     await Promise.all(scopes.map((scope) => rm(scope, { recursive: true })));
     app = createApp({
       dataDir,
@@ -215,7 +215,7 @@ it("recovers scoped SQL launch anchors without native files and merges fresh pen
     app?.stopNotifications();
     await app?.disposeSessionReaders();
     await seed.close();
-    for (const r of readers) r.close();
+    for (const r of readers) await r.close();
     sql.close();
     await rm(root, { recursive: true, force: true });
   }

@@ -365,7 +365,7 @@ test.describe("Session Resumption", () => {
     // Set up request interception BEFORE reload to catch any direct API calls
     // Direct XHR/fetch to /api/* would indicate SecureConnection wasn't used
     const directApiCalls: string[] = [];
-    await page.route("**/api/**", (route) => {
+    await page.route("**/api/**", async (route) => {
       const request = route.request();
       const url = request.url();
       // Allow WebSocket upgrade requests (these are expected)
@@ -373,17 +373,17 @@ test.describe("Session Resumption", () => {
         url.includes("/api/ws") ||
         request.headers().upgrade === "websocket"
       ) {
-        route.continue();
+        await route.continue();
         return;
       }
       // Ignore Vite dev server module requests (contain /src/ or /@vite/)
       if (url.includes("/src/") || url.includes("/@vite/")) {
-        route.continue();
+        await route.continue();
         return;
       }
       // Log any direct API calls (these should NOT happen in remote mode)
       directApiCalls.push(`${request.method()} ${url}`);
-      route.continue();
+      await route.continue();
     });
 
     // Refresh the page
@@ -498,23 +498,23 @@ test.describe("Session Resumption", () => {
 
     // Set up request interception to catch any direct API calls after navigation
     const directApiCalls: string[] = [];
-    await page.route("**/api/**", (route) => {
+    await page.route("**/api/**", async (route) => {
       const request = route.request();
       const url = request.url();
       if (
         url.includes("/api/ws") ||
         request.headers().upgrade === "websocket"
       ) {
-        route.continue();
+        await route.continue();
         return;
       }
       // Ignore Vite dev server module requests (contain /src/ or /@vite/)
       if (url.includes("/src/") || url.includes("/@vite/")) {
-        route.continue();
+        await route.continue();
         return;
       }
       directApiCalls.push(`${request.method()} ${url}`);
-      route.continue();
+      await route.continue();
     });
 
     // Navigate away and back (simulates closing and reopening tab)

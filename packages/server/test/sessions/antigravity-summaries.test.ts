@@ -694,7 +694,7 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       missing.readRelationshipSnapshotAsync([PARENT_ID]),
     ).rejects.toThrow();
     expect(await missing.readRow(PARENT_ID)).toBeUndefined();
-    missing.close();
+    await missing.close();
   });
 
   it("falls back to a strict point read on an incomplete bulk-cache miss", async () => {

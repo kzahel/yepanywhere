@@ -35,7 +35,7 @@ export function HostScopeReturnState({
       location.state && typeof location.state === "object"
         ? location.state
         : {};
-    navigate(
+    void navigate(
       {
         pathname: location.pathname,
         search: location.search,

@@ -129,7 +129,7 @@ export function NewSessionDraftHandoffReceiver() {
       takenHandoffs.add(handoff.id);
       takeHandoff(handoff, sourceKey);
     }
-    navigate(
+    void navigate(
       {
         pathname: location.pathname,
         search: location.search,

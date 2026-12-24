@@ -38,7 +38,7 @@ export default function ExtensionAppBridge() {
       respond: (response: unknown) => void,
     ) => {
       if (!isNavigateMessage(message) || message.tabId !== ownTabId) return;
-      navigate(message.path);
+      void navigate(message.path);
       respond(true);
     };
     chrome.runtime.onMessage.addListener(onMessage);

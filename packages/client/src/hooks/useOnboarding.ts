@@ -68,7 +68,7 @@ export function useOnboarding() {
       }
     }
 
-    fetchStatus();
+    void fetchStatus();
 
     // Re-check when login required state changes (after successful login)
     const unsubscribe = authEvents.onLoginRequired(() => {

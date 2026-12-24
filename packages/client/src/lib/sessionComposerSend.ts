@@ -559,7 +559,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
             return true;
           }
           showToast(t("sessionStaleHandoffStarted"), "success");
-          navigate(
+          void navigate(
             `${basePath}/projects/${started.projectId}/sessions/${started.sessionId}`,
             {
               state: createSessionNavigationState({
@@ -1093,7 +1093,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
         revokeAttachmentPreviewUrls(currentAttachments);
         setCorrectionDraft(null);
         clearQuoteAnchors();
-        navigate(
+        void navigate(
           `${basePath}/projects/${started.projectId}/sessions/${started.sessionId}`,
           {
             state: createSessionNavigationState({

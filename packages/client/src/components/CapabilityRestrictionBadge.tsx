@@ -60,7 +60,7 @@ function RestrictionEventRow({
       description={details.join(" · ") || undefined}
       onNavigate={(click) => {
         click.preventDefault();
-        navigate(href);
+        void navigate(href);
       }}
     >
       <span className={styles.models}>

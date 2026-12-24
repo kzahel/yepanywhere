@@ -115,7 +115,7 @@ export function HostPickerPage() {
 
     // Check each relay host status
     for (const host of relayHosts) {
-      checkRelayHostStatus(host).then((status) => {
+      void checkRelayHostStatus(host).then((status) => {
         setHostStatuses((prev) => ({ ...prev, [host.id]: status }));
       });
     }
@@ -137,7 +137,7 @@ export function HostPickerPage() {
           // relay route, whose gate borrows the pooled lease instead of
           // dialing a duplicate socket.
           if (workspace?.getWarmConnection(host.id)) {
-            navigate(`${getRelayBasePath(host.relayUsername)}/projects`, {
+            void navigate(`${getRelayBasePath(host.relayUsername)}/projects`, {
               state: relayRouteHostState(host.id),
             });
             return;
@@ -159,7 +159,7 @@ export function HostPickerPage() {
             // ConnectionGate redirects to the host's canonical relay projects route.
           } else {
             // No session - go to relay login pre-filled
-            navigate(relayLoginPath(host));
+            void navigate(relayLoginPath(host));
           }
         } else {
           // Direct mode
@@ -170,10 +170,10 @@ export function HostPickerPage() {
           if (host.session) {
             await connect(host.wsUrl, host.srpUsername, "", true);
             // Success - navigate to projects (direct mode doesn't use username URLs)
-            navigate("/projects");
+            void navigate("/projects");
           } else {
             // No session - go to direct login pre-filled
-            navigate("/login/direct");
+            void navigate("/login/direct");
           }
         }
       } catch (err) {
@@ -185,7 +185,7 @@ export function HostPickerPage() {
         if (requiresResumeLogin(reason)) {
           // A received refusal requires fresh login under the existing policy.
           // The transport owns retirement of the exact attempted session.
-          navigate(
+          void navigate(
             host.mode === "relay" ? relayLoginPath(host) : "/login/direct",
             { state: signInRequiredState(reason) },
           );

@@ -89,7 +89,7 @@ export function ProjectCard({
   const handleNewSession = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    navigate(`${basePath}/new-session?projectId=${project.id}`);
+    void navigate(`${basePath}/new-session?projectId=${project.id}`);
   };
 
   const handleDeleteProject = (e: React.MouseEvent) => {

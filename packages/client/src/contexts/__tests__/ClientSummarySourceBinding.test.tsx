@@ -249,7 +249,7 @@ describe("ClientSummarySourceBinding", () => {
     expect(effectObservedSources).toEqual(["host:host-macbook"]);
 
     act(() => {
-      navigate("/-/relay/winnative/sessions");
+      void navigate("/-/relay/winnative/sessions");
     });
 
     expect(screen.getByTestId("source").textContent).toBe(

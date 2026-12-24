@@ -1659,7 +1659,7 @@ export function useSession(
   // data because the session stream unsubscribes when ownership becomes "none" and
   // nobody triggers fetchNewMessages().
   const handleActivityReconnect = useCallback(async () => {
-    fetchNewMessages();
+    void fetchNewMessages();
     try {
       await reconcileSessionRuntime();
     } catch {
@@ -2259,7 +2259,7 @@ export function useSession(
         hasHandledConnectedEventRef.current = true;
 
         if (!(isFirstConnectedEvent && isCodexProvider)) {
-          fetchNewMessages();
+          void fetchNewMessages();
         }
       } else if (data.eventType === "mode-change") {
         // Handle mode change from another tab/client

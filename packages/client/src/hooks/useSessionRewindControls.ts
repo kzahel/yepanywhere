@@ -278,7 +278,7 @@ export function useSessionRewindControls({
     const params = new URLSearchParams({ projectId });
     if (provider) params.set("provider", provider);
     if (model) params.set("model", model);
-    navigate(`${basePath}/new-session?${params.toString()}`);
+    void navigate(`${basePath}/new-session?${params.toString()}`);
   }, [basePath, model, navigate, projectId, provider]);
   const contextValue = useMemo<SessionRewindContextValue>(
     () => ({

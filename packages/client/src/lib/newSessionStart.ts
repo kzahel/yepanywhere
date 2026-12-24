@@ -698,7 +698,7 @@ export async function startNewSession(
         if (background) textareaRef.current?.focus();
         return true;
       }
-      navigate(
+      void navigate(
         `${basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
         {
           state: createSessionNavigationState({
@@ -747,7 +747,7 @@ export async function startNewSession(
     // without waiting for getSession to complete
     // Also pass initial message as optimistic title (session name = first message)
     // Pass model/provider so ProviderBadge can render immediately
-    navigate(
+    void navigate(
       `${basePath}/projects/${resolvedProjectId}/sessions/${sessionId}`,
       {
         state: createSessionNavigationState({

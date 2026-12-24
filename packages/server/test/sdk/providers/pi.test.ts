@@ -1100,7 +1100,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           { timeout: 5000 },
         );
       } finally {
-        session.abort();
+        await session.abort();
         await rm(root, { recursive: true, force: true });
       }
     },

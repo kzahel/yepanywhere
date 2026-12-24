@@ -70,7 +70,7 @@ async function withSummariesReader<T>(
   try {
     return await read(reader);
   } finally {
-    reader.close();
+    await reader.close();
   }
 }
 

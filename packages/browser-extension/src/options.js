@@ -22,4 +22,6 @@
       ? `/-/relay/${encodeURIComponent(host.relayUsername)}/settings/browser-extension`
       : "/login",
   );
-})();
+})().catch((error) => {
+  console.error("Could not open YA Settings:", error);
+});

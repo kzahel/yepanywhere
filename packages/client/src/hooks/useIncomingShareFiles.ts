@@ -37,7 +37,7 @@ export function useIncomingShareFiles(
       const nextParams = new URLSearchParams(location.search);
       nextParams.delete(INCOMING_SHARE_QUERY_PARAM);
       const search = nextParams.toString();
-      navigate(
+      void navigate(
         {
           pathname: location.pathname,
           search: search ? `?${search}` : "",

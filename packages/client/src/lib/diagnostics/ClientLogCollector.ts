@@ -134,7 +134,7 @@ export class ClientLogCollector {
 
     // Flush immediately if already connected (e.g. setting enabled mid-session)
     if (this._isCurrentTransportReady()) {
-      this.flush();
+      void this.flush();
     }
   }
 
@@ -300,7 +300,7 @@ export class ClientLogCollector {
       getSourceRuntimeRegistry().getCurrentSourceRuntime().transport;
     this._unsubscribeStatus = transport.status.subscribe(() => {
       if (this._isCurrentTransportReady()) {
-        this.flush();
+        void this.flush();
       }
     });
   }
