@@ -242,28 +242,13 @@ import { createDebugStreamingRoutes } from "./routes/debug-streaming.js";
 import { createDevRoutes } from "./routes/dev.js";
 import { createDesktopBootstrapRoutes } from "./routes/desktop-bootstrap.js";
 import { createDeviceRoutes } from "./routes/devices.js";
-import { createFilesRoutes } from "./routes/files.js";
 import { createBangCommandsRoutes } from "./routes/bang-commands.js";
 import { BangCommandService } from "./services/BangCommandService.js";
 import {
   type ClearloopBadgeResolver,
   ClearloopService,
 } from "./services/ClearloopService.js";
-import { createGitBrowseRoutes } from "./routes/git-browse.js";
-import { createGitFileRevisionRoutes } from "./routes/git-file-revision.js";
-import { createGitFileProjectionRoutes } from "./routes/git-file-projections.js";
-import { createGitInclusiveToHeadRoutes } from "./routes/git-inclusive-to-head.js";
-import { createGitIncomingCommitsRoutes } from "./routes/git-incoming-commits.js";
-import { createGitProjectionRoutes } from "./routes/git-projections.js";
-import { createGitStatusRoutes } from "./routes/git-status.js";
-import { createGitWorkingTreeFilesRoutes } from "./routes/git-working-tree-files.js";
-import { createFileOwnerRoutes } from "./routes/file-owner.js";
-import { createProjectFileCompletionRoutes } from "./routes/project-file-completion.js";
-import { createProjectFileViewSearchRoutes } from "./routes/project-file-view-search.js";
-import { createToolCommentaryRoutes } from "./routes/tool-commentary.js";
 import { ProjectFileCompletion } from "./services/projectFileCompletion.js";
-import { createConversationContextRoutes } from "./routes/conversation-context.js";
-import { createGlossaryArtifactRoutes } from "./routes/glossary-artifacts.js";
 import { createGlobalSessionsRoutes } from "./routes/global-sessions.js";
 import {
   getActiveSessionIndexOptions,
@@ -309,6 +294,7 @@ import {
 import { createProjectsRoutes } from "./routes/projects.js";
 import { createProvidersRoutes } from "./routes/providers.js";
 import { createCodexUpdateRoutes } from "./routes/codex-updates.js";
+import { mountProjectWorkspaceRoutes } from "./routes/project-workspace-mounting.js";
 import { mountPublicShareRoutes } from "./routes/public-share-mounting.js";
 import { createRecentsRoutes } from "./routes/recents.js";
 import { createServerAdminRoutes } from "./routes/server-admin.js";
@@ -3624,90 +3610,15 @@ export function createApp(options: AppOptions): AppResult {
     }),
   );
 
-  // Files routes (file browser). Absolute/`~` paths go through the shared
-  // file-access allow-set (same as the media doors below).
-  app.route(
-    "/api/projects",
-    createFilesRoutes({
-      scanner,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-
-  app.route(
-    "/api/projects",
-    createGlossaryArtifactRoutes({ scanner, service: glossaryIndexService }),
-  );
-
-  // Git status routes
-  app.route(
-    "/api/projects",
-    createGitStatusRoutes({
-      scanner,
-      dirtyFileEditorService: options.dirtyFileEditorService,
-    }),
-  );
-
-  // Read-only git browse routes (commit list/diff, blame, search — stage 3)
-  app.route(
-    "/api/projects",
-    createGitBrowseRoutes({ scanner, storagePolicy: projectStoragePolicy }),
-  );
-  app.route("/api/projects", createGitFileRevisionRoutes({ scanner }));
-  app.route("/api/projects", createConversationContextRoutes({ supervisor }));
-  app.route(
-    "/api/projects",
-    createToolCommentaryRoutes({
-      scanner,
-      resolveAbsoluteFilePaths: localResourcePathPolicy.findAllowedFilePaths,
-    }),
-  );
-
-  // Current-content inventory and last-fetched incoming history.
-  app.route(
-    "/api/projects",
-    createProjectFileCompletionRoutes({
-      scanner,
-      dataDir: effectiveDataDir,
-      service: projectFileCompletion,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createProjectFileViewSearchRoutes({
-      scanner,
-      service: projectFileCompletion,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createGitWorkingTreeFilesRoutes({
-      scanner,
-      dataDir: effectiveDataDir,
-      dirtyFileEditorService: options.dirtyFileEditorService,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createFileOwnerRoutes({
-      scanner,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-  app.route("/api/projects", createGitIncomingCommitsRoutes({ scanner }));
-
-  // Optional Source Control diff projections.
-  app.route("/api/projects", createGitProjectionRoutes({ scanner }));
-  app.route("/api/projects", createGitInclusiveToHeadRoutes({ scanner }));
-
-  // Exact worktree projections shared by file links and file viewers.
-  app.route("/api/projects", createGitFileProjectionRoutes({ scanner }));
+  mountProjectWorkspaceRoutes(app, options, {
+    scanner,
+    supervisor,
+    glossaryIndexService,
+    projectStoragePolicy,
+    localResourcePathPolicy,
+    projectFileCompletion,
+    effectiveDataDir,
+  });
 
   // Source-review draft comments (topic: source-review-to-session)
   const reviewCaptureService = new ReviewCaptureService({

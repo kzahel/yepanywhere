@@ -275,7 +275,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.7 | Done 2026-07-06 | `routes/settings.ts` parser split | Move settings parsers/discovery helpers out of the route factory. | Moved parser/discovery helpers into `settings-parsers.ts`; route factory still owns endpoints, callbacks, config precedence, and response shapes. |
 | 1.8 | In progress 2026-11-06 | `app.ts` route composition cleanup | `createApp` is one ~4,000-line function that interleaves service construction with route mounting. Keep it as the composition root, but have it call domain `mount*Routes(app, options, deps)` functions and domain service builders in today's order. Each sub-slice below moves one contiguous group. | Do not alter middleware order, auth policy, or hosted-client endpoint selection. Coordinate with doc 054: workstreams slices (WS-004, WS-008, and later) actively mount routes in `app.ts`. Stop condition specific to this file: late-assigned `let` bindings (`artifactServer`, `supervisor`, `pushNotifier`, `retainedCollections`, `conversationSubscriptions`, `apiCommands`, `agentApiController`, `knownProjectsForGrants`) are read from closures; a group that reads one before assignment cannot move as-is. |
 | 1.8a | Done 2026-11-06 | Public-share mounting | Move the public-share loopback loaders and the five public-share route mounts into `routes/public-share-mounting.ts`. | Self-contained: reads only `options` and four already-initialized locals. Mount position preserved. Tier 3 substitute: public-share Playwright specs. |
-| 1.8b | Not started | Project file and git route mounting | Move the contiguous `/api/projects` file, glossary, git status/browse/revision, file completion/view search, working-tree, file-owner, incoming-commit and projection mounts into one domain mounting module. | Several routers share the `/api/projects` prefix, so their relative order is load-bearing; move the group whole. `createConversationContextRoutes({ supervisor })` sits inside the run and reads `supervisor` after assignment, which is safe at that point. Tier 3: client E2E for file viewer and source control. |
+| 1.8b | Done 2026-12-24 | Project file and git route mounting | Move the contiguous `/api/projects` file, glossary, git status/browse/revision, file completion/view search, working-tree, file-owner, incoming-commit and projection mounts into one domain mounting module. | Several routers share the `/api/projects` prefix, so their relative order is load-bearing; move the group whole. `createConversationContextRoutes({ supervisor })` sits inside the run and reads `supervisor` after assignment, which is safe at that point. Tier 3: client E2E for file viewer and source control. |
 | 1.8c | Not started | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
 | 1.8d | Not started | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
 | 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
@@ -5470,3 +5470,25 @@ Verification: Tier 1 per slice (package typecheck, exact-file format, focused
 tests), then root lint, format check and typecheck after the last one. The
 full unit and browser suites and the SDK E2E extra for the stream slice run
 once before merge. The Linux-only sandbox cases skip on macOS and run in CI.
+
+## 2026-12-24 — Slice 1.8b: project file and git route mounting
+
+Moved from `createApp` to `routes/project-workspace-mounting.ts` as
+`mountProjectWorkspaceRoutes(app, options, deps)`, called at the old position:
+the 15 consecutive `/api/projects` mounts from `createFilesRoutes` through
+`createGitFileProjectionRoutes`. The block is byte-identical, so the order in
+which overlapping paths resolve is unchanged. It includes the conversation
+context and tool commentary mounts that sit inside the run. The source-review
+mounts that follow stay: they own services and an event subscription.
+
+Closure to parameter: `app`, `options` (narrowed to `dirtyFileEditorService`)
+and seven locals, all initialized before the call. `supervisor` is assigned
+earlier in `createApp` and never reassigned, so passing its value is safe.
+`glossaryIndexService` and `projectFileCompletion` are still constructed, and
+the latter disposed, by `createApp`.
+
+No behavior changes. Budget: `app.ts` 4,157 -> 4,068. Tier 2: root lint,
+format check and typecheck; focused API, auth-boundary, files, git, glossary,
+commentary, project and public-share route tests (478 passed, 2 skipped).
+The full unit suite and the Tier 3 client and SDK E2E runs happen once for
+slices 1.8b-1.8d before merge.
