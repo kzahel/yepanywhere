@@ -126,6 +126,9 @@ export function createVhostSiteRoutes(options: {
     return project ? resolve(project.path, expanded) : null;
   }
 
+  /** The file `path` names, so two spellings of it compare equal. */
+  const canonical = (path: string) => realpath(path).catch(() => path);
+
   routes.get("/artifacts/vhost-sites", async (c) => {
     await options.server.ready;
     authorize(c, c.req.query("projectId"));
@@ -139,14 +142,18 @@ export function createVhostSiteRoutes(options: {
       principal.kind === "superuser" ||
       options.activeGrants?.(principal.username)?.allowPrivateAppLinks !==
         false;
-    const sites = (options.server.config.vhostSites ?? []).filter(
+    const wantedFile = wanted && (await canonical(wanted));
+    const permitted = (options.server.config.vhostSites ?? []).filter(
       (site) =>
         (site.public || allowPrivateLinks) &&
-        (wanted === undefined || site.path === wanted) &&
         (principal.kind === "superuser" ||
           (site.ownerUsername === principal.username &&
             site.projectId === c.req.query("projectId"))),
     );
+    const files = await Promise.all(
+      permitted.map((site) => (wantedFile ? canonical(site.path) : undefined)),
+    );
+    const sites = permitted.filter((_, index) => files[index] === wantedFile);
     return c.json({ sites: await Promise.all(sites.map(siteView)) });
   });
 
@@ -182,11 +189,8 @@ export function createVhostSiteRoutes(options: {
       );
       if (!project) return c.json({ error: "Project not found" }, 404);
       projectRoot = await realpath(project.path);
-      const canonical = await realpath(path);
-      if (
-        canonical !== projectRoot &&
-        !isPathInsideDirectory(canonical, projectRoot)
-      )
+      const file = await realpath(path);
+      if (file !== projectRoot && !isPathInsideDirectory(file, projectRoot))
         return c.json({ error: "File is outside this project" }, 403);
     }
     const allowed = await options.server.allowsPath(path);

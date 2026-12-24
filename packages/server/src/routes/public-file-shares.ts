@@ -10,12 +10,16 @@ import {
   type UrlProjectId,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
+import { realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { decodeProjectId } from "../projects/paths.js";
 import type { PublicShareService } from "../services/PublicShareService.js";
+import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   buildPublicShareViewerUrl,
   resolveYaClientBaseUrl,
 } from "../utils/publicShareViewerUrl.js";
+import { findFileOwner } from "./file-owner.js";
 import {
   normalizePublicShareProjectFilePath,
   type RelayConfigForPublicShare,
@@ -59,7 +63,8 @@ async function parseFileTarget(
   } catch {
     return { error: "Invalid project ID format" };
   }
-  const normalized = normalizePublicShareProjectFilePath(rawPath, projectRoot);
+  const path = expandHomePath(rawPath);
+  const normalized = normalizePublicShareProjectFilePath(path, projectRoot);
   if (normalized) return { projectId, path: normalized };
   // The viewer may show an absolute path from another project; the grant
   // belongs to the project that owns the file. Deepest root wins so a nested
@@ -69,9 +74,24 @@ async function parseFileTarget(
       (left, right) => right.length - left.length,
     );
     for (const root of roots) {
-      const relative = normalizePublicShareProjectFilePath(rawPath, root);
+      const relative = normalizePublicShareProjectFilePath(path, root);
       if (relative) return { projectId: toUrlProjectId(root), path: relative };
     }
+    // No root contains the path as written, but one may contain the file it
+    // names: `~/draft/x` where `~/draft` links to the registered folder.
+    const file = isAbsolute(path)
+      ? await realpath(path).catch(() => null)
+      : null;
+    const owner = file
+      ? await findFileOwner(
+          file,
+          file,
+          roots.map((root) => ({ id: toUrlProjectId(root), path: root })),
+          projectRoot,
+        )
+      : null;
+    if (owner?.relativePath)
+      return { projectId: owner.projectId, path: owner.relativePath };
     return { error: "This file is outside every registered project" };
   }
   return { error: "Invalid file path" };

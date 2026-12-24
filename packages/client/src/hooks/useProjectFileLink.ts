@@ -1,4 +1,5 @@
 import {
+  type FileOwnerResponse,
   fromUrlProjectId,
   isUrlProjectId,
   SERVER_CAPABILITIES,
@@ -16,6 +17,7 @@ import { owningProject } from "../lib/publicMarkdownCopy";
 import {
   getProjectRelativePath,
   isAbsoluteLikePath,
+  isHomeRelativePath,
   normalizePathSeparators,
 } from "../lib/text";
 
@@ -23,7 +25,9 @@ import {
  *
  * An absolute path belongs to the deepest registered project containing it,
  * so a file under another project offers that project's app, not the viewing
- * project's. */
+ * project's. The server decides ownership when it can, since only it can follow
+ * a symlinked spelling of a project root (`~/draft` for `/data/draft`); path
+ * spelling decides on older servers and when the lookup is refused. */
 export function useProjectFileLink(
   target: { projectId: string; path: string; rev?: string } | undefined,
 ): string | null {
@@ -35,7 +39,56 @@ export function useProjectFileLink(
     publicShare === null &&
     !target?.rev &&
     serverHasCapability(version, SERVER_CAPABILITIES.projectService.name);
-  const file = target && resolveFile(target, runtime);
+  const canResolveOwner = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.fileOwnerProject.name,
+  );
+  const hostFile =
+    supported &&
+    canResolveOwner &&
+    target &&
+    (isAbsoluteLikePath(target.path) || isHomeRelativePath(target.path))
+      ? target
+      : undefined;
+  const hostPath = hostFile?.path;
+  const viewingProjectId = hostFile?.projectId;
+  const ownerKey = hostFile
+    ? `${sourceKey}\0${viewingProjectId}\0${hostPath}`
+    : null;
+  const [resolved, setResolved] = useState<{
+    key: string;
+    /** Undefined when the server could not answer. */
+    file: OwnedFile | null | undefined;
+  } | null>(null);
+  useEffect(() => {
+    if (!ownerKey || !viewingProjectId || !hostPath) return;
+    let active = true;
+    void transport
+      .fetch<FileOwnerResponse>(
+        `/projects/${encodeURIComponent(viewingProjectId)}/file-owner?${new URLSearchParams({ path: hostPath })}`,
+      )
+      .then(
+        ({ owner }) =>
+          owner && { projectId: owner.projectId, path: owner.relativePath },
+        () => undefined,
+      )
+      .then((file) => {
+        if (active) setResolved({ key: ownerKey, file });
+      });
+    return () => {
+      active = false;
+    };
+  }, [ownerKey, viewingProjectId, hostPath, transport]);
+  // Offer nothing until the owner is known, so the link never changes project
+  // under the pointer.
+  const answered = resolved?.key === ownerKey ? resolved : null;
+  const file = !target
+    ? null
+    : ownerKey && !answered
+      ? null
+      : answered?.file !== undefined
+        ? answered.file
+        : resolveFile(target, runtime);
   const projectId = file?.projectId;
   const [loaded, setLoaded] = useState<{
     projectId: string;
@@ -70,10 +123,17 @@ export function useProjectFileLink(
     : null;
 }
 
+interface OwnedFile {
+  projectId: string;
+  path: string | null;
+}
+
+/** Ownership by path spelling alone. */
 function resolveFile(
   target: { projectId: string; path: string },
   runtime: ReturnType<typeof useCurrentSourceRuntime>,
-): { projectId: string; path: string | null } | null {
+): OwnedFile | null {
+  if (isHomeRelativePath(target.path)) return null;
   if (!isAbsoluteLikePath(target.path))
     return isUrlProjectId(target.projectId)
       ? {

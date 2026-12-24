@@ -227,6 +227,14 @@ describe("public file shares", () => {
     expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(
       1,
     );
+    // So does a spelling that reaches that project through a symlink.
+    await fs.symlink(otherRoot, path.join(testDir, "link"));
+    const linked = await app.request(
+      `/public-file-shares?projectId=${encodeURIComponent(projectId)}&path=${encodeURIComponent(path.join(testDir, "link", "build", "paper.html"))}`,
+    );
+    expect(((await linked.json()) as { items: unknown[] }).items).toHaveLength(
+      1,
+    );
     // Outside every registered project stays refused.
     const outside = await app.request("/public-file-shares", {
       method: "POST",

@@ -319,6 +319,14 @@ it("claims a name first come, first served and releases it", async () => {
     `/artifacts/vhost-sites?path=${encodeURIComponent(join(directory, "page.html"))}`,
   );
   expect((await listed.json()).sites).toHaveLength(1);
+  // The same file reached through a symlinked folder finds the same row.
+  const link = `${directory}-link`;
+  await symlink(directory, link);
+  cleanup.push(link);
+  const throughLink = await routes.request(
+    `/artifacts/vhost-sites?path=${encodeURIComponent(join(link, "page.html"))}`,
+  );
+  expect((await throughLink.json()).sites).toHaveLength(1);
   expect(settings.getSetting("artifactViewer")?.vhostSites).toHaveLength(1);
   const released = await routes.request("/artifacts/vhost-sites/garden", {
     method: "DELETE",
