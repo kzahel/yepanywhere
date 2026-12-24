@@ -250,14 +250,6 @@
       "maxComplexity": 62,
       "functions": 2
     },
-    "packages/server/src/core-api/native-session-commands.ts": {
-      "maxComplexity": 67,
-      "functions": 1
-    },
-    "packages/server/src/core-api/service.ts": {
-      "maxComplexity": 230,
-      "functions": 1
-    },
     "packages/server/src/conversation/conversation-acquisition.ts": {
       "maxComplexity": 162,
       "functions": 2,
@@ -281,6 +273,14 @@
         "from": null,
         "reason": "Move-only: carried unchanged from packages/server/src/experimental/conversation-source.ts when the v0 conversation backend left experimental/. Maintainer-authorized 2026-12-24."
       }
+    },
+    "packages/server/src/core-api/native-session-commands.ts": {
+      "maxComplexity": 67,
+      "functions": 1
+    },
+    "packages/server/src/core-api/service.ts": {
+      "maxComplexity": 230,
+      "functions": 1
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
       "maxComplexity": 66,
@@ -366,13 +366,21 @@
       "maxComplexity": 65,
       "functions": 1
     },
+    "packages/server/src/routes/session-restart-routes.ts": {
+      "maxComplexity": 102,
+      "functions": 1,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/routes/sessions.ts when SRR-028 (doc 053) moved its route registration."
+      }
+    },
     "packages/server/src/routes/session-resume-routes.ts": {
       "maxComplexity": 121,
       "functions": 2
     },
     "packages/server/src/routes/sessions.ts": {
       "maxComplexity": 108,
-      "functions": 6
+      "functions": 5
     },
     "packages/server/src/routes/settings-parsers.ts": {
       "maxComplexity": 123,

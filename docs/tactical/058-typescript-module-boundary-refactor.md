@@ -271,6 +271,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.3b | Done 2026-11-06 as SRR-018 | Start/resume/reactivate route registrars | Move the two session-creation `POST`s with `ensureDetachedProjectPath`, and resume plus the reactivate admission middleware and `POST` with `parseOptionalReactivateSessionBody`, `REACTIVATE_SHOW_THINKING_OPTIONS` and `isPermissionRules` (used only by these routes), into registrars called at the old position. | Tier 3 plus `pnpm test:e2e:sdk`: creation and reactivation cross project-queue admission. Landed as `registerSessionCreationRoutes` and `registerSessionResumeRoutes`, called back to back at the old position; `creationAcceptance`, `getGlobalInstructions` and `buildResumeLaunch` are a `closures` parameter. |
 | 1.4 | In progress 2026-12-24 | Restart/fork/clone/recap/retitle routes | Extract restart, fork, clone, fork-summary, recap, and retitle flows, in the three sub-slices below. | Deferred 2026-07-06 with the sessions route-registrar lane; revived through doc 053 under [plan 210](210-end-of-year-housecleaning-burndown.md). Handoff and fork semantics and recap background behavior are unchanged. |
 | 1.4a | Done 2026-12-24 as SRR-027 | Restart/fork helpers shared with the rest of `sessions.ts` | Move the restart transcript rendering and titles, the handoff text, the fork boundaries, and the `loadRestartSourceSession` and `recordNewSession` closures (as `createRestartSourceSessionLoader(deps)` and `createNewSessionRecorder(deps)`) into domain modules. | Preflight for 1.4b and 1.4c: rewind and `/clearloop` use the fork boundaries and the source loader, and the preview refresh the loader, so they cannot move with the routes without a back-import. Call sites unchanged. Tier 2. |
+| 1.4b | Done 2026-12-24 as SRR-028 | Recap, restart and handoff route registrars | Move recap into `registerSessionRecapRoute`, and the handoff preview, restart and stale-handoff routes with their three private closures into `registerSessionRestartRoutes`, called back to back at the old position. | Tier 3. The shared closures are a `closures` parameter. The restart `POST`'s function-complexity entry moved with it. |
 | 1.5 | Deferred 2026-07-06 | Queue/deferred routes | Extract message queue, deferred patient queue, steer/cancel, pending input, and mode routes. Builds on SRR-005 (recovered queue helpers, done in doc 053). | Deferred with the sessions route-registrar lane. Queue timers and idle ownership are load-bearing; read architecture mandates and run `test:e2e:sdk` if revived. |
 | 1.6 | Done 2026-11-06 as SRR-013 | Metadata/notifications routes | Move mark-seen (both verbs), notifications last-seen, debug metadata and the metadata `PUT` (archive/star included) into `session-metadata-routes.ts` as `registerSessionMetadataRoutes`, called at the old position. Builds on SRR-009 (metadata patch parsing). | Revived through doc 053 as SRR-013. Byte-identical block; event-bus emissions and the archive stop boundary unchanged. The session-detail metadata `GET` stays with row 1.2. |
 | 1.7 | Done 2026-07-06 | `routes/settings.ts` parser split | Move settings parsers/discovery helpers out of the route factory. | Moved parser/discovery helpers into `settings-parsers.ts`; route factory still owns endpoints, callbacks, config precedence, and response shapes. |
@@ -495,6 +496,48 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.4b — Recap, Restart And Handoff Routes (Landed 2026-12-24, this commit)
+
+Tracked in doc 053 as SRR-028.
+
+Moved:
+- `POST .../recap` -> `registerSessionRecapRoute` in new
+  `packages/server/src/routes/session-recap-routes.ts`.
+- `GET .../restart/handoff`, `POST .../restart`, `POST .../stale-handoff`,
+  `buildHandoffText`, `interruptOldProcessForHandoff`,
+  `abortOldProcessAfterReplacementActivity` and
+  `isRestartReplacementActivity` -> `registerSessionRestartRoutes` in new
+  `packages/server/src/routes/session-restart-routes.ts`.
+Signature conversions (closure -> parameter):
+- `deps` is a parameter, typed as `SessionRecapRouteDeps` and
+  `SessionRestartRouteDeps`.
+- The factory closures the routes call are a `closures` parameter,
+  destructured under the same names; they are the instances the route
+  factory built.
+Behavior changes:
+- None.
+Verification:
+- Tier 1: server `tsc --noEmit`; Biome lint and format on the changed files;
+  `git diff --check`; every moved block checked as an exact substring of its
+  new module; the registration sequence of `createSessionsRoutes`, with the
+  new registrars inlined, equals the pre-slice one (38 entries: routes,
+  registrars and the two runner hooks); the 46 server test files that call
+  these routes, through `run-with-safe-home.js`: 733 passed, 17 skipped
+  (one sandboxed clone file and five native-app files, which skip on this
+  host). `session-trimmed-readers.test.ts` failed once in the first run, on a
+  loaded host: its Copilot case counts renders on the session-detail `GET`,
+  which this slice does not touch. It passed 15 of 15 runs alone and 3 of 3
+  with the other route tests.
+- Tier 2: root `pnpm lint` (zero warnings, including the line, complexity,
+  cast, timer, sync-I/O and dead-code checks), `pnpm format:check` and
+  `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  the whole series before it merges, under plan 210's execution discipline.
+- Budget: `sessions.ts` 4,215 -> 3,263. Function complexity: the restart
+  `POST` (102) is carried to its new file unchanged.
+Follow-ups recorded:
+- None.
 
 ### Slice 1.4a — Restart And Fork Shared Helpers (Landed 2026-12-24, this commit)
 

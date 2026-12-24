@@ -5,7 +5,8 @@ checks that the source is idle, then awaits `supportedCommands()` and queues
 `/compact` without checking again, so a turn that starts during discovery goes
 unnoticed. Attempts are also not serialized per process: overlapping handoff
 previews, or a preview overlapping a handoff restart, can each send a
-compaction (`packages/server/src/routes/sessions.ts:1773`, `:1963`).
+compaction (both in
+`packages/server/src/routes/session-restart-routes.ts`).
 
 Found by reading the code; neither is reproduced. Reproduce both before
 choosing a second idle check or one shared in-flight attempt. Keep

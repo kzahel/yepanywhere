@@ -27,8 +27,9 @@ observer cleanup does not extend the move slice.
 The last two route-registrar rows were revived on 2026-12-24 under
 [plan 210](210-end-of-year-housecleaning-burndown.md). Row 1.4 (restart,
 fork, clone, fork-summary, recap and retitle): SRR-027 moved the helpers
-those routes share with the rest of the file; the routes follow. Row 1.5
-(queue and input routes) is next.
+those routes share with the rest of the file, and SRR-028 moved the recap,
+restart and handoff routes. Fork, retitle, fork-summary and clone follow,
+then row 1.5.
 
 See also: `topics/core-service-api.md` — the sessions REST surface this
 ledger refactors is the surface that topic proposes exposing as an
@@ -108,6 +109,50 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-028: Register Recap, Restart And Handoff Routes From Their Own Modules
+
+Status: done, 2026-12-24. Accepted with SRR-027; landed as campaign slice
+1.4b in doc 058. Move-only.
+
+Destinations:
+
+- `POST /projects/:projectId/sessions/:sessionId/recap` -> new
+  `packages/server/src/routes/session-recap-routes.ts`, as
+  `registerSessionRecapRoute(routes, deps, closures)`;
+- `GET .../restart/handoff`, `POST .../restart` and `POST .../stale-handoff`,
+  with the closures only they use (`buildHandoffText`,
+  `interruptOldProcessForHandoff`,
+  `abortOldProcessAfterReplacementActivity`) and the module-level
+  `isRestartReplacementActivity` -> new
+  `packages/server/src/routes/session-restart-routes.ts`, as
+  `registerSessionRestartRoutes(routes, deps, closures)`.
+
+Line delta: `-952` lines from `sessions.ts` (4,215 -> 3,263); new modules of
+161 and 930 lines.
+
+Implemented:
+
+- moved the route blocks and closures byte-identically. The two registrars
+  are called back to back where the recap route began, so registration
+  order is unchanged;
+- the closures `sessions.ts` still builds once (`buildSuccessorLaunch`,
+  `creationForRequest`, `getGlobalInstructions`, `isRoutedSession`,
+  `loadRestartSourceSession`, `recordNewSession`, `successorTarget`) are the
+  registrars' `closures` parameter, destructured under the same names;
+- `deps` is typed as `SessionRecapRouteDeps` and `SessionRestartRouteDeps`,
+  not `SessionsDeps`;
+- the restart `POST` was already over the function-complexity threshold
+  (102). Its ledger entry moved with it as a move-only carry.
+
+Risk:
+
+- medium. A replacement's first activity ends the source process, so the
+  subscription in `abortOldProcessAfterReplacementActivity` and its cleanup
+  are the tripwire; its body is unchanged and it is created once per route
+  factory, as before.
+
+Verification: see doc 058's slice 1.4b landing note.
 
 ### SRR-027: Move The Restart And Fork Helpers The Rest Of The File Shares
 

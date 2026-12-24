@@ -1,12 +1,12 @@
 # A refused restart fork leaves its new session out of the usage count
 
 `POST .../restart` with `restartMode: "fork"` in
-`packages/server/src/routes/sessions.ts` forks the source transcript, then
-resumes the fork. When the resume is refused (the worker queue is full, or
-the launch could not start at once and was cancelled), the route answers 503
-naming the fork, which is kept. The user's session count in Settings ->
-Users (`userUsageService.recordSession`) is written only after the resume
-starts, so that kept fork is never counted.
+`packages/server/src/routes/session-restart-routes.ts` forks the source
+transcript, then resumes the fork. When the resume is refused (the worker
+queue is full, or the launch could not start at once and was cancelled), the
+route answers 503 naming the fork, which is kept. The user's session count
+in Settings -> Users (`userUsageService.recordSession`) is written only
+after the resume starts, so that kept fork is never counted.
 
 The fork-summary job counts its target session as soon as the target fork
 exists, before its launch, so a refused fork-summary launch is counted.
