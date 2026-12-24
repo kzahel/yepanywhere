@@ -12,7 +12,9 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import type { GlobalSessionsDeps } from "./global-sessions.js";
+import { BoundedAdmission } from "../lib/boundedAdmission.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
+import { getLogger } from "../logging/logger.js";
 import type { IssueTextBatch } from "../sessions/issue-text-reader.js";
 import { getSessionSources } from "../sessions/provider-resolution.js";
 import { readPublicSessionRows } from "../sessions/public-session-catalog.js";
@@ -46,6 +48,9 @@ const cursorSchema = z.object({
   tail: z.boolean().optional(),
 });
 
+const MAX_REQUESTS = 64;
+const READ_TIMEOUT_MS = 30_000;
+
 /** Pull-driven batches retain no transcript or background job between requests. */
 export function createSessionContentSearchRoutes(
   deps: GlobalSessionsDeps,
@@ -56,16 +61,50 @@ export function createSessionContentSearchRoutes(
     maxRetainedBytes: 0,
     estimateBytes: () => 0,
     shouldRetain: () => false,
+    lastWaiterPolicy: "stop-on-last-waiter",
+  });
+  // A departed request frees its place in `active` at once, but the read it
+  // stopped may still be inside a file operation. Reads therefore hold their
+  // own slots until they settle. Each waiting read has an admitted request
+  // behind it, so the wait is never longer than MAX_REQUESTS.
+  const liveReads = new BoundedAdmission({
+    running: MAX_REQUESTS,
+    waiting: MAX_REQUESTS,
+    perOwner: Number.POSITIVE_INFINITY,
   });
   let active = 0;
+  let filteringSkipped = 0;
+
+  const readBatch = async (
+    read: (signal: AbortSignal) => Promise<IssueTextBatch>,
+    ownerSignal: AbortSignal,
+  ): Promise<IssueTextBatch> => {
+    const signal = AbortSignal.any([
+      ownerSignal,
+      AbortSignal.timeout(READ_TIMEOUT_MS),
+    ]);
+    const release = await liveReads.acquire("reads", signal);
+    if (typeof release === "string") {
+      signal.throwIfAborted();
+      throw new Error("Content search read queue is full");
+    }
+    try {
+      signal.throwIfAborted();
+      return await read(signal);
+    } finally {
+      release();
+    }
+  };
+
   routes.post("/content-search", async (c) => {
+    const { signal } = c.req.raw;
     const body = await c.req.json().catch(() => null);
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success)
       return c.json({ error: "Invalid content search" }, 400);
     if (!deps.retainedCollections)
       return c.json({ error: "Session catalog unavailable" }, 503);
-    if (active >= 64)
+    if (active >= MAX_REQUESTS)
       return c.json({ error: "Content search is busy; retry shortly" }, 429);
     const { cursor, ...request } = parsed.data;
     const key = createHash("sha256")
@@ -147,16 +186,22 @@ export function createSessionContentSearchRoutes(
       const result = await reads.run({
         key: JSON.stringify([session.sessionId, readerCursor]),
         sourceVersion: session.sourceVersion,
-        compute: () =>
-          reader.readIssueTextBatch!(session.nativeSessionId, {
-            cursor: readerCursor,
-            signal: AbortSignal.timeout(30_000),
-            maxRecords: 128,
-          }),
+        signal,
+        compute: (_previous, ownerSignal) =>
+          readBatch(
+            (readSignal) =>
+              reader.readIssueTextBatch!(session.nativeSessionId, {
+                cursor: readerCursor,
+                signal: readSignal,
+                maxRecords: 128,
+              }),
+            ownerSignal,
+          ),
         isCurrent: async (version) =>
           request.allowRestart ||
           (await readSessions()).some((row) => row.sourceVersion === version),
       });
+      signal.throwIfAborted();
       if (
         result.status === "stale" ||
         (!request.allowRestart && readerCursor && result.value.restarted)
@@ -237,6 +282,15 @@ export function createSessionContentSearchRoutes(
         partial: batch.recordErrors ?? batch.partial,
         bytesRead: batch.bytesRead,
       } satisfies SessionContentSearchBatch);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      filteringSkipped++;
+      const { stoppedWork, inFlight } = reads.getStats();
+      getLogger().debug(
+        { readsStopped: stoppedWork, filteringSkipped, liveReads: inFlight },
+        "CONTENT_SEARCH: request abandoned",
+      );
+      return new Response(null, { status: 499 });
     } finally {
       active--;
     }
