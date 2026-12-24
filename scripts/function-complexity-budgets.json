@@ -390,6 +390,14 @@
         "reason": "Move-only: carried unchanged from packages/server/src/routes/sessions.ts when SRR-029 (doc 053) moved its route registration."
       }
     },
+    "packages/server/src/routes/session-message-routes.ts": {
+      "maxComplexity": 52,
+      "functions": 1,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/routes/sessions.ts when SRR-030 (doc 053) moved its route registration."
+      }
+    },
     "packages/server/src/routes/session-restart-routes.ts": {
       "maxComplexity": 102,
       "functions": 1,
@@ -404,7 +412,7 @@
     },
     "packages/server/src/routes/sessions.ts": {
       "maxComplexity": 54,
-      "functions": 2
+      "functions": 1
     },
     "packages/server/src/routes/settings-parsers.ts": {
       "maxComplexity": 123,

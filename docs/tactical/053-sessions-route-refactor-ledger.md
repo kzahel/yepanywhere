@@ -29,7 +29,8 @@ The last two route-registrar rows were revived on 2026-12-24 under
 fork, clone, fork-summary, recap and retitle): SRR-027 moved the helpers
 those routes share with the rest of the file, SRR-028 moved the recap,
 restart and handoff routes, and SRR-029 the fork, retitle, fork-summary and
-clone routes. Row 1.5 (queue and input routes) is next.
+clone routes. Row 1.5: SRR-030 moved the message and queued-message routes;
+the mode and input routes follow.
 
 See also: `topics/core-service-api.md` — the sessions REST surface this
 ledger refactors is the surface that topic proposes exposing as an
@@ -109,6 +110,50 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-030: Register Message And Queued-Message Routes From Their Own Modules
+
+Status: done, 2026-12-24. Accepted under [plan 210](210-end-of-year-housecleaning-burndown.md)
+(slice 11A); landed as campaign slice 1.5a in doc 058. Move-only.
+
+Destinations:
+
+- `POST /sessions/:sessionId/messages` -> new
+  `packages/server/src/routes/session-message-routes.ts`, as
+  `registerSessionMessageRoute(routes, deps, closures)`;
+- the recovered-queue routes (`DELETE .../recovered-queue/:queueId`,
+  `POST .../resume`, `POST .../steer`) with `recoveredQueueDeps`, the
+  deferred-queue routes (`DELETE .../deferred/:tempId`, `POST .../steer`,
+  `POST .../deliver-without-compaction`) and
+  `DELETE .../steering/:tempId` -> new
+  `packages/server/src/routes/session-queue-routes.ts`, as
+  `registerSessionQueueRoutes(routes, deps, closures)`.
+
+Line delta: `-498` lines from `sessions.ts` (1,943 -> 1,445), which takes it
+under the 1,500-line threshold and retires its budget entry; new modules of
+295 and 284 lines.
+
+Implemented:
+
+- moved the route blocks and `recoveredQueueDeps` byte-identically. The two
+  registrars are called back to back at the old position;
+- no preflight was needed: every helper these routes share with other code
+  already had its own module (SRR-004, SRR-005, SRR-010, SRR-017), and
+  `getGlobalInstructions` is their only factory closure;
+- no timer, queue or idle state lives in these routes. `Process` and
+  `Supervisor` own the queues, their timers and their persistence, and the
+  routes call the same methods in the same order;
+- the message `POST` was already over the function-complexity threshold
+  (52). Its ledger entry moved with it as a move-only carry.
+
+Risk:
+
+- medium. `noteInputIntent()` must run before the first await that prepares
+  a delivery, and queue changes await
+  `waitForPatientQueuePersistenceIdle()` before answering; both orders are
+  unchanged.
+
+Verification: see doc 058's slice 1.5a landing note.
 
 ### SRR-029: Register Fork, Retitle, Fork-Summary And Clone Routes From Their Own Modules
 

@@ -103,9 +103,8 @@ an owner that stops it rather than adding an entry; see
 
 Production source files over 1,500 lines are frozen at a recorded budget, and
 `pnpm lint` fails when one grows or a new file crosses the threshold. When a
-change needs code in such a hub (`app.ts`, `routes/sessions.ts`,
-`SessionPage.tsx`, `Supervisor.ts`, `Process.ts`, `codex.ts`, and the rest of
-`scripts/source-file-budgets.json`):
+change needs code in such a hub (`app.ts`, `SessionPage.tsx`, `Supervisor.ts`,
+`Process.ts`, `codex.ts`, and the rest of `scripts/source-file-budgets.json`):
 
 - Put the new logic in a domain-named module beside the hub, and keep only the
   wiring (import, call, mount, prop) in the hub. `helpers.ts`/`utils.ts`
