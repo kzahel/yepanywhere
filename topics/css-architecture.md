@@ -94,10 +94,15 @@ supported props or narrowly scoped data attributes; `[data-modal-frame]:has(.con
 expresses a local dialog relationship without guessing module hashes.
 
 When `:has()` decides the style of a descendant or sibling, name that element
-by class, attribute, ID or tag: `.a:has(.b) > [data-part]`, never
+by class, attribute or ID: `.a:has(.b) > [data-part]`, never
 `.a:has(.b) > :first-child`. Chromium answers the second form by recalculating
-the style of the whole page for every element inserted anywhere in it, about
-100 ms each in a transcript of 86,000 elements, whether or not `.a` exists.
+the style of the whole page as elements are inserted anywhere in it, about
+100 ms each in a transcript of 86,000 elements, even if nothing matches `.a`.
+It does so once another `:has()` rule depends on a shared ancestor, as our
+`body:has(...)` rules do. A tag bounds the work only to every element with that
+tag, so `css:check` rejects `div` and `span` here and allows rarer ones such as
+`code`. Nesting and `:is()`, `:where()` or `:not()` around the whole selector
+change nothing, even beside a class: `.x:is(.a:has(.b) > :first-child)`.
 
 ## Checks and exceptions
 

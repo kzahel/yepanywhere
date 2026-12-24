@@ -41,7 +41,7 @@ The check rejects:
   - a var(--name) read of a custom property that no client source defines,
     beyond the recorded count for that name;
   - a :has() that styles descendants or siblings no class, attribute, ID or
-    tag identifies.
+    specific tag identifies.
 
 Read topics/css-architecture.md before changing the baseline.
 `);
@@ -120,7 +120,7 @@ for (const file of cssFiles) {
     await readFile(file, "utf8"),
   )) {
     errors.push(
-      `${relativePath(file)}:${line}: ${selector} restyles the whole page for every inserted element in Chromium; give the last element a class or data attribute, or set the state as a class`,
+      `${relativePath(file)}:${line}: ${selector} can restyle the whole page for every inserted element in Chromium; give the last element a class or data attribute, or set the state as a class`,
     );
   }
 }
