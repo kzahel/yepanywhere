@@ -177,7 +177,7 @@ Status: mostly done (Wave 2 — 7A, 7B, 7C landed 2026-12-24; replay-bucket-swap
 
 ### 8 — Test suite speed, sleep removal, giant-file decomposition, and mocked-E2E pruning
 
-Status: in progress (Wave 2 — 8A landed 2026-12-24; 8B E2E sleeps/budget & CI platform subset launching)
+Status: **done 2026-12-24** (8A & 8B both landed, Opus impl + Opus review + full test & E2E verified)
 
 - **8A (Unit/native sleep removal & giant test splits) — done 2026-12-24**
   (8 commits, Opus impl + Opus review + full test & E2E verified): replaced
@@ -190,14 +190,19 @@ Status: in progress (Wave 2 — 8A landed 2026-12-24; 8B E2E sleeps/budget & CI 
   (-1,389L from `MessageInput.test.tsx`), and grouped `NewSessionForm.test.tsx`
   by domain.
 - **8B (E2E `waitForTimeout` / Playwright flake rules, budget recovery, CI
-  platform subset) — queued**: replace lazy E2E `waitForTimeout`s, gate
-  `noPlaywrightNetworkidle` / `noPlaywrightForceOption`, consolidate/prune
-  budget-heavy mocked E2E specs, and add platform-sensitive server subset to
-  macOS/Windows CI (`gaps/ci-platform-coverage-holes.md`).
+  platform subset) — done 2026-12-24** (`a92f6da18`..`c0e24e903`, Opus impl +
+  Opus review + Windows hardening + full test & E2E verified): removed 37 dead
+  onboarding waits (fixing a real race in `source-control-clean-landing`),
+  cut spec `waitForTimeout`s `64 -> 36`, enforced `noPlaywrightNetworkidle`
+  and `noPlaywrightForceOption` as errors in `biome.json`, moved 6 cold-Vite
+  specs onto the built client, dropped the redundant hosted Codex variant,
+  lowered E2E suite plan `2,837s -> 2,559s` of `3,000s` (local wall time
+  `14.6m -> 10.9m`), and wired a 14-file platform-sensitive server subset into
+  Ubuntu/Windows/macOS CI.
 
 ### 9 — Full legacy Gemini removal
 
-Status: **done 2026-12-24** on `work/eoy-remove-gemini`
+Status: **done 2026-12-24** (`00ceb6b31`..`5751ab500`, Opus impl + Opus review + 2 blocking upgrade fixes + `site:build`, full test & E2E verified)
 
 - Maintainer-authorized 2026-12-24 (superseded by Antigravity `agy`).
 - Removed the Gemini CLI reader, scanner, path map, transcript schema, watcher,
@@ -213,7 +218,7 @@ Status: **done 2026-12-24** on `work/eoy-remove-gemini`
 
 ### 10 — Remove experimental conversation preview UIs and promote v0 Core API backend
 
-Status: implemented 2026-12-24 (Wave 3); review, E2E and merge pending
+Status: **done 2026-12-24** (`8fc1bba13`..`b7dfefed2`, Opus impl + Opus review + Rust/Android/full test & E2E verified)
 
 - Maintainer-authorized 2026-12-24.
 - Removed `/-/preview` and its client state machine, the
