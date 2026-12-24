@@ -27,9 +27,9 @@ observer cleanup does not extend the move slice.
 The last two route-registrar rows were revived on 2026-12-24 under
 [plan 210](210-end-of-year-housecleaning-burndown.md). Row 1.4 (restart,
 fork, clone, fork-summary, recap and retitle): SRR-027 moved the helpers
-those routes share with the rest of the file, and SRR-028 moved the recap,
-restart and handoff routes. Fork, retitle, fork-summary and clone follow,
-then row 1.5.
+those routes share with the rest of the file, SRR-028 moved the recap,
+restart and handoff routes, and SRR-029 the fork, retitle, fork-summary and
+clone routes. Row 1.5 (queue and input routes) is next.
 
 See also: `topics/core-service-api.md` — the sessions REST surface this
 ledger refactors is the surface that topic proposes exposing as an
@@ -109,6 +109,54 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-029: Register Fork, Retitle, Fork-Summary And Clone Routes From Their Own Modules
+
+Status: done, 2026-12-24. Accepted with SRR-027; landed as campaign slice
+1.4c in doc 058, completing row 1.4. Move-only.
+
+Destinations:
+
+- `POST /projects/:projectId/sessions/:sessionId/fork` with
+  `SessionForkKind` -> new
+  `packages/server/src/routes/session-fork-routes.ts`, as
+  `registerSessionForkRoute(routes, deps, closures)`;
+- `POST .../retitle` -> new
+  `packages/server/src/routes/session-retitle-routes.ts`, as
+  `registerSessionRetitleRoute(routes, deps, closures)`;
+- `POST .../fork-summary`, `POST .../fork-summary/:objectId/cancel` and
+  `PATCH .../fork-summary/:objectId`, with `activeForkSummaryJobs` and
+  `emitTranscriptDisplayObjects`, which only they use -> new
+  `packages/server/src/routes/session-fork-summary-routes.ts`, as
+  `registerSessionForkSummaryRoutes(routes, deps, closures)`;
+- `POST .../clone` with the closure `getCodexReader`, which only it uses ->
+  new `packages/server/src/routes/session-clone-routes.ts`, as
+  `registerSessionCloneRoute(routes, deps, closures)`.
+
+Line delta: `-1,320` lines from `sessions.ts` (3,263 -> 1,943); new modules
+of 359, 269, 680 and 294 lines.
+
+Implemented:
+
+- moved the route blocks and closures byte-identically. The first three
+  registrars are called back to back where the fork route began, after the
+  rewind and `/clearloop` routes; clone's is called after the metadata
+  registrar, where its route was. The comment describing the fork route had
+  been left above the rewind section and went with its route;
+- `activeForkSummaryJobs` is still one map per route factory: the registrar
+  runs once, and both routes that read the map are inside it;
+- the shared closures are the registrars' `closures` parameter under the
+  same names, and `deps` is typed as one narrow interface per registrar;
+- the fork, fork-summary and clone `POST`s were already over the
+  function-complexity threshold (108, 82 and 74). Their ledger entries moved
+  with them as move-only carries.
+
+Risk:
+
+- medium. Fork-after-summary runs detached from its request and cancels
+  through the shared map; both are unchanged.
+
+Verification: see doc 058's slice 1.4c landing note.
 
 ### SRR-028: Register Recap, Restart And Handoff Routes From Their Own Modules
 

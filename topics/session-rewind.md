@@ -579,7 +579,8 @@ Durable pointers by symbol and module; grep for the symbol.
   itself, also run by each clearloop iteration), `resolveRewindCut`,
   `sendClearloopPrompt` over `buildResumeLaunch` (the resume launch assembly
   shared with the `/resume` route), the clearloop runner, `rewindRecordIdsFor`
-  on the detail responses, the `/clone` rewind-state copy.
+  on the detail responses.
+- `routes/session-clone-routes.ts` — the `/clone` rewind-state copy.
 - `supervisor/resume-truncation.ts` — `resolveResumeTruncation` (the
   activation-seam consumption of `pendingRewind`) and
   `isResumeDropsTurnRefusal`; `Supervisor.consumePendingRewind`,

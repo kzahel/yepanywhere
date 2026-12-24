@@ -350,6 +350,14 @@
       "maxComplexity": 89,
       "functions": 1
     },
+    "packages/server/src/routes/session-clone-routes.ts": {
+      "maxComplexity": 74,
+      "functions": 1,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/routes/sessions.ts when SRR-029 (doc 053) moved its route registration."
+      }
+    },
     "packages/server/src/routes/session-content-search.ts": {
       "maxComplexity": 77,
       "functions": 1
@@ -366,6 +374,22 @@
       "maxComplexity": 65,
       "functions": 1
     },
+    "packages/server/src/routes/session-fork-routes.ts": {
+      "maxComplexity": 108,
+      "functions": 1,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/routes/sessions.ts when SRR-029 (doc 053) moved its route registration."
+      }
+    },
+    "packages/server/src/routes/session-fork-summary-routes.ts": {
+      "maxComplexity": 82,
+      "functions": 1,
+      "raise": {
+        "from": null,
+        "reason": "Move-only: carried unchanged from packages/server/src/routes/sessions.ts when SRR-029 (doc 053) moved its route registration."
+      }
+    },
     "packages/server/src/routes/session-restart-routes.ts": {
       "maxComplexity": 102,
       "functions": 1,
@@ -379,8 +403,8 @@
       "functions": 2
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxComplexity": 108,
-      "functions": 5
+      "maxComplexity": 54,
+      "functions": 2
     },
     "packages/server/src/routes/settings-parsers.ts": {
       "maxComplexity": 123,
