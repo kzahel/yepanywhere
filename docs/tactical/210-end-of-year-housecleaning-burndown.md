@@ -222,23 +222,28 @@ Status: pending (Wave 3)
 
 ### 11 — Plan 058 hub splits & crisp diagnosed `gaps/` fixes
 
-Status: pending (Wave 3)
+Status: in progress (**11B done 2026-12-24**, `dca26dcc7`..`3f0e23d1b`, Opus impl + Opus review + blocking `FORMAT = 5` fix + full test & E2E verified; **11A hub splits** pending)
 
-- Retire the 5 files within <90 lines of the 1,500-line budget
-  (`ProjectQueueService.ts`, `useSessionMessages.ts`, `UserTurnNavigator.tsx`,
-  `session-sandbox.ts`, `RelayProtocol.ts`), then continue priority hub splits
-  (`app.ts` 1.8b–1.8d, `sessions.ts` 1.4–1.5, `codex-reader.ts`, `Supervisor.ts`,
-  `Process.ts`).
-- Land the ~12 crisp already-diagnosed correctness fixes in `gaps/`
+- **11B (9 diagnosed client/transcript correctness fixes) — done 2026-12-24:**
+  closed `login-recovery-hint-unstyled.md`, `session-created-clears-labels.md`,
+  `session-reads-can-reach-another-source.md` (with follow-up
+  `session-metadata-reads-can-reach-another-source.md`),
+  `late-session-replies-join-a-replaced-window.md`,
+  `claude-stopped-tool-call-reads-as-rejected.md`,
+  `claude-turn-companion-reminder-shows-as-user-prompt.md` (with
+  `claude-durable-index.ts` `FORMAT = 5` rebuild + `messageProjection.ts`
+  complexity ratcheted `239 -> 238`),
+  `codex-linked-command-shows-live-and-saved-copies.md`,
+  `conversation-activity-toggle-drops-focus.md`, and
+  `issue-settings-fetches-credentials-before-opt-in.md` (and ratcheted
+  `SessionPage.tsx` budget `3495 -> 3494`). The other 3 diagnosed server bugs
   (`port-listener-exit-race`, `agent-routes-redirect-to-the-session`,
-  `compact-window-fallback-models-unreachable`, `login-recovery-hint-unstyled`,
-  `session-created-clears-labels`, `session-reads-can-reach-another-source`,
-  `late-session-replies-join-a-replaced-window`,
-  `claude-stopped-tool-call-reads-as-rejected`,
-  `claude-turn-companion-reminder-shows-as-user-prompt`,
-  `codex-linked-command-shows-live-and-saved-copies`,
-  `conversation-activity-toggle-drops-focus`,
-  `issue-settings-fetches-credentials-before-opt-in`).
+  `compact-window-fallback-models-unreachable`) landed in Slice 7B.
+- **11A (Plan 058 hub splits) — pending:** retire the 5 files within <90 lines
+  of the 1,500-line budget (`ProjectQueueService.ts`, `useSessionMessages.ts`,
+  `UserTurnNavigator.tsx`, `session-sandbox.ts`, `RelayProtocol.ts`), then
+  continue priority hub splits (`app.ts` 1.8b–1.8d, `sessions.ts` 1.4–1.5,
+  `codex-reader.ts`, `Supervisor.ts`, `Process.ts`).
 
 ## Worktree & YA verification friction log
 
