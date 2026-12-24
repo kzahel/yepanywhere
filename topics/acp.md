@@ -133,6 +133,9 @@ per-input identity through queue and protocol boundaries.
 
 ## Suggested implementation sequence, if selected
 
+Antigravity was taken out of step 1 on 2026-11-22: it keeps its own ACP
+transport.
+
 1. **Share Grok and Antigravity transport ownership.** Inventory the two
    implementations against their actual notifications and failure behavior.
    Choose one bounded transport only after both native/process cases pass.

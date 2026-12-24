@@ -21,7 +21,7 @@ YA runs `agy` 1.5.13 or later only; see
 | Patient delivery | YA saves patient intent durably and waits through retained native work and its root wake. The item's quiet interval starts at verified idle. An ordinary deferred message can deliver at the foreground turn boundary. [YA delivery rules](message-control-steer-queue-btw-later-interrupt.md#delivery-intent-behavior-matrix) · [Overlapping wakes](../gaps/antigravity-overlapping-wake-inbox.md) |
 | Detached work | Known shell tasks, schedules and native subagents appear in live work state. An unsettled root wake retains its owner across the last task ending and the root generating a reply. Metadata and the session stream report its activity. [Provider settlement evidence](provider-wait-and-background-work.md#recorded-work) |
 | Cold history and resume | Cold history comes from `agy`'s brain log a page at a time, starting no `agy` and writing nothing but [SQLite's sidecars for the summaries index](../gaps/antigravity-summaries-read-creates-sqlite-sidecars.md); see [cold history from the log](#cold-history-from-the-log). Resume uses ACP `session/resume`, which replays nothing: the resumed session's view is the log through its resume point plus the owner's own rows ([resume](#resume-and-the-live-view)). A live session keeps a bounded recent window in memory and the log serves the rest, so it runs however long it lasts ([live memory](#live-memory)). YA never replays history through ACP `session/load` (removed in plan 195 step 8): a missing or unreadable log is shown as one row saying the earlier history cannot be shown, and the conversation still resumes with `session/resume`, keeping the context `agy` holds in its database ([history YA cannot show](#history-ya-cannot-show)). |
-| Backend reload | Where the Provider Host is available, the owner runs in a Provider Host worker (plan 195 step 9), so a reload, scheduled or immediate, or a crashed backend leaves the session running: the replacement reattaches and rebuilds its view of the owner from the worker. A turn, a pending permission request, a patient message and a detached wake survive it, each shown and delivered once, and control after it is single-writer; idle reap leaves no `agy`. Real `agy` 1.5.13 and 1.5.14 on macOS arm64 ([app cases](../packages/server/test/native-app/app-antigravity-hosted-reload.test.ts)); Linux and hosted CI not run. Without the host the owner stays in the backend: a scheduled reload waits for its work and an immediate one interrupts it ([cases without the host](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)). [In the Provider Host](#in-the-provider-host) · [Reload contract](reload-safe-provider-runtimes.md#shared-worker-providers) |
+| Backend reload | Where the Provider Host is available, the owner runs in a Provider Host worker (plan 195 step 9), so a reload, scheduled or immediate, or a crashed backend leaves the session running: the replacement reattaches and rebuilds its view of the owner from the worker. A turn, a pending permission request, a patient message and a detached wake survive it, each shown and delivered once, and control after it is single-writer; idle reap leaves no `agy`. Real `agy` 1.5.13 and 1.5.14 on macOS arm64 ([app cases](../packages/server/test/native-app/app-antigravity-hosted-reload.test.ts)); Linux x64 passed on 2026-12-19 with 1.6.1; no hosted CI result is recorded. Without the host the owner stays in the backend: a scheduled reload waits for its work and an immediate one interrupts it ([cases without the host](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)). [In the Provider Host](#in-the-provider-host) · [Reload contract](reload-safe-provider-runtimes.md#shared-worker-providers) |
 | Other controls | Model and effort changes and advertised `/compact` are implemented. A verified native checkpoint gates delivery of messages queued after compaction. Permission prompts reach the approval handler in default and accept-edits sessions, and `ask_question` tool calls arrive via ACP form elicitation (`elicitation/create`) and route through `AskUserQuestion` in every mode including bypass. Real `agy` cases cover Allow, Deny, Stop, and `ask_question` answer/decline/Stop. Inline images/documents, rewind and fork remain unavailable. |
 
 The [native lifecycle tests](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)
@@ -140,7 +140,7 @@ runtime reports version 1.4.5. Run \`agy update\`, or install the agy CLI."
 YA dropped the standalone ACP 1.4.x distribution (`agy_acp_server.par`) and
 its `antigravity-acp` store. Conversations that exist only in that store are no
 longer listed or resumable; their native files are left untouched. Both
-decisions are recorded in [plan 195](../docs/tactical/195-antigravity-native-history.md#decisions).
+were decided on 2026-11-22.
 
 This is one integration interface for Antigravity, not a separate model or
 subscription. Google's `agy` terminal CLI also
@@ -602,7 +602,7 @@ file, so an append by any program reaches it within the watch's poll.
 ### History YA cannot show
 
 Plan 195 step 8 removed the ACP `session/load` replay that used to stand in
-for a log YA could not read ([decision](../docs/tactical/195-antigravity-native-history.md#8--decide-the-acp-replay-fallback)).
+for a log YA could not read.
 Reading history never starts `agy`, and YA reads Antigravity history only
 from the brain log. Where that history cannot be shown, one informational
 system row stands in its place, in the message vocabulary every client
@@ -1351,7 +1351,11 @@ Retired IDs in `ENABLED_PROVIDERS` match no live provider. Replace the
 entries with `antigravity` if desired. Let active Gemini turns finish before
 upgrading and fully restart the provider host along with the server.
 
-Then assess a separate, bounded consolidation of Grok and Antigravity's ACP
+**Decided 2026-11-22: Antigravity keeps its own ACP transport.** The
+consolidation described below is set aside for this provider and stays as
+background.
+
+The proposal was a separate, bounded consolidation of Grok and Antigravity's ACP
 transport: request correlation, framing limits, pending-request failure,
 permission callback plumbing and actual child teardown are candidate shared
 mechanisms. Text/thinking/tool-state assembly is another candidate only where

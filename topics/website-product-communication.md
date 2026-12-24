@@ -130,9 +130,9 @@ Claude + Ollama compatibility runtime is deprecated and omitted from public
 provider lists and documentation.
 
 Pi is a shipped experimental provider. Public copy names its headless RPC
-sessions, durable history, tools, models, thinking, compaction, and fork support
-while stating that its tools currently run without a Yep Anywhere approval
-bridge.
+sessions, durable history, tools, models, thinking, compaction, and fork support.
+It states that pi's tools run without a Yep Anywhere approval bridge until a
+release carries `ccaff87d0`, which added one.
 
 Antigravity is a first-class (`stable`) ACP provider, listed by default when
 `agy` 1.5.13 or later is installed. The catalog and provider guide state its
@@ -151,8 +151,9 @@ The provider guide also documents two non-runtime or advanced paths. GitHub
 Copilot CLI sessions are a read-only viewer: YA lists and follows existing
 Copilot CLI transcripts and never starts or drives them. CodexOSS is an
 advanced route for local Ollama/LM Studio models or a configured compatible
-endpoint, grouped under the public Codex integration, without steering or
-permission-mode controls.
+endpoint, grouped under the public Codex integration. It is described as
+having no steering or permission-mode controls until a release carries
+`15198b1b2`, which added both ([copy to change with that release](../gaps/website-understates-pi-and-codexoss-controls.md)).
 
 Subscription-plan access is a stable Claude Code and Codex capability. The
 feature registry and provider guide state that the official provider process

@@ -2,10 +2,9 @@
 
 Refreshed 2026-12-06, replacing the 2026-02-18 plan. Public copy rules live in
 [website product communication](../topics/website-product-communication.md);
-this plan covers positioning, audiences and channels. Current delivery work is
-[Plan 202](tactical/202-marketing-onboarding-and-demo-refresh.md); it does not
-displace the [roadmap's](roadmap/README.md) priority of publishing the desktop
-and mobile apps.
+this plan covers positioning, audiences and channels. It does not displace the
+[roadmap's](roadmap/README.md) priority of publishing the desktop and mobile
+apps.
 
 ## Goal
 
@@ -104,17 +103,15 @@ and Codex Remote Control). Engineers trust a page that admits this.
 - Cross-machine coordination with the v0 Agent API.
 - Comparison updates when a tracked tool changes materially.
 
-## Assets (Plan 202)
+## Assets
 
-| Step | Asset | Status |
-| --- | --- | --- |
-| 1 | Open community pull requests; factual fixes | Landed |
-| 2 | README and home positioning; new feature guides | Written, in review |
-| 3 | First-run onboarding with relay and provider detection | Open |
-| 4 | `/compare`, Winter 2026 news post, refreshed competitive docs | Written, in review |
-| 5 | Scripted, repeatable marketing screenshots | Open |
-| 6 | Zero-backend interactive `/demo` | Open |
-| 7 | Cross-linking, verification, website deployment | Open |
+Landed and deployed 2026-12-06:
+
+- README and home positioning, and new feature guides
+- First-run onboarding with relay and provider detection
+- `/compare`, the Winter 2026 news post and refreshed competitive docs
+- Scripted, repeatable marketing screenshots
+- Zero-backend interactive `/demo`
 
 Screenshots and the demo use fictional projects and accounts and render real
 client components, never a marketing-only copy.
@@ -131,7 +128,6 @@ tracking and none in the hosted client.
 
 ## Next actions
 
-1. Finish Plan 202 steps 3–7 and deploy the website.
-2. Share the Winter 2026 post and `/compare` on Hacker News, Reddit and X.
-3. Record the "pick up a session started elsewhere" clip from the scripted
-   screenshot fixture once step 5 lands.
+1. Share the Winter 2026 post and `/compare` on Hacker News, Reddit and X.
+2. Record the "pick up a session started elsewhere" clip from the scripted
+   screenshot fixture.

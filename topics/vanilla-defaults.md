@@ -78,6 +78,13 @@ sidebar sections unchanged, and opting in nests `created_session` children one
 level beneath their visible creator alongside native provider subagents
 ([session-relationships](session-relationships.md#sidebar-nesting-for-created-sessions)).
 
+The first-run wizard (`packages/client/src/components/onboarding/`) has three
+steps: detected coding agents, theme and Remote Access. Each can be skipped, and
+Skip all finishes. It enables no server feature; optional features are links to
+their guides. Agent detection is informational, so loading, a failure or an
+empty result never blocks progress, and rows the current check has not confirmed
+are labelled as last known.
+
 Inbox grouping ([inbox](inbox.md#grouped-view)) does too: Inbox ships **Flat**,
 one row per session, and the visible **Flat | Grouped** control opts in per
 server source.

@@ -3,8 +3,7 @@
 A plan named here without a link has landed and been retired into its topic.
 `git log --diff-filter=D -- 'docs/tactical/<number>-*'` finds the text.
 
-[Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) completed
-on 2026-12-06: contribution policy and factual fixes, refreshed README and
+Plan 202 completed on 2026-12-06: contribution policy and factual fixes, refreshed README and
 public guides, three-step onboarding wizard, dated `/compare` page and Winter
 2026 update, repeatable fixture-backed screenshots, the zero-backend `/demo/`
 interactive product demo, in-app settings doc links, and the `site-v1.19.0`
@@ -750,9 +749,9 @@ handoff. The
 the scripted and live evidence and the current T3 Code source comparison.
 
 **Antigravity native history plan, 2026-11-22:**
-[plan 195](../tactical/195-antigravity-native-history.md) proposes reading
-history from `agy`'s native log, removing the history size limit and the
-standalone 1.4.x runtime, and then moving the owner into the Provider Host.
+plan 195, done 2026-11-23, reads history from `agy`'s native log, removed the
+history size limit and the standalone 1.4.x runtime, and moved the owner into
+the Provider Host.
 Step 1 has landed: YA runs `agy` 1.5.13 or later only and refuses older
 runtimes by name, and the standalone runtime and its store are gone.
 Step 2 has landed: the history limits have flip-ready tests, the log's
@@ -771,8 +770,7 @@ reload or crash no longer ends an Antigravity session; qualified with real
 Open as gaps: a move's replacement window drops loaded older pages, a late
 wake chunk joins the next turn, a passive wake snapshot is unmarked, the
 summaries read creates SQLite sidecars, an unknown log hides its readable
-prefix; Linux and hosted CI have not run the plan's native cases
-([after the plan](../tactical/195-antigravity-native-history.md#after-the-plan)).
+prefix. Linux x64 ran the native cases on 2026-12-19; hosted CI has not.
 
 **Antigravity on Windows, 2026-12-06:** discovery and live session teardown
 are enabled. The hosted router smoke completed and reopened a persisted
@@ -1385,8 +1383,7 @@ lint bans native dialogs, `aria-modal` outside the shared dialogs and
 rules that reach into Modal's frame. The composer pass is the one family
 left.
 
-[Plan 191](../tactical/191-css-ownership-and-leak-closure.md) landed
-2026-11-11. Shared controls own their look, type/radius values use tokens,
+Plan 191 landed 2026-11-11. Shared controls own their look, type/radius values use tokens,
 and all React-authored styles have module owners. The three empty legacy
 stylesheets, line ceilings and migration inventory/touched tooling are removed.
 Lint enforces exact generated/global liveness, the three global purposes and

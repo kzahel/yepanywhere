@@ -62,7 +62,7 @@ reload.
 
 Stale hosted entrypoints, missing-asset SPA fallbacks, render-blocking entry
 CSS, and unbounded service-worker navigation stalls on killed/restored mobile
-tabs were fixed under [plan 200](../docs/tactical/200-hosted-boot-recovery-and-asset-delivery.md)
+tabs were fixed under plan 200
 and verified on Android 36 emulator Chrome 133. Any remaining blank screen on a
 still-resident live Pixel 9 Chrome 157 tab that did not undergo a renderer
 reload belongs under this open gap pending a pre-reload DevTools trace

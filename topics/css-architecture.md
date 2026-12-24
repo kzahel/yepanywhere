@@ -6,9 +6,8 @@
 
 Topic: css-architecture
 
-[Plan 191](../docs/tactical/191-css-ownership-and-leak-closure.md) landed
-2026-11-11. It is retained as the campaign record; this topic owns the ongoing
-contract. The empty legacy stylesheets, line ceilings, migration inventory and
+Module ownership landed 2026-11-11 (plan 191, now retired); this topic owns the
+ongoing contract. The empty legacy stylesheets, line ceilings, migration inventory and
 touched-owner reports are removed.
 
 ## Contract
@@ -216,8 +215,7 @@ A new file, increased count, invalid reason or stale count fails. `--record`
 only lowers counts and removes cleared entries; it refuses to write if any
 increase is unreviewed. `--json` reports classes, selectors and source lines.
 Audit / Reviewed exceptions shows the same remaining entries and reasons. The
-step 3 census is 18 button sites in 9 files and 28 other
-control sites in 23 files, including provider/status Badge custom properties.
+JSON file is the current count.
 
 ## ButtonBase surfaces
 
@@ -247,9 +245,7 @@ implementation owns its surface and is excluded from application exceptions.
 file with a specific reason. New/increased, invalid and stale entries fail lint;
 `buttons:check --record` only lowers/removes entries and refuses to write on
 unreviewed increases. Audit / Specialized clickable surfaces lists the same counts and
-reasons. The strengthened step 3 gate records 28 exceptions in 23 files among
-67 application sites; its newly detected categories received specific initial
-reasons, and subsequent recording only lowers counts. Generated server media markup keeps its global styles when the
+reasons. Generated server media markup keeps its global styles when the
 React-authored toggle moves to a shared control.
 
 ## Type sizes and radii
@@ -282,14 +278,10 @@ its rule (beside a TSX style literal for inline styles).
 `design/census/token-literal-allowlist.json` counts findings per file with a
 specific reason. New/increased counts, missing reasons and stale entries fail;
 `--record` only lowers/removes entries and refuses to write on any increase.
-`--json` reports file, line, property and value. The step 4 census falls from
-231 type / 180 radius module findings plus 22 type / 15 radius inline findings
-to 57 type / 28 radius exceptions in 33 files. Those include semantic output
+`--json` reports file, line, property and value. The remaining exceptions include semantic output
 and source-font reads that must preserve user typography preferences. Boot/crash
 fallbacks keep literal sizes and radii so they render without CSS or a theme. Composer
-files name the specific geometry, semantic typography or plan 182 control swap. After the ownership moves, the census
-originally recorded 149 type / 32 radius exceptions in 83 files; the follow-up
-recognition pass leaves 102 type / 32 radius exceptions in 61 files; rem-based geometry and
+files name the specific geometry, semantic typography or plan 182 control swap. Rem-based geometry and
 configured typography keep their existing behavior. The type and radius scales live in
 [UI design](ui-design.md#shared-controls-and-the-design-playground).
 

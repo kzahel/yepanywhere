@@ -64,9 +64,11 @@ Ownership changes preserve user typography, responsive geometry and interaction
 states. Cross-module cascade ties have explicit winners; DOM consumers and
 fixtures use stable data boundaries. Sequential typing stays independent of
 streaming updates and acknowledges every key within 100 ms. Copy feedback and
-exact source selection remain part of those contracts. Remaining composer swaps,
-non-button overrides, specialized ButtonBase surfaces and semantic typography
-exceptions are listed in plan 191's follow-ups.
+exact source selection remain part of those contracts. Remaining composer swaps
+belong to [plan 182](../docs/tactical/182-design-playground-and-shared-controls.md).
+Other exceptions carry a reason per entry in
+`packages/client/design/census/*-allowlist.json`; the conditions for closing
+generated contexts are in `scripts/css-architecture-baseline.json`.
 
 **Buttons.** `src/components/ui/Button.tsx` owns the button family:
 

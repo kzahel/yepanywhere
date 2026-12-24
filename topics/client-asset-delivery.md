@@ -107,6 +107,13 @@ the field instead). `__ya_reload` is stripped once before `BrowserRouter`
 mounts while preserving `history.state` and `__ya_share`, and `ErrorBoundary`'s
 Reload Page button also routes through `__ya_reload`.
 
+Automatic recovery is skipped when the browser is offline, when the document
+already started with `__ya_reload`, when the same path and query recovered
+within the last 60 seconds, or when the user has typed or is composing. The
+timeout stops while the tab is hidden and starts over when it is visible again.
+Only entry-script and entry-stylesheet failures count; failed preloads and
+route failures after mount belong to the route error boundary.
+
 Dragging upward past the bottom of a page never triggers a Yep Anywhere
 reload or shows a reload prompt.
 
@@ -131,6 +138,12 @@ before synthetic `503`), scopes cache names and cleanup to registration scope,
 expires cached shells after 24 hours, and falls back to a self-contained `503`
 recovery page with an escaped same-origin Retry link whenever no fresh shell is
 eligible or available.
+
+Origin redirects and HTTP errors are returned, not replaced with a cached shell.
+When the network fails fast and no cached shell can be used, the worker retries
+once if at least 500 ms of the budget remains. The 24-hour shell expiry must
+stay inside the 7-day asset retention window, or a cached shell could name
+assets that no longer exist.
 
 For an initial New Session URL, both browser entrypoints resolve the app,
 layout and page component wrappers before mounting React. The hosted entry

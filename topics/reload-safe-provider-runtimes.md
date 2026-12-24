@@ -1236,7 +1236,8 @@ no backend is shown once and settles. Idle reap leaves no worker or `agy`
 process, and the conversation resumes afterwards. Its window stays in the
 worker; what the backend reads of it, and how a replacement rebuilds that, is
 in [Antigravity in the Provider Host](antigravity.md#in-the-provider-host).
-Linux and hosted CI have not run it.
+Linux x64 passed on 2026-12-19 with `agy` 1.6.1; no hosted CI result is
+recorded.
 
 For remote executor sessions, the local worker owns the SSH transport and its
 provider SDK state. The remote provider PID alone remains insufficient. The

@@ -253,7 +253,8 @@ A known Codex thread is located without enumerating its root.
 `locateCodexThread` (`sessions/codex-thread-locator.ts`) serves both
 `CodexSessionReader.findSessionFile`, which every reader point method uses,
 and `CodexSessionScanner.getSessionProjectPath`, which serves legacy
-native-address project resolution. Its order:
+native-address project resolution. Codex OSS cold resume, new-thread catalog
+arrival and launch-settings reads call it too. Its order:
 
 1. The accepted root index (`codexRootFileIndex`) for this root string.
 2. The YA fork hint, validated and project-filtered as before.
@@ -326,8 +327,9 @@ Limits of a point-only root:
 
 Canonicalizing root keys, which would let one enumeration converge every
 reader of a store, is a recorded follow-up rather than part of this slice.
-See [plan 194](../docs/tactical/194-session-point-resolution.md) for the
-review disposition and diagnostic counts.
+
+Qualified on macOS with Node only. The busy or locked fallback has no test, and
+Bun, Linux and Windows path forms were not exercised.
 
 ## Compression Gate
 

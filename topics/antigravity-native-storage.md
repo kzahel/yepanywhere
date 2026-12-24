@@ -1069,6 +1069,10 @@ could move rows on stale or unreadable evidence, delay a send, rearm after
 teardown and still miss the ACP side of a wake, and the stat proof
 replaced it.
 
+Moving at every result also changed the IDs of rows clients had just streamed,
+and caused duplicates and lost loaded history when wakes overlapped. A budget
+makes a move a rare, ordinary replacement.
+
 ### Retention after step 6
 
 The [step 2 harness](#live-session-retention), rerun 2026-11-23 on `agy`
