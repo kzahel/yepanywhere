@@ -36,7 +36,7 @@ import {
 } from "./transcript-ingestion.js";
 
 // Bump when skeleton, selector, converter, summary or task semantics change.
-const FORMAT = 4;
+const FORMAT = 5;
 /**
  * Bump when appends need writer facts that saved generations lack. Those keep
  * serving unchanged reads; the first changed one rebuilds their facts from the
