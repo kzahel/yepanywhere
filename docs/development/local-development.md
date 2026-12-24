@@ -19,6 +19,15 @@ pnpm dev
 
 Open http://localhost:3400 in your browser.
 
+`pnpm install` also turns on the repository's Git hooks, which a clone does not
+do by itself: its `prepare` script runs husky, which sets `core.hooksPath`. Run
+it even in a clone you only commit and push from. To check, run
+`git config core.hooksPath`, which prints `.husky/_`. An install with
+`--ignore-scripts` skips this; `pnpm exec husky` turns the hooks on afterwards.
+The `pre-push` hook checks commit attribution, verifies the files being pushed
+([after editing code](testing.md#after-editing-code)) and prints the
+[import cycle report](../../topics/import-cycle-report.md).
+
 For everyday use of a source checkout with fewer browser requests, run
 `pnpm dev --built-client`. It builds the client once at startup and again on
 manual reload, serves cached production chunks, and keeps the source backend

@@ -38,3 +38,16 @@ verify_script="$(dirname "$0")/../scripts/verify-touched.mjs"
 if [ -f "$verify_script" ]; then
 	printf '%s\n' "$refs" | node "$verify_script" --pre-push
 fi
+
+# Last, so it stays in view: how many files import each other in a circle, and
+# what this push changed. Advisory; it never stops a push.
+cycle_report="$(dirname "$0")/../scripts/report-import-cycles.mjs"
+pushed=$(printf '%s\n' "$refs" | awk '$2 !~ /^0*$/ { print $2, $4; exit }')
+if [ -f "$cycle_report" ] && [ -n "$pushed" ]; then
+	head=${pushed% *}
+	base=${pushed#* }
+	case $base in
+	*[!0]*) node "$cycle_report" --head "$head" --base "$base" || true ;;
+	*) node "$cycle_report" --head "$head" || true ;;
+	esac
+fi

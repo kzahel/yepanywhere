@@ -94,6 +94,10 @@ binding. `import type` does not count. To break one:
 
 Do not hide a cycle behind a dynamic `import()` or a suppression comment.
 
+Cycles that need `import type` are allowed, but large ones make a package hard
+to understand in parts. The [import cycle report](../../topics/import-cycle-report.md)
+measures them on every push without blocking it.
+
 ## No Floating Promises
 
 Biome's `nursery/noFloatingPromises` is an error with no exempt files. A

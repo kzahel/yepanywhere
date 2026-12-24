@@ -146,6 +146,8 @@
   multiplex WebSocket, and secure/relay modes with visible channel status.
 - session-exit-navigation-latency - Large transcript routes must not delay
   first paint of Settings or other lightweight routes when leaving a session.
+- import-cycle-report - Advisory count of files that depend on each other
+  through type-only imports, its warning thresholds, and when to record a gap.
 - typescript-module-boundary-refactor - Tracking-first refactor series for
   extracting large TypeScript/TSX files along existing module boundaries.
 - server-capabilities - Shared registry and lifecycle policy for `/api/version`

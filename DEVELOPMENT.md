@@ -36,7 +36,7 @@ Use Node.js `^22.16 || ^23.11 || >=24.10` (a maintained LTS is recommended).
 From the repository root:
 
 ```bash
-pnpm install          # Or pnpm setup:core to skip the relay workspace
+pnpm install          # Also turns on the Git hooks; pnpm setup:core skips the relay workspace
 pnpm dev              # Open http://localhost:3400
 pnpm lint             # Lint diagnostics
 pnpm format:check     # Non-writing formatter verification
