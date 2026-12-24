@@ -31,6 +31,8 @@ describe("staged upload direct route", () => {
   let projectPath: string;
   let projectId: UrlProjectId;
   const unreadableProjectId = toUrlProjectId("/unreadable-project");
+  let failScan: (error: Error) => void;
+  let failedScan: Promise<never>;
 
   async function completeStagedUpload(
     content: string,
@@ -68,8 +70,7 @@ describe("staged upload direct route", () => {
       createUploadRoutes({
         scanner: {
           getOrCreateProject: async (requestedProjectId: string) => {
-            if (requestedProjectId === unreadableProjectId)
-              throw new Error("scan failed");
+            if (requestedProjectId === unreadableProjectId) return failedScan;
             return requestedProjectId === projectId
               ? {
                   id: projectId,
@@ -111,19 +112,38 @@ describe("staged upload direct route", () => {
 
   it("rejects the connection when project validation throws", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    failedScan = new Promise((_resolve, reject) => {
+      failScan = reject;
+    });
     const socket = new WebSocket(
       `ws://localhost:${port}/api/projects/${unreadableProjectId}/sessions/s/upload/ws`,
     );
     const messages: UploadServerMessage[] = [];
-    socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
+    const start = JSON.stringify({ type: "start", name: "a.txt", size: 1 });
+    socket.on("message", (data) => {
+      messages.push(JSON.parse(data.toString()));
+      // One more message after the rejection.
+      if (messages.length === 1) socket.send(start);
+    });
+    // And one the server holds, as the pong proves, while still validating.
+    socket.on("open", () => {
+      socket.send(start);
+      socket.ping();
+    });
+    socket.on("pong", () => failScan(new Error("scan failed")));
     const code = await new Promise<number>((resolve, reject) => {
       socket.on("close", resolve);
       socket.on("error", reject);
     });
     expect(code).toBe(1008);
-    expect(messages).toEqual([
-      expect.objectContaining({ type: "error", code: "VALIDATION_FAILED" }),
-    ]);
+    expect(messages[0]).toMatchObject({
+      type: "error",
+      code: "VALIDATION_FAILED",
+    });
+    expect(messages).not.toContainEqual(
+      expect.objectContaining({ code: "INTERNAL_ERROR" }),
+    );
+    // Only the validation failure itself is logged.
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
   });
