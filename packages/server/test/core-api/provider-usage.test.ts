@@ -55,7 +55,8 @@ const reading = (
 
 function app(providers: ApiUsageProvider[], caller: ApiPrincipal = SUPERUSER) {
   const api = new CoreApi("A", {
-    providerUsage: (name) => readProviderUsage(providers, name),
+    providerUsage: (name: Parameters<typeof readProviderUsage>[1]) =>
+      readProviderUsage(providers, name),
   } as unknown as CoreApiSources);
   const host = new Hono<{ Variables: { yaPrincipal: ApiPrincipal } }>();
   host.use("*", async (c, next) => {
