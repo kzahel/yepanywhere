@@ -61,7 +61,7 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4165
+      "maxLines": 4158
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1792
@@ -97,7 +97,7 @@
       "maxLines": 1733
     },
     "packages/server/src/server-main.ts": {
-      "maxLines": 1722
+      "maxLines": 1719
     },
     "packages/server/src/services/ProjectQueueService.ts": {
       "maxLines": 1530
