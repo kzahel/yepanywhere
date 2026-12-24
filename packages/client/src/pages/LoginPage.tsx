@@ -164,7 +164,9 @@ export function LoginPage() {
 
         {isSetupMode && <p className={styles.hint}>{t("loginSetupHint")}</p>}
 
-        {!isSetupMode && <p>{t("loginRecoveryHint")}</p>}
+        {!isSetupMode && (
+          <p className={styles.hint}>{t("loginRecoveryHint")}</p>
+        )}
       </div>
     </div>
   );

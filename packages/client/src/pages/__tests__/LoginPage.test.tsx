@@ -10,6 +10,7 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoginPage } from "../LoginPage";
+import styles from "../LoginLayout.module.css";
 
 /**
  * The owner's login page is the pre-limited-users one until the feature is on.
@@ -17,13 +18,13 @@ import { LoginPage } from "../LoginPage";
  */
 
 const { authState, mockLogin } = vi.hoisted(() => ({
-  authState: { limitedUsersEnabled: false },
+  authState: { isSetupMode: false, limitedUsersEnabled: false },
   mockLogin: vi.fn(),
 }));
 
 vi.mock("../../contexts/AuthContext", () => ({
   useAuth: () => ({
-    isSetupMode: false,
+    isSetupMode: authState.isSetupMode,
     login: mockLogin,
     setupAccount: vi.fn(),
     isLoading: false,
@@ -56,6 +57,7 @@ async function submit() {
 
 describe("LoginPage", () => {
   beforeEach(() => {
+    authState.isSetupMode = false;
     authState.limitedUsersEnabled = false;
     mockLogin.mockReset();
     mockLogin.mockResolvedValue(undefined);
@@ -63,6 +65,16 @@ describe("LoginPage", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it.each([
+    ["recovery", false, "loginRecoveryHint"],
+    ["setup", true, "loginSetupHint"],
+  ])("shows the %s hint in the hint style", (_hint, isSetupMode, text) => {
+    authState.isSetupMode = isSetupMode;
+    renderLoginPage();
+    expect(styles.hint).toBeTruthy();
+    expect(screen.getByText(text).className).toBe(styles.hint);
   });
 
   it("asks only for the password while limited users are off", async () => {
