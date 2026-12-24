@@ -119,30 +119,36 @@ Status: **done 2026-12-24** (`170eaf5dc`..`8d382e2c5`, Opus impl + Opus review)
 
 ### 5 — Unused exports and types burn-down (`knip`)
 
-Status: in progress (Wave 2 — 5A landed, 5B approved & queued for E2E, 5C next)
+Status: in progress (Wave 2 — 5A & 5B landed; 5C queued after Slices 9–10)
 
 - **5A (`shared`, `relay`, `push-broker`) — done 2026-12-24** (`90e1b47fa`..`e16603b8d`,
   Opus impl + Opus review + full test & E2E verified): `shared` 115/46/1 → 0/0/0,
   `relay` 1/9 → 0/0, `push-broker` 1/3 → 0/0.
-- **5B (`packages/server`) — Opus-approved, queued for E2E**: 328/295/1 → 2/0/0
-  (6 commits).
-- **5C (`packages/client`) & `dead-code:check` expansion — pending**: clear
-  remaining client unused exports/types and expand `pnpm dead-code:check` to
-  enforce `exports,types,duplicates,unlisted`.
+- **5B (`packages/server`) — done 2026-12-24** (6 commits, Opus impl + Opus
+  review + full test & E2E verified): 328/295/1 → 2/0/0 (plus Codex protocol
+  generator trimmed so unused types stay out).
+- **5C (`packages/client`) & `dead-code:check` expansion — pending (after
+  Slices 9–10)**: clear remaining client unused exports/types (plus remaining
+  `portListener.ts` export) and expand `pnpm dead-code:check` to enforce
+  `exports,types,duplicates,unlisted`.
 
 ### 6 — Complexity, import-cycle, async-safety, and double-cast ratchets
 
-Status: pending (Wave 2)
+Status: core gates **done 2026-12-24** (Opus impl + Opus review + full test & E2E verified; remaining TS/Biome warning burn-downs optional follow-up)
 
-- Add a shrink-only per-function cognitive complexity ratchet
-  (`scripts/check-function-complexity.mjs`, mirroring
-  `scripts/check-source-file-budgets.mjs`) to freeze mega-functions (796 > 25,
-  45 > 100 today) and prevent regressions inside <1,500-line files.
-- Break the client API import cycle (`sourceApiFetch.ts` → `sourceRuntime.ts`
-  → `client.ts` → `*Client.ts`) and enable `suspicious/noImportCycles`.
-- Add a shrink-only production `as unknown as` ledger (68 prod sites today).
-- Burn down and gate `noImplicitReturns` (91), `useArraySortCompare` (122),
-  `noFloatingPromises` (154), and `noMisusedPromises` (158).
+- **Landed 2026-12-24:**
+  - Shrink-only per-function cognitive complexity ratchet
+    (`scripts/check-function-complexity.mjs`, threshold 50: 203 functions in
+    164 files, wired into `pnpm lint`, rejects all Biome complexity-hiding
+    suppression comments).
+  - Shrink-only production AST `as unknown as` ledger
+    (`scripts/check-double-casts.mjs`, wired into `pnpm lint`, already
+    ratcheted from 68 → 64 after Slice 7C retired `StreamingMarkdownContext`).
+  - Broke all 7 client import cycles with zero suppressions and enabled
+    `suspicious/noImportCycles: "error"` in `biome.json`.
+- **Optional follow-up:** burn down and gate `noImplicitReturns` (91),
+  `useArraySortCompare` (122), `noFloatingPromises` (154), and
+  `noMisusedPromises` (158).
 
 ### 7 — Client & server utility deduplication and timer / sync-I/O / console-chatter burn-downs
 
@@ -171,24 +177,23 @@ Status: mostly done (Wave 2 — 7A, 7B, 7C landed 2026-12-24; replay-bucket-swap
 
 ### 8 — Test suite speed, sleep removal, giant-file decomposition, and mocked-E2E pruning
 
-Status: pending (Wave 2)
+Status: in progress (Wave 2 — 8A landed 2026-12-24; 8B E2E sleeps/budget & CI platform subset launching)
 
-- Replace fixed real-clock sleeps in unit/native tests
-  (`app-antigravity-hosted-reload.test.ts` 51s,
-  `native-antigravity-external-writer.test.ts` 45.5s, `compactThresholdLoop`,
-  `RendezWatchService`, `multiHostWorkspaceRecent`) and E2E `waitForTimeout`s
-  (64 calls across 43 specs); enable/ratchet `noPlaywrightNetworkidle`,
-  `noPlaywrightForceOption`, `noPlaywrightWaitForTimeout`.
-- Split and de-bloat the 5 giant test files (39.7k LoC): isolate fake timers in
-  `supervisor.test.ts`, untangle mis-nested tests & prune brittle `vi.mock`
-  wiring in `MessageInput.test.tsx` & `NewSessionForm.test.tsx`, decompose
-  `sessions-metadata.test.ts` (1,025 `vi.fn`), split `codex.test.ts`, and
-  rename `codex-reader-oss.test.ts`.
-- Audit the 47 heavily `page.route()`-mocked E2E specs (824.7s / ~30% of E2E
-  runtime) and consolidate/demote pure-UI mocked coverage out of Chromium per
-  `docs/development/testing.md#test-value-and-ci-cost`.
-- Add a platform-sensitive server subset to macOS/Windows CI
-  (`gaps/ci-platform-coverage-holes.md`).
+- **8A (Unit/native sleep removal & giant test splits) — done 2026-12-24**
+  (8 commits, Opus impl + Opus review + full test & E2E verified): replaced
+  real-clock sleeps (`compactThresholdLoop` 2.2s→0.02s, `patientCompactionGate`
+  3.1s→0.04s, `ClearloopService` 4.4s→0.06s, `multiHostWorkspaceRecent`
+  2.3s→0.06s, `native-antigravity-external-writer` 36s blind sleep → real DB
+  close check), extracted `supervisor-fake-clock.test.ts` (hook-owned clock) +
+  `supervisor-recaps.test.ts`, split `codex-event-normalization.test.ts` +
+  renamed `codex-reader.test.ts`, extracted `MessageInputToolbar.test.tsx`
+  (-1,389L from `MessageInput.test.tsx`), and grouped `NewSessionForm.test.tsx`
+  by domain.
+- **8B (E2E `waitForTimeout` / Playwright flake rules, budget recovery, CI
+  platform subset) — queued**: replace lazy E2E `waitForTimeout`s, gate
+  `noPlaywrightNetworkidle` / `noPlaywrightForceOption`, consolidate/prune
+  budget-heavy mocked E2E specs, and add platform-sensitive server subset to
+  macOS/Windows CI (`gaps/ci-platform-coverage-holes.md`).
 
 ### 9 — Full legacy Gemini removal
 
