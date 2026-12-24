@@ -5,9 +5,6 @@
     "packages/client/src/components/SessionToolbarPreview.tsx": {
       "count": 3
     },
-    "packages/client/src/contexts/StreamingMarkdownContext.tsx": {
-      "count": 4
-    },
     "packages/client/src/demo/demo-main.tsx": {
       "count": 1
     },
