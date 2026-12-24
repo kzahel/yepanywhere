@@ -666,7 +666,7 @@ with Markdown image references without flattening those two roles.
   provisional or forked session id differs from the viewed session. Legacy
   `.attachments` and central-upload paths retain path-based fallback routing
   when no current session context exists. Rendered from `MessageInput.tsx`,
-  `MessageList.tsx`, `NewSessionForm.tsx`, and `blocks/UserPromptBlock.tsx`.
+  `ComposerTailRows.tsx`, `NewSessionForm.tsx`, and `blocks/UserPromptBlock.tsx`.
   Relay-safe.
 - **Anchored full-size hover preview** — after a brief linger
   (`HOVER_PREVIEW_LINGER_MS = 450`), an image chip shows the full image

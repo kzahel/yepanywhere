@@ -348,6 +348,7 @@ and props stable.
 | 2.52 | Done 2026-12-08 | Appearance typography specimen | Move the preview and its static math sample into `TypographySpecimen`. The pane still owns the controls and checkpoint. | The preview reads translations and inherits the pane's font variables. The appearance tests and WebFont browser cases exercise it in place. |
 | 2.53 | Done 2026-12-10 | Modal quote-selection marker | Let dialogs mark selectable content without loading the Markdown range mapper at startup. | See the production build sizes in the landing note. |
 | 2.54 | Done 2026-12-24 | `MessageList.tsx` helpers and standalone components | Move the module-level DOM geometry, turn navigation and thinking-preference helpers, and the `/btw` card and queued-message pieces, to their own files. | Move-only: everything above the `MessageList` function that is not a scroll-timing constant; the function itself is byte-identical. `MessageList.tsx` 5,321 -> 4,668. No scroll or follow hook, ref or effect moves (row 2.5). Tier 2. |
+| 2.55 | Done 2026-12-24 | `MessageList.tsx` pending and queued rows | Move the pending, queued and Project Queue rows below the transcript into one component. | Move-only: the row callback moves whole into `ComposerTailRows`, which owns no ref or effect. `MessageList.tsx` 4,668 -> 4,182. Rows of every kind stay one component's elements, so a pending row that becomes a queued one keeps its DOM node. The load-older boundary and row window markers stay with their refs. Tier 2. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -503,6 +504,53 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.55 — Message List Pending And Queued Rows (Landed 2026-12-24, this commit)
+
+Second part of item 5 in the
+[session page hub gap](../../gaps/session-page-react-hub.md), under plan 210.
+
+Moved from `packages/client/src/components/MessageList.tsx`:
+- The `composerTailRows.map` callback -> `ComposerTailRows` in new
+  `components/ComposerTailRows.tsx`.
+- `PendingMessage`, `DeferredMessage` and `InlineProjectQueueMessage` -> the
+  same module, exported because `MessageList`'s props use them.
+Signature conversions (closure -> parameter):
+- The callback's captures become same-named props: the rows, `nowMs`, the
+  effort context, the composer edit store, the two Project Queue dispatch
+  flags and the twelve row handlers. `MessageList` passes its own props
+  straight through. `t` comes from the component's own `useI18n` call.
+Behavior changes:
+- None. `MessageList` calls the same hooks in the same order.
+Verification:
+- The callback matches the old one with whitespace and wrapping ignored (it
+  is indented less); all other `MessageList` code is byte-identical.
+- A throwaway test rendered the old and new `MessageList` through pending,
+  regular, patient, recovered, compaction, `/clearloop` and Project Queue rows
+  and got identical HTML and the same row reuse between steps.
+- Tier 1: client `tsc --noEmit`; Biome lint and format on the changed files;
+  `git diff --check`; the same focused tests as slice 2.54 (24 files, 290
+  passed).
+- Tier 2: every root `pnpm lint` check, `pnpm format:check` and
+  `pnpm typecheck`. The console budget and `pnpm i18n:scan` counts are
+  unchanged.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  the series before it merges, under plan 210's execution discipline.
+- Function complexity: the callback (171) is carried to its new file
+  unchanged; `MessageList.tsx` drops to two functions, highest 66.
+Left in `MessageList`:
+- The load-older banner and the transcript row window markers attach scroll
+  and measurement refs (`loadOlderBoundaryRef`, `registerListStart`,
+  `registerRowStart`, `registerRowEnd`), so they belong with row 2.5.
+- The transcript row switch only picks between components that already have
+  their own files; the compacting notice is fifteen lines with no state.
+Follow-ups recorded:
+- Splitting the 171 callback is not move-only. A pending message keeps its key
+  when it becomes queued, and React reuses the row's DOM node because both
+  are plain `div`s of one component. A component per row kind would remount
+  the row there; plain functions called from the callback would not.
+- The queued and Project Queue rows each hold a copy of the attachment-count
+  badge, paperclip icon included.
 
 ### Slice 2.54 — Message List Helpers And Standalone Components (Landed 2026-12-24, this commit)
 

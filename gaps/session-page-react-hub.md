@@ -75,10 +75,10 @@ its own commit with a test, and one a user could see is asked about. Proposals
    and navigation actions (about 165), and route sync (about 85).
    `SessionPage.tsx` went from 6,560 to 5,157 lines.
 5. **Message list** (move-only). The components, icons and pure helpers
-   defined above the `MessageList` function moved to their own files on
-   2026-12-23 and 2026-12-24 (slice 2.54); `MessageList.tsx` is 4,668
-   lines. What remains, last and with a manual browser pass, is the scroll
-   machinery (slice 2.5).
+   defined above the `MessageList` function, and the pending and queued
+   rows, moved to their own files on 2026-12-23 and 2026-12-24 (slices 2.54
+   and 2.55); `MessageList.tsx` is 4,182 lines. What remains, last and with
+   a manual browser pass, is the scroll machinery (slice 2.5).
 6. **Toolbar view sections.** Split `MessageInputToolbarView` into a
    component per toolbar region.
 7. **Session page header, footer and pop-ups** (move-only, taken before 5
