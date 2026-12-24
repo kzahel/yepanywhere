@@ -1,12 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  rename,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   commonVocabularyWords,
@@ -15,6 +8,7 @@ import {
 } from "@yep-anywhere/shared";
 import { getLogger } from "../../logging/logger.js";
 import type { VocabularyStore } from "./VocabularyStore.js";
+import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 
 const MAX_BYTES = 2_000_000;
 const RETRY_MS = 60_000;
@@ -137,15 +131,7 @@ export class VocabularyKeyterms {
     const baseline = parseVocabularyBaseline(text);
     this.abort.signal.throwIfAborted();
     await mkdir(this.dataDir, { recursive: true });
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, text, { flag: "wx" });
-      await rename(temporary, path);
-    } finally {
-      await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-    }
+    await writeFileAtomically(path, text, { mode: "umask" });
     return baseline;
   }
 

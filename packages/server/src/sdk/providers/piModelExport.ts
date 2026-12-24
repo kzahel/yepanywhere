@@ -18,15 +18,7 @@
  */
 
 import { constants } from "node:fs";
-import { randomUUID } from "node:crypto";
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -39,6 +31,7 @@ import {
   type ModelInfo,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../../logging/logger.js";
+import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 
 /** Provider ids under YA's control, as written into the user's registry. */
 const PI_PROVIDER_PREFIX = "ya-";
@@ -240,17 +233,6 @@ function parsePiModelsConfig(raw: string): PiModelsConfig | undefined {
   return undefined;
 }
 
-async function writeAtomic(path: string, contents: string): Promise<void> {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, contents, { mode: 0o600 });
-    await rename(temporary, path);
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 /**
  * Keep what the user wrote, once, before YA rewrites the file.
  *
@@ -391,7 +373,7 @@ async function publishPiModels(
     // A freshly installed pi has not created its agent directory yet.
     await mkdir(dirname(path), { recursive: true });
     await backUpOnce(path, existing);
-    await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+    await writeFileAtomically(path, `${JSON.stringify(next, null, 2)}\n`);
   } catch (error) {
     getLogger().warn(
       { error, path },

@@ -1,8 +1,9 @@
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { getLogger } from "./logger.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 /**
  * Event-loop stall watcher and V8 CPU profile recorder.
@@ -212,15 +213,7 @@ async function writeProfileFileAtomic(
   contents: string,
 ): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const finalPath = join(directory, fileName);
-  const tmpPath = join(directory, `.${fileName}.${process.pid}.tmp`);
-  try {
-    await writeFile(tmpPath, contents, { mode: 0o600 });
-    await rename(tmpPath, finalPath);
-  } catch (error) {
-    await unlink(tmpPath).catch(() => {});
-    throw error;
-  }
+  await writeFileAtomically(join(directory, fileName), contents);
 }
 
 function defaultCreateNodeDelayHistogram(): StallDelayHistogram {

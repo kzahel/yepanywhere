@@ -7,7 +7,6 @@
  * publishes to limited users' browsers.
  */
 
-import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
@@ -15,6 +14,7 @@ import {
   type BrowserSettingsBackup,
   type BrowserSettingsBackupValues,
 } from "@yep-anywhere/shared";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const MAX_SETTINGS_COUNT = 256;
 const MAX_KEY_BYTES = 256;
@@ -166,14 +166,9 @@ export class BrowserSettingsBackupService {
   }
 
   private async persist(backup: BrowserSettingsBackup): Promise<void> {
-    const tempPath = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(tempPath, JSON.stringify(backup, null, 2), "utf8");
-      await fs.rename(tempPath, this.filePath);
-      this.backup = backup;
-    } catch (error) {
-      await fs.rm(tempPath, { force: true }).catch(() => undefined);
-      throw error;
-    }
+    await writeFileAtomically(this.filePath, JSON.stringify(backup, null, 2), {
+      mode: "umask",
+    });
+    this.backup = backup;
   }
 }

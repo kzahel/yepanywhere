@@ -44,6 +44,7 @@ import {
 } from "../projects/projectStoragePolicy.js";
 import type { ProjectDirectoryStorage } from "../services/ServerSettingsService.js";
 import { syncDirectory } from "../utils/syncDirectory.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const REVIEW_COMMENTS_FILENAME = "review-comments.json";
 const SOURCE_REVIEW_DIR = "source-review";
@@ -1426,26 +1427,11 @@ async function writePersistedReviewStore(
       stateSha256: reviewStoreSha256(state),
     },
   };
-  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
-  let published = false;
-  try {
-    const file = await fs.open(temporaryPath, "wx", 0o600);
-    try {
-      await file.writeFile(`${JSON.stringify(persisted, null, 2)}\n`, "utf-8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await fs.rename(temporaryPath, filePath);
-    published = true;
-    await syncDirectory(path.dirname(filePath));
-  } finally {
-    if (!published) {
-      await fs.unlink(temporaryPath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-    }
-  }
+  await writeFileAtomically(
+    filePath,
+    `${JSON.stringify(persisted, null, 2)}\n`,
+    { durable: true },
+  );
 }
 
 async function readFileBounded(

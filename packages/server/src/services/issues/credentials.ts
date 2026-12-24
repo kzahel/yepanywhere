@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type {
@@ -8,6 +8,7 @@ import type {
   IssueCredentialStatus,
   IssueSettings,
 } from "@yep-anywhere/shared";
+import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 
 const run = promisify(execFile);
 
@@ -184,12 +185,7 @@ export class IssueCredentials {
     if (key) keys[provider] = key;
     else delete keys[provider];
     await mkdir(dirname(this.path), { recursive: true });
-    const staging = `${this.path}.${process.pid}`;
-    await writeFile(staging, `${JSON.stringify(keys, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    await chmod(staging, 0o600);
-    await rename(staging, this.path);
+    await writeFileAtomically(this.path, `${JSON.stringify(keys, null, 2)}\n`);
     this.stored = keys;
   }
 

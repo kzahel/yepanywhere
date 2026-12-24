@@ -25,6 +25,7 @@ import {
   OWNER_READ_WRITE_FILE_MODE,
   enforceOwnerReadWriteFilePermissions,
 } from "../utils/filePermissions.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 /**
  * Cap the ledger so an install that runs for years cannot grow it without
@@ -226,9 +227,7 @@ export class UserUsageService {
 
   private async rewrite(events: readonly UsageEvent[]): Promise<void> {
     const body = events.map((event) => `${JSON.stringify(event)}\n`).join("");
-    const temporary = `${this.filePath}.tmp`;
-    await fs.writeFile(temporary, body, { mode: OWNER_READ_WRITE_FILE_MODE });
-    await fs.rename(temporary, this.filePath);
+    await writeFileAtomically(this.filePath, body);
     this.ledgerRecords = events.length;
     await enforceOwnerReadWriteFilePermissions(this.filePath, "[UserUsage]");
   }

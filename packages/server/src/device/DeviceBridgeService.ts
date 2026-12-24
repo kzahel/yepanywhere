@@ -19,6 +19,7 @@ import type {
 import { WebSocket } from "ws";
 import { isUpdateCheckEnabled } from "../update-check.js";
 import { isNewerSemver } from "../utils/semver.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 /** Fallback bridge version if update server is unreachable. */
 const BRIDGE_VERSION_FALLBACK = "0.0.1";
@@ -436,14 +437,10 @@ export class DeviceBridgeService {
       );
     }
 
-    const tmpPath = `${destPath}.tmp`;
     const buffer = Buffer.from(await response.arrayBuffer());
-    fs.writeFileSync(tmpPath, buffer);
-    fs.renameSync(tmpPath, destPath);
-
-    if (options?.executable && os.platform() !== "win32") {
-      fs.chmodSync(destPath, 0o755);
-    }
+    await writeFileAtomically(destPath, buffer, {
+      mode: options?.executable ? 0o755 : "umask",
+    });
 
     console.log(
       `[DeviceBridge] Downloaded ${kindLabel} (${(buffer.length / 1024 / 1024).toFixed(1)} MB)`,

@@ -6,6 +6,7 @@ import { runGit } from "../git/gitExec.js";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import { getLogger } from "../logging/logger.js";
 import type { ContentBlock, SDKMessage } from "../sdk/types.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const CURRENT_VERSION = 1;
 const MAX_PENDING_TOOLS_PER_PROCESS = 512;
@@ -595,13 +596,11 @@ export class DirtyFileEditorService {
 
   private async doSave(): Promise<void> {
     await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-    const temporaryPath = `${this.filePath}.tmp`;
-    await fs.writeFile(
-      temporaryPath,
+    await writeFileAtomically(
+      this.filePath,
       `${JSON.stringify(this.state, null, 2)}\n`,
-      "utf8",
+      { mode: "umask" },
     );
-    await fs.rename(temporaryPath, this.filePath);
   }
 
   private logShellSnapshotFailure(

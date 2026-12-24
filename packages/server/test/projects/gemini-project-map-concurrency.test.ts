@@ -139,7 +139,7 @@ describe("GeminiProjectMap concurrency", () => {
       "hash-b": "/project/b",
     });
     expect(
-      (await readdir(tempDir)).filter((name) => name.includes(".tmp-")),
+      (await readdir(tempDir)).filter((name) => name.endsWith(".tmp")),
     ).toEqual([]);
   });
 
@@ -162,7 +162,7 @@ describe("GeminiProjectMap concurrency", () => {
       "hash-c": "/project/c",
     });
     expect(
-      (await readdir(tempDir)).filter((name) => name.includes(".tmp-")),
+      (await readdir(tempDir)).filter((name) => name.endsWith(".tmp")),
     ).toEqual([]);
   });
 });

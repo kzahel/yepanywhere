@@ -49,10 +49,8 @@ import type {
 import type { PushService } from "../push/PushService.js";
 import type { BrowserProfileService } from "./BrowserProfileService.js";
 import type { ConnectedBrowsersService } from "./ConnectedBrowsersService.js";
-import {
-  OWNER_READ_WRITE_FILE_MODE,
-  enforceOwnerReadWriteFilePermissions,
-} from "../utils/filePermissions.js";
+import { enforceOwnerReadWriteFilePermissions } from "../utils/filePermissions.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const CURRENT_VERSION = 1;
 const MAX_CLIENT_RECORDS = 200;
@@ -1738,13 +1736,10 @@ export class SecurityClientService {
   }
 
   private async doSave(): Promise<void> {
-    const temporaryPath = `${this.filePath}.tmp`;
-    const content = JSON.stringify(this.state, null, 2);
-    await fs.writeFile(temporaryPath, content, {
-      encoding: "utf-8",
-      mode: OWNER_READ_WRITE_FILE_MODE,
-    });
-    await fs.rename(temporaryPath, this.filePath);
+    await writeFileAtomically(
+      this.filePath,
+      JSON.stringify(this.state, null, 2),
+    );
     await enforceOwnerReadWriteFilePermissions(
       this.filePath,
       "[SecurityClientService]",

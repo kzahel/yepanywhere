@@ -10,6 +10,7 @@ import {
 } from "@yep-anywhere/shared";
 import type { UserMessage } from "../sdk/types.js";
 import type { EventBus } from "../watcher/EventBus.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const CURRENT_VERSION = 1;
 const FILE_NAME = "session-queued-messages.json";
@@ -368,9 +369,11 @@ export class SessionQueuePersistenceService {
       await fs.rm(this.filePath, { force: true });
       return;
     }
-    const tmpPath = `${this.filePath}.tmp`;
-    await fs.writeFile(tmpPath, JSON.stringify(this.state, null, 2));
-    await fs.rename(tmpPath, this.filePath);
+    await writeFileAtomically(
+      this.filePath,
+      JSON.stringify(this.state, null, 2),
+      { mode: "umask" },
+    );
   }
 
   private emitChange(): void {

@@ -431,7 +431,8 @@ export class VocabularyStore {
   }
 
   private writeState(): void {
-    const temporary = `${this.statePath}.tmp`;
+    // The pid keeps two servers over one directory off the same staging name.
+    const temporary = `${this.statePath}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(this.state));
     renameSync(temporary, this.statePath);
   }

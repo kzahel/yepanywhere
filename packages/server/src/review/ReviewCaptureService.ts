@@ -1,9 +1,8 @@
 /** Exact source capture and append-only git-object pinning. */
 
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { open, readFile, rename, unlink } from "node:fs/promises";
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { open, readFile } from "node:fs/promises";
 import type {
   ReviewCapture,
   ReviewCapturedSource,
@@ -16,12 +15,12 @@ import { getDataDir } from "../config.js";
 import { buildGitArgs, runGit, runGitBytes } from "../git/gitExec.js";
 import { HttpError } from "../middleware/error-handler.js";
 import { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
-import { syncDirectory } from "../utils/syncDirectory.js";
 import {
   repositoryFilePath,
   repositoryFilePathIfExists,
   repositoryRelativePath,
 } from "./repositoryPath.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export const SOURCE_REVIEW_CAPTURE_REF =
   "refs/yep/source-review/captures" as const;
@@ -240,26 +239,7 @@ export class ReviewCaptureService {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
 
-    const temporaryPath = `${capturePath}.${randomUUID()}.tmp`;
-    let published = false;
-    try {
-      const file = await open(temporaryPath, "wx", 0o600);
-      try {
-        await file.writeFile(bytes);
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-      await rename(temporaryPath, capturePath);
-      published = true;
-      await syncDirectory(dirname(capturePath));
-    } finally {
-      if (!published) {
-        await unlink(temporaryPath).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-    }
+    await writeFileAtomically(capturePath, bytes, { durable: true });
   }
 }
 

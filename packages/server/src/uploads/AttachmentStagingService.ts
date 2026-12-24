@@ -19,6 +19,7 @@ import {
   isSafeUploadPathSegment,
   sanitizeFilename,
 } from "./manager.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export const DEFAULT_DRAFT_STAGING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -894,15 +895,15 @@ export class AttachmentStagingService {
 
   private async saveIndex(): Promise<void> {
     await mkdir(this.stagingRoot, { recursive: true });
-    const tmpPath = `${this.indexPath}.${randomUUID()}.tmp`;
     const body: StagingIndexFile = {
       version: 1,
       records: [...this.records.values()].sort((a, b) =>
         a.id.localeCompare(b.id),
       ),
     };
-    await writeFile(tmpPath, JSON.stringify(body, null, 2));
-    await rename(tmpPath, this.indexPath);
+    await writeFileAtomically(this.indexPath, JSON.stringify(body, null, 2), {
+      mode: "umask",
+    });
   }
 
   private async validateRefs(

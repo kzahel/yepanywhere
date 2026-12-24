@@ -1,13 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   lstat,
   mkdir,
   readFile,
   readdir,
   realpath,
-  rename,
   stat,
-  writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -21,6 +19,7 @@ import {
   providerInstallationCoordinator,
   type ProviderInstallationCoordinator,
 } from "./ProviderInstallationCoordinator.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export interface CliCandidate {
   path: string;
@@ -372,11 +371,10 @@ export class CliInstallationService {
           recursive: true,
           mode: 0o700,
         });
-        const temp = `${this.cachePath}.${randomUUID()}.tmp`;
-        await writeFile(temp, JSON.stringify([...this.records.values()]), {
-          mode: 0o600,
-        });
-        await rename(temp, this.cachePath);
+        await writeFileAtomically(
+          this.cachePath,
+          JSON.stringify([...this.records.values()]),
+        );
       });
     await this.writeTail;
     return record;

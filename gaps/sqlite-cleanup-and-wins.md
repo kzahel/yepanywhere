@@ -315,11 +315,7 @@ invalidation from the issue indexer, double publication) are recorded in
 
 Not candidates: the small capped stores
 also stay files: security clients, recents, project metadata and queues,
-review comments, browser profiles, and remote sessions. Line numbers for
-the fixed-`.tmp` writers in
-[atomic file writes](atomic-file-writes-have-many-private-copies.md) are
-stale. SecurityClientService is now `:1741`, ProjectQueueService `:1311`
-and DirtyFileEditorService `:598`.
+review comments, browser profiles, and remote sessions.
 
 ## Third sweep, 2026-11-09: by pattern
 

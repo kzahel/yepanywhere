@@ -24,21 +24,38 @@ import { syncDirectory } from "./syncDirectory.js";
  * An explicit mode is applied with chmod after creation, because the mode
  * passed to open is masked by the process umask; under a restrictive umask
  * (systemd UMask=0077) a requested 0o644 would otherwise become 0o600. The
- * default owner-only mode needs no chmod: a umask can only narrow it.
+ * default owner-only mode needs no chmod: a umask can only narrow it. "umask"
+ * asks for the mode a plain writeFile would give a new file.
  *
  * The directory must already exist. Its mode is a separate decision, made
  * where the directory is created.
+ *
+ * Writers that stay on their own staging, because they need something this
+ * does not offer:
+ * - Work between staging and publication, or a caller that must know whether a
+ *   failure came after publication: `ServerSettingsService`,
+ *   `PublicSharePrivateStorage`, `projects/scanner.ts`.
+ * - Synchronous publication: `QueueRestartHandoff` (process exit),
+ *   `agentctl-session-env.ts` (before a spawn), `VocabularyStore`.
+ * - Staging names their owner recognizes and sweeps or ignores:
+ *   `MediaThumbnailService` (`.part`), `rendez-protocol.mjs` (dot-prefixed,
+ *   and loaded without the TypeScript sources).
+ * - Contents that are not one buffer: `voice/blocked-bloom.ts`, copied or
+ *   uploaded attachments, and staged directories and symlinks.
  */
 export async function writeFileAtomically(
   path: string,
   contents: string | Uint8Array,
-  options: { mode?: number; durable?: boolean } = {},
+  options: { mode?: number | "umask"; durable?: boolean } = {},
 ): Promise<void> {
   const staging = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    const mode = options.mode ?? OWNER_READ_WRITE_FILE_MODE;
+    const mode =
+      options.mode === "umask"
+        ? 0o666
+        : (options.mode ?? OWNER_READ_WRITE_FILE_MODE);
     const enforceMode =
-      options.mode !== undefined && process.platform !== "win32";
+      typeof options.mode === "number" && process.platform !== "win32";
     if (options.durable) {
       const file = await open(staging, "wx", mode);
       try {

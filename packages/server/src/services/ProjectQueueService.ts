@@ -39,6 +39,7 @@ import {
   optionalString,
   ProjectQueueValidationError,
 } from "./project-queue-target.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export { ProjectQueueValidationError } from "./project-queue-target.js";
 
@@ -1308,10 +1309,9 @@ export class ProjectQueueService {
   }
 
   private async save(): Promise<void> {
-    const tmpPath = `${this.filePath}.tmp`;
     await fs.mkdir(this.dataDir, { recursive: true });
-    await fs.writeFile(tmpPath, JSON.stringify(this.state, null, 2));
-    await fs.rename(tmpPath, this.filePath);
+    const content = JSON.stringify(this.state, null, 2);
+    await writeFileAtomically(this.filePath, content, { mode: "umask" });
   }
 
   private async prepareMessageForItem(

@@ -5,31 +5,15 @@ import type {
   ToolResultMediaRejectionReason,
   UrlProjectId,
 } from "@yep-anywhere/shared";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rename,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ToolResultMediaCandidate } from "./inlineImageData.js";
 import { ToolResultMediaMessageMaterializer } from "./ToolResultMediaMessageMaterializer.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const STORE_VERSION = 1;
 const DEFAULT_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -783,16 +767,7 @@ async function fileMatchesContentHash(
 
 async function atomicWrite(path: string, bytes: Buffer): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  const tempPath = join(
-    dirname(path),
-    `.${basename(path)}.${randomUUID()}.tmp`,
-  );
-  await writeFile(tempPath, bytes, { flag: "wx", mode: 0o600 });
-  try {
-    await rename(tempPath, path);
-  } finally {
-    await unlink(tempPath).catch(() => {});
-  }
+  await writeFileAtomically(path, bytes);
 }
 
 async function rejectSymlink(path: string): Promise<void> {

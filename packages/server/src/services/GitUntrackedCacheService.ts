@@ -1,19 +1,12 @@
 import { createHash } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  opendir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, mkdir, opendir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitUntrackedFileListResult } from "@yep-anywhere/shared";
 import { runGit } from "../git/gitExec.js";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
 import { repositoryRelativePath } from "../review/repositoryPath.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const CACHE_VERSION = 2;
 const FULL_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
@@ -416,19 +409,14 @@ export class GitUntrackedCacheService {
   private async writePersisted(snapshot: UntrackedSnapshot): Promise<void> {
     await mkdir(this.cacheDir, { recursive: true });
     const target = this.cachePath(snapshot.projectPath);
-    const temporary = `${target}.${process.pid}.tmp`;
     const { indexPaths: _, ...persisted } = snapshot;
     const payload: PersistedUntrackedSnapshot = {
       version: CACHE_VERSION,
       ...persisted,
     };
-    try {
-      await writeFile(temporary, `${JSON.stringify(payload)}\n`, "utf8");
-      await rename(temporary, target);
-    } catch (error) {
-      await rm(temporary).catch(() => undefined);
-      throw error;
-    }
+    await writeFileAtomically(target, `${JSON.stringify(payload)}\n`, {
+      mode: "umask",
+    });
   }
 
   private cachePath(projectPath: string): string {

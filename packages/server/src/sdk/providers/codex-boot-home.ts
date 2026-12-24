@@ -17,6 +17,7 @@ import {
   type BootInstructionsLaunch,
   DEFAULT_BOOT_HOME_NAME,
 } from "../../sessions/session-boot-instructions.js";
+import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 
 /**
  * A Codex boot home: a stable `CODEX_HOME` per API client with no user-level
@@ -168,9 +169,10 @@ async function writeCarriedConfig(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  const staging = join(home, `.config.toml.${randomUUID()}`);
-  await writeFile(staging, filterCodexConfigToml(text), { mode: 0o600 });
-  await rename(staging, join(home, "config.toml"));
+  await writeFileAtomically(
+    join(home, "config.toml"),
+    filterCodexConfigToml(text),
+  );
 }
 
 /**

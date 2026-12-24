@@ -22,6 +22,7 @@ import {
 } from "@yep-anywhere/shared";
 import { z } from "zod";
 import { TemplateLibrary } from "./template-library.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const execute = promisify(execFile);
 const githubRepository =
@@ -423,11 +424,10 @@ export class TemplateSourceService {
 
   private async persist(): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const temporary = join(this.directory, `state-${randomUUID()}.json`);
-    await writeFile(temporary, JSON.stringify(this.state, null, 2), {
-      mode: 0o600,
-    });
-    await rename(temporary, join(this.directory, "state.json"));
+    await writeFileAtomically(
+      join(this.directory, "state.json"),
+      JSON.stringify(this.state, null, 2),
+    );
   }
 
   async configure(input: unknown): Promise<ProjectTemplateSourceState> {

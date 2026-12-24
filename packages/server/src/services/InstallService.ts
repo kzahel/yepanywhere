@@ -15,6 +15,7 @@ import {
   normalizeProviderCatalogFamilies,
   providerCatalogFamily,
 } from "../sessions/provider-catalog-family.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export interface InstallState {
   /** Schema version for future migrations */
@@ -253,14 +254,7 @@ export class InstallService {
     }
     try {
       const content = JSON.stringify(this.state, null, 2);
-      const temporaryPath = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
-      try {
-        await fs.writeFile(temporaryPath, content, "utf-8");
-        await fs.rename(temporaryPath, this.filePath);
-      } catch (error) {
-        await fs.unlink(temporaryPath).catch(() => {});
-        throw error;
-      }
+      await writeFileAtomically(this.filePath, content, { mode: "umask" });
     } catch (error) {
       console.error("[InstallService] Failed to save state:", error);
       throw error;

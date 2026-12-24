@@ -1,18 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  open,
-  readFile,
-  realpath,
-  rename,
-  unlink,
-} from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runGit, runGitBytes } from "../git/gitExec.js";
 import type { ProjectDirectoryStorage } from "../services/ServerSettingsService.js";
 import { syncDirectory } from "../utils/syncDirectory.js";
 import { ensureManagedProjectDir } from "./managedProjectDir.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const PROJECT_STORAGE_TRANSITION_VERSION = 1;
 const PROJECT_STORAGE_TRANSITION_FILENAME = "project-storage-transition.json";
@@ -263,26 +256,9 @@ async function writeAtomicJson(
   value: unknown,
 ): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
-  let published = false;
-  try {
-    const file = await open(temporaryPath, "wx", 0o600);
-    try {
-      await file.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf-8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(temporaryPath, filePath);
-    published = true;
-    await syncDirectory(dirname(filePath));
-  } finally {
-    if (!published) {
-      await unlink(temporaryPath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-    }
-  }
+  await writeFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`, {
+    durable: true,
+  });
 }
 
 async function removeTransitionJournal(filePath: string): Promise<void> {

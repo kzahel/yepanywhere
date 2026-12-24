@@ -70,6 +70,22 @@ describe("writeFileAtomically", () => {
     },
   );
 
+  it.runIf(process.platform !== "win32")(
+    "gives a new file the umask's mode when asked to",
+    async () => {
+      const previous = process.umask(0o027);
+      try {
+        for (const durable of [false, true]) {
+          const file = join(directory, `plain-${durable}`);
+          await writeFileAtomically(file, "state", { mode: "umask", durable });
+          expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+        }
+      } finally {
+        process.umask(previous);
+      }
+    },
+  );
+
   it("removes the staging file when publishing fails", async () => {
     const occupied = join(directory, "occupied");
     await fs.mkdir(occupied);

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { getDataDir } from "../config.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export const GEMINI_TMP_DIR =
   process.env.GEMINI_SESSIONS_DIR ?? join(homedir(), ".gemini", "tmp");
@@ -91,18 +92,12 @@ export class GeminiProjectMap {
 
   private async persist(candidate: Map<string, string>): Promise<void> {
     const data: ProjectMapData = Object.fromEntries(candidate.entries());
-    const tempPath = `${this.mapFile}.tmp-${process.pid}-${Date.now()}-${Math.random()
-      .toString(16)
-      .slice(2)}`;
-
     await mkdir(dirname(this.mapFile), { recursive: true });
     try {
-      await writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
-      await rename(tempPath, this.mapFile);
-    } catch (error) {
-      await unlink(tempPath).catch(() => {
-        // Best-effort cleanup for failed atomic writes.
+      await writeFileAtomically(this.mapFile, JSON.stringify(data, null, 2), {
+        mode: "umask",
       });
+    } catch (error) {
       console.error("Failed to save Gemini project map:", error);
       throw error;
     }
