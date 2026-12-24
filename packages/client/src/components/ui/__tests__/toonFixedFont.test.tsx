@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { renderFixedFontRichContent } from "../FixedFontMathToggle";
+import { renderFixedFontRichContent } from "../fixedFontRichContent";
 
 const TOON = [
   "harnesses[2]{harness,status}:",

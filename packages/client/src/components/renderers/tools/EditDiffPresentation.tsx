@@ -18,10 +18,8 @@ import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
 import { getPathBasename, makeDisplayPath } from "../../../lib/text";
 import { FileVersionControlLinks } from "../../FilePathLink";
 import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
-import {
-  FixedFontMathToggle,
-  type FixedFontRenderMode,
-} from "../../ui/FixedFontMathToggle";
+import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
+import type { FixedFontRenderMode } from "../../ui/fixedFontRichContent";
 import { HiddenContentBadge } from "../../ui/HiddenContentBadge";
 import { InnerHtml } from "../../ui/InnerHtml";
 import {

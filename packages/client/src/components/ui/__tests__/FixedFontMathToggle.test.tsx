@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UI_KEYS } from "../../../lib/storageKeys";
 import { getSemanticHtmlClipboardPayloadFromHtml } from "../../../lib/semanticHtmlClipboard";
+import { FixedFontMathToggle } from "../FixedFontMathToggle";
 import {
-  FixedFontMathToggle,
   mayHaveFixedFontRichContent,
   renderFixedFontMath,
   renderFixedFontRichContent,
-} from "../FixedFontMathToggle";
+} from "../fixedFontRichContent";
 
 function visibleText(html: string): string {
   const element = document.createElement("div");

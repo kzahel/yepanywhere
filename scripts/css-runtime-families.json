@@ -7,7 +7,7 @@
   },
   {
     "pattern": "^fixed-font-markdown-heading-[1-6]$",
-    "source": "packages/client/src/components/ui/FixedFontMathToggle.tsx",
+    "source": "packages/client/src/components/ui/fixedFontRichContent.ts",
     "reason": "Heading marker length generates the fixed-font heading level.",
     "generated": true
   },
@@ -75,7 +75,7 @@
   },
   {
     "pattern": "^fixed-font-(rendered-line(__content)?|file-link|markdown-(heading|list-line|list-marker|list-body|blockquote|rule|block|table)|leading-indent|diff-(gutter(-cell)?|added|removed))$",
-    "source": "packages/client/src/components/ui/FixedFontMathToggle.tsx",
+    "source": "packages/client/src/components/ui/fixedFontRichContent.ts",
     "reason": "Fixed-font renderer builds HTML strings, including per-line classes, table markup and path anchors, then inserts that markup; these are not React elements.",
     "generated": true
   },

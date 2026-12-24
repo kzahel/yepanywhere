@@ -5,7 +5,7 @@ import promptStyles from "../../components/blocks/UserPromptBlock.module.css";
 import textStyles from "../../components/blocks/TextBlock.module.css";
 import { ThinkingText } from "../../components/ThinkingText";
 import tooltipStyles from "../../components/ui/TooltipLayer.module.css";
-import { renderFixedFontMath } from "../../components/ui/FixedFontMathToggle";
+import { renderFixedFontMath } from "../../components/ui/fixedFontRichContent";
 import { InnerHtml } from "../../components/ui/InnerHtml";
 import { useI18n } from "../../i18n";
 import styles from "./AppearanceSettings.module.css";

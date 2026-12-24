@@ -30,10 +30,9 @@ import { Button } from "../../ui/Button";
 import { ToolOutputText } from "../../ToolOutputText";
 import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import {
-  FixedFontMathToggle,
   type RenderedMathResult,
   renderFixedFontRichContent,
-} from "../../ui/FixedFontMathToggle";
+} from "../../ui/fixedFontRichContent";
 import { HiddenContentBadge } from "../../ui/HiddenContentBadge";
 import { InnerHtml } from "../../ui/InnerHtml";
 import type { RenderContext } from "../types";

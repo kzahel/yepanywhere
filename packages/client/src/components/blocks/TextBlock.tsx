@@ -41,7 +41,7 @@ import {
 } from "../LocalMediaModal";
 import { useLocalMediaInlinePreviews } from "../localMediaInlinePreviews";
 import { IconButton, Button } from "../ui/Button";
-import { renderFixedFontMath } from "../ui/FixedFontMathToggle";
+import { renderFixedFontMath } from "../ui/fixedFontRichContent";
 import { RenderModeGlyph } from "../ui/RenderModeGlyph";
 import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
 import { useTurnImageGalleryNavigation } from "../TurnImageGallery";

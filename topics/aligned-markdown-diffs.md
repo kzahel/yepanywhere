@@ -112,8 +112,9 @@ source-aligned slices.
 
 ### 1. Reuse the session diff renderer
 
-First factor the diff-aware rich projection out of `FixedFontMathToggle` into a
-shared pure renderer that consumes `structuredPatch` rows directly. Preserve a
+First extend the pure renderer that `FixedFontMathToggle` already shares
+(`components/ui/fixedFontRichContent.ts`) with a diff-aware projection that
+consumes `structuredPatch` rows directly. Preserve a
 one-row-per-source-line wrapper and add the same `data-diff-line` identity used
 by `UnifiedDiff` and `SideBySideDiff`. This immediately fixes the main defect:
 Preview remains scoped to the displayed hunks, removed content remains visible,

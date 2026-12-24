@@ -82,7 +82,7 @@ API or file-loading code.
 
 ### Fixed-font content (code blocks, diffs)
 
-`packages/client/src/components/ui/FixedFontMathToggle.tsx` —
+`packages/client/src/components/ui/fixedFontRichContent.ts` —
 `renderMarkdownFileLink()` handles `[label](href)` patterns inside
 fixed-font content. `resolveMarkdownFileLink()` normalizes the href and
 strips its leading `/` (a side-effect of `normalizeProjectPath`). The

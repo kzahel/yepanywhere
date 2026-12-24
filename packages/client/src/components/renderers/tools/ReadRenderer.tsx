@@ -66,10 +66,9 @@ import { FilePathDisplay } from "../../ui/FilePathDisplay";
 import { SessionFilePathLink } from "../../SessionFilePathLink";
 import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import {
-  FixedFontMathToggle,
   renderFixedFontMath,
   renderFixedFontRichContent,
-} from "../../ui/FixedFontMathToggle";
+} from "../../ui/fixedFontRichContent";
 import { ButtonBase, Button, IconButton } from "../../ui/Button";
 import toggleStyles from "../../ui/FixedFontRenderToggle.module.css";
 import { RenderModeGlyph } from "../../ui/RenderModeGlyph";

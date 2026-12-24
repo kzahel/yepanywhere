@@ -14,7 +14,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Textarea } from "./ui/Field";
-import { renderFixedFontRichContent } from "./ui/FixedFontMathToggle";
+import { renderFixedFontRichContent } from "./ui/fixedFontRichContent";
 
 function InlineQuestion({
   question,

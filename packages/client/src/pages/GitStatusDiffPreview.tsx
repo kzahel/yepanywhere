@@ -38,7 +38,7 @@ import { FileRevisionLink } from "../components/FileRevisionLink";
 import { MarkdownPreview } from "../components/MarkdownPreview";
 import { Banner } from "../components/ui/Banner";
 import { IconButton } from "../components/ui/Button";
-import { renderFixedFontRichContent } from "../components/ui/FixedFontMathToggle";
+import { renderFixedFontRichContent } from "../components/ui/fixedFontRichContent";
 import { Modal } from "../components/ui/Modal";
 import { useDiffViewMode } from "../hooks/useDiffViewMode";
 import { isEditableKeyboardTarget } from "../hooks/useSourceKeyboard";
