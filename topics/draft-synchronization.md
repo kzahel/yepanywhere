@@ -314,7 +314,7 @@ is introduced. Existing [SQLite startup policy](required-sqlite.md) applies.
 | One snapshot | 256 KiB, 256 text fields, 100 attachment references |
 | Recovery snapshots | Five per slot, 128 per account, seven days; at most 32 MiB at the snapshot size limit |
 | Empty tombstones | 30 days |
-| Operation receipts | 30 days, 20,000 per account; under pressure, tickets already expired for ten minutes can no longer replay evicted operations |
+| Operation receipts | 30 days, 20,000 per account; under pressure, tickets already expired for ten minutes can no longer replay evicted operations. Saves check a running upper bound and count stored receipts only at the limit |
 | Released file references | Seven-day protection grace |
 
 One minute-based server cleanup owner removes at most 200 expired rows from each

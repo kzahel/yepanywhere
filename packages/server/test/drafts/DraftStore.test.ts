@@ -194,6 +194,62 @@ describe("draft snapshot transactions", () => {
     store = new DraftStore(db, () => now);
     expect(store.write("", operation)).toEqual(accepted);
   });
+  describe("receipt limit", () => {
+    const seedReceipts = (count: number, createdAt: number) => {
+      const insert = db.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+         INSERT INTO draft_receipts SELECT '','seed-'||i,'','{}',? FROM n`,
+      );
+      insert.run(count, createdAt);
+      insert.finalize();
+    };
+    const receipts = () => {
+      const count = db.prepare("SELECT count(*) AS n FROM draft_receipts");
+      try {
+        return count.get<{ n: number }>()?.n;
+      } finally {
+        count.finalize();
+      }
+    };
+    it("drops old receipts at the limit, including one reached while open", () => {
+      seedReceipts(19_999, now - 3_600_000);
+      expect(store.write("", save("first")).outcome).toBe("accepted");
+      expect(receipts()).toBe(20_000);
+      expect(store.write("", save("second")).outcome).toBe("accepted");
+      expect(receipts()).toBe(19_001);
+    });
+    it("refuses a write rather than dropping recent receipts", () => {
+      seedReceipts(20_000, now);
+      expect(() => store.write("", save("blocked"))).toThrow(
+        "Draft receipt limit reached",
+      );
+      expect(receipts()).toBe(20_000);
+    });
+    it("does not count receipts again on every save", () => {
+      store.close();
+      let counts = 0;
+      const prepare = db.prepare.bind(db);
+      const counting: SqliteDatabase = {
+        ...db,
+        prepare(sql) {
+          const statement = prepare(sql);
+          if (!sql.startsWith("SELECT count(*) AS count FROM draft_receipts"))
+            return statement;
+          return {
+            ...statement,
+            get: (...parameters) => {
+              counts++;
+              return statement.get(...parameters);
+            },
+          };
+        },
+      };
+      store = new DraftStore(counting, () => now);
+      for (const value of ["a", "ab", "abc", "abcd"])
+        store.write("", save(value));
+      expect(counts).toBe(1);
+    });
+  });
   it("rolls back a rejected operation without advancing revision", () => {
     const first = store.write("", save("small"));
     expect(() => store.write("", save("x".repeat(300_000)))).toThrow("256 KiB");

@@ -24,6 +24,7 @@ const DAY = 86_400_000;
 const RETENTION = 30 * DAY;
 const GRACE = 7 * DAY;
 const LIVE = Number.MAX_SAFE_INTEGER;
+const MAX_RECEIPTS = 20_000;
 interface Row {
   slot_json: string;
   revision: string;
@@ -37,6 +38,12 @@ export class DraftStore {
   private readonly statements = new Map<string, SqliteStatement>();
   private readonly secret: string;
   private readonly listeners = new Map<string, Set<() => void>>();
+  /**
+   * At least each account's stored receipt count. Counting walks every
+   * receipt, and a draft is saved while its author types, so it is counted
+   * once and again only at the limit. Cleanup may leave it too high.
+   */
+  private readonly receiptBound = new Map<string, number>();
   constructor(
     private readonly db: SqliteDatabase,
     private readonly now = Date.now,
@@ -178,20 +185,15 @@ export class DraftStore {
         32 * 1024 * 1024
       )
         throw new Error("Draft storage limit reached");
-      const receiptCount =
-        this.sql(
-          "SELECT count(*) AS count FROM draft_receipts WHERE owner=?",
-        ).get<{ count: number }>(owner)?.count ?? 0;
       // Refuse rather than evict live retry evidence. Cleanup reclaims expired receipts.
-      if (receiptCount >= 20_000) {
+      if (
+        (this.receiptBound.get(owner) ?? MAX_RECEIPTS) >= MAX_RECEIPTS &&
+        this.countReceipts(owner) >= MAX_RECEIPTS
+      ) {
         this.sql(
           "DELETE FROM draft_receipts WHERE (owner,operation) IN (SELECT owner,operation FROM draft_receipts WHERE owner=? AND created_at<? ORDER BY created_at LIMIT 1000)",
         ).run(owner, this.now() - 10 * 60_000);
-        if (
-          (this.sql(
-            "SELECT count(*) AS count FROM draft_receipts WHERE owner=?",
-          ).get<{ count: number }>(owner)?.count ?? 0) >= 20_000
-        )
+        if (this.countReceipts(owner) >= MAX_RECEIPTS)
           throw new Error("Draft receipt limit reached");
       }
       if (!draftPayloadEqual(current.snapshot.payload, write.payload)) {
@@ -242,11 +244,21 @@ export class DraftStore {
         }),
         this.now(),
       );
+      // Counted before the commit: a rollback leaves the bound one too high.
+      this.receiptBound.set(owner, (this.receiptBound.get(owner) ?? 0) + 1);
       return accepted;
     });
     if (changed)
       for (const listener of this.listeners.get(owner) ?? []) listener();
     return result;
+  }
+  private countReceipts(owner: string): number {
+    const count =
+      this.sql(
+        "SELECT count(*) AS count FROM draft_receipts WHERE owner=?",
+      ).get<{ count: number }>(owner)?.count ?? 0;
+    this.receiptBound.set(owner, count);
+    return count;
   }
   private retainRecovery(
     owner: string,
