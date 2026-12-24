@@ -9,9 +9,12 @@ import {
 /**
  * Hand a child spawned with `processTreeSpawnOptions` to the Agent SDK. The
  * SDK stops a process through `kill` when a query closes and through the
- * launch signal when it aborts; both reach the child's whole tree here. The
- * SDK gives Claude 2 s to exit after closing stdin before it asks for SIGTERM,
- * so the default grace forces the tree before `Process` gives up at 5 s.
+ * launch signal when it aborts; both reach the child's whole tree here.
+ *
+ * On POSIX the SDK gives Claude 2 s to exit after closing stdin before it asks
+ * for SIGTERM, so the default grace forces the tree before `Process` gives up
+ * at 5 s. On Windows it waits 5 s more and asks only for SIGKILL, so there a
+ * stuck Claude is forced at 7 s, after `Process` has reported a failed stop.
  */
 export function ownedClaudeProcess(
   child: ChildProcessWithoutNullStreams,
