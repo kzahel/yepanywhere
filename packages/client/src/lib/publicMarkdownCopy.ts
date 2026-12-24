@@ -1,4 +1,5 @@
 import {
+  type FileOwnerProject,
   fromUrlProjectId,
   isUrlProjectId,
   parseLocalResourceHref,
@@ -10,7 +11,11 @@ import {
   type ProjectFileLinks,
 } from "@yep-anywhere/shared/project-service";
 import type { MarkdownSelectionSnippet } from "./markdownSelectionCopy";
-import { getProjectRelativePath, isAbsoluteLikePath } from "./text";
+import {
+  getProjectRelativePath,
+  isAbsoluteLikePath,
+  isHomeRelativePath,
+} from "./text";
 
 export interface CopyProjectFile {
   projectId: string;
@@ -29,6 +34,8 @@ interface CopyReference {
 export interface PublicMarkdownCopy {
   source: string;
   references: CopyReference[];
+  /** Host paths in no project by spelling, which the server may still place. */
+  unowned: string[];
 }
 
 export function copyFileKey(file: CopyProjectFile): string {
@@ -51,13 +58,19 @@ export function owningProject<T extends { path: string }>(
   return owner;
 }
 
-/** Recover project paths from both rendered autolinks and authored viewer URLs. */
+/**
+ * Recover project paths from both rendered autolinks and authored viewer URLs.
+ * `owners` holds server answers for earlier `unowned` paths: only the server
+ * can follow a symlinked project root or `~`.
+ */
 export function preparePublicMarkdownCopy(
   snippets: readonly MarkdownSelectionSnippet[],
   projects: readonly { id: string; path: string }[],
   currentHref: string,
+  owners?: ReadonlyMap<string, FileOwnerProject | null>,
 ): PublicMarkdownCopy {
   const references: CopyReference[] = [];
+  const unowned = new Set<string>();
   const viewerUrl = (href: string): URL | null => {
     try {
       const url = new URL(href, currentHref);
@@ -132,6 +145,20 @@ export function preparePublicMarkdownCopy(
         path,
         projects,
       );
+      const hostPath = isAbsoluteLikePath(path) || isHomeRelativePath(path);
+      if (!project && hostPath) {
+        const owner = owners?.get(path);
+        if (!owner?.relativePath) {
+          if (!owners?.has(path)) unowned.add(path);
+          return null;
+        }
+        return {
+          projectId: owner.projectId,
+          path: owner.relativePath,
+          localPath: path,
+          fragment,
+        };
+      }
       if (!project && projectId && isUrlProjectId(projectId)) {
         project = { id: projectId, path: fromUrlProjectId(projectId) };
       }
@@ -209,7 +236,12 @@ export function preparePublicMarkdownCopy(
         text = text.replace(/\\([\\()[\]])/g, "$1");
       } else if (match[4]) {
         text = match[5]!;
-        if (!known.has(text) && !isAbsoluteLikePath(text)) continue;
+        if (
+          !known.has(text) &&
+          !isAbsoluteLikePath(text) &&
+          !isHomeRelativePath(text)
+        )
+          continue;
         label = match[0];
       } else {
         text = text.replace(/[.,;:!?]+$/, "");
@@ -244,7 +276,7 @@ export function preparePublicMarkdownCopy(
         });
     }
   }
-  return { source, references };
+  return { source, references, unowned: [...unowned] };
 }
 
 export function renderPublicMarkdownCopy(

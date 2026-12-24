@@ -351,7 +351,10 @@ Labels and file positions survive; an unresolved viewer destination becomes
 a local project path. Images, fenced code, foreign viewer-lookalike URLs and
 revision-specific viewer links are left unchanged. Cross-project references
 use their own project mappings, with the deepest registered project root owning an
-absolute path.
+absolute path. A selected host path in no project by spelling is looked up
+through `file-owner-project` when the selection is made, at most 32 per
+selection, so a symlinked root or `~/` resolves too; copying before the answer
+leaves that path as written.
 
 A dismissible notice reports remaining local references and offers
 **Create public file links…** when the server supports dedicated file shares.

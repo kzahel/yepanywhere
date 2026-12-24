@@ -12,7 +12,11 @@ const projects = [
   { id: projectId, path: "/work/project" },
   { id: otherId, path: "/work/other" },
 ];
-function prepare(markdown: string, html = "") {
+function prepare(
+  markdown: string,
+  html = "",
+  owners?: Parameters<typeof preparePublicMarkdownCopy>[3],
+) {
   const element = document.createElement("div");
   element.innerHTML = html;
   return preparePublicMarkdownCopy(
@@ -26,6 +30,7 @@ function prepare(markdown: string, html = "") {
     ],
     projects,
     "https://ya.example/projects/p/sessions/s",
+    owners,
   );
 }
 const apps = new Map([
@@ -39,6 +44,34 @@ const apps = new Map([
 ]);
 
 describe("public Markdown copy", () => {
+  it("links paths the server places in a project under another spelling", () => {
+    const source = "See /link/a.md:3, `~/link/b.md` and /elsewhere/c.md";
+    expect(prepare(source).unowned).toEqual([
+      "/link/a.md",
+      "~/link/b.md",
+      "/elsewhere/c.md",
+    ]);
+    const owned = (relativePath: string) => ({
+      projectId,
+      projectPath: "/work/project",
+      relativePath,
+    });
+    const copy = prepare(
+      source,
+      "",
+      new Map([
+        ["/link/a.md", owned("a.md")],
+        ["~/link/b.md", owned("b.md")],
+        ["/elsewhere/c.md", null],
+      ]),
+    );
+    expect(copy.unowned).toEqual([]);
+    expect(renderPublicMarkdownCopy(copy, apps).markdown).toBe(
+      "See [/link/a.md:3](<https://project.example/view?path=a.md&ya_access=token#L3>), [`~/link/b.md`](<https://project.example/view?path=b.md&ya_access=token>) and /elsewhere/c.md",
+    );
+    // A project with no app keeps the path as it was written.
+    expect(renderPublicMarkdownCopy(copy, new Map()).markdown).toBe(source);
+  });
   it("keeps prose punctuation outside paths and decodes destinations only", () => {
     const result = renderPublicMarkdownCopy(
       prepare(

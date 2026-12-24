@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
+import {
+  type FileOwnerProject,
+  type FileOwnerResponse,
+  SERVER_CAPABILITIES,
+  serverHasCapability,
+} from "@yep-anywhere/shared";
 import type {
   ProjectAppInfo,
   ProjectFileLinks,
@@ -17,6 +22,10 @@ import {
 } from "../lib/publicMarkdownCopy";
 import { PublicMarkdownShareDialog } from "../components/PublicMarkdownShareDialog";
 import type { SelectionActionSnapshot } from "./useSelectionActionCapture";
+
+/** Owner lookups one selection may start, like the app metadata bound. */
+const MAX_OWNER_LOOKUPS = 32;
+const NO_OWNERS: ReadonlyMap<string, FileOwnerProject | null> = new Map();
 
 /** Load link metadata at selection time; copying never awaits a service request. */
 export function usePublicMarkdownCopy(
@@ -48,15 +57,61 @@ export function usePublicMarkdownCopy(
   const supported =
     publicShare === null &&
     serverHasCapability(version, SERVER_CAPABILITIES.projectService.name);
+  const canResolveOwner =
+    supported &&
+    serverHasCapability(version, SERVER_CAPABILITIES.fileOwnerProject.name);
+  const [ownership, setOwnership] = useState({ runtime, owners: NO_OWNERS });
+  const owners = ownership.runtime === runtime ? ownership.owners : NO_OWNERS;
+  const asked = useRef(new Set<string>());
   const prepare = useCallback(
     (selected: SelectionActionSnapshot) =>
       preparePublicMarkdownCopy(
         selected.snippets,
         [...runtime.summary.getSnapshot().projects.entities.values()],
         window.location.href,
+        owners,
       ),
-    [runtime],
+    [runtime, owners],
   );
+  // Ask the server for paths no project spells. An answer that finds a project
+  // re-prepares the selection, which then loads that project's app below.
+  useEffect(() => {
+    if (!snapshot || !canResolveOwner) {
+      asked.current.clear();
+      setOwnership((current) =>
+        current.owners === NO_OWNERS ? current : { runtime, owners: NO_OWNERS },
+      );
+      return;
+    }
+    const viewing =
+      snapshot.snippets.find((snippet) => snippet.sourceLocation?.projectId)
+        ?.sourceLocation?.projectId ??
+      runtime.summary.getSnapshot().projects.entities.keys().next().value;
+    if (!viewing) return;
+    for (const path of prepare(snapshot).unowned) {
+      if (asked.current.size >= MAX_OWNER_LOOKUPS) break;
+      if (asked.current.has(path)) continue;
+      asked.current.add(path);
+      void runtime.transport
+        .fetch<FileOwnerResponse>(
+          `/projects/${encodeURIComponent(viewing)}/file-owner?${new URLSearchParams({ path })}`,
+          { signal: AbortSignal.timeout(5000) },
+        )
+        .then(
+          ({ owner }) => {
+            if (!mounted.current || !asked.current.has(path)) return;
+            setOwnership((current) => ({
+              runtime,
+              owners: new Map(
+                current.runtime === runtime ? current.owners : NO_OWNERS,
+              ).set(path, owner),
+            }));
+          },
+          // Without an answer the path stays as it was written.
+          () => undefined,
+        );
+    }
+  }, [canResolveOwner, prepare, runtime, snapshot]);
   useEffect(() => {
     if (!snapshot || !supported) {
       metadata.current = { runtime, info: new Map(), pending: new Map() };
@@ -65,11 +120,7 @@ export function usePublicMarkdownCopy(
     if (metadata.current.runtime !== runtime)
       metadata.current = { runtime, info: new Map(), pending: new Map() };
     const cache = metadata.current;
-    const copy = preparePublicMarkdownCopy(
-      snapshot.snippets,
-      [...runtime.summary.getSnapshot().projects.entities.values()],
-      window.location.href,
-    );
+    const copy = prepare(snapshot);
     for (const { file } of copy.references) {
       if (cache.info.has(file.projectId) || cache.info.size >= 32) continue;
       cache.info.set(file.projectId, null);
@@ -90,7 +141,7 @@ export function usePublicMarkdownCopy(
         );
       cache.pending.set(file.projectId, pending);
     }
-  }, [runtime, snapshot, supported]);
+  }, [prepare, runtime, snapshot, supported]);
 
   const copyPublic = useCallback(
     (selected: SelectionActionSnapshot) => {
