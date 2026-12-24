@@ -38,8 +38,6 @@ import { AsyncQuestionsButton } from "./AsyncQuestionsButton";
 import {
   type Dispatch,
   type SetStateAction,
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -48,7 +46,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
 import { useOptionalRenderModeContext } from "../contexts/RenderModeContext";
 import { useOptionalToastContext } from "../contexts/ToastContext";
 import { ConversationViewIcon } from "./ConversationViewIcon";
@@ -68,7 +65,6 @@ import {
   useMeasuredComposerOverflow,
 } from "../hooks/useMessageInputToolbarLayout";
 import {
-  beginTooltipSuppression,
   getTextTooltipAttributes,
   useTooltipMode,
 } from "../hooks/useTooltipAppearance";
@@ -159,8 +155,17 @@ import {
   ThinkingToolbarControl,
   type ToolbarThinkingControl,
 } from "./ThinkingToolbarControl";
+import {
+  LazyBrowserDebugToolbarButton,
+  type ToolbarBrowserDebugControl,
+} from "./ComposerToolbarBrowserDebug";
+import type { ToolbarControlMarker } from "./composerToolbarPlacement";
+import {
+  getToolbarControlTooltip,
+  ToolbarHidePopover,
+  type ToolbarHidePopoverState,
+} from "./ComposerToolbarHidePopover";
 import { RenderModeGlyph } from "./ui/RenderModeGlyph";
-import { SessionPathLinkOptions } from "./SessionPathLinkOptions";
 import { SessionViewerToolbarController } from "./SessionViewerToolbarController";
 import {
   VoiceInputButton,
@@ -170,12 +175,6 @@ import {
 } from "./VoiceInputButton";
 
 type ToolbarTranslate = ReturnType<typeof useI18n>["t"];
-
-const BrowserDebugToolbarButton = lazy(() =>
-  import("./BrowserDebugToolbarButton").then((module) => ({
-    default: module.BrowserDebugToolbarButton,
-  })),
-);
 
 const subscribeToNoPositionStore = () => () => {};
 const getNoPositionSnapshot = () => null;
@@ -428,18 +427,6 @@ interface ToolbarStatusControl {
   hasLastActivityAge: boolean;
 }
 
-interface ToolbarBrowserDebugControl {
-  active: boolean;
-  connected: boolean;
-  enabling?: boolean;
-  remainingFraction: number;
-  performanceLabel?: string | null;
-  title: string;
-  onToggle: () => void;
-  onReactivate: () => void;
-  onReload: () => void;
-}
-
 interface ToolbarShortcutsControl {
   open: boolean;
   isearchScope: SessionIsearchScope | null;
@@ -580,300 +567,7 @@ function ToolbarDoneIcon() {
   );
 }
 
-function BrowserDebugBugIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m8 2 1.9 1.9" />
-      <path d="M14.1 3.9 16 2" />
-      <path d="M9 7.1V6a3 3 0 0 1 6 0v1.1" />
-      <rect width="12" height="13" x="6" y="7" rx="5" />
-      <path d="M3 13h3M18 13h3M4 7.5l2.4 1.2M17.6 8.7 20 7.5M4 18.5l2.4-1.2M17.6 17.3l2.4 1.2M12 12v8" />
-    </svg>
-  );
-}
-
-function BrowserDebugLeaseIcon({
-  active,
-  remainingFraction,
-  performanceLabel,
-}: {
-  active: boolean;
-  remainingFraction: number;
-  performanceLabel?: string | null;
-}) {
-  if (!active) return <BrowserDebugBugIcon />;
-  return (
-    <>
-      <span
-        className={toolbarModuleStyles.browserDebugCountdown}
-        style={
-          {
-            "--browser-debug-remaining": remainingFraction,
-          } as CSSProperties
-        }
-        aria-hidden="true"
-      >
-        <span className={toolbarModuleStyles.browserDebugWarning}>!</span>
-      </span>
-      {performanceLabel ? (
-        <span
-          className={toolbarModuleStyles.browserDebugPerformance}
-          aria-hidden="true"
-        >
-          {performanceLabel}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-function LazyBrowserDebugToolbarButton({
-  t,
-  control,
-  className,
-  menuItem = false,
-  dataAttributes,
-}: {
-  t: ToolbarTranslate;
-  control: ToolbarBrowserDebugControl;
-  className: string;
-  menuItem?: boolean;
-  dataAttributes?: ToolbarControlMarker;
-}) {
-  const icon = (
-    <BrowserDebugLeaseIcon
-      active={control.active}
-      remainingFraction={control.remainingFraction}
-      performanceLabel={control.performanceLabel}
-    />
-  );
-  const ariaProps = menuItem
-    ? ({ role: "menuitemcheckbox", "aria-checked": control.active } as const)
-    : ({ "aria-pressed": control.active } as const);
-  const fallback = (
-    <button
-      type="button"
-      className={className}
-      {...dataAttributes}
-      onClick={control.onToggle}
-      title={control.title}
-      aria-label={control.title}
-      {...ariaProps}
-      disabled={control.enabling}
-    >
-      {icon}
-    </button>
-  );
-
-  return (
-    <Suspense fallback={fallback}>
-      <BrowserDebugToolbarButton
-        t={t}
-        active={control.active}
-        connected={control.connected}
-        disabled={control.enabling}
-        className={className}
-        title={control.title}
-        menuItem={menuItem}
-        onToggle={control.onToggle}
-        onReactivate={control.onReactivate}
-        onReload={control.onReload}
-        dataAttributes={dataAttributes}
-      >
-        {icon}
-      </BrowserDebugToolbarButton>
-    </Suspense>
-  );
-}
-
 const TOOLBAR_HIDE_TOUCH_CONTEXT_WINDOW_MS = 1_500;
-const TOOLBAR_HIDE_VIEWPORT_MARGIN_PX = 8;
-const TOOLBAR_HIDE_TARGET_GAP_PX = 6;
-
-interface ToolbarHidePopoverState {
-  key: SessionToolbarVisibilityKey;
-  target: HTMLElement;
-  tooltip: string;
-  touch: boolean;
-}
-
-interface ToolbarControlMarker {
-  "data-session-toolbar-priority": ToolbarNarrowingPriority;
-  "data-session-toolbar-control"?: SessionToolbarVisibilityKey;
-  "data-session-toolbar-special-context"?: "true";
-}
-
-function getToolbarControlTooltip(
-  eventTarget: Element,
-  controlTarget: HTMLElement,
-): string {
-  let candidate: Element | null = eventTarget;
-  while (candidate && controlTarget.contains(candidate)) {
-    const tooltip = candidate.getAttribute("data-tooltip")?.trim();
-    if (tooltip) return tooltip;
-    const title = candidate.getAttribute("title")?.trim();
-    if (title) return title;
-    if (candidate === controlTarget) break;
-    candidate = candidate.parentElement;
-  }
-
-  for (const descendant of controlTarget.querySelectorAll(
-    "[data-tooltip], [title]",
-  )) {
-    const tooltip = descendant.getAttribute("data-tooltip")?.trim();
-    if (tooltip) return tooltip;
-    const title = descendant.getAttribute("title")?.trim();
-    if (title) return title;
-  }
-
-  return (
-    controlTarget.getAttribute("aria-label")?.trim() ||
-    controlTarget
-      .querySelector<HTMLElement>("[aria-label]")
-      ?.getAttribute("aria-label")
-      ?.trim() ||
-    controlTarget.textContent?.trim() ||
-    ""
-  );
-}
-
-function ToolbarHidePopover({
-  state,
-  t,
-  onClose,
-  onHide,
-}: {
-  state: ToolbarHidePopoverState;
-  t: ToolbarTranslate;
-  onClose: () => void;
-  onHide: (key: SessionToolbarVisibilityKey) => void;
-}) {
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const hideButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [position, setPosition] = useState<{
-    left: number;
-    top: number;
-  } | null>(null);
-
-  useEffect(() => beginTooltipSuppression(), []);
-
-  useLayoutEffect(() => {
-    const popover = popoverRef.current;
-    if (!popover || !state.target.isConnected) {
-      onClose();
-      return;
-    }
-    const targetRect = state.target.getBoundingClientRect();
-    const popoverRect = popover.getBoundingClientRect();
-    const maxLeft = Math.max(
-      TOOLBAR_HIDE_VIEWPORT_MARGIN_PX,
-      window.innerWidth - TOOLBAR_HIDE_VIEWPORT_MARGIN_PX - popoverRect.width,
-    );
-    const centeredLeft =
-      targetRect.left + targetRect.width / 2 - popoverRect.width / 2;
-    const aboveTop =
-      targetRect.top - TOOLBAR_HIDE_TARGET_GAP_PX - popoverRect.height;
-    const belowTop = targetRect.bottom + TOOLBAR_HIDE_TARGET_GAP_PX;
-    setPosition({
-      left: Math.min(
-        maxLeft,
-        Math.max(TOOLBAR_HIDE_VIEWPORT_MARGIN_PX, centeredLeft),
-      ),
-      top:
-        aboveTop >= TOOLBAR_HIDE_VIEWPORT_MARGIN_PX
-          ? aboveTop
-          : Math.min(
-              belowTop,
-              window.innerHeight -
-                TOOLBAR_HIDE_VIEWPORT_MARGIN_PX -
-                popoverRect.height,
-            ),
-    });
-    if (!state.touch) {
-      hideButtonRef.current?.focus({ preventScroll: true });
-    }
-  }, [onClose, state]);
-
-  useEffect(() => {
-    const handlePointerDown = (event: globalThis.PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        popoverRef.current?.contains(event.target)
-      ) {
-        return;
-      }
-      onClose();
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
-      state.target.focus({ preventScroll: true });
-    };
-    const handleScroll = (event: Event) => {
-      // Transcript reflow can scroll a sibling while these options are edited.
-      // Only scrolling an ancestor can move this menu's toolbar anchor.
-      if (
-        event.target === document ||
-        event.target === window ||
-        (event.target instanceof Element && event.target.contains(state.target))
-      ) {
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    document.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("scroll", handleScroll, true);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown, true);
-      document.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("scroll", handleScroll, true);
-    };
-  }, [onClose, state.target]);
-
-  return createPortal(
-    <div
-      ref={popoverRef}
-      className={`${toolbarModuleStyles.hidePopover}${state.key === "renderMode" ? ` ${toolbarModuleStyles.renderOptionsPopover}` : ""}`}
-      role="dialog"
-      aria-label={t("toolbarHideControlMenuAria")}
-      style={
-        position
-          ? { left: position.left, top: position.top }
-          : { visibility: "hidden" }
-      }
-    >
-      <span className={toolbarModuleStyles.hidePopoverTooltip}>
-        {state.tooltip}
-      </span>
-      {state.key === "renderMode" && <SessionPathLinkOptions />}
-      <button
-        ref={hideButtonRef}
-        type="button"
-        className={toolbarModuleStyles.hidePopoverAction}
-        onClick={() => {
-          onClose();
-          onHide(state.key);
-        }}
-      >
-        {t("appearanceToolbarHide")}
-      </button>
-    </div>,
-    document.body,
-  );
-}
 
 export function MessageInputToolbarView({
   t,

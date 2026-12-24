@@ -349,6 +349,7 @@ and props stable.
 | 2.53 | Done 2026-12-10 | Modal quote-selection marker | Let dialogs mark selectable content without loading the Markdown range mapper at startup. | See the production build sizes in the landing note. |
 | 2.54 | Done 2026-12-24 | `MessageList.tsx` helpers and standalone components | Move the module-level DOM geometry, turn navigation and thinking-preference helpers, and the `/btw` card and queued-message pieces, to their own files. | Move-only: everything above the `MessageList` function that is not a scroll-timing constant; the function itself is byte-identical. `MessageList.tsx` 5,321 -> 4,668. No scroll or follow hook, ref or effect moves (row 2.5). Tier 2. |
 | 2.55 | Done 2026-12-24 | `MessageList.tsx` pending and queued rows | Move the pending, queued and Project Queue rows below the transcript into one component. | Move-only: the row callback moves whole into `ComposerTailRows`, which owns no ref or effect. `MessageList.tsx` 4,668 -> 4,182. Rows of every kind stay one component's elements, so a pending row that becomes a queued one keeps its DOM node. The load-older boundary and row window markers stay with their refs. Tier 2. |
+| 2.56 | Done 2026-12-24 | `MessageInputToolbar.tsx` browser-debug control and hide popover | Move the two standalone controls at the top of the file into their own modules. | Move-only: `ComposerToolbarBrowserDebug.tsx`, `ComposerToolbarHidePopover.tsx` and the marker type both use, in `composerToolbarPlacement.ts`. 3,771 -> 3,465 lines. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -504,6 +505,48 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.56 — Toolbar Browser-Debug Control And Hide Popover (Landed 2026-12-24, this commit)
+
+First of three slices for item 6 of
+[`gaps/session-page-react-hub.md`](../../gaps/session-page-react-hub.md).
+Numbers 2.54 and 2.55 are left for a parallel `MessageList` series.
+
+Moved:
+- `BrowserDebugToolbarButton` (the lazy import), `BrowserDebugBugIcon`,
+  `BrowserDebugLeaseIcon`, `LazyBrowserDebugToolbarButton` and its
+  `ToolbarBrowserDebugControl` prop type -> new
+  `packages/client/src/components/ComposerToolbarBrowserDebug.tsx`.
+- `ToolbarHidePopover`, `ToolbarHidePopoverState`, `getToolbarControlTooltip`
+  and the two popover position constants -> new
+  `packages/client/src/components/ComposerToolbarHidePopover.tsx`.
+- `ToolbarControlMarker` -> new
+  `packages/client/src/components/composerToolbarPlacement.ts`.
+
+`TOOLBAR_HIDE_TOUCH_CONTEXT_WINDOW_MS` stays with the toolbar's context-menu
+handler, its only user. The modules take the `ComposerToolbar` prefix, like
+`composerToolbarStatus.ts`: the button and control checks exempt session
+composer files by name (`packages/client/design/composerFiles.ts`), and this
+is still composer code.
+
+Signature conversions (closure -> parameter):
+- None. Both modules repeat the one-line `ToolbarTranslate` alias rather than
+  importing back, as slice 2.15 did.
+
+Behavior changes:
+- None.
+
+Verification:
+- Tier 2, without the full `pnpm test`: the shared build, every part of
+  `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm i18n:scan` and
+  the 45 client toolbar, composer, speech and queue test files (751 passed).
+- The full `pnpm test`, `pnpm test:e2e:sdk` and client E2E gate run once for
+  the series before it merges, under plan 210's execution discipline.
+
+Follow-ups recorded:
+- `browserDebugEval.browser.test.ts` sometimes times out closing its browser
+  (a 10 s `afterAll` limit) after its tests pass. The unchanged `main`
+  checkout does the same.
 
 ### Slice 2.55 — Message List Pending And Queued Rows (Landed 2026-12-24, this commit)
 
