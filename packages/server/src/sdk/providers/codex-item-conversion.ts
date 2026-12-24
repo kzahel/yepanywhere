@@ -433,6 +433,54 @@ function isToolBackedThreadItem(item: NormalizedThreadItem): boolean {
   return isResultBackedThreadItem(item) || item.type === "web_search";
 }
 
+/** Convert reasoning or assistant text; the item id is the persisted uuid. */
+function convertMessageItem(
+  item: Extract<NormalizedThreadItem, { type: "reasoning" | "agent_message" }>,
+  context: {
+    sessionId: string;
+    turnId: string;
+    sourceEvent: "item/started" | "item/completed";
+    observedAt: string;
+  },
+): SDKMessage {
+  const { sessionId, turnId, sourceEvent, observedAt } = context;
+  const isComplete = sourceEvent === "item/completed";
+  const message = withCodexTimestamp(
+    {
+      type: "assistant",
+      session_id: sessionId,
+      uuid: item.id,
+      ...(item.type === "reasoning"
+        ? {
+            message: {
+              role: "assistant",
+              content: [{ type: "thinking", thinking: item.text }],
+            },
+          }
+        : {
+            // item/started is a live snapshot, not a final message. Otherwise
+            // delayed same-id enrichment can overwrite newer streamed text.
+            ...(!isComplete ? { _isStreaming: true } : {}),
+            message: { role: "assistant", content: item.text },
+            ...(item.delivery
+              ? { codexAgentMessageDelivery: item.delivery }
+              : {}),
+            ...(item.remoteFiles ? { codexFileLinkBase: null } : {}),
+            ...(item.questions ? { codexAsyncQuestions: item.questions } : {}),
+          }),
+    } as SDKMessage,
+    observedAt,
+  );
+  logSdkCorrelationDebug(sessionId, message, {
+    eventKind: item.type,
+    turnId,
+    itemId: item.id,
+    phase: isComplete ? "completed" : "started",
+    sourceEvent,
+  });
+  return message;
+}
+
 /**
  * Convert a normalized thread item to SDKMessage(s).
  */
@@ -460,64 +508,16 @@ export function convertItemToSDKMessages(
       : `${item.id}-${turnId}`;
 
   switch (item.type) {
-    case "reasoning": {
-      const message = withCodexTimestamp(
-        {
-          type: "assistant",
-          session_id: sessionId,
-          uuid,
-          message: {
-            role: "assistant",
-            content: [
-              {
-                type: "thinking",
-                thinking: item.text,
-              },
-            ],
-          },
-        } as SDKMessage,
-        observedAt,
-      );
-      logSdkCorrelationDebug(sessionId, message, {
-        eventKind: "reasoning",
-        turnId,
-        itemId: item.id,
-        phase: isComplete ? "completed" : "started",
-        sourceEvent,
-      });
-      return [message];
-    }
-
-    case "agent_message": {
-      const message = withCodexTimestamp(
-        {
-          type: "assistant",
-          session_id: sessionId,
-          uuid,
-          // item/started is a live snapshot, not a final message. Otherwise
-          // delayed same-id enrichment can overwrite newer streamed text.
-          ...(!isComplete ? { _isStreaming: true } : {}),
-          message: {
-            role: "assistant",
-            content: item.text,
-          },
-          ...(item.delivery
-            ? { codexAgentMessageDelivery: item.delivery }
-            : {}),
-          ...(item.remoteFiles ? { codexFileLinkBase: null } : {}),
-          ...(item.questions ? { codexAsyncQuestions: item.questions } : {}),
-        } as SDKMessage,
-        observedAt,
-      );
-      logSdkCorrelationDebug(sessionId, message, {
-        eventKind: "agent_message",
-        turnId,
-        itemId: item.id,
-        phase: isComplete ? "completed" : "started",
-        sourceEvent,
-      });
-      return [message];
-    }
+    case "reasoning":
+    case "agent_message":
+      return [
+        convertMessageItem(item, {
+          sessionId,
+          turnId,
+          sourceEvent,
+          observedAt,
+        }),
+      ];
 
     case "function_call_output": {
       if (!isComplete) return [];

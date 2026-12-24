@@ -203,7 +203,7 @@
       "functions": 1
     },
     "packages/server/src/app.ts": {
-      "maxComplexity": 127,
+      "maxComplexity": 122,
       "functions": 1
     },
     "packages/server/src/artifacts/ProjectAppDelivery.ts": {
@@ -279,7 +279,7 @@
       "functions": 1
     },
     "packages/server/src/core-api/service.ts": {
-      "maxComplexity": 230,
+      "maxComplexity": 217,
       "functions": 1
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
@@ -455,7 +455,7 @@
       "functions": 1
     },
     "packages/server/src/sdk/providers/codex-item-conversion.ts": {
-      "maxComplexity": 100,
+      "maxComplexity": 90,
       "functions": 2
     },
     "packages/server/src/sdk/providers/codex-live-event-conversion.ts": {
@@ -475,7 +475,7 @@
       "functions": 1
     },
     "packages/server/src/sdk/providers/pi.ts": {
-      "maxComplexity": 82,
+      "maxComplexity": 80,
       "functions": 1
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {

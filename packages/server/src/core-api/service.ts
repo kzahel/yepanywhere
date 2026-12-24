@@ -299,6 +299,70 @@ export class CoreApi {
     }
   }
 
+  private async readSelection(
+    caller: ApiPrincipal,
+    query: NonNullable<Parameters<CoreApi["read"]>[2]>["query"],
+    signal: AbortSignal | undefined,
+  ): Promise<ApiSelection> {
+    if (caller.kind === "limited")
+      throw new CoreApiError(
+        "forbidden",
+        "Launch catalog discovery requires operator authority",
+        403,
+      );
+    const parsed = selectionQuery.safeParse(query ?? {});
+    if (!parsed.success)
+      throw new CoreApiError(
+        "invalid_request",
+        "Choose an enabled provider and a supported routing mode; inspect the selection schema",
+        400,
+      );
+    if (!this.sources.selection)
+      throw new CoreApiError(
+        "selection_unavailable",
+        "Launch catalog discovery is unavailable",
+        503,
+      );
+    try {
+      return selectionSchema.parse(
+        await this.sources.selection(parsed.data, signal),
+      );
+    } catch (error) {
+      if (error instanceof CoreApiError || signal?.aborted) throw error;
+      throw new CoreApiError(
+        "selection_unavailable",
+        "Launch catalog discovery failed; no routing fallback was attempted",
+        503,
+      );
+    }
+  }
+
+  private async readProviderUsage(
+    caller: ApiPrincipal,
+    query: NonNullable<Parameters<CoreApi["read"]>[2]>["query"],
+  ): Promise<ApiProviderUsage> {
+    if (caller.kind === "limited")
+      throw new CoreApiError(
+        "forbidden",
+        "Subscription limits require operator authority",
+        403,
+      );
+    const parsed = usageQueryFields.safeParse(query ?? {});
+    if (!parsed.success)
+      throw new CoreApiError(
+        "invalid_request",
+        "Omit provider or name one configured provider; no other query is supported",
+        400,
+      );
+    if (!this.sources.providerUsage)
+      throw new CoreApiError(
+        "controller_unavailable",
+        "Subscription limits are unavailable",
+        503,
+      );
+    return this.sources.providerUsage(parsed.data.provider);
+  }
+
   private async dispatch(
     operation: Operation,
     caller: ApiPrincipal,
@@ -498,62 +562,10 @@ export class CoreApi {
             ? { peerAuthentication: "refresh-v1" as const }
             : {}),
         };
-      case "selection": {
-        if (caller.kind === "limited")
-          throw new CoreApiError(
-            "forbidden",
-            "Launch catalog discovery requires operator authority",
-            403,
-          );
-        const parsed = selectionQuery.safeParse(input.query ?? {});
-        if (!parsed.success)
-          throw new CoreApiError(
-            "invalid_request",
-            "Choose an enabled provider and a supported routing mode; inspect the selection schema",
-            400,
-          );
-        if (!this.sources.selection)
-          throw new CoreApiError(
-            "selection_unavailable",
-            "Launch catalog discovery is unavailable",
-            503,
-          );
-        try {
-          return selectionSchema.parse(
-            await this.sources.selection(parsed.data, input.signal),
-          );
-        } catch (error) {
-          if (error instanceof CoreApiError || input.signal?.aborted)
-            throw error;
-          throw new CoreApiError(
-            "selection_unavailable",
-            "Launch catalog discovery failed; no routing fallback was attempted",
-            503,
-          );
-        }
-      }
-      case "providerUsage": {
-        if (caller.kind === "limited")
-          throw new CoreApiError(
-            "forbidden",
-            "Subscription limits require operator authority",
-            403,
-          );
-        const parsed = usageQueryFields.safeParse(input.query ?? {});
-        if (!parsed.success)
-          throw new CoreApiError(
-            "invalid_request",
-            "Omit provider or name one configured provider; no other query is supported",
-            400,
-          );
-        if (!this.sources.providerUsage)
-          throw new CoreApiError(
-            "controller_unavailable",
-            "Subscription limits are unavailable",
-            503,
-          );
-        return this.sources.providerUsage(parsed.data.provider);
-      }
+      case "selection":
+        return this.readSelection(caller, input.query, input.signal);
+      case "providerUsage":
+        return this.readProviderUsage(caller, input.query);
       case "providers":
         return this.page(
           await this.sources.providers(input.signal),
