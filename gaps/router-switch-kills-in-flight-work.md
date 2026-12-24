@@ -5,7 +5,7 @@
 session to a new pin by calling `abortSessionWithVerification` right after
 saving the binding. The provider process has to be replaced, because the
 routed credential is fixed at launch. This works, but it happens
-"whatever its state" (docs/tactical/185, Behaviour), so a switch made while
+"whatever its state" ([contract](../topics/agent-auth-router.md)), so a switch made while
 the session is busy silently destroys:
 
 - a streaming turn and any tool call that is running (a Bash command, an

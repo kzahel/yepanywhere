@@ -224,8 +224,7 @@ unavailable-account error names the saved account. Identity remains the ids.
 Ordinary continuation uses the saved pin. Remote executors, limited users and
 project-write sandboxes cannot change it.
 
-**Switching an existing session's account**
-([plan 185](../docs/tactical/185-switch-session-router-account.md)). The
+**Switching an existing session's account.** The
 Account tab shows the current binding separately from the draft selection.
 Choose a Pool and Router account. Claude and Codex also offer **This computer
 (direct login)** in Pool.
@@ -279,7 +278,9 @@ requested model, then the current pin's model.
 
 The next message resumes the same transcript on the new account; only the
 prompt cache is lost. Claude accepts thinking signatures from another account
-on resume (tested 2026-11-08). The page reloads after a switch. Remote
+on resume (tested 2026-11-08). Resuming a Codex transcript on another account
+has [not been verified live](../gaps/codex-account-switch-encrypted-history.md),
+nor has a Claude switch inside a tool loop. The page reloads after a switch. Remote
 executors, project-write sandboxes and other providers are refused; limited
 users cannot reach the route. There is no automatic failover.
 
@@ -1054,8 +1055,16 @@ Windows router UI remains unavailable in this slice.
 
 Optional capability 163 (`agent-auth-router-antigravity`) enables per-session
 AAR pool discovery, selection and launch routing for Antigravity without
-server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
-([plan 196](../docs/tactical/196-antigravity-agent-auth-router.md)).
+server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables.
+
+**Authentication decision (2026-11-25).** AAR serves metered subscriptions;
+provider API-key accounts and pay-as-you-go routing are out of scope. A Gemini
+API-key gateway was declined: Google documents its endpoint override only for
+API-key mode, which uses a separate credential and API billing. Routing
+therefore reuses the enrolled account's personal OAuth login against Google's
+private Cloud Code interface, which may change between releases. The maintainer
+accepted this as an experimental mode. Moving the transport between YA and AAR
+does not change that authentication or upstream interface.
 
 - **AAR control plane.** AAR advertises `antigravity-control-v1` for
   Antigravity grants, pools, model catalogs and quota. Current AAR reads the
@@ -1072,6 +1081,13 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
   session-scoped loopback HTTP proxy on `127.0.0.1:0` holding only that
   session's AAR gateway token in memory, and launches `agy acp` with
   `--cloud_code_endpoint http://127.0.0.1:<port>` and `--gemini-dir <profileDir>`.
+  The launch replaces any configured value of those two flags, sets
+  `GEMINI_HOME` to the routed profile, and removes ambient `CLOUD_CODE_URL`,
+  `AGY_LLM_GATEWAY_URL`, `AGY_ACP_CCPA_PROJECT`, `GEMINI_API_KEY` and
+  `GOOGLE_API_KEY`, so a server-wide setting cannot redirect or
+  re-authenticate it. All routed sessions share one profile, so native history
+  stays in at most two stores (direct and routed); concurrent sessions can use
+  different accounts because each has its own proxy port and binding token.
 - **The proxy is provider-neutral (2026-11-25).**
   `sdk/providers/router-loopback-proxy.ts` knows a local token, the binding
   token and the checked route, and names no Google endpoint.

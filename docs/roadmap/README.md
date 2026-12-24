@@ -28,8 +28,7 @@ follow-up prompts over local and protected peer routes.
 The 2026-11-15 [provider CLI installation reliability](../../topics/provider-cli-installations.md)
 slice implements profile-owned selection, managed overrides, fnm default discovery
 and cached offline Codex command verification, with reusable Antigravity launch
-descriptors. [Plan 193](../tactical/193-provider-cli-installations.md) records the
-verification and release boundaries. Command-driven macOS/Windows/Linux evidence
+descriptors. Command-driven macOS/Windows/Linux evidence
 is separate from packaged GUI launch qualification; Antigravity offline execution
 verification remains unsupported. This defect repair does not change release
 priorities or enroll other providers in installation/update management.
@@ -1522,14 +1521,12 @@ lifecycle cases and one synthetic Antigravity proxy case.
 Manual/Round robin allocation and a cached quota/eligibility overview are
 implemented. Since 2026-10-13, New Session remembers pool/account/policy per
 provider on the server, with silent fallback when unavailable or unsupported;
-API-created-session defaults remain deferred. Since 2026-11-08
-([plan 183](../tactical/183-launch-paths-respect-router-selection.md)),
+API-created-session defaults remain deferred. Since 2026-11-08,
 Project Queue, templates, the composer's New session, Agent API children of
 routed sessions and Source Review sessions carry the pool or account, or
 refuse; none falls back to the direct login. Since 2026-11-23,
 [v0 creation](../../topics/http-api-v0.md#launch-selection-and-effective-configuration--2026-11-12)
-also supports an explicit Direct choice. Since 2026-11-08
-([plan 185](../tactical/185-switch-session-router-account.md)) the session
+also supports an explicit Direct choice. Since 2026-11-08 the session
 header's account chip moves an existing session to another pool account or
 to Direct (no automatic failover). Since 2026-11-25
 ([plan 198](../tactical/198-aar-binding-transport.md)) routed Claude and Codex
