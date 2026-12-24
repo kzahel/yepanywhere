@@ -878,15 +878,22 @@ test("sanitized preview relative links open the neighboring file in the viewer",
   ).toBe(true);
 });
 
+// The full app at /file-view is unbundled here, so each load fetches every
+// module through Vite: 3 s alone, several times that on a busy host.
+const appLoadTimeoutMs = 30_000;
+
 test("artifact Edit links open an authenticated editor tab and preserve the original view", async ({
   page,
   context,
 }) => {
+  test.setTimeout(90_000);
   const grant = await instance.artifactServer.createGrant(entry, "local");
   await page.goto(
     `${base}/file-view?mode=edit&artifactUrl=${encodeURIComponent(grant.url)}`,
   );
-  await page.getByRole("button", { name: "Exit edit mode" }).click();
+  const exitEdit = page.getByRole("button", { name: "Exit edit mode" });
+  await expect(exitEdit).toBeVisible({ timeout: appLoadTimeoutMs });
+  await exitEdit.click();
   const edit = page.getByRole("button", { name: "Edit mode", exact: true });
   for (const gesture of ["shift", "middle"]) {
     const opened = context.waitForEvent("page");
@@ -896,7 +903,7 @@ test("artifact Edit links open an authenticated editor tab and preserve the orig
     const tab = await opened;
     await expect(
       tab.getByRole("dialog", { name: "Edit source", exact: true }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: appLoadTimeoutMs });
     await expect(
       tab.getByRole("textbox", { name: "Source", exact: true }),
     ).toHaveValue(/<!doctype html>/i);
@@ -909,6 +916,7 @@ test("copies public links for an artifact page and its source from the viewer", 
   page,
   context,
 }, testInfo) => {
+  test.setTimeout(60_000);
   const project = join(directory, "talks");
   const build = join(project, "talk", "_build");
   await mkdir(build, { recursive: true });
@@ -959,7 +967,9 @@ test("copies public links for an artifact page and its source from the viewer", 
     `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
   );
   const frame = page.frameLocator("iframe[title='talk.html']");
-  await expect(frame.getByRole("heading", { name: "A talk" })).toBeVisible();
+  await expect(frame.getByRole("heading", { name: "A talk" })).toBeVisible({
+    timeout: appLoadTimeoutMs,
+  });
   const trigger = page.getByRole("button", { name: "Share or open files" });
   await expect(trigger).toBeVisible();
   expect(lookups).toEqual([]);
