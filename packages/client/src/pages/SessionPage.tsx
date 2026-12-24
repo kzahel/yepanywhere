@@ -365,7 +365,6 @@ function SessionPageContent({
   const clientSummarySourceKey = useClientSummarySourceKey();
   const historyScope = useComposerHistoryScope();
   const sourceRuntime = useCurrentSourceRuntime();
-  const sourceApi = sourceRuntime.api;
   const sourceSummary = sourceRuntime.summary;
   const sourceTransport = sourceRuntime.transport;
   const sessionDraftReference = useMemo(
@@ -893,7 +892,7 @@ function SessionPageContent({
     sessionId,
     actualSessionId,
     locationSearch: location.search,
-    sourceApi,
+    sourceRuntime,
     effectiveProvider,
     isWideScreen:
       isWideScreen &&

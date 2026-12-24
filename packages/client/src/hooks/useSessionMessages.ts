@@ -1409,13 +1409,13 @@ export function useSessionMessages(
 
   const readOlderSearchPage = useCallback(
     (beforeMessageId: string) =>
-      sourceApi.getSession({
+      coordinator.loadFullDetail({
         projectId,
         sessionId,
         tailCompactions: 2,
         beforeMessageId,
       }),
-    [projectId, sessionId, sourceApi],
+    [coordinator, projectId, sessionId],
   );
 
   const updateRouteScrollSnapshot = useCallback(

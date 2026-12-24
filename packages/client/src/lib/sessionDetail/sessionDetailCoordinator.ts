@@ -349,7 +349,7 @@ export class SessionDetailCoordinator {
         ...input,
         ...(trim ? { view: "conversation" as const } : {}),
         // Another source can be selected before this view's request is sent.
-        ...(this.trims ? { transport: this.runtime.transport } : {}),
+        transport: this.runtime.transport,
       })
       .then((reply) => {
         const data = this.settleCustomTitle(reply, titleAtRequest);

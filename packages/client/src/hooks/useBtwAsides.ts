@@ -17,7 +17,7 @@ import {
   joinBtwTranscriptPage,
   truncateBtwPreview,
 } from "../lib/btwAsideTranscript";
-import type { SourceApiClient } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntime";
 import { getServerClockTimestamp } from "../lib/serverClock";
 import { generateUUID } from "../lib/uuid";
 import type { PermissionMode } from "../types";
@@ -70,7 +70,7 @@ export interface UseBtwAsidesOptions {
   sessionId: string;
   actualSessionId: string;
   locationSearch: string;
-  sourceApi: SourceApiClient;
+  sourceRuntime: Pick<YaSourceRuntime, "api" | "transport">;
   effectiveProvider: ProviderName | undefined;
   isWideScreen: boolean;
   permissionMode: PermissionMode;
@@ -121,7 +121,7 @@ export function useBtwAsides({
   sessionId,
   actualSessionId,
   locationSearch,
-  sourceApi,
+  sourceRuntime,
   effectiveProvider,
   isWideScreen,
   permissionMode,
@@ -226,10 +226,11 @@ export function useBtwAsides({
           (shown?.turns?.filter((turn) => turn.role === "user").length ?? 1) +
           1;
         try {
-          const result = await sourceApi.getSession({
+          const result = await sourceRuntime.api.getSession({
             projectId,
             sessionId: asideSessionId,
             ...(cursor ? { afterMessageId: cursor.messageId } : { tailTurns }),
+            transport: sourceRuntime.transport,
           });
           if (owner.signal.aborted) {
             return;
@@ -288,7 +289,7 @@ export function useBtwAsides({
 
       timer = window.setTimeout(poll, BTW_ASIDE_POLL_MS);
     },
-    [projectId, sourceApi, stopBtwAsidePoll, updateBtwAside],
+    [projectId, sourceRuntime, stopBtwAsidePoll, updateBtwAside],
   );
 
   const runBtwAsideTurn = useCallback(
@@ -476,11 +477,12 @@ export function useBtwAsides({
     let cancelled = false;
     void (async () => {
       try {
-        const result = await sourceApi.getSession({
+        const result = await sourceRuntime.api.getSession({
           projectId,
           sessionId: requestedBtwSessionId,
           fullHistory: true,
           fullHistoryReason: "/btw aside hydrate",
+          transport: sourceRuntime.transport,
         });
         if (cancelled) {
           return;
@@ -536,7 +538,7 @@ export function useBtwAsides({
     return () => {
       cancelled = true;
     };
-  }, [projectId, requestedBtwSessionId, sessionId, showToast, sourceApi]);
+  }, [projectId, requestedBtwSessionId, sessionId, showToast, sourceRuntime]);
 
   const hideBtwAside = useCallback(
     (asideId: string) => {

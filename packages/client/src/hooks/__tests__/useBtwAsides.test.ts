@@ -12,7 +12,7 @@ import {
 import type {
   GetSessionInput,
   GetSessionResult,
-  SourceApiClient,
+  YaSourceRuntime,
 } from "../../lib/sourceRuntime";
 import type { Message } from "../../types";
 import {
@@ -21,6 +21,16 @@ import {
   providerSupportsBtwAsideFork,
   useBtwAsides,
 } from "../useBtwAsides";
+
+/** Reads must name it, or they go to whichever source is selected by then. */
+const OWN_TRANSPORT = {} as YaSourceRuntime["transport"];
+
+function sourceRuntimeWith(getSession: unknown) {
+  return {
+    api: { getSession } as YaSourceRuntime["api"],
+    transport: OWN_TRANSPORT,
+  };
+}
 
 describe("useBtwAsides helpers", () => {
   it("keeps provider fork support explicit", () => {
@@ -193,7 +203,7 @@ describe("/btw aside poll ownership", () => {
   });
 
   async function startPolledAside() {
-    const sourceApi = { getSession } as unknown as SourceApiClient;
+    const sourceRuntime = sourceRuntimeWith(getSession);
     const hook = renderHook(
       ({ sessionId }: { sessionId: string }) =>
         useBtwAsides({
@@ -202,7 +212,7 @@ describe("/btw aside poll ownership", () => {
           sessionId,
           actualSessionId: sessionId,
           locationSearch: "",
-          sourceApi,
+          sourceRuntime,
           effectiveProvider: "claude",
           isWideScreen: true,
           permissionMode: "default",
@@ -358,10 +368,12 @@ describe("/btw aside bounded transcript reads", () => {
     cleanup();
     vi.restoreAllMocks();
     vi.useRealTimers();
+    for (const request of requests)
+      expect(request.transport).toBe(OWN_TRANSPORT);
   });
 
   function renderAsides(locationSearch = "") {
-    const sourceApi = { getSession } as unknown as SourceApiClient;
+    const sourceRuntime = sourceRuntimeWith(getSession);
     const showToast = vi.fn();
     const { result } = renderHook(() =>
       useBtwAsides({
@@ -370,7 +382,7 @@ describe("/btw aside bounded transcript reads", () => {
         sessionId: "parent",
         actualSessionId: "parent",
         locationSearch,
-        sourceApi,
+        sourceRuntime,
         effectiveProvider: "claude",
         isWideScreen: true,
         permissionMode: "default",

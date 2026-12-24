@@ -201,6 +201,30 @@ describe("trimmed requests on the wire", () => {
     release();
   });
 
+  it.each([true, false])(
+    "reads from its own host, whichever is selected (Conversation View: %s)",
+    async (hidesBodies) => {
+      setFlag(false);
+      setConversationViewPreference(hidesBodies);
+      const a = host(HOST_A);
+      const b = host(HOST_B);
+      const { detail, release } = open(HOST_A);
+      getSourceRuntimeRegistry().setCurrentSourceKey(HOST_B);
+      await detail.loadDetail(WINDOW);
+      await detail.loadFullDetail({
+        projectId: "p",
+        sessionId: "s",
+        afterMessageId: "last",
+      });
+      expect(a.paths).toEqual([
+        FULL_REQUEST,
+        "/projects/p/sessions/s?afterMessageId=last",
+      ]);
+      expect(b.paths).toEqual([]);
+      release();
+    },
+  );
+
   it("trims by a host's own version even if it was read before opting in", async () => {
     setFlag(false);
     const a = host(HOST_A);

@@ -62,6 +62,7 @@ vi.mock("../../api/client", () => ({
   api: apiMocks,
 }));
 
+// Session reads name their transport, which builds its own client.
 vi.mock("../../api/sessionClient", () => ({
   createSessionApi: () => apiMocks,
 }));
