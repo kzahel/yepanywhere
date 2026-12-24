@@ -45,7 +45,7 @@ export default defineConfig({
             resolve(root, "src/lib/connection/SecureConnection.ts"),
           ],
           "tool-renderers": [
-            resolve(root, "src/components/renderers/ContentBlockRenderer.tsx"),
+            resolve(root, "src/components/renderers/tools/index.tsx"),
           ],
           "message-list": [resolve(root, "src/components/MessageList.tsx")],
           composer: [resolve(root, "src/components/MessageInput.tsx")],
