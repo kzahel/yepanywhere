@@ -14,10 +14,13 @@ import { writeFileAtomically } from "../utils/writeFileAtomically.js";
  *   zero V8 `Profiler` overhead and zero 30 s synchronous rotation pauses.
  * - **First-stall trade-off**: `"lazy"` arms V8 profiling only after detecting
  *   a `>= 1 s` stall, so CPU stacks are captured starting from a follow-up
- *   stall within the bounded arm window (default 5 minutes). While armed,
- *   rolling 30 s windows rotate until a follow-up capture or expiry disarms
- *   profiling back to zero-overhead watch mode. Operators investigating a
- *   first-occurrence stall must opt into `"always"`.
+ *   stall within the bounded arm window (default 5 minutes). One recording
+ *   runs for the whole arm window, and a capture keeps only its last window of
+ *   samples: `Profiler.start` walks every compiled function, about 0.2 s on
+ *   the main thread of a large server, so restarting it each window would
+ *   itself be a stall. A follow-up capture or expiry disarms profiling back to
+ *   zero-overhead watch mode. Operators investigating a first-occurrence stall
+ *   must opt into `"always"`, which pays that restart every window.
  * - **Node vs. Bun**: Node supports in-process V8 `inspector` CPU profiles
  *   (with no network listener) and uses an independent 10 ms
  *   `monitorEventLoopDelay()` histogram (reset only after stall consumption or
@@ -207,6 +210,77 @@ export async function createNodeProfilerSession(): Promise<StallProfilerSession>
   };
 }
 
+interface CpuProfileNode {
+  id: number;
+  children?: number[];
+  hitCount?: number;
+  positionTicks?: unknown;
+}
+
+/**
+ * The last `keepUs` of a V8 CPU profile, with only the stacks sampled in it.
+ * Anything that is not a sampled profile is returned unchanged.
+ */
+export function trimCpuProfile(profile: unknown, keepUs: number): unknown {
+  const { nodes, samples, timeDeltas, startTime, endTime } = (profile ??
+    {}) as {
+    nodes?: CpuProfileNode[];
+    samples?: number[];
+    timeDeltas?: number[];
+    startTime?: number;
+    endTime?: number;
+  };
+  if (
+    !nodes ||
+    !samples ||
+    !timeDeltas ||
+    startTime === undefined ||
+    endTime === undefined
+  )
+    return profile;
+  let first = 0;
+  let firstAt = startTime;
+  while (
+    first < samples.length &&
+    firstAt + timeDeltas[first]! < endTime - keepUs
+  ) {
+    firstAt += timeDeltas[first]!;
+    first += 1;
+  }
+  if (first === 0) return profile;
+  const kept = samples.slice(first);
+  const hits = new Map<number, number>();
+  for (const id of kept) hits.set(id, (hits.get(id) ?? 0) + 1);
+  const parents = new Map<number, number>();
+  for (const node of nodes)
+    for (const child of node.children ?? []) parents.set(child, node.id);
+  const used = new Set<number>();
+  for (let id of hits.keys())
+    for (;;) {
+      if (used.has(id)) break;
+      used.add(id);
+      const parent = parents.get(id);
+      if (parent === undefined) break;
+      id = parent;
+    }
+  return {
+    ...(profile as object),
+    startTime: firstAt,
+    samples: kept,
+    timeDeltas: timeDeltas.slice(first),
+    // Line ticks cover the dropped samples too, so they are left out.
+    nodes: nodes
+      .filter((node) => used.has(node.id))
+      .map(({ positionTicks: _ticks, children, ...node }) => ({
+        ...node,
+        hitCount: hits.get(node.id) ?? 0,
+        ...(children
+          ? { children: children.filter((child) => used.has(child)) }
+          : {}),
+      })),
+  };
+}
+
 async function writeProfileFileAtomic(
   directory: string,
   fileName: string,
@@ -307,6 +381,14 @@ export async function startStallRecording(
     }
   };
 
+  /** Start a new evidence window; the recording itself keeps running. */
+  const beginWindow = (): void => {
+    previousWindowMonoMs = clock.monotonicMs();
+    previousWindowWallMs = clock.wallMs();
+    previousCpu = process.cpuUsage();
+    windowMaxDelayMs = 0;
+  };
+
   const startProfilerSession = async (): Promise<void> => {
     const created = await runProfilerIpc(async () => {
       const next = await createProfilerSession();
@@ -345,10 +427,7 @@ export async function startStallRecording(
     if (!created || stopped) return;
     session = created;
     profiling = true;
-    previousWindowMonoMs = clock.monotonicMs();
-    previousWindowWallMs = clock.wallMs();
-    previousCpu = process.cpuUsage();
-    windowMaxDelayMs = 0;
+    beginWindow();
   };
 
   const disarmProfilerSession = async (): Promise<void> => {
@@ -430,13 +509,7 @@ export async function startStallRecording(
     );
   };
 
-  const rotateOrCapture = async ({
-    saveIfStalled,
-    disarmAfter,
-  }: {
-    saveIfStalled: boolean;
-    disarmAfter: boolean;
-  }): Promise<void> => {
+  const captureWindow = async (disarmAfter: boolean): Promise<void> => {
     const activeSession = session;
     if (!activeSession || !profiling) return;
 
@@ -445,10 +518,8 @@ export async function startStallRecording(
     const loopDelayMaxMs = Math.round(windowMaxDelayMs);
     const cpu = process.cpuUsage(previousCpu);
     const startedWallMs = previousWindowWallMs;
-    previousWindowMonoMs = endedMonoMs;
-    previousWindowWallMs = endedWallMs;
-    previousCpu = process.cpuUsage();
-    windowMaxDelayMs = 0;
+    const windowElapsedMs = endedMonoMs - previousWindowMonoMs;
+    beginWindow();
 
     const profile = await runProfilerIpc(async () => {
       const captured = await activeSession.stop();
@@ -464,9 +535,10 @@ export async function startStallRecording(
       return captured;
     });
 
-    if (stopped || !saveIfStalled || loopDelayMaxMs < thresholdMs) return;
+    if (stopped || loopDelayMaxMs < thresholdMs) return;
 
-    await writeProfile(profile, {
+    const keepUs = (windowElapsedMs + clock.monotonicMs() - endedMonoMs) * 1000;
+    await writeProfile(trimCpuProfile(profile, keepUs), {
       startedAt: new Date(startedWallMs).toISOString(),
       endedAt: new Date(endedWallMs).toISOString(),
       pid: process.pid,
@@ -621,16 +693,10 @@ export async function startStallRecording(
         return;
       }
       if (windowMaxDelayMs >= thresholdMs) {
-        runProfilerOp(() =>
-          rotateOrCapture({ saveIfStalled: true, disarmAfter: true }),
-        );
+        runProfilerOp(() => captureWindow(true));
         return;
       }
-      if (tickMonoMs - previousWindowMonoMs >= windowMs) {
-        runProfilerOp(() =>
-          rotateOrCapture({ saveIfStalled: false, disarmAfter: false }),
-        );
-      }
+      if (tickMonoMs - previousWindowMonoMs >= windowMs) beginWindow();
       return;
     }
 
@@ -642,9 +708,7 @@ export async function startStallRecording(
     ) {
       return;
     }
-    runProfilerOp(() =>
-      rotateOrCapture({ saveIfStalled: true, disarmAfter: false }),
-    );
+    runProfilerOp(() => captureWindow(false));
   }, checkIntervalMs);
 
   return () => {

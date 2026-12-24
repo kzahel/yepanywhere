@@ -386,6 +386,58 @@ describe("stall recording deterministic state machine", () => {
     await stop();
   });
 
+  it("records one profile across an armed lazy period and keeps only its last window", async () => {
+    const harness = createControlledHarness();
+    // Samples 1 s apart over the 71.2 s recording; node 3 only before 40 s.
+    const at = Array.from({ length: 71 }, (_, second) => second);
+    const fake = createFakeProfilerFactory({
+      profilePayload: {
+        nodes: [
+          { id: 1, children: [2, 3], hitCount: 0 },
+          { id: 2, hitCount: 31, positionTicks: [] },
+          { id: 3, hitCount: 40 },
+        ],
+        startTime: 0,
+        endTime: 71_200_000,
+        samples: at.map((second) => (second < 40 ? 3 : 2)),
+        timeDeltas: at.map((second) => (second === 0 ? 0 : 1_000_000)),
+      },
+    });
+    const written: string[] = [];
+    const stop = await startStallRecording({
+      dataDir: "/unused/data-dir",
+      mode: "lazy",
+      clock: harness.clock,
+      scheduleInterval: harness.scheduleInterval,
+      createProfilerSession: fake.createProfilerSession,
+      writeProfileFile: async (_directory, _fileName, contents) => {
+        written.push(contents);
+      },
+    });
+    harness.advanceAndTick(1_200);
+    await flushMicrotasks();
+    harness.advanceHealthy(70_000);
+    await flushMicrotasks();
+    // Two 30 s windows passed; neither restarted the profiler.
+    expect(fake.counts).toMatchObject({ started: 1, stopped: 0 });
+    harness.advanceAndTick(1_200);
+    await flushMicrotasks();
+    expect(fake.counts).toMatchObject({ started: 1, stopped: 1 });
+
+    const profile = JSON.parse(written[0]!);
+    // The current window began at 60 s, so it keeps 11.2 s of samples.
+    expect(profile.samples).toEqual(Array(11).fill(2));
+    expect(profile.timeDeltas).toHaveLength(11);
+    expect(profile.startTime).toBe(59_000_000);
+    expect(profile.nodes).toEqual([
+      { id: 1, children: [2], hitCount: 0 },
+      { id: 2, hitCount: 11 },
+    ]);
+    const { startedAt, endedAt } = profile.yepStall;
+    expect(Date.parse(endedAt) - Date.parse(startedAt)).toBe(11_200);
+    await stop();
+  });
+
   it("disarms without writing a profile when a high stall arrives on the first tick past armedUntil", async () => {
     const harness = createControlledHarness();
     const fake = createFakeProfilerFactory();

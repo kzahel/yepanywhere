@@ -243,12 +243,15 @@ Stall watching and V8 CPU profiling are configured independently of
   While **unarmed** (the healthy steady state), V8 `Profiler` is never started
   — eliminating idle profiler CPU and the ~100 ms synchronous 30 s
   `Profiler.stop`/`start` rotation pause. On Node, detecting a `>= 1 s` stall
-  arms the in-process V8 CPU profiler (10 ms sampling, 30 s rolling window)
-  for a bounded 5-minute monotonic window or until a follow-up `>= 1 s` stall
-  before expiry captures a `.cpuprofile`; while armed, healthy 30 s windows
-  still rotate to keep retained profile buffers bounded until capture or
-  expiry disarms profiling back to zero-overhead watch mode. Expiry takes
-  precedence over capture once the monotonic deadline is reached.
+  arms the in-process V8 CPU profiler (10 ms sampling) for a bounded 5-minute
+  monotonic window or until a follow-up `>= 1 s` stall before expiry captures
+  a `.cpuprofile`. One recording runs for the whole armed period, because
+  `Profiler.start` walks every compiled function (0.2–0.3 s on a large heap,
+  against about 0.01 s for a stop) and restarting it each window would itself
+  stall the server. The saved file keeps only the samples of its last window,
+  at most 30 s. Capture or expiry disarms profiling back to zero-overhead
+  watch mode. Expiry takes precedence over capture once the monotonic
+  deadline is reached.
 - **`always`:** keeps the rolling 30 s in-process V8 CPU profiler active from
   startup on Node (sampled every 10 ms) for operators explicitly investigating
   a first-occurrence stall, accepting the idle profiler CPU and periodic 30 s
