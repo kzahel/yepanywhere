@@ -475,7 +475,7 @@ It never reads the shortened `transcript.jsonl`.
   with the page as a replacement window and its older-page cursor.
 - **Whole-log reads** happen only when a caller asks for complete history:
   a detail read with `fullHistory=1` (including the saved full-history
-  preference and opt-in aside polling and hydration),
+  preference and reopening an aside),
   public-share capture, restart and handoff sources, the maintenance
   comparison and opt-in instruction restoration.
 - **Message IDs** come from step indexes: `<id>:step-<n>` with `:thinking`,

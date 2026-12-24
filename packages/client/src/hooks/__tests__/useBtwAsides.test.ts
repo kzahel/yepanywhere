@@ -9,6 +9,7 @@ import {
   truncateBtwPreview,
 } from "../../lib/btwAsideTranscript";
 import type {
+  GetSessionInput,
   GetSessionResult,
   SourceApiClient,
 } from "../../lib/sourceRuntime";
@@ -73,7 +74,7 @@ describe("useBtwAsides helpers", () => {
       },
     ];
 
-    expect(getBtwTranscriptTurns(messages, 0)).toEqual([
+    expect(getBtwTranscriptTurns(messages)).toEqual([
       {
         id: "user-1-user",
         role: "user",
@@ -125,7 +126,7 @@ describe("useBtwAsides helpers", () => {
       },
       { id: "next-answer", type: "assistant", content: "The next step" },
     );
-    expect(getBtwTranscriptTurns(messages, Number.MAX_SAFE_INTEGER)).toEqual([
+    expect(getBtwTranscriptTurns(messages)).toEqual([
       { id: "question-user", role: "user", text: "Why?" },
       {
         id: "answer-assistant",
@@ -134,26 +135,6 @@ describe("useBtwAsides helpers", () => {
       },
       { id: "followup-user", role: "user", text: "What next?" },
       { id: "next-answer-assistant", role: "assistant", text: "The next step" },
-    ]);
-  });
-
-  it("hides native-fork history until the aside prompt arrives", () => {
-    const messages: Message[] = [
-      { id: "inherited", type: "assistant", content: "An old parent answer" },
-    ];
-    const inheritedPrefixBound = Number.MAX_SAFE_INTEGER;
-    expect(getBtwTranscriptTurns(messages, inheritedPrefixBound)).toEqual([]);
-    messages.push(
-      {
-        id: "question",
-        type: "user",
-        content: buildBtwAsideInitialPrompt("Why?"),
-      },
-      { id: "answer", type: "assistant", content: "The aside answer" },
-    );
-    expect(getBtwTranscriptTurns(messages, inheritedPrefixBound)).toEqual([
-      { id: "question-user", role: "user", text: "Why?" },
-      { id: "answer-assistant", role: "assistant", text: "The aside answer" },
     ]);
   });
 
@@ -283,5 +264,331 @@ describe("/btw aside poll ownership", () => {
     await reply("self");
     act(() => hook.result.current.resetBtwAsides());
     await expectNoFurtherPolls(1);
+  });
+});
+
+describe("/btw aside bounded transcript reads", () => {
+  const POLL_MS = 1500;
+  /** The saved aside session, starting with the rows cloned from the parent. */
+  let saved: Message[];
+  let owner: "self" | "none";
+  let requests: GetSessionInput[];
+  let failNextRead: boolean;
+
+  const user = (uuid: string, content: string): Message => ({
+    uuid,
+    type: "user",
+    content,
+  });
+  const assistant = (uuid: string, content: string): Message => ({
+    uuid,
+    type: "assistant",
+    content,
+  });
+  const initial = (uuid: string, request: string) =>
+    user(uuid, buildBtwAsideInitialPrompt(request));
+  const followup = (uuid: string, request: string) =>
+    user(uuid, buildBtwAsideFollowupPrompt(request));
+
+  /**
+   * The session-detail route's contract: a found cursor returns the rows after
+   * it without pagination; a missed one, like a tail read, returns the newest
+   * window with it.
+   */
+  async function getSession(input: GetSessionInput): Promise<GetSessionResult> {
+    requests.push(input);
+    if (failNextRead) {
+      failNextRead = false;
+      throw new Error("read failed");
+    }
+    let messages = saved;
+    let pagination: unknown;
+    if (!input.fullHistory) {
+      const anchor = input.afterMessageId
+        ? saved.findIndex((row) => row.uuid === input.afterMessageId)
+        : -1;
+      if (anchor >= 0) {
+        messages = saved.slice(anchor + 1);
+      } else {
+        const turnStarts = saved.flatMap((row, index) =>
+          row.type === "user" ? [index] : [],
+        );
+        messages = saved.slice(turnStarts.at(-(input.tailTurns ?? 1)) ?? 0);
+        pagination = { hasOlderMessages: messages.length < saved.length };
+      }
+    }
+    return {
+      session: { id: "aside-session", title: "/btw aside" },
+      ownership:
+        owner === "none"
+          ? { owner: "none" }
+          : { owner: "self", processId: "aside-process" },
+      messages: messages.map((row) => ({ ...row })),
+      pagination,
+    } as unknown as GetSessionResult;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    owner = "self";
+    requests = [];
+    failNextRead = false;
+    saved = [
+      user("parent-1", "Parent request"),
+      assistant("parent-2", "Parent answer"),
+      user("parent-3", "Second parent request"),
+      assistant("parent-4", "Second parent answer"),
+    ];
+    vi.spyOn(api, "cloneSession").mockImplementation(async () => ({
+      sessionId: "aside-session",
+      messageCount: saved.length,
+      clonedFrom: "parent",
+      provider: "claude",
+    }));
+    vi.spyOn(api, "resumeSession").mockResolvedValue({
+      processId: "aside-process",
+      permissionMode: "default",
+      modeVersion: 1,
+      serverTimestamp: 0,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  function renderAsides(locationSearch = "") {
+    const sourceApi = { getSession } as unknown as SourceApiClient;
+    const showToast = vi.fn();
+    const { result } = renderHook(() =>
+      useBtwAsides({
+        basePath: "",
+        projectId: "project",
+        sessionId: "parent",
+        actualSessionId: "parent",
+        locationSearch,
+        sourceApi,
+        effectiveProvider: "claude",
+        isWideScreen: true,
+        permissionMode: "default",
+        liveModel: undefined,
+        sessionModel: undefined,
+        sessionExecutor: undefined,
+        parentSessionId: null,
+        showToast,
+        onNavigateToParentAside: vi.fn(),
+      }),
+    );
+    const aside = () => {
+      const current =
+        result.current.stickyBtwAsides[0] ?? result.current.historyBtwAsides[0];
+      if (!current) throw new Error("no aside");
+      return current;
+    };
+    return {
+      aside,
+      shown: () =>
+        (aside().turns ?? []).map((turn) => `${turn.role}: ${turn.text}`),
+      start: (text: string) =>
+        act(async () => {
+          result.current.startBtwAside(text);
+        }),
+      followUp: (text: string) =>
+        act(() => result.current.runBtwAsideTurn(aside(), text, false)),
+      poll: () => act(() => vi.advanceTimersByTimeAsync(POLL_MS)),
+    };
+  }
+
+  function expectBoundedReads() {
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) {
+      expect(request.fullHistory).toBeUndefined();
+      expect(request.afterMessageId ?? request.tailTurns).toBeDefined();
+    }
+  }
+
+  it("shows only the aside's turns and then reads after its cursor", async () => {
+    const view = renderAsides();
+    await view.start("Why?");
+
+    // The prompt is not saved yet, so the tail is still the parent's.
+    await view.poll();
+    expect(requests.at(-1)?.tailTurns).toBe(2);
+    expect(view.shown()).toEqual(["user: Why?"]);
+    expect(view.aside().preview).toBeUndefined();
+    expect(view.aside().responses).toEqual([]);
+
+    saved.push(initial("ask", "Why?"), assistant("answer-1", "Because"));
+    await view.poll();
+    expect(view.shown()).toEqual(["user: Why?", "assistant: Because"]);
+
+    // The newest answer grows under its ID while a later row arrives.
+    saved.splice(-1, 1, assistant("answer-1", "Because of the cache."));
+    saved.push(assistant("answer-2", "Report: done."));
+    owner = "none";
+    await view.poll();
+    expect(requests.at(-1)?.afterMessageId).toBe("ask");
+    expect(view.shown()).toEqual([
+      "user: Why?",
+      "assistant: Because of the cache.",
+      "assistant: Report: done.",
+    ]);
+    expect(view.aside()).toMatchObject({
+      status: "complete",
+      preview: "Report: done.",
+      responses: ["Because of the cache.", "Report: done."],
+    });
+    expectBoundedReads();
+  });
+
+  it("keeps earlier turns through repeated follow-ups", async () => {
+    const view = renderAsides();
+    await view.start("Start");
+    saved.push(initial("ask", "Start"), assistant("answer-1", "One"));
+    await view.poll();
+
+    await view.followUp("continue");
+    // The previous turn's last row lands before the follow-up is saved.
+    saved.push(assistant("answer-1b", "One, finished"));
+    await view.poll();
+    expect(view.shown()).toEqual([
+      "user: Start",
+      "assistant: One",
+      "assistant: One, finished",
+      "user: continue",
+    ]);
+
+    saved.push(followup("next-1", "continue"), assistant("answer-2", "Two"));
+    await view.poll();
+    await view.followUp("continue");
+    await view.poll();
+    saved.push(followup("next-2", "continue"), assistant("answer-3", "Three"));
+    await view.poll();
+    await view.poll();
+
+    expect(view.shown()).toEqual([
+      "user: Start",
+      "assistant: One",
+      "assistant: One, finished",
+      "user: continue",
+      "assistant: Two",
+      "user: continue",
+      "assistant: Three",
+    ]);
+    // Only the first read lacked a cursor.
+    expect(requests.map((request) => !!request.afterMessageId)).toEqual([
+      false,
+      ...requests.slice(1).map(() => true),
+    ]);
+    expectBoundedReads();
+  });
+
+  it("joins a replacement window after saved rows change their IDs", async () => {
+    const view = renderAsides();
+    await view.start("Start");
+    saved.push(initial("live-ask", "Start"), assistant("live-1", "One"));
+    await view.poll();
+    await view.followUp("continue");
+    saved.push(followup("live-next", "continue"), assistant("live-2", "Two"));
+    await view.poll();
+    await view.followUp("continue");
+
+    // The cursor is gone, and the window it falls back to starts at the
+    // second turn. The third turn has the same text and is not saved yet.
+    saved = saved.map((row) => ({
+      ...row,
+      uuid: row.uuid?.replace("live-", "saved-"),
+    }));
+    await view.poll();
+    const twoTurns = [
+      "user: Start",
+      "assistant: One",
+      "user: continue",
+      "assistant: Two",
+      "user: continue",
+    ];
+    expect(requests.at(-1)?.afterMessageId).toBe("live-next");
+    expect(view.shown()).toEqual(twoTurns);
+
+    saved.push(followup("saved-last", "continue"), assistant("last", "Three"));
+    await view.poll();
+    expect(requests.at(-1)?.afterMessageId).toBe("saved-next");
+    expect(view.shown()).toEqual([...twoTurns, "assistant: Three"]);
+
+    // Again, with a window holding only the last of the two equal requests.
+    saved = saved.map((row) => ({ ...row, uuid: `renamed-${row.uuid}` }));
+    await view.poll();
+    expect(view.shown()).toEqual([...twoTurns, "assistant: Three"]);
+    expectBoundedReads();
+  });
+
+  it("reads the tail again after a failed cursor read", async () => {
+    const view = renderAsides();
+    await view.start("Start");
+    saved.push(initial("ask", "Start"), assistant("answer-1", "One"));
+    await view.poll();
+    await view.followUp("Next");
+    saved.push(followup("next", "Next"), assistant("answer-2", "Two"));
+
+    failNextRead = true;
+    await view.poll();
+    expect(requests.at(-1)?.afterMessageId).toBe("ask");
+    await view.poll();
+    expect(requests.at(-1)?.tailTurns).toBe(3);
+    expect(view.shown()).toEqual([
+      "user: Start",
+      "assistant: One",
+      "user: Next",
+      "assistant: Two",
+    ]);
+    await view.poll();
+    expect(requests.at(-1)?.afterMessageId).toBe("next");
+    expectBoundedReads();
+  });
+
+  it("leaves out an earlier aside inherited from the parent", async () => {
+    saved = [
+      initial("old-ask", "Old question"),
+      assistant("old-answer", "Old answer"),
+    ];
+    const view = renderAsides();
+    await view.start("New question");
+    await view.poll();
+    expect(view.shown()).toEqual(["user: New question"]);
+
+    saved.push(
+      initial("ask", "New question"),
+      assistant("answer", "New answer"),
+    );
+    await view.poll();
+    expect(view.shown()).toEqual([
+      "user: New question",
+      "assistant: New answer",
+    ]);
+    expectBoundedReads();
+  });
+
+  it("continues a reopened aside from its last row", async () => {
+    saved.push(initial("ask", "Start"), assistant("answer-1", "One"));
+    owner = "none";
+    const view = renderAsides("?btw=aside-session");
+    await act(async () => {});
+    expect(view.shown()).toEqual(["user: Start", "assistant: One"]);
+    requests = [];
+
+    owner = "self";
+    await view.followUp("Next");
+    saved.push(followup("next", "Next"), assistant("answer-2", "Two"));
+    await view.poll();
+    expect(requests.at(-1)?.afterMessageId).toBe("ask");
+    expect(view.shown()).toEqual([
+      "user: Start",
+      "assistant: One",
+      "user: Next",
+      "assistant: Two",
+    ]);
+    expectBoundedReads();
   });
 });

@@ -31,6 +31,8 @@ export interface BtwAsideTranscriptTurn {
   id: string;
   role: "user" | "assistant";
   text: string;
+  /** Submitted here, and not yet seen in the aside session's transcript. */
+  pending?: true;
 }
 
 interface BtwAsidePaneProps {

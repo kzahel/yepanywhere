@@ -10,8 +10,10 @@ import {
 import {
   BTW_ASIDE_PROMPT_MARKER,
   getBtwRequestFromMessages,
+  getBtwTranscriptCursor,
   getBtwTranscriptTurns,
   getLatestAssistantText,
+  joinBtwTranscriptPage,
   truncateBtwPreview,
 } from "../lib/btwAsideTranscript";
 import type { SourceApiClient } from "../lib/sourceRuntime";
@@ -46,7 +48,8 @@ export type BtwAsideStatus =
 export interface BtwAside {
   id: string;
   sessionId?: string;
-  baseMessageCount: number;
+  /** The last transcript row the shown turns already cover. */
+  transcriptCursor?: string;
   request: string;
   followUps: string[];
   status: BtwAsideStatus;
@@ -211,39 +214,49 @@ export function useBtwAsides({
         }
       };
       let polls = 0;
+      let cursorFailed = false;
 
       const poll = async () => {
         polls += 1;
+        const shown = btwAsidesRef.current.find((item) => item.id === asideId);
+        const cursor = cursorFailed ? undefined : shown?.transcriptCursor;
+        // One turn more than this aside has, in case the provider saved a user
+        // row of its own after the prompt.
+        const tailTurns =
+          (shown?.turns?.filter((turn) => turn.role === "user").length ?? 1) +
+          1;
         try {
           const result = await sourceApi.getSession({
             projectId,
             sessionId: asideSessionId,
-            fullHistory: true,
-            fullHistoryReason: "/btw aside poll",
+            ...(cursor ? { afterMessageId: cursor } : { tailTurns }),
           });
           if (owner.signal.aborted) {
             return;
           }
+          cursorFailed = false;
           const nextStatus: BtwAsideStatus =
             result.ownership.owner === "none" ? "complete" : "running";
           updateBtwAside(asideId, (aside) => {
-            const turns = getBtwTranscriptTurns(
-              result.messages,
-              aside.baseMessageCount,
-            );
+            const joined = joinBtwTranscriptPage(aside.turns ?? [], {
+              messages: result.messages,
+              requestedCursor: cursor,
+              replacesWindow: result.pagination !== undefined,
+            });
+            const turns = joined?.turns ?? aside.turns ?? [];
             const responses = turns
               .filter((turn) => turn.role === "assistant")
               .map((turn) => turn.text);
-            const preview =
-              responses.length > 0
-                ? truncateBtwPreview(responses[responses.length - 1] ?? "")
-                : getLatestAssistantText(result.messages);
             return {
               ...aside,
+              transcriptCursor: joined?.cursor,
               status: nextStatus,
-              preview: preview ?? aside.preview,
+              preview:
+                responses.length > 0
+                  ? truncateBtwPreview(responses[responses.length - 1] ?? "")
+                  : aside.preview,
               responses: responses.length > 0 ? responses : aside.responses,
-              turns: turns.length > 0 ? turns : aside.turns,
+              turns,
               historyAt:
                 nextStatus === "complete"
                   ? (aside.historyAt ?? new Date().toISOString())
@@ -259,6 +272,7 @@ export function useBtwAsides({
           if (owner.signal.aborted) {
             return;
           }
+          cursorFailed = true;
           if (polls >= BTW_ASIDE_MAX_POLLS) {
             updateBtwAside(asideId, (aside) => ({
               ...aside,
@@ -300,6 +314,7 @@ export function useBtwAsides({
                   id: `${sourceAside.id}-request`,
                   role: "user",
                   text: trimmed,
+                  pending: true,
                 },
               ]
           : [
@@ -308,6 +323,7 @@ export function useBtwAsides({
                 id: `${sourceAside.id}-followup-${aside.followUps.length}`,
                 role: "user",
                 text: trimmed,
+                pending: true,
               },
             ],
         status: aside.sessionId ? "running" : "starting",
@@ -336,7 +352,6 @@ export function useBtwAsides({
           updateBtwAside(sourceAside.id, (aside) => ({
             ...aside,
             sessionId: asideSessionId,
-            baseMessageCount: clone.messageCount,
             status: "starting",
             updatedAt: new Date().toISOString(),
           }));
@@ -411,7 +426,6 @@ export function useBtwAsides({
       const asideId = generateUUID();
       const aside: BtwAside = {
         id: asideId,
-        baseMessageCount: 0,
         request: trimmed,
         followUps: [],
         status: trimmed ? "starting" : "draft",
@@ -422,6 +436,7 @@ export function useBtwAsides({
                 id: `${asideId}-request`,
                 role: "user",
                 text: trimmed,
+                pending: true,
               },
             ]
           : [],
@@ -478,7 +493,7 @@ export function useBtwAsides({
           getBtwAsideSessionDisplayTitle(
             result.session.customTitle ?? result.session.title ?? "Aside",
           );
-        const turns = getBtwTranscriptTurns(result.messages, 0);
+        const turns = getBtwTranscriptTurns(result.messages);
         const responses = turns
           .filter((turn) => turn.role === "assistant")
           .map((turn) => turn.text);
@@ -491,7 +506,7 @@ export function useBtwAsides({
         const hydratedAside: BtwAside = {
           id: asideId,
           sessionId: requestedBtwSessionId,
-          baseMessageCount: 0,
+          transcriptCursor: getBtwTranscriptCursor(result.messages),
           request,
           followUps: [],
           status: result.ownership.owner === "none" ? "complete" : "running",
