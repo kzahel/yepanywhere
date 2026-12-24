@@ -436,6 +436,14 @@ function findLastNonEmptyTextBlockIndex(content: ContentBlock[]): number {
   return -1;
 }
 
+function isDroppedTranscriptMessage(msg: Message): boolean {
+  return (
+    isInjectedContinuationPrompt(msg) ||
+    isClaudeTurnCompanion(msg) ||
+    isPostCompactReplayMessage(msg)
+  );
+}
+
 function processMessage(
   msg: Message,
   items: RenderItem[],
@@ -453,12 +461,10 @@ function processMessage(
   // "Continue from where you left off." meta prompt and answering it with a
   // zero-token placeholder. Neither is a real turn, so rendering them as a user
   // bubble followed by an assistant reply invents an exchange that never
-  // happened. Drop the injected prompt; show the placeholder as the one system
-  // notice that says what actually occurred.
-  if (isInjectedContinuationPrompt(msg) || isClaudeTurnCompanion(msg)) {
-    return;
-  }
-  if (isPostCompactReplayMessage(msg)) {
+  // happened. Drop the injected prompt, turn-companion reminder rows, and
+  // post-compact replay echoes; show the placeholder as the one system notice
+  // that says what actually occurred.
+  if (isDroppedTranscriptMessage(msg)) {
     return;
   }
   if (isSyntheticNoResponseTurn(msg)) {

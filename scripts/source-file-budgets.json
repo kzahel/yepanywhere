@@ -55,7 +55,7 @@
       "maxLines": 1642
     },
     "packages/client/src/pages/SessionPage.tsx": {
-      "maxLines": 3495
+      "maxLines": 3494
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
       "maxLines": 1730

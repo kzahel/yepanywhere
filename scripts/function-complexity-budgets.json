@@ -647,7 +647,7 @@
       "functions": 1
     },
     "packages/shared/src/transcript/messageProjection.ts": {
-      "maxComplexity": 239,
+      "maxComplexity": 238,
       "functions": 1
     },
     "packages/shared/src/transcript/shellFolding.ts": {
