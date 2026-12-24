@@ -169,7 +169,6 @@ it("isolates native scopes and atomically preserves previous summaries when a pu
     store.save("empty", { ...index, sessions: {} });
     expect(store.read("empty")?.sessions).toEqual({});
   } finally {
-    store.dispose();
     database.close();
     await rm(dir, { recursive: true, force: true });
   }
@@ -240,25 +239,21 @@ it("moves full titles into their own column and reads every summary back as writ
       { session_id: "untitled", full_title: null, embedded: 0 },
     ]);
     const store = new SqliteSessionSummaryIndex(db);
-    try {
-      const sessions = store.read("scope-a")?.sessions ?? {};
-      for (const [id, text] of Object.entries(written))
-        expect(JSON.stringify(sessions[id])).toBe(text);
-      expect(Object.keys(store.read("scope-b")?.sessions ?? {})).toEqual([
-        "kept",
-      ]);
-      expect(
-        storedRows(
-          db,
-          "SELECT count(*) AS n FROM session_summary_index WHERE scope = 'scope-gone'",
-        )[0]?.n,
-      ).toBe(0);
-      expect(store.get("scope-a", "project", "long", 5)?.fullTitle).toBe(
-        longTitle,
-      );
-    } finally {
-      store.dispose();
-    }
+    const sessions = store.read("scope-a")?.sessions ?? {};
+    for (const [id, text] of Object.entries(written))
+      expect(JSON.stringify(sessions[id])).toBe(text);
+    expect(Object.keys(store.read("scope-b")?.sessions ?? {})).toEqual([
+      "kept",
+    ]);
+    expect(
+      storedRows(
+        db,
+        "SELECT count(*) AS n FROM session_summary_index WHERE scope = 'scope-gone'",
+      )[0]?.n,
+    ).toBe(0);
+    expect(store.get("scope-a", "project", "long", 5)?.fullTitle).toBe(
+      longTitle,
+    );
   } finally {
     db.close();
   }
@@ -298,7 +293,6 @@ it("rewrites a summary only when its fields or its full title change", async () 
     store.saveSummary("scope", index("one"), "one");
     expect(store.read("scope")?.sessions.one).toEqual(summaryOf("one"));
   } finally {
-    store.dispose();
     database.close();
     await rm(dir, { recursive: true, force: true });
   }

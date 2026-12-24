@@ -68,14 +68,9 @@ describe("SessionIndexService", () => {
   function withSummaryStore<T>(
     use: (store: SqliteSessionSummaryIndex) => T,
   ): T {
-    const store = new SqliteSessionSummaryIndex(
-      openTestDiscoveryDatabase(testDir),
+    return use(
+      new SqliteSessionSummaryIndex(openTestDiscoveryDatabase(testDir)),
     );
-    try {
-      return use(store);
-    } finally {
-      store.dispose();
-    }
   }
 
   function readPersistedIndex(scope = sessionDir) {

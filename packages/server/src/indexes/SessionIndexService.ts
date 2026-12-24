@@ -2381,6 +2381,5 @@ export class SessionIndexService implements ISessionIndexService {
     this.stopWarmupProgressTimer();
     this.unsubscribeEventBus?.();
     this.unsubscribeEventBus = null;
-    this.summaryStore.dispose();
   }
 }

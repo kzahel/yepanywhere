@@ -795,14 +795,10 @@ function summaryTitleMigrationContract() {
       ],
     );
     const store = new SqliteSessionSummaryIndex(database);
-    try {
-      const sessions = store.read("s").sessions;
-      for (const [id, summary] of Object.entries(written)) {
-        assert.deepEqual(sessions[id], summary);
-        assert.equal(JSON.stringify(sessions[id]), JSON.stringify(summary));
-      }
-    } finally {
-      store.dispose();
+    const sessions = store.read("s").sessions;
+    for (const [id, summary] of Object.entries(written)) {
+      assert.deepEqual(sessions[id], summary);
+      assert.equal(JSON.stringify(sessions[id]), JSON.stringify(summary));
     }
   } finally {
     database.close();

@@ -314,8 +314,8 @@ describe("tracker confirmation", () => {
     // sighting must not pay twice.
     const counted: SqliteDatabase = {
       ...database,
-      prepare(sql: string) {
-        const statement = database.prepare(sql);
+      cached(sql: string) {
+        const statement = database.cached(sql);
         if (!/INSERT OR IGNORE INTO external_issues/i.test(sql))
           return statement;
         return {

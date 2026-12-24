@@ -171,7 +171,7 @@ interface Published {
  * Complete reads materialize caller-owned results, outside the retained cache.
  */
 export class SessionCatalogService {
-  private readonly database: SqliteDatabase;
+  private readonly store: SessionCatalogSqliteStore;
   private readonly legacyCatalogDir?: string;
   private readonly maxRowBytes: number;
   private readonly tombstoneGenerations: number;
@@ -195,7 +195,7 @@ export class SessionCatalogService {
   private legacyImport: SessionCatalogLegacyImport | null = null;
 
   constructor(options: SessionCatalogServiceOptions) {
-    this.database = options.database;
+    this.store = new SessionCatalogSqliteStore(options.database);
     this.legacyCatalogDir = options.legacyCatalogDir;
     this.maxRowBytes = positiveInteger(
       options.maxRowBytes ?? DEFAULT_MAX_ROW_BYTES,
@@ -931,14 +931,8 @@ export class SessionCatalogService {
     return write;
   }
 
-  /** The store's statements are prepared and released within one call. */
   private withStore<T>(use: (store: SessionCatalogSqliteStore) => T): T {
-    const store = new SessionCatalogSqliteStore(this.database);
-    try {
-      return use(store);
-    } finally {
-      store.dispose();
-    }
+    return use(this.store);
   }
 
   private requirePublished(): Published {

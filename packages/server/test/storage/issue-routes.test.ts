@@ -457,8 +457,8 @@ it("attaches a hand-resolved reference in one write, with the note as its excerp
   let writes = 0;
   const counted: SqliteDatabase = {
     ...database,
-    prepare(sql: string) {
-      const statement = database.prepare(sql);
+    cached(sql: string) {
+      const statement = database.cached(sql);
       if (!/^\s*(INSERT|UPDATE)[\s\S]*session_issue_evidence/i.test(sql))
         return statement;
       return {

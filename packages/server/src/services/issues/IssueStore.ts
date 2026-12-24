@@ -100,7 +100,7 @@ const escaped = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
 export const unresolvedId = (project: string, key: string) =>
   `ref:${JSON.stringify([project, key])}`;
 
-/** One connection owner; all statements finalize, all mutations commit synchronously. */
+/** One connection owner; its cache holds the statements, all mutations commit synchronously. */
 export class IssueStore {
   constructor(
     readonly database: SqliteDatabase,
@@ -115,8 +115,10 @@ export class IssueStore {
     if (!ids.length) return new Map();
     return new Map(
       this.rows(
-        `SELECT * FROM issue_tracker_status WHERE issue_id IN (${ids.map(() => "?").join(",")})`,
-        ...ids,
+        // One bound list: a placeholder per id would cache a statement per
+        // page size and evict the ones other readers reuse.
+        "SELECT * FROM issue_tracker_status WHERE issue_id IN (SELECT value FROM json_each(?))",
+        JSON.stringify(ids),
       ).map((row) => [
         String(row.issue_id),
         {
@@ -263,20 +265,10 @@ export class IssueStore {
   }
 
   private rows(sql: string, ...values: SqliteValue[]): SqliteRow[] {
-    const s = this.database.prepare(sql);
-    try {
-      return s.all(...values);
-    } finally {
-      s.finalize();
-    }
+    return this.database.cached(sql).all(...values);
   }
   private run(sql: string, ...values: SqliteValue[]): number {
-    const s = this.database.prepare(sql);
-    try {
-      return s.run(...values).changes;
-    } finally {
-      s.finalize();
-    }
+    return this.database.cached(sql).run(...values).changes;
   }
   /**
    * The project each stored row holds, for every session `updateProject`

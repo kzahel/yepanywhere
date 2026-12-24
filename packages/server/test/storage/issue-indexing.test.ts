@@ -514,8 +514,8 @@ it("re-admits an unchanged recent catalog without a write per session", {
   // publication. Count the write statements themselves.
   const counted: SqliteDatabase = {
     ...database,
-    prepare(sql: string) {
-      const statement = database.prepare(sql);
+    cached(sql: string) {
+      const statement = database.cached(sql);
       if (!/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) return statement;
       return {
         ...statement,

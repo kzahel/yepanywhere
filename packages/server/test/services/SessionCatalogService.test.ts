@@ -210,10 +210,10 @@ describe("SessionCatalogService", () => {
     const restarted = new SessionCatalogService({
       database: {
         ...database,
-        prepare(sql) {
+        cached(sql) {
           if (sql.includes("WHERE c.deleted = 0 ORDER BY c.id"))
             throw new Error("full catalog read");
-          return database.prepare(sql);
+          return database.cached(sql);
         },
       },
     });
@@ -389,10 +389,10 @@ describe("SessionCatalogService", () => {
     const service = createService({
       database: {
         ...database,
-        prepare(sql: string) {
+        cached(sql: string) {
           if (busy && sql.includes("changed_gen >"))
             throw new Error("database is locked");
-          return database.prepare(sql);
+          return database.cached(sql);
         },
       },
     });
