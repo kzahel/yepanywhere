@@ -1,3 +1,5 @@
+import { debugLog } from "./diagnostics/debugLog";
+
 /**
  * Global auth event bus for signaling authentication state changes.
  *
@@ -32,7 +34,7 @@ class AuthEventBus {
   signalLoginRequired(): void {
     if (this._loginRequired) return; // Already signaled
     this._loginRequired = true;
-    console.log("[AuthEvents] Login required signaled");
+    debugLog("[AuthEvents] Login required signaled");
     for (const listener of this.listeners) {
       try {
         listener();
@@ -48,7 +50,7 @@ class AuthEventBus {
   clearLoginRequired(): void {
     if (!this._loginRequired) return;
     this._loginRequired = false;
-    console.log("[AuthEvents] Login required cleared");
+    debugLog("[AuthEvents] Login required cleared");
   }
 
   /**

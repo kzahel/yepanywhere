@@ -15,8 +15,6 @@
  * This avoids duplicating route definitions or provider wrapping.
  */
 
-console.log("[RemoteClient] Loading remote-main.tsx entry point");
-
 import "./lib/developmentPerformanceBootstrap";
 import { Fragment, lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";

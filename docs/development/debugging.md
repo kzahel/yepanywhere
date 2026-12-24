@@ -34,7 +34,7 @@ Environment variables:
 
 Remote collection of browser `console.log/warn/error` from mobile clients. Useful for debugging connection issues on devices where you can't open DevTools.
 
-**Enable:** Developer Mode settings → "Browser Diagnostics" toggle.
+**Enable:** Developer Mode settings → "Browser Diagnostics" toggle. Production builds print connection lifecycle logs only while this or Relay Debug Logging is on, so enable it before reproducing the problem; see [console chatter](../../topics/console-chatter.md#policy).
 
 **Storage:** `{dataDir}/logs/client-logs/` (default: `~/.yep-anywhere/logs/client-logs/`). One JSONL file per device per day, named `client-{YYYY-MM-DD}-{deviceId}.jsonl`. The device UUID is persisted in the client's `localStorage`. Files older than 14 days are deleted on the first post of each server day, and a device's file stops at 32 MiB for that day; further posts answer `{ received: 0, dropped: n }`.
 

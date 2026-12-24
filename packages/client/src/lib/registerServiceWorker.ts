@@ -8,6 +8,7 @@
 import { api } from "../api/client";
 import { toBrowserAssetHref } from "./appHref";
 import { isRemoteClient } from "./connection";
+import { debugLog } from "./diagnostics/debugLog";
 
 /** Service Worker file path, compatible with Vite base URL (local "/" and remote "/remote/") */
 const SW_PATH = toBrowserAssetHref("sw.js");
@@ -69,10 +70,7 @@ export async function registerServiceWorkerAtStartup(): Promise<void> {
     // Playwright returns undefined when the context intentionally blocks
     // service workers. That is an expected no-registration result.
     if (!reg) return;
-    console.log(
-      "[registerServiceWorker] Service worker registered:",
-      reg.scope,
-    );
+    debugLog("[registerServiceWorker] Service worker registered:", reg.scope);
   } catch (err) {
     console.error("[registerServiceWorker] Failed to register:", err);
   }

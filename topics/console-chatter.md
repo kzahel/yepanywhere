@@ -14,6 +14,20 @@ Topic: console-chatter
 `import.meta.env.DEV` or a developer-mode/debug flag, or routed through
 `lib/diagnostics`.
 
+Lifecycle narration (connection, resume, upload, speech startup, device
+streaming) uses `debugLog` from `lib/diagnostics/debugLog.ts`. It prints in
+development builds; in production it prints only while Browser Diagnostics or
+Relay Debug Logging is enabled in Development settings. Do not narrow these
+sites to `import.meta.env.DEV`: Browser Diagnostics captures `console.log`, so
+a DEV-only gate would remove connection history from
+[remote client logs](../docs/development/debugging.md#client-console-logs) on
+the production devices they exist for. A browser test that reads these messages
+from a production build enables one of the settings first.
+
+Streaming-render traces use `logStreamingDebug`, enabled by
+`window.__STREAMING_DEBUG__`. Shift-clicking a transcript row prints its render
+snapshot in every build, because the reader asked for that output.
+
 Remediation preference, in order:
 
 1. Do not emit — delete the log or fix the condition it reports.
@@ -89,6 +103,9 @@ impact need not re-record.
 Initial baseline 2026-07-03: warnings 117 (dominated by connection
 lifecycle logs: `lib/connection/`, `useEmulatorStream`, `activityBus`),
 method.warn 63, method.error 93.
+
+Since 2026-12-24 the `warnings` limit is 0: any new ungated chatty call site
+fails the scan. Gate or route it rather than raising the limit.
 
 ## When a limit trips
 

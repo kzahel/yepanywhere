@@ -7,6 +7,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import type { DeviceSignalingChannel } from "../lib/transport";
+import { debugLog } from "../lib/diagnostics/debugLog";
 import { generateUUID } from "../lib/uuid";
 import { QUALITY_TO_CRF, getEmulatorSettings } from "./useEmulatorSettings";
 
@@ -111,7 +112,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
 
   const disconnect = useCallback(() => {
     const sid = sessionIdRef.current;
-    console.log(`${LOG_PREFIX} disconnect() called, session=${sid}`);
+    debugLog(`${LOG_PREFIX} disconnect() called, session=${sid}`);
 
     // Send stop message
     if (sid) {
@@ -129,7 +130,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
     // Close peer connection
     if (pcRef.current) {
       const pc = pcRef.current;
-      console.log(
+      debugLog(
         `${LOG_PREFIX} closing RTCPeerConnection (state=${pc.connectionState}, ice=${pc.iceConnectionState})`,
       );
       pc.close();
@@ -168,7 +169,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
       sessionIdRef.current = sessionId;
       sessionChannelRef.current = channel;
       const sid = sessionId.slice(0, 8);
-      console.log(
+      debugLog(
         `${LOG_PREFIX} connect(deviceId=${device.id}, type=${device.type ?? "unknown"}, session=${sid})`,
       );
       setConnectionState("connecting");
@@ -186,7 +187,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
       // Handle remote stream
       pc.ontrack = (event) => {
         const track = event.track;
-        console.log(
+        debugLog(
           `${LOG_PREFIX} [${sid}] ontrack: kind=${track.kind} id=${track.id} readyState=${track.readyState} muted=${track.muted}`,
         );
         if (event.streams[0]) {
@@ -196,7 +197,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
         track.onmute = () =>
           console.warn(`${LOG_PREFIX} [${sid}] track MUTED: ${track.id}`);
         track.onunmute = () =>
-          console.log(`${LOG_PREFIX} [${sid}] track unmuted: ${track.id}`);
+          debugLog(`${LOG_PREFIX} [${sid}] track unmuted: ${track.id}`);
         track.onended = () =>
           console.warn(`${LOG_PREFIX} [${sid}] track ENDED: ${track.id}`);
       };
@@ -204,13 +205,11 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
       // Handle data channel from sidecar
       pc.ondatachannel = (event) => {
         const dc = event.channel;
-        console.log(
+        debugLog(
           `${LOG_PREFIX} [${sid}] ondatachannel: label=${dc.label} id=${dc.id}`,
         );
         dc.onopen = () => {
-          console.log(
-            `${LOG_PREFIX} [${sid}] DataChannel "${dc.label}" opened`,
-          );
+          debugLog(`${LOG_PREFIX} [${sid}] DataChannel "${dc.label}" opened`);
           setDataChannel(dc);
         };
         dc.onclose = () => {
@@ -229,7 +228,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
 
       // Connection state tracking
       pc.onconnectionstatechange = () => {
-        console.log(
+        debugLog(
           `${LOG_PREFIX} [${sid}] connectionState: ${pc.connectionState}`,
         );
         switch (pc.connectionState) {
@@ -251,33 +250,31 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
 
       // ICE connection state (more granular than connectionState)
       pc.oniceconnectionstatechange = () => {
-        console.log(
+        debugLog(
           `${LOG_PREFIX} [${sid}] iceConnectionState: ${pc.iceConnectionState}`,
         );
       };
 
       // ICE gathering state
       pc.onicegatheringstatechange = () => {
-        console.log(
+        debugLog(
           `${LOG_PREFIX} [${sid}] iceGatheringState: ${pc.iceGatheringState}`,
         );
       };
 
       // Signaling state
       pc.onsignalingstatechange = () => {
-        console.log(
-          `${LOG_PREFIX} [${sid}] signalingState: ${pc.signalingState}`,
-        );
+        debugLog(`${LOG_PREFIX} [${sid}] signalingState: ${pc.signalingState}`);
       };
 
       // Send ICE candidates to sidecar via relay
       pc.onicecandidate = (event) => {
         if (event.candidate) {
-          console.log(
+          debugLog(
             `${LOG_PREFIX} [${sid}] sending ICE candidate: ${event.candidate.candidate.slice(0, 60)}...`,
           );
         } else {
-          console.log(
+          debugLog(
             `${LOG_PREFIX} [${sid}] ICE gathering complete (null candidate)`,
           );
         }
@@ -306,7 +303,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
 
         switch (msg.type) {
           case "device_webrtc_offer": {
-            console.log(
+            debugLog(
               `${LOG_PREFIX} [${sid}] received SDP offer (${msg.sdp.length} bytes)`,
             );
             try {
@@ -316,7 +313,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
               });
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
-              console.log(
+              debugLog(
                 `${LOG_PREFIX} [${sid}] sent SDP answer (${(answer.sdp ?? "").length} bytes)`,
               );
               await sendDeviceMessage(channel, {
@@ -339,9 +336,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
 
           case "device_ice_candidate_event": {
             if (msg.candidate) {
-              console.log(
-                `${LOG_PREFIX} [${sid}] received remote ICE candidate`,
-              );
+              debugLog(`${LOG_PREFIX} [${sid}] received remote ICE candidate`);
               try {
                 await pc.addIceCandidate(msg.candidate);
               } catch (err) {
@@ -351,15 +346,13 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
                 );
               }
             } else {
-              console.log(
-                `${LOG_PREFIX} [${sid}] remote ICE gathering complete`,
-              );
+              debugLog(`${LOG_PREFIX} [${sid}] remote ICE gathering complete`);
             }
             break;
           }
 
           case "device_session_state": {
-            console.log(
+            debugLog(
               `${LOG_PREFIX} [${sid}] server session state: ${msg.state}${msg.error ? ` error=${msg.error}` : ""}`,
             );
             if (msg.state === "failed" || msg.state === "disconnected") {
@@ -370,7 +363,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
           }
 
           case "device_stream_profile_event": {
-            console.log(
+            debugLog(
               `${LOG_PREFIX} [${sid}] stream profile event: ${msg.direction} tier=${msg.tier}/${msg.totalTiers} ${msg.width}x${msg.height}@${msg.fps} bitrate=${msg.bitrate}`,
             );
             const enriched = {
@@ -391,7 +384,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
       const sendStart = async () => {
         const { maxFps, maxWidth, quality } = getEmulatorSettings();
         const crf = QUALITY_TO_CRF[quality];
-        console.log(
+        debugLog(
           `${LOG_PREFIX} [${sid}] sending device_stream_start fps=${maxFps} width=${maxWidth} quality=${quality}(crf=${crf})`,
         );
         await sendDeviceMessage(channel, {

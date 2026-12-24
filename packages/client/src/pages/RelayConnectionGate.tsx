@@ -24,6 +24,7 @@ import {
   getHostByRelayUsername,
   hostForScope,
 } from "../lib/hostStorage";
+import { debugLog } from "../lib/diagnostics/debugLog";
 import { useOptionalMultiHostWorkspaceController } from "../contexts/MultiHostWorkspaceControllerContext";
 import { readRelayRouteHostFromLocation } from "../lib/relayRouteHost";
 import { ConnectedAppContent } from "../RemoteApp";
@@ -298,7 +299,7 @@ function RelayConnectionGateForHost({
       if (!currentHostId) {
         const hostByUsername = getRouteHost(relayUsername);
         if (hostByUsername) {
-          console.log(
+          debugLog(
             `[RelayConnectionGate] Connection without hostId, setting to "${hostByUsername.id}" for "${relayUsername}"`,
           );
           setCurrentHostId(hostByUsername.id);
@@ -307,7 +308,7 @@ function RelayConnectionGateForHost({
           setState("connected");
           return;
         }
-        console.log(
+        debugLog(
           `[RelayConnectionGate] Connection without hostId and no saved host for "${relayUsername}", redirecting to login`,
         );
         disconnect(false);
@@ -316,7 +317,7 @@ function RelayConnectionGateForHost({
       }
 
       // Connected to a different host - disconnect and let the effect reconnect
-      console.log(
+      debugLog(
         `[RelayConnectionGate] Host mismatch: connected to "${connectedRelayUsername}" but URL wants "${relayUsername}", switching...`,
       );
       disconnect(false);
@@ -327,7 +328,7 @@ function RelayConnectionGateForHost({
     // If user intentionally disconnected (e.g., clicked "Switch Host"),
     // don't try to reconnect - they're navigating away
     if (isIntentionalDisconnect) {
-      console.log(
+      debugLog(
         `[RelayConnectionGate] Intentional disconnect, not reconnecting to "${relayUsername}"`,
       );
       return;
@@ -351,7 +352,7 @@ function RelayConnectionGateForHost({
       !autoResumeBorrowsOtherHost &&
       !autoResumeResumesOtherSavedHost
     ) {
-      console.log(
+      debugLog(
         `[RelayConnectionGate] Auto-resume in progress, waiting... (relayUsername="${relayUsername}")`,
       );
       setState("connecting");
@@ -374,7 +375,7 @@ function RelayConnectionGateForHost({
 
     // Look up saved host by relay username
     const host = getRouteHost(relayUsername);
-    console.log(
+    debugLog(
       `[RelayConnectionGate] Looking up host for "${relayUsername}":`,
       host
         ? {
@@ -386,7 +387,7 @@ function RelayConnectionGateForHost({
     );
 
     if (!host) {
-      console.log(
+      debugLog(
         `[RelayConnectionGate] No saved host for "${relayUsername}", redirecting to login`,
       );
       setState("no_host");
@@ -394,7 +395,7 @@ function RelayConnectionGateForHost({
     }
 
     if (!host.session || !host.relayUrl) {
-      console.log(
+      debugLog(
         `[RelayConnectionGate] Host "${relayUsername}" has no session or relayUrl, redirecting to login`,
       );
       setState("no_session");

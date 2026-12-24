@@ -6,6 +6,7 @@ import type {
   UploadStartMessage,
   UploadedFile,
 } from "@yep-anywhere/shared";
+import { debugLog } from "../lib/diagnostics/debugLog";
 
 /** Default chunk size (64KB) - matches server progress interval */
 const DEFAULT_CHUNK_SIZE = 64 * 1024;
@@ -170,7 +171,7 @@ async function uploadChunksWithCompletion<T>(
 ): Promise<T> {
   const { onProgress, signal } = options;
   const rateLimiter = createUploadRateLimiter(options.maxBytesPerSecond);
-  console.log("[Upload] Starting upload to:", url);
+  debugLog("[Upload] Starting upload to:", url);
   const endCriticalOperation = beginCriticalOperation("upload");
 
   return new Promise<T>((resolve, reject) => {
@@ -180,7 +181,6 @@ async function uploadChunksWithCompletion<T>(
       return;
     }
 
-    console.log("[Upload] Creating WebSocket connection...");
     const ws = createWebSocket(url);
     let aborted = false;
     let resolved = false;
@@ -251,7 +251,7 @@ async function uploadChunksWithCompletion<T>(
     };
 
     const closeHandler = (event: CloseEvent) => {
-      console.log("[Upload] WebSocket closed:", event.code, event.reason);
+      debugLog("[Upload] WebSocket closed:", event.code, event.reason);
       if (resolved) return;
       cleanup();
       // If we haven't resolved/rejected yet, this is unexpected
@@ -267,7 +267,7 @@ async function uploadChunksWithCompletion<T>(
     };
 
     const openHandler = async () => {
-      console.log("[Upload] WebSocket connection opened");
+      debugLog("[Upload] WebSocket connection opened");
       try {
         // Send start message
         const startMsg: UploadStartMessage = {

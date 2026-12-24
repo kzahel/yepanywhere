@@ -19,6 +19,7 @@ import {
 } from "@yep-anywhere/shared";
 import { getDesktopAuthToken } from "../../api/plainFetch";
 import { getClientVersion } from "../clientVersion";
+import { debugLog } from "../diagnostics/debugLog";
 import type { ConnectionManager } from "./ConnectionManager";
 import { RelayProtocol } from "./RelayProtocol";
 import type {
@@ -144,7 +145,7 @@ export class WebSocketConnection implements Connection {
   private connect(): Promise<void> {
     return new Promise((resolve, reject) => {
       const wsUrl = this.getWsUrl();
-      console.log("[WebSocketConnection] Connecting to", wsUrl);
+      debugLog("[WebSocketConnection] Connecting to", wsUrl);
       this.options.onSocketStateChange?.("connecting");
 
       const ws = this.options.createWebSocket
@@ -157,7 +158,7 @@ export class WebSocketConnection implements Connection {
       };
 
       ws.onclose = (event) => {
-        console.log("[WebSocketConnection] Closed:", event.code, event.reason);
+        debugLog("[WebSocketConnection] Closed:", event.code, event.reason);
         this.ws = null;
         this.inboundChunks.reset();
 
@@ -181,7 +182,7 @@ export class WebSocketConnection implements Connection {
 
       ws.onopen = () => {
         clearTimeout(timeout);
-        console.log("[WebSocketConnection] Connected");
+        debugLog("[WebSocketConnection] Connected");
         this.ws = ws;
         this.sendCapabilities();
         this.options.connectionManager?.markConnected();

@@ -1,14 +1,14 @@
 {
   "limits": {
-    "warnings": 92,
+    "warnings": 0,
     "method.warn": 59,
     "method.error": 85
   },
   "observed": {
-    "warnings": 92,
-    "info": 162,
-    "total": 254,
-    "method.log": 107,
+    "warnings": 0,
+    "info": 168,
+    "total": 168,
+    "method.log": 21,
     "method.info": 1,
     "method.debug": 2,
     "method.trace": 0,

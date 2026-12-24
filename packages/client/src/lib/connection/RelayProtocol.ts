@@ -36,6 +36,7 @@ import type {
 import { refusalFields } from "../../api/refusal";
 import { API_REQUEST_DEADLINE_MS } from "../../api/requestDeadline";
 import { getClientSurface } from "../desktopRuntime";
+import { debugLog } from "../diagnostics/debugLog";
 import { getOrCreateBrowserProfileId } from "../storageKeys";
 import { generateUUID } from "../uuid";
 import type {
@@ -104,8 +105,7 @@ function generateId(): string {
 
 function isActivityDebugEnabled(): boolean {
   if (typeof window === "undefined") return false;
-  const w = window as Window & { __ACTIVITY_DEBUG__?: boolean };
-  if (w.__ACTIVITY_DEBUG__ === true) return true;
+  if (window.__ACTIVITY_DEBUG__ === true) return true;
   try {
     return localStorage.getItem("yep-anywhere-activity-debug") === "true";
   } catch {
@@ -502,9 +502,9 @@ export class RelayProtocol {
     this.options.onInboundEvent?.(event);
 
     const handlers = this.subscriptions.get(event.subscriptionId);
-    const logEventDebug = this.debugEnabled || isActivityDebugEnabled();
+    const debugEnabled = this.debugEnabled || isActivityDebugEnabled();
 
-    if (logEventDebug) {
+    if (debugEnabled) {
       console.log(
         `${this.logPrefix} Received event:`,
         event.eventType,
@@ -553,7 +553,7 @@ export class RelayProtocol {
         "error" in response.body
           ? String((response.body as { error: unknown }).error)
           : `Subscription failed with status ${response.status}`;
-      console.log(
+      debugLog(
         `${this.logPrefix} Subscription ${response.id} failed: ${errorMessage}`,
       );
       this.subscriptionSettlers.get(response.id)?.({
@@ -1247,7 +1247,7 @@ export class RelayProtocol {
    */
   subscribeActivity(handlers: StreamHandlers): Subscription {
     const browserProfileId = getOrCreateBrowserProfileId();
-    const logEventDebug = this.debugEnabled || isActivityDebugEnabled();
+    const debugEnabled = this.debugEnabled || isActivityDebugEnabled();
 
     const originMetadata = {
       origin: window.location.origin,
@@ -1270,7 +1270,7 @@ export class RelayProtocol {
       }),
       {
         beforeSend: (subscriptionId) => {
-          if (logEventDebug) {
+          if (debugEnabled) {
             console.log(
               `${this.logPrefix} Sending activity subscribe:`,
               subscriptionId,
@@ -1278,7 +1278,7 @@ export class RelayProtocol {
           }
         },
         beforeConsumerClose: (subscriptionId) => {
-          if (logEventDebug) {
+          if (debugEnabled) {
             console.log(
               `${this.logPrefix} Closing activity subscribe:`,
               subscriptionId,

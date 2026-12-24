@@ -341,6 +341,11 @@ test("separate host tabs retain scoped credentials through reconnect and restora
     localStorage.clear();
     sessionStorage.clear();
     if (saved) localStorage.setItem("yep-anywhere-saved-hosts", saved);
+    // Production builds print connection lifecycle logs only on request.
+    localStorage.setItem(
+      "yep-anywhere-developer-mode",
+      JSON.stringify({ relayDebugEnabled: true }),
+    );
   }, fixtureCredentials);
   const routes = [alpha, beta].map(
     (host) =>

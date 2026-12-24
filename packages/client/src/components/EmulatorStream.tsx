@@ -7,6 +7,7 @@ import {
   ADAPTIVE_RECOVERY_SECONDS,
   type EmulatorFps,
 } from "../hooks/useEmulatorSettings";
+import { debugLog } from "../lib/diagnostics/debugLog";
 
 import styles from "./EmulatorStream.module.css";
 
@@ -258,11 +259,11 @@ export function EmulatorStream({
     if (!stream) return;
 
     const tracks = stream.getVideoTracks();
-    console.log(
+    debugLog(
       `[DeviceStream] attached stream: ${tracks.length} video track(s), active=${stream.active}`,
     );
     for (const t of tracks) {
-      console.log(
+      debugLog(
         `[DeviceStream] track ${t.id}: readyState=${t.readyState} enabled=${t.enabled} muted=${t.muted}`,
       );
     }
@@ -316,7 +317,7 @@ export function EmulatorStream({
         }
       } else {
         if (staleCount > 0) {
-          console.log(
+          debugLog(
             `[DeviceStream] video resumed after ${staleCount * 5}s stale`,
           );
         }
@@ -415,7 +416,7 @@ export function EmulatorStream({
           dataChannel.send(
             JSON.stringify({ type: "fps_hint", fps: configuredFps }),
           );
-          console.log(
+          debugLog(
             `[DeviceStream] adaptive: loss-free for ${ADAPTIVE_RECOVERY_SECONDS}s, restoring to ${configuredFps}fps`,
           );
         }

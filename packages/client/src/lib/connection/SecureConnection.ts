@@ -46,6 +46,7 @@ import {
 } from "@yep-anywhere/shared";
 import { getRelayDebugEnabled } from "../../hooks/useDeveloperMode";
 import { getClientVersion } from "../clientVersion";
+import { debugLog } from "../diagnostics/debugLog";
 import { getOrCreateBrowserProfileId } from "../storageKeys";
 import type { ConnectionManager } from "./ConnectionManager";
 import { connectRelaySocket } from "./connectRelaySocket";
@@ -425,7 +426,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Resuming session on existing socket");
+      debugLog("[SecureConnection] Resuming session on existing socket");
       this.connectionState = "connecting";
 
       let authResolveHandler: () => void = () => {};
@@ -481,7 +482,7 @@ export class SecureConnection implements Connection {
       };
       ws.send(JSON.stringify(resumeInit));
       this.connectionState = "srp_resume_init_sent";
-      console.log("[SecureConnection] SRP resume init sent");
+      debugLog("[SecureConnection] SRP resume init sent");
       armResumeTimeout();
 
       authPromise
@@ -757,7 +758,7 @@ export class SecureConnection implements Connection {
 
     this.pendingResumeClientNonce = null;
     this.pendingResumeServerNonce = null;
-    console.log("[SecureConnection] Starting full SRP handshake");
+    debugLog("[SecureConnection] Starting full SRP handshake");
     this.srpSession = new SrpClientSession();
     await this.srpSession.generateHello(this.username, this.password);
 
@@ -780,7 +781,7 @@ export class SecureConnection implements Connection {
     };
     this.ws?.send(JSON.stringify(hello));
     this.connectionState = "srp_hello_sent";
-    console.log("[SecureConnection] SRP hello sent");
+    debugLog("[SecureConnection] SRP hello sent");
   }
 
   /**
@@ -832,7 +833,7 @@ export class SecureConnection implements Connection {
         this.ws?.send(JSON.stringify(resume));
         this.connectionState = "srp_resume_proof_sent";
         this.observeResume("proof");
-        console.log("[SecureConnection] SRP resume proof sent");
+        debugLog("[SecureConnection] SRP resume proof sent");
         return;
       }
 
@@ -913,7 +914,7 @@ export class SecureConnection implements Connection {
           this.ws?.close();
           return;
         }
-        console.log("[SecureConnection] Session resumed successfully");
+        debugLog("[SecureConnection] Session resumed successfully");
         this.sessionKey = deriveTransportKey(baseSessionKey, transportNonce);
         this.sessionId = msg.sessionId;
         this.connectionState = "authenticated";
@@ -946,7 +947,7 @@ export class SecureConnection implements Connection {
             : "unknown";
         await this.quarantineResume("rejected", reason);
         if (!this.password) {
-          console.log(
+          debugLog(
             `[SecureConnection] Session resume failed: ${reason} (no password for fallback)`,
           );
           this.connectionState = "failed";
@@ -960,7 +961,7 @@ export class SecureConnection implements Connection {
           return;
         }
 
-        console.log(
+        debugLog(
           `[SecureConnection] Session resume failed: ${reason}, falling back to SRP`,
         );
         this.storedSession = null;
@@ -1039,7 +1040,7 @@ export class SecureConnection implements Connection {
   ): Promise<void> {
     const closeError = new WebSocketCloseError(event.code, event.reason);
     if (this.ws !== ws) return reject(closeError);
-    console.log("[SecureConnection] Closed:", event.code, event.reason);
+    debugLog("[SecureConnection] Closed:", event.code, event.reason);
     const wasAuthenticated = this.connectionState === "authenticated";
     const key = this.sessionKey;
     if (wasAuthenticated && key) {
@@ -1078,7 +1079,7 @@ export class SecureConnection implements Connection {
       // Relay connections need to go through the relay again
       if (this.isRelayConnection) {
         if (this.relayUrl && this.relayUsername && this.storedSession) {
-          console.log(
+          debugLog(
             "[SecureConnection] Relay connection dropped, attempting auto-reconnect",
           );
           this.reconnectThroughRelay()
@@ -1096,7 +1097,7 @@ export class SecureConnection implements Connection {
             });
           return;
         }
-        console.log(
+        debugLog(
           "[SecureConnection] Cannot reconnect relay connection (missing config or session)",
         );
         reject(
@@ -1107,7 +1108,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Connecting to", this.wsUrl);
+      debugLog("[SecureConnection] Connecting to", this.wsUrl);
       this.connectionState = "connecting";
 
       const ws = new WebSocket(this.wsUrl);
@@ -1142,7 +1143,7 @@ export class SecureConnection implements Connection {
 
           if (this.password) {
             this.observeResume("timeout");
-            console.log(
+            debugLog(
               "[SecureConnection] Session resume timed out, falling back to full SRP",
             );
             this.storedSession = null;
@@ -1168,13 +1169,12 @@ export class SecureConnection implements Connection {
       };
 
       ws.onopen = async () => {
-        console.log("[SecureConnection] WebSocket connected");
+        debugLog("[SecureConnection] WebSocket connected");
         this.ws = ws;
 
         try {
           if (this.storedSession) {
             if (this.storedSessionSupportsCurrentResume()) {
-              console.log("[SecureConnection] Attempting session resumption");
               const resumeInit: SrpSessionResumeInit = {
                 type: "srp_resume_init",
                 identity: this.username,
@@ -1183,7 +1183,7 @@ export class SecureConnection implements Connection {
               };
               ws.send(JSON.stringify(resumeInit));
               this.connectionState = "srp_resume_init_sent";
-              console.log("[SecureConnection] SRP resume init sent");
+              debugLog("[SecureConnection] SRP resume init sent");
               armResumeTimeout();
               return;
             }
@@ -1198,7 +1198,7 @@ export class SecureConnection implements Connection {
               return;
             }
 
-            console.log(
+            debugLog(
               "[SecureConnection] Stored session uses an old resume protocol; starting full SRP",
             );
             this.storedSession = null;
@@ -1273,7 +1273,7 @@ export class SecureConnection implements Connection {
       throw new Error("Missing relay config or stored session for reconnect");
     }
 
-    console.log("[SecureConnection] Connecting to relay:", this.relayUrl);
+    debugLog("[SecureConnection] Connecting to relay:", this.relayUrl);
     this.connectionState = "connecting";
 
     const lifetime = this.socketLifetime.signal;
@@ -1287,7 +1287,6 @@ export class SecureConnection implements Connection {
     if (lifetime.aborted) ws.close(); // close() ran after the helper's check.
     lifetime.throwIfAborted();
 
-    console.log("[SecureConnection] Resuming SRP session on new relay socket");
     ws.onmessage = null;
     ws.onclose = null;
     ws.onerror = null;
@@ -1334,7 +1333,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Received SRP challenge");
+      debugLog("[SecureConnection] Received SRP challenge");
 
       const { A, M1 } = await this.srpSession.processChallenge(msg.salt, msg.B);
 
@@ -1345,7 +1344,7 @@ export class SecureConnection implements Connection {
       };
       this.ws?.send(JSON.stringify(proof));
       this.connectionState = "srp_proof_sent";
-      console.log("[SecureConnection] SRP proof sent");
+      debugLog("[SecureConnection] SRP proof sent");
     } catch (err) {
       console.error("[SecureConnection] SRP challenge error:", err);
       this.connectionState = "failed";
@@ -1393,7 +1392,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Received SRP verify");
+      debugLog("[SecureConnection] Received SRP verify");
 
       const valid = await this.srpSession.verifyServer(msg.M2);
       if (!valid) {
@@ -1472,7 +1471,7 @@ export class SecureConnection implements Connection {
       this.connectionManager?.markConnected();
       this.onAuthenticated?.();
 
-      console.log("[SecureConnection] Authentication complete");
+      debugLog("[SecureConnection] Authentication complete");
       resolve();
     } catch (err) {
       console.error("[SecureConnection] SRP verify error:", err);
@@ -1681,7 +1680,7 @@ export class SecureConnection implements Connection {
       formats: formats as ClientCapabilities["formats"],
     };
 
-    console.log(
+    debugLog(
       `[SecureConnection] Sending capabilities: formats=${formats.map((f) => `0x${f.toString(16).padStart(2, "0")}`).join(", ")}`,
     );
 
@@ -1872,7 +1871,7 @@ export class SecureConnection implements Connection {
   }
 
   private async performForceReconnect(): Promise<void> {
-    console.log(
+    debugLog(
       `[SecureConnection] Force reconnecting... wsState=${this.ws?.readyState}, connState=${this.connectionState}, isRelay=${this.isRelayConnection}`,
     );
 
@@ -1909,7 +1908,7 @@ export class SecureConnection implements Connection {
     this.connectionPromise = null;
 
     await this.ensureConnected();
-    console.log(
+    debugLog(
       `[SecureConnection] Force reconnect complete, connState=${this.connectionState}`,
     );
   }
@@ -1962,7 +1961,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Authenticating on existing socket");
+      debugLog("[SecureConnection] Authenticating on existing socket");
       this.connectionState = "connecting";
 
       let authResolveHandler: () => void = () => {};

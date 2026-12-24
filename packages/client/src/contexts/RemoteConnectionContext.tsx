@@ -75,6 +75,7 @@ import {
   LAST_HOST_KEY,
 } from "../lib/storageKeys";
 import { consumeSwitchHostReload } from "../lib/switchHostReload";
+import { debugLog } from "../lib/diagnostics/debugLog";
 
 import { getResumeError } from "../lib/connection/resumeErrors";
 import { useResumeRecovery } from "../hooks/useResumeRecovery";
@@ -512,7 +513,7 @@ export function RemoteConnectionProvider({ children }: Props) {
 
   const handleTransportDisconnected = useCallback(
     (error: Error, scope: ResumeScope | null) => {
-      console.log(
+      debugLog(
         "[RemoteConnection] Source transport disconnected:",
         error.message,
       );
@@ -775,7 +776,7 @@ export function RemoteConnectionProvider({ children }: Props) {
   // so React state is cleared from the transport status listener only after
   // reconnect is exhausted or a non-retryable error disconnects the source.
   const handleDisconnect = useCallback((error: Error) => {
-    console.log("[RemoteConnection] Connection lost:", error.message);
+    debugLog("[RemoteConnection] Connection lost:", error.message);
   }, []);
 
   const connect = useCallback(
@@ -1201,9 +1202,7 @@ export function RemoteConnectionProvider({ children }: Props) {
     const attemptAutoResume = async () => {
       const attempt = beginConnectionAttempt();
       autoResumeAttemptRef.current = attempt;
-      console.log(
-        "[RemoteConnection] Attempting auto-resume from stored session",
-      );
+      debugLog("[RemoteConnection] Attempting auto-resume from stored session");
       setIsConnecting(true);
       setIsAutoResuming(true);
       setError(null);
@@ -1243,7 +1242,7 @@ export function RemoteConnectionProvider({ children }: Props) {
         if (currentStored.mode === "relay") {
           setCurrentDirectUrl(null);
           // Relay mode: reconnect through relay, then resume SRP session
-          console.log("[RemoteConnection] Auto-resume via relay");
+          debugLog("[RemoteConnection] Auto-resume via relay");
           const relayUrl = currentStored.wsUrl;
           const relayUsername = currentStored.relayUsername;
 
@@ -1307,7 +1306,7 @@ export function RemoteConnectionProvider({ children }: Props) {
           throw new ConnectionAttemptSupersededError();
         }
 
-        console.log("[RemoteConnection] Auto-resume successful");
+        debugLog("[RemoteConnection] Auto-resume successful");
         if (!isCurrentConnectionAttempt(attempt)) {
           conn.close();
           throw new ConnectionAttemptSupersededError();
@@ -1324,7 +1323,7 @@ export function RemoteConnectionProvider({ children }: Props) {
         const message =
           getResumeError(err)?.message ??
           (err instanceof Error ? err.message : String(err));
-        console.log("[RemoteConnection] Auto-resume failed:", message);
+        debugLog("[RemoteConnection] Auto-resume failed:", message);
 
         // Create structured error for the modal
         const reason = categorizeResumeError(err);

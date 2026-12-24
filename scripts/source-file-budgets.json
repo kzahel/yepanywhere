@@ -43,7 +43,7 @@
       "maxLines": 1587
     },
     "packages/client/src/lib/connection/SecureConnection.ts": {
-      "maxLines": 2081
+      "maxLines": 2080
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
       "maxLines": 1695
@@ -73,7 +73,7 @@
       "maxLines": 1741
     },
     "packages/server/src/review/ReviewCommentService.ts": {
-      "maxLines": 1660
+      "maxLines": 1646
     },
     "packages/server/src/routes/public-shares.ts": {
       "maxLines": 1886
@@ -103,7 +103,7 @@
       "maxLines": 1532
     },
     "packages/server/src/services/SecurityClientService.ts": {
-      "maxLines": 1753
+      "maxLines": 1748
     },
     "packages/server/src/session-sandbox.ts": {
       "maxLines": 1574

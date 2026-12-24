@@ -1,3 +1,4 @@
+import { debugLog } from "../diagnostics/debugLog";
 import { RECOVERY_POLICY, RecoveryScheduler } from "./RecoveryScheduler";
 import { observeRecoverySignals } from "./recoverySignals";
 import { isNonRetryableError } from "./types";
@@ -403,7 +404,7 @@ export class ConnectionManager {
     const prefix = this._label
       ? `[ConnectionManager:${this._label}]`
       : "[ConnectionManager]";
-    console.log(`${prefix} ${msg}`);
+    debugLog(`${prefix} ${msg}`);
   }
 
   private _setState(newState: ConnectionState, reason?: string): void {

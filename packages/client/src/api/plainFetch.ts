@@ -1,6 +1,7 @@
 import { authEvents } from "../lib/authEvents";
 import { getClientVersion } from "../lib/clientVersion";
 import { getClientSurface } from "../lib/desktopRuntime";
+import { debugLog } from "../lib/diagnostics/debugLog";
 import { type ApiRefusalFields, refusalFields } from "./refusal";
 import { requestDeadlineSignal } from "./requestDeadline";
 
@@ -115,7 +116,7 @@ function signalLoginRequired(
   onLoginRequired: (() => void) | undefined,
 ): void {
   if (path.startsWith("/auth/")) return;
-  console.log("[API] 401 response, signaling login required");
+  debugLog("[API] 401 response, signaling login required");
   if (onLoginRequired) {
     onLoginRequired();
   } else {

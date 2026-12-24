@@ -7,6 +7,7 @@ import {
   useRef,
 } from "react";
 import type { AugmentEvent, PendingEvent } from "../hooks/useStreamingMarkdown";
+import { logStreamingDebug } from "../lib/diagnostics/streamingDebug";
 
 /**
  * Handler callbacks for the streaming text block
@@ -85,26 +86,17 @@ export function StreamingMarkdownProvider({
 
   const registerStreamingHandler = useCallback(
     (handlers: StreamingHandlers): (() => void) => {
-      if (
-        typeof window !== "undefined" &&
-        (window as unknown as { __STREAMING_DEBUG__?: boolean })
-          .__STREAMING_DEBUG__
-      ) {
-        console.log("%c[CONTEXT] Handler registered", "color: #2196F3", {
-          hadPreviousHandler: !!handlersRef.current,
-        });
-      }
+      logStreamingDebug("%c[CONTEXT] Handler registered", "color: #2196F3", {
+        hadPreviousHandler: !!handlersRef.current,
+      });
       handlersRef.current = handlers;
       return () => {
         // Only unregister if this is still the current handler
         if (handlersRef.current === handlers) {
-          if (
-            typeof window !== "undefined" &&
-            (window as unknown as { __STREAMING_DEBUG__?: boolean })
-              .__STREAMING_DEBUG__
-          ) {
-            console.log("%c[CONTEXT] Handler unregistered", "color: #FF5722");
-          }
+          logStreamingDebug(
+            "%c[CONTEXT] Handler unregistered",
+            "color: #FF5722",
+          );
           handlersRef.current = null;
         }
       };
@@ -117,30 +109,18 @@ export function StreamingMarkdownProvider({
   }, []);
 
   const dispatchAugment = useCallback((augment: AugmentEvent) => {
-    if (
-      typeof window !== "undefined" &&
-      (window as unknown as { __STREAMING_DEBUG__?: boolean })
-        .__STREAMING_DEBUG__
-    ) {
-      console.log("%c[CONTEXT] dispatchAugment called", "color: #4CAF50", {
-        hasHandler: !!handlersRef.current,
-        augment: { blockIndex: augment.blockIndex, type: augment.type },
-      });
-    }
+    logStreamingDebug("%c[CONTEXT] dispatchAugment called", "color: #4CAF50", {
+      hasHandler: !!handlersRef.current,
+      augment: { blockIndex: augment.blockIndex, type: augment.type },
+    });
     handlersRef.current?.onAugment(augment);
   }, []);
 
   const dispatchPending = useCallback((pending: PendingEvent) => {
-    if (
-      typeof window !== "undefined" &&
-      (window as unknown as { __STREAMING_DEBUG__?: boolean })
-        .__STREAMING_DEBUG__
-    ) {
-      console.log("%c[CONTEXT] dispatchPending called", "color: #FF9800", {
-        hasHandler: !!handlersRef.current,
-        htmlLength: pending.html.length,
-      });
-    }
+    logStreamingDebug("%c[CONTEXT] dispatchPending called", "color: #FF9800", {
+      hasHandler: !!handlersRef.current,
+      htmlLength: pending.html.length,
+    });
     handlersRef.current?.onPending(pending);
   }, []);
 

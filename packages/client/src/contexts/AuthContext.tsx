@@ -120,7 +120,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Subscribe to global login required events (from 401 responses)
   useEffect(() => {
     const unsubscribe = authEvents.onLoginRequired(() => {
-      console.log("[Auth] Login required signal received");
       setIsAuthenticated(false);
       // The redirect effect below will handle navigation to /login
     });

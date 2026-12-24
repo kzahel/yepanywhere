@@ -1,5 +1,6 @@
 import { fetchJSON } from "../../api/client";
 import type { ConnectionSpeechSocket } from "../connection/types";
+import { debugLog } from "../diagnostics/debugLog";
 import { appendSpeechTranscript } from "../speechRecognition";
 import {
   INITIAL_SPEECH_STATE,
@@ -705,12 +706,11 @@ export class YaServerProvider implements SpeechProvider {
     }
     this.streamingStartMessageSent = false;
 
-    // Greppable startup timing so a multi-second "connecting" window can be
-    // localized to a specific step (mic acquisition vs. socket vs. resume vs.
-    // first audio frame) from the console or remote client logs.
+    // Greppable startup timing localizes a slow "connecting" window to one step
+    // (mic, socket, resume, first audio frame) in debug or remote client logs.
     const startedAt = performance.now();
     const mark = (label: string): void => {
-      console.log(
+      debugLog(
         `[YaSTT] +${Math.round(performance.now() - startedAt)}ms ${label}`,
       );
     };

@@ -1,4 +1,5 @@
 import { DEFAULT_RELAY_CHANNEL, type RelayChannel } from "@yep-anywhere/shared";
+import { debugLog } from "../diagnostics/debugLog";
 import { openRelayClientSocket } from "./RelayClientSocket";
 import type { RelaySocketFactory } from "./SecureConnection";
 import type { SecureConnectionSocket } from "./SecureConnectionSocket";
@@ -21,7 +22,7 @@ export async function connectRelaySocket(
     channel,
     signal,
     onOpen: () => {
-      console.log(
+      debugLog(
         `[SecureConnection] Relay connected, sending client_connect (${channel})`,
       );
     },
@@ -30,6 +31,6 @@ export async function connectRelaySocket(
     ws.close();
     signal.throwIfAborted();
   }
-  console.log("[SecureConnection] Relay paired with server");
+  debugLog("[SecureConnection] Relay paired with server");
   return ws;
 }

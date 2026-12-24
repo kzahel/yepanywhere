@@ -1113,6 +1113,11 @@ test.describe("Full Relay Integration", () => {
         relayTypingNow: performance.now.bind(performance),
         relayTypingFrame: requestAnimationFrame.bind(window),
       });
+      // Production builds print connection lifecycle logs only on request.
+      localStorage.setItem(
+        "yep-anywhere-developer-mode",
+        JSON.stringify({ relayDebugEnabled: true }),
+      );
     });
     let blocked = false;
     let failures = 0;
