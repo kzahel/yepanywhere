@@ -243,8 +243,8 @@ jobs:
         env:
           SOURCE_BUDGET_BASE: ${{ steps.budget-base.outputs.sha }}
       - run: pnpm format:check
+      # Fails by date as compatibility gates expire, so it stays out of lint.
       - run: pnpm capabilities:audit
-      - run: pnpm console:scan
 
   audit:
     runs-on: ubuntu-latest

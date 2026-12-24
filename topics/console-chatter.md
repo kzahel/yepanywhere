@@ -65,8 +65,8 @@ The enforced bounds live in the `limits` map of
 its own maximum, so a failure names exactly which kind regressed.
 `pnpm console:scan` reads it, prints each bounded metric as
 `value/limit (delta)`, and exits 1 when any metric exceeds its limit —
-locally and in the CI lint job. `--limit <metric>=<n>` overrides one
-limit for experimentation.
+locally and in CI, as part of `pnpm lint`. `--limit <metric>=<n>`
+overrides one limit for experimentation.
 
 Seeded limits bound `warnings` (ungated chatty sites) and
 `method.warn`/`method.error` (total warn/error sites — reserved for
