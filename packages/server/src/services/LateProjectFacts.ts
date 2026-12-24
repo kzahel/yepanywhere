@@ -24,7 +24,7 @@ export class LateProjectFacts<V> {
     load: () => Promise<Map<string, V>>,
     graceMs: number,
   ): Promise<Map<string, V>> {
-    if (this.loading) this.next = load;
+    if (this.loading !== null) this.next = load;
     else this.start(load);
     let timer: NodeJS.Timeout | undefined;
     const settled = await Promise.race([

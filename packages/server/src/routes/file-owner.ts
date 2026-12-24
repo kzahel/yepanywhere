@@ -34,7 +34,7 @@ interface OwnerCandidate {
  * the request came from wins, then the lexically first path, so the answer
  * never depends on scan order.
  */
-async function findFileOwner(
+export async function findFileOwner(
   written: string,
   resolvedFile: string,
   projects: readonly Pick<Project, "id" | "path">[],
