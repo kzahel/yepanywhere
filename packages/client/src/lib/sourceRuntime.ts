@@ -1,6 +1,5 @@
 import type { StoreApi } from "zustand/vanilla";
-import { api } from "../api/client";
-import { createSessionApi } from "../api/sessionClient";
+import { createSessionApi, type SessionApi } from "../api/sessionClient";
 import {
   clearClientSummarySource,
   getClientSummarySnapshotForSource,
@@ -97,7 +96,7 @@ export type GetSessionInput =
   | GetSessionBoundedInput
   | GetSessionFullHistoryInput;
 
-export type GetSessionResult = Awaited<ReturnType<typeof api.getSession>>;
+export type GetSessionResult = Awaited<ReturnType<SessionApi["getSession"]>>;
 
 export interface GetSessionMetadataInput {
   projectId: string;
@@ -105,7 +104,7 @@ export interface GetSessionMetadataInput {
 }
 
 export type GetSessionMetadataResult = Awaited<
-  ReturnType<typeof api.getSessionMetadata>
+  ReturnType<SessionApi["getSessionMetadata"]>
 >;
 
 export interface HydrateSessionMessagesInput {
@@ -118,7 +117,7 @@ export interface HydrateSessionMessagesInput {
 }
 
 export type HydrateSessionMessagesResult = Awaited<
-  ReturnType<typeof api.hydrateSessionMessages>
+  ReturnType<SessionApi["hydrateSessionMessages"]>
 >;
 
 export interface SourceApiClient {
@@ -270,10 +269,19 @@ function sessionApiOn(transport: SourceTransport) {
   return createSessionApi((path, options) => transport.fetch(path, options));
 }
 
+/** Sends each request on whichever source is selected when it starts. */
+const currentSessionApi = createSessionApi((path, options) =>
+  getSourceRuntimeRegistry()
+    .getCurrentSourceRuntime()
+    .transport.fetch(path, options),
+);
+
 const currentSourceApiClient: SourceApiClient = {
   getSession: (input) => {
     const { projectId, sessionId } = input;
-    const sessionApi = input.transport ? sessionApiOn(input.transport) : api;
+    const sessionApi = input.transport
+      ? sessionApiOn(input.transport)
+      : currentSessionApi;
     if (input.fullHistory === true) {
       if (!input.fullHistoryReason.trim()) {
         throw new Error("Full-history session request requires a reason.");
@@ -335,7 +343,7 @@ const currentSourceApiClient: SourceApiClient = {
     return sessionApi.getSession(projectId, sessionId, afterMessageId, options);
   },
   getSessionMetadata: ({ projectId, sessionId }) =>
-    api.getSessionMetadata(projectId, sessionId),
+    currentSessionApi.getSessionMetadata(projectId, sessionId),
   hydrateSessionMessages: ({
     projectId,
     sessionId,

@@ -43,7 +43,7 @@ import {
   useRemoteConnection,
 } from "./contexts/RemoteConnectionContext";
 import { SchemaValidationProvider } from "./contexts/SchemaValidationContext";
-import { CurrentSourceRuntimeProvider } from "./contexts/SourceRuntimeContext";
+import { CurrentSourceRuntimeProvider } from "./contexts/CurrentSourceRuntimeProvider";
 import { ToastProvider } from "./contexts/ToastContext";
 import { useI18n } from "./i18n";
 import { useCanAdministerHost } from "./hooks/useActingPrincipal";

@@ -146,6 +146,7 @@
         "noExplicitAny": "error",
         "noExportsInTest": "error",
         "noFocusedTests": "error",
+        "noImportCycles": "error",
         "noTsIgnore": "error",
         "useIterableCallbackReturn": "error"
       },

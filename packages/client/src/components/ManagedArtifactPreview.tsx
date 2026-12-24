@@ -20,7 +20,7 @@ import {
 } from "../lib/managedArtifactViewer";
 import { createScriptlessHtmlPreviewDocument } from "../lib/scriptlessHtmlPreview";
 import type { ArtifactPreviewProps } from "./ArtifactPreview";
-import { SCRIPTLESS_PREVIEW_SANDBOX } from "./ArtifactPreview";
+import { SCRIPTLESS_PREVIEW_SANDBOX } from "../lib/scriptlessHtmlPreview";
 import { ViewerModeToggle } from "./ViewerModeToggle";
 import styles from "./ArtifactPreview.module.css";
 

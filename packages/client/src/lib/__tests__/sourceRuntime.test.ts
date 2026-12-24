@@ -40,8 +40,8 @@ const apiMocks = vi.hoisted(() => ({
   getSessionMetadata: vi.fn(),
 }));
 
-vi.mock("../../api/client", () => ({
-  api: apiMocks,
+vi.mock("../../api/sessionClient", () => ({
+  createSessionApi: () => apiMocks,
 }));
 
 const RUNTIME_STATUS: Exclude<ProviderRuntimeStatus, null> = {

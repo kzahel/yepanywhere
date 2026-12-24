@@ -5,7 +5,8 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicShareProvider } from "../../contexts/PublicShareContext";
 import { I18nProvider } from "../../i18n";
-import { FileViewer, type FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../FileViewer";
+import { LinkedFileViewer } from "../LinkedFileViewer";
 
 vi.mock("../../hooks/useFileVersionControl", () => ({
   useFileVersionControl: () => ({ loading: false, relativePath: null }),
@@ -43,7 +44,7 @@ describe("FileViewer copy viewer link button", () => {
     const writeText = installClipboard();
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="gaps/thresholds.md"
           source={source}
@@ -78,7 +79,7 @@ describe("FileViewer copy viewer link button", () => {
             secret: "share-secret",
           }}
         >
-          <FileViewer
+          <LinkedFileViewer
             projectId={projectId}
             filePath="gaps/thresholds.md"
             source={source}

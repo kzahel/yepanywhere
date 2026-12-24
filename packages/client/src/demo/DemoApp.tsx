@@ -10,7 +10,7 @@ import {
   type RemoteConnectionState,
 } from "../contexts/RemoteConnectionContext";
 import { SchemaValidationProvider } from "../contexts/SchemaValidationContext";
-import { CurrentSourceRuntimeProvider } from "../contexts/SourceRuntimeContext";
+import { CurrentSourceRuntimeProvider } from "../contexts/CurrentSourceRuntimeProvider";
 import { ToastProvider } from "../contexts/ToastContext";
 import { useNeedsAttentionBadge } from "../hooks/useNeedsAttentionBadge";
 import { primeProviderCache } from "../hooks/useProviders";

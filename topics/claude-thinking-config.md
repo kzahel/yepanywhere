@@ -87,7 +87,7 @@ layers are involved:
 - **Layer B — render already exists.** The thinking-block renderer is
   built and wired: `thinkingRenderer`
   (`packages/client/src/components/renderers/blocks/ThinkingRenderer.tsx`)
-  is registered in `renderers/index.ts` and handles
+  is registered in `renderers/contentRegistry.ts` and handles
   `type: ["thinking", "reasoning", "reasoning_text", "summary_text"]`,
   extracting text from `block.thinking`, the `summary[]` array (the
   summarized-thinking shape), or `block.text`. It renders a collapsed

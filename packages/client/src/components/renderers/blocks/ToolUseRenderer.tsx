@@ -1,6 +1,6 @@
 import styles from "./ToolUseRenderer.module.css";
 import toolLabelStyles from "../../ToolLabel.module.css";
-import { toolRegistry } from "../tools";
+import type { ToolRegistry } from "../tools";
 import type { ContentBlock, ContentRenderer, RenderContext } from "../types";
 
 interface ToolUseBlock extends ContentBlock {
@@ -16,9 +16,11 @@ interface ToolUseBlock extends ContentBlock {
 function ToolUseRendererComponent({
   block,
   context,
+  toolRegistry,
 }: {
   block: ToolUseBlock;
   context: RenderContext;
+  toolRegistry: ToolRegistry;
 }) {
   return (
     <div className={styles.toolBlock} data-tool-block>
@@ -37,22 +39,30 @@ function ToolUseRendererComponent({
   );
 }
 
-export const toolUseRenderer: ContentRenderer<ToolUseBlock> = {
-  type: "tool_use",
-  render(block, context) {
-    return (
-      <ToolUseRendererComponent
-        block={block as ToolUseBlock}
-        context={context}
-      />
-    );
-  },
-  getSummary(block) {
-    const toolBlock = block as ToolUseBlock;
-    return (
-      toolRegistry
-        .prepare(toolBlock.name, { input: toolBlock.input, status: "pending" })
-        .getUseSummary() || toolBlock.name
-    );
-  },
-};
+export function createToolUseRenderer(
+  toolRegistry: ToolRegistry,
+): ContentRenderer<ToolUseBlock> {
+  return {
+    type: "tool_use",
+    render(block, context) {
+      return (
+        <ToolUseRendererComponent
+          block={block as ToolUseBlock}
+          context={context}
+          toolRegistry={toolRegistry}
+        />
+      );
+    },
+    getSummary(block) {
+      const toolBlock = block as ToolUseBlock;
+      return (
+        toolRegistry
+          .prepare(toolBlock.name, {
+            input: toolBlock.input,
+            status: "pending",
+          })
+          .getUseSummary() || toolBlock.name
+      );
+    },
+  };
+}

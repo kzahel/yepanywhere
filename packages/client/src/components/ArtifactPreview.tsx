@@ -24,7 +24,10 @@ import { useI18n } from "../i18n";
 import { writeClipboardTextLater } from "../lib/clipboard";
 import { reuseOrCreatePublicFileShareUrl } from "../lib/publicFileShareLink";
 import { publicSharePlayUrlFromFileShareUrl } from "../lib/publicSharePlay";
-import { createScriptlessHtmlPreviewDocument } from "../lib/scriptlessHtmlPreview";
+import {
+  createScriptlessHtmlPreviewDocument,
+  SCRIPTLESS_PREVIEW_SANDBOX,
+} from "../lib/scriptlessHtmlPreview";
 import type { ViewerFindSource } from "../lib/viewerFind";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
@@ -75,13 +78,6 @@ export interface ArtifactPreviewProps {
     anchor: HTMLAnchorElement,
   ) => void;
 }
-
-/**
- * The scriptless preview is same-origin so the trusted viewer can search it,
- * and never also `allow-scripts`: the pair would hand the previewed HTML YA's
- * origin. Its CSP denies scripts as well (scriptlessHtmlPreview.ts).
- */
-export const SCRIPTLESS_PREVIEW_SANDBOX = "allow-same-origin";
 
 export function ArtifactPreview(props: ArtifactPreviewProps) {
   const runtime = useCurrentSourceRuntime();

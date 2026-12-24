@@ -1,9 +1,7 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  FileViewer,
-  type FileViewerSource,
-} from "../../src/components/FileViewer";
+import type { FileViewerSource } from "../../src/components/FileViewer";
+import { LinkedFileViewer } from "../../src/components/LinkedFileViewer";
 import {
   type LocalMediaSource,
   LocalMediaModal,
@@ -169,7 +167,7 @@ function Surface({
           ? `shots/${generation}.png`
           : `clips/${generation}.mp4`;
       return (
-        <FileViewer
+        <LinkedFileViewer
           projectId="fixture-project"
           filePath={path}
           source={viewerSource(

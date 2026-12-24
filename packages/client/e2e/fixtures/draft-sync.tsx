@@ -11,7 +11,7 @@ import {
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "../../src/i18n";
-import { CurrentSourceRuntimeProvider } from "../../src/contexts/SourceRuntimeContext";
+import { CurrentSourceRuntimeProvider } from "../../src/contexts/CurrentSourceRuntimeProvider";
 import { useDraftPersistence } from "../../src/hooks/useDraftPersistence";
 import "../../src/styles/purposeGlobals";
 

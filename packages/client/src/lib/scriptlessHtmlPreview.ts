@@ -21,11 +21,18 @@ const SCRIPTLESS_PREVIEW_CSP = [
 ].join("; ");
 
 /**
+ * The scriptless preview is same-origin so the trusted viewer can search it,
+ * and never also `allow-scripts`: the pair would hand the previewed HTML YA's
+ * origin. SCRIPTLESS_PREVIEW_CSP denies scripts as well.
+ */
+export const SCRIPTLESS_PREVIEW_SANDBOX = "allow-same-origin";
+
+/**
  * Put a client-owned CSP ahead of untrusted HTML so iframe srcdoc previews
  * cannot inherit network or application authority from the trusted YA
  * document. The iframe's sandbox must still withhold scripts; it grants only
  * `allow-same-origin`, so the viewer can search the preview
- * (SCRIPTLESS_PREVIEW_SANDBOX in ArtifactPreview.tsx).
+ * (SCRIPTLESS_PREVIEW_SANDBOX).
  *
  * The policy goes first in the file's own head, so the file keeps its
  * `<html>`/`<body>` attributes and head order. DOMParser builds an inert

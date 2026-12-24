@@ -29,7 +29,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { ChangesetFileFilter } from "../components/ChangesetFileFilter";
-import { FileViewer } from "../components/FileViewer";
+import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { ResizableSourceColumns } from "../components/ResizableSourceColumns";
 import {
   SourceFileOutline,
@@ -1305,7 +1305,10 @@ export function WorkingTreeBrowser({
                   {fileActions}
                 </div>
               )}
-              <FileViewer projectId={projectId} filePath={selectedFile.path} />
+              <LinkedFileViewer
+                projectId={projectId}
+                filePath={selectedFile.path}
+              />
             </section>
           ) : (
             <GitDiffPreview
@@ -1341,7 +1344,10 @@ export function WorkingTreeBrowser({
             {fileActions && (
               <div className={styles.currentContentActions}>{fileActions}</div>
             )}
-            <FileViewer projectId={projectId} filePath={selectedFile.path} />
+            <LinkedFileViewer
+              projectId={projectId}
+              filePath={selectedFile.path}
+            />
           </Modal>
         ) : (
           <GitDiffModal

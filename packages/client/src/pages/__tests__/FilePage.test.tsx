@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { FilePage } from "../FilePage";
 
-vi.mock("../../components/FileViewer", () => ({
-  FileViewer: ({ filePath }: { filePath: string }) => (
+vi.mock("../../components/LinkedFileViewer", () => ({
+  LinkedFileViewer: ({ filePath }: { filePath: string }) => (
     <output>{filePath}</output>
   ),
 }));

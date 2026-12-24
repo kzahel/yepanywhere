@@ -3,13 +3,13 @@
   "updated": "2026-12-24",
   "files": {
     "packages/client/src/api/client.ts": {
-      "maxLines": 1780
+      "maxLines": 1767
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "maxLines": 1645
     },
     "packages/client/src/components/FileViewer.tsx": {
-      "maxLines": 2440
+      "maxLines": 2404
     },
     "packages/client/src/components/MessageInput.tsx": {
       "maxLines": 3172
@@ -46,7 +46,7 @@
       "maxLines": 2080
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
-      "maxLines": 1695
+      "maxLines": 1694
     },
     "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
       "maxLines": 1883

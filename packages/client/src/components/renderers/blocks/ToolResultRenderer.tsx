@@ -1,7 +1,7 @@
 import toolStyles from "./ToolUseRenderer.module.css";
 import toolLabelStyles from "../../ToolLabel.module.css";
 import { Badge } from "../../ui/Badge";
-import { toolRegistry } from "../tools";
+import type { ToolRegistry } from "../tools";
 import type { ContentBlock, ContentRenderer, RenderContext } from "../types";
 
 interface ToolResultBlock extends ContentBlock {
@@ -17,9 +17,11 @@ interface ToolResultBlock extends ContentBlock {
 function ToolResultRendererComponent({
   block,
   context,
+  toolRegistry,
 }: {
   block: ToolResultBlock;
   context: RenderContext;
+  toolRegistry: ToolRegistry;
 }) {
   // Look up the corresponding tool_use to get the tool name
   const toolUse = context.getToolUse?.(block.tool_use_id);
@@ -69,19 +71,24 @@ function ToolResultRendererComponent({
   );
 }
 
-export const toolResultRenderer: ContentRenderer<ToolResultBlock> = {
-  type: "tool_result",
-  render(block, context) {
-    return (
-      <ToolResultRendererComponent
-        block={block as ToolResultBlock}
-        context={context}
-      />
-    );
-  },
-  getSummary(block) {
-    const resultBlock = block as ToolResultBlock;
-    if (resultBlock.is_error) return "Error";
-    return "Result";
-  },
-};
+export function createToolResultRenderer(
+  toolRegistry: ToolRegistry,
+): ContentRenderer<ToolResultBlock> {
+  return {
+    type: "tool_result",
+    render(block, context) {
+      return (
+        <ToolResultRendererComponent
+          block={block as ToolResultBlock}
+          context={context}
+          toolRegistry={toolRegistry}
+        />
+      );
+    },
+    getSummary(block) {
+      const resultBlock = block as ToolResultBlock;
+      if (resultBlock.is_error) return "Error";
+      return "Result";
+    },
+  };
+}

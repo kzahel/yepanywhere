@@ -62,6 +62,10 @@ vi.mock("../../api/client", () => ({
   api: apiMocks,
 }));
 
+vi.mock("../../api/sessionClient", () => ({
+  createSessionApi: () => apiMocks,
+}));
+
 vi.mock("../useStreamingEnabled", () => ({
   getStreamingEnabled: vi.fn(() => true),
 }));

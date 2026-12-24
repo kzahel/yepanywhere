@@ -68,6 +68,23 @@ list in the same commit. Never add a file to it. A barrel with only a few
 in-package consumers is better removed by pointing those imports at the
 owning modules.
 
+## No Import Cycles
+
+Biome's `suspicious/noImportCycles` is an error with no exempt files. In a
+cycle, which module is initialized first depends on which one a page or test
+happens to load, so a working import can become a read of an uninitialized
+binding. `import type` does not count. To break one:
+
+- move the shared constant, type or pure function to a module that imports
+  neither side, such as `components/ui/popoverPosition.ts`;
+- pass the dependency in when two sides really do use each other. `FileViewer`
+  takes the modal that opens linked files as a prop, and
+  `lib/sessionDraftPresence.ts` takes the storage it writes to;
+- register from the side that already imports both, as
+  `renderers/tools/index.tsx` does for tool-call blocks.
+
+Do not hide a cycle behind a dynamic `import()` or a suppression comment.
+
 ## Biome Formatting Is A Repository Invariant
 
 `pnpm lint` remains a lint-only diagnostic command. `pnpm format:check` is the

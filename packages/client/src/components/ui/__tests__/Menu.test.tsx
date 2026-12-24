@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Menu, MenuItem, useMenuTrigger } from "../Menu";
 import { I18nProvider } from "../../../i18n";
 import { Modal } from "../Modal";
-import { computePopoverPosition } from "../Popover";
+import { computePopoverPosition } from "../popoverPosition";
 
 afterEach(cleanup);
 

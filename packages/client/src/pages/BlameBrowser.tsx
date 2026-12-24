@@ -20,7 +20,7 @@ import {
   useState,
 } from "react";
 import { api } from "../api/client";
-import { FileViewer } from "../components/FileViewer";
+import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { ResizableSourceColumns } from "../components/ResizableSourceColumns";
 import {
   type SourceContextMenuAction,
@@ -830,7 +830,7 @@ function WorkingTreeFileDetail({
           t={t}
         />
       ) : (
-        <FileViewer projectId={projectId} filePath={viewerPath} />
+        <LinkedFileViewer projectId={projectId} filePath={viewerPath} />
       )}
     </section>
   );

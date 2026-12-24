@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { MessageInput } from "../../src/components/MessageInput";
-import {
-  CurrentSourceRuntimeProvider,
-  useCurrentSourceRuntime,
-} from "../../src/contexts/SourceRuntimeContext";
+import { CurrentSourceRuntimeProvider } from "../../src/contexts/CurrentSourceRuntimeProvider";
+import { useCurrentSourceRuntime } from "../../src/contexts/SourceRuntimeContext";
 import { ToastProvider } from "../../src/contexts/ToastContext";
 import { I18nProvider } from "../../src/i18n";
 import type { DraftControls } from "../../src/hooks/useDraftPersistence";

@@ -8,62 +8,27 @@ import {
   draftStorageValueForText,
   hasDraftContentValue,
 } from "./draftEnvelope";
-import { publishDraftPresenceChange } from "./draftPresenceEvents";
+import {
+  createSessionDraftIndexKey,
+  createSessionDraftStorageKey,
+  encodeKeyPart,
+  LOCAL_CLIENT_SUMMARY_SOURCE_VALUE,
+  SESSION_DRAFT_KEY_PREFIX,
+  type SessionDraftReference,
+  SOURCE_DRAFT_INDEX_KEY_PREFIX,
+  SOURCE_DRAFT_PRESENCE_KEY_PREFIX,
+} from "./sessionDraftKeys";
+import {
+  reconcileSessionDraftPresence,
+  syncDraftPresence,
+} from "./sessionDraftPresence";
 
-export const SESSION_DRAFT_KEY_PREFIX = "draft-message-";
-const LOCAL_CLIENT_SUMMARY_SOURCE_VALUE = "local";
-const SOURCE_DRAFT_KEY_PREFIX = "draft-message:";
-const SOURCE_DRAFT_INDEX_KEY_PREFIX = "draft-index-message:";
-const SOURCE_DRAFT_PRESENCE_KEY_PREFIX = "draft-presence-message:";
-
-export interface SessionDraftReference {
-  sourceKey: ClientSummarySourceKey;
-  sessionId: string;
-}
-
-function encodeKeyPart(value: string): string {
-  return encodeURIComponent(value);
-}
-
-export function createSessionDraftStorageKey({
-  sourceKey,
-  sessionId,
-}: SessionDraftReference): string {
-  if (sourceKey === LOCAL_CLIENT_SUMMARY_SOURCE_VALUE) {
-    return `${SESSION_DRAFT_KEY_PREFIX}${sessionId}`;
-  }
-
-  return `${SOURCE_DRAFT_KEY_PREFIX}${encodeKeyPart(sourceKey)}:${encodeKeyPart(
-    sessionId,
-  )}`;
-}
-
-function createSessionDraftIndexKey(sourceKey: ClientSummarySourceKey): string {
-  return `${SOURCE_DRAFT_INDEX_KEY_PREFIX}${encodeKeyPart(sourceKey)}`;
-}
-
-function createSessionDraftPresenceKey({
-  sourceKey,
-  sessionId,
-}: SessionDraftReference): string {
-  return `${SOURCE_DRAFT_PRESENCE_KEY_PREFIX}${encodeKeyPart(
-    sourceKey,
-  )}:${encodeKeyPart(sessionId)}`;
-}
-
-export function isSessionDraftStorageKey(
-  key: string | null | undefined,
-): boolean {
-  if (!key || key.startsWith(SOURCE_DRAFT_INDEX_KEY_PREFIX)) {
-    return false;
-  }
-
-  return !!(
-    key.startsWith(SOURCE_DRAFT_PRESENCE_KEY_PREFIX) ||
-    key.startsWith(SESSION_DRAFT_KEY_PREFIX) ||
-    key.startsWith(SOURCE_DRAFT_KEY_PREFIX)
-  );
-}
+export {
+  createSessionDraftStorageKey,
+  isSessionDraftStorageKey,
+  SESSION_DRAFT_KEY_PREFIX,
+  type SessionDraftReference,
+} from "./sessionDraftKeys";
 
 function readLegacyDraftIndex(sourceKey: ClientSummarySourceKey): Set<string> {
   try {
@@ -105,55 +70,12 @@ function readDraftPresenceIndex(
   return result;
 }
 
-function syncDraftPresence(
-  reference: SessionDraftReference,
-  shouldContain: boolean,
-): { changed: boolean; synchronized: boolean } {
-  try {
-    const key = createSessionDraftPresenceKey(reference);
-    const contains = draftStorage.getItem(key) !== null;
-    if (contains === shouldContain) {
-      return { changed: false, synchronized: true };
-    }
-    if (shouldContain) {
-      draftStorage.setItem(key, "1");
-    } else {
-      draftStorage.removeItem(key);
-    }
-    return { changed: true, synchronized: true };
-  } catch {
-    return { changed: false, synchronized: false };
-  }
-}
-
 export function updateSessionDraftIndex(
   reference: SessionDraftReference,
   value: string | null | undefined,
 ): boolean {
-  return syncDraftPresence(reference, hasDraftContentValue(value)).changed;
-}
-
-/** Keep same-tab consumers aligned with the local body and remote metadata. */
-export function reconcileSessionDraftPresence(
-  reference: SessionDraftReference,
-  previousValue: string | null | undefined,
-  nextValue: string | null | undefined,
-): void {
-  // Repair markers even when both bodies have the same presence.
-  updateSessionDraftIndex(reference, nextValue);
-  const remoteHasContent = getSyncedDraftSessionIds(reference.sourceKey).has(
-    reference.sessionId,
-  );
-  const previousHasContent =
-    remoteHasContent || hasDraftContentValue(previousValue);
-  const nextHasContent = remoteHasContent || hasDraftContentValue(nextValue);
-  if (previousHasContent !== nextHasContent) {
-    publishDraftPresenceChange({
-      storageKey: createSessionDraftStorageKey(reference),
-      hasContent: nextHasContent,
-      sessionDraft: reference,
-    });
-  }
+  return syncDraftPresence(draftStorage, reference, hasDraftContentValue(value))
+    .changed;
 }
 
 function persistSessionDraftEnvelope(
@@ -172,7 +94,12 @@ function persistSessionDraftEnvelope(
     } else {
       draftStorage.removeItem(key);
     }
-    reconcileSessionDraftPresence(reference, previousValue, nextValue);
+    reconcileSessionDraftPresence(
+      draftStorage,
+      reference,
+      previousValue,
+      nextValue,
+    );
   } catch {
     // localStorage might be full or unavailable.
   }
@@ -212,7 +139,7 @@ export function removeSessionDraft(reference: SessionDraftReference): void {
     const key = createSessionDraftStorageKey(reference);
     const previousValue = draftStorage.getItem(key);
     draftStorage.removeItem(key);
-    reconcileSessionDraftPresence(reference, previousValue, null);
+    reconcileSessionDraftPresence(draftStorage, reference, previousValue, null);
   } catch {
     // localStorage might be unavailable.
   }
@@ -238,6 +165,7 @@ export function scanSessionDraftIds(
         result.add(sessionId);
       }
       const synchronized = syncDraftPresence(
+        draftStorage,
         { sourceKey, sessionId },
         hasDraftContentValue(value),
       ).synchronized;

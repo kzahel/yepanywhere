@@ -24,6 +24,7 @@ import {
   type LocalResourceRef,
 } from "@yep-anywhere/shared";
 import {
+  type ComponentType,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -119,6 +120,7 @@ import {
   type FileViewSelection,
 } from "./FileDiffViewLinks";
 import { FileRevisionLink } from "./FileRevisionLink";
+import { getLanguageFromPath } from "./fileViewerLanguage";
 import { FileViewerPathBreadcrumbs } from "./FileViewerPathBreadcrumbs";
 import { PublicFileShareButton } from "./PublicFileShareButton";
 import { PublicFileShareModal } from "./PublicFileShareModal";
@@ -143,7 +145,7 @@ import {
   MarkdownPreview,
   useFileViewerDensity,
 } from "./MarkdownPreview";
-import { FileViewerModal } from "./FilePathLink";
+import type { FileViewerModalProps } from "./FilePathLink";
 import { ViewerSelectAllButton } from "./ViewerSelectAllButton";
 import { ParagraphQuoteRail } from "./ParagraphQuoteRail";
 import { fileViewerWindowControlsFit } from "./fileViewerHeaderLayout";
@@ -192,9 +194,11 @@ export interface FileViewerSource {
   ) => Promise<FolderListingResponse>;
 }
 
-interface FileViewerProps {
+export interface FileViewerProps {
   projectId: string;
   filePath: string;
+  /** Opens files this one links to. The modal itself renders a FileViewer. */
+  FileModal: ComponentType<FileViewerModalProps>;
   source?: FileViewerSource;
   openInNewTabUrl?: string | null;
   onClose?: () => void;
@@ -228,47 +232,6 @@ interface FileViewerProps {
 }
 
 export type FileViewerMode = "full" | "range";
-
-/**
- * Get language hint from file extension for potential future syntax highlighting.
- */
-function getLanguageFromPath(filePath: string): string {
-  const ext = filePath.split(".").pop()?.toLowerCase() || "";
-  const langMap: Record<string, string> = {
-    ts: "typescript",
-    tsx: "typescript",
-    js: "javascript",
-    jsx: "javascript",
-    py: "python",
-    rb: "ruby",
-    go: "go",
-    rs: "rust",
-    java: "java",
-    kt: "kotlin",
-    c: "c",
-    cpp: "cpp",
-    h: "c",
-    hpp: "cpp",
-    cs: "csharp",
-    swift: "swift",
-    php: "php",
-    sql: "sql",
-    sh: "bash",
-    bash: "bash",
-    zsh: "bash",
-    json: "json",
-    yaml: "yaml",
-    yml: "yaml",
-    toml: "toml",
-    xml: "xml",
-    html: "html",
-    css: "css",
-    scss: "scss",
-    md: "markdown",
-    markdown: "markdown",
-  };
-  return langMap[ext] || "plaintext";
-}
 
 /**
  * Check if file is an image.
@@ -591,6 +554,7 @@ function scrollToMarkdownFragment(
 export const FileViewer = memo(function FileViewer({
   projectId,
   filePath,
+  FileModal,
   source = DEFAULT_FILE_VIEWER_SOURCE,
   openInNewTabUrl,
   onClose,
@@ -2418,7 +2382,7 @@ export const FileViewer = memo(function FileViewer({
         />
       ) : null}
       {projectFileModal ? (
-        <FileViewerModal
+        <FileModal
           nestedViewer
           projectId={projectFileModal.projectId}
           filePath={projectFileModal.filePath}
@@ -2429,7 +2393,7 @@ export const FileViewer = memo(function FileViewer({
         />
       ) : null}
       {breadcrumbFile ? (
-        <FileViewerModal
+        <FileModal
           projectId={projectId}
           filePath={breadcrumbFile}
           onClose={() => setBreadcrumbFile(null)}

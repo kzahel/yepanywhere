@@ -1,7 +1,7 @@
 import filePageStyles from "./FilePageLayout.module.css";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { BackArrowIcon } from "../components/BackArrowIcon";
-import { FileViewer } from "../components/FileViewer";
+import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { SidebarLauncher } from "../components/SidebarLauncher";
 import { buttonClassName } from "../components/ui/Button";
 import { GlossaryProjectBoundary } from "../contexts/GlossaryContext";
@@ -69,7 +69,7 @@ export function FilePage() {
     <GlossaryProjectBoundary projectId={projectId}>
       <div data-file-page className={filePageStyles.root}>
         <div className={filePageStyles.content}>
-          <FileViewer
+          <LinkedFileViewer
             projectId={projectId}
             filePath={toProjectRelativeViewerPath(projectId, filePath)}
             lineNumber={lineNumber}

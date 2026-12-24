@@ -14,7 +14,7 @@ import { useI18n } from "../../i18n";
 import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../../lib/quoteSelectionRootAttribute";
 import { programmaticFocus } from "../../lib/programmaticFocus";
 import { IconButton } from "./Button";
-import { computePopoverPosition } from "./Popover";
+import { computePopoverPosition } from "./popoverPosition";
 
 const ANCHORED_MODAL_MARGIN_PX = 8;
 const ANCHORED_MODAL_MIN_VIEWPORT_WIDTH_PX = 600;

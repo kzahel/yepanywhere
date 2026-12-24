@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
+import { createToolResultRenderer } from "../blocks/ToolResultRenderer";
+import { createToolUseRenderer } from "../blocks/ToolUseRenderer";
+import { contentRegistry } from "../contentRegistry";
 import type { RenderContext } from "../types";
 import type { DisplayRecord, CheckedToolDefinition } from "./defineTool";
 import { defineTool } from "./defineTool";
@@ -203,3 +206,7 @@ export const toolRegistry = {
     ).renderInline(context);
   },
 };
+export type ToolRegistry = typeof toolRegistry;
+
+contentRegistry.register(createToolUseRenderer(toolRegistry));
+contentRegistry.register(createToolResultRenderer(toolRegistry));

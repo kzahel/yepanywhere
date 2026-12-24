@@ -75,7 +75,7 @@ inside it navigates the frame with YA cookies, so a GET to a YA route can
 display its response in the frame; nothing in the frame can read or act on
 it. `allow-same-origin` must never be combined with `allow-scripts` here:
 that pair would run previewed HTML with YA's authority.
-`SCRIPTLESS_PREVIEW_SANDBOX` in `ArtifactPreview.tsx` is the one definition,
+`SCRIPTLESS_PREVIEW_SANDBOX` in `scriptlessHtmlPreview.ts` is the one definition,
 and component tests pin its literal value.
 
 A srcdoc document resolves URLs against the embedding YA page, and it

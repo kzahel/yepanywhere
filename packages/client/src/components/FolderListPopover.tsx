@@ -12,7 +12,8 @@ import { useI18n } from "../i18n";
 import { formatFileSize } from "../lib/formatFileSize";
 import styles from "./FolderListPopover.module.css";
 import { ButtonBase, IconButton } from "./ui/Button";
-import { Popover, type PopoverRect } from "./ui/Popover";
+import { Popover } from "./ui/Popover";
+import type { PopoverRect } from "./ui/popoverPosition";
 
 /** A folder path's parent in the same form, or null at a root we can name. */
 export function parentFolderPath(folder: string): string | null {

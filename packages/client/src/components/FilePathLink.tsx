@@ -575,7 +575,7 @@ export const FilePathLink = memo(function FilePathLink({
 /**
  * Modal wrapper for FileViewer.
  */
-type FileViewerModalProps = {
+export type FileViewerModalProps = {
   nestedViewer?: boolean;
   quoteReply?: ReturnType<typeof useQuoteReply>;
   projectId: string;
@@ -842,6 +842,7 @@ export function FileViewerModal({
     <FileViewer
       projectId={projectId}
       filePath={filePath}
+      FileModal={FileViewerModal}
       lineNumber={lineNumber}
       lineEnd={lineEnd}
       viewMode={viewMode}

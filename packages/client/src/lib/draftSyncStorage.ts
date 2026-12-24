@@ -1,5 +1,5 @@
 import { publishDraftPresenceChange } from "./draftPresenceEvents";
-import { reconcileSessionDraftPresence } from "./sessionDraftStorage";
+import { reconcileSessionDraftPresence } from "./sessionDraftPresence";
 import {
   getSyncedDraftSessionIds,
   setSyncedDraftSessionIds,
@@ -961,12 +961,11 @@ export class DraftSyncClient {
     notify(e.key);
   }
   private reconcilePresence(e: Entry, previousRaw: string | null): void {
-    if (e.address.slot.kind !== "session" || !e.address.slot.sessionId) return;
+    const { kind, sessionId } = e.address.slot;
+    if (kind !== "session" || !sessionId) return;
     reconcileSessionDraftPresence(
-      {
-        sourceKey: this.source as ClientSummarySourceKey,
-        sessionId: e.address.slot.sessionId,
-      },
+      draftStorage,
+      { sourceKey: this.source as ClientSummarySourceKey, sessionId },
       previousRaw,
       e.saved.raw,
     );

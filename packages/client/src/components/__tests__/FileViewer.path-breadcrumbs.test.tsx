@@ -5,7 +5,8 @@ import type { FolderListingResponse } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clickLink } from "../../../test/linkNavigation";
 import { I18nProvider } from "../../i18n";
-import { FileViewer, type FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../FileViewer";
+import { LinkedFileViewer } from "../LinkedFileViewer";
 
 vi.mock("../../hooks/useFileVersionControl", () => ({
   useFileVersionControl: () => ({ loading: false, relativePath: null }),
@@ -50,7 +51,7 @@ function renderViewer(
   };
   render(
     <I18nProvider>
-      <FileViewer
+      <LinkedFileViewer
         projectId="project-id"
         filePath="paper/sections/_20-method.qmd"
         source={source}

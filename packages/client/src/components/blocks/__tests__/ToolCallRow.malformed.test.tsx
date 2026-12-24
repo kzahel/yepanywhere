@@ -13,7 +13,7 @@ import { ToastProvider } from "../../../contexts/ToastContext";
 import { I18nProvider } from "../../../i18n";
 import { validateToolResult } from "../../../lib/validateToolResult";
 import { toolRegistry } from "../../renderers/tools";
-import { registry as contentRegistry } from "../../renderers";
+import { contentRegistry } from "../../renderers/contentRegistry";
 import { ToolCallRow } from "../ToolCallRow";
 import { ToolDisplayBoundary } from "../ToolDisplayBoundary";
 

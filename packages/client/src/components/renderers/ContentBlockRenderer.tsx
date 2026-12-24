@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { registry } from "./index";
+import { contentRegistry } from "./contentRegistry";
 import type { ContentBlock, RenderContext } from "./types";
 
 interface Props {
@@ -14,5 +14,5 @@ export const ContentBlockRenderer = memo(function ContentBlockRenderer({
   block,
   context,
 }: Props) {
-  return <>{registry.render(block, context)}</>;
+  return <>{contentRegistry.render(block, context)}</>;
 });

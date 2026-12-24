@@ -24,7 +24,8 @@ import type { YaSourceRuntime } from "../../lib/sourceRuntime";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { FakeSourceTransport } from "../../lib/transport";
-import { FileViewer, type FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../FileViewer";
+import { LinkedFileViewer } from "../LinkedFileViewer";
 import { FileViewerModal } from "../FilePathLink";
 
 const mocks = vi.hoisted(() => ({
@@ -149,7 +150,7 @@ describe("FileViewer", () => {
 
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="src/App.ts"
           lineNumber={12}
@@ -209,7 +210,7 @@ describe("FileViewer", () => {
     };
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.md"
           source={source}
@@ -253,7 +254,7 @@ describe("FileViewer", () => {
     render(
       <I18nProvider>
         <ToastProvider>
-          <FileViewer
+          <LinkedFileViewer
             projectId="project-id"
             filePath="software.tgz"
             source={source}
@@ -304,7 +305,7 @@ describe("FileViewer", () => {
     };
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="software.tgz"
           source={source}
@@ -344,7 +345,7 @@ describe("FileViewer", () => {
     };
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.md"
           source={source}
@@ -389,7 +390,7 @@ describe("FileViewer", () => {
     };
     const viewer = (filePath: string) => (
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath={filePath}
           source={source}
@@ -452,7 +453,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.md"
           source={source}
@@ -492,7 +493,7 @@ describe("FileViewer", () => {
 
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.txt"
           source={source}
@@ -651,7 +652,11 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer projectId={projectId} filePath={rawPath} source={source} />
+        <LinkedFileViewer
+          projectId={projectId}
+          filePath={rawPath}
+          source={source}
+        />
       </I18nProvider>,
     );
 
@@ -691,7 +696,7 @@ describe("FileViewer", () => {
 
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="src/App.ts"
           source={source}
@@ -731,7 +736,7 @@ describe("FileViewer", () => {
 
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId={projectId}
           filePath={filePath}
           source={source}
@@ -831,7 +836,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="src/App.ts"
           lineNumber={2}
@@ -922,7 +927,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="src/App.ts"
           lineNumber={41}
@@ -967,7 +972,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="logs/session.txt"
           lineNumber={41}
@@ -1043,7 +1048,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.md"
           lineNumber={10}
@@ -1116,7 +1121,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.md"
           source={source}
@@ -1186,7 +1191,7 @@ describe("FileViewer", () => {
     try {
       render(
         <I18nProvider>
-          <FileViewer
+          <LinkedFileViewer
             projectId="project-id"
             filePath="notes.md"
             initialPresentation="preview"
@@ -1262,7 +1267,7 @@ describe("FileViewer", () => {
     render(
       <I18nProvider>
         <QuoteReplyProvider onQuoteTextBlock={onQuoteTextBlock}>
-          <FileViewer
+          <LinkedFileViewer
             projectId="project-id"
             filePath="notes.md"
             initialPresentation="preview"
@@ -1329,7 +1334,7 @@ describe("FileViewer", () => {
     render(
       <I18nProvider>
         <QuoteReplyProvider onQuoteTextBlock={onQuoteTextBlock}>
-          <FileViewer
+          <LinkedFileViewer
             projectId="project-id"
             filePath="notes.md"
             initialPresentation="preview"
@@ -1385,7 +1390,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="report.qmd"
           source={source}
@@ -1444,7 +1449,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="reports/demo.html"
           source={source}
@@ -1487,7 +1492,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="reports/demo.html"
           initialPresentation="preview"
@@ -1521,7 +1526,7 @@ describe("FileViewer", () => {
 
     render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="docs/report.pdf"
           source={source}
@@ -1584,7 +1589,7 @@ describe("FileViewer", () => {
     };
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="clips/demo.mp4"
           source={source}
@@ -1613,7 +1618,7 @@ describe("FileViewer", () => {
     const createObjectURL = stubObjectUrls("blob:file-viewer-audio");
     const { container } = renderRelayed(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="clips/take.m4a"
           source={binarySource("clips/take.m4a", "audio/mp4")}
@@ -1638,7 +1643,7 @@ describe("FileViewer", () => {
     stubObjectUrls("blob:file-viewer-video");
     const { container } = renderRelayed(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="clips/demo.mp4"
           source={binarySource("clips/demo.mp4", "video/mp4")}
@@ -1672,7 +1677,7 @@ describe("FileViewer", () => {
     try {
       const { container } = renderRelayed(
         <I18nProvider>
-          <FileViewer
+          <LinkedFileViewer
             projectId="project-id"
             filePath="fonts/Brand.woff2"
             source={binarySource("fonts/Brand.woff2", "font/woff2")}
@@ -1712,7 +1717,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="data/big.log"
           source={source}
@@ -1747,7 +1752,7 @@ describe("FileViewer", () => {
     };
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="notes.txt"
           source={source}
@@ -1814,7 +1819,7 @@ describe("FileViewer", () => {
 
     const { container } = render(
       <I18nProvider>
-        <FileViewer
+        <LinkedFileViewer
           projectId="project-id"
           filePath="screenshots/result.png"
           source={source}
@@ -1887,7 +1892,7 @@ describe("FileViewer", () => {
         >
           <SessionViewerCommentProvider onSendComment={onSendComment}>
             <QuoteReplyProvider onQuoteTextBlock={vi.fn()}>
-              <FileViewer
+              <LinkedFileViewer
                 projectId={projectId}
                 filePath="src/example.ts"
                 source={source}
@@ -1955,7 +1960,7 @@ describe("FileViewer", () => {
           sessionId="session-id"
         >
           <SessionViewerCommentProvider onSendComment={onSendComment}>
-            <FileViewer
+            <LinkedFileViewer
               projectId={projectId}
               filePath="src/example.ts"
               source={source}
@@ -2011,7 +2016,7 @@ describe("FileViewer", () => {
         >
           <SessionViewerCommentProvider onSendComment={onSendComment}>
             <QuoteReplyProvider onQuoteTextBlock={vi.fn()}>
-              <FileViewer
+              <LinkedFileViewer
                 projectId={projectId}
                 filePath="notes.md"
                 initialPresentation="preview"

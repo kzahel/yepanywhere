@@ -17,7 +17,7 @@ import {
 } from "./contexts/HostIdentityContext";
 import { InboxProvider } from "./contexts/InboxContext";
 import { SchemaValidationProvider } from "./contexts/SchemaValidationContext";
-import { CurrentSourceRuntimeProvider } from "./contexts/SourceRuntimeContext";
+import { CurrentSourceRuntimeProvider } from "./contexts/CurrentSourceRuntimeProvider";
 import { ToastProvider } from "./contexts/ToastContext";
 import { useCanAdministerHost } from "./hooks/useActingPrincipal";
 import { useActivityBusConnection } from "./hooks/useActivityBusConnection";
