@@ -104,6 +104,29 @@ it("fans native failures out to all leases and permits a fresh shared watch", ()
   next.close();
 });
 
+it("reports a possible gap to main-loop siblings only where they share a stream", () => {
+  native.watch.mockImplementation((_path, _options, listener) =>
+    new NativeWatch().on("change", listener),
+  );
+  const registry = new SharedDirectoryWatcher();
+  const changed = vi.fn();
+  const gap = vi.fn();
+  const first = registry.watch("/a", { recursive: true }, changed);
+  first.on("observation-gap", gap);
+  const perRebuild = process.platform === "darwin" ? 1 : 0;
+  const second = registry.watch("/b", { recursive: true }, vi.fn());
+  expect(gap).toHaveBeenCalledTimes(perRebuild);
+  // Joining an existing native watch rebuilds nothing.
+  const joined = registry.watch("/b", { recursive: true }, vi.fn());
+  joined.close();
+  expect(gap).toHaveBeenCalledTimes(perRebuild);
+  second.close();
+  expect(gap).toHaveBeenCalledTimes(perRebuild * 2);
+  // Consumers that treat an unnamed change as a change are left alone.
+  expect(changed).not.toHaveBeenCalled();
+  first.close();
+});
+
 it("filters nested paths using the host's filename semantics", () => {
   const watcher = new NativeWatch();
   native.watch.mockImplementation((_path, _options, listener) => {

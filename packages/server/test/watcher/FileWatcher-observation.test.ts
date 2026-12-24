@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
+import { appendFileSync, type FSWatcher, statSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FileWatcher,
@@ -322,5 +323,133 @@ describe("FileWatcher recovery", () => {
     await instance.waitForInitialBaseline();
     expect(native.watch).toHaveBeenCalledTimes(3);
     expect(instance.getObservationEpoch()).not.toBeNull();
+  });
+});
+
+describe("FileWatcher publication freshness", () => {
+  let directory: string;
+  let file: string;
+  let watcher: FileWatcher;
+  let observed: NativeWatch;
+  let published: { at: number; size: number | undefined }[];
+  const line = '{"type":"assistant"}\n';
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "watch-freshness-"));
+    file = join(directory, "session.jsonl");
+    await writeFile(file, line);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    native.watch.mockImplementation((path, _options, listener) => {
+      const watch = new NativeWatch();
+      watch.on("change", listener);
+      if (path.endsWith(basename(directory))) observed = watch;
+      return watch;
+    });
+    published = [];
+    const eventBus = new EventBus();
+    eventBus.subscribe((event) => {
+      if (event.type === "file-change")
+        published.push({ at: performance.now(), size: event.size });
+    });
+    // Production cadence: no maximum wait is passed, as no owner passes one.
+    watcher = new FileWatcher({
+      watchDir: directory,
+      provider: "claude",
+      debounceMs: 200,
+      eventBus,
+    });
+    watcher.start();
+    await watcher.waitForInitialBaseline();
+  });
+
+  afterEach(async () => {
+    watcher.stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    native.watch.mockReset();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const write = () => {
+    appendFileSync(file, line);
+    observed.emit("change", "change", "session.jsonl");
+  };
+
+  it("publishes the first append to a known transcript after one debounce", async () => {
+    const at = performance.now();
+    write();
+    await vi.advanceTimersByTimeAsync(199);
+    expect(published).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(published).toEqual([{ at: at + 200, size: statSync(file).size }]);
+    expect(watcher.getLastRescanMetrics()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("publishes a path that never pauses, and its last write", async () => {
+    const start = performance.now();
+    for (let index = 0; index < 60; index++) {
+      if (index) await vi.advanceTimersByTimeAsync(100);
+      write();
+    }
+    const during = published.length;
+    // Coalesced to about one a second, not one a write.
+    expect(during).toBeGreaterThanOrEqual(5);
+    expect(during).toBeLessThanOrEqual(6);
+    let previous = start;
+    for (const { at } of published) {
+      expect(at - previous).toBeLessThanOrEqual(1_100);
+      previous = at;
+    }
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(published).toHaveLength(during + 1);
+    expect(published.at(-1)!.size).toBe(statSync(file).size);
+    // A quiet path owns no timer.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("finds a write lost when another macOS watch rebuilt the shared stream", async () => {
+    vi.stubGlobal(
+      "process",
+      Object.create(process, {
+        platform: { value: "darwin" },
+      }),
+    );
+    const other = await mkdtemp(join(tmpdir(), "watch-sibling-"));
+    let sibling: FSWatcher | undefined;
+    const attach = () => {
+      sibling = sharedDirectoryWatcher.watchSharedDirectory(
+        other,
+        { recursive: true },
+        () => {},
+      );
+    };
+    try {
+      for (const rebuild of [attach, () => sibling!.close()]) {
+        published = [];
+        // The native event for this write never arrives.
+        await appendFile(file, line);
+        rebuild();
+        await vi.advanceTimersByTimeAsync(400);
+        await vi.waitFor(() => expect(published).toHaveLength(1));
+        expect(published[0]!.size).toBe(statSync(file).size);
+      }
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
+  it("rescans during unnamed events that never pause", async () => {
+    await appendFile(file, line);
+    // The storm outlasts the wait, so only its deadline can start the rescan.
+    // Each step yields a real turn for the walk's filesystem calls.
+    for (let step = 0; step < 2_000 && published.length === 0; step++) {
+      observed.emit("change", "rename", null);
+      await vi.advanceTimersByTimeAsync(100);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(published).toHaveLength(1);
+    expect(published[0]!.size).toBe(statSync(file).size);
   });
 });

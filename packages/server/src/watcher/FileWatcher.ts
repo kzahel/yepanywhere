@@ -24,6 +24,11 @@ export interface FileWatcherOptions {
   eventBus: EventBus;
   /** Debounce delay in ms (default: 200) */
   debounceMs?: number;
+  /**
+   * Longest a path that keeps changing goes unpublished, in ms (default: 1000,
+   * and never below `debounceMs`).
+   */
+  maxDebounceMs?: number;
   /** Fixed native metadata subtrees/files. Excluded trees are never scanned. */
   includePaths?: readonly string[];
   /** Native recursion and baseline traversal share the same explicit bound. */
@@ -140,6 +145,9 @@ export type FileWatcherBaselineState =
   | "failed"
   | "stopped";
 
+const DEFAULT_MAX_DEBOUNCE_MS = 1000;
+/** Bounds a fallback rescan's wait; looser than one path's, as it walks the tree. */
+const MAX_RESCAN_WAIT_MS = 5000;
 const WATCH_RECOVERY_BASE_MS = 250;
 const MAX_WATCH_RECOVERY_ATTEMPTS = 5;
 const WATCH_RECOVERY_STABILITY_MS = 30_000;
@@ -171,6 +179,7 @@ export class FileWatcher {
   private provider: WatchProvider;
   private eventBus: EventBus;
   private debounceMs: number;
+  private readonly maxDebounceMs: number;
   private readonly includePaths?: readonly string[];
   private readonly recursive: boolean;
   private readonly watchFiles: readonly string[];
@@ -203,8 +212,13 @@ export class FileWatcher {
   private watchAttachedAt: number | undefined;
   private recoveryAttempts = 0;
   private recoveryTimer: NodeJS.Timeout | undefined;
-  private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
+  /** Paths with an unpublished change; `deadline` is set by the first of them. */
+  private debounceTimers = new Map<
+    string,
+    { timer: NodeJS.Timeout; deadline: number }
+  >();
   private rescanTimer: NodeJS.Timeout | null = null;
+  private rescanDeadline = 0;
   private rescanInProgress = false;
   private rescanPromise: Promise<void> | null = null;
   private periodicRescanTimer: NodeJS.Timeout | null = null;
@@ -227,6 +241,10 @@ export class FileWatcher {
     this.provider = options.provider;
     this.eventBus = options.eventBus;
     this.debounceMs = options.debounceMs ?? 200;
+    this.maxDebounceMs = Math.max(
+      this.debounceMs,
+      options.maxDebounceMs ?? DEFAULT_MAX_DEBOUNCE_MS,
+    );
     this.includePaths = options.includePaths;
     this.recursive = options.recursive ?? true;
     this.watchFiles = options.watchFiles ?? [];
@@ -320,6 +338,9 @@ export class FileWatcher {
             ),
           );
       });
+      watcher.on("observation-gap", () => {
+        if (this.watcher === watcher) this.scheduleRescan();
+      });
       this.refreshFileWatches();
       if (!this.watcher) return;
       if (this.companionWatchDir) {
@@ -350,6 +371,9 @@ export class FileWatcher {
         companionWatcher.on("error", (error) => {
           if (this.companionWatcher === companionWatcher)
             this.failObservation(error);
+        });
+        companionWatcher.on("observation-gap", () => {
+          if (this.companionWatcher === companionWatcher) this.scheduleRescan();
         });
         companionWatcher.on("close", () => {
           if (this.companionWatcher === companionWatcher)
@@ -463,7 +487,7 @@ export class FileWatcher {
     this.releaseFixedFiles();
 
     // Clear all debounce timers
-    for (const timer of this.debounceTimers.values()) {
+    for (const { timer } of this.debounceTimers.values()) {
       clearTimeout(timer);
     }
     this.debounceTimers.clear();
@@ -785,18 +809,21 @@ export class FileWatcher {
       `[FileWatcher] Raw event provider=${this.provider} type=${eventType} companion=${isCompanion} path=${fullPath}`,
     );
 
-    // Debounce per-file
-    const existingTimer = this.debounceTimers.get(fullPath);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-    }
-
-    const timer = setTimeout(() => {
-      this.debounceTimers.delete(fullPath);
-      this.emitEvent(fullPath, eventType, duringInitialBaseline);
-    }, this.debounceMs);
-
-    this.debounceTimers.set(fullPath, timer);
+    // Debounce per-file, up to the first unpublished change's deadline. An
+    // event after that publication starts a new wait, so the last write is
+    // always published too.
+    const now = performance.now();
+    const pending = this.debounceTimers.get(fullPath);
+    clearTimeout(pending?.timer);
+    const deadline = pending?.deadline ?? now + this.maxDebounceMs;
+    const timer = setTimeout(
+      () => {
+        this.debounceTimers.delete(fullPath);
+        this.emitEvent(fullPath, eventType, duringInitialBaseline);
+      },
+      Math.max(0, Math.min(this.debounceMs, deadline - now)),
+    );
+    this.debounceTimers.set(fullPath, { timer, deadline });
   }
 
   private emitEvent(
@@ -903,12 +930,16 @@ export class FileWatcher {
   }
 
   /**
-   * When fs.watch provides no filename (common on macOS under load),
-   * rescan the tree and synthesize events from fingerprint/delete deltas.
+   * When fs.watch provides no filename (common on macOS under load) or may
+   * have missed a write, rescan the tree and synthesize events from
+   * fingerprint/delete deltas.
    */
   private scheduleRescan(): void {
+    const now = performance.now();
     if (this.rescanTimer) {
       clearTimeout(this.rescanTimer);
+    } else {
+      this.rescanDeadline = now + MAX_RESCAN_WAIT_MS;
     }
 
     getLogger().debug(
@@ -920,7 +951,10 @@ export class FileWatcher {
         this.rescanTimer = null;
         void this.runRescan("fallback");
       },
-      Math.max(this.debounceMs * 2, 400),
+      Math.max(
+        0,
+        Math.min(Math.max(this.debounceMs * 2, 400), this.rescanDeadline - now),
+      ),
     );
   }
 

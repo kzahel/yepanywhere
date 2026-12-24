@@ -629,6 +629,17 @@ compare the same `(mtime, size)` fingerprint. A size change with a fixed
 on Windows, where an append-only writer may hold a handle open while the
 last-write timestamp stays unchanged.
 
+A changed path publishes once its events pause for the watcher's debounce
+(200 ms for provider stores). A path that never pauses publishes at least once
+a second, and its last write always publishes. A path with nothing pending
+owns no timer. A fallback rescan is likewise requested at most five seconds
+after the first unnamed event, however many follow.
+
+On macOS, adding or removing one main-loop directory watch can drop writes
+still in flight to the others. Each surviving provider watcher then runs one
+fallback rescan, so a lost write is published without waiting for the file's
+next one. Nearby changes, such as staggered startup attachment, share a rescan.
+
 A disappeared path (`ENOENT` or `ENOTDIR`) or an unexpected native watcher
 close ends the observation epoch. Diagnostics report the failure and whether
 recovery is queued or the circuit is open. Recovery reattaches directory and
