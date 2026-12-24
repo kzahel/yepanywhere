@@ -27,6 +27,7 @@ import {
   isTaskNotificationMessage,
   parseTaskNotification,
 } from "./parseTaskNotification.js";
+import { isClaudeTurnCompanion } from "./claudeTurnCompanion.js";
 import { isClaudeNarrationBlock } from "./narration.js";
 import { readProjectPathLinkTargets } from "./projectPathLinks.js";
 import { parseShellToolOutput } from "./shellToolOutput.js";
@@ -156,6 +157,7 @@ export interface UserTurnCandidate {
   message?: { role?: unknown; content?: unknown };
   isCompactSummary?: unknown;
   isMeta?: unknown;
+  turnCompanion?: unknown;
   isSynthetic?: unknown;
   isSubagent?: unknown;
   toolUseResult?: unknown;
@@ -354,7 +356,7 @@ export function isUserPromptMessage(msg: Message): boolean {
   }
   // Task notifications arrive as user-role entries but are SDK-injected, not
   // user-authored — they must not anchor the "last user prompt" affordances.
-  if (isTaskNotificationMessage(msg)) {
+  if (isTaskNotificationMessage(msg) || isClaudeTurnCompanion(msg)) {
     return false;
   }
   if (isCompactSummaryMessage(msg)) {
@@ -388,8 +390,8 @@ export function isUserPromptMessage(msg: Message): boolean {
  * normalization stamps `turnIndex` with it, the fork and rewind routes find
  * boundaries with it, and the client numbers live stream rows with it, so
  * none of them can disagree about which rows are turns. Compact summaries,
- * post-compact replay text, skill bodies, tool results, and synthetic or
- * subagent rows are not turns.
+ * post-compact replay text, skill bodies, turn companions, tool results, and
+ * synthetic or subagent rows are not turns.
  */
 export function isRealUserTurn(msg: UserTurnCandidate): boolean {
   const role = msg.message?.role ?? msg.role ?? msg.type;
@@ -398,6 +400,7 @@ export function isRealUserTurn(msg: UserTurnCandidate): boolean {
   if (msg.toolUseResult !== undefined) return false;
   if (isCompactSummaryMessage(msg)) return false;
   if (isSlashCommandSkillBodyMessage(msg)) return false;
+  if (isClaudeTurnCompanion(msg)) return false;
   const content = getPreprocessMessageContent(msg);
   if (content === undefined) return true;
   if (
@@ -452,7 +455,7 @@ function processMessage(
   // bubble followed by an assistant reply invents an exchange that never
   // happened. Drop the injected prompt; show the placeholder as the one system
   // notice that says what actually occurred.
-  if (isInjectedContinuationPrompt(msg)) {
+  if (isInjectedContinuationPrompt(msg) || isClaudeTurnCompanion(msg)) {
     return;
   }
   if (isPostCompactReplayMessage(msg)) {

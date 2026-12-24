@@ -41,6 +41,10 @@ describe("stampTurnIndexes", () => {
         isMeta: true,
       }),
       user("synthetic", "resume", { isSynthetic: true }),
+      user("companion", "<system-reminder>\nBash\n</system-reminder>", {
+        isMeta: true,
+        turnCompanion: true,
+      }),
       user("u2", [{ type: "text", text: "second" }]),
       assistant("a2"),
     ]);

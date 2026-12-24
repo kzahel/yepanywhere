@@ -2,7 +2,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../../types";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
-import { stripAwaySummaryHintSuffix } from "@yep-anywhere/shared/transcript/messageProjection";
+import {
+  isRealUserTurn,
+  isUserPromptMessage,
+  stripAwaySummaryHintSuffix,
+} from "@yep-anywhere/shared/transcript/messageProjection";
 
 describe("compileTranscriptProjection", () => {
   it("pairs tool_use with tool_result", () => {
@@ -3164,6 +3168,40 @@ describe("compileTranscriptProjection", () => {
 
       expect(items).toHaveLength(1);
       expect(items[0]?.type).toBe("user_prompt");
+    });
+  });
+
+  describe("Claude turn companions", () => {
+    const REMINDER = `<system-reminder>
+<tools-used-before-summary>Bash</tools-used-before-summary>
+</system-reminder>`;
+    const row = (content: Message["content"], flags: object): Message => ({
+      uuid: "companion",
+      type: "user",
+      ...flags,
+      message: { role: "user", content },
+    });
+    const flags = { isMeta: true, turnCompanion: true };
+
+    it.each([
+      ["text", REMINDER],
+      ["blocks", [{ type: "text" as const, text: REMINDER }]],
+    ])(
+      "hides the reminder beside a task notification, as %s",
+      (_shape, content) => {
+        const companion = row(content, flags);
+        expect(compileTranscriptProjection([companion])).toEqual([]);
+        expect(isUserPromptMessage(companion)).toBe(false);
+        expect(isRealUserTurn(companion)).toBe(false);
+      },
+    );
+
+    it.each([
+      ["typed by the user", {}],
+      ["another injected row", { isMeta: true }],
+    ])("keeps the same text when it is %s", (_kind, otherFlags) => {
+      const [item] = compileTranscriptProjection([row(REMINDER, otherFlags)]);
+      expect(item?.type).toBe("user_prompt");
     });
   });
 });

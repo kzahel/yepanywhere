@@ -6,6 +6,7 @@
  * expensive augmentation (markdown, diffs, syntax highlighting).
  */
 
+import { isClaudeTurnCompanion } from "@yep-anywhere/shared/transcript/claudeTurnCompanion";
 import { messageHasId } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../supervisor/types.js";
 
@@ -233,7 +234,7 @@ function isSyntheticUserTurn(m: Message): boolean {
     return true;
   }
 
-  if (isSlashCommandSkillBody(m)) {
+  if (isSlashCommandSkillBody(m) || isClaudeTurnCompanion(m)) {
     return true;
   }
 

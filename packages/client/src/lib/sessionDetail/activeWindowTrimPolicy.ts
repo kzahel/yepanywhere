@@ -1,3 +1,4 @@
+import { isClaudeTurnCompanion } from "@yep-anywhere/shared/transcript/claudeTurnCompanion";
 import type { Message } from "../../types";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { parseTimestampMs } from "../messageAge";
@@ -145,7 +146,7 @@ function isSyntheticUserTurn(message: Message): boolean {
   if (hasOnlyToolResultContent(message)) {
     return true;
   }
-  if (isSlashCommandSkillBody(message)) {
+  if (isSlashCommandSkillBody(message) || isClaudeTurnCompanion(message)) {
     return true;
   }
   const text = getMessageText(message);

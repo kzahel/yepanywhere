@@ -596,6 +596,16 @@ describe("sliceAtUserTurnBoundary", () => {
       },
       msg("user", "u2"),
       msg("assistant", "a2"),
+      {
+        type: "user",
+        uuid: "turn-companion",
+        isMeta: true,
+        turnCompanion: true,
+        message: {
+          role: "user",
+          content: "<system-reminder>\nBash\n</system-reminder>",
+        },
+      },
       msg("user", "u3"),
       msg("assistant", "a3"),
     ] as Message[];

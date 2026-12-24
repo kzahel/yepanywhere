@@ -101,9 +101,19 @@ describe("active window structural classification", () => {
           content: "<local-command-stdout>Compacted</local-command-stdout>",
         },
       },
+      {
+        ...user("turn-companion"),
+        isMeta: true,
+        turnCompanion: true,
+        message: {
+          role: "user",
+          content: "<system-reminder>\nBash\n</system-reminder>",
+        },
+      },
     ];
 
     expect(syntheticMessages.map(isActiveWindowRealUserTurn)).toEqual([
+      false,
       false,
       false,
       false,
