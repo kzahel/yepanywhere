@@ -1,66 +1,74 @@
 # Gap triage
 
-Reviewed 2026-09-14. Contributing-model: gpt-6-astra.
+Snapshot of 2026-12-24: 321 open gaps and 89 [sketches](sketches/).
+Contributing-model: claude-opus-5-6.
 
-This is a disposition of all 93 gap entries present at the start of this pass,
-not an implementation queue or a claim that every historical report still
-reproduces. The [roadmap](../docs/roadmap/README.md) remains the product-priority
-owner: supported releases and continuous delivery come first. No runtime fixes
-or dependency upgrades were made during this triage. Disposition: 63 active
-entries, 27 sketches, and three closed entries (one pair of active entries is
-a duplicate report of the same scratch-space fixture defect).
+The previous review, on 2026-09-14, left 61 active gaps. Of those, 8 have closed
+and 53 are still open. The other 268 arrived since, so **most of the backlog has no
+impact judgment yet**. This snapshot counts it by theme and keeps the earlier
+judgments that still apply. Read the entry itself before acting.
 
-The maintainer subsequently authorized fixing the strongest candidates, with
-vocabulary learning held for discussion. The selected follow-up covers
-zero-match search display, Settings search confirmation, scanner shutdown,
-Grok live duplicates, and preview Refresh. Scanner shutdown is fixed and
-verified through app disposal with a deliberately blocked filesystem write.
-Settings search now supports background navigation and explicit form submission,
-verified with immediate controls and persisted Enter submission in the browser.
-Grok and zero-match search need current affected events: their initial causal
-theories do not explain the inspected implementation. Preview Refresh passed
-durable catalog/live-update checks, including the reported grouping sequence;
-the intermittent incident remains open because no cause or repair is established.
+[Plan 210](../docs/tactical/210-end-of-year-housecleaning-burndown.md) is the
+active burndown and names the gaps each of its steps closes. The
+[roadmap](../docs/roadmap/README.md) owns product priority.
 
-Readiness means a bounded owner and an observable pass/fail outcome, not just
-a short proposed patch. Impact is the expected benefit to affected users:
-**high** prevents loss, wrong content, crashes, or blocked work; **medium**
-improves a recurring interaction; **low** addresses an uncommon edge or polish.
-**Dev** means developer/CI impact rather than a visible product improvement.
-Scope is **S** (one mechanism), **M** (several related boundaries), or **L**
-(migration, multiple providers, or broad lifecycle work); these are judgments,
-not time estimates. Evidence describes the entry's recorded evidence unless
-the row explicitly says **checked now**. Reproduce on current code before fixing.
+## Open gaps by theme
 
-Keep concrete incidents and unfinished correctness obligations in `gaps/`, even
-when diagnosis is hard. Move proposals, accepted tradeoffs without demonstrated
-harm, and work needing a selected design into `gaps/sketches/`. A detailed wish
-list can still be a sketch; a hard-to-reproduce crash is still a defect.
-Moving an entry preserves its user direction, constraints, and approval gates.
+Each gap is counted once, sorted by file name and title. The counts show where
+the backlog sits, not how much each part matters.
 
-## Best candidates for a bounded implementation pass
+| Theme | Open |
+| --- | ---: |
+| Tests, CI and developer tooling | 95 |
+| Providers and provider host | 57 |
+| Transcript, search, composer and session lists | 42 |
+| Router, accounts and credentials | 25 |
+| Performance, storage and resource use | 22 |
+| Projects, templates, issues and the v0 API | 19 |
+| Files, artifacts, viewers and source control | 17 |
+| Access control, sharing and security | 14 |
+| Duplicated or oversized code | 10 |
+| Mobile, native and desktop apps | 8 |
+| Speech and vocabulary | 7 |
+| Documentation | 5 |
 
-Listed in suggested order within this group. The outcome column is a proposed
-closure test, not a report of a test run. Compatibility and security decisions
-remain prerequisites wherever the underlying entry requires them.
+Tests, CI and tooling is the largest group, and much of it is intermittent
+failures without a known cause. Check the latest CI runs
+before working on one: several closed in this pass had been fixed for weeks.
 
-| Entry | Impact | Scope | Evidence / readiness | Testable success condition and main caveat |
+## What Plan 210 takes on
+
+| Plan 210 step | Gaps |
+| --- | --- |
+| 1 and 3 — lint, diagnostics gate and E2E hygiene | Named in the plan |
+| 7 — duplicated helpers and timers | [copy flash timers](copied-flash-timers-have-private-copies.md), [one-second clocks](one-second-clocks-have-private-intervals.md), [math panels](fixed-font-math-panel-duplicates.md), [token counts](duplicate-token-count-formatters.md), [search highlight](transcript-search-highlight-duplicates-find-engine.md), [atomic writes](atomic-file-writes-have-many-private-copies.md), [process groups](process-group-signalling-copies.md), [replay bucket swap](replay-bucket-swap-is-a-per-session-interval.md) |
+| 8 — test speed and platform coverage | [CI platform holes](ci-platform-coverage-holes.md) |
+| 11 — diagnosed correctness fixes | About twelve, listed in the plan |
+
+## Judgments kept from 2026-09-14
+
+These 53 rows were judged on 2026-09-14. Entries that closed since are removed.
+Rows marked "Narrowed 2026-12-24" were rechecked; the rest were not, and "checked
+now" in a row means September.
+
+**High** impact prevents loss, wrong content, crashes or blocked work; **Medium**
+improves a recurring interaction; **Low** is an uncommon edge or polish; **Dev**
+affects developers and CI. Scope is **S** (one mechanism), **M** (several related
+boundaries) or **L** (migration, several providers or broad lifecycle work).
+
+### Bounded enough to implement
+
+| Entry | Impact | Scope | Evidence | Success condition or next step |
 | --- | --- | --- | --- | --- |
-| Settings search confirmation — closed | Medium | S–M | Fixed; 57 focused tests and three browser cases pass | Webhook URL saves with Enter directly in results; immediate theme controls remain operable; background navigation preserves selection and control clicks. Native label activation targets the checkbox. |
-| Scanner writes after disposal — closed | Medium / Dev | S–M | Fixed; real app disposal regression and 17 related tests pass | Disposal awaits the active snapshot write, drops queued snapshots and rejects subsequent scans. Evidence: `packages/server/test/projects/scanner-shutdown.test.ts`. |
 | [Vocabulary live arrival](vocabulary-learning-has-no-live-tail.md) | Medium | M | Missing feed located; replay-only observe caller checked now | With look-back zero and no browser watching, finalized arrivals update both selections; later replay does not double count; deltas and disabled collection do not count. |
-| [Vocabulary catalog scan scheduling](speech-vocabulary-scan-per-catalog-publication.md) | Medium, scale-dependent | M | Repeated whole-catalog work located | An unchanged publication does bounded work; one changed session does not scan all sessions; learning still converges. Measure work counts and user-visible cost before claiming a speedup. |
 | [Slow-request presentation](client-requests-have-no-deadline.md) | Medium | M | Request deadline already exists; remaining presentation is concrete | Delayed responses show an explanatory waiting state and usable retry; stale responses cannot replace newer results; deadline errors are distinguished. Choose one shared presentation owner. |
 | [Instruction discovery in private harness homes](sandbox-harness-instruction-read-access.md) | High for sandbox users | M | Omitted bootstrap entries located | Real sandboxed Claude/Codex discovers global and project instructions, including symlinks, while outside writes remain denied. Native harness behavior is part of acceptance. |
-| [Speech storage placement signal](vocabulary-scratch-placement-is-never-surfaced.md) | High on network homes | M | Placement changed; remaining warning contract is explicit | A vocabulary storage problem reaches the existing placement banner with the correct reason, without duplicate banners; verify actual database behavior before adding a refusal. Separate from migration UI. |
+| [Speech storage placement signal](vocabulary-scratch-placement-is-never-surfaced.md) | High on network homes | M | Narrowed 2026-12-24: the files now always live in the data directory; only the warning is missing | A vocabulary storage problem reaches the existing placement banner with the correct reason, without duplicate banners; verify actual database behavior before adding a refusal. Separate from migration UI. |
 | [Sessions saved under a link's spelling](link-spelled-projects-saved-before-path-resolution.md) | Medium; confined to sessions saved under a link before 2026-11-14 or kept there on purpose | M | Narrowed 2026-11-14: a project is now the folder its path names ([project paths](../topics/project-paths.md)), verified with real Claude and Codex on macOS and the sandbox characterization on Linux. Link-saved sessions still resume through the link, Claude still shows a second card for them, and their link project page is 404 while the link is missing. | A link-saved session resumes in the folder it ran in; one card per folder; the link project page lists its sessions without the folder. Extend the refusal for a missing folder to automatic resumes. |
 
-## Concrete gaps that need diagnosis, a boundary decision, or a larger slice
+### Need diagnosis, a decision or a larger slice
 
-These remain active gaps. High impact does not make the proposed implementation
-straightforward. The next step deliberately distinguishes investigation from closure.
-
-| Entry | Impact | Scope | Evidence / blocker | Next step and eventual success condition |
+| Entry | Impact | Scope | Evidence | Success condition or next step |
 | --- | --- | --- | --- | --- |
 | [Zero-match search rows](conversation-view-zero-match-grep.md) | Medium | Uncertain | Checked now: Codex no-match normalization already succeeds; ordinary completed tools already fold into activity | Capture the affected tool result and media classification. No-match search must fold without a spurious image; genuine failures and intentional commentary must remain visible. |
 | [Grok live duplicate output](grok-live-assistant-double-echo.md) | High | M, uncertain | Checked now: live/replay first-event identity exists; sampled project transcripts do not support an empty-chunk mismatch | Capture both duplicate identities and compare their buffering boundaries through live output, backfill and reload. Do not substitute approximate content deduplication for the missing cause. |
@@ -74,7 +82,7 @@ straightforward. The next step deliberately distinguishes investigation from clo
 | [Long-session motion recurrence](long-session-old-content-motion-recurrence.md) | Medium | M | Several proved causes fixed; trim-paint candidate unproved | Real-browser compaction-prefix trim and reattach show no intermediate painted jump or old-row reinsertion; distinguish data from geometry. |
 | [Reload banner/control overlap](reload-banner-overlaps-delivery-during-width-transition.md) | Medium | S–M | Observed, exact width trigger not reliable | Sweep the sidebar-hide transition with frame geometry; banner never intersects visible send controls during transition or at rest. |
 | [Session worktree file links](session-worktree-file-links.md) | High | M–L | Exact 403/wrong-source reproduction | Verified session worktree opens exact bytes in raw and in-app viewers; no arbitrary sibling grant or same-relative-path substitution. Coordinate with source identity work. |
-| [Remote views use local files](remote-session-project-views-use-local-files.md) | High | L | Wrong source coordinate located | Divergent local/SSH trees prove every session-entered file/Git/media action reads the remote source or fails explicitly. Requires transport, authorization and capability design. |
+| [Retired SSH sessions open local files](remote-session-project-views-use-local-files.md) | Low; old transcripts only | S–M | Narrowed 2026-12-24 after SSH removal; located in code | A path in a retired SSH session renders as text or refuses with the host name; it never opens a same-path local file. |
 | [Global file-event fanout](global-activity-stream-file-fanout.md) | Medium–High at scale | L | Unfiltered fanout located | Define compatible subscriber interests, then measure serialization/bytes while preserving required updates for old and new clients. |
 | [Cold-store startup](sqlite-backed-cold-storage-startup.md) | High at scale | L | Reported startup cost; candidate store, not measured attribution | Measure startup owners, select one cold store, and prove bounded reads plus restart/interrupted-migration durability before extending migration scope. |
 | [Lower WebSocket admission](lower-websocket-message-admission.md) | High resource bound | L | Existing 100 MiB compatibility allowance | Finish the linked rollout decision; all direct/relay parsers enforce the lower limit while supported peers still transfer large content correctly. |
@@ -99,17 +107,14 @@ straightforward. The next step deliberately distinguishes investigation from clo
 | [CI platform holes](ci-platform-coverage-holes.md) | High release / Dev | L | Concrete coverage inventory; matrix cost/scope decision | Select platform-sensitive tests or cadence; actual native CI runs cover the chosen contract. Linux desktop/iOS scope is not implied by adding tests. |
 | [Windows validation baseline](windows-validation-baseline.md) | High release / Dev | L | Hundreds of recorded failures; mixed independent families | First split path-setup, ACL, database cleanup and checkout-format ownership; each needs native regressions, followed by a truthful full aggregate. |
 
-## Maintenance, duplicate and stale-entry handling
+### Test and maintenance reliability
 
-These are generally useful for reliable delivery, but their direct product
-impact is lower or unestablished. Do not buy green tests by hiding production
-failures, increasing every deadline, or suppressing diagnostics.
+Do not buy green tests by hiding production failures, raising every deadline or
+suppressing diagnostics.
 
-| Entry | Impact | Scope | Judgment | Success condition / next action |
+| Entry | Impact | Scope | Evidence | Success condition or next step |
 | --- | --- | --- | --- | --- |
 | [Readiness-check startup budget](project-queue-readiness-test-startup-budget.md) | Dev, recurring CI | S | Strong maintenance candidate; shared 100 ms budget checked now | Hung child is killed; successful reuse gets justified startup headroom and passes under supported suite load. Runtime deadline unchanged. |
-| Scratch-space tmpfs fixture — closed | Dev, host portability | S | Fixed; five tests pass | Filesystem-boundary fixture controls free space and filesystem type; accepted disk and rejected tmpfs overrides are covered without depending on the host mount. |
-| Second scratch-space report — closed | Same as preceding row | S | Same repair, not another work item | Duplicate incidents recorded on 2026-09-13 and 2026-09-14; both reports close with `packages/server/test/lib/scratchSpace.test.ts`. |
 | [Git-status suite timeouts](git-status-tests-timeout-under-suite-load.md) | Dev | M | Loaded failure, isolated pass | Record subprocess timing under supported concurrency; meaningful deadlines pass without hiding hung Git. |
 | [Completion watcher deadline](project-file-completion-watcher-test-deadline.md) | Dev | S–M | Loaded failure, isolated pass | Establish watcher readiness and observe the nested addition under suite load; no arbitrary sleep. |
 | [Multi-host setup deadline](multi-host-e2e-setup-timeout.md) | Dev | M | Repeated near-budget startup | Identify contention or justify startup budget; both legacy and mux harnesses reliably start and tear down under the declared workload. |
@@ -122,12 +127,10 @@ failures, increasing every deadline, or suppressing diagnostics.
 | [Dependency advisories](production-dependency-audit-advisories.md) | Low current exposure / Dev | M | Recorded unreachable paths; conditional revisit | Re-audit when the recorded trigger fires and verify consuming paths before upgrades. No new vulnerability verification performed here. |
 | [Proposal-topic placement](proposal-topics-bypass-sketches-companion.md) | Low / docs | M | Concrete doc-ownership inconsistency | Preserve approved decisions, move candidate mechanics and update all links; no product implementation implied. |
 
-## Moved to sketches
+## Sketches judged on 2026-09-14
 
-These are retained ideas, not discarded requirements. Promotion needs the
-specific decision or evidence below and a bounded acceptance test. A move does
-not revoke an earlier authorized direction; it distinguishes that direction
-from work ready for implementation.
+These are kept ideas, not discarded requirements. 25 of the 89 sketches were
+judged then. Promote one when the decision or evidence in the last column exists.
 
 | Entry | Potential impact | Scope | Why it is a sketch | What would make it actionable |
 | --- | --- | --- | --- | --- |
@@ -157,30 +160,11 @@ from work ready for implementation.
 | [Future sandbox schema delivery](sketches/ya-facility-schema-delivery.md) | Conditional only | M | Explicitly no current defect; stricter sandbox is hypothetical | Reopen only when an actual harness-denied schema cannot use the existing authorized delivery path. |
 | [Schedule management UI](sketches/yacron-scheduler.md) | Medium | M | Headless v0 Schedules exist; human CRUD, history and phone flows undesigned | Design the first-party-shaped UI over the v0 schedule operations; verify desktop and phone flows. |
 
-## Closed as already fixed
+## Keeping this current
 
-Removed the stale files after checking current implementation and existing
-regressions. The three relevant client test files passed all 67 tests on
-2026-09-14. This validates these specific closures, not the whole backlog.
-
-| Former entry | Fix / current evidence | Disposition |
-| --- | --- | --- |
-| `artifact-cli-tests-inherit-viewer-origin.md` | `f017501c3`; both launcher URL variables are reset and capture CLI tests pass | Closed; no additional fix needed. |
-| `artifact-browser-policy-warnings.md` | `9173cd5d8`; unsupported Bluetooth directive removed; capture tests cover host-policy notice handling | Closed. The intentional dedicated-origin sandbox pair remains; Chromium may still emit its generic notice, which is excluded from artifact-authored warnings. |
-| `public-share-revoke-empty-state-test.md` | `d1fa7492c`; removal assertion awaits the asynchronous effect; current full modal test file passes | Closed as a repaired test race; no claim of a new production revocation fix. |
-
-## Follow-through
-
-Prefer one selected entry per implementation pass. Record current reproduction,
-owning mechanism, scope, and its closure test before editing runtime code.
-Use the maintenance group when a failing gate blocks that pass; do not confuse
-a cheap fixture repair with a high-impact product improvement. Keep difficult
-incidents visible until evidence closes them, and promote sketches only after
-their decision or measurement prerequisite is satisfied.
-
-This pass checked current source for the artifact environment fix, the shared
-100 ms readiness fixture, the undefined banner variable, the replay-only
-vocabulary observe call, and the crash's named state setter. Other rows are
-document triage, not fresh reproductions, performance measurements, vendor
-audits, or security assessments. Existing recorded dates and limitations remain
-in the individual entries.
+- Reproduce a gap on current code before fixing it, and delete its entry in the
+  commit that fixes it ([lifecycle](README.md#lifecycle)).
+- Keep incidents and unfinished correctness work here even when diagnosis is
+  hard. Move proposals that need a design into [sketches](sketches/).
+- When a table row's gap closes, delete the row. Retake the counts at the next
+  review rather than on every change.
