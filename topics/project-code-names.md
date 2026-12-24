@@ -32,7 +32,8 @@ Status: **implemented.**
   wrapping within the card; editing the field clears it.
 - Code names are unique across the projects visible to one YA server. A
   generated value remains stable across project ordering and visible-session
-  changes, but is regenerated if another project's name introduces a generated
+  changes for as long as the project has a folder or sessions
+  ([project paths](project-paths.md#contract)), but is regenerated if another project's name introduces a generated
   prefix collision.
 - With short code names enabled, a session browser title uses `code:title` with
   no brackets or post-colon space, for example `yep:Improve tab titles`.

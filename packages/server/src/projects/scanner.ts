@@ -174,7 +174,7 @@ export class ProjectScanner {
   private eventBus: EventBus | undefined;
   private unsubscribeEventBus: (() => void) | null = null;
   private disposed = false;
-  private catalogProjects?: CatalogProjectSource;
+  readonly catalogProjects?: CatalogProjectSource;
   private joined?: {
     base: ProjectSnapshot | null;
     version: string;

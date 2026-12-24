@@ -5,6 +5,7 @@ import type { ProviderChildRelationshipService } from "../sessions/ProviderChild
 import { mergeCreationProjectCards } from "./creation-session-collections.js";
 import { mergeCreationSessionSummaries } from "../sessions/session-creation-view.js";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   isUrlProjectId,
   normalizeProjectCaption,
@@ -34,13 +35,16 @@ import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { limitedProjectPolicy } from "../auth/limitedProjectPolicy.js";
 import { launchProject } from "../projects/launch-project.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
+import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.js";
 import {
+  CLAUDE_PROJECTS_DIR,
   canonicalizeProjectPath,
   decodeProjectId,
   getProjectIdentityKey,
   getProjectName,
   isAbsolutePath,
   isDetachedProjectPath,
+  isPathGone,
 } from "../projects/paths.js";
 import { getDerivedProjectCaption } from "../projects/projectCaption.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -513,6 +517,64 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     });
   }
 
+  /**
+   * Leave out projects whose temporary folder was deleted, unless a session
+   * is still running there, and drop records that no longer name anything.
+   */
+  async function withoutVanishedTemporaryProjects(
+    projects: Project[],
+    activityCounts: Awaited<ReturnType<typeof getProjectActivityCounts>>,
+  ): Promise<Project[]> {
+    const metadata = deps.projectMetadataService;
+    if (!metadata) return projects;
+    const changed = await metadata.refreshVanishedTemporaryProjects(
+      projects.flatMap((project) => {
+        const counts = getActivityCountsForProject(activityCounts, project.id);
+        return counts.activeOwnedCount + counts.activeExternalCount
+          ? []
+          : [project.path];
+      }),
+    );
+    if (changed.length > 0) {
+      deps.scanner.invalidateCache();
+      publishProjectsChanged(changed);
+    }
+    pruneVanishedRecords(metadata, projects);
+    return projects.filter(
+      (project) => !metadata.isHiddenProjectPath(project.path),
+    );
+  }
+
+  /** One at a time and at most once a minute, after the list has its answer. */
+  let nextRecordPrune = 0;
+  function pruneVanishedRecords(
+    metadata: ProjectMetadataService,
+    listed: readonly Project[],
+  ): void {
+    const catalog = deps.scanner.catalogProjects?.peek();
+    if (!catalog?.complete || Date.now() < nextRecordPrune) return;
+    nextRecordPrune = Number.POSITIVE_INFINITY;
+    const withSessions = new Set(
+      [...listed, ...catalog.projects].map(({ path }) =>
+        getProjectIdentityKey(path),
+      ),
+    );
+    void metadata
+      .pruneVanishedProjects(
+        async (path) =>
+          withSessions.has(getProjectIdentityKey(path)) ||
+          !(await isPathGone(
+            join(CLAUDE_PROJECTS_DIR, claudeCwdProjectDirectory(path)),
+          )),
+      )
+      .catch((error: unknown) => {
+        console.warn("[Projects] Could not drop vanished records:", error);
+      })
+      .finally(() => {
+        nextRecordPrune = Date.now() + 60_000;
+      });
+  }
+
   // GET /api/projects - List all projects
   // Per route: `use("*")` here would also time every other router the app
   // mounts under `/api/projects`, session detail and streams among them.
@@ -522,13 +584,17 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       c.req.query("summaryMode") === "retained"
         ? await deps.scanner.readRetainedProjects()
         : undefined;
-    const rawProjects = (
+    const listedProjects = (
       retained?.projects ?? (await deps.scanner.listProjects())
     ).filter((project) => !isDetachedProjectPath(project.path));
     const activityCounts = await getProjectActivityCounts(
       deps.supervisor,
       deps.externalTracker,
       retained !== undefined,
+    );
+    const rawProjects = await withoutVanishedTemporaryProjects(
+      listedProjects,
+      activityCounts,
     );
     const codeNameByProjectId = await codeNamesForProjects(rawProjects);
     const [captionByProjectId, cardGroups] = await Promise.all(

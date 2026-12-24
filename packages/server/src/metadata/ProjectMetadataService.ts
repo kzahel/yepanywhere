@@ -15,6 +15,9 @@ import {
   encodeProjectId,
   getProjectIdentityKey,
   getProjectName,
+  isDetachedProjectPath,
+  isPathGone,
+  isTemporaryPath,
 } from "../projects/paths.js";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
@@ -113,6 +116,11 @@ export class ProjectMetadataService {
   private filePath: string;
   /** One identity per hidden project; invalidated when hidden membership changes. */
   private hiddenProjectIdentities?: Set<string>;
+  /**
+   * Temporary project folders found deleted, by identity. Kept in memory: a
+   * folder that returns shows its project again, and nothing accumulates.
+   */
+  private readonly vanishedTemporaryPaths = new Map<string, string>();
   /** One entry per registered/hidden owned project; reset on any state write/reload. */
   private projectOwnersByIdentity?: Map<string, string>;
   private writeState = createCoalescingSaver(() => this.doSave()).save;
@@ -483,8 +491,9 @@ export class ProjectMetadataService {
   }
 
   /**
-   * Check whether a project path is hidden using the same identity rules as
-   * project discovery.
+   * Check whether a project path is hidden, by the user or because its
+   * temporary folder was deleted, using the same identity rules as project
+   * discovery.
    */
   isHiddenProjectPath(projectPath: string): boolean {
     this.hiddenProjectIdentities ??= new Set(
@@ -492,7 +501,94 @@ export class ProjectMetadataService {
         getProjectIdentityKey(metadata.path),
       ),
     );
-    return this.hiddenProjectIdentities.has(getProjectIdentityKey(projectPath));
+    const identity = getProjectIdentityKey(projectPath);
+    return (
+      this.hiddenProjectIdentities.has(identity) ||
+      this.vanishedTemporaryPaths.has(identity)
+    );
+  }
+
+  /**
+   * Hide each of these projects whose folder was under a temporary directory
+   * and is gone, and show again any hidden this way whose folder returned.
+   * Returns the ids of the projects whose visibility changed.
+   */
+  async refreshVanishedTemporaryProjects(
+    projectPaths: readonly string[],
+  ): Promise<UrlProjectId[]> {
+    const candidates = new Map(this.vanishedTemporaryPaths);
+    for (const projectPath of projectPaths) {
+      if (isTemporaryPath(projectPath) && !isDetachedProjectPath(projectPath))
+        candidates.set(getProjectIdentityKey(projectPath), projectPath);
+    }
+    const changed: UrlProjectId[] = [];
+    await Promise.all(
+      [...candidates].map(async ([identity, projectPath]) => {
+        const gone = await isPathGone(projectPath);
+        if (gone === this.vanishedTemporaryPaths.has(identity)) return;
+        if (gone) this.vanishedTemporaryPaths.set(identity, projectPath);
+        else this.vanishedTemporaryPaths.delete(identity);
+        changed.push(encodeProjectId(projectPath));
+      }),
+    );
+    return changed;
+  }
+
+  /**
+   * Forget hidden-project records and code names whose folder is gone and
+   * which no session needs. Added projects keep theirs, as do hidden projects
+   * with an owner, whose record backs that user's access.
+   */
+  async pruneVanishedProjects(
+    hasSessions: (projectPath: string) => boolean | Promise<boolean>,
+  ): Promise<void> {
+    const unneeded = async (projectPath: string) =>
+      !(await hasSessions(projectPath)) && (await isPathGone(projectPath));
+    const added = new Set(
+      Object.values(this.state.projects).map(({ path }) =>
+        getProjectIdentityKey(path),
+      ),
+    );
+    const hidden = Object.entries(this.state.hiddenProjects ?? {}).filter(
+      ([, metadata]) => !metadata.ownerUsername,
+    );
+    const codeNames = Object.keys(this.state.projectCodeNames ?? {}).flatMap(
+      (projectId): Array<[string, string]> => {
+        const projectPath = decodeProjectId(projectId as UrlProjectId);
+        return added.has(getProjectIdentityKey(projectPath))
+          ? []
+          : [[projectId, projectPath]];
+      },
+    );
+    const [goneHidden, goneCodeNames] = await Promise.all([
+      Promise.all(
+        hidden.map(async ([id, record]) =>
+          (await unneeded(record.path)) ? [{ id, record }] : [],
+        ),
+      ),
+      Promise.all(
+        codeNames.map(async ([id, projectPath]) =>
+          (await unneeded(projectPath)) ? [id] : [],
+        ),
+      ),
+    ]);
+    let changed = false;
+    for (const { id, record } of goneHidden.flat()) {
+      // Hidden again, or shown, while its folder was being checked.
+      if (this.state.hiddenProjects?.[id] !== record) continue;
+      delete this.state.hiddenProjects[id];
+      this.hiddenProjectIdentities = undefined;
+      this.discoveryRevision++;
+      changed = true;
+    }
+    for (const id of goneCodeNames.flat()) {
+      if (this.isAddedProject(id) || !this.state.projectCodeNames?.[id])
+        continue;
+      delete this.state.projectCodeNames[id];
+      this.codeNamesReconciled = false;
+      changed = true;
+    }
+    if (changed) await this.save();
   }
 
   private async doSave(): Promise<void> {

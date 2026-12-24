@@ -295,6 +295,8 @@ describe("Projects Routes", () => {
           changedProjectIds: [],
         })),
         getProjectCaptionOverride: () => undefined,
+        refreshVanishedTemporaryProjects: async () => [],
+        isHiddenProjectPath: () => false,
       } as unknown as ProjectMetadataService,
     });
 
@@ -625,6 +627,8 @@ describe("Projects Routes", () => {
           changedProjectIds: [alpha.id, alpine.id],
         })),
         getProjectCaptionOverride: () => undefined,
+        refreshVanishedTemporaryProjects: async () => [],
+        isHiddenProjectPath: () => false,
       } as unknown as ProjectMetadataService,
       eventBus: { emit } as unknown as NonNullable<
         Parameters<typeof createProjectsRoutes>[0]["eventBus"]
@@ -646,14 +650,14 @@ describe("Projects Routes", () => {
       await metadata.initialize();
       const alpha = {
         ...createProject(),
-        id: toUrlProjectId("/tmp/alpha"),
-        path: "/tmp/alpha",
+        id: toUrlProjectId("/work/alpha"),
+        path: "/work/alpha",
         name: "Alpha",
       };
       const alpine = {
         ...createProject(),
-        id: toUrlProjectId("/tmp/alpine"),
-        path: "/tmp/alpine",
+        id: toUrlProjectId("/work/alpine"),
+        path: "/work/alpine",
         name: "Alpine",
       };
       let visibleProjects = [alpha];
@@ -691,6 +695,61 @@ describe("Projects Routes", () => {
           expect.objectContaining({ id: alpine.id, codeName: "alpi" }),
         ]),
       });
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves out a deleted temporary project unless a session runs there", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "ya-vanished-route-"));
+    try {
+      const metadata = new ProjectMetadataService({ dataDir });
+      await metadata.initialize();
+      const at = (name: string) => ({
+        ...createProject(),
+        id: toUrlProjectId(join(dataDir, name)),
+        path: join(dataDir, name),
+        name,
+      });
+      const probe = at("probe");
+      const running = at("running");
+      const invalidateCache = vi.fn();
+      const emit = vi.fn();
+      const routes = createProjectsRoutes({
+        scanner: {
+          listProjects: async () => [probe, running],
+          invalidateCache,
+        } as unknown as ProjectScanner,
+        readerFactory: vi.fn(),
+        projectMetadataService: metadata,
+        supervisor: {
+          getAllProcesses: () => [createProcess(running.id)],
+          getQueueInfo: () => [],
+        } as unknown as Parameters<
+          typeof createProjectsRoutes
+        >[0]["supervisor"],
+        eventBus: { emit } as unknown as NonNullable<
+          Parameters<typeof createProjectsRoutes>[0]["eventBus"]
+        >,
+      });
+      const names = async () => {
+        const body = (await (await routes.request("/")).json()) as {
+          projects: Project[];
+        };
+        return body.projects.map((project) => project.name);
+      };
+
+      expect(await names()).toEqual(["running"]);
+      expect(emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "projects-changed",
+          projectIds: [probe.id],
+        }),
+      );
+      expect(await names()).toEqual(["running"]);
+      expect(invalidateCache).toHaveBeenCalledTimes(1);
+      await mkdir(probe.path);
+      expect(await names()).toEqual(["probe", "running"]);
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }
@@ -870,6 +929,8 @@ describe("Projects Routes", () => {
         })),
         setProjectCodeName,
         getProjectCaptionOverride: () => undefined,
+        refreshVanishedTemporaryProjects: async () => [],
+        isHiddenProjectPath: () => false,
       } as unknown as ProjectMetadataService,
       eventBus: { emit } as unknown as NonNullable<
         Parameters<typeof createProjectsRoutes>[0]["eventBus"]

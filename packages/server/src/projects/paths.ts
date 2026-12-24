@@ -173,6 +173,27 @@ export function decodeProjectId(id: UrlProjectId): string {
   return Buffer.from(id, "base64url").toString("utf-8");
 }
 
+/** Whether a path is strictly inside a system temporary directory. */
+export function isTemporaryPath(path: string): boolean {
+  return [realTmpdir(), tmpdir(), ...(sep === "/" ? ["/tmp", "/var/tmp"] : [])]
+    .map((root) => (root.endsWith(sep) ? root : root + sep))
+    .some((root) => path.startsWith(root) && path.length > root.length);
+}
+
+/**
+ * Whether nothing is at this path. An unreadable or unreachable path is not
+ * known to be gone.
+ */
+export async function isPathGone(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return false;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
 export function isDetachedProjectPath(projectPath: string): boolean {
   // A backslash is a literal filename character on POSIX.
   const windows = sep === "\\";

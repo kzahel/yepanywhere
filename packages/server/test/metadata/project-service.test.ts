@@ -379,6 +379,66 @@ describe("ProjectMetadataService", () => {
       expect(reloaded.getMetadata(projectId)?.ownerUsername).toBe("archer");
     });
 
+    it("hides a deleted temporary project until its folder returns", async () => {
+      const gone = path.join(tempDir, "probe");
+      const kept = path.join(tempDir, "kept");
+      await fs.mkdir(kept);
+      const outside = "/nonexistent-ya-test/project";
+      expect(
+        await service.refreshVanishedTemporaryProjects([gone, kept, outside]),
+      ).toEqual([encodeProjectId(gone)]);
+      expect(service.isHiddenProjectPath(gone)).toBe(true);
+      expect(service.isHiddenProjectPath(kept)).toBe(false);
+      expect(service.isHiddenProjectPath(outside)).toBe(false);
+      expect(service.getAllHiddenProjects()).toEqual({});
+      expect(await service.refreshVanishedTemporaryProjects([])).toEqual([]);
+
+      await fs.mkdir(gone);
+      expect(await service.refreshVanishedTemporaryProjects([])).toEqual([
+        encodeProjectId(gone),
+      ]);
+      expect(service.isHiddenProjectPath(gone)).toBe(false);
+    });
+
+    it("forgets only vanished records that nothing needs", async () => {
+      const present = path.join(tempDir, "present");
+      await fs.mkdir(present);
+      const at = (name: string) => `/nonexistent-ya-test/${name}`;
+      const hide = (p: string) => service.hideProject(encodeProjectId(p), p);
+      const project = (p: string) => ({
+        id: encodeProjectId(p),
+        name: path.basename(p),
+      });
+      await service.addProject(encodeProjectId(at("added")), at("added"));
+      await service.addProject(
+        encodeProjectId(at("owned")),
+        at("owned"),
+        "archer",
+      );
+      for (const p of [at("probe"), at("transcript"), at("owned"), present])
+        await hide(p);
+      await service.ensureProjectCodeNames(
+        [at("oldcode"), at("livecode"), at("added"), present].map(project),
+      );
+
+      await service.pruneVanishedProjects(
+        (p) => p === at("transcript") || p === at("livecode"),
+      );
+
+      const reloaded = new ProjectMetadataService({ dataDir: tempDir });
+      await reloaded.initialize();
+      expect(
+        Object.values(reloaded.getAllHiddenProjects())
+          .map((record) => record.path)
+          .sort(),
+      ).toEqual([at("owned"), at("transcript"), present].sort());
+      const code = (p: string) =>
+        reloaded.getProjectCodeName(encodeProjectId(p));
+      expect(code(at("oldcode"))).toBeUndefined();
+      for (const p of [at("livecode"), at("added"), present])
+        expect(code(p)).toBeDefined();
+    });
+
     it("hides Windows project casing variants together", async () => {
       const addedPath = "C:/Users/kyle/Documents/webvam";
       const hiddenPath = "C:/Users/kyle/documents/webvam";

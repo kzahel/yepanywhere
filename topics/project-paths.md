@@ -56,6 +56,18 @@ afterward.
 - **Saved history does not need the folder.** Opening a saved session reads
   its transcript whether or not the project folder, or a link to it, still
   exists. A missing folder never makes a saved session "not found".
+- **A deleted temporary folder leaves the lists.** When a project's folder was
+  under the system temporary directory and is gone, the project and its
+  sessions leave the lists as if the project had been removed, unless a
+  session is still running there. Probes and tests leave many of these. It
+  returns when the folder does, and nothing is saved about it. A folder
+  missing anywhere else stays listed, since it may have moved or be on an
+  unmounted drive.
+- **Records of vanished projects are forgotten.** After a complete project
+  read, a removed-project record or code name is dropped when its folder is
+  gone, no session names it, and it was not added by hand. So deleting the
+  transcripts of unwanted sessions clears everything else YA kept for their
+  projects. A removed project with a limited user as owner keeps its record.
 - **Detached workspaces are recreated at launch.** Starting or resuming
   in the shared No project workspace or a limited user's private workspace
   recreates that same temporary directory if it was deleted, including for
