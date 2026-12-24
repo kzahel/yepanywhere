@@ -46,6 +46,7 @@ import {
   getSessionTranscriptCacheEnabled,
   recordLastSessionTranscriptBytes,
 } from "./useSessionPerformanceSettings";
+import { useSameIdStreamReplacement } from "./useSameIdStreamReplacement";
 import { getStreamingEnabled } from "./useStreamingEnabled";
 import { shouldRetainSessionScrollMemory } from "../lib/sessionScrollBehavior";
 import type { Message, SessionMetadata } from "../types";
@@ -86,7 +87,6 @@ import {
 export type SessionLoadResult = SessionDetailLoadCompleteResult;
 
 const DEFAULT_INITIAL_TAIL_TURNS = 20;
-const SAME_ID_STREAM_REPLACEMENT_DELAY_MS = 100;
 
 function isDocumentVisibleForScrollMemory(): boolean {
   return (
@@ -651,17 +651,6 @@ export function useSessionMessages(
     },
     [coordinator],
   );
-  const pendingStreamReplacementRef = useRef<{
-    message: Message;
-    timer: ReturnType<typeof setTimeout>;
-  } | null>(null);
-  const flushPendingStreamMessage = useCallback(() => {
-    const pending = pendingStreamReplacementRef.current;
-    if (!pending) return;
-    pendingStreamReplacementRef.current = null;
-    clearTimeout(pending.timer);
-    processStreamMessage(pending.message);
-  }, [processStreamMessage]);
 
   // Initial load. When a warm in-tab cache exists, the REST request is an
   // incremental refresh after the cached tail; merge that delta instead of
@@ -1090,48 +1079,8 @@ export function useSessionMessages(
     [dispatchSessionDetailAction],
   );
 
-  // Handle stream message event (with buffering)
-  const handleStreamMessageEvent = useCallback(
-    (incoming: Message) => {
-      const incomingId = getMessageId(incoming);
-      const pending = pendingStreamReplacementRef.current;
-      if (pending && getMessageId(pending.message) !== incomingId) {
-        flushPendingStreamMessage();
-      }
-
-      const currentMessages = coordinator.readSelected(
-        selectSessionDetailMessages,
-      );
-      const replacesPublishedMessage =
-        incoming._isStreaming !== true &&
-        incomingId.length > 0 &&
-        currentMessages?.some(
-          (message) => getMessageId(message) === incomingId,
-        ) === true;
-      if (replacesPublishedMessage) {
-        const currentPending = pendingStreamReplacementRef.current;
-        if (
-          currentPending &&
-          getMessageId(currentPending.message) === incomingId
-        ) {
-          currentPending.message = incoming;
-          return;
-        }
-        pendingStreamReplacementRef.current = {
-          message: incoming,
-          timer: setTimeout(
-            flushPendingStreamMessage,
-            SAME_ID_STREAM_REPLACEMENT_DELAY_MS,
-          ),
-        };
-        return;
-      }
-      coordinator.handleStreamMessage(incoming, processStreamMessage);
-    },
-    [coordinator, flushPendingStreamMessage, processStreamMessage],
-  );
-
-  useEffect(() => flushPendingStreamMessage, [flushPendingStreamMessage]);
+  const { flushPendingStreamMessage, handleStreamMessageEvent } =
+    useSameIdStreamReplacement(coordinator, processStreamMessage);
 
   // Register toolUse → agent mapping
   const registerToolUseAgent = useCallback(

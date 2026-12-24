@@ -5445,3 +5445,11 @@ its own commit.
   private `.claude.json` mount point. `hasErrorCode`, which both files need,
   moves to `utils/errorCode.ts` rather than back-importing. The per-state-key
   path functions stay with the state layout they mirror.
+- **Same-id stream replacement.** `useSessionMessages.ts` (1,540 to 1,489
+  lines) -> `hooks/useSameIdStreamReplacement.ts`: the held replacement
+  message, its 100 ms timer, the flush and the stream-message handler that
+  uses them. No other code read that ref. The hook is called where the
+  handler and its unmount effect stood, so effect order is unchanged; the
+  `coordinator` and `processStreamMessage` captures become its parameters.
+  The initial-load effect, metadata refresh and scroll memory stay: each
+  shares mutable refs with the rest of the hook.
