@@ -1,7 +1,7 @@
 /**
  * Parameterized tests for mock providers.
  *
- * Tests run against all provider types (Claude, Codex, Gemini) to ensure
+ * Tests run against all provider types (Claude, Codex, Grok, OpenCode) to ensure
  * consistent behavior across implementations.
  */
 

@@ -168,14 +168,14 @@ export function NewSessionOptionsPanel({
     off: t("promptSuggestionModeOff"),
     native: t("promptSuggestionModeNative"),
   };
-  const providerDescriptions: Record<ProviderName, string> = {
+  // Retired Gemini names stay in ProviderName for history but cannot launch.
+  const providerDescriptions: Partial<Record<ProviderName, string>> &
+    Record<Exclude<ProviderName, "gemini" | "gemini-acp">, string> = {
     claude: t("newSessionProviderDescriptionClaude"),
     "claude-gateway": t("newSessionProviderDescriptionClaudeGateway"),
     "claude-ollama": t("newSessionProviderDescriptionClaudeOllama"),
     codex: t("newSessionProviderDescriptionCodex"),
     "codex-oss": t("newSessionProviderDescriptionCodexOss"),
-    gemini: t("newSessionProviderDescriptionGemini"),
-    "gemini-acp": t("newSessionProviderDescriptionGeminiAcp"),
     antigravity: t("newSessionProviderDescriptionAntigravity"),
     grok: t("newSessionProviderDescriptionGrok"),
     opencode: t("newSessionProviderDescriptionOpenCode"),

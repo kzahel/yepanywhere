@@ -1475,8 +1475,6 @@
   "newSessionProviderDescriptionClaudeOllama": "Local models via Ollama",
   "newSessionProviderDescriptionCodex": "OpenAI",
   "newSessionProviderDescriptionCodexOss": "Open-source models via Codex",
-  "newSessionProviderDescriptionGemini": "Google",
-  "newSessionProviderDescriptionGeminiAcp": "Google via ACP",
   "newSessionProviderDescriptionAntigravity": "Google",
   "newSessionProviderDescriptionGrok": "xAI",
   "newSessionProviderDescriptionOpenCode": "OpenCode agent",

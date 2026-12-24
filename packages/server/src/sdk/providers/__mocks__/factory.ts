@@ -12,7 +12,6 @@ import {
   MockClaudeProvider,
 } from "./claude.js";
 import { MockCodexOSSProvider, MockCodexProvider } from "./codex.js";
-import { MockGeminiProvider } from "./gemini.js";
 import { MockGrokProvider } from "./grok.js";
 import { MockOpenCodeProvider } from "./opencode.js";
 import type {
@@ -39,10 +38,6 @@ export function createMockProvider(
       return new MockCodexProvider(config);
     case "codex-oss":
       return new MockCodexOSSProvider(config);
-    case "gemini":
-      return new MockGeminiProvider(config);
-    case "gemini-acp":
-      return new MockGeminiProvider(config);
     case "grok":
       return new MockGrokProvider(config);
     case "opencode":
@@ -64,7 +59,6 @@ export function createAllMockProviders(
   providers.set("claude-ollama", new MockClaudeOllamaProvider(config));
   providers.set("codex", new MockCodexProvider(config));
   providers.set("codex-oss", new MockCodexOSSProvider(config));
-  providers.set("gemini", new MockGeminiProvider(config));
   providers.set("grok", new MockGrokProvider(config));
   providers.set("opencode", new MockOpenCodeProvider(config));
   return providers;
@@ -89,7 +83,6 @@ export const MOCK_PROVIDER_TYPES: ProviderName[] = [
   "claude-ollama",
   "codex",
   "codex-oss",
-  "gemini",
   "grok",
   "opencode",
 ];

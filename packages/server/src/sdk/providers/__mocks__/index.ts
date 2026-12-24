@@ -41,14 +41,6 @@ export {
   createCodexErrorScenario,
 } from "./codex.js";
 export {
-  MockGeminiProvider,
-  MockGeminiACPProvider,
-  createGeminiScenario,
-  createGeminiToolScenario,
-  createGeminiThoughtsScenario,
-  createGeminiErrorScenario,
-} from "./gemini.js";
-export {
   MockOpenCodeProvider,
   createOpenCodeScenario,
   createOpenCodeToolScenario,
