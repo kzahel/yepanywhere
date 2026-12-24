@@ -572,7 +572,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
   // GET /api/inbox - Get prioritized inbox of sessions
   // Optional query param: projectId - filter to a single project
   routes.get("/", async (c) => {
-    const now = Date.now();
+    const requestedAt = Date.now();
     const filterProjectId = c.req.query("projectId");
     const hidden = c.req.query("includeHidden");
     const includeHidden = hidden === "1" || hidden === "true";
@@ -594,11 +594,14 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             accessibleProjectIds: accessibleProjectIdsForRequest(c),
             queueIds: [...activeProjectQueueSessionIds],
             includeHidden,
-            now,
+            now: requestedAt,
             includeCreators: relationships !== undefined,
           })
         : undefined;
     if (!retained) recordSessionListPhases(c, { legacyFallback: true });
+    // A shared retained read can select tiers later than this request began;
+    // filing its rows by an earlier clock would contradict `nextTransitionAt`.
+    const now = retained?.now ?? requestedAt;
     const allSessions: EnrichedInboxSession[] = retained
       ? retained.sessions
           .filter(

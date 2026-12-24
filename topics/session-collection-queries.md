@@ -72,7 +72,15 @@ Starred counts include archived rows as before; other population/unread counts
 exclude archived rows. Search normalizes each changed row with JavaScript's
 Unicode lowercase rules and searches the four existing fields in SQL.
 
-Inbox queries current time and current queue IDs on every request. Exclusive
+Identical list, sidebar and Inbox reads that are waiting their turn share one
+run. A read stops accepting callers when it starts, so nobody is answered from
+before they asked: a herd that keeps arriving during a run costs that run and
+one more. Reads that differ in principal grants, project, queue IDs, hidden-row
+visibility or creator visibility never share. Nothing is kept after delivery.
+
+Inbox queries current time and current queue IDs on every request. Waiting
+Inbox reads share only within one clock minute. The shared run selects tiers,
+and the response files them, at the latest caller's time. Exclusive
 attention, active/queued, recent, unread8h and unread24h tiers each return at
 most 20 rows. Attention is reserved for pending questions and tool approvals;
 cross-session delivery receipts remain row data without changing selection.

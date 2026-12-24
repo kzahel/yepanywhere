@@ -1,4 +1,8 @@
-import { getLogger } from "../logging/logger.js";
+import {
+  reportRetainedQueryFallback,
+  reportRetainedQueryTiming,
+  type RetainedQueryOperation,
+} from "./retained-query-diagnostics.js";
 import {
   projectCardMembership,
   type ProjectCardGroup,
@@ -104,10 +108,17 @@ export async function readProjectCardGroups(
     return await retainedSessionQuery(service, deps).projectCards(projectId);
   } catch (err) {
     if (deps.signal?.aborted || service.querySignal.aborted) return new Map();
-    getLogger().debug({ err }, "Project card index unavailable");
+    reportRetainedQueryFallback("project_cards_from_saved_creations", err);
     return savedProjectCardGroups(metadata, projectId);
   }
 }
+
+/**
+ * Waiting Inbox reads share a run only within one clock bucket, evaluated at
+ * the latest caller's time. It divides a UTC day, so no run spans two archive
+ * cutoffs, and a caller with a distant clock always gets its own run.
+ */
+const INBOX_CLOCK_BUCKET_MS = 60_000;
 
 /** Private projection data is stripped before ordinary session lists leave. */
 type StoredCollectionItem = GlobalSessionItem & {
@@ -133,8 +144,11 @@ export class RetainedSessionQuery {
   /** Identical list reads still waiting their turn on `chain`, by request. */
   private readonly waitingReads = new Map<
     string,
-    { task: Promise<unknown>; relationships: unknown }
+    { task?: Promise<unknown>; relationships: unknown; now: number }
   >();
+  /** The running query's synchronization cost; runs never overlap. */
+  private synchronizeMs = 0;
+  private rebuilt = false;
   /** Whether every committed creator fact is in the index. */
   private creatorsCurrent = false;
   private disposed = false;
@@ -191,7 +205,9 @@ export class RetainedSessionQuery {
       const dirty = (id: string) => {
         try {
           this.sql.markDirty(id);
-        } catch {
+        } catch (error) {
+          if (!this.overflow)
+            reportRetainedQueryFallback("dirty_mark_failed", error);
           this.overflow = true;
         }
       };
@@ -214,17 +230,35 @@ export class RetainedSessionQuery {
       throw error;
     }
   }
-  private run<T>(read: () => Promise<T>): Promise<T> {
+  private run<T>(
+    operation: RetainedQueryOperation,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    const queuedAt = performance.now();
     const task = this.chain.then(async () => {
       this.service.querySignal.throwIfAborted();
       this.deps.signal?.throwIfAborted();
       if (this.disposed) throw new Error("Collection query owner retired");
+      const startedAt = performance.now();
+      let failed = false;
+      this.synchronizeMs = 0;
+      this.rebuilt = false;
       try {
         return await read();
       } catch (error) {
+        failed = true;
         this.token = undefined;
         this.projectRows = undefined;
         throw error;
+      } finally {
+        reportRetainedQueryTiming({
+          operation,
+          durationMs: performance.now() - startedAt,
+          queuedMs: startedAt - queuedAt,
+          synchronizeMs: this.synchronizeMs,
+          rebuilt: this.rebuilt,
+          failed,
+        });
       }
     });
     this.chain = task.then(
@@ -237,25 +271,36 @@ export class RetainedSessionQuery {
    * Share one run among identical list reads that are waiting their turn, so
    * a reconnect herd asking for the same view computes it once. A read leaves
    * the waiting set when it starts: every caller's answer is computed after
-   * that caller asked, and nothing is retained once it is delivered.
+   * that caller asked, and nothing is retained once it is delivered. A herd
+   * that keeps arriving during a run therefore costs that run and one more.
+   * `read` receives the latest `now` among the callers it answers.
    */
   private runShared<T>(
+    operation: RetainedQueryOperation,
     request: string,
     relationships: unknown,
-    read: () => Promise<T>,
+    read: (now: number) => Promise<T>,
+    now = 0,
   ): Promise<T> {
     const waiting = this.waitingReads.get(request);
-    if (waiting && waiting.relationships === relationships)
+    if (waiting?.task && waiting.relationships === relationships) {
+      waiting.now = Math.max(waiting.now, now);
       return waiting.task as Promise<T>;
+    }
+    const entry: { task?: Promise<T>; relationships: unknown; now: number } = {
+      relationships,
+      now,
+    };
     const started = () => {
-      if (this.waitingReads.get(request)?.task === task)
+      if (this.waitingReads.get(request) === entry)
         this.waitingReads.delete(request);
     };
-    const task: Promise<T> = this.run(() => {
+    const task = this.run(operation, () => {
       started();
-      return read();
+      return read(entry.now);
     });
-    this.waitingReads.set(request, { task, relationships });
+    entry.task = task;
+    this.waitingReads.set(request, entry);
     // A retired or aborted owner rejects before the read starts.
     task.catch(started);
     return task;
@@ -268,6 +313,14 @@ export class RetainedSessionQuery {
     return value !== undefined && Number.isFinite(value) ? value : undefined;
   }
   private async synchronize(now: number, scheduleDiscovery = true) {
+    const startedAt = performance.now();
+    try {
+      await this.synchronizeIndex(now, scheduleDiscovery);
+    } finally {
+      this.synchronizeMs += performance.now() - startedAt;
+    }
+  }
+  private async synchronizeIndex(now: number, scheduleDiscovery: boolean) {
     if (this.needsRestoreIndexes) {
       this.needsRestoreIndexes = false;
       await this.sql.finishReplacement(this.service.querySignal);
@@ -281,6 +334,7 @@ export class RetainedSessionQuery {
     );
     this.service.querySignal.throwIfAborted();
     const full = changes.full;
+    if (full) this.rebuilt = true;
     const affected = new Set<string>();
     this.overflow = false;
     for (const id of this.sql.dirty()) affected.add(id);
@@ -685,12 +739,12 @@ export class RetainedSessionQuery {
     } catch (err) {
       this.service.querySignal.throwIfAborted();
       this.creatorsCurrent = false;
-      getLogger().warn({ err }, "Session creator index unavailable");
+      reportRetainedQueryFallback("lineage_withheld", err);
       return true;
     }
   }
   projectCards(projectId?: string) {
-    return this.run(async () => {
+    return this.run("project_cards", async () => {
       // Card membership has no live-process, unread or archive-clock overlay.
       const token = this.token;
       if (
@@ -776,7 +830,7 @@ export class RetainedSessionQuery {
     }
   }
   recentVisits(ids: readonly string[]) {
-    return this.run(async () => {
+    return this.run("recent_visits", async () => {
       // Visit metadata is read directly.
       await this.synchronizeSources();
       return {
@@ -786,7 +840,7 @@ export class RetainedSessionQuery {
     });
   }
   apiStatus() {
-    return this.run(async () => {
+    return this.run("api_status", async () => {
       await this.synchronizeSources();
       return this.catalog(true);
     });
@@ -796,7 +850,7 @@ export class RetainedSessionQuery {
     owned: () => readonly ApiSession[],
     signal?: AbortSignal,
   ) {
-    return this.run(async () => {
+    return this.run("api_page", async () => {
       signal?.throwIfAborted();
       await this.synchronizeSources(true);
       signal?.throwIfAborted();
@@ -885,6 +939,7 @@ export class RetainedSessionQuery {
     includeCreators = false,
   ) {
     return this.runShared(
+      "page",
       JSON.stringify(["page", query, includeCreators]),
       relationships,
       async () => {
@@ -906,7 +961,7 @@ export class RetainedSessionQuery {
       accessibleProjectIds,
       includeCreators,
     ]);
-    return this.runShared(request, relationships, async () => {
+    return this.runShared("sidebar", request, relationships, async () => {
       const start = performance.now();
       await this.synchronize(Date.now());
       const synchronized = performance.now();
@@ -955,7 +1010,7 @@ export class RetainedSessionQuery {
       items: readonly GlobalSessionItem[],
     ) => readonly GlobalSessionItem[],
   ) {
-    return this.run(async () => {
+    return this.run("all", async () => {
       await this.synchronize(Date.now());
       const result = this.pageResult({
         limit: Number.MAX_SAFE_INTEGER - 1,
@@ -980,6 +1035,7 @@ export class RetainedSessionQuery {
       return result;
     });
   }
+  /** Tiers are selected at the returned `now`, never before the caller's own. */
   inbox(options: {
     projectId?: string;
     accessibleProjectIds?: readonly string[];
@@ -989,8 +1045,19 @@ export class RetainedSessionQuery {
     /** The caller's principal decision; the index itself holds every creator. */
     includeCreators?: boolean;
   }) {
-    return this.run(async () => {
-      await this.synchronize(options.now);
+    // Everything that selects or shapes rows, so no two grants, queues or
+    // visibility choices can meet in one run.
+    const request = JSON.stringify([
+      "inbox",
+      options.projectId,
+      options.accessibleProjectIds,
+      options.queueIds,
+      Boolean(options.includeHidden),
+      Boolean(options.includeCreators),
+      Math.floor(options.now / INBOX_CLOCK_BUCKET_MS),
+    ]);
+    const read = async (now: number) => {
+      await this.synchronize(now);
       const query = {
         filterProjectId: options.projectId,
         accessibleProjectIds: options.accessibleProjectIds,
@@ -1024,21 +1091,17 @@ export class RetainedSessionQuery {
         ...activeRows,
         ...this.sql.select(query, `${none} AND updated_ms>=?`, [
           queue,
-          options.now - 30 * 60_000,
+          now - 30 * 60_000,
         ]),
         ...this.sql.select(
           query,
           `${none} AND unread=1 AND updated_ms<? AND updated_ms>=?`,
-          [queue, options.now - 30 * 60_000, options.now - 8 * 60 * 60_000],
+          [queue, now - 30 * 60_000, now - 8 * 60 * 60_000],
         ),
         ...this.sql.select(
           query,
           `${none} AND unread=1 AND updated_ms<? AND updated_ms>=?`,
-          [
-            queue,
-            options.now - 8 * 60 * 60_000,
-            options.now - 24 * 60 * 60_000,
-          ],
+          [queue, now - 8 * 60 * 60_000, now - 24 * 60 * 60_000],
         ),
       ];
       // These rows are the route's final tiers: selection already applied its
@@ -1072,7 +1135,7 @@ export class RetainedSessionQuery {
             accessibleProjectIds: options.accessibleProjectIds,
           });
           const tier = this.sql.nextTransition(
-            options.now,
+            now,
             [1_800_000, 28_800_000, 86_400_000],
             projects,
           );
@@ -1083,8 +1146,10 @@ export class RetainedSessionQuery {
               ? tier
               : Math.min(tier, archive);
         })(),
+        now,
       };
-    });
+    };
+    return this.runShared("inbox", request, undefined, read, options.now);
   }
   dispose() {
     if (this.disposed) return;

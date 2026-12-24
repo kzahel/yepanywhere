@@ -403,6 +403,13 @@ These `warn` events mark work of 250 ms or more, and answers served from less
 than the complete index. They carry counts, durations and bounded error codes,
 never paths, session ids or error messages.
 
+- `retained_query_slow`: one query on the shared retained index. `operation`
+  names it. `queuedMs` is time behind earlier queries and does not count toward
+  the threshold; `synchronizeMs` is the share spent bringing the index up to
+  date, and `rebuilt` says whether that was a complete rebuild.
+- `retained_query_fallback`: `project_cards_from_saved_creations` (card counts
+  without the index), `lineage_withheld` (Inbox rows without creator lineage),
+  or `dirty_mark_failed` (the next read rebuilds the index).
 - `project_scanner_slow`: one project discovery, excluding `observeMs`, the time
   spent waiting for watcher startup. `handoverDiscards` counts consecutive
   discoveries discarded because a session file changed while they ran, up to

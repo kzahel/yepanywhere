@@ -28,7 +28,11 @@ import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
-import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
+import {
+  readProjectCardGroups,
+  retainedSessionQuery,
+} from "../../src/services/retained-session-query.js";
+import { getLogger } from "../../src/logging/logger.js";
 import { productionApiSources } from "../../src/core-api/production-sources.js";
 import { CoreApi } from "../../src/core-api/service.js";
 import type { ApiSession } from "../../src/core-api/contracts.js";
@@ -468,6 +472,57 @@ it("computes identical waiting list reads once and a later read afresh", async (
   expect(
     later.sessions.find((s: { id: string }) => s.id === f.id(2)).isStarred,
   ).toBe(true);
+});
+
+it("warns about slow and fallback queries without naming paths", async () => {
+  const f = await fixture(8);
+  await f.get();
+  const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+  const events = () =>
+    warn.mock.calls.map(([fields]) => fields as unknown as { event?: string });
+  await f.get();
+  expect(events()).toEqual([]);
+
+  const now = performance.now.bind(performance);
+  let elapsed = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const readChanges = f.collections.readChanges.bind(f.collections);
+  vi.spyOn(f.collections, "readChanges").mockImplementationOnce(
+    async (...args) => {
+      elapsed += 60_000;
+      return readChanges(...args);
+    },
+  );
+  await f.getInbox();
+  expect(events()).toContainEqual(
+    expect.objectContaining({
+      event: "retained_query_slow",
+      operation: "inbox",
+      rebuilt: false,
+      failed: false,
+    }),
+  );
+
+  warn.mockClear();
+  const deps = { ...f.deps, sessionMetadataService: f.metadata };
+  vi.spyOn(f.metadata.creations, "hasRecords", "get").mockReturnValue(true);
+  vi.spyOn(
+    retainedSessionQuery(f.collections, deps),
+    "projectCards",
+  ).mockRejectedValue(
+    Object.assign(new Error(`unable to open ${f.directory}`), {
+      code: "SQLITE_CANTOPEN",
+    }),
+  );
+  await readProjectCardGroups(f.collections, deps);
+  expect(events()).toEqual([
+    expect.objectContaining({
+      event: "retained_query_fallback",
+      fallback: "project_cards_from_saved_creations",
+      errorCode: "SQLITE_CANTOPEN",
+    }),
+  ]);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(f.directory);
 });
 
 it("leaves a live session's row alone on a read that projects it unchanged", async () => {
