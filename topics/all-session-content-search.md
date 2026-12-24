@@ -420,7 +420,15 @@ raising it admits queued work without restarting the scan. Initial admission
 orders eligible sessions by descending last modification/activity time, rotating
 eligible sessions after each batch so a long transcript cannot starve later
 matches. The server admits at most 64 concurrent requests; identical
-in-flight native reads join one computation. There is no
+in-flight native reads join one computation. A request whose client leaves is
+answered 499 and frees its place among those 64 immediately, without waiting
+for the read or filtering its result. A shared batch read continues while any
+request still waits for it, and stops when the last one leaves or after 30
+seconds, whichever comes first. A stopped read is never joined: a request
+arriving while it winds down starts its own. Unfinished reads, including ones
+still stopping, hold 64 slots of their own, so departed requests cannot admit
+unlimited overlapping reads. A new read queues for a slot within its own
+30-second limit. There is no
 persistent search job or transcript cache between requests. Legacy or manual
 requests for unsupported providers return an explicit unavailable result rather
 than a complete empty transcript result. The server decides that from the
@@ -429,8 +437,8 @@ the advertised list is still searched when its resolved reader reads bounded
 turns; `supportsBoundedTurnSearch` stays the advertised hint clients pre-exclude
 with. Resolving the reader needs the session's project, so an unresolvable
 project answers 404 as it does for any other request on that session.
-A stopped client produces no further batches; a shared in-flight batch is
-bounded by its record/byte limits and timeout.
+A stopped client produces no further batches. A batch other clients still want
+is bounded by its record/byte limits and timeout.
 
 Older servers retain their own lower admission cap and busy/retry response.
 The slider uses the existing request protocol and adds no required field,
@@ -448,8 +456,9 @@ A hidden document or page-hide event suspends content acquisition and aborts
 the client's outstanding requests. Matches, coverage and cursors remain in
 memory; summary changes coalesce while hidden. Visibility or page-show resumes
 only unfinished and changed eligible sessions. Navigation/unmount permanently
-stops that page's search. An already accepted shared server batch may finish
-within its existing bounds, but a hidden or closed page requests no successor.
+stops that page's search. An already accepted server batch stops unless
+another client still waits for it, and a hidden or closed page requests no
+successor.
 
 The existing source activity subscription supplies catalog and new-session
 changes. Search has one eligible session-ID set, reconciled before scheduling:
@@ -493,7 +502,8 @@ the wire contract; no TTL, request field or new capability is promised here.
 the configured batch slots (default four); the stateless server limits concurrent requests to 64 and
 shares identical in-flight reads, but has no viewer/needle ownership guard.
 Independent windows have independent client pools. Client cancellation stops
-successor pulls; an accepted shared read may finish within its timeout. Thus
+successor pulls, and an accepted read once no request waits for it; a read
+shared with another window continues within its timeout. Thus
 the current batch ceiling is not proof of the requested one-needle invariant.
 The [acquisition gap](../gaps/all-sessions-search-index.md) tracks this work.
 

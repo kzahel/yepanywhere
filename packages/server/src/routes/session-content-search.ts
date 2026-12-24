@@ -73,7 +73,7 @@ export function createSessionContentSearchRoutes(
     perOwner: Number.POSITIVE_INFINITY,
   });
   let active = 0;
-  let filteringSkipped = 0;
+  let requestsAbandoned = 0;
 
   const readBatch = async (
     read: (signal: AbortSignal) => Promise<IssueTextBatch>,
@@ -284,10 +284,10 @@ export function createSessionContentSearchRoutes(
       } satisfies SessionContentSearchBatch);
     } catch (error) {
       if (!signal.aborted) throw error;
-      filteringSkipped++;
+      requestsAbandoned++;
       const { stoppedWork, inFlight } = reads.getStats();
       getLogger().debug(
-        { readsStopped: stoppedWork, filteringSkipped, liveReads: inFlight },
+        { readsStopped: stoppedWork, requestsAbandoned, liveReads: inFlight },
         "CONTENT_SEARCH: request abandoned",
       );
       return new Response(null, { status: 499 });
