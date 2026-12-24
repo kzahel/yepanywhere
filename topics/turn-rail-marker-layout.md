@@ -99,7 +99,7 @@ dash, dot, hit target, and preview label all use it, so they stay aligned.
 ## Config visibility
 
 `MARKER_SPREAD_PX`, `MARKER_HIT_MIN_PX`, `MARKER_HIT_MAX_PX` are internal tuning
-constants in `UserTurnNavigator.tsx`, **not** user-facing settings. If a setting
+constants in `userTurnRailLayout.ts`, **not** user-facing settings. If a setting
 is ever wanted, expose `MARKER_SPREAD_PX` (0 → max) as the one knob.
 
 ## Transcript content clearance

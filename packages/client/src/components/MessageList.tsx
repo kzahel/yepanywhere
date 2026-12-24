@@ -185,9 +185,9 @@ import {
 } from "./TranscriptTimelineEntries";
 import {
   UserTurnNavigator,
-  type UserTurnNavAnchor,
   type UserTurnNavMotionCue,
 } from "./UserTurnNavigator";
+import type { UserTurnNavAnchor } from "./userTurnRailLayout";
 import { Badge } from "./ui/Badge";
 import { Banner } from "./ui/Banner";
 import { Button, ButtonBase } from "./ui/Button";

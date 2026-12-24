@@ -47,10 +47,8 @@ import {
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
 import type { GetSessionResult } from "../lib/sourceRuntime";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
-import type {
-  UserTurnNavAnchor,
-  UserTurnNavSearchState,
-} from "../components/UserTurnNavigator";
+import type { UserTurnNavSearchState } from "../components/UserTurnNavigator";
+import type { UserTurnNavAnchor } from "../components/userTurnRailLayout";
 import styles from "./useMessageListIsearch.module.css";
 
 const SEARCH_ARROW_REPEAT_DELAY_MS = 150;

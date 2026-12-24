@@ -27,9 +27,6 @@
     "packages/client/src/components/NewSessionForm.tsx": {
       "maxLines": 2659
     },
-    "packages/client/src/components/UserTurnNavigator.tsx": {
-      "maxLines": 1562
-    },
     "packages/client/src/hooks/useSession.ts": {
       "maxLines": 2532
     },

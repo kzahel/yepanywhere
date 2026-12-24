@@ -5459,3 +5459,15 @@ its own commit.
   API. `nativeResponseBodies.ts` used three of these without the protocol
   class and now imports them directly. Request correlation, subscriptions,
   streamed bodies and uploads stay in the class.
+- **Turn rail layout.** `UserTurnNavigator.tsx` (1,562 to 1,308 lines) ->
+  `components/userTurnRailLayout.ts`: the anchor, marker and layout types, the
+  marker tuning constants, minimum-gap spreading, the active-marker rule and
+  the measurement and scroll updates. `MessageList.tsx` and
+  `useMessageListIsearch.tsx` import the anchor type from it. Preview label
+  placement and rendering, pointer handling and the notch menu stay in the
+  component, which imports the layout's `clamp`.
+
+Verification: Tier 1 per slice (package typecheck, exact-file format, focused
+tests), then root lint, format check and typecheck after the last one. The
+full unit and browser suites and the SDK E2E extra for the stream slice run
+once before merge. The Linux-only sandbox cases skip on macOS and run in CI.
