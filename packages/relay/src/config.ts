@@ -15,7 +15,7 @@ import {
   type RelaySecurityAlertConfig,
 } from "./security-alerts.js";
 
-export interface RelayTelemetryRuntimeConfig {
+interface RelayTelemetryRuntimeConfig {
   enabled: boolean;
   eventsDir: string;
   nodeId: string;

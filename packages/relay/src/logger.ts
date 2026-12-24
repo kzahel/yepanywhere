@@ -5,7 +5,7 @@ import pino from "pino";
 /**
  * Valid log levels.
  */
-export const LOG_LEVELS = [
+const LOG_LEVELS = [
   "trace",
   "debug",
   "info",

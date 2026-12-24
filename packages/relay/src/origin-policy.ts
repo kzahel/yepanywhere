@@ -5,21 +5,19 @@ export const DEFAULT_RELAY_ALLOWED_ORIGINS = [
   "chrome-extension://dgeameddpnggdeenoekpiaacfghdodch",
 ] as const;
 
-export interface ExactRelayOriginRule {
+interface ExactRelayOriginRule {
   type: "exact";
   origin: string;
 }
 
-export interface WildcardRelayOriginRule {
+interface WildcardRelayOriginRule {
   type: "wildcard-subdomain";
   protocol: "http:" | "https:";
   hostnameSuffix: string;
   port: string;
 }
 
-export type RelayAllowedOriginRule =
-  | ExactRelayOriginRule
-  | WildcardRelayOriginRule;
+type RelayAllowedOriginRule = ExactRelayOriginRule | WildcardRelayOriginRule;
 
 export interface RelayAllowedOriginPolicy {
   allowAll: boolean;

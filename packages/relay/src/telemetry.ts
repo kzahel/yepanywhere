@@ -13,7 +13,7 @@ export interface RelayTelemetryConfig {
   sampleIntervalMs: number;
 }
 
-export interface RelayTelemetryStatus {
+interface RelayTelemetryStatus {
   enabled: boolean;
   eventsDir: string | null;
   currentDate: string | null;
@@ -22,7 +22,7 @@ export interface RelayTelemetryStatus {
   sampleIntervalMs: number | null;
 }
 
-export interface RelayConnectionSnapshot {
+interface RelayConnectionSnapshot {
   waiting: number;
   pairs: number;
   registered: number;

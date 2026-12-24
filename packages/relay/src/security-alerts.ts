@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Logger } from "pino";
 
-export type RelaySecurityAlertReason =
+type RelaySecurityAlertReason =
   | "unauthenticated_connection_cap"
   | "mux_rate_limited"
   | "mux_circuit_limit"
@@ -25,7 +25,7 @@ export interface RelaySecurityAlertConfig {
   webhookUrl: string | null;
 }
 
-export interface RelaySecurityAlertRecord {
+interface RelaySecurityAlertRecord {
   timestamp: string;
   reason: RelaySecurityAlertReason;
   clientIp: string;
@@ -34,7 +34,7 @@ export interface RelaySecurityAlertRecord {
   detail?: string;
 }
 
-export interface RelaySecurityAlertInput {
+interface RelaySecurityAlertInput {
   reason: RelaySecurityAlertReason;
   clientIp: string;
   username?: string;

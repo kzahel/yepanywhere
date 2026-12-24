@@ -9,7 +9,7 @@ export type PushIntent = (typeof PUSH_INTENTS)[number];
 
 export const PUSH_TARGET_KINDS = ["fid", "registration_token"] as const;
 
-export type PushTargetKind = (typeof PUSH_TARGET_KINDS)[number];
+type PushTargetKind = (typeof PUSH_TARGET_KINDS)[number];
 
 export interface PushTarget {
   provider: "fcm";
@@ -17,7 +17,7 @@ export interface PushTarget {
   value: string;
 }
 
-export interface PushMessage {
+interface PushMessage {
   title: string;
   body: string;
   intent: PushIntent;

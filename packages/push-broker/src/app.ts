@@ -22,7 +22,7 @@ export interface BrokerRateLimitOptions {
   maxEntries: number;
 }
 
-export const DEFAULT_BROKER_RATE_LIMITS: BrokerRateLimitOptions = {
+const DEFAULT_BROKER_RATE_LIMITS: BrokerRateLimitOptions = {
   writeRequestsPerMinutePerIp: 120,
   registrationsPerHourPerIp: 10,
   sendsPerMinutePerSubscription: 30,

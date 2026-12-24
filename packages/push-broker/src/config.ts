@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type TrustedProxy, parseTrustedProxies } from "./client-ip.js";
 import { hasAsciiControlCharacter } from "./ascii.js";
 
-export type PushProviderMode = "fake" | "fcm";
+type PushProviderMode = "fake" | "fcm";
 
 export interface PushBrokerConfig {
   host: string;
