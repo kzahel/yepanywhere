@@ -77,6 +77,15 @@ cd site && npm run build   # Astro check + build (or: pnpm site:build from root)
 
 Fix any errors before considering the task complete.
 
+Root `pnpm typecheck` (`scripts/run-typecheck.mjs`) builds
+`@yep-anywhere/shared`, then runs the independent compiler projects in parallel
+and reports every failing project, not only the first. It runs up to six at
+once, fewer on hosts with fewer cores or less than about 3.5 GiB of memory per
+compiler; set `YEP_TYPECHECK_CONCURRENCY` to choose the number. It takes its
+project list from each workspace's `tsconfig.json` and `typecheck:test` script
+and from the root `tools:typecheck` and `e2e:typecheck` scripts, so add a new
+project to one of those.
+
 Root `pnpm typecheck` includes `pnpm e2e:typecheck`, which checks all client
 Playwright specs, configurations, support modules, and browser fixtures
 through `packages/client/tsconfig.e2e.json`. Playwright strips types during
