@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import { startTypingDiagnostics } from "./support/typing-diagnostics.js";
 
 /**
@@ -26,7 +26,6 @@ test.skip(
   process.platform === "win32",
   "Controlled native peer uses a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 async function fixture(browser: Browser) {
   const owned = await createCodexCreationFixture(
     false,

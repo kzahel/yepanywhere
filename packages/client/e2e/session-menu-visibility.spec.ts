@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestViteServer } from "./support/vite-server";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
 let base: string;
@@ -19,7 +19,6 @@ test.beforeAll(async ({ browserName }) => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 
 for (const touch of [false, true]) {

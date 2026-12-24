@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { createPiCreationFixture } from "./support/pi-creation-fixture.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90000);
 test.skip(
   process.platform === "win32",
   "Owned native fixture is a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 test("Pi local preserves public identity through native preflight, history and cold continuation", async ({
   browser,
 }) => {

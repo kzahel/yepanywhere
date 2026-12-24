@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import { createTestViteServer } from "./support/vite-server";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 let vite: Awaited<ReturnType<typeof createTestViteServer>>;
 let origin: string;
 test.beforeAll(async () => {
@@ -16,11 +16,7 @@ test.beforeAll(async () => {
   origin = `http://127.0.0.1:${address.port}`;
 });
 test.afterAll(async () => {
-  try {
-    await presentUiCaptures();
-  } finally {
-    await vite?.close();
-  }
+  await vite?.close();
 });
 test("pool overview, editor and policy selection retain typing under 48-account updates", async ({
   page,

@@ -2,7 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { createTestViteServer } from "./support/vite-server";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
 let base: string;
@@ -16,7 +16,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 
 test("code grids preserve symbol advances, copying and typing during streaming", async ({

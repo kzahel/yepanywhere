@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 // Owned startup/restart qualification observed 22.8 s; allow approximately 4x.
 test.setTimeout(90000);
@@ -9,7 +9,6 @@ test.skip(
   process.platform === "win32",
   "Owned native peer uses a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 const headers = {
   "Content-Type": "application/json",
   "X-Yep-Anywhere": "true",

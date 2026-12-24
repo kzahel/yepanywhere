@@ -14,7 +14,7 @@ import {
   readRegisteredProcess,
   unregisterProcess,
 } from "./support/process-registry.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -35,7 +35,6 @@ test.beforeAll(async () => {
   [relay, frontend] = await Promise.all([startWorkerRelay(), remoteVite()]);
 });
 test.afterAll(async () => {
-  await presentUiCaptures();
   if (frontend) await frontend.vite.close();
   if (relay) {
     await terminateChildProcess(

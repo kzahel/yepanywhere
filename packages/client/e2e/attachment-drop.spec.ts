@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90_000);
 test.skip(
   process.platform === "win32",
   "Owned native peer uses a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 
 // A real browser is needed for DataTransfer, nested drag events, viewport
 // geometry and sequential input during asynchronous attachment preparation.

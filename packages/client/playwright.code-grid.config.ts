@@ -5,6 +5,7 @@ if (process.env.NO_COLOR) delete process.env.NO_COLOR;
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "code-grid.spec.ts",
+  globalTeardown: "./e2e/global-teardown.ts",
   workers: 1,
   timeout: 30000,
   reporter: "list",

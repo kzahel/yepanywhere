@@ -8,7 +8,7 @@ import {
   DEFAULT_LIMITED_USER_INSTRUCTION_BLOCKS,
 } from "@yep-anywhere/shared";
 import { createTestViteServer } from "./support/vite-server";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -88,7 +88,6 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await presentUiCaptures();
   if (listener) {
     listener.closeAllConnections();
     await new Promise<void>((resolve, reject) =>

@@ -2,7 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { createTestViteServer } from "./support/vite-server";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import type {} from "./fixtures/diff-scrolling";
 
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
@@ -17,7 +17,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 
 test("hunks and long-line runs scroll independently without adding vertical scroll surfaces", async ({

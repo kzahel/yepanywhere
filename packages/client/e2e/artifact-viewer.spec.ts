@@ -19,7 +19,6 @@ import { ScriptedClaudeProvider } from "../../server/test/support/scripted-provi
 import { ServerSettingsService } from "../../server/src/services/ServerSettingsService";
 import { initFileAccess } from "../../server/src/middleware/file-access";
 import { recordUiCapture } from "./support/ui-capture";
-import { presentUiCaptures } from "./support/ui-capture";
 
 const clientRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const serverRequire = createRequire(join(clientRoot, "../server/package.json"));
@@ -117,7 +116,6 @@ test.afterEach(async ({ page }) => {
 });
 
 test.afterAll(async () => {
-  await presentUiCaptures();
   if (listener) {
     listener.closeAllConnections();
     await new Promise<void>((resolve, reject) =>

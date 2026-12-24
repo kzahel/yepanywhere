@@ -3,7 +3,7 @@ import { EMPTY_DRAFT } from "@yep-anywhere/shared";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestViteServer } from "./support/vite-server";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import { startDraftBrowserServer } from "../../server/test/drafts/browserServer";
 let api: Awaited<ReturnType<typeof startDraftBrowserServer>>;
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
@@ -49,7 +49,6 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await server?.close();
   await api?.close();
-  await presentUiCaptures();
 });
 test("two-device handoff and sequential typing with 3,000 cleared drafts, offline reload and send clear", async ({
   browser,

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createTestViteServer } from "./support/vite-server";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
 let base: string;
@@ -17,11 +17,7 @@ test.beforeAll(async () => {
   base = `http://127.0.0.1:${address.port}`;
 });
 test.afterAll(async () => {
-  try {
-    await presentUiCaptures();
-  } finally {
-    await server?.close();
-  }
+  await server?.close();
 });
 test("keeps every instruction path keystroke during concurrent updates", async ({
   page,

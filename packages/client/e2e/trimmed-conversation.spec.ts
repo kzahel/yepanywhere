@@ -17,7 +17,7 @@ import {
   startTypingDiagnostics,
   typingAckLimitMs,
 } from "./support/typing-diagnostics.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   type YaServerProcess,
   disposeYaServerProcess,
@@ -167,7 +167,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   if (server) await disposeYaServerProcess(server);
-  await presentUiCaptures();
 });
 
 /** Open the session, holding every hydration until the case answers it. */

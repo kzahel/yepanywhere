@@ -5,6 +5,7 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "provider-host-live.spec.ts",
+  globalTeardown: "./e2e/global-teardown.ts",
   timeout: 180_000,
   workers: 1,
   use: {

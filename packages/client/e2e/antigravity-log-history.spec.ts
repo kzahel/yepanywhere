@@ -16,7 +16,7 @@ import {
   typingAckLimitMs,
   typingAckTargetMs,
 } from "./support/typing-diagnostics.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   disposeYaServerProcess,
   startYaServerProcess,
@@ -31,7 +31,6 @@ test.skip(
   "Antigravity execution is unavailable on Windows",
 );
 test.setTimeout(120_000);
-test.afterAll(() => presentUiCaptures());
 let active: Awaited<ReturnType<typeof startYaServerProcess>> | undefined;
 test.afterEach(async () => {
   if (active) await disposeYaServerProcess(active);

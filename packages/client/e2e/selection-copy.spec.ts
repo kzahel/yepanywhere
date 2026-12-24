@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestViteServer } from "./support/vite-server";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
@@ -17,7 +17,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 for (const mobile of [false, true]) {
   test(`visible native copy and explicit Markdown ${mobile ? "touch" : "mouse"}`, async ({

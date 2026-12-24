@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { createOpenCodeCreationFixture } from "./support/opencode-creation-fixture.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90000);
 test.skip(
   process.platform === "win32",
   "Owned native fixture is a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 for (const hosted of [false, true])
   test(`OpenCode ${hosted ? "hosted" : "local"} keeps public identity through streaming, native confirmation, reload and cold continuation`, async ({
     browser,

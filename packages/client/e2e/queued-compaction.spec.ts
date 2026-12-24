@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -11,7 +11,6 @@ test.skip(
   process.platform === "win32",
   "Controlled native peer uses a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 
 test("Queue preserves compact order through reload and acknowledges typing during completion", async ({
   browser,

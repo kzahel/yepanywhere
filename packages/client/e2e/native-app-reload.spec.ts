@@ -12,9 +12,8 @@ import {
   appBarrier,
 } from "../../server/test/native-provider/app-fixture.js";
 import { machineControlInstructions } from "@yep-anywhere/shared/machine-control-instructions";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
-test.afterAll(() => presentUiCaptures());
 for (const provider of ["claude", "codex"] as const)
   test(`${provider} browser reconnect preserves draft, input identity and final history`, async ({
     page,

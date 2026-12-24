@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import { createTestViteServer } from "./support/vite-server";
 
 let vite: Awaited<ReturnType<typeof createTestViteServer>>;
@@ -20,11 +20,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  try {
-    await presentUiCaptures();
-  } finally {
-    await vite?.close();
-  }
+  await vite?.close();
 });
 
 test("router dashboard renders multi-router tabs, pace meters, resets, activity filter, and desktop/phone layouts", async ({

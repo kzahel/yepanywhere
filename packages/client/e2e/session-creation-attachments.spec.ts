@@ -1,14 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90000);
 test.skip(
   process.platform === "win32",
   "Owned native peer uses a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 
 for (const hosted of [false, true])
   test(`staged ${hosted ? "hosted" : "local"} creation retains input and newer typing before native acknowledgement`, async ({

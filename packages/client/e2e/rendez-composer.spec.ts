@@ -9,7 +9,7 @@ import { createUploadRoutes } from "../../server/src/routes/upload";
 import type { ProjectScanner } from "../../server/src/projects/scanner";
 import { ProjectStoragePolicy } from "../../server/src/projects/projectStoragePolicy";
 import { createTestViteServer } from "./support/vite-server";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 
 let api: Awaited<ReturnType<typeof startDraftBrowserServer>>;
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
@@ -49,7 +49,6 @@ test.afterAll(async () => {
   await server?.close();
   await delivery?.close();
   await api?.close();
-  await presentUiCaptures();
 });
 async function upload() {
   const id = randomUUID();

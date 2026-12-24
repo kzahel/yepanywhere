@@ -1,14 +1,13 @@
 import { unlink } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90000);
 test.skip(
   process.platform === "win32",
   "Owned native fixture is a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 // Hosted bind, restart, and continuation are covered by session-creation-callers
 // and session-creation-recovery; queue promotion enters supervisor.startSession
 // identically for local and hosted runtimes.

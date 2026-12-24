@@ -3,9 +3,8 @@ import {
   nativeAppFixture,
   appBarrier,
 } from "../../server/test/native-provider/app-fixture.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
-test.afterAll(() => presentUiCaptures());
 test("native grouped input reconciles both echoes and original-input navigation", async ({
   page,
 }) => {

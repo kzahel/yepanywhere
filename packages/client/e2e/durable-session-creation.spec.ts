@@ -22,7 +22,7 @@ import {
   restartYaServerProcess,
   disposeYaServerProcess,
 } from "./support/ya-server-process.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -39,7 +39,6 @@ test.skip(
   !nativeCli || process.platform === "win32",
   "Requires the pinned native Claude CLI and a private Unix router socket",
 );
-test.afterAll(() => presentUiCaptures());
 
 async function fixture(
   missingExecutable: boolean,

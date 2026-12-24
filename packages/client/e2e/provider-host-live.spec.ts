@@ -2,7 +2,7 @@ import { readFile, writeFile, rm, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 const statePath = process.env.YA_LIVE_HOST_STATE;
 const provider = process.env.YA_LIVE_HOST_PROVIDER ?? "codex";
@@ -13,9 +13,6 @@ test.skip(
   !statePath,
   "Requires an explicitly isolated live provider-host wrapper",
 );
-test.afterAll(async () => {
-  await presentUiCaptures();
-});
 
 test(`${provider} durable resume, browser reload and original native approval`, async ({
   page,

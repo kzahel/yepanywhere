@@ -57,8 +57,9 @@ export async function recordUiCapture(
 }
 
 /**
- * Present every capture this run recorded. Safe to call unconditionally: with
- * no capture directory or no recorded shots it does nothing.
+ * Present every capture this run recorded. Only a Playwright config's global
+ * teardown calls this: a call from a spec would present the run's shots again.
+ * With no capture directory or no recorded shots it does nothing.
  */
 export async function presentUiCaptures(): Promise<void> {
   const directory = captureDirectory();

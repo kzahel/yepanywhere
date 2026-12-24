@@ -343,7 +343,9 @@ module is often still enough, and a `@playwright/test` case that owns its own
 browser is covered too. In a case under `packages/client/e2e/`, call
 `recordUiCapture` from `e2e/support/ui-capture.ts` instead of `page.screenshot`.
 It writes the PNG and records its viewport, and global teardown then presents
-the whole run through the same helper the capture command uses. Recording is
+the whole run through the same helper the capture command uses. Specs do not
+present captures themselves; a secondary Playwright config whose specs record
+them names `./e2e/global-teardown.ts` as its `globalTeardown`. Recording is
 opt-in through `YEP_E2E_UI_CAPTURE_DIR`, so an ordinary test run writes and
 presents nothing:
 
