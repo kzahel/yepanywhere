@@ -221,7 +221,7 @@ interface CpuProfileNode {
  * The last `keepUs` of a V8 CPU profile, with only the stacks sampled in it.
  * Anything that is not a sampled profile is returned unchanged.
  */
-export function trimCpuProfile(profile: unknown, keepUs: number): unknown {
+function trimCpuProfile(profile: unknown, keepUs: number): unknown {
   const { nodes, samples, timeDeltas, startTime, endTime } = (profile ??
     {}) as {
     nodes?: CpuProfileNode[];
