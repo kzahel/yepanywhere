@@ -261,7 +261,7 @@ export class ArtifactRebuildService {
         "This rebuild command is not registered for this artifact; approve it first",
       );
     const inFlight = this.running.get(key);
-    if (inFlight) return inFlight;
+    if (inFlight !== undefined) return inFlight;
     const job = execute(stored, this.killGraceMs).finally(() => {
       this.running.delete(key);
     });

@@ -89,7 +89,8 @@ export class CryptoWorkerClient {
     };
     const bytes = typeof plaintext === "string" ? 0 : plaintext.data.byteLength;
     this.pendingBinaryBytes += bytes;
-    const sent = this.outbound ? this.outbound.then(transmit) : transmit();
+    const sent =
+      this.outbound !== null ? this.outbound.then(transmit) : transmit();
     this.outbound = sent;
     const release = () => {
       if (this.key === key) this.pendingBinaryBytes -= bytes;

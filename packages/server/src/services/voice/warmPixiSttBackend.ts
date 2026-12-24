@@ -115,7 +115,7 @@ export class WarmPixiSttBackend implements PrewarmableSpeechBackend {
   }
 
   private startWorker(model: string, device: string): Promise<void> {
-    if (this.warmPromise) {
+    if (this.warmPromise !== null) {
       if (this.workerModel === model && this.workerDevice === device) {
         return this.warmPromise;
       }

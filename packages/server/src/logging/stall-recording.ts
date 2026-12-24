@@ -601,7 +601,7 @@ export async function startStallRecording(
       );
     }
 
-    if (!canProfile || profilingDisabled || inFlight) return;
+    if (!canProfile || profilingDisabled || inFlight !== undefined) return;
 
     if (mode === "lazy") {
       if (!profiling) {

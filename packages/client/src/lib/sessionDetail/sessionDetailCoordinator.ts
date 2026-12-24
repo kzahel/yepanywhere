@@ -1030,7 +1030,7 @@ export class SessionDetailCoordinator {
   }
 
   runExclusiveFetchNewMessages(task: SessionDetailFetchTask): Promise<void> {
-    if (this.fetchNewMessagesInFlight) {
+    if (this.fetchNewMessagesInFlight !== null) {
       this.fetchNewMessagesPendingTask = task;
       return this.fetchNewMessagesInFlight;
     }

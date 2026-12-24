@@ -116,7 +116,7 @@ export class IssueContentRefresher {
   }
   start(force = false, id = ""): void {
     if (this.closed || !this.deps.settings().enabled) return;
-    if (this.running) {
+    if (this.running !== undefined) {
       // One latest selected item, not an unbounded click queue.
       if (id) this.pendingSelection = id;
       return;
@@ -143,7 +143,7 @@ export class IssueContentRefresher {
       });
   }
   async drain(): Promise<void> {
-    while (this.running) await this.running;
+    while (this.running !== undefined) await this.running;
   }
   async close(): Promise<void> {
     this.closed = true;

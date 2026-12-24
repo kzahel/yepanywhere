@@ -1074,7 +1074,7 @@ async function recoverUnexpectedServer(server, code, signal) {
 }
 
 async function shutdownWrapper(reason, exitCode = 0) {
-  if (shutdownPromise) return await shutdownPromise;
+  if (shutdownPromise !== null) return await shutdownPromise;
   wrapperState = "shutting-down";
   shutdownPromise = (async () => {
     console.log(`[Shutdown] ${reason}`);

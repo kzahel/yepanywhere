@@ -521,7 +521,7 @@ export class DirtyFileEditorService {
         timestamp,
       );
     }
-    if (mutation.beforeShell) {
+    if (mutation.beforeShell !== undefined) {
       const task = this.completeShellMutation(
         process,
         mutation.beforeShell,

@@ -435,7 +435,7 @@ export class ProjectDiscoveryFacts {
     return project;
   }
   async flush(): Promise<void> {
-    while (this.work) await this.work;
+    while (this.work !== undefined) await this.work;
   }
   async dispose(): Promise<void> {
     this.disposed = true;

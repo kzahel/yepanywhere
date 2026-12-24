@@ -139,7 +139,7 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
       data: string | ArrayBuffer | SharedArrayBuffer | Buffer | Blob,
       ws: WSContext,
     ): Promise<void> => {
-      if (validationResult === null && validationPromise) {
+      if (validationResult === null && validationPromise !== null) {
         validationResult = await validationPromise;
       }
 

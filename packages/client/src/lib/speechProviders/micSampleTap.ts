@@ -97,7 +97,7 @@ export function prepareMicSampleTap(
   // Not cached: a long-lived context must follow a later setting change.
   if (!getSpeechAudioWorkletSetting()) return Promise.resolve(false);
   const prepared = preparedContexts.get(context);
-  if (prepared) return prepared;
+  if (prepared !== undefined) return prepared;
   let loading: Promise<boolean>;
   if (!workletSupported(context)) {
     loading = Promise.resolve(false);

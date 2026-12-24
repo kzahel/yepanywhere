@@ -155,7 +155,7 @@ export class VocabularyLearning {
     if (this.closed || !this.store.settings().enabled) return;
     this.requested = true;
     this.retrospective ||= retrospective;
-    if (this.work) return;
+    if (this.work !== undefined) return;
     this.work = this.run().finally(() => {
       this.work = undefined;
       if (this.requested) this.scan(false);
@@ -335,7 +335,7 @@ export class VocabularyLearning {
   }
 
   async settled(): Promise<void> {
-    while (this.work) await this.work;
+    while (this.work !== undefined) await this.work;
   }
 
   async close(): Promise<void> {

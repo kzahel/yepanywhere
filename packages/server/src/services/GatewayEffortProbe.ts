@@ -69,7 +69,7 @@ class CachedAnswers {
       return Promise.resolve(cached.answer);
     }
     const pending = this.inFlight.get(key);
-    if (pending) return pending;
+    if (pending !== undefined) return pending;
     const attempt = ask()
       .then((answer) => {
         this.set(key, answer);

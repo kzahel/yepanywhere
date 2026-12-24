@@ -537,6 +537,16 @@ export function ProjectAppViewer({
     setReload((value) => value + 1);
   }
   const restartPress = useLongPress(() => void perform(restart));
+  async function confirmRestart() {
+    if (
+      await confirmDialog({
+        title: t("projectAppRestartConfirmTitle"),
+        message: t("projectAppRestartConfirm"),
+        confirmLabel: t("projectAppRestart"),
+      })
+    )
+      await perform(restart);
+  }
   // The restart tooltip warns that the link stops working.
   const details = settings;
   const declaration = info?.activeDeclaration ?? info?.declaration;
@@ -909,16 +919,7 @@ export function ProjectAppViewer({
                     // A held press or right-click is deliberate enough to skip
                     // the confirmation a stray tap gets.
                     {...restartPress.handlers}
-                    onClick={restartPress.click(async () => {
-                      if (
-                        await confirmDialog({
-                          title: t("projectAppRestartConfirmTitle"),
-                          message: t("projectAppRestartConfirm"),
-                          confirmLabel: t("projectAppRestart"),
-                        })
-                      )
-                        void perform(restart);
-                    })}
+                    onClick={restartPress.click(() => void confirmRestart())}
                   >
                     <Glyph path="M12 3v8M7.5 6.5a7 7 0 1 0 9 0" />
                   </IconButton>

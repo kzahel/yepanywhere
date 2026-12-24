@@ -345,7 +345,7 @@ export class ProcessViewerLifecycle {
       !update ||
       desired === null ||
       this.runtimeViewerPresencePublicationStopped ||
-      this.runtimeViewerPresenceInFlight
+      this.runtimeViewerPresenceInFlight !== null
     ) {
       return;
     }

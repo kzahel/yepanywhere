@@ -678,7 +678,7 @@ export function createSpeechWebSocketSession(
         chunks.push(normalized.buffer);
         if (streamSession) {
           streamSession.sendAudio(normalized.buffer);
-        } else if (streamSessionPromise) {
+        } else if (streamSessionPromise !== null) {
           // Session still handshaking: buffer in order, flushed on resolve.
           pendingAudio.push(normalized.buffer);
         }

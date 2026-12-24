@@ -58,7 +58,7 @@ export function ArtifactPreview(props: {
       )
         throw new Error("Outside this viewer's directory");
       const cached = reads.get(canonical);
-      if (cached) return cached;
+      if (cached !== undefined) return cached;
       if (reads.size >= 32 || inFlight >= 8)
         throw new Error("Spike file/concurrency limit");
       inFlight++;

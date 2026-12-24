@@ -143,7 +143,7 @@ export class MediaIndexService {
   private async performClear(): Promise<number> {
     this.clearing = true;
     try {
-      while (this.pass) {
+      while (this.pass !== undefined) {
         this.backfillAbort?.abort();
         await this.pass.catch(() => undefined);
       }

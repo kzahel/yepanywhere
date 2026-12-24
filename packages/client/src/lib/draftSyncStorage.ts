@@ -735,7 +735,7 @@ export class DraftSyncClient {
       e.needsRecovery ||
       e.rejectedStatus ||
       e.saved.submitted ||
-      e.submissionTask
+      e.submissionTask !== undefined
     )
       return;
     const schedule = (delay: number) => this.schedule(e, delay);
@@ -1395,7 +1395,7 @@ export class DraftSyncClient {
     }
   }
   refresh(since?: number): Promise<void> {
-    if (this.refreshing) {
+    if (this.refreshing !== undefined) {
       // A foreground/full refresh must not settle with a partial index.
       if (since === undefined && this.refreshSince !== undefined)
         return this.refreshing.then(() => this.refresh());

@@ -267,7 +267,7 @@ export class ClaudeGoalTracker {
   }
 
   async refresh(): Promise<boolean> {
-    if (this.#refreshing) return this.#refreshing;
+    if (this.#refreshing !== null) return this.#refreshing;
     this.#lastRefreshAt = Date.now();
     const refreshing = this.#refreshOnce();
     this.#refreshing = refreshing;

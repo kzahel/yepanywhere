@@ -531,7 +531,7 @@ export function useSessionMessages(
       metadataRefresh.pendingRequested = true;
       return;
     }
-    if (metadataRefresh.request) {
+    if (metadataRefresh.request !== null) {
       metadataRefresh.pendingRequested = true;
       return metadataRefresh.request;
     }

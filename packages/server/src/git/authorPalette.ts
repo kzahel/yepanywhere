@@ -46,7 +46,7 @@ export function getGitAuthorPalette(
     GIT_AUTHOR_PALETTE_FILE,
   );
   const pending = inFlight.get(cacheKey);
-  if (pending) return pending;
+  if (pending !== undefined) return pending;
 
   const refresh = refreshPalette(projectPath, storagePolicy, cacheKey).finally(
     () => {

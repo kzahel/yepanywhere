@@ -3525,7 +3525,7 @@ export const MessageList = memo(function MessageList({
           if (!hydratedTargetId) return;
           requestAnimationFrame(() => jump(hydratedTargetId));
         });
-      } else if (preparedTarget) {
+      } else if (preparedTarget !== null) {
         jump(preparedTarget);
       }
     },
@@ -3670,7 +3670,7 @@ export const MessageList = memo(function MessageList({
               if (!hydratedTargetId) return;
               requestAnimationFrame(() => commitSearchJump(hydratedTargetId));
             });
-          } else if (preparedTarget) {
+          } else if (preparedTarget !== null) {
             commitSearchJump(preparedTarget);
           }
         } else {
@@ -3789,7 +3789,7 @@ export const MessageList = memo(function MessageList({
       if (fetchesOlderMessages) {
         try {
           const completion = onLoadOlderMessages();
-          if (completion) {
+          if (completion instanceof Promise) {
             const finishOlderPageLoad = () => {
               setOlderPageLoadCompletionRevision((previous) => previous + 1);
             };

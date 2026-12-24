@@ -53,7 +53,7 @@ export async function qualifyNativePressure({
       const controllers = rows.map(() => new AbortController());
       const readers = [];
       window.__yaPressure = { rows, controllers, readers };
-      rows.forEach(async (row, index) => {
+      const readMovie = async (row, index) => {
         try {
           const response = await fetch(`media/movie.mp4?pressure=${index}`, {
             headers: { Range: "bytes=0-16777215" },
@@ -69,6 +69,9 @@ export async function qualifyNativePressure({
         } catch (error) {
           row.error = String(error);
         }
+      };
+      rows.forEach((row, index) => {
+        void readMovie(row, index);
       });
     });
     for (let i = 0; i < 10; i++) {

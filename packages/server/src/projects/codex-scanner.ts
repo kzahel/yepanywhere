@@ -167,9 +167,8 @@ export class CodexSessionScanner {
    * whole store for every attempt. Reported changes stay queued either way.
    */
   invalidateUnlessObserved(): void {
-    const epoch = this.inFlightScan
-      ? this.inFlightEpoch
-      : this.cachedScan?.epoch;
+    const epoch =
+      this.inFlightScan !== null ? this.inFlightEpoch : this.cachedScan?.epoch;
     if (isCodexRolloutTreeEnumerationTrusted(this.sessionsDir, epoch)) return;
     this.invalidateCache();
   }
@@ -311,7 +310,7 @@ export class CodexSessionScanner {
   private async scanAllSessions(
     allowStaleSnapshot = false,
   ): Promise<CodexSessionInfo[]> {
-    if (this.inFlightScan) {
+    if (this.inFlightScan !== null) {
       await this.inFlightScan;
       return this.scanAllSessions(allowStaleSnapshot);
     }

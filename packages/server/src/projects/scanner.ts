@@ -446,7 +446,7 @@ export class ProjectScanner {
   /** One finite refresh owns retained project discovery and its notification. */
   refreshRetainedProjects(): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    if (this.retainedRefresh) return this.retainedRefresh;
+    if (this.retainedRefresh !== null) return this.retainedRefresh;
     if (this.retainedTimer) clearTimeout(this.retainedTimer);
     this.retainedTimer = null;
     this.retainedNeedsRefresh = false;
@@ -1305,7 +1305,7 @@ export class ProjectScanner {
     Map<string, ClaudeProjectDirectory>
   > {
     if (this.disposed) throw new Error("Project scanner is disposed");
-    if (this.claudeDiscovery) {
+    if (this.claudeDiscovery !== null) {
       await this.claudeDiscovery;
       return this.readClaudeDirectories();
     }

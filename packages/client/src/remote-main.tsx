@@ -632,5 +632,6 @@ const startRender = () =>
       void waitForComposerIdle().then(renderApp);
     },
   );
-if (initialModules) void initialModules.then(startRender, startRender);
+if (initialModules !== undefined)
+  void initialModules.then(startRender, startRender);
 else startRender();

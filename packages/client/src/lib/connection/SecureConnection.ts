@@ -1003,7 +1003,7 @@ export class SecureConnection implements Connection {
    * Ensure connection is authenticated, reconnecting if necessary.
    */
   private async ensureConnected(): Promise<void> {
-    if (this.closingQueue) await this.closingQueue;
+    if (this.closingQueue !== null) await this.closingQueue;
     if (
       this.ws?.readyState === WEBSOCKET_OPEN_STATE &&
       this.connectionState === "authenticated"
@@ -1011,7 +1011,7 @@ export class SecureConnection implements Connection {
       return;
     }
 
-    if (this.connectionPromise) {
+    if (this.connectionPromise !== null) {
       return this.connectionPromise;
     }
 
@@ -1846,7 +1846,7 @@ export class SecureConnection implements Connection {
    * ConnectionManager handles re-subscription; this just tears down and rebuilds the transport.
    */
   async forceReconnect(): Promise<void> {
-    if (this.forceReconnectPromise) {
+    if (this.forceReconnectPromise !== null) {
       return this.forceReconnectPromise;
     }
 

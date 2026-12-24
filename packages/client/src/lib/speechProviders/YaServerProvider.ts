@@ -579,7 +579,7 @@ export class YaServerProvider implements SpeechProvider {
     }
     const permissions = navigator.permissions;
     if (typeof permissions?.query !== "function") return;
-    if (this.prewarmRequest) return;
+    if (this.prewarmRequest !== null) return;
 
     this.prewarmRequest = permissions
       .query({ name: "microphone" as PermissionName })

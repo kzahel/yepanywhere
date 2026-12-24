@@ -796,7 +796,7 @@ export class CodexSession {
   ): Promise<void> {
     const client = this.client;
     let turnId = this.runtimeState.activeTurnId;
-    if (!turnId && this.runtimeState.pendingTurnStart) {
+    if (!turnId && this.runtimeState.pendingTurnStart !== null) {
       turnId = await this.runtimeState.pendingTurnStart;
     }
     const threadId = this.runtimeState.threadId;

@@ -61,7 +61,7 @@ async function main(): Promise<void> {
   let exitCode = 0;
   const terminalShutdown = (reason: string, requestedExitCode = 0) => {
     exitCode = Math.max(exitCode, requestedExitCode);
-    if (terminalShutdownPromise) return terminalShutdownPromise;
+    if (terminalShutdownPromise !== null) return terminalShutdownPromise;
     terminalShutdownPromise = (async () => {
       await owner.shutdown(reason).catch(() => {
         exitCode = 1;

@@ -446,7 +446,7 @@ function forgetRuntimeAfterOwnerLoss(runtimeId: string): void {
 
 export async function initializeProviderRuntimeHost(): Promise<boolean> {
   if (isProviderRuntimeHostAvailable()) return true;
-  if (registrationPromise) return await registrationPromise;
+  if (registrationPromise !== null) return await registrationPromise;
   const environment = getEnvironment();
   if (!environment) return false;
   registrationPromise = registerProviderHosts(

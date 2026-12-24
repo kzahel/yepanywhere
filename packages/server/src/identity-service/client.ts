@@ -93,7 +93,7 @@ export class IdentityServiceClient {
           401,
         ),
       );
-    if (this.disconnecting)
+    if (this.disconnecting !== undefined)
       return Promise.reject(
         new IdentityServiceError(
           "unauthorized",
@@ -509,7 +509,7 @@ export class IdentityServiceClient {
     });
   }
   disconnect(): Promise<void> {
-    if (this.disconnecting) return this.disconnecting;
+    if (this.disconnecting !== undefined) return this.disconnecting;
     this.epoch++;
     this.lifecycle.abort();
     this.credentials = undefined;

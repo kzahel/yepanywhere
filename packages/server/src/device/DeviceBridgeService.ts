@@ -524,7 +524,7 @@ export class DeviceBridgeService {
   /** Ensure the sidecar is running. Lazy start on first use. */
   async ensureStarted(): Promise<void> {
     if (this.available) return;
-    if (this.startPromise) return this.startPromise;
+    if (this.startPromise !== null) return this.startPromise;
 
     // Don't retry too quickly after a failure
     const elapsed = Date.now() - this.lastStartFailure;

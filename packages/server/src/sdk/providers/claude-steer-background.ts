@@ -111,7 +111,7 @@ export class ClaudeSteerBackgroundController {
 
   private background(toolUseId: string): Promise<void> {
     const current = this.backgroundInFlight.get(toolUseId);
-    if (current) return current;
+    if (current !== undefined) return current;
 
     const attempt = this.attemptBackground(toolUseId).finally(() => {
       this.backgroundInFlight.delete(toolUseId);

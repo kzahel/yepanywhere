@@ -726,7 +726,7 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   private async getCliAuthStatus(): Promise<AuthStatus | null> {
-    if (this.cliAuthPromise) return this.cliAuthPromise;
+    if (this.cliAuthPromise !== null) return this.cliAuthPromise;
     const pending = this.readCliAuthStatus();
     this.cliAuthPromise = pending;
     try {

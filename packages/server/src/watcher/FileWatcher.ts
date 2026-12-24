@@ -562,7 +562,7 @@ export class FileWatcher {
   }
 
   async waitForInitialBaseline(): Promise<FileWatcherBaselineMetrics | null> {
-    return this.initialBaselinePromise
+    return this.initialBaselinePromise !== null
       ? await this.initialBaselinePromise
       : this.getInitialBaselineMetrics();
   }

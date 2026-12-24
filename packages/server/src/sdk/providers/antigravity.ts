@@ -262,7 +262,7 @@ export class AntigravityProvider implements AgentProvider {
   }): Promise<ModelInfo[]> {
     // Join a read in progress first, so status and models read in the same
     // refresh describe the same runtime.
-    if (this.catalogRead) return this.catalogRead;
+    if (this.catalogRead !== undefined) return this.catalogRead;
     if (
       !options?.forceRefresh &&
       this.catalog &&

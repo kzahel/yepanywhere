@@ -145,7 +145,7 @@ export class IssueIndexer {
     this.sweep();
   }
   private sweep(): void {
-    if (this.enumeration) {
+    if (this.enumeration !== undefined) {
       this.refreshPending = true;
       return;
     }

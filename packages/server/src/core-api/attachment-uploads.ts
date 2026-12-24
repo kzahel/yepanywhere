@@ -145,7 +145,7 @@ export class ApiAttachmentUploads {
   private updateSweep() {
     if (!this.closed && (this.partial.size || this.completed.size)) {
       this.unsweep ??= registerIdleSweep((now) => {
-        if (this.maintenance) return;
+        if (this.maintenance !== undefined) return;
         this.maintenance = this.expire(now)
           .catch((error) =>
             getLogger().warn({ error }, "v0 attachment cleanup failed"),

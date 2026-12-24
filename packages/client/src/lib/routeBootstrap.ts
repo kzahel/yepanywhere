@@ -43,7 +43,9 @@ export function primeRoute(
       sourceKey,
       key: SERVER_SETTINGS_QUERY_KEY,
       fetcher: () =>
-        bundle ? bundle.read("settings", readSettings) : readSettings(),
+        bundle !== undefined
+          ? bundle.read("settings", readSettings)
+          : readSettings(),
       applySnapshot: applySettingsQuerySnapshot,
     }).then(() => {
       if (route !== "new-session") return;
@@ -71,7 +73,9 @@ export function primeRoute(
       sourceKey,
       key: VERSION_QUERY_KEY,
       fetcher: () =>
-        bundle ? bundle.read("version", readVersion) : readVersion(),
+        bundle !== undefined
+          ? bundle.read("version", readVersion)
+          : readVersion(),
       applySnapshot: applyVersionSnapshot,
     }),
   ];
@@ -83,7 +87,7 @@ export function primeRoute(
             transport.fetch<ProjectsResponse>(
               summaryMode ? "/projects?summaryMode=retained" : "/projects",
             );
-          return bundle
+          return bundle !== undefined
             ? bundle.read("projects", readProjects)
             : readProjects();
         }),
@@ -95,7 +99,9 @@ export function primeRoute(
               transport.fetch<RecentSessionsResponse>(
                 `/recents?limit=${limit}${summaryMode ? "&summaryMode=retained" : ""}`,
               );
-            return bundle ? bundle.read("recents", readRecents) : readRecents();
+            return bundle !== undefined
+              ? bundle.read("recents", readRecents)
+              : readRecents();
           },
         }),
       ),

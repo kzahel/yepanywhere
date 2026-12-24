@@ -238,7 +238,7 @@ export class NativeSourceTransport implements SourceTransport, Connection {
   }
 
   private refreshNativeState(): Promise<void> {
-    if (this.queryingState) return this.queryingState;
+    if (this.queryingState !== null) return this.queryingState;
     const revision = this.nativeStateRevision;
     const query = this.bridge
       .request<Record<string, unknown>>("status")
@@ -707,7 +707,7 @@ export class NativeSourceTransport implements SourceTransport, Connection {
    * just changed, which is what native's quick retries are for.
    */
   reconnect(trigger: RecoveryTrigger = "signal"): Promise<void> {
-    if (this.recovery) return this.recovery;
+    if (this.recovery !== null) return this.recovery;
     if (!this.canRecover())
       return Promise.reject(
         new SourceTransportDisconnectedError({ kind: "secure" }),

@@ -476,7 +476,7 @@ export class ConnectionManager {
     if (!this._started || !this._reconnectFn) return;
 
     // Dedup: if a reconnect is already in-flight, don't start another
-    if (this._reconnectPromise) return;
+    if (this._reconnectPromise !== null) return;
 
     const fn = this._reconnectFn;
     const reconnectPromise = fn();
@@ -682,7 +682,7 @@ export class ConnectionManager {
     if (this._backoffTimerId !== null) {
       parts.push("backoff=pending");
     }
-    if (this._reconnectPromise) {
+    if (this._reconnectPromise !== null) {
       parts.push("reconnect=in-flight");
     }
     if (this._pendingPingId) {

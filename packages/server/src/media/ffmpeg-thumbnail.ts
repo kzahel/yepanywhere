@@ -57,7 +57,7 @@ export async function detectFfmpeg(options?: {
     if (cached && now < cached.expiresAt) return cached.available;
   }
   const existing = probeInFlight.get(command);
-  if (existing) return existing;
+  if (existing !== undefined) return existing;
   const probe = runFfmpegProbe(command)
     .then((available) => {
       probeCache.set(command, {

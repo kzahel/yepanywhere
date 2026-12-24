@@ -173,7 +173,7 @@ class MacHostAwakeLease implements HostAwakeLease {
   }
 
   private async sampleAndReconcile(): Promise<void> {
-    if (this.released || this.reconcilePromise) return;
+    if (this.released || this.reconcilePromise !== null) return;
     const work = this.backend
       .probe()
       .then((snapshot) => this.reconcile(snapshot))

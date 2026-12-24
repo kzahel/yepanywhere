@@ -125,7 +125,7 @@ export function createPiSteering(
     ): void {
       // During an interrupt, agent_settled arrives before abort's response;
       // keep undelivered steers until interrupt() clears Pi's queue.
-      if (source === "turn_complete" && interrupting) return;
+      if (source === "turn_complete" && interrupting !== undefined) return;
       if (messageId) {
         // Pi delivers steers one per tool boundary; the others still wait.
         if (undeliveredSend === messageId) undeliveredSend = "";

@@ -252,7 +252,11 @@ export async function acquireProviders(
     return providerCache.providers;
   }
   const providerFetchPromise = providerFetchPromises.get(sourceKey);
-  if (!forceRefresh && !bypassClientCache && providerFetchPromise) {
+  if (
+    !forceRefresh &&
+    !bypassClientCache &&
+    providerFetchPromise !== undefined
+  ) {
     return providerFetchPromise;
   }
 
@@ -482,7 +486,7 @@ export async function acquireProviderRow(
   const promise = rawRequest
     .then(
       (row) => {
-        if (request.supersededBy) return request.supersededBy;
+        if (request.supersededBy !== undefined) return request.supersededBy;
         const entry = {
           row,
           expiresAt: Date.now() + PROVIDER_CACHE_TTL_MS,
@@ -507,7 +511,7 @@ export async function acquireProviderRow(
         return entry;
       },
       (error: unknown) => {
-        if (request.supersededBy) return request.supersededBy;
+        if (request.supersededBy !== undefined) return request.supersededBy;
         throw error;
       },
     )

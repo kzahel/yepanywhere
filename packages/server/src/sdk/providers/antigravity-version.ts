@@ -166,7 +166,7 @@ export function readAgyVersion(
     });
     child.once("close", (code) => {
       const result = !killed && code === 0 ? output.trim() : undefined;
-      if (windowsTermination)
+      if (windowsTermination !== undefined)
         void windowsTermination.then(() => finish(result));
       else finish(result);
     });

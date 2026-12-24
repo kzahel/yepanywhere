@@ -657,7 +657,7 @@ class RelayMuxGroup {
   }
 
   private discover(): Promise<boolean> {
-    if (this.discovery) return this.discovery;
+    if (this.discovery !== null) return this.discovery;
     this.discovery = this.runDiscovery();
     return this.discovery;
   }

@@ -234,7 +234,7 @@ export class OpenCodeChildSourceOwner {
     parent: NativeSessionRef,
   ): Promise<ReadonlySet<string>> {
     const previous = this.probes.get(key);
-    if (previous) return previous;
+    if (previous !== undefined) return previous;
     const work = this.readChanges(parent);
     this.probes.set(key, work);
     if (this.probes.size > 4)

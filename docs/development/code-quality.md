@@ -113,6 +113,23 @@ early. Choose in this order:
 A `.then(schedule)` that starts another timer needs its own stop check, since
 cleanup cannot clear a timer that does not exist yet.
 
+## No Misused Promises
+
+Biome's `nursery/noMisusedPromises` is an error with no exempt files. It
+rejects a promise where the code around it cannot wait:
+
+- As a condition. A promise is always truthy, so a missing `await` reads as
+  success. Where the question is whether a shared request exists, compare it
+  with the empty value its type declares: `if (this.inFlight !== null)` or
+  `if (pending !== undefined)`. Use `instanceof Promise` for a callback typed
+  `void | Promise<void>`, whose caller may return anything.
+- As a callback whose result is ignored, such as an event listener, a timer or
+  `forEach`. Name the async function, settle its failures inside it, and pass
+  `() => void handle()`.
+
+Biome infers types itself and sometimes reports a value that is not a promise.
+An explicit comparison clears that too. Do not suppress either promise rule.
+
 ## Explicit Returns
 
 `noImplicitReturns` is on in `tsconfig.base.json`: once one path returns a

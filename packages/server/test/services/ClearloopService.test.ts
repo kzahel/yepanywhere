@@ -57,7 +57,7 @@ function fakeMetadataService(): SessionMetadataService & {
     getClearloop: () => clearloop,
     setClearloop: async (_id: string, job: SessionClearloopJob | undefined) => {
       clearloop = job;
-      if (flushGate) {
+      if (flushGate !== null) {
         heldFlushes += 1;
         await flushGate;
       }

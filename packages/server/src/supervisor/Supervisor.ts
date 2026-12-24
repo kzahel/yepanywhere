@@ -891,7 +891,7 @@ export class Supervisor {
 
   /** Release this supervisor's timers without terminating provider owners. */
   stopBackgroundTasks(): Promise<void> {
-    if (this.backgroundStop) return this.backgroundStop;
+    if (this.backgroundStop !== undefined) return this.backgroundStop;
     this.backgroundTasksStopped = true;
     clearInterval(this.staleCheckTimer);
     clearInterval(this.livenessProbeTimer);
@@ -1027,7 +1027,7 @@ export class Supervisor {
     // beginDispatch advances proof generation inside the same execution.
     const key = `${purpose}:${fence.attemptId}`;
     const previous = this.savedStarts.get(key);
-    if (previous) return previous as Promise<T>;
+    if (previous !== undefined) return previous as Promise<T>;
     const promise = start().finally(() => this.savedStarts.delete(key));
     this.savedStarts.set(key, promise);
     return promise;

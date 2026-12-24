@@ -226,7 +226,7 @@ class SharedPhysicalStore {
 
   probe(probeKey: string): Promise<SharedProbeSnapshot> {
     const existing = this.probes.get(probeKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
     const work = Promise.resolve().then(() => this.runSharedProbe());
     this.probes.set(probeKey, work);
     if (this.probes.size > MAX_PROBES) {
@@ -390,7 +390,7 @@ export class AntigravityChildSourceOwner {
     parent: NativeSessionRef,
   ): Promise<ReadonlySet<string>> {
     const previous = this.ownerProbes.get(probeKey);
-    if (previous) return previous;
+    if (previous !== undefined) return previous;
     const work = this.evaluateSharedProbe(probeKey, parent);
     this.ownerProbes.set(probeKey, work);
     if (this.ownerProbes.size > MAX_PROBES) {

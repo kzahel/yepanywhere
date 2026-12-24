@@ -1181,7 +1181,7 @@ async function activePhase(name, options = {}) {
     return {
       writes,
       compactions: (w.liveCompactions ?? 0) - compactionsBefore,
-      ...(typing ? { typing: await typing } : {}),
+      ...(typing !== undefined ? { typing: await typing } : {}),
     };
   });
   const tab = pages.find((p) => p.name === "session");

@@ -298,7 +298,7 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
       };
 
       // Listen for signaling messages from server
-      const unsub = channel.onMessage(async (msg: DeviceServerMessage) => {
+      const handleSignal = async (msg: DeviceServerMessage) => {
         if (msg.sessionId !== sessionId) return;
 
         switch (msg.type) {
@@ -378,8 +378,8 @@ export function useEmulatorStream(): UseEmulatorStreamResult {
             break;
           }
         }
-      });
-      unsubRef.current = unsub;
+      };
+      unsubRef.current = channel.onMessage((msg) => void handleSignal(msg));
 
       const sendStart = async () => {
         const { maxFps, maxWidth, quality } = getEmulatorSettings();

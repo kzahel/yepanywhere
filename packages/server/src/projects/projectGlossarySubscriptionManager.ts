@@ -324,7 +324,7 @@ export class ProjectGlossarySubscriptionManager {
   }
 
   private ensureActive(state: ProjectGlossaryState): Promise<void> {
-    if (state.activationPromise) return state.activationPromise;
+    if (state.activationPromise !== null) return state.activationPromise;
     if (state.pollTimer) return this.ensureSnapshotReady(state);
 
     let activation!: Promise<void>;
@@ -336,7 +336,7 @@ export class ProjectGlossarySubscriptionManager {
   }
 
   private ensureSnapshotReady(state: ProjectGlossaryState): Promise<void> {
-    if (state.snapshotReadinessPromise) {
+    if (state.snapshotReadinessPromise !== null) {
       return state.snapshotReadinessPromise;
     }
 
@@ -365,7 +365,7 @@ export class ProjectGlossarySubscriptionManager {
       while (this.activationWanted(state, activationEpoch)) {
         // An older scan may have captured observations before this barrier took
         // ownership. Let it settle, then perform the barrier's required scan.
-        if (state.refreshPromise) await state.refreshPromise;
+        if (state.refreshPromise !== null) await state.refreshPromise;
         if (!this.activationWanted(state, activationEpoch)) return;
 
         if (state.snapshotRefreshQueued) {
@@ -610,11 +610,11 @@ export class ProjectGlossarySubscriptionManager {
 
   private scheduleRefresh(state: ProjectGlossaryState): void {
     if (state.subscribers.size === 0) return;
-    if (state.activationPromise) {
+    if (state.activationPromise !== null) {
       state.refreshQueued = true;
       return;
     }
-    if (state.snapshotReadinessPromise) {
+    if (state.snapshotReadinessPromise !== null) {
       state.snapshotRefreshQueued = true;
       return;
     }
@@ -630,7 +630,7 @@ export class ProjectGlossarySubscriptionManager {
     emitChanges: boolean,
     activationEpoch?: number,
   ): Promise<void> {
-    if (state.refreshPromise) {
+    if (state.refreshPromise !== null) {
       state.refreshQueued = true;
       await state.refreshPromise;
       return;

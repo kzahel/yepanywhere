@@ -28,7 +28,7 @@ export class ExclusiveBrowserPageLock {
   ): Promise<boolean> {
     if (this.ownedKey === key) return true;
     if (this.ownedKey) return false;
-    if (this.pendingAcquisition) {
+    if (this.pendingAcquisition !== null) {
       return this.pendingKey === key ? this.pendingAcquisition : false;
     }
 

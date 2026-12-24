@@ -55,7 +55,7 @@ export class ProjectWatchStartup {
       this.pending.delete(family);
       if (!this.pending.size) this.finish();
     };
-    if (baseline) void baseline.then(settled, settled);
+    if (baseline !== undefined) void baseline.then(settled, settled);
     else settled();
   }
 

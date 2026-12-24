@@ -312,7 +312,7 @@ async function uploadChunksWithCompletion<T>(
       }
     };
 
-    ws.addEventListener("open", openHandler);
+    ws.addEventListener("open", () => void openHandler());
     ws.addEventListener("message", messageHandler);
     ws.addEventListener("error", errorHandler);
     ws.addEventListener("close", closeHandler);

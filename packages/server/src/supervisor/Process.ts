@@ -1625,7 +1625,7 @@ export class Process {
     if (!this.probeLivenessFn) {
       return null;
     }
-    if (this._livenessProbeInFlight) {
+    if (this._livenessProbeInFlight !== null) {
       return await this._livenessProbeInFlight;
     }
 
@@ -2042,7 +2042,7 @@ export class Process {
   }
 
   private completeEffortBoundaryTransition(): Promise<void> {
-    if (this.effortBoundaryTransition) {
+    if (this.effortBoundaryTransition !== null) {
       return this.effortBoundaryTransition;
     }
     const transition = this.enqueuePendingEffortApplication().then(() => {
@@ -2164,7 +2164,7 @@ export class Process {
       releasePublication = resolve;
     });
     this.localNoticePublication = publication;
-    if (previousPublication) await previousPublication;
+    if (previousPublication !== null) await previousPublication;
     try {
       const placementAfterMessageId =
         this._streamingMessageId ??
@@ -2279,7 +2279,7 @@ export class Process {
     if (!this.supportedCommandsFn) {
       return null;
     }
-    if (this.supportedCommandsRefreshInFlight) {
+    if (this.supportedCommandsRefreshInFlight !== null) {
       return this.supportedCommandsRefreshInFlight;
     }
 
@@ -4566,7 +4566,7 @@ export class Process {
       this.viewerLifecycle.beginTeardownVerification();
     }
     const activeAbort = this.abortInFlight;
-    if (activeAbort) return activeAbort;
+    if (activeAbort !== null) return activeAbort;
 
     const attempt = this.abortAndVerify();
     this.abortInFlight = attempt;
@@ -4798,7 +4798,7 @@ export class Process {
         }
         // A receipt reserves its visible position before awaiting disk. Let it
         // publish before provider output that arrived during that save.
-        while (this.localNoticePublication) {
+        while (this.localNoticePublication !== null) {
           await this.localNoticePublication;
         }
         this.publishInputPlacement(
@@ -4940,7 +4940,7 @@ export class Process {
         if (claudeSessionState) {
           const effortUpdate =
             this.handleClaudeSessionStateChanged(claudeSessionState);
-          if (effortUpdate) {
+          if (effortUpdate !== undefined) {
             await effortUpdate;
           }
         } else if (
@@ -4979,7 +4979,7 @@ export class Process {
             }
           }
           const effortUpdate = this.transitionToIdle();
-          if (effortUpdate) {
+          if (effortUpdate !== undefined) {
             await effortUpdate;
           }
         }
@@ -5060,7 +5060,7 @@ export class Process {
       // Don't transition to idle if we're waiting for input
       if (this._state.type !== "waiting-input" && !this.effortBoundaryBlocked) {
         const effortUpdate = this.transitionToIdle();
-        if (effortUpdate) {
+        if (effortUpdate !== undefined) {
           await effortUpdate;
         }
       }

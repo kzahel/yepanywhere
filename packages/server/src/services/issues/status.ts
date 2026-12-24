@@ -146,7 +146,7 @@ export class IssueStatusRefresher {
   }
 
   private schedule(): void {
-    if (this.running) return;
+    if (this.running !== undefined) return;
     this.running = this.pass()
       .catch(() => {})
       .finally(() => {
@@ -159,7 +159,7 @@ export class IssueStatusRefresher {
 
   /** Awaitable for tests: resolves once no pass is running. */
   async settled(): Promise<void> {
-    while (this.running) await this.running;
+    while (this.running !== undefined) await this.running;
   }
 
   private async pass(): Promise<void> {

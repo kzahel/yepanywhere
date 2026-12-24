@@ -211,7 +211,7 @@ async function readHostProcessSnapshot(): Promise<HostProcessSnapshot[]> {
 }
 
 async function getLinuxClockTicks(): Promise<number> {
-  if (linuxClockTicksPromise) return linuxClockTicksPromise;
+  if (linuxClockTicksPromise !== null) return linuxClockTicksPromise;
   linuxClockTicksPromise = new Promise<number>((resolve) => {
     execFile(
       "getconf",

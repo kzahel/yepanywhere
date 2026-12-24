@@ -401,7 +401,7 @@ it("renews a quiet profile after the old 30-day boundary and fences a late accep
           () => signal.throwIfAborted(),
         );
         entered();
-        if (hold) await hold;
+        if (hold !== undefined) await hold;
         return result;
       };
       return transport;

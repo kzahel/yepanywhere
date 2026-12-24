@@ -202,7 +202,7 @@ export class ProjectAppAutoStart {
     run: (guard: Guard) => Promise<ProjectServiceUpstream | null>,
   ): Promise<ProjectServiceUpstream | null> {
     const guard = this.guard(projectId);
-    if (guard.inFlight) return guard.inFlight;
+    if (guard.inFlight !== undefined) return guard.inFlight;
     if (guard.paused) return null;
     const now = this.now();
     // An app that is gone again this soon after an automatic start failed it.

@@ -508,7 +508,7 @@ export class RetainedSessionCollections {
     // already in flight may predate them, so settle until nothing targeted
     // is pending (bounded: a busy catalog falls through to the check).
     for (let pass = 0; pass < 3; pass++) {
-      if (this.work) await this.work;
+      if (this.work !== undefined) await this.work;
       else if (this.dirty && !this.discover && Date.now() >= this.retryAfter)
         await this.refresh();
       else break;
@@ -550,7 +550,7 @@ export class RetainedSessionCollections {
   refresh(): Promise<void> {
     if (this.controller.signal.aborted) return Promise.resolve();
     if (this.breach) return Promise.reject(this.breach);
-    if (this.work) return this.work;
+    if (this.work !== undefined) return this.work;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     const changedPaths = this.discover ? undefined : new Set(this.changedPaths);

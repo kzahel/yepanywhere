@@ -65,7 +65,7 @@ export function createCodeGridNormalizer(doc: Document) {
   function advance(font: string, glyph: string): Promise<number> {
     const key = `${font}\n${glyph}`;
     const cached = advances.get(key);
-    if (cached) return cached;
+    if (cached !== undefined) return cached;
     const result = doc.fonts.load(font, `0${glyph}`).then(() => {
       canvas ??= doc.createElement("canvas").getContext("2d");
       if (!canvas) throw new Error("Code grid font measurement needs canvas");

@@ -153,7 +153,7 @@ export class ProjectFileCompletion {
       return Promise.reject(new Error("File completion disposed"));
     const queryKey = JSON.stringify(key);
     const existing = this.queries.get(queryKey);
-    if (existing) return existing as Promise<T>;
+    if (existing !== undefined) return existing as Promise<T>;
     if (this.queries.size >= MAX_ACTIVE_QUERIES)
       return Promise.reject(
         new Error("File completion is busy; try again shortly"),

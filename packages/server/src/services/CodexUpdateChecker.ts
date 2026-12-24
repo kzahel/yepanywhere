@@ -208,7 +208,7 @@ export class CodexUpdateChecker {
   }
 
   async refresh(): Promise<CodexUpdateStatus> {
-    if (this.inflight) return this.inflight;
+    if (this.inflight !== null) return this.inflight;
     this.inflight = this.doRefresh().finally(() => {
       this.inflight = null;
     });

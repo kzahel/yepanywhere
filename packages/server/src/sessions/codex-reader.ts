@@ -1569,7 +1569,7 @@ export class CodexSessionReader implements ISessionReader {
           entry = codexSharedScanCache
             .get(this.sessionsDir)
             ?.get(this.getSharedScanCacheKey());
-        } else if (entry?.inFlight) {
+        } else if (entry?.inFlight !== undefined) {
           await this.scanSessions();
           entry = codexSharedScanCache
             .get(this.sessionsDir)
@@ -1989,8 +1989,8 @@ export class CodexSessionReader implements ISessionReader {
     fileIndex: CodexRootFileIndex,
     lookupRead: CodexRootRead,
   ): Promise<boolean> {
-    while (entry.changedPaths.size > 0 || entry.applyingChanges) {
-      if (entry.applyingChanges) {
+    while (entry.changedPaths.size > 0 || entry.applyingChanges !== undefined) {
+      if (entry.applyingChanges !== undefined) {
         await entry.applyingChanges;
         continue;
       }

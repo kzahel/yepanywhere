@@ -259,7 +259,7 @@ export class HostAwakeService {
   }
 
   private async refreshDisabledStatus(force: boolean): Promise<void> {
-    if (this.probeInFlight) return this.probeInFlight;
+    if (this.probeInFlight !== null) return this.probeInFlight;
     if (!force && this.now() - this.lastProbeAt < this.disabledSampleMaxAgeMs) {
       return;
     }

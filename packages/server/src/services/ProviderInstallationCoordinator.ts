@@ -271,7 +271,7 @@ export class ProviderInstallationCoordinator {
   ): Promise<T> {
     this.assertFamily(family);
     const state = this.getFamilyState(family);
-    if (state.updatePromise) {
+    if (state.updatePromise !== null) {
       return state.updatePromise as Promise<T>;
     }
 
@@ -472,7 +472,7 @@ export class ProviderInstallationCoordinator {
   private async prepareFamilyDirectory(family: string): Promise<string> {
     this.assertFamily(family);
     const existing = this.preparedDirectories.get(family);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
 
     const preparation = (async () => {
       await mkdir(this.rootDir, { recursive: true, mode: 0o700 });

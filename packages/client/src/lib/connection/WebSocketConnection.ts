@@ -130,7 +130,7 @@ export class WebSocketConnection implements Connection {
       return;
     }
 
-    if (this.connectionPromise) {
+    if (this.connectionPromise !== null) {
       return this.connectionPromise;
     }
 

@@ -238,7 +238,7 @@ export class CoreApi {
       operation === "createInput" || operation === "resumeSession";
     try {
       const pending = this.dispatch(operation, caller, input);
-      const result = await (cancelled
+      const result = await (cancelled !== undefined
         ? Promise.race([pending, cancelled])
         : pending);
       if (operation === "createSession" || messageCommand)

@@ -575,7 +575,7 @@ export class CodexAppServerClient {
   }
 
   async close(): Promise<void> {
-    if (this.closePromise) {
+    if (this.closePromise !== null) {
       return await this.closePromise;
     }
     if (this.closed) return;

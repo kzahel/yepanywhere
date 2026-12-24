@@ -371,7 +371,7 @@ export class GlossaryIndexService {
     }
     const requestKey = `${projectKey}\0${normalizedSource ?? ""}`;
     const existing = this.inFlight.get(requestKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
 
     const pending = this.resolveUncached(projectKey, normalizedSource).finally(
       () => {
@@ -470,7 +470,7 @@ export class GlossaryIndexService {
     }
     const requestKey = `${canonicalProject}\0${sourcePath ?? ""}`;
     const existing = this.canonicalInFlight.get(requestKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
     const pending = this.resolveCanonical(canonicalProject, sourcePath).finally(
       () => {
         if (this.canonicalInFlight.get(requestKey) === pending) {

@@ -200,6 +200,7 @@
       },
       "nursery": {
         "noFloatingPromises": "error",
+        "noMisusedPromises": "error",
         "noPlaywrightEval": "error",
         "noPlaywrightForceOption": "error",
         "noPlaywrightNetworkidle": "error",

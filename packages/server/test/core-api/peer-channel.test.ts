@@ -422,6 +422,9 @@ it("allows a cancel acknowledgement a full grace period when a request reaches i
   } finally {
     held.resolve();
     vi.useRealTimers();
-    await Promise.allSettled([first, ...(sibling ? [sibling] : [])]);
+    await Promise.allSettled([
+      first,
+      ...(sibling !== undefined ? [sibling] : []),
+    ]);
   }
 });

@@ -230,7 +230,7 @@ export class SessionDiscoveryIndex {
     if (cached) return cached;
 
     const existing = this.shardLoadPromises.get(shardKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
 
     const loadPromise = this.readShardFromDisk(shardKey).then((shard) => {
       this.shardCache.set(shardKey, shard);

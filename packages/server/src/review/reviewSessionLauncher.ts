@@ -107,7 +107,7 @@ export function createSupervisorReviewLauncher(
       if (submissionId) {
         const key = `${projectPath}\0${submissionId}`;
         const existing = followUps.get(key);
-        if (existing) return existing;
+        if (existing !== undefined) return existing;
         const pending = followUp(projectPath, sessionId, text, submissionId);
         followUps.set(key, pending);
         let result: ReviewFollowUpResult;

@@ -523,7 +523,7 @@ export class SessionIndexService implements ISessionIndexService {
     if (cached) return cached;
 
     const existing = this.indexLoadPromises.get(scopeKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
 
     const loadPromise = this.loadPersistedIndex(sessionDir, projectId, reader);
     const trackedPromise = loadPromise.finally(() => {
@@ -1110,7 +1110,7 @@ export class SessionIndexService implements ISessionIndexService {
   }): Promise<SessionSummary | null> {
     const parseKey = `${args.scopeKey}::${args.sessionId}::${args.mtime}::${args.size}`;
     const existing = this.inFlightSummaryParses.get(parseKey);
-    if (existing) {
+    if (existing !== undefined) {
       this.updateWarmupJob(args.validationKey, (job) => {
         job.coalescedParses += 1;
         job.lastSessionId = args.sessionId;
@@ -1806,7 +1806,7 @@ export class SessionIndexService implements ISessionIndexService {
       options,
     );
     const inFlight = this.inFlightSessionLoads.get(loadKey);
-    if (inFlight) {
+    if (inFlight !== undefined) {
       return inFlight;
     }
 
@@ -2126,7 +2126,7 @@ export class SessionIndexService implements ISessionIndexService {
       reader,
     );
     const inFlight = this.inFlightSessionSummaryLoads.get(loadKey);
-    if (inFlight) return inFlight;
+    if (inFlight !== undefined) return inFlight;
 
     const promise = this.getSessionSummaryWithCacheInternal(
       sessionDir,
@@ -2338,7 +2338,7 @@ export class SessionIndexService implements ISessionIndexService {
       reader,
     );
     const inFlight = this.inFlightTitleLoads.get(loadKey);
-    if (inFlight) return inFlight;
+    if (inFlight !== undefined) return inFlight;
 
     const promise = this.getSessionTitleInternal(
       sessionDir,

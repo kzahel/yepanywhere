@@ -107,7 +107,7 @@ export class LocalWhisperBackend implements PrewarmableSpeechBackend {
         previous.kill();
       });
     }
-    if (this.warmPromise) return this.warmPromise;
+    if (this.warmPromise !== null) return this.warmPromise;
 
     this.warmPromise = new Promise<void>((resolve, reject) => {
       const environment =

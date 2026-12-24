@@ -1138,7 +1138,7 @@ export class ReviewCommentService
   }
 
   private async acquireStorageOperation(): Promise<() => void> {
-    while (this.storageTransitionBarrier) {
+    while (this.storageTransitionBarrier !== null) {
       await this.storageTransitionBarrier;
     }
     if (this.activeStorageOperations === 0) {

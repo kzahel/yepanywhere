@@ -718,7 +718,7 @@ export class ProjectWorktreeSubscriptionManager {
     const wantedDirectories = unionExpandedWorktreeCoverage(
       state.subscribers.values(),
     );
-    if (state.activationPromise) return state.activationPromise;
+    if (state.activationPromise !== null) return state.activationPromise;
     if (
       state.initialized &&
       sameWorktreeCoverage(previousCoverage, wanted) &&
@@ -765,7 +765,7 @@ export class ProjectWorktreeSubscriptionManager {
     state.watchSyncQueued = true;
     state.watchSyncNeedsRefresh ||= refreshAfter;
     state.watchSyncFull ||= full;
-    if (state.watchSyncPromise) return;
+    if (state.watchSyncPromise !== null) return;
     state.watchSyncPromise = this.runWatcherSyncLoop(state)
       .catch((error) => {
         if (state.subscribers.size === 0) return;
@@ -1263,7 +1263,7 @@ export class ProjectWorktreeSubscriptionManager {
   }
 
   private async refresh(state: ProjectState, emit: boolean): Promise<void> {
-    if (state.refreshPromise) {
+    if (state.refreshPromise !== null) {
       state.refreshQueued = true;
       await state.refreshPromise;
       return;

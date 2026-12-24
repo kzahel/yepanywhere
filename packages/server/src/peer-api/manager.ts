@@ -838,7 +838,7 @@ export class PeerAccessManager {
   }
   async close() {
     await this.delegatedAccess.close();
-    if (this.closePromise) return this.closePromise;
+    if (this.closePromise !== undefined) return this.closePromise;
     this.closed = true;
     this.router?.close();
     this.runtime?.close();

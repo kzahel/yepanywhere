@@ -342,7 +342,7 @@ export class AntigravitySubagentTracker {
   // in-flight refresh and retain at most one follow-up for actual changes.
   reconcile(opts: ReconcileOptions = {}): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    if (this.reconciling) {
+    if (this.reconciling !== undefined) {
       if (!opts.silent || (opts.root && !this.inFlightRoot)) {
         this.pendingReconcile = mergeReconciliations(
           this.pendingReconcile,

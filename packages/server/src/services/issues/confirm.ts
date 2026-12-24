@@ -182,7 +182,7 @@ export class IssueConfirmer {
   /** Run a drain, coalescing concurrent callers into one pass. */
   schedule(): void {
     if (this.closed || !this.enabled()) return;
-    if (this.draining) {
+    if (this.draining !== undefined) {
       this.again = true;
       return;
     }
@@ -205,7 +205,7 @@ export class IssueConfirmer {
    */
   async drain(): Promise<void> {
     this.schedule();
-    while (this.draining) await this.draining;
+    while (this.draining !== undefined) await this.draining;
   }
 
   /** One pass over the pending rows, `BATCH` at a time. */

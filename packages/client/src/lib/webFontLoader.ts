@@ -504,7 +504,7 @@ export async function ensureWebFontLoaded(
   const parsed = parseWebFontSource(source);
   const family = registeredFamily(source, italicUrl);
   const cached = loadCache.get(family);
-  if (cached) return cached;
+  if (cached !== undefined) return cached;
 
   const task = (async (): Promise<WebFontLoadResult> => {
     if (

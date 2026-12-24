@@ -482,6 +482,7 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
         void waitForComposerIdle().then(renderApp);
       },
     );
-  if (initialModules) void initialModules.then(startRender, startRender);
+  if (initialModules !== undefined)
+    void initialModules.then(startRender, startRender);
   else startRender();
 }

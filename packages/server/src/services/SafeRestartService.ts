@@ -95,7 +95,8 @@ export class SafeRestartService {
           return;
         }
       } else if (!RELEVANT_EVENT_TYPES.has(event.type)) return;
-      if (this.evaluationPromise) this.reevaluateAfterAttempt = true;
+      if (this.evaluationPromise !== undefined)
+        this.reevaluateAfterAttempt = true;
       else void this.evaluateAndMaybeRestart();
     });
   }
@@ -221,7 +222,7 @@ export class SafeRestartService {
   }
 
   private evaluateAndMaybeRestart(): Promise<void> {
-    if (this.evaluationPromise) {
+    if (this.evaluationPromise !== undefined) {
       return this.evaluationPromise;
     }
     this.evaluationPromise = this.evaluateAndMaybeRestartOnce().finally(() => {

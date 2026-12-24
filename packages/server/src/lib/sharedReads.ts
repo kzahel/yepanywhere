@@ -22,7 +22,7 @@ export class SharedReads<T> {
 
   run(key: string, read: () => Promise<T>): Promise<T> {
     const joined = this.waiting.get(key);
-    if (joined) return joined;
+    if (joined !== undefined) return joined;
     // An idle key waits out the current event-loop turn, so callers that
     // arrived together share the first read.
     const ready =

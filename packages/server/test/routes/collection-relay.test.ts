@@ -45,7 +45,7 @@ function fixture(
   const bus = new EventBus();
   const owner = new CollectionUpdates(bus);
   const app = new Hono<{ Bindings: HttpBindings }>();
-  if (pendingHeaders)
+  if (pendingHeaders !== undefined)
     app.use("/api/activity/collections", async (_c, next) => {
       await next();
       await pendingHeaders;

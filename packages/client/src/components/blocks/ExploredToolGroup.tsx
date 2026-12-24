@@ -122,7 +122,7 @@ function renderEntrySummary(
       isError,
       context,
     );
-    if (summary) {
+    if (summary != null) {
       return summary;
     }
   }

@@ -604,7 +604,8 @@ async function getNpmGlobalCodexPaths(): Promise<string[]> {
   ) {
     return npmGlobalCodexPathsCache.paths;
   }
-  if (npmGlobalCodexPathsRequest) return npmGlobalCodexPathsRequest;
+  if (npmGlobalCodexPathsRequest !== undefined)
+    return npmGlobalCodexPathsRequest;
 
   npmGlobalCodexPathsRequest = resolveNpmGlobalCodexPaths().finally(() => {
     npmGlobalCodexPathsRequest = undefined;

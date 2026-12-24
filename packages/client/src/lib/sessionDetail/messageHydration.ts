@@ -114,7 +114,7 @@ export class MessageHydration {
         return false;
       }
       const reload = this.owner.pendingFullReload();
-      if (reload) {
+      if (reload !== undefined) {
         await reload;
         continue;
       }
@@ -136,7 +136,7 @@ export class MessageHydration {
     const unrequested: string[] = [];
     for (const id of messageIds) {
       const shared = this.inFlight.get(id);
-      if (shared) pending.add(shared);
+      if (shared !== undefined) pending.add(shared);
       else unrequested.push(id);
     }
     let previous: Promise<BatchOutcome> | undefined;

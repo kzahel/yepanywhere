@@ -618,7 +618,7 @@ export class ProviderSessionOwner {
       for await (const message of coalesceStreamingSnapshots(
         session.iterator,
       )) {
-        if (this.shuttingDown) return;
+        if (this.shuttingDown !== null) return;
         this.providerActivity = session.getProviderActivity?.() ?? {};
         this.providerRetention = session.getProviderRetention?.() ?? {
           retained: false,
@@ -631,12 +631,12 @@ export class ProviderSessionOwner {
           this.drainDeferredSubmissions();
         }
       }
-      if (this.shuttingDown) return;
+      if (this.shuttingDown !== null) return;
       this.providerAlive = false;
       this.emitController({ type: "complete" });
       this.signalTerminal("provider iterator completed", 0);
     } catch (error) {
-      if (this.shuttingDown) return;
+      if (this.shuttingDown !== null) return;
       this.providerAlive = false;
       try {
         this.emitController({
@@ -1246,7 +1246,9 @@ export class ProviderSessionOwner {
     if (!this.session) throw new Error("Provider session is not ready");
     if (
       this.creationIdentity &&
-      (!this.providerAlive || this.terminalSignalled || this.shuttingDown)
+      (!this.providerAlive ||
+        this.terminalSignalled ||
+        this.shuttingDown !== null)
     )
       throw new Error("Provider creation owner has ended");
     return this.session;
@@ -1353,7 +1355,7 @@ export class ProviderSessionOwner {
   }
 
   async shutdown(reason: string): Promise<void> {
-    if (this.shuttingDown) return await this.shuttingDown;
+    if (this.shuttingDown !== null) return await this.shuttingDown;
     this.providerAlive = false;
     this.shuttingDown = (async () => {
       this.session?.setAgentApiControllerAttached?.(false);

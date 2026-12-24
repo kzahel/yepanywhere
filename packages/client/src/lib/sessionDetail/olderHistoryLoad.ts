@@ -49,7 +49,7 @@ export async function loadOlderHistory({
   };
   while (pageCount < OLDER_USER_TURN_LOAD_PAGE_LIMIT) {
     // A window being recovered has no cursor to extend from until it arrives.
-    if (coordinator.recovery) {
+    if (coordinator.recovery !== undefined) {
       await coordinator.recovery;
       if (coordinator.isClosed) break;
     }

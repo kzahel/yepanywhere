@@ -300,7 +300,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
       return cached.value;
     }
     const pending = usageRequests.get(providerName);
-    if (!forceRefresh && pending) return pending;
+    if (!forceRefresh && pending !== undefined) return pending;
 
     const request = (async () => {
       const providerInfo = await getProviderInfo(provider, false);

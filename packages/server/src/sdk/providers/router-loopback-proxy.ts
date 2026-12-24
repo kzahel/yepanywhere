@@ -410,7 +410,7 @@ export async function startRouterLoopbackProxy(options: {
   return {
     endpoint,
     close(): Promise<void> {
-      if (closePromise) return closePromise;
+      if (closePromise !== undefined) return closePromise;
       closed = true;
       for (const req of activeUpstream) {
         req.destroy();
