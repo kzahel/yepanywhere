@@ -391,10 +391,9 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   call that looks like a trimmed one is another run and keeps its own row.
   The times compared are those the server and Codex wrote on the server's
   machine, never the browser's clock, and no request is added. The input is
-  compared as it is between complete copies, so commands that already show twice
-  in a complete window do so here too: those
-  [naming a project file](../gaps/codex-linked-command-shows-live-and-saved-copies.md)
-  and those [saved without a directory or with execution
+  compared as it is between complete copies, without the project path links that
+  the server adds for display. Commands that already show twice in a complete
+  window do so here too: those [saved without a directory or with execution
   settings](../gaps/codex-bash-without-turn-cwd-or-with-login-still-duplicates.md).
 - **Hydration changes bodies only.** It fills rows that are still loaded and
   still trimmed, by ID, without adding or moving any. Within a message it

@@ -201,6 +201,34 @@ describe("Codex tool reconciliation", () => {
   });
 
   it.each([
+    ["both copies", true, true],
+    ["the live copy", true, false],
+    ["the saved copy", false, true],
+  ])(
+    "adopts a command whose project paths are linked in %s",
+    (_label, linkLive, linkSaved) => {
+      const linked = (message: unknown, link: boolean): Message => {
+        const copy = structuredClone(message) as Message;
+        const block = firstContentBlock(copy);
+        if (block?.type !== "tool_use") throw Error("Expected a tool parent");
+        if (link)
+          block.input = {
+            ...(block.input as Record<string, unknown>),
+            _projectPathLinks: [{ text: "src/x.ts", filePath: "src/x.ts" }],
+          };
+        return copy;
+      };
+      const reconciled = reconcileCodexToolMessages([
+        linked(observedBash.live[0], linkLive),
+        linked(observedBash.durable[0], linkSaved),
+      ]);
+      expect(reconciled.map((message) => message.uuid)).toEqual([
+        "call_owned_command",
+      ]);
+    },
+  );
+
+  it.each([
     ["different working directory", { workdir: "/another/project" }],
     ["unobserved execution settings", { env: { MODE: "different" } }],
     ["conflicting command aliases", { cmd: "echo a different command" }],

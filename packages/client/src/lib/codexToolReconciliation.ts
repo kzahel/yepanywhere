@@ -101,11 +101,25 @@ const BASH_CORRELATION_INPUTS = new Set([
   "max_output_tokens",
 ]);
 
+/**
+ * What a call was given. The server adds project path links to either copy for
+ * display, so they say nothing about what it ran.
+ */
+function getCallInput(block: Record<string, unknown>): unknown {
+  const { input } = block;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const { _projectPathLinks: _links, ...given } = input as Record<
+    string,
+    unknown
+  >;
+  return given;
+}
+
 function getBashSemantics(
   block: Record<string, unknown>,
   origin: CodexToolCorrelationMetadata["origin"],
 ): ToolSemantics | null {
-  const input = block.input;
+  const input = getCallInput(block);
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const fields = input as Record<string, unknown>;
   if (Object.keys(fields).some((key) => !BASH_CORRELATION_INPUTS.has(key)))
@@ -160,7 +174,7 @@ function getToolSemantics(
   }
   return {
     name: block.name,
-    input: block.input,
+    input: getCallInput(block),
     displayActions: block._displayActions,
   };
 }
