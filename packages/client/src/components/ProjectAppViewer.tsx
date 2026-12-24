@@ -316,7 +316,7 @@ export function ProjectAppViewer({
       let next: ProjectAppView;
       if (redirect && (await redirectReachable(redirect)))
         next = redirectView(projectId, redirect);
-      else if (opened) {
+      else if (opened !== null) {
         const result = await opened;
         if ("reason" in result) throw result.reason;
         next = result.view;

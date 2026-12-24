@@ -91,7 +91,7 @@ class StreamingSnapshotCoalescer implements AsyncIterableIterator<SDKMessage> {
     this.held.clear();
     this.released.length = 0;
     this.ended = { done: true, value: undefined };
-    if (this.reading) {
+    if (this.reading !== null) {
       // The source is mid-read; its return would wait behind that read.
       this.reading.catch(() => {});
       void Promise.resolve(this.source.return?.()).catch(() => {});
