@@ -4,7 +4,8 @@
  * file, so it comes from the source index; the rows behind it are read from
  * the end of the file. Each step is the one `buildDag` takes. A step the rows
  * read so far cannot prove reads further back, and one still unproven at the
- * byte budget ends the walk "unknown" (topics/provider-history-facts.md).
+ * byte budget ends the walk with a named unknown
+ * (topics/provider-history-facts.md#claude-resume-guard).
  */
 import {
   type ClaudeSessionEntry,
@@ -87,9 +88,9 @@ export async function walkClaudeBranchTail(
         const fallback = current && bridged ? previousByFileOrder() : undefined;
         if (fallback) next = byUuid.get(fallback);
         else if (!batch.reachedStart) break;
-        else return current ? "root" : "unknown";
+        else return current ? "root" : { unknown: "parent_unproven" };
       }
-      if (!next) return "unknown";
+      if (!next) return { unknown: "parent_unproven" };
       const { raw } = next;
       const uuid = nodes[next.order]!;
       if (visited.has(uuid)) return "root";
@@ -103,5 +104,9 @@ export async function walkClaudeBranchTail(
       wanted = parent;
     }
   }
-  return "unknown";
+  return {
+    unknown: options.isOnCurrentBranch(wanted)
+      ? "tail_budget"
+      : "parent_unproven",
+  };
 }

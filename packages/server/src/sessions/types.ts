@@ -242,11 +242,31 @@ export interface RecoveredSessionLaunchSettings {
 /** A bounded rewind-bound read; see `ISessionReader.readRewindBound`. */
 export type RewindBoundRead = { rowId: string } | "unknown" | "absent";
 
+/** Why a bounded walk along the current branch proved nothing. */
+export type CurrentBranchUnknown =
+  /** The branch runs on past the byte budget. */
+  | "tail_budget"
+  /** The next parent is not among the rows read; it may not exist at all. */
+  | "parent_unproven"
+  /** The transcript cache keeps no index to name the tip. */
+  | "index_unavailable"
+  /** The index cannot prove its tip is the one `buildDag` selects. */
+  | "tip_uncertified"
+  /** The transcript or its index moved on during the walk. */
+  | "source_changed"
+  /** The index or the file could not be read; see `error`. */
+  | "error";
+
 /**
- * How a bounded walk ended: its visitor settled, the branch ran out, the walk
- * could not prove its next step, or this reader holds no such transcript.
+ * How a bounded walk ended: its visitor settled, the branch ran out, this
+ * reader holds no such transcript, or the walk could not prove its next step.
  */
-export type CurrentBranchWalk = "settled" | "root" | "unknown" | "absent";
+export type CurrentBranchWalk =
+  | "settled"
+  | "root"
+  | "absent"
+  | { unknown: Exclude<CurrentBranchUnknown, "error"> }
+  | { unknown: "error"; error: unknown };
 
 /**
  * Common interface for session readers across providers.
@@ -288,7 +308,7 @@ export interface ISessionReader {
   /**
    * Bounded walk from the current branch's tip toward its root
    * (`sessions/claude-branch-tail.ts`). `visit` returns true once it has its
-   * answer. After "unknown" the rows visited so far prove nothing. Only
+   * answer. After an `unknown` the rows visited so far prove nothing. Only
    * "absent" lets a merged reader try its next root.
    */
   walkCurrentBranch?(

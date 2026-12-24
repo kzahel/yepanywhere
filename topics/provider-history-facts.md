@@ -178,14 +178,29 @@ answer equals the complete read's, or there is none.
 
 The walk follows `buildDag`'s own steps from the certified tip, including its
 file-order bridge over a progress parent. It ends when it has both rows it
-needs or reaches the branch's root. The complete read decides instead when:
+needs or reaches the branch's root. Otherwise the reader returns a reason and
+the complete read decides:
 
-- a row it needs lies more than 4 MiB before the end of the file;
-- a parent is not among the rows read, so it could be older or missing;
-- the index is off, does not certify its tip, or the file changed meanwhile.
+| Reason | The walk proved nothing because |
+| --- | --- |
+| `tail_budget` | A row it needs lies more than 4 MiB before the end of the file. |
+| `parent_unproven` | A parent is not among the rows read; it could be older or missing. |
+| `index_unavailable` | The transcript cache keeps no index. |
+| `tip_uncertified` | An older writer saved the index, or a row's shape defeats it, such as a UUID that is not a string. |
+| `source_changed` | The transcript or its index changed during the walk. |
+| `error` | The index or the file could not be read. |
+
+Each such read of a file over 2 MiB logs `claude_full_read_fallback` with the
+reason and `consumer: "resume_guard"`. An `error` is logged at any size, by its
+code or name and never its message, which can hold a path
+([warnings](server-performance-observability.md)).
 
 An unseen transcript is read once to build its index, which the next detail
-read then uses.
+read then uses. An index that a row's shape defeats is not saved, so there the
+guard costs a second read on every resume: one to build the index, which cannot
+name the tip, and the complete read. Measured, that is twice the file's bytes,
+or twice only the rows after the last saved index when one precedes the row.
+Of the transcripts measured below, 12 of 5,065 had no certified tip.
 
 ## Consumers own their projections
 

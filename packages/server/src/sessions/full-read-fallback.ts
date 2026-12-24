@@ -1,5 +1,7 @@
 import type { Stats } from "node:fs";
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
+import type { CurrentBranchUnknown, CurrentBranchWalk } from "./types.js";
 
 /**
  * Reports a windowed Tier-1 read that read the whole transcript instead.
@@ -76,6 +78,33 @@ export function warnClaudeFullReadFallback(
       durationMs: Math.round(read.durationMs),
     },
     "CLAUDE_READER: windowed read fell back to the whole transcript",
+  );
+}
+
+/**
+ * Reports a resume guard that read the whole transcript because its bounded
+ * walk proved nothing. A failed walk is reported at any size, by code only:
+ * its message can hold a path.
+ */
+export function warnClaudeResumeGuardFullRead(
+  read: Omit<FullReadFallback<CurrentBranchUnknown>, "reason"> & {
+    walk: Extract<CurrentBranchWalk, object>;
+  },
+): void {
+  const { walk } = read;
+  if (walk.unknown !== "error" && read.fileSize <= SMALL_TRANSCRIPT_BYTES)
+    return;
+  getLogger().warn(
+    {
+      event: "claude_full_read_fallback",
+      consumer: "resume_guard",
+      sessionId: read.sessionId,
+      reason: walk.unknown,
+      ...(walk.unknown === "error" ? boundedErrorMetadata(walk.error) : {}),
+      fileSize: read.fileSize,
+      durationMs: Math.round(read.durationMs),
+    },
+    "CLAUDE_READER: resume guard fell back to the whole transcript",
   );
 }
 

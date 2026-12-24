@@ -912,7 +912,7 @@ export class ClaudeSessionReader implements ISessionReader {
     const filePath = await this.findSessionFile(sessionId);
     if (!filePath) return "absent";
     try {
-      // An unseen transcript is read once here, to build the index that the
+      // An unseen transcript is read whole here, to build the index that the
       // next detail read uses too.
       const indexed = await this.transcriptCache.loadIndexed(
         filePath,
@@ -920,27 +920,26 @@ export class ClaudeSessionReader implements ISessionReader {
       );
       const index = indexed?.sourceIndex;
       const fence = indexed?.appendFence;
-      if (!index || !fence) return "unknown";
-      const unchanged = () => index.generation === indexed.sourceGeneration;
-      const tip = unchanged() ? index.certifiedTip() : undefined;
-      if (tip === undefined) return "unknown";
+      if (!index || !fence) return { unknown: "index_unavailable" };
+      const { size } = indexed.stats;
+      const indexMoved = () => index.generation !== indexed.sourceGeneration;
+      if (indexMoved()) return { unknown: "source_changed" };
+      const tip = index.certifiedTip();
+      if (tip === undefined) return { unknown: "tip_uncertified" };
       const walk = await walkClaudeBranchTail(filePath, {
-        endByte: indexed.stats.size,
+        endByte: size,
         tip,
         isOnCurrentBranch: (uuid) => index.isOnCurrentBranch(uuid),
         visit,
-      });
-      // Throws unless the rows read still belong to the indexed version.
-      await readTranscriptFile(
-        filePath,
-        indexed.stats.size,
-        0,
-        () => null,
-        fence,
-      );
-      return unchanged() ? walk : "unknown";
-    } catch {
-      return "unknown";
+      }).catch((error: unknown) => ({ unknown: "error" as const, error }));
+      // Whatever the walk made of them, its rows must still be the indexed
+      // version's: this rejects with a mismatch when they are not.
+      await readTranscriptFile(filePath, size, 0, () => null, fence);
+      return indexMoved() ? { unknown: "source_changed" } : walk;
+    } catch (error) {
+      return error instanceof TranscriptAppendMismatchError
+        ? { unknown: "source_changed" }
+        : { unknown: "error", error };
     }
   }
 

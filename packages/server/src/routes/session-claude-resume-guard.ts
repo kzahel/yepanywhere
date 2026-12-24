@@ -1,6 +1,11 @@
 import type { ClaudeSessionEntry, UrlProjectId } from "@yep-anywhere/shared";
 import { buildDag } from "../sessions/dag.js";
-import type { GetSessionOptions, ISessionReader } from "../sessions/types.js";
+import { warnClaudeResumeGuardFullRead } from "../sessions/full-read-fallback.js";
+import type {
+  GetSessionOptions,
+  ISessionReader,
+  LoadedSession,
+} from "../sessions/types.js";
 
 const CLAUDE_RESUME_API_ERROR_RECOVERY = "handoff-required";
 const CLAUDE_RESUME_API_ERROR_MESSAGE =
@@ -58,15 +63,28 @@ export async function getClaudeResumeBlockerFromReader(
   options?: Pick<GetSessionOptions, "rewindRecords">,
 ): Promise<ClaudeResumeApiErrorBlocker | null> {
   const bounded = new ClaudeResumeTailCheck();
-  const walk = await reader.walkCurrentBranch?.(
+  // A reader that cannot walk has no index to walk from.
+  const walk = (await reader.walkCurrentBranch?.(
     sessionId,
     bounded.visit,
     options,
-  );
+  )) ?? { unknown: "index_unavailable" as const };
   if (walk === "absent") return null;
-  if (walk === "settled" || walk === "root") return bounded.blocker;
+  if (typeof walk === "string") return bounded.blocker;
 
-  const session = await reader.getSession(sessionId, projectId);
+  const startedAt = performance.now();
+  let session: LoadedSession | null = null;
+  try {
+    session = await reader.getSession(sessionId, projectId);
+  } finally {
+    // Also when that read fails too, or the walk's own error would be lost.
+    warnClaudeResumeGuardFullRead({
+      sessionId,
+      walk,
+      fileSize: session?.transcriptSourceVersion?.size ?? 0,
+      durationMs: performance.now() - startedAt,
+    });
+  }
   if (!session) {
     return null;
   }

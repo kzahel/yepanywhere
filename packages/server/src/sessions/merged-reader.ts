@@ -175,7 +175,9 @@ export class MergedSessionReader implements ISessionReader {
     ...args: Parameters<NonNullable<ISessionReader["walkCurrentBranch"]>>
   ): Promise<CurrentBranchWalk> {
     for (const reader of this.readers) {
-      const walk = (await reader.walkCurrentBranch?.(...args)) ?? "unknown";
+      const walk = (await reader.walkCurrentBranch?.(...args)) ?? {
+        unknown: "index_unavailable" as const,
+      };
       if (walk !== "absent") return walk;
     }
     return "absent";

@@ -5,6 +5,7 @@
  * The reads that may still take a whole transcript are listed after, by reason.
  */
 import { randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import {
   appendFile,
   mkdir,
@@ -27,6 +28,7 @@ import {
   ClaudeTranscriptCache,
   createClaudeTranscriptCache,
 } from "../../src/sessions/claude-transcript-cache.js";
+import { DurableClaudeSourceIndex } from "../../src/sessions/claude-durable-index.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
@@ -39,7 +41,7 @@ import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
 import { isZstdJsonlSupported } from "../../src/utils/jsonl.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
-import { captureWarnings } from "../utils/warnings.js";
+import { captureWarnings, expectWithout } from "../utils/warnings.js";
 import { withFsCounters } from "./helpers/fs-counter.js";
 import { createSqliteCounter } from "./helpers/sqlite-counter.js";
 
@@ -495,64 +497,167 @@ describe("the Claude resume guard", () => {
     expect(bytesRead).toBeLessThan(256 * KiB);
   });
 
+  type SavedClaude = Awaited<ReturnType<typeof claude>>;
+  /** Mid-walk: the index is asked about a progress parent the walk met. */
+  const duringWalk = (act: () => void) => {
+    const ask = DurableClaudeSourceIndex.prototype.isOnCurrentBranch;
+    vi.spyOn(
+      DurableClaudeSourceIndex.prototype,
+      "isOnCurrentBranch",
+    ).mockImplementationOnce(function (this: DurableClaudeSourceIndex, uuid) {
+      act();
+      return ask.call(this, uuid);
+    });
+  };
+  const bridged = (good: string) => {
+    const progress = claudeRow("progress", good, {});
+    return [progress, claudeError(progress.uuid)];
+  };
+
   it.each<
-    [string, (good: string) => Array<{ uuid: string }>, { index?: false }]
+    [
+      reason: string,
+      name: string,
+      given: {
+        tail?: (good: string) => Array<{ uuid: string }>;
+        index?: false;
+        prepare?: (transcript: SavedClaude) => void;
+        /** Resume point expected; the last good row unless given. */
+        answer?: null;
+        warning?: object;
+      },
+    ]
   >([
     [
+      "tail_budget",
       "the error tail runs past the bounded read",
-      (good) => {
-        const rows = [claudeError(good) as { uuid: string }];
-        for (let n = 0; n < 5; n++)
-          rows.push(
-            claudeRow("attachment", rows.at(-1)!.uuid, {
-              attachment: "z".repeat(MiB),
-            }),
-          );
-        rows.push(claudeError(rows.at(-1)!.uuid));
-        return rows;
+      {
+        tail: (good) => {
+          const rows = [claudeError(good) as { uuid: string }];
+          for (let n = 0; n < 5; n++)
+            rows.push(
+              claudeRow("attachment", rows.at(-1)!.uuid, {
+                attachment: "z".repeat(MiB),
+              }),
+            );
+          rows.push(claudeError(rows.at(-1)!.uuid));
+          return rows;
+        },
       },
-      {},
     ],
     [
       // Whether an older row is that parent decides where the branch goes.
+      "parent_unproven",
       "a compaction names a parent the bounded read does not meet",
-      () => {
-        const boundary = claudeRow("system", null, {
-          subtype: "compact_boundary",
-          logicalParentUuid: "never-written",
-        });
-        return [boundary, claudeError(boundary.uuid)];
+      {
+        tail: () => {
+          const boundary = claudeRow("system", null, {
+            subtype: "compact_boundary",
+            logicalParentUuid: "never-written",
+          });
+          return [boundary, claudeError(boundary.uuid)];
+        },
       },
-      {},
     ],
     [
+      "index_unavailable",
       "there is no index to name the tip",
-      (good) => [claudeError(good)],
       { index: false },
     ],
-  ])(
-    "takes one complete read when %s",
-    async (_name, tail, { index = true }) => {
-      const transcript = await claude(SHORT);
-      const good = transcript.tip();
-      await transcript.append(...tail(good));
-      // The saved index already covers the tail; only the guard is counted.
-      await read(transcript);
-      const reader = index
-        ? await transcript.reopen()
-        : new ClaudeSessionReader({
+    [
+      "tip_uncertified",
+      "an older writer saved the index",
+      {
+        prepare: ({ database }) => {
+          const age = database.prepare(
+            "UPDATE claude_transcript_sources SET header=json_set(header,'$.writerVersion',1)",
+          );
+          expect(age.run().changes).toBe(1);
+          age.finalize();
+        },
+      },
+    ],
+    [
+      "tip_uncertified",
+      "a row's UUID is not a string",
+      {
+        tail: (good) => [
+          {
+            ...claudeRow("attachment", null, {}),
+            uuid: 42,
+            timestamp: "2026-01-01T00:00:00.000Z",
+          } as unknown as { uuid: string },
+          claudeError(good),
+        ],
+      },
+    ],
+    [
+      // The rewritten file no longer ends in an error.
+      "source_changed",
+      "the file is rewritten during the walk",
+      {
+        tail: bridged,
+        prepare: ({ path }) => {
+          const rows = readFileSync(path, "utf8").trimEnd().split("\n");
+          duringWalk(() =>
+            writeFileSync(path, `${rows.slice(0, -2).join("\n")}\n`),
+          );
+        },
+        answer: null,
+      },
+    ],
+    [
+      "error",
+      "the saved index cannot be read",
+      {
+        tail: bridged,
+        prepare: ({ path }) =>
+          duringWalk(() => {
+            throw Object.assign(new Error(`cannot read ${path}`), {
+              code: "ERR_SQLITE_ERROR",
+            });
+          }),
+        warning: { errorCode: "ERR_SQLITE_ERROR", errorName: "Error" },
+      },
+    ],
+  ])("takes one complete read for %s: %s", async (reason, _name, given) => {
+    const { tail = (good: string) => [claudeError(good)] } = given;
+    const transcript = await claude(SHORT);
+    const good = transcript.tip();
+    await transcript.append(...tail(good));
+    // The saved index already covers the tail; only the guard is counted.
+    await read(transcript);
+    const reader =
+      given.index === false
+        ? new ClaudeSessionReader({
             sessionDir: transcript.sessions,
             transcriptCache: new ClaudeTranscriptCache({ maxSourceBytes: 0 }),
-          });
-      const { size } = await stat(transcript.path);
-      const { blocker, bytesRead, complete } = await check(transcript, reader);
-      expect(blocker?.resumeAtMessageId).toBe(good);
-      expect(complete).toBe(true);
-      expect(bytesRead).toBeGreaterThanOrEqual(size);
-      // The bounded attempt, then the file once.
-      expect(bytesRead).toBeLessThan(size + 4 * MiB + 256 * KiB);
-    },
-  );
+          })
+        : await transcript.reopen();
+    given.prepare?.(transcript);
+    const warnings = captureWarnings();
+    const { blocker, bytesRead, complete } = await check(transcript, reader);
+    const { size } = await stat(transcript.path);
+
+    if (given.answer === null) expect(blocker).toBeNull();
+    else expect(blocker?.resumeAtMessageId).toBe(good);
+    expect(complete).toBe(true);
+    expect(bytesRead).toBeGreaterThanOrEqual(size);
+    // The bounded attempt, then the file once.
+    expect(bytesRead).toBeLessThan(size + 4 * MiB + 256 * KiB);
+    expect(warnings.all()).toEqual([
+      {
+        event: "claude_full_read_fallback",
+        consumer: "resume_guard",
+        sessionId: ID,
+        reason,
+        ...given.warning,
+        fileSize: size,
+        durationMs: expect.any(Number),
+      },
+    ]);
+    expectWithout(warnings.all(), dir, "API Error");
+  });
 });
 
 // Every read below is whole on purpose, and named. A new one belongs in

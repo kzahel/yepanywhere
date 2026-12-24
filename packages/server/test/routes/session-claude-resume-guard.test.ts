@@ -7,6 +7,7 @@ import { getClaudeResumeBlockerFromReader } from "../../src/routes/session-claud
 import { ClaudeTranscriptCache } from "../../src/sessions/claude-transcript-cache.js";
 import { MergedSessionReader } from "../../src/sessions/merged-reader.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
+import { captureWarnings, expectWithout } from "../utils/warnings.js";
 
 const projectId = "project" as UrlProjectId;
 type Row = { uuid: string } & Record<string, unknown>;
@@ -198,6 +199,32 @@ it("takes the complete read when the index is off", async () => {
   const { blocker, usedCompleteRead } = await check(reader);
   expect(blocker?.resumeAtMessageId).toBe("a");
   expect(usedCompleteRead).toBe(true);
+});
+
+it("reports a failed walk whatever the file's size, even when the complete read fails too", async () => {
+  await write([user("u", null), good("a", "u"), failed("e", "a")]);
+  const cache = new ClaudeTranscriptCache();
+  reader = new ClaudeSessionReader({ sessionDir: dir, transcriptCache: cache });
+  vi.spyOn(cache, "loadIndexed").mockRejectedValue(
+    Object.assign(new Error(`disk I/O error in ${dir}`), {
+      code: "ERR_SQLITE_ERROR",
+    }),
+  );
+  const warnings = captureWarnings();
+  const guard = () =>
+    getClaudeResumeBlockerFromReader(reader, "session", projectId);
+  expect((await guard())?.resumeAtMessageId).toBe("a");
+  vi.spyOn(cache, "load").mockRejectedValue(new Error("gone"));
+  await expect(guard()).rejects.toThrow("gone");
+  const report = {
+    event: "claude_full_read_fallback",
+    consumer: "resume_guard",
+    sessionId: "session",
+    reason: "error",
+    errorCode: "ERR_SQLITE_ERROR",
+  };
+  expect(warnings.all()).toMatchObject([report, report]);
+  expectWithout(warnings.all(), dir);
 });
 
 it("follows an append that turns a safe tail into a blocked one", async () => {

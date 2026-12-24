@@ -349,7 +349,7 @@ one record per kind per minute, with `suppressed` counting those held back
 | `session_list_slow` | An Inbox, session-list, project or v0 read takes 1 s, or fails unexpectedly | `route`, `path` template, `outcome`, `legacyFallback`, `syncMs`, `selectMs`, `hydrateMs` |
 | `session_list_pending` | The same request is unanswered after 10 s | `legacyFallback` |
 | `conversation_unavailable` | A v0 conversation read hits its 4 s acquisition deadline and answers `503` | `reason: "acquisition_timeout"`, `follow`, `anchored`, window size |
-| `claude_full_read_fallback` | A windowed read, or a changed known transcript, reads a file over 2 MiB whole | `reason`, `fileSize` |
+| `claude_full_read_fallback` | A windowed read, a [resume guard](provider-history-facts.md#claude-resume-guard) or a changed known transcript reads a file over 2 MiB whole. A resume guard whose bounded walk failed is reported at any size | `reason`, `fileSize`; for the guard, `consumer` and `errorCode` |
 | `codex_full_read_fallback` | A windowed read reads a rollout over 2 MiB per requested compaction whole | `reason`, `fileSize`, `tailCompactions` |
 | `antigravity_log_read_slow` | One log window takes 250 ms | `reason` (the requested window), `status`, `fileSize`, `bytesRead` |
 | `antigravity_read_capacity_rejected` | A history read is refused because 8 are pending (throttled) | `pendingReads`, `limit` |
