@@ -30,5 +30,9 @@ export function skewableClock() {
   const now = performance.now.bind(performance);
   let skew = 0;
   vi.spyOn(performance, "now").mockImplementation(() => now() + skew);
-  return { advance: (ms: number) => void (skew += ms) };
+  return {
+    advance: (ms: number) => {
+      skew += ms;
+    },
+  };
 }

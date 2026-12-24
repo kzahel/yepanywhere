@@ -112,13 +112,26 @@ export function ServerOutputView() {
           <div className="server-output-status">{serverStatus}</div>
         </div>
         <div className="server-output-actions">
-          <button className="btn-secondary" onClick={openDashboardWindow}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={openDashboardWindow}
+          >
             Dashboard
           </button>
-          <button className="btn-secondary" onClick={openDiagnosticsWindow}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={openDiagnosticsWindow}
+          >
             Diagnostics
           </button>
-          <button className="btn-secondary" onClick={restart} disabled={busy}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={restart}
+            disabled={busy}
+          >
             {busy ? "Restarting..." : "Restart"}
           </button>
         </div>

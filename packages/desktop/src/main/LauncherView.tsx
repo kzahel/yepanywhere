@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   getDataDir,
   getServerOutputBuffer,
@@ -20,7 +20,7 @@ export function LauncherView() {
   const [busy, setBusy] = useState(false);
   const [recentOutput, setRecentOutput] = useState("");
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     getServerStatus()
       .then((nextStatus) => {
         setStatus(nextStatus);
@@ -46,7 +46,7 @@ export function LauncherView() {
         setStatus("error");
         setError(String(value));
       });
-  };
+  }, []);
 
   useEffect(() => {
     refresh();
@@ -54,7 +54,7 @@ export function LauncherView() {
     void isDevMode().then(setDevDir);
     const interval = window.setInterval(refresh, 3000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [refresh]);
 
   const openDashboard = async () => {
     setBusy(true);
@@ -91,6 +91,7 @@ export function LauncherView() {
           )}
         <div className="launcher-actions">
           <button
+            type="button"
             className="btn-primary"
             onClick={openDashboard}
             disabled={busy || transitioning}
@@ -103,10 +104,14 @@ export function LauncherView() {
                   ? "Retry"
                   : "Open Dashboard"}
           </button>
-          <button className="btn-secondary" onClick={openServerOutputWindow}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={openServerOutputWindow}
+          >
             Server Output
           </button>
-          <button className="btn-secondary" onClick={quitApp}>
+          <button type="button" className="btn-secondary" onClick={quitApp}>
             Quit
           </button>
         </div>

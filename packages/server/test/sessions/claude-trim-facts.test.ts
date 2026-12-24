@@ -24,15 +24,20 @@ const native = {
   },
 };
 
+/** Both converters are private methods. */
+type Converter = { convertMessage(message: unknown, index?: number): unknown };
+
 /** Every path that passes a Claude record's unknown fields through. */
 const PATHS: Record<string, () => unknown> = {
-  live: () => new ClaudeProvider()["convertMessage"](native as never),
+  live: () =>
+    (new ClaudeProvider() as unknown as Converter).convertMessage(native),
   persisted: () => convertClaudeMessage(native as never, 0, new Set()),
   "agent session": () =>
-    new ClaudeSessionReader({ sessionDir: "/unused" })["convertMessage"](
-      native as never,
-      0,
-    ),
+    (
+      new ClaudeSessionReader({
+        sessionDir: "/unused",
+      }) as unknown as Converter
+    ).convertMessage(native, 0),
 };
 
 describe("Claude records that carry YA's trim fields", () => {
