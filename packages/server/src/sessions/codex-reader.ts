@@ -38,7 +38,6 @@ import {
   type CodexSessionEntry,
   type NativeSessionRef,
   type CodexSessionMetaEntry,
-  type CodexTurnContextEntry,
   type ProviderChildSessionSummary,
   type UrlProjectId,
   parseCodexSessionEntry,
@@ -117,32 +116,33 @@ import {
   verifyMappingCache,
 } from "./codex-agent-mappings.js";
 import {
-  type CodexRolloutDiscoveryStats,
   createCodexSessionDiscoveryIndex,
-  createCodexRolloutDiscoveryStats,
   readCodexRolloutsInBatches,
   readCodexSessionFile,
 } from "./codex-discovery.js";
 import {
-  type CodexUserResponseEntry,
-  buildCodexUserTurnProvenance,
-  codexUserMessageEventText,
-  codexUserResponseText,
-  countCodexUserTurns,
-  findFirstCodexUserTurn,
-  isCodexContextualUserResponse,
-  isCodexUserMessageEventEntry,
-  isCodexUserResponseEntry,
-} from "./codex-user-turn-provenance.js";
-import { getCodexAsyncAgentMessageItem } from "./codex-agent-message-item.js";
+  buildSessionSummaryFromEntries,
+  buildSessionSummaryFromState,
+  cloneSessionSummary,
+  type CodexSummaryStreamRead,
+  countMessages,
+  determineProviderFromEntries,
+  extractTitle,
+  getCoalescedFullSessionSummary,
+  readCodexSummaryStream,
+  refreshTailDerivedSummary,
+} from "./codex-session-summary.js";
+import {
+  cloneCodexSessionReaderScanMetrics,
+  type CodexSessionReaderScanMetrics,
+  createCodexSessionReaderScanMetrics,
+} from "./codex-scan-metrics.js";
 import {
   normalizeSession,
   tagCodexEntriesNormalizationSource,
 } from "./normalization.js";
 import {
-  type CodexLineageReadMetrics,
   type CodexRolloutLineage,
-  iterateCodexRolloutLineageEntries,
   readCodexRolloutLineageEntries,
   readCodexSessionMeta,
   resolveCodexRolloutLineage,
@@ -159,11 +159,6 @@ import {
   readCodexLatestLaunchSettings,
   recoverCodexLaunchSettings,
 } from "./codex-launch-settings.js";
-import {
-  type CodexSummaryContextCandidate,
-  codexContextUsageFromCandidate,
-  extractCodexContextUsage,
-} from "./codex-context-usage.js";
 import { SummaryParserClient } from "./summary-parser-worker-client.js";
 import {
   type CodexEntryCacheBudget,
@@ -208,76 +203,6 @@ export interface CodexSessionReaderOptions {
 
 const CODEX_SCAN_CACHE_TTL_MS = 5000;
 const DEFAULT_SLOW_LOG_THRESHOLD_MS = 250;
-const CODEX_HEAD_SUMMARY_MAX_LINES = 200;
-const CODEX_HEAD_SUMMARY_MAX_BYTES = 1024 * 1024;
-const CODEX_FULL_SUMMARY_CACHE_MAX_ENTRIES = 256;
-
-interface CodexFullSummaryCacheEntry {
-  promise: Promise<SessionSummary | null>;
-  lastAccessedAt: number;
-}
-
-const codexFullSummaryCache = new Map<string, CodexFullSummaryCacheEntry>();
-
-function getCodexFullSummaryCacheKey(
-  filePath: string,
-  stats: Awaited<ReturnType<typeof stat>>,
-): string {
-  return `${filePath}\0${Number(stats.mtimeMs)}\0${Number(stats.size)}`;
-}
-
-function cloneSessionSummary(
-  summary: SessionSummary | null,
-): SessionSummary | null {
-  if (!summary) return null;
-  return {
-    ...summary,
-    ownership: { ...summary.ownership },
-    ...(summary.contextUsage
-      ? { contextUsage: { ...summary.contextUsage } }
-      : {}),
-  };
-}
-
-function trimCodexFullSummaryCache(): void {
-  if (codexFullSummaryCache.size <= CODEX_FULL_SUMMARY_CACHE_MAX_ENTRIES) {
-    return;
-  }
-
-  const entriesToDelete = Array.from(codexFullSummaryCache.entries())
-    .sort((left, right) => left[1].lastAccessedAt - right[1].lastAccessedAt)
-    .slice(
-      0,
-      codexFullSummaryCache.size - CODEX_FULL_SUMMARY_CACHE_MAX_ENTRIES,
-    );
-  for (const [cacheKey] of entriesToDelete) {
-    codexFullSummaryCache.delete(cacheKey);
-  }
-}
-
-type CodexSessionReaderScanCacheStatus = "hit" | "in-flight" | "miss";
-
-export interface CodexSessionReaderScanMetrics {
-  sessionsDir: string;
-  projectPath?: string;
-  activeAfterMs?: number;
-  cacheKey: string;
-  sharedCacheStatus: CodexSessionReaderScanCacheStatus;
-  durationMs: number;
-  sessionsDirExists: boolean;
-  directoriesVisited: number;
-  directoryReadErrors: number;
-  rolloutFilesFound: number;
-  rolloutFilesAfterPrecedence: number;
-  plainRolloutFiles: number;
-  compressedRolloutFiles: number;
-  precedenceSkippedCompressed: number;
-  sessionsParsed: number;
-  failedFiles: number;
-  subagentSessionsSkipped: number;
-  sessionsReturned: number;
-  discovery: CodexRolloutDiscoveryStats;
-}
 
 type CodexEntryCache = CodexEntryState;
 
@@ -304,38 +229,6 @@ interface CodexReadEntriesOptions {
 export interface CodexAgentMappingCacheStats {
   sessions: number;
   mappings: number;
-}
-
-interface CodexSummaryTitleCandidate {
-  title: string | null;
-  fullTitle: string | null;
-}
-
-interface CodexSummaryState {
-  metaEntry?: CodexSessionMetaEntry;
-  firstTurnContext?: CodexTurnContextEntry;
-  latestTurnContext?: CodexTurnContextEntry;
-  firstEventUserTitle?: CodexSummaryTitleCandidate;
-  firstLegacyResponseUserTitle?: CodexSummaryTitleCandidate;
-  pendingResponseUser?: CodexUserResponseEntry;
-  eventUserMessageCount: number;
-  legacyResponseUserCount: number;
-  assistantMessageCount: number;
-  model?: string;
-  contextCandidate?: CodexSummaryContextCandidate;
-}
-
-interface CodexSummaryStreamRead {
-  state: CodexSummaryState;
-  lineCount: number;
-  parsedEntries: number;
-  dedupedEntries: number;
-  skippedDuplicateEntries: number;
-  maxLineLength: number;
-  parseMs: number;
-  readMode: SessionSummaryReadMode;
-  stoppedEarly: boolean;
-  stopReason: CodexSummaryStreamMetrics["stopReason"];
 }
 
 /**
@@ -515,7 +408,7 @@ export class CodexSessionReader implements ISessionReader {
         }
 
         const stats = await stat(sessionFile.filePath);
-        return await this.getCoalescedFullSessionSummary(
+        return await getCoalescedFullSessionSummary(
           sessionFile.filePath,
           stats,
           () =>
@@ -530,7 +423,7 @@ export class CodexSessionReader implements ISessionReader {
       }
 
       const stats = await stat(sessionFile.filePath);
-      return await this.getCoalescedFullSessionSummary(
+      return await getCoalescedFullSessionSummary(
         sessionFile.filePath,
         stats,
         async () => {
@@ -754,7 +647,7 @@ export class CodexSessionReader implements ISessionReader {
         }));
       const { entries, transcriptSnapshotUpdatedAt } = transcriptSnapshot;
       const summary = compactWindow
-        ? this.refreshTailDerivedSummary(
+        ? refreshTailDerivedSummary(
             cloneSessionSummary(summaryHint ?? null),
             compactWindow,
           )
@@ -770,7 +663,7 @@ export class CodexSessionReader implements ISessionReader {
         ? summary.provider === "codex-oss"
           ? "codex-oss"
           : "codex"
-        : this.determineProviderFromEntries(entries);
+        : determineProviderFromEntries(entries);
       return {
         summary,
         transcriptSnapshotUpdatedAt,
@@ -1078,8 +971,8 @@ export class CodexSessionReader implements ISessionReader {
       | undefined;
     if (!metaEntry) return null;
 
-    const { title, fullTitle } = this.extractTitle(entries);
-    const provider = this.determineProviderFromEntries(entries);
+    const { title, fullTitle } = extractTitle(entries);
+    const provider = determineProviderFromEntries(entries);
     const summary: SessionSummary = {
       id: agentId,
       projectId: "codex-subagent" as UrlProjectId,
@@ -1087,7 +980,7 @@ export class CodexSessionReader implements ISessionReader {
       fullTitle,
       createdAt: metaEntry.payload.timestamp,
       updatedAt: sessionFile.timestamp,
-      messageCount: this.countMessages(entries),
+      messageCount: countMessages(entries),
       ownership: { owner: "none" },
       provider,
     };
@@ -2541,36 +2434,6 @@ export class CodexSessionReader implements ISessionReader {
     );
   }
 
-  /**
-   * A compact-tail response pairs an indexed summary with entries read from
-   * the live file, so the index may predate recent appends. Re-derive the
-   * fields the tail window itself carries; head-derived fields (title,
-   * creation, originator, provider) cannot change under append. An older page
-   * is not the session's current state, so it refreshes nothing.
-   *
-   * `messageCount` still reflects only what was indexed and therefore lags a
-   * session that is still being written. It feeds session-list ordering and
-   * the empty-session check, neither of which depends on an exact count.
-   */
-  private refreshTailDerivedSummary(
-    summary: SessionSummary | null,
-    window: CodexCompactWindowSnapshot,
-  ): SessionSummary | null {
-    if (!summary || window.kind !== "compact-tail") return summary;
-
-    const provider = summary.provider === "codex-oss" ? "codex-oss" : "codex";
-    const model = this.extractModel(window.entries) ?? summary.model;
-    const contextUsage =
-      extractCodexContextUsage(window.entries, model, provider) ??
-      summary.contextUsage;
-    return {
-      ...summary,
-      updatedAt: window.transcriptSnapshotUpdatedAt,
-      ...(model !== undefined ? { model } : {}),
-      ...(contextUsage ? { contextUsage } : {}),
-    };
-  }
-
   private async readIncrementalSnapshot(
     sessionId: string,
     filePath: string,
@@ -2663,7 +2526,7 @@ export class CodexSessionReader implements ISessionReader {
       stats,
       options?.readMode ?? "full",
     );
-    const summary = this.buildSessionSummaryFromState(
+    const summary = buildSessionSummaryFromState(
       sessionId,
       projectId,
       filePath,
@@ -2673,35 +2536,6 @@ export class CodexSessionReader implements ISessionReader {
     if (summary && !options?.deferAsyncQuestions)
       summary.asyncQuestions = await readCodexAsyncQuestions(filePath);
     return summary;
-  }
-
-  private async getCoalescedFullSessionSummary(
-    filePath: string,
-    stats: Awaited<ReturnType<typeof stat>>,
-    parse: () => Promise<SessionSummary | null>,
-  ): Promise<SessionSummary | null> {
-    const cacheKey = getCodexFullSummaryCacheKey(filePath, stats);
-    const cached = codexFullSummaryCache.get(cacheKey);
-    if (cached) {
-      cached.lastAccessedAt = Date.now();
-      return cloneSessionSummary(await cached.promise);
-    }
-
-    const promise = parse();
-    codexFullSummaryCache.set(cacheKey, {
-      promise,
-      lastAccessedAt: Date.now(),
-    });
-    trimCodexFullSummaryCache();
-
-    try {
-      return cloneSessionSummary(await promise);
-    } catch (error) {
-      if (codexFullSummaryCache.get(cacheKey)?.promise === promise) {
-        codexFullSummaryCache.delete(cacheKey);
-      }
-      throw error;
-    }
   }
 
   private getSummaryParserClient(): SummaryParserClient {
@@ -2719,120 +2553,9 @@ export class CodexSessionReader implements ISessionReader {
   ): Promise<CodexSummaryStreamRead> {
     const startedAt = Date.now();
     const memoryBefore = process.memoryUsage();
-    const state: CodexSummaryState = {
-      eventUserMessageCount: 0,
-      legacyResponseUserCount: 0,
-      assistantMessageCount: 0,
-    };
-    let lineCount = 0;
-    let parsedEntries = 0;
-    let dedupedEntries = 0;
-    const skippedDuplicateEntries = 0;
-    let maxLineLength = 0;
-    let bytesRead = 0;
-    let stoppedEarly = false;
-    let stopReason: CodexSummaryStreamMetrics["stopReason"] = "eof";
-
-    const parseStartedAt = Date.now();
-    const headBudgetStopReason = (): Exclude<
-      CodexSummaryStreamMetrics["stopReason"],
-      "eof"
-    > | null => {
-      if (readMode !== "head") return null;
-      if (lineCount >= CODEX_HEAD_SUMMARY_MAX_LINES) {
-        return "line_budget";
-      }
-      if (bytesRead >= CODEX_HEAD_SUMMARY_MAX_BYTES) {
-        return "byte_budget";
-      }
-      return null;
-    };
-    const stopEarly = (
-      reason: Exclude<CodexSummaryStreamMetrics["stopReason"], "eof">,
-    ) => {
-      stoppedEarly = true;
-      stopReason = reason;
-    };
-
-    const applyParsedEntry = (entry: CodexSessionEntry): boolean => {
-      parsedEntries += 1;
-      dedupedEntries += 1;
-      this.applySummaryEntry(state, entry);
-      if (readMode === "head" && this.hasHeadSummary(state)) {
-        stopEarly("head_complete");
-        return true;
-      }
-      const budgetReason = headBudgetStopReason();
-      if (budgetReason) {
-        stopEarly(budgetReason);
-        return true;
-      }
-      return false;
-    };
-
-    const lineage = await this.resolveRolloutLineage(sessionId, filePath);
-    if (lineage.referenceBacked) {
-      const lineageMetrics: CodexLineageReadMetrics = {
-        lineCount: 0,
-        parsedEntries: 0,
-        maxLineLength: 0,
-        parseMs: 0,
-        bytesRead: 0,
-      };
-      for await (const entry of iterateCodexRolloutLineageEntries(
-        lineage,
-        lineageMetrics,
-      )) {
-        lineCount = lineageMetrics.lineCount;
-        maxLineLength = lineageMetrics.maxLineLength;
-        bytesRead = lineageMetrics.bytesRead;
-        if (applyParsedEntry(entry)) break;
-      }
-      lineCount = lineageMetrics.lineCount;
-      maxLineLength = lineageMetrics.maxLineLength;
-      bytesRead = lineageMetrics.bytesRead;
-    } else {
-      for await (const line of iterateJsonlLines(filePath)) {
-        lineCount += 1;
-        maxLineLength = Math.max(maxLineLength, line.length);
-        bytesRead += Buffer.byteLength(line) + 1;
-        const trimmed = line.trim();
-        if (!trimmed) {
-          const budgetReason = headBudgetStopReason();
-          if (budgetReason) {
-            stopEarly(budgetReason);
-            break;
-          }
-          continue;
-        }
-
-        const entry = parseCodexSessionEntry(trimmed);
-        if (!entry) {
-          const budgetReason = headBudgetStopReason();
-          if (budgetReason) {
-            stopEarly(budgetReason);
-            break;
-          }
-          continue;
-        }
-
-        if (applyParsedEntry(entry)) break;
-      }
-    }
-    const parseMs = Date.now() - parseStartedAt;
-
-    const read = {
-      state,
-      lineCount,
-      parsedEntries,
-      dedupedEntries,
-      skippedDuplicateEntries,
-      maxLineLength,
-      parseMs,
-      readMode,
-      stoppedEarly,
-      stopReason,
-    };
+    const read = await readCodexSummaryStream(filePath, readMode, () =>
+      this.resolveRolloutLineage(sessionId, filePath),
+    );
     this.lastSummaryStreamMetrics = this.readMetrics.recordSummaryStream({
       startedAt,
       memoryBefore,
@@ -2844,230 +2567,18 @@ export class CodexSessionReader implements ISessionReader {
     return read;
   }
 
-  private hasHeadSummary(state: CodexSummaryState): boolean {
-    return !!state.metaEntry && state.eventUserMessageCount > 0;
-  }
-
-  private applySummaryEntry(
-    state: CodexSummaryState,
-    entry: CodexSessionEntry,
-  ): void {
-    const precedingResponseUser = state.pendingResponseUser;
-    state.pendingResponseUser = undefined;
-
-    if (entry.type === "session_meta") {
-      state.metaEntry ??= entry;
-      return;
-    }
-
-    if (entry.type === "turn_context") {
-      state.firstTurnContext ??= entry;
-      state.latestTurnContext = entry;
-      if (entry.payload.model) {
-        state.model = entry.payload.model;
-      }
-      return;
-    }
-
-    if (entry.type === "event_msg") {
-      if (isCodexUserMessageEventEntry(entry)) {
-        state.eventUserMessageCount += 1;
-        if (!state.firstEventUserTitle) {
-          const fullTitle =
-            codexUserMessageEventText(entry) ||
-            (precedingResponseUser
-              ? codexUserResponseText(precedingResponseUser.payload)
-              : "");
-          if (fullTitle) {
-            state.firstEventUserTitle = {
-              title: truncateSessionTitle(fullTitle) || null,
-              fullTitle,
-            };
-          }
-        }
-        return;
-      }
-
-      if (getCodexAsyncAgentMessageItem(entry)) {
-        state.assistantMessageCount += 1;
-        return;
-      }
-
-      if (entry.payload.type === "token_count") {
-        const info = entry.payload.info;
-        const usage = info?.last_token_usage ?? info?.total_token_usage;
-        const inputTokens = usage?.input_tokens ?? 0;
-        if (inputTokens > 0) {
-          state.contextCandidate = {
-            inputTokens,
-            ...(info?.model_context_window && info.model_context_window > 0
-              ? { contextWindow: info.model_context_window }
-              : {}),
-          };
-        }
-      }
-      return;
-    }
-
-    if (entry.type !== "response_item") {
-      return;
-    }
-
-    const payload = entry.payload;
-    if (payload.type !== "message") {
-      return;
-    }
-
-    if (payload.role === "assistant") {
-      state.assistantMessageCount += 1;
-      return;
-    }
-
-    if (!isCodexUserResponseEntry(entry)) {
-      return;
-    }
-
-    state.pendingResponseUser = entry;
-    if (isCodexContextualUserResponse(payload)) {
-      return;
-    }
-
-    state.legacyResponseUserCount += 1;
-    if (state.firstLegacyResponseUserTitle) {
-      return;
-    }
-    const fullTitle = codexUserResponseText(payload);
-    if (fullTitle) {
-      state.firstLegacyResponseUserTitle = {
-        title: truncateSessionTitle(fullTitle) || null,
-        fullTitle,
-      };
-    }
-  }
-
-  private buildSessionSummaryFromState(
-    sessionId: string,
-    projectId: UrlProjectId,
-    filePath: string,
-    stats: Awaited<ReturnType<typeof stat>>,
-    state: CodexSummaryState,
-  ): SessionSummary | null {
-    const metaEntry = state.metaEntry;
-    if (!metaEntry) return null;
-
-    const userMessageCount =
-      state.eventUserMessageCount > 0
-        ? state.eventUserMessageCount
-        : state.legacyResponseUserCount;
-    const messageCount = state.assistantMessageCount + userMessageCount;
-    if (messageCount === 0) return null;
-
-    const model = state.model;
-    const provider = this.determineProvider(metaEntry, model);
-    const contextUsage = codexContextUsageFromCandidate(
-      state.contextCandidate,
-      model,
-      provider,
-    );
-    const title = (state.eventUserMessageCount > 0
-      ? state.firstEventUserTitle
-      : state.firstLegacyResponseUserTitle) ?? {
-      title: null,
-      fullTitle: null,
-    };
-    const forkedFromSessionId =
-      typeof metaEntry.payload.forked_from_id === "string"
-        ? metaEntry.payload.forked_from_id
-        : undefined;
-
-    return {
-      id: sessionId,
-      projectId,
-      title: title.title,
-      fullTitle: title.fullTitle,
-      createdAt: metaEntry.payload.timestamp,
-      updatedAt: new Date(
-        getCodexRolloutActivityTimeMs(filePath, stats),
-      ).toISOString(),
-      messageCount,
-      ownership: { owner: "none" },
-      contextUsage,
-      provider,
-      model,
-      forkedFromSessionId,
-      originator: metaEntry.payload.originator,
-      cliVersion: metaEntry.payload.cli_version,
-      source: codexSessionSourceLabel(metaEntry.payload.source),
-      approvalPolicy: state.firstTurnContext?.payload.approval_policy,
-      sandboxPolicy: state.firstTurnContext?.payload.sandbox_policy
-        ? {
-            type: state.firstTurnContext.payload.sandbox_policy.type,
-            networkAccess:
-              state.firstTurnContext.payload.sandbox_policy.network_access,
-            excludeTmpdirEnvVar:
-              state.firstTurnContext.payload.sandbox_policy
-                .exclude_tmpdir_env_var,
-            excludeSlashTmp:
-              state.firstTurnContext.payload.sandbox_policy.exclude_slash_tmp,
-          }
-        : undefined,
-    };
-  }
-
-  private async buildSessionSummaryFromEntries(
+  private buildSessionSummaryFromEntries(
     sessionId: string,
     projectId: UrlProjectId,
     entries: CodexSessionEntry[],
     transcriptSnapshotUpdatedAt: string,
   ): Promise<SessionSummary | null> {
-    if (entries.length === 0) return null;
-
-    const metaEntry = entries.find((e) => e.type === "session_meta") as
-      | CodexSessionMetaEntry
-      | undefined;
-    if (!metaEntry) return null;
-
-    const { title, fullTitle } = this.extractTitle(entries);
-    const messageCount = this.countMessages(entries);
-    const model = this.extractModel(entries);
-    const provider = this.determineProvider(metaEntry, model);
-    const turnContext = this.extractTurnContext(entries);
-    const contextUsage = extractCodexContextUsage(entries, model, provider);
-    const forkedFromSessionId =
-      typeof metaEntry.payload.forked_from_id === "string"
-        ? metaEntry.payload.forked_from_id
-        : undefined;
-
-    if (messageCount === 0) return null;
-
-    return {
-      id: sessionId,
+    return buildSessionSummaryFromEntries(
+      sessionId,
       projectId,
-      title,
-      fullTitle,
-      createdAt: metaEntry.payload.timestamp,
-      updatedAt: transcriptSnapshotUpdatedAt,
-      messageCount,
-      ownership: { owner: "none" },
-      contextUsage,
-      provider,
-      model,
-      forkedFromSessionId,
-      originator: metaEntry.payload.originator,
-      cliVersion: metaEntry.payload.cli_version,
-      source: codexSessionSourceLabel(metaEntry.payload.source),
-      approvalPolicy: turnContext?.payload.approval_policy,
-      sandboxPolicy: turnContext?.payload.sandbox_policy
-        ? {
-            type: turnContext.payload.sandbox_policy.type,
-            networkAccess: turnContext.payload.sandbox_policy.network_access,
-            excludeTmpdirEnvVar:
-              turnContext.payload.sandbox_policy.exclude_tmpdir_env_var,
-            excludeSlashTmp:
-              turnContext.payload.sandbox_policy.exclude_slash_tmp,
-          }
-        : undefined,
-    };
+      entries,
+      transcriptSnapshotUpdatedAt,
+    );
   }
 
   private async readFileRange(
@@ -3174,193 +2685,4 @@ export class CodexSessionReader implements ISessionReader {
       ...(metrics ? { metrics: metrics.discovery } : {}),
     });
   }
-
-  /**
-   * Extract title from entries (first user message).
-   */
-  private extractTitle(entries: CodexSessionEntry[]): {
-    title: string | null;
-    fullTitle: string | null;
-  } {
-    const firstTurn = findFirstCodexUserTurn(entries);
-    if (!firstTurn) {
-      return { title: null, fullTitle: null };
-    }
-    return {
-      title: truncateSessionTitle(firstTurn.text) || null,
-      fullTitle: firstTurn.text,
-    };
-  }
-
-  /**
-   * Count user/assistant messages in entries.
-   *
-   * Matches the logic in convertEntriesToMessages - we count user_message
-   * events and response_item messages. Async completed agent items are
-   * standalone rows; ordinary agent events are streaming duplicates.
-   */
-  private countMessages(entries: CodexSessionEntry[]): number {
-    const provenance = buildCodexUserTurnProvenance(entries);
-    const assistantCount = entries.reduce(
-      (count, entry) =>
-        (entry.type === "response_item" &&
-          entry.payload.type === "message" &&
-          entry.payload.role === "assistant") ||
-        getCodexAsyncAgentMessageItem(entry) !== null
-          ? count + 1
-          : count,
-      0,
-    );
-    return assistantCount + countCodexUserTurns(entries, provenance);
-  }
-
-  /**
-   * Extract the model from turn_context entries.
-   */
-  private extractModel(entries: CodexSessionEntry[]): string | undefined {
-    // Last turn_context with a model: per-turn context tracks the model the
-    // session is currently using, which can change mid-transcript.
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i];
-      if (entry?.type === "turn_context" && entry.payload.model) {
-        return entry.payload.model;
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * Extract the first turn_context entry, which captures session launch policy.
-   */
-  private extractTurnContext(
-    entries: CodexSessionEntry[],
-  ): CodexTurnContextEntry | undefined {
-    for (const entry of entries) {
-      if (entry.type === "turn_context") {
-        return entry;
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * Determine provider based on session metadata or model.
-   */
-  private determineProvider(
-    metaEntry: CodexSessionMetaEntry,
-    model?: string,
-  ): "codex" | "codex-oss" {
-    // Check explicit provider field if available
-    if (metaEntry.payload.model_provider) {
-      const provider = metaEntry.payload.model_provider.toLowerCase();
-      if (
-        ["ollama", "lmstudio", "local"].includes(provider) ||
-        provider.startsWith("ya_")
-      ) {
-        return "codex-oss";
-      }
-      if (provider === "openai" || provider === "azure") {
-        return "codex";
-      }
-    }
-
-    // fallback: check model name for known local models if provider not set
-    if (model) {
-      const lowerModel = model.toLowerCase();
-      // Heuristic: models starting with "gpt-" or "o1-" are usually OpenAI
-      if (lowerModel.startsWith("gpt-") || lowerModel.startsWith("o1-")) {
-        return "codex";
-      }
-      // Heuristic: other models often implying local usage (llama, mistral, qwen, etc)
-      // or if we just default to everything else being oss?
-      // For safety, let's just stick to specific local keywords for now to avoid false positives.
-      if (
-        lowerModel.includes("llama") ||
-        lowerModel.includes("mistral") ||
-        lowerModel.includes("qwen") ||
-        lowerModel.includes("gemma") ||
-        lowerModel.includes("deepseek") ||
-        lowerModel.includes("phi")
-      ) {
-        return "codex-oss";
-      }
-    }
-
-    // Default to codex if we can't be sure
-    return "codex";
-  }
-
-  /**
-   * Helper to determine provider from a list of entries.
-   */
-  private determineProviderFromEntries(
-    entries: CodexSessionEntry[],
-  ): "codex" | "codex-oss" {
-    const metaEntry = entries.find((e) => e.type === "session_meta") as
-      | CodexSessionMetaEntry
-      | undefined;
-
-    if (!metaEntry) return "codex";
-
-    const model = this.extractModel(entries);
-    return this.determineProvider(metaEntry, model);
-  }
-}
-
-function createCodexSessionReaderScanMetrics(options: {
-  sessionsDir: string;
-  projectPath?: string;
-  activeAfterMs?: number;
-  cacheKey: string;
-  sharedCacheStatus: CodexSessionReaderScanCacheStatus;
-}): CodexSessionReaderScanMetrics {
-  return {
-    sessionsDir: options.sessionsDir,
-    ...(options.projectPath ? { projectPath: options.projectPath } : {}),
-    ...(options.activeAfterMs !== undefined
-      ? { activeAfterMs: options.activeAfterMs }
-      : {}),
-    cacheKey: options.cacheKey,
-    sharedCacheStatus: options.sharedCacheStatus,
-    durationMs: 0,
-    sessionsDirExists: false,
-    directoriesVisited: 0,
-    directoryReadErrors: 0,
-    rolloutFilesFound: 0,
-    rolloutFilesAfterPrecedence: 0,
-    plainRolloutFiles: 0,
-    compressedRolloutFiles: 0,
-    precedenceSkippedCompressed: 0,
-    sessionsParsed: 0,
-    failedFiles: 0,
-    subagentSessionsSkipped: 0,
-    sessionsReturned: 0,
-    discovery: createCodexRolloutDiscoveryStats(),
-  };
-}
-
-function codexSessionSourceLabel(source: unknown): string | undefined {
-  if (typeof source === "string") {
-    const trimmed = source.trim();
-    return trimmed || undefined;
-  }
-
-  if (isRecord(source) && isRecord(source.subagent)) {
-    return "subagent";
-  }
-
-  return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function cloneCodexSessionReaderScanMetrics(
-  metrics: CodexSessionReaderScanMetrics,
-): CodexSessionReaderScanMetrics {
-  return {
-    ...metrics,
-    discovery: { ...metrics.discovery },
-  };
 }

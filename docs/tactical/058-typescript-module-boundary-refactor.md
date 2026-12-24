@@ -436,6 +436,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.14 | Done 2026-11-11 | Provider instruction assembly and interpretation | Move Claude session system-prompt assembly to `claude-system-prompt.ts` and Codex developer-message/text interpretation to `codex/instruction-messages.ts`, preparing native Agent API bootstrap routing. | Move-only prerequisite. Claude reaches subclass `getSystemPrompt` through an explicit callback; sandbox and content-filter behavior stay unchanged. `claude.ts` 2,469 -> 2,455; `sessions/normalization.ts` 2,451 -> 2,438. Tier 1/2, Claude/Codex provider and native tests, Gateway/Ollama native cases and the two native browser cases. Full browser Tier 3 is replaced by the owned native browser/live-history checks because no React or transport boundary moves. |
 | 4.15 | Done 2026-11-23 | Provider Host proxy queue, snapshots and worker protocol | Move `HostedMessageQueue` to `hosted-message-queue.ts` and the activity/retention snapshot revival to `hosted-provider-snapshots.ts` from `provider-runtime-host.ts`, and the worker protocol interfaces (ready metadata, start hooks and result, owner options, attached state) from `provider-session-owner.ts` to `provider-session-protocol.ts`. | Move-only prerequisite for plan 195 step 9, which changes the queue, the retention revival and the protocol shapes for a hosted Antigravity owner. `provider-runtime-host.ts` 2,066 -> 1,950; `provider-session-owner.ts` 1,528 -> 1,433, under the threshold, so its entry is retired. The host's budget is recorded by step 9's commit, after its wiring. `provider-runtime-fake.ts` imports the start hooks from the new module. Tier 1 plus the provider-host and owner tests.
 | 4.16 | Done 2026-12-24 | Codex agent mappings | Move the spawn-call collector, the mapping cache record, its anchors, digest and end-of-file check, and the leaf-ordinal check from `sessions/codex-reader.ts` into `sessions/codex-agent-mappings.ts`. | 181 lines, stateless. The per-session mapping cache, its listeners and the reads that fill it stay in `CodexSessionReader`. `codex-reader.ts` 3,531 -> 3,366. Move-only, Codex provider row of the tripwire matrix. |
+| 4.17 | Done 2026-12-24 | Codex session summaries and scan metrics | Move summary-state folding, the summary stream read, both summary builders, title/count/model/provider derivation and the shared full-summary cache from `sessions/codex-reader.ts` into `sessions/codex-session-summary.ts`, and the directory-scan metrics record into `sessions/codex-scan-metrics.ts`. | 671 and 69 lines. The summary module owns its process-wide 256-entry cache entirely; the reader keeps read timing and metric recording. `codex-reader.ts` 3,366 -> 2,688. Move-only, Codex provider row of the tripwire matrix. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -500,6 +501,54 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 4.17 — Codex session summaries and scan metrics (Landed 2026-12-24, this commit)
+
+Moved from `packages/server/src/sessions/codex-reader.ts` to new
+`packages/server/src/sessions/codex-session-summary.ts`:
+- The full-summary cache (`codexFullSummaryCache`, its entry type, limit, key
+  and trim) with its only reader, `getCoalescedFullSessionSummary`, and
+  `cloneSessionSummary`.
+- `CodexSummaryTitleCandidate`, `CodexSummaryState`, `CodexSummaryStreamRead`,
+  the two `CODEX_HEAD_SUMMARY_*` budgets, `hasHeadSummary`,
+  `applySummaryEntry`, `buildSessionSummaryFromState`,
+  `buildSessionSummaryFromEntries`, `refreshTailDerivedSummary`,
+  `extractTitle`, `countMessages`, `extractModel`, `extractTurnContext`,
+  `determineProvider`, `determineProviderFromEntries`,
+  `codexSessionSourceLabel` and `isRecord`.
+- The parse loop of `readSummaryStream` -> `readCodexSummaryStream`.
+Moved to new `packages/server/src/sessions/codex-scan-metrics.ts`:
+- `CodexSessionReaderScanCacheStatus`, `CodexSessionReaderScanMetrics`,
+  `createCodexSessionReaderScanMetrics`, `cloneCodexSessionReaderScanMetrics`.
+  The name avoids `codex-reader-metrics.ts` beside `codex-read-metrics.ts`.
+Signature conversions (closure -> parameter):
+- `readCodexSummaryStream` takes `resolveLineage` in place of
+  `this.resolveRolloutLineage(sessionId, filePath)`, called at the same point.
+  The reader's private `readSummaryStream` still takes the start time and
+  memory sample first and records the metrics last.
+- The other methods never read reader state; they lost only `this.`.
+Kept on the class:
+- A private `buildSessionSummaryFromEntries` delegate, because
+  `codex-reader.test.ts` holds a read open by spying on it.
+Exports:
+- `CodexSessionReaderScanMetrics` now comes from `codex-scan-metrics.ts`.
+  Nothing else imported it, so there is no re-export.
+Behavior changes:
+- None. A summary stream read gains one `await` between its last line and its
+  metrics record.
+Verification:
+- Tier 1: as slice 4.16, plus each moved declaration compared with the
+  pre-slice source ignoring whitespace, `export`, `this.` and the
+  method-to-function header; only `readCodexSummaryStream` differs, as listed
+  above (659 passed, 2 skipped).
+- Tier 2: every command in `pnpm lint`, run side by side rather than in
+  sequence, `pnpm format:check` and `pnpm typecheck`.
+- `codex-reader.ts` 3,366 -> 2,688 lines. No function-complexity or
+  double-cast entry changes.
+Follow-ups recorded:
+- `skippedDuplicateEntries` in the summary stream read is a constant 0, and
+  `dedupedEntries` always equals `parsedEntries`; both feed the log record.
+- `isRecord` is one of several private copies in `sessions/`.
 
 ### Slice 4.16 — Codex agent mappings (Landed 2026-12-24, this commit)
 
