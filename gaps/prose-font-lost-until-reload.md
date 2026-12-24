@@ -13,11 +13,10 @@ Not reproduced yet. What the code rules out and suggests:
   `packages/client/src/hooks/useOutputAppearance.ts`, called from
   `packages/client/src/main.tsx`), and afterwards only the Appearance page
   writes them. No client code clears or rewrites the root's inline style, and
-  assistant text always renders under `.assistant-turn .text-block-assistant`,
-  which takes `--output-prose-font-family`
-  (`packages/client/src/styles/renderers.css`).
+  assistant text takes `--output-prose-font-family`
+  (`packages/client/src/components/blocks/TextBlock.module.css`).
 - Leading hypothesis: the single Source Serif 4 face
-  (`@font-face` at the top of `packages/client/src/styles/index.css`) is
+  (`@font-face` near the top of `packages/client/src/styles/tokens.css`) is
   fetched the first time prose needs it. A fetch made while the server is
   restarting fails, and the browser keeps that face failed for the
   document's life, so the stack falls to Georgia, then the generic serif.

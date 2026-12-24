@@ -1,5 +1,18 @@
 # Full server suite has timing failures and unasserted diagnostics
 
+Paths starting with `test/` are relative to `packages/server/`. Checked
+2026-12-24:
+
+- The jsdom `Not implemented: navigation` diagnostics mentioned below are
+  fixed. `34a1bf663` cancelled the two fixtures' navigations and made the
+  client suite fail on new ones.
+- Two of the supervisor tests named below were removed with their features: the
+  public-remap case in `085beaf0a` and the synthetic-turn case in `7f26fb17c`.
+- The compaction case is now `rejects %s compaction during a turn without
+  replacing the process` in `test/api/codex-compact.test.ts`.
+
+The other timing failures and unasserted server warnings were not rechecked.
+
 2026-11-14: the Claude catalogue project-alias repair passes the full Node
 25.8.2/macOS workspace (7,466 server / 7,417 client cases, 166.07 s server).
 Its 16 focused identity/projection checks are warning-free. The full run still

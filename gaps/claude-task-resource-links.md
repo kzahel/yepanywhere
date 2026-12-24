@@ -3,7 +3,7 @@
 Claude Agent SDK 0.3.258 adds `resource_links` to live
 `system/task_notification` messages for files returned by a backgrounded MCP
 task. `ClaudeProvider` passes the field through, but
-`packages/client/src/lib/transcriptProjection/messageProjection.ts` skips that
+`packages/shared/src/transcript/messageProjection.ts` skips that
 system subtype and YA does not correlate the links back to the originating tool
 call by `tool_use_id`. A user can therefore miss the referenced files even
 though the live SDK event carries them.

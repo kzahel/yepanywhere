@@ -1,13 +1,13 @@
 # The dev wrapper's fallback process-group reap has no automated coverage
 
-`reapRuntimeProcessGroup` in `scripts/dev.js:369` is the wrapper's last-resort
+`reapRuntimeProcessGroup` in `scripts/dev.js:435` is the wrapper's last-resort
 sweep for provider runtime process groups: it runs from
 `stopProviderRuntimeHost` after the host has been asked to shut down, and it is
 the only code that signals an owned group directly.
 
 No test reaches it. Probed 2026-09-19 by throwing at the top of the function and
-running `test/scripts/provider-host-ownership.test.mjs`,
-`provider-host-system.test.mjs` and `dev-reload.test.mjs`: all four tests still
+running `provider-host-ownership.test.mjs`, `provider-host-system.test.mjs`
+and `dev-reload.test.mjs` in `packages/server/test/scripts/`: all four tests still
 passed. The ownership test's `wrapper-loss` mode kills the wrapper outright, its
 `foreground` mode relinquishes the group to a separate owner, and when the
 wrapper does own the host the host reaps its own workers first, so the sweep

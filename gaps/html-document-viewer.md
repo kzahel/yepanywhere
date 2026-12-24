@@ -4,7 +4,7 @@ Status: configured isolated serving and managed first-party relay delivery
 implemented; advanced HTML inspection
 and the broader verification matrix remain open. This gap owns richer
 display of HTML documents and their assets, including ordinary linked files
-and [project mockup exports](ui-mockup-export-bundle.md). A special bundle must
+and [project mockup exports](../topics/ui-design.md). A special bundle must
 not become mandatory for a simple HTML document with neighboring resources.
 
 ## Current limitation and existing owners

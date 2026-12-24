@@ -1,36 +1,22 @@
-# Native `<select>` popups ignore the YA theme
+# Four hand-written `<select>` popups ignore the YA theme
 
-Every `<select>` styled with the shared `.settings-select`
-(`packages/client/src/styles/index.css:8834`) colors only the closed control.
-The open option list is drawn by the browser from the element's `color-scheme`
-plus UA defaults, so it does not follow YA's palette.
+The open option list of a `<select>` is drawn by the browser from the
+element's `color-scheme` plus UA defaults, so it does not follow YA's palette
+unless the options name their colors. The shared `Select`
+(`packages/client/src/components/ui/Field.module.css`, `.select option`) does
+that since `b723e2fd5`, and the session search scope picker has its own rule.
 
-It is worst under the default `auto` theme (`index.css:742`,
-`color-scheme: light dark`): the CSS variables fall back to the dark values
-while a light desktop makes the browser paint the popup white with grey option
-text and a harsh blue highlight, hanging off a dark control. Reported
-2026-09-20 with a capture of the Settings → Users project-access select.
+Four selects bypass both and still color only the closed control:
 
-Cheap fix, once, beside `.settings-select`:
+- the project and provider pickers in
+  `packages/client/src/components/NewSessionQueueOptions.tsx` (`:168`, `:294`);
+- the Parakeet model and microphone pickers in
+  `packages/client/src/components/SpeechControlMenu.tsx` (`:461`, `:585`).
 
-```css
-.settings-select option {
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-}
-.settings-select option:disabled {
-  color: var(--text-muted);
-}
-.settings-select {
-  accent-color: var(--accent-color);
-}
-```
+Cheap fix: use the shared `Select`, whose caller `className` may add layout.
 
-Not fixed in place because `index.css` sits exactly at its
-`scripts/css-architecture-baseline.json` ceiling (15641 lines), so adding the
-rule requires extracting at least as many legacy lines from the same file —
-its own bounded slice, per `topics/css-architecture.md` § Contract. Settings →
-Users carries the equivalent rule in its own CSS module meanwhile, so the fix
-is already written and needs only an owner and an offset.
-
-Found 2026-09-20 while moving limited-user management into Settings → Users.
+Found 2026-09-20 while moving limited-user management into Settings → Users,
+from a capture of the project-access select under the `auto` theme on a light
+desktop: a white popup with grey text and a harsh blue highlight under a dark
+control. Narrowed 2026-12-24 to the selects the shared fix does not reach,
+from reading the code, not a new capture.

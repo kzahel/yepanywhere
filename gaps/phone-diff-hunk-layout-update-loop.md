@@ -14,7 +14,7 @@ rows against 812 px available; its header measured 73 px in the short layout
 header difference of the available height loops, on any screen size.
 
 Reproduced 2026-12-06 against the real client and the marketing fixture server
-(`pnpm tsx scripts/capture-marketing-screenshots.ts --hold`, then
+(`packages/client/scripts/marketing-screenshots.ts` with `--hold`, then
 `/git-status?projectId=<acme-api>` and a tap on `orders.ts`), and in the
 static demo before its fixture took the workaround below. Desktop widths and
 the shorter `mobile-kit` `loadImage.ts` diff are unaffected.
@@ -25,7 +25,7 @@ the `tall` decision (decide once per content/viewport size, or ignore a flip
 back within the same size) and a regression case for a hunk taller than the
 modal's scrollport on a phone.
 
-The static demo works around it in data, not code: `scripts/demo-fixtures.ts`
+The static demo works around it in data, not code: `packages/client/scripts/demo-fixtures.ts`
 writes a compact `orders.ts` change so every acme-api hunk stays far from a
 phone's height, and `packages/client/e2e/demo.spec.ts` opens every changed
 acme-api file at 375 × 812. The 38-line new `rateLimit.ts` hunk (906 px with
