@@ -150,8 +150,7 @@ privacy-safe live-host tripwires plus missing maintenance `/status` metrics.
        armed or explicitly enabled.
 2. **Add remaining always-on Layer-3 tripwires (privacy-safe per
    [server-performance-observability.md](../../topics/server-performance-observability.md#performance-events)):**
-   - **Status:** implemented, except the warnings in `retained-session-query.ts`
-     and `projects/scanner.ts`. The events and `/status` fields are listed in
+   - **Status:** implemented. The events and `/status` fields are listed in
      [Slow-work and fallback warnings](../../topics/server-performance-observability.md#slow-work-and-fallback-warnings).
    - Include `readMode` (`indexed` / `compact-tail` / `log-window` /
      `full-fallback`) and `augmentDiagnostics` (hits/joins/misses plus
@@ -216,7 +215,7 @@ regression test under `packages/server/test/perf-budgets/`.
      [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md)
      (retaining any unresolved slow **cache-hit** augment attribution until
      verified on live catch-up).
-2. **Retained Inbox coalescing + `reconnect-herd-coalescing.test.ts`:**
+2. **Retained Inbox coalescing + `reconnect-herd-coalescing.test.ts` (implemented):**
    - Add `runShared` coalescing to `RetainedSessionQuery.inbox()` in
      [retained-session-query.ts](../../packages/server/src/services/retained-session-query.ts)
      (matching `sidebar()`) while preserving per-principal grants
@@ -230,7 +229,7 @@ regression test under `packages/server/test/perf-budgets/`.
      alone can hide duplicate in-flight work); assert 1× SQL and fs work per
      coalesced wave, plus a negative test proving distinct principal grants or
      `queueIds` never coalesce together.
-3. **Antigravity scoped catalog reconciliation and live-window coverage:**
+3. **Antigravity scoped catalog reconciliation and live-window coverage (implemented):**
    - Implement `forChangedPaths` in
      [antigravity-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/antigravity-catalog-adapter.ts)
      wired through
@@ -243,15 +242,15 @@ regression test under `packages/server/test/perf-budgets/`.
      bounded metadata visits on one changed conversation.
    - Add Layer-1 tests covering Antigravity live-owner window advancement, the
      8 MiB / 10,000-row cap, and replacement catch-up after retirement.
-4. **Bounded `/btw` aside polling (preserving earlier turns):**
+4. **Bounded `/btw` aside polling (preserving earlier turns) (implemented):**
    - Switch [useBtwAsides.ts](../../packages/client/src/hooks/useBtwAsides.ts)
      from `fullHistory: true` to `tailTurns` / `afterMessageId` while
      **preserving earlier displayed turns across incremental responses**
      (fixing the current full-transcript offset replacement logic) with a client
      unit test verifying multi-turn preservation and bounded fetch params,
-     closing [btw-aside-poll-reads-full-history.md](../../gaps/btw-aside-poll-reads-full-history.md).
+     closing `gaps/btw-aside-poll-reads-full-history.md`.
 5. **`ProjectScanner` scoped handover invalidation and unserialized background
-   validation:**
+   validation (implemented):**
    - Stop [projects/scanner.ts](../../packages/server/src/projects/scanner.ts)
      from unconditionally calling `geminiScanner.invalidateCache()` and
      `resetClaudeDiscovery()` on discarded handovers during active writes.
@@ -491,7 +490,7 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | `gaps/stall-recorder-idle-cost-and-rotation-stall.md` (closed) | Hot-path blocker (closed) | Stage 3: decoupled env switch (`YEP_STALL_PROFILE_MODE`), replaced always-on 30 s V8 rotation with lightweight watcher + lazy/opt-in profiling, and closed with deterministic + real-inspector tests. |
 | [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix | Stage 4: migrate repeat callers to `db.cached()`, preserve unique-live statement leak detection, add separate `db.cached()` retention tests, surface `RetainedSessionCollections` errors loudly, and narrow/close once verified. |
 | [claude-index-tip-diverges-from-dag-on-forward-parent.md](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md) | Hot-path blocker | Stage 4: track durable unresolved forward parent UUIDs with progress-row parity, bound `session-claude-resume-guard.ts` safely with fallback, and close with tests. |
-| [btw-aside-poll-reads-full-history.md](../../gaps/btw-aside-poll-reads-full-history.md) | Hot-path blocker | Stage 4: switch `useBtwAsides.ts` to `tailTurns` / `afterMessageId` preserving earlier turns, and close with test. |
+| `gaps/btw-aside-poll-reads-full-history.md` (closed) | Hot-path blocker (closed) | Stage 4: switched `useBtwAsides.ts` to bounded `tailTurns` / `afterMessageId` preserving earlier turns, and closed with unit tests. |
 | [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md) | Hot-path blocker | Stage 4: fix continuous-write trailing-debounce starvation and cold first-event delay, and close with test. |
 | [claude-discovery-large-first-record.md](../../gaps/claude-discovery-large-first-record.md) | Hot-path blocker | Stage 4: remove 256 KiB prefix cap failure in `readCwdFromSessionFile` on inline-image first records, and close with test. |
 | [speech-vocabulary-scan-per-catalog-publication.md](../../gaps/speech-vocabulary-scan-per-catalog-publication.md) / [vocabulary-learning-has-no-live-tail.md](../../gaps/vocabulary-learning-has-no-live-tail.md) | Outside done bar (opt-in) | Stage 7: close `speech-vocabulary-scan-per-catalog-publication.md` (catalog walk already incremental via `readChanges`); keep live-tail deferred. |

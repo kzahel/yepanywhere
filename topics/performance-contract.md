@@ -267,24 +267,20 @@ what is **enforced today** separately from **pending work tracked in
   - Slow-route warnings on Inbox, global sessions, and session detail;
     `Server-Timing` clocks on sidebar and session detail (`ya-trim` when a
     trimmed window was served, excluded from `ya-augment`); reader/watcher slow
-    warnings; 60 s resource-sample telemetry; stall-timeout recycles on the
-    provider-SQLite and highlight workers; and baseline cache/worker/watcher/
-    relay metrics on maintenance `GET /status`.
+    warnings; 60 s resource-sample telemetry; decoupled stall recording
+    (`YEP_STALL_PROFILE_MODE`) using a lightweight event-loop delay watcher plus
+    lazy/opt-in V8 CPU profiling (Node) without 30 s rotation pauses;
+    stall-timeout recycles on the provider-SQLite and highlight workers; and
+    baseline cache/worker/watcher/relay metrics on maintenance `GET /status`.
   - The always-on
     [slow-work and fallback warnings](server-performance-observability.md#slow-work-and-fallback-warnings):
     phase breakdowns on Inbox and session lists, slow project and v0 reads,
     logged `503` conversation timeouts, read mode and unretained augment
     causes on slow details, full-read fallbacks with their reason, slow and
-    failed provider-SQLite work under logical database names, and slow or
-    recovered catalog work; with worker, catalog, index and highlight-cache
-    counters on maintenance `GET /status`.
-- **Pending in Plan 204 (Stage 3):**
-  - Decoupling stall recording from resource sampling and replacing always-on
-    30 s V8 profiler rotations with a lightweight event-loop delay watcher plus
-    lazy/opt-in profiling (documenting the first-stall stack trade-off, Node
-    vs. Bun differences, and `>= 1 s` stall handling).
-  - Slow project-scanner warnings, and slow or recovered work inside the
-    retained list query itself.
+    failed provider-SQLite work under logical database names, slow project
+    discovery (`project_scanner_slow`), slow or recovered retained list queries
+    (`retained_query_slow`), and slow or recovered catalog work; with worker,
+    catalog, index and highlight-cache counters on maintenance `GET /status`.
 
 ### Regression-response rule
 
