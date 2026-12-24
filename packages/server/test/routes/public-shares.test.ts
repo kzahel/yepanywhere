@@ -28,8 +28,8 @@ import { getLogger } from "../../src/logging/logger.js";
 import {
   createPublicSharePublicRoutes,
   createPublicShareRoutes,
-  captureCompletePublicShare,
 } from "../../src/routes/public-shares.js";
+import { captureCompletePublicShare } from "../../src/routes/public-share-capture.js";
 import { createPublicShareManagementFreezeRoutes } from "../../src/routes/public-share-management-freeze.js";
 import { createPublicShareManagementRoutes } from "../../src/routes/public-share-management.js";
 import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";

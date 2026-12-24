@@ -286,6 +286,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.9b | Done 2026-12-24 | Connection lifecycle and streamed responses | Move connection creation and cleanup into `ws-relay-connection-lifecycle.ts`, and the streamed response body with its acknowledgement window into `ws-relay-response-stream.ts`. | A stream whose receipt deadline passes cleans up its connection, and connection cleanup cancels its streams. `cancelResponseStream` therefore sits with the cleanup, so the stream module imports the lifecycle module and not the reverse. |
 | 1.9c | Done 2026-12-24 | Subscriptions | Move the session, activity, session-watch, glossary and worktree subscriptions, with their dispatch and cleanup, into `ws-relay-subscriptions.ts`. | Tripwire matrix: architecture-mandates row as well, for the three subscription heartbeats. Their timer-ownership entry moved with them. The file falls under the 1,500-line threshold. |
 | 1.10a | Done 2026-12-24 | `routes/public-shares.ts` project files | Move project-file path validation, mention and render-reference scanning, linked-site authorization and file serving into `public-share-project-files.ts`, and the route dependency types with the checks every share read makes first into `public-share-access.ts`. | Security boundary: path containment and the authorization scan move verbatim. The access module exists so that the file module does not import the hub. The file falls under the 1,500-line threshold. |
+| 1.10b | Done 2026-12-24 | Public-share capture | Move the complete-session capture, the transcript rendering it shares with live reads and its error response into `public-share-capture.ts`. | Two route modules capture shares, and the management freeze route imported the capture from the other's route file. Response streaming stays with the public read routes, its only users. |
 
 ## Phase 2: Client Page And Component Boundaries
 
@@ -509,6 +510,30 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.10b — Public-Share Capture (Landed 2026-12-24, this commit)
+
+Moved:
+- `augmentPublicShareMessages`, `captureCompletePublicShare` and
+  `publicShareCaptureErrorResponse` -> new
+  `packages/server/src/routes/public-share-capture.ts`.
+  `public-share-management-freeze.ts` and the route tests import the capture
+  from there.
+Signature conversions (closure -> parameter):
+- None. Two moved functions gain `export`.
+Behavior changes:
+- None.
+Verification:
+- Tier 2, without the full `pnpm test`: as slice 1.10a, with the block
+  comparison repeated against the file before 1.10a (all 52 blocks verbatim)
+  and the same 24 test files (398 passed, 3 skipped).
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run after
+  review, before merge.
+- `public-shares.ts` 935 -> 822 lines; 1,886 before 1.10a.
+  `pnpm cycles:report`: no change.
+Follow-ups recorded:
+- What stays is the two route factories, request parsing, readiness, and the
+  live JSON and response streams that only the public read routes use.
 
 ### Slice 1.10a — Public-Share Project Files (Landed 2026-12-24, this commit)
 

@@ -8,7 +8,7 @@ import {
   type PublicShareRecord,
 } from "../services/PublicShareService.js";
 import type { PublicShareRoutesDeps } from "./public-share-access.js";
-import { captureCompletePublicShare } from "./public-shares.js";
+import { captureCompletePublicShare } from "./public-share-capture.js";
 import {
   LimitedJsonBodyError,
   readLimitedJsonObject,
