@@ -143,6 +143,7 @@ export class RetainedSessionCollections {
   private latchBreach(error: unknown): void {
     if (this.breach || !(error instanceof SqliteStatementCeilingError)) return;
     this.breach = error;
+    this.refreshError = error.message;
     getLogger().error(
       { event: "session_catalog_statement_ceiling", err: error },
       "SESSION_CATALOG: SQLite statement ceiling breached; refusing reads",
@@ -562,6 +563,7 @@ export class RetainedSessionCollections {
       .catch((error: unknown) => {
         if (this.controller.signal.aborted) return;
         this.latchBreach(error);
+        if (this.breach) throw this.breach;
         this.dirty = true;
         this.discover = true;
         this.retryAfter = Date.now() + REFRESH_RETRY_MS;
@@ -576,7 +578,6 @@ export class RetainedSessionCollections {
         );
         this.refreshError =
           error instanceof Error ? error.message : String(error);
-        if (this.breach) throw this.breach;
       })
       .finally(() => {
         this.work = undefined;

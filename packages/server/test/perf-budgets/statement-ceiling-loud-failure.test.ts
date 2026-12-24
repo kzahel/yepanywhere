@@ -10,6 +10,7 @@ import { createInboxRoutes } from "../../src/routes/inbox.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import { SqliteStatementCeilingError } from "../../src/storage/sqlite.js";
+import { EventBus } from "../../src/watcher/EventBus.js";
 import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
@@ -49,9 +50,21 @@ async function fixture() {
   cleanups.push(closeTestDiscoveryDatabases);
   const database = openTestDiscoveryDatabase(root);
   let scan = () => {};
+  let resolveId = () => {};
+  const eventBus = new EventBus();
+  /** Prepare per call until the suite's own ceiling refuses. */
+  const leak = () => {
+    for (;;) database.prepare(LEAKED);
+  };
   const collections = new RetainedSessionCollections({
     dataDir: root,
     database,
+    eventBus,
+    createdSessionGraceMs: 0,
+    nativeSessionId: (id) => {
+      resolveId();
+      return id;
+    },
     projectStores: () => [{ catalogFamily: "claude", storeKey: "store" }],
     adapters: async () => [
       {
@@ -80,11 +93,15 @@ async function fixture() {
     routes.onError((error, c) => c.json({ error: error.name }, 500));
   return {
     collections,
-    /** Prepare per call until the suite's own ceiling refuses. */
     leak: () => {
-      scan = () => {
-        for (;;) database.prepare(LEAKED);
-      };
+      scan = leak;
+    },
+    leakConfirmingCreated: () => {
+      resolveId = leak;
+      eventBus.emit({
+        type: "session-created",
+        session: { id: "created" },
+      } as Parameters<EventBus["emit"]>[0]);
     },
     fail: () => {
       scan = () => {
@@ -128,6 +145,7 @@ async function expectRefusal(collections: RetainedSessionCollections) {
 it("fails every read after a breach in the first discovery", async () => {
   const f = await fixture();
   const logged = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
+  const warned = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
   f.leak();
   await expect(f.collections.refresh()).rejects.toThrow(LEAKED);
   await expectRefusal(f.collections);
@@ -152,6 +170,22 @@ it("fails every read after a breach in the first discovery", async () => {
   });
   // One defect, one report, however many reads it refuses.
   expect(logged).toHaveBeenCalledTimes(1);
+  // Nothing is kept or retried, so nothing may say so.
+  expect(warned).not.toHaveBeenCalledWith(
+    expect.objectContaining({ event: "session_catalog_refresh_failed" }),
+    expect.anything(),
+  );
+});
+
+it("reports the cause of a breach found while confirming a created session", async () => {
+  const f = await fixture();
+  vi.spyOn(getLogger(), "error").mockImplementation(() => {});
+  await f.collections.refresh();
+  f.leakConfirmingCreated();
+  const cause = { refreshError: expect.stringContaining(LEAKED) };
+  await vi.waitFor(() => expect(f.collections.getState()).toMatchObject(cause));
+  expect(f.collections.peekProjects()).toMatchObject(cause);
+  await expectRefusal(f.collections);
 });
 
 it("does not serve the rows published before a breach, or retry past it", async () => {

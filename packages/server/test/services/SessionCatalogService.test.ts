@@ -256,6 +256,59 @@ describe("SessionCatalogService", () => {
     restarted.stop();
   });
 
+  it("refuses a delta when another writer publishes between its diff and its write", async () => {
+    const database = openTestDiscoveryDatabase(dataDir);
+    let publishFirst: (() => void) | undefined;
+    const service = createService({
+      database: {
+        ...database,
+        transaction(operation) {
+          const publish = publishFirst;
+          publishFirst = undefined;
+          publish?.();
+          return database.transaction(operation);
+        },
+      },
+    });
+    await service.initialize();
+    const saved = row({ sessionId: "a", project: "a" });
+    await service.reconcile([adapter([saved])]);
+    const { catalogEpoch: epoch, catalogGeneration } = service.getToken();
+    const other = new SessionCatalogSqliteStore(
+      openTestDiscoveryDatabase(dataDir),
+    );
+    const sources = other.readSources();
+    publishFirst = () =>
+      other.applyChanges(
+        {
+          epoch,
+          generation: catalogGeneration + 1,
+          completedAt: "2026-12-24T00:00:00.000Z",
+        },
+        catalogGeneration,
+        [{ type: "upsert", row: { ...saved, title: "theirs" } }],
+        sources,
+      );
+    await expect(
+      service.reconcile({
+        replaceAll: false,
+        adapters: [
+          {
+            ...adapter([]),
+            scan: async () => ({
+              sourceVersion: "delta",
+              partial: true,
+              rows: [{ ...saved, title: "ours" }],
+            }),
+          },
+        ],
+      }),
+    ).rejects.toThrow(/do not follow the stored generation/);
+    expect(publishFirst).toBeUndefined();
+    expect(other.readRows().map(({ title }) => title)).toEqual(["theirs"]);
+    expect(other.readState()?.generation).toBe(catalogGeneration + 1);
+  });
+
   it("queues concurrent partial publications from the same store", async () => {
     const service = createService();
     await service.initialize();
