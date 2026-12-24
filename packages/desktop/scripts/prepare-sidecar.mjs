@@ -43,8 +43,7 @@ function run(command, args, options = {}) {
 }
 function detectTargetTriple() {
   return (
-    process.env.TARGET_TRIPLE?.trim() ||
-    run("rustc", ["--print", "host-tuple"])
+    process.env.TARGET_TRIPLE?.trim() || run("rustc", ["--print", "host-tuple"])
   );
 }
 
@@ -73,10 +72,7 @@ function downloadOnce(url, destination, redirectsRemaining = 10) {
             new URL(response.headers.location, url),
             destination,
             redirectsRemaining - 1,
-          ).then(
-            resolveDownload,
-            rejectDownload,
-          );
+          ).then(resolveDownload, rejectDownload);
           return;
         }
         if (response.statusCode !== 200) {

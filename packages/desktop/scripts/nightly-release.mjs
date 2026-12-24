@@ -119,7 +119,11 @@ export function listMainPushRuns(listPage) {
     // Filter locally: GitHub's filtered run search can omit recent runs once
     // its search result cap is reached. The workflow inventory has no such cap.
     const batch = listPage(page);
-    runs.push(...batch.filter((run) => run.head_branch === "main" && run.event === "push"));
+    runs.push(
+      ...batch.filter(
+        (run) => run.head_branch === "main" && run.event === "push",
+      ),
+    );
     if (runs.length >= 100 || batch.length < 100) return runs.slice(0, 100);
   }
 }
@@ -145,13 +149,14 @@ function select() {
   const repo = process.env.GITHUB_REPOSITORY;
   // Require main's newest run for that SHA to pass, including reruns. Never
   // choose the scheduler's current HEAD while a different commit was verified.
-  const runs = listMainPushRuns((page) => api(
-    `repos/${repo}/actions/workflows/ci.yml/runs?per_page=100&page=${page}`,
-    ".workflow_runs | map({id, head_sha, head_branch, event, status, conclusion})",
-  ));
-  const candidate = selectVerifiedCommit(
-    runs,
-    (sha) => isGitAncestor(sha, "origin/main"),
+  const runs = listMainPushRuns((page) =>
+    api(
+      `repos/${repo}/actions/workflows/ci.yml/runs?per_page=100&page=${page}`,
+      ".workflow_runs | map({id, head_sha, head_branch, event, status, conclusion})",
+    ),
+  );
+  const candidate = selectVerifiedCommit(runs, (sha) =>
+    isGitAncestor(sha, "origin/main"),
   );
   if (!candidate)
     throw new Error("No verified main commit in the latest 100 CI runs");

@@ -31,27 +31,50 @@ test("nightly reads the run inventory and filters main pushes across pages", () 
     [main("older"), other],
   ];
   const requested = [];
-  assert.deepEqual(listMainPushRuns((page) => {
-    requested.push(page);
-    return pages[page - 1];
-  }), [main("newest"), main("older")]);
+  assert.deepEqual(
+    listMainPushRuns((page) => {
+      requested.push(page);
+      return pages[page - 1];
+    }),
+    [main("newest"), main("older")],
+  );
   assert.deepEqual(requested, [1, 2]);
-  assert.equal(listMainPushRuns(() => Array.from({ length: 100 }, (_, i) => main(i))).length, 100);
+  assert.equal(
+    listMainPushRuns(() => Array.from({ length: 100 }, (_, i) => main(i)))
+      .length,
+    100,
+  );
 });
 test("nightly cannot republish older source when newer CI eligibility changes", () => {
   const history = ["old-green", "published", "new-green"];
   const ancestor = (base, tip) =>
-    history.includes(base) && history.includes(tip) &&
+    history.includes(base) &&
+    history.includes(tip) &&
     history.indexOf(base) <= history.indexOf(tip);
-  const candidate = selectVerifiedCommit([
-    { head_sha: "new-green", status: "completed", conclusion: "failure" },
-    { head_sha: "old-green", status: "completed", conclusion: "success" },
-  ], () => true);
+  const candidate = selectVerifiedCommit(
+    [
+      { head_sha: "new-green", status: "completed", conclusion: "failure" },
+      { head_sha: "old-green", status: "completed", conclusion: "success" },
+    ],
+    () => true,
+  );
   assert.equal(candidate.head_sha, "old-green");
-  assert.equal(canAdvanceVerifiedSource("published", candidate.head_sha, ancestor), false);
-  assert.equal(canAdvanceVerifiedSource("published", "published", ancestor), true);
-  assert.equal(canAdvanceVerifiedSource("published", "new-green", ancestor), true);
-  assert.throws(() => canAdvanceVerifiedSource("published", "diverged", ancestor), /diverges/);
+  assert.equal(
+    canAdvanceVerifiedSource("published", candidate.head_sha, ancestor),
+    false,
+  );
+  assert.equal(
+    canAdvanceVerifiedSource("published", "published", ancestor),
+    true,
+  );
+  assert.equal(
+    canAdvanceVerifiedSource("published", "new-green", ancestor),
+    true,
+  );
+  assert.throws(
+    () => canAdvanceVerifiedSource("published", "diverged", ancestor),
+    /diverges/,
+  );
 });
 test("nightly includes bundled source and build inputs but skips docs and test-only changes", () => {
   for (const path of [

@@ -16,7 +16,9 @@ export function App() {
 
   if (requestedView === "server-output") {
     return (
-      <Suspense fallback={<div className="desktop-loading">Loading output…</div>}>
+      <Suspense
+        fallback={<div className="desktop-loading">Loading output…</div>}
+      >
         <ServerOutputView />
       </Suspense>
     );

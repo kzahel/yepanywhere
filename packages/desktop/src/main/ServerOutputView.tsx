@@ -92,7 +92,9 @@ export function ServerOutputView() {
       await startServer();
       setServerStatus("running");
     } catch (error) {
-      terminalRef.current?.writeln(`\r\nError restarting server: ${String(error)}`);
+      terminalRef.current?.writeln(
+        `\r\nError restarting server: ${String(error)}`,
+      );
       getServerStatus()
         .then(setServerStatus)
         .catch(() => setServerStatus("error"));

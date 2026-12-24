@@ -20,13 +20,7 @@ const triple =
       ? "aarch64-apple-darwin"
       : "x86_64-apple-darwin");
 const serverDir = appBundle
-  ? join(
-      resolve(appBundle),
-      "Contents",
-      "Resources",
-      "resources",
-      "server",
-    )
+  ? join(resolve(appBundle), "Contents", "Resources", "resources", "server")
   : join(desktopDir, "src-tauri", "resources", "server");
 const bun = appBundle
   ? join(resolve(appBundle), "Contents", "MacOS", "bun")
@@ -51,12 +45,15 @@ for (const [label, path] of [
   }
 }
 
-const agentSelf = spawnSync(bun, [
-  join(desktopDir, "..", "..", "scripts", "agent-self-smoke.mjs"),
-  serverDir,
-], { encoding: "utf8", timeout: 30000, windowsHide: true });
+const agentSelf = spawnSync(
+  bun,
+  [join(desktopDir, "..", "..", "scripts", "agent-self-smoke.mjs"), serverDir],
+  { encoding: "utf8", timeout: 30000, windowsHide: true },
+);
 if (agentSelf.status !== 0) {
-  throw new Error(`Desktop ya-agent smoke failed: ${agentSelf.stdout} ${agentSelf.stderr}`);
+  throw new Error(
+    `Desktop ya-agent smoke failed: ${agentSelf.stdout} ${agentSelf.stderr}`,
+  );
 }
 console.log(agentSelf.stdout.trim());
 
@@ -135,8 +132,12 @@ child.stderr.on("data", (chunk) => {
 });
 
 async function stopTree() {
-  if (child.stdout.closed && child.stderr.closed &&
-      (child.exitCode !== null || child.signalCode !== null)) return;
+  if (
+    child.stdout.closed &&
+    child.stderr.closed &&
+    (child.exitCode !== null || child.signalCode !== null)
+  )
+    return;
   const closed = new Promise((resolveClosed) => {
     // Match the E2E process lifecycle's graceful-shutdown bound, then force
     // termination. Always join close before releasing the fixture directory.
@@ -171,7 +172,9 @@ try {
     child.once("exit", (code) => {
       clearTimeout(timer);
       rejectReady(
-        new Error(`Bundled server exited before readiness (${code})\n${stderr}`),
+        new Error(
+          `Bundled server exited before readiness (${code})\n${stderr}`,
+        ),
       );
     });
     lines.on("line", (line) => {
@@ -204,7 +207,9 @@ try {
   });
   const cookie = exchange.headers.get("set-cookie")?.split(";")[0];
   if (exchange.status !== 303 || !cookie) {
-    throw new Error(`Desktop bootstrap exchange failed with ${exchange.status}`);
+    throw new Error(
+      `Desktop bootstrap exchange failed with ${exchange.status}`,
+    );
   }
   const status = await fetch(`${baseUrl}/api/auth/status`, {
     headers: { cookie, "X-Yep-Anywhere": "true" },
@@ -216,27 +221,41 @@ try {
     headers: { cookie, "X-Yep-Anywhere": "true" },
   });
   const version = await versionResponse.json();
-  const manifest = JSON.parse(readFileSync(join(serverDir, "desktop-runtime-manifest.json"), "utf8"));
-  if (!versionResponse.ok || version.current !== reportedYaVersion(manifest.yepVersion) ||
-      version.installSource !== "release-package" || version.desktopRuntime !== true ||
-      version.latest !== null || version.updateAvailable !== false) {
+  const manifest = JSON.parse(
+    readFileSync(join(serverDir, "desktop-runtime-manifest.json"), "utf8"),
+  );
+  if (
+    !versionResponse.ok ||
+    version.current !== reportedYaVersion(manifest.yepVersion) ||
+    version.installSource !== "release-package" ||
+    version.desktopRuntime !== true ||
+    version.latest !== null ||
+    version.updateAvailable !== false
+  ) {
     throw new Error(
       `Packaged desktop version did not match its immutable manifest: yepVersion ${JSON.stringify(manifest.yepVersion)}, reported ${JSON.stringify(version)}`,
     );
   }
   const refused = await fetch(`${baseUrl}/desktop-bootstrap/check-updates`, {
-    method: "POST", headers: { Origin: baseUrl, "X-Yep-Anywhere": "true" },
+    method: "POST",
+    headers: { Origin: baseUrl, "X-Yep-Anywhere": "true" },
   });
-  if (refused.status !== 404 || nativeChecks !== 0) throw new Error("Unauthenticated native check was accepted");
+  if (refused.status !== 404 || nativeChecks !== 0)
+    throw new Error("Unauthenticated native check was accepted");
   const accepted = await fetch(`${baseUrl}/desktop-bootstrap/check-updates`, {
-    method: "POST", headers: { cookie, Origin: baseUrl, "X-Yep-Anywhere": "true" },
+    method: "POST",
+    headers: { cookie, Origin: baseUrl, "X-Yep-Anywhere": "true" },
   });
-  if (!accepted.ok || !(await accepted.json()).accepted) throw new Error("Desktop native check handoff failed");
+  if (!accepted.ok || !(await accepted.json()).accepted)
+    throw new Error("Desktop native check handoff failed");
   const deadline = Date.now() + 5000;
   while (nativeChecks === 0 && Date.now() < deadline) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 10));
   }
-  if (nativeChecks !== 1) throw new Error("Desktop check did not produce exactly one private pipe action");
+  if (nativeChecks !== 1)
+    throw new Error(
+      "Desktop check did not produce exactly one private pipe action",
+    );
   console.log(
     `${appBundle ? "Signed desktop app" : "Packaged desktop runtime"} smoke passed (protocol ${ready.protocol}, dynamic port).`,
   );
@@ -244,5 +263,10 @@ try {
   lines.close();
   await stopTree();
   // Windows can retain filesystem handles briefly after the process closes.
-  await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await rm(dataDir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100,
+  });
 }

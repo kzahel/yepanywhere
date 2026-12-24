@@ -26,12 +26,8 @@
     "active": true,
     "createUpdaterArtifacts": false,
     "targets": "all",
-    "externalBin": [
-      "binaries/bun"
-    ],
-    "resources": [
-      "resources/server"
-    ],
+    "externalBin": ["binaries/bun"],
+    "resources": ["resources/server"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

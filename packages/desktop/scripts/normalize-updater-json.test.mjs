@@ -37,9 +37,7 @@ test("normalization rejects MSI updater metadata", () => {
         platforms: {
           "windows-x86_64": updaterEntry("https://example.test/setup.exe"),
           "windows-x86_64-msi": updaterEntry("https://example.test/app.msi"),
-          "windows-x86_64-nsis": updaterEntry(
-            "https://example.test/setup.exe",
-          ),
+          "windows-x86_64-nsis": updaterEntry("https://example.test/setup.exe"),
         },
       }),
     /MSI updater entries are unsupported/,
@@ -52,9 +50,7 @@ test("normalization rejects an MSI URL under a generic platform key", () => {
       normalizeDesktopUpdaterMetadata({
         platforms: {
           "windows-x86_64": updaterEntry("https://example.test/app.msi"),
-          "windows-x86_64-nsis": updaterEntry(
-            "https://example.test/setup.exe",
-          ),
+          "windows-x86_64-nsis": updaterEntry("https://example.test/setup.exe"),
         },
       }),
     /MSI updater entries are unsupported/,

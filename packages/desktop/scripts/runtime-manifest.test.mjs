@@ -6,7 +6,10 @@ import {
 } from "./runtime-manifest.mjs";
 
 test("a packaged server reports release-shaped versions without the v", () => {
-  assert.equal(reportedYaVersion("v0.7.0-204-g02856e2c"), "0.7.0-204-g02856e2c");
+  assert.equal(
+    reportedYaVersion("v0.7.0-204-g02856e2c"),
+    "0.7.0-204-g02856e2c",
+  );
   assert.equal(reportedYaVersion("0.7.0"), "0.7.0");
 });
 
