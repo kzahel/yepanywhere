@@ -199,6 +199,32 @@ describe("SessionCatalogService", () => {
     ]);
   });
 
+  it("drops the stored rows of a provider family it no longer reads", async () => {
+    const first = createService();
+    await first.initialize();
+    const removedRow = {
+      ...row({ sessionId: "removed", project: "alpha" }),
+      // Written by a version that still read this store.
+      catalogFamily: "gemini" as SessionCatalogRow["catalogFamily"],
+    };
+    await first.reconcile([
+      adapter([row({ sessionId: "kept", project: "alpha" })]),
+      { ...adapter([removedRow]), catalogFamily: removedRow.catalogFamily },
+    ]);
+    expect(ids((await first.readRows()).rows)).toEqual(["kept", "removed"]);
+
+    for (let reopened = 0; reopened < 2; reopened += 1) {
+      const service = createService();
+      await service.initialize();
+      expect(ids((await service.readRows()).rows)).toEqual(["kept"]);
+      expect(
+        service
+          .getSnapshot()
+          .providerSources.map((source) => source.catalogFamily),
+      ).toEqual(["codex"]);
+    }
+  });
+
   it("retains bounded rows and publishes exact file deltas without a full read", async () => {
     const service = createService();
     await service.initialize();

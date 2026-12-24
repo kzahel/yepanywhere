@@ -47,7 +47,6 @@ export interface YaServerProfilePaths {
   claudeSessionsDir: string;
   codexSessionsDir: string;
   dataDir: string;
-  geminiSessionsDir: string;
   profileDir: string;
   tempDir: string;
 }
@@ -80,7 +79,6 @@ export interface YaServerProcess {
   claudeSessionsDir: string;
   codexSessionsDir: string;
   dataDir: string;
-  geminiSessionsDir: string;
   label: string;
   output: {
     stderr: string[];
@@ -276,9 +274,6 @@ export async function startYaServerProcess(
   const codexSessionsDir =
     options.profilePaths?.codexSessionsDir ??
     join(profileDir, "codex", "sessions");
-  const geminiSessionsDir =
-    options.profilePaths?.geminiSessionsDir ??
-    join(profileDir, options.standalone ? ".gemini" : "gemini", "tmp");
   const dataDir =
     options.profilePaths?.dataDir ?? join(profileDir, "yep-anywhere");
   // A short run-owned sibling path keeps per-provider Unix sockets below
@@ -300,7 +295,6 @@ export async function startYaServerProcess(
   try {
     mkdirSync(claudeSessionsDir, { recursive: true });
     mkdirSync(codexSessionsDir, { recursive: true });
-    mkdirSync(geminiSessionsDir, { recursive: true });
     writeServerSettings(dataDir);
     if (options.mockClaudeSession) {
       writeMockClaudeSession(claudeSessionsDir, options.mockClaudeSession);
@@ -313,7 +307,6 @@ export async function startYaServerProcess(
       claudeSessionsDir,
       codexSessionsDir,
       dataDir,
-      geminiSessionsDir,
       profileDir,
       tempDir,
     });
@@ -352,7 +345,6 @@ export async function startYaServerProcess(
       OPEN_BROWSER: "false",
       CLAUDE_SESSIONS_DIR: claudeSessionsDir,
       CODEX_SESSIONS_DIR: codexSessionsDir,
-      GEMINI_SESSIONS_DIR: geminiSessionsDir,
       YEP_DATA_DIR: dataDir,
       // Each server owns its runtime inventory as well as its persisted profile.
       YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeDir,
@@ -365,7 +357,6 @@ export async function startYaServerProcess(
           {
             claudeSessionsDir,
             codexSessionsDir,
-            geminiSessionsDir,
             dataDir,
             profileDir,
             tempDir,
@@ -425,7 +416,6 @@ export async function startYaServerProcess(
     claudeSessionsDir,
     codexSessionsDir,
     dataDir,
-    geminiSessionsDir,
     label: options.label,
     output,
     port: 0,

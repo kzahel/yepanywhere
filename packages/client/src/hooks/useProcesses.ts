@@ -53,7 +53,7 @@ export interface ProcessInfo {
   terminatedAt?: string;
   terminationReason?: string;
   permissionMode?: string;
-  /** Provider running this process (claude, codex, gemini, etc.) */
+  /** Provider running this process (claude, codex, antigravity, etc.) */
   provider?: ProviderName;
   model?: string;
   /** Context window usage from the last assistant message */

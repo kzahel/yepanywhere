@@ -34,7 +34,6 @@ import {
 } from "../projects/paths.js";
 import type { Project, SessionSummary } from "../supervisor/types.js";
 import { CodexSessionReader } from "./codex-reader.js";
-import { GeminiSessionReader } from "./gemini-reader.js";
 import { antigravitySessionsDir } from "../sdk/providers/antigravity-runtime.js";
 import { GrokSessionReader } from "./grok-reader.js";
 import { OPENCODE_STORAGE_DIR } from "./opencode-reader.js";
@@ -53,7 +52,6 @@ import {
 type ProviderGroup =
   | "claude"
   | "codex"
-  | "gemini"
   | "opencode"
   | "grok"
   | "pi"
@@ -63,8 +61,6 @@ const SESSION_LIST_READ_BATCH_SIZE = 8;
 
 export interface ProviderProjectCatalog {
   codexPaths: Set<string>;
-  geminiPaths: Set<string>;
-  geminiHashToCwd?: Promise<ReadonlyMap<string, string>>;
 }
 
 export interface ProviderResolutionDeps {
@@ -77,9 +73,6 @@ export interface ProviderResolutionDeps {
   codexScanner?: Pick<CodexSessionScanner, "getSessionProjectPath">;
   codexSessionsDir?: string;
   codexReaderFactory?: (projectPath: string) => ISessionReader;
-  geminiSessionsDir?: string;
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
-  geminiHashToCwd?: Promise<ReadonlyMap<string, string>>;
   grokSessionsDir?: string;
   grokReaderFactory?: (projectPath: string) => GrokSessionReader;
   piSessionsDir?: string;
@@ -95,7 +88,6 @@ export interface SessionSource {
   kind:
     | "primary"
     | "codex"
-    | "gemini"
     | "opencode"
     | "grok"
     | "pi"
@@ -251,9 +243,7 @@ async function publicSessionSummaries<T extends SessionListSummary>(
       ((source.provider === "opencode" ||
         source.provider === "pi" ||
         source.provider === "grok" ||
-        source.provider === "antigravity" ||
-        source.provider === "gemini" ||
-        source.provider === "gemini-acp") &&
+        source.provider === "antigravity") &&
         source.reader.getNativeSessionRef !== undefined)
     )
   )
@@ -378,7 +368,6 @@ function normalizeProviderGroup(
 ): ProviderGroup | null {
   if (!provider) return null;
   if (provider === "codex" || provider === "codex-oss") return "codex";
-  if (provider === "gemini" || provider === "gemini-acp") return "gemini";
   if (provider === "opencode") return "opencode";
   if (isClaudeProviderName(provider)) return "claude";
   if (provider === "grok" || provider === "grok-acp") return "grok";
@@ -447,17 +436,6 @@ function mayHaveCodexSessions(
   return normalizeProviderGroup(project.provider) === "claude";
 }
 
-function mayHaveGeminiSessions(
-  project: Project,
-  catalog?: ProviderProjectCatalog,
-): boolean {
-  if (catalog) {
-    return catalog.geminiPaths.has(canonicalizeProjectPath(project.path));
-  }
-  const provider = normalizeProviderGroup(project.provider);
-  return provider === "claude" || provider === "codex";
-}
-
 function mayHaveGrokSessions(_project: Project): boolean {
   // Grok sessions are keyed by cwd under ~/.grok/sessions, so the reader's
   // project-path filter is the real membership test. Include it for every
@@ -512,29 +490,6 @@ function createCodexSource(
     reader,
     sessionDir: deps.codexSessionsDir ?? project.sessionDir,
     kind: "codex",
-  };
-}
-
-function createGeminiSource(
-  project: Project,
-  deps: ProviderResolutionDeps,
-  catalog?: ProviderProjectCatalog,
-): SessionSource | null {
-  const reader =
-    deps.geminiReaderFactory?.(project.path) ??
-    (deps.geminiSessionsDir
-      ? new GeminiSessionReader({
-          sessionsDir: deps.geminiSessionsDir,
-          projectPath: project.path,
-          hashToCwd: catalog?.geminiHashToCwd ?? deps.geminiHashToCwd,
-        })
-      : null);
-  if (!reader) return null;
-  return {
-    provider: "gemini",
-    reader,
-    sessionDir: deps.geminiSessionsDir ?? project.sessionDir,
-    kind: "gemini",
   };
 }
 
@@ -612,9 +567,6 @@ function buildCandidateGroups(
   if (mayHaveCodexSessions(project, catalog)) {
     pushGroup("codex");
   }
-  if (mayHaveGeminiSessions(project, catalog)) {
-    pushGroup("gemini");
-  }
   if (mayHaveGrokSessions(project)) {
     pushGroup("grok");
   }
@@ -635,7 +587,6 @@ function getSourceForGroup(
   project: Project,
   deps: ProviderResolutionDeps,
   group: ProviderGroup,
-  catalog?: ProviderProjectCatalog,
 ): SessionSource | null {
   switch (group) {
     case "copilot":
@@ -658,8 +609,6 @@ function getSourceForGroup(
       return createOpenCodeSource(project, deps);
     case "codex":
       return createCodexSource(project, deps);
-    case "gemini":
-      return createGeminiSource(project, deps, catalog);
     case "grok":
       return createGrokSource(project, deps);
     case "pi":
@@ -681,7 +630,7 @@ export function getSessionSources(
     catalog,
   )) {
     if (allowedGroups && !allowedGroups.has(group)) continue;
-    const source = getSourceForGroup(project, deps, group, catalog);
+    const source = getSourceForGroup(project, deps, group);
     if (!source) continue;
     if (
       sources.some(
@@ -707,11 +656,10 @@ export function getSessionSourceForProvider(
   project: Project,
   deps: ProviderResolutionDeps,
   provider: ProviderName | string,
-  catalog?: ProviderProjectCatalog,
 ): SessionSource | null {
   const group = normalizeProviderGroup(provider);
   if (!group) return null;
-  return getSourceForGroup(project, deps, group, catalog);
+  return getSourceForGroup(project, deps, group);
 }
 
 function filterActiveSessions(

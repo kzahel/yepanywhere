@@ -86,7 +86,6 @@ describe("Projects Routes", () => {
     const scanner = new ProjectScanner({
       projectsDir: join(dataDir, "no-transcripts"),
       enableCodex: false,
-      enableGemini: false,
       projectMetadataService: metadata,
     });
     const discover = vi
@@ -354,7 +353,6 @@ describe("Projects Routes", () => {
       const scanner = new ProjectScanner({
         projectsDir: join(dataDir, "no-claude-projects"),
         enableCodex: false,
-        enableGemini: false,
         projectMetadataService: metadata,
       });
       const routes = createProjectsRoutes({
@@ -393,7 +391,6 @@ describe("Projects Routes", () => {
         scanner: new ProjectScanner({
           projectsDir: join(dir, "no-claude-projects"),
           enableCodex: false,
-          enableGemini: false,
         }),
         readerFactory: vi.fn(),
       });
@@ -434,7 +431,6 @@ describe("Projects Routes", () => {
             projectsDir: join(dataDir, "claude-projects"),
             projectMetadataService: metadata,
             enableCodex: false,
-            enableGemini: false,
           }),
           readerFactory: vi.fn(),
           projectMetadataService: metadata,
@@ -476,7 +472,6 @@ describe("Projects Routes", () => {
         projectsDir: join(dataDir, "claude-projects"),
         projectMetadataService: metadata,
         enableCodex: false,
-        enableGemini: false,
       });
       const emit = vi.fn();
       const routes = createProjectsRoutes({

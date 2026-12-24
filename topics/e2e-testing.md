@@ -207,7 +207,7 @@ fixture explicitly; test-auto fixtures run after `beforeAll`.
 Listener health is insufficient readiness for file mutation. Production
 defers provider watcher attachment after binding, so a write made earlier can
 enter the initial baseline without notifying an already-enumerated catalog.
-Worker setup waits for named Claude/Codex/Gemini observation and completed
+Worker setup waits for named Claude/Codex observation and completed
 baselines in maintenance `/status`, then for a settled seeded catalog. Reading
 these diagnostics never activates watchers or probes provider storage. Keep
 live discovery and append assertions unchanged.

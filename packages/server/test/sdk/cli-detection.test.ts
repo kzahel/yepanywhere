@@ -70,11 +70,11 @@ describe("command lookup output", () => {
   });
 
   it("selects a Windows command shim only for shell-owned launches", () => {
-    const output = "C:\\npm\\gemini\r\nC:\\npm\\gemini.cmd\r\n";
+    const output = "C:\\npm\\codex\r\nC:\\npm\\codex.cmd\r\n";
     const exists = () => true;
 
     expect(selectCommandLookupTarget(output, "shell", "win32", exists)).toBe(
-      "C:\\npm\\gemini.cmd",
+      "C:\\npm\\codex.cmd",
     );
     expect(
       selectCommandLookupTarget(output, "direct", "win32", exists),
@@ -91,11 +91,11 @@ describe("command lookup output", () => {
   });
 
   it("keeps the first existing POSIX candidate for either launch mode", () => {
-    const output = "/stale/gemini\n/usr/local/bin/gemini\n";
+    const output = "/stale/codex\n/usr/local/bin/codex\n";
     const exists = (path: string) => path.startsWith("/usr/local");
 
     expect(selectCommandLookupTarget(output, "shell", "linux", exists)).toBe(
-      "/usr/local/bin/gemini",
+      "/usr/local/bin/codex",
     );
   });
 });

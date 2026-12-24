@@ -10,7 +10,6 @@ export type NativeSessionId = string & {
 export const NATIVE_SESSION_FAMILIES = [
   "claude",
   "codex",
-  "gemini",
   "opencode",
   "pi",
   "grok",
@@ -72,9 +71,6 @@ export function nativeSessionFamily(
     case "codex":
     case "codex-oss":
       return "codex";
-    case "gemini":
-    case "gemini-acp":
-      return "gemini";
     case "antigravity":
     case "opencode":
     case "pi":

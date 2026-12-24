@@ -1,6 +1,6 @@
 - [Core house cleaning](core-house-cleaning.md) (active cleanup proposal:
   numbered feature/contributor ledger; initially remove Kyle-led lanes, SSH
-  executors, Hosts placeholder and Gemini ACP; defer Conversation API/preview
+  executors, Hosts placeholder and the Gemini CLI provider; defer Conversation API/preview
   and graehl-led automation/helpers)
 - [On-device Android host](android-host.md) (experimental Alpine/PRoot host,
   optional ADB direction, distribution research, assistant entry-point research

@@ -140,7 +140,6 @@ async function owned() {
   const focused = new FocusedSessionWatchManager({
     scanner,
     codexScanner: { getSessionsForProject: async () => [] },
-    geminiScanner: { getSessionsForProject: async () => [] },
     resolveStoredSessionFile: async ({ sessionId }) =>
       antigravityFocusedFile(join(scope, `${sessionId}.db`)),
   });

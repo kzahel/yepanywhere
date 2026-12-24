@@ -64,7 +64,6 @@ async function main(): Promise<void> {
       dataDir: join(root, "ya-data"),
       claudeSessionsDir: join(home, "claude", "projects"),
       codexSessionsDir: join(home, "codex", "sessions"),
-      geminiSessionsDir: join(home, ".gemini", "tmp"),
     };
     for (const dir of Object.values(paths)) mkdirSync(dir, { recursive: true });
     seedMarketingWorkspace({

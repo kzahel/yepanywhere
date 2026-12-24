@@ -115,7 +115,7 @@ export async function startWorkerServer(): Promise<YaServerProcess> {
         };
       }>(`http://127.0.0.1:${maintenancePort}/status`, deadline);
       const watchers = status.diagnostics.background.providerSessionWatchers;
-      const families = ["claude", "codex", "gemini"].map((family) =>
+      const families = ["claude", "codex"].map((family) =>
         watchers.families.find((entry) => entry.family === family),
       );
       if (

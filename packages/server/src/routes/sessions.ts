@@ -37,7 +37,6 @@ import type { ProjectMetadataService } from "../metadata/index.js";
 import type { ForkOrdinalClaim } from "../metadata/SessionMetadataService.js";
 import type { NotificationService } from "../notifications/index.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionScanner } from "../projects/gemini-scanner.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { createSessionProjectRouting } from "./session-project-routing.js";
 import { createSessionCreationRequests } from "./session-creation-requests.js";
@@ -96,7 +95,6 @@ import { describeQueuedYaCommandProblem } from "../services/ProjectQueueService.
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { CodexSessionReader } from "../sessions/codex-reader.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
 import type { PiSessionReader } from "../sessions/pi-reader.js";
 import { extractLastAgentExcerpt } from "../sessions/agent-excerpt.js";
@@ -208,10 +206,6 @@ export interface SessionsDeps {
   codexSessionsDir?: string;
   /** Optional shared Codex reader factory for cross-provider session lookups */
   codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  geminiScanner?: GeminiSessionScanner;
-  geminiSessionsDir?: string;
-  /** Optional shared Gemini reader factory for cross-provider session lookups */
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
   /** Grok sessions directory (defaults to ~/.grok/sessions) */
   grokSessionsDir?: string;
   /** Optional shared Grok reader factory for cross-provider session lookups */

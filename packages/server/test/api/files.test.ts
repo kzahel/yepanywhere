@@ -311,7 +311,6 @@ describe("Files API", () => {
     it("keeps file reads independent of provider inventory refreshes", async () => {
       const { app } = createApp({
         codexSessionsDir: join(testDir, "codex-sessions"),
-        geminiSessionsDir: join(testDir, "gemini-sessions"),
         provider: mockSdk,
         projectsDir: join(testDir, "sessions"),
         projectScanCacheTtlMs: 0,

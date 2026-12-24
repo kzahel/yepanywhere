@@ -250,7 +250,7 @@ library-shaped:
   liveness/activity/retention probes. This is precisely the "harness-abstracting
   infrastructure" the use cases want.
 - **Session readers** (`sessions/reader.ts`, `codex-reader.ts`,
-  `opencode-*-reader.ts`, `gemini-reader.ts`, `grok-reader.ts`,
+  `opencode-*-reader.ts`, `antigravity-reader.ts`, `grok-reader.ts`,
   `pi-reader.ts`): provider-specific jsonl/db → normalized transcript.
 - **`createApp(options)`** (`app.ts`): the DI composition root that mounts the
   REST routes onto a `Supervisor` + services. The routes are thin wrappers over

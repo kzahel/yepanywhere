@@ -9,7 +9,6 @@ import {
 } from "@yep-anywhere/shared";
 import type { ISessionIndexService } from "../indexes/types.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
 import type { PiSessionReader } from "../sessions/pi-reader.js";
 import {
@@ -37,11 +36,6 @@ export interface SessionProviderResolutionDeps {
   codexScanner?: Pick<CodexSessionScanner, "getSessionProjectPath">;
   codexSessionsDir?: string;
   codexReaderFactory?: (projectPath: string) => ISessionReader;
-  geminiScanner?: {
-    getHashToCwd(): Promise<ReadonlyMap<string, string>>;
-  };
-  geminiSessionsDir?: string;
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
   grokSessionsDir?: string;
   grokReaderFactory?: (projectPath: string) => GrokSessionReader;
   piSessionsDir?: string;
@@ -86,9 +80,6 @@ export function providerResolutionDeps(
     codexScanner: deps.codexScanner,
     codexSessionsDir: deps.codexSessionsDir,
     codexReaderFactory: deps.codexReaderFactory,
-    geminiSessionsDir: deps.geminiSessionsDir,
-    geminiReaderFactory: deps.geminiReaderFactory,
-    geminiHashToCwd: deps.geminiScanner?.getHashToCwd(),
     grokSessionsDir: deps.grokSessionsDir,
     grokReaderFactory: deps.grokReaderFactory,
     piSessionsDir: deps.piSessionsDir,

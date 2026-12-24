@@ -90,7 +90,6 @@ it("allows a missing detached directory through project lookup and resume checks
   const scanner = new ProjectScanner({
     projectsDir: join(root, "transcripts"),
     enableCodex: false,
-    enableGemini: false,
   });
   try {
     expect(

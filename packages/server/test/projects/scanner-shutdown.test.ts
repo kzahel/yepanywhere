@@ -43,7 +43,6 @@ it("standalone scanner disposal settles its legacy writer and drops its trailing
   const scanner = new ProjectScanner({
     projectsDir: join(directory, "projects"),
     enableCodex: false,
-    enableGemini: false,
     projectScanCachePath: join(
       directory,
       "indexes",

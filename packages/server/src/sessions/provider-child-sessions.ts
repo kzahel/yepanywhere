@@ -10,7 +10,6 @@ import {
   getSessionSourceForProvider,
   resolveLegacySessionSource,
   type SessionSource,
-  type ProviderProjectCatalog,
   type ProviderResolutionDeps,
 } from "./provider-resolution.js";
 import type { ISessionReader } from "./types.js";
@@ -164,7 +163,6 @@ export async function attachProviderChildSessions<
   project: Project,
   deps: ProviderResolutionDeps,
   mode: ProviderChildLookupMode,
-  catalog?: ProviderProjectCatalog,
 ): Promise<Array<T & { providerChildren?: ProviderChildSessionSummary[] }>> {
   if (sessions.length === 0) {
     return sessions;
@@ -191,8 +189,7 @@ export async function attachProviderChildSessions<
         if (bound === null) continue;
         if (!bound && !legacySource) {
           legacySource =
-            getSessionSourceForProvider(project, deps, provider, catalog) ??
-            undefined;
+            getSessionSourceForProvider(project, deps, provider) ?? undefined;
           if (
             deps.identities &&
             deps.providerChildRelationships &&

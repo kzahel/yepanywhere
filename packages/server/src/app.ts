@@ -138,8 +138,6 @@ import {
 import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { dirname, join } from "node:path";
-import { realpath } from "node:fs/promises";
-import { hashProjectPath } from "./projects/gemini-project-map.js";
 import type { AuthService } from "./auth/AuthService.js";
 import { createAuthRoutes } from "./auth/routes.js";
 import type { UserUsageService } from "./auth/UserUsageService.js";
@@ -206,10 +204,6 @@ import {
   CODEX_SESSIONS_DIR,
   CodexSessionScanner,
 } from "./projects/codex-scanner.js";
-import {
-  GEMINI_TMP_DIR,
-  GeminiSessionScanner,
-} from "./projects/gemini-scanner.js";
 import { GlossaryIndexService } from "./projects/glossaryIndexService.js";
 import {
   GROK_SESSIONS_DIR,
@@ -418,7 +412,6 @@ import { vocabularySessions } from "./services/voice/vocabulary-sessions.js";
 import { createSpeechVocabularyRoutes } from "./routes/speech-vocabulary.js";
 import { CodexSessionReader } from "./sessions/codex-reader.js";
 import { createCodexSessionDiscoveryIndex } from "./sessions/codex-discovery.js";
-import { GeminiSessionReader } from "./sessions/gemini-reader.js";
 import { nativeCatalogAdapters } from "./sessions/catalog-adapters/native-catalog-registry.js";
 import { AntigravitySessionReader } from "./sessions/antigravity-reader.js";
 import { GrokSessionReader } from "./sessions/grok-reader.js";
@@ -466,7 +459,6 @@ export interface AppOptions extends ProviderObservationCallbacks {
   provider?: AgentProvider | null;
   projectsDir?: string; // override for testing
   codexSessionsDir?: string; // override for testing
-  geminiSessionsDir?: string; // override for testing
   grokSessionsDir?: string; // override for testing
   piSessionsDir?: string; // override for testing
   antigravitySessionsDir?: string; // override for testing
@@ -737,7 +729,6 @@ export function createApp(options: AppOptions): AppResult {
     }),
   });
   const codexSessionsDir = options.codexSessionsDir ?? CODEX_SESSIONS_DIR;
-  const geminiSessionsDir = options.geminiSessionsDir ?? GEMINI_TMP_DIR;
   const grokSessionsDir = options.grokSessionsDir ?? GROK_SESSIONS_DIR;
   const piSessionsDir = options.piSessionsDir ?? PI_SESSIONS_DIR;
 
@@ -1171,9 +1162,6 @@ export function createApp(options: AppOptions): AppResult {
       ? { sessionsDir: codexSessionsDir, discoveryIndex: codexDiscoveryIndex }
       : { sessionsDir: codexSessionsDir },
   );
-  const geminiScanner = new GeminiSessionScanner({
-    sessionsDir: geminiSessionsDir,
-  });
   // Sandboxed Claude sessions write their transcripts under the project's
   // private provider root (topics/session-sandboxing.md); every reader and
   // list of a project must include those directories.
@@ -1241,8 +1229,6 @@ export function createApp(options: AppOptions): AppResult {
     projectsDir: options.projectsDir,
     codexScanner,
     codexSessionsDir,
-    geminiScanner,
-    geminiSessionsDir,
     waitForProjectWatchStartup: () =>
       options.waitForProjectWatchStartup?.(sessionReadLifetime.signal),
     getProviderObservationEpoch: options.getProviderObservationEpoch,
@@ -1606,7 +1592,6 @@ export function createApp(options: AppOptions): AppResult {
   const focusedSessionWatchManager = new FocusedSessionWatchManager({
     scanner,
     codexScanner,
-    geminiScanner,
     resolveStoredSessionFile: async (
       { sessionId, projectId, providerHint },
       signal,
@@ -1847,24 +1832,6 @@ export function createApp(options: AppOptions): AppResult {
                 nativeStorageScope: native.storageScope,
               }),
           );
-        case "gemini":
-          return getOrCreateReader(
-            JSON.stringify(["gemini-bound", native.storageScope, project.path]),
-            () =>
-              new GeminiSessionReader({
-                sessionsDir: native.storageScope,
-                projectPath: project.path,
-                hashToCwd: realpath(project.path)
-                  .catch(() => project.path)
-                  .then(
-                    (physical) =>
-                      new Map([
-                        [hashProjectPath(project.path), project.path],
-                        [hashProjectPath(physical), project.path],
-                      ]),
-                  ),
-              }),
-          );
         case "antigravity":
           return getOrCreateReader(
             `antigravity-bound::${native.storageScope}::${project.path}`,
@@ -1977,17 +1944,6 @@ export function createApp(options: AppOptions): AppResult {
             });
           },
         );
-      case "gemini":
-      case "gemini-acp":
-        return getOrCreateReader(
-          `gemini::${geminiSessionsDir}::${project.path}`,
-          () =>
-            new GeminiSessionReader({
-              sessionsDir: geminiSessionsDir,
-              projectPath: project.path,
-              hashToCwd: geminiScanner.getHashToCwd(),
-            }),
-        );
       case "claude":
       case "claude-gateway":
       case "claude-ollama": {
@@ -2063,16 +2019,6 @@ export function createApp(options: AppOptions): AppResult {
         ...(discoveryIndex ? { discoveryIndex } : {}),
       });
     });
-  const geminiReaderFactory = (projectPath: string): GeminiSessionReader =>
-    getOrCreateReader(
-      `gemini-extra::${geminiSessionsDir}::${projectPath}`,
-      () =>
-        new GeminiSessionReader({
-          sessionsDir: geminiSessionsDir,
-          projectPath,
-          hashToCwd: geminiScanner.getHashToCwd(),
-        }),
-    );
   const grokReaderFactory = (projectPath: string): GrokSessionReader =>
     getOrCreateReader(
       `grok-extra::${grokSessionsDir}::${projectPath}`,
@@ -2109,9 +2055,6 @@ export function createApp(options: AppOptions): AppResult {
         codexSessionsDir,
         codexReaderFactory,
         codexSummaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-        geminiSessionsDir,
-        geminiReaderFactory,
-        geminiHashToCwd: geminiScanner.getHashToCwd(),
         grokSessionsDir,
         grokReaderFactory,
         piSessionsDir,
@@ -2157,9 +2100,6 @@ export function createApp(options: AppOptions): AppResult {
         codexSessionsDir,
         codexReaderFactory,
         codexSummaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-        geminiSessionsDir,
-        geminiReaderFactory,
-        geminiHashToCwd: geminiScanner.getHashToCwd(),
         grokSessionsDir,
         grokReaderFactory,
         piSessionsDir,
@@ -2268,9 +2208,6 @@ export function createApp(options: AppOptions): AppResult {
     codexSessionsDir,
     codexReaderFactory,
     codexSummaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-    geminiSessionsDir,
-    geminiReaderFactory,
-    geminiHashToCwd: geminiScanner.getHashToCwd(),
     grokSessionsDir,
     grokReaderFactory,
     piSessionsDir,
@@ -2461,9 +2398,6 @@ export function createApp(options: AppOptions): AppResult {
         codexScanner,
         codexSessionsDir,
         codexReaderFactory,
-        geminiSessionsDir,
-        geminiReaderFactory,
-        geminiHashToCwd: geminiScanner.getHashToCwd(),
         grokSessionsDir,
         grokReaderFactory,
         piSessionsDir,
@@ -3003,9 +2937,6 @@ export function createApp(options: AppOptions): AppResult {
       codexScanner,
       codexSessionsDir,
       codexReaderFactory,
-      geminiScanner,
-      geminiSessionsDir,
-      geminiReaderFactory,
       grokSessionsDir,
       grokReaderFactory,
       piSessionsDir,
@@ -3108,9 +3039,6 @@ export function createApp(options: AppOptions): AppResult {
       codexScanner,
       codexSessionsDir,
       codexReaderFactory,
-      geminiScanner,
-      geminiSessionsDir,
-      geminiReaderFactory,
       grokSessionsDir,
       grokReaderFactory,
       piSessionsDir,
@@ -3177,12 +3105,6 @@ export function createApp(options: AppOptions): AppResult {
             return {
               reader: codexReaderFactory(project.path),
               sessionDir: codexSessionsDir,
-            };
-          case "gemini":
-          case "gemini-acp":
-            return {
-              reader: geminiReaderFactory(project.path),
-              sessionDir: geminiSessionsDir,
             };
           case "grok":
             return {
@@ -3260,9 +3182,6 @@ export function createApp(options: AppOptions): AppResult {
       codexScanner,
       codexSessionsDir,
       codexReaderFactory,
-      geminiScanner,
-      geminiSessionsDir,
-      geminiReaderFactory,
       grokSessionsDir,
       grokReaderFactory,
       piSessionsDir,
@@ -3567,9 +3486,6 @@ export function createApp(options: AppOptions): AppResult {
       codexScanner,
       codexSessionsDir,
       codexReaderFactory,
-      geminiScanner,
-      geminiSessionsDir,
-      geminiReaderFactory,
       grokSessionsDir,
       grokReaderFactory,
       piSessionsDir,
@@ -3701,9 +3617,6 @@ export function createApp(options: AppOptions): AppResult {
       codexScanner,
       codexSessionsDir,
       codexReaderFactory,
-      geminiScanner,
-      geminiSessionsDir,
-      geminiReaderFactory,
       grokSessionsDir,
       grokReaderFactory,
       piSessionsDir,
@@ -3914,9 +3827,6 @@ export function createApp(options: AppOptions): AppResult {
         codexScanner,
         codexSessionsDir,
         codexReaderFactory,
-        geminiScanner,
-        geminiSessionsDir,
-        geminiReaderFactory,
         grokSessionsDir,
         grokReaderFactory,
         piSessionsDir,

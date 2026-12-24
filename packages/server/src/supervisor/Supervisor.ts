@@ -10,7 +10,7 @@ import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
 import { recordTurnInterruption } from "../codex/turn-interruption.js";
 import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
-import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
+import { assertProviderSupported } from "../sdk/providers/unsupported-provider.js";
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
 import { assertClaudeCopyRoot, cloneClaudeSession } from "../sessions/fork.js";
 import type { AuthorizeSessionCreation } from "../sessions/session-creation-authority.js";
@@ -379,6 +379,8 @@ function getQuietResetAtMs(
 }
 
 export class SessionMessageRejectedError extends Error {}
+const STARTUP_INCOMPLETE =
+  "Session startup has not completed; use creation recovery";
 
 export { RetryableSessionLaunchError } from "./session-worker-launches.js";
 
@@ -938,7 +940,7 @@ export class Supervisor {
     modelSettings: ModelSettings | undefined,
   ): { projectPath: string; modelSettings: ModelSettings | undefined } {
     const settled = this.sessionMetadataService?.getMetadata(sessionId);
-    assertProviderExecutable(settled?.provider, modelSettings?.providerName);
+    assertProviderSupported(settled?.provider, modelSettings?.providerName);
     if (settled?.executor || modelSettings?.executor) {
       throw new Error(
         "SSH executors have been removed; this session cannot run locally",
@@ -1260,7 +1262,7 @@ export class Supervisor {
       if (!request?.launch || !saved.initialInputId)
         throw new Error("Saved creation lacks launch/input identity");
       const launch = request.launch;
-      assertProviderExecutable(request.provider);
+      assertProviderSupported(request.provider);
       // Runtime and namespace are frozen intent; current authority stays live.
       if (
         !this.resolveProvider({ providerName: request.provider })
@@ -1509,7 +1511,7 @@ export class Supervisor {
     this.assertSessionSandboxSettings(modelSettings);
     const projectId = launchOptions?.projectId ?? encodeProjectId(projectPath);
     const provider = this.resolveProvider(modelSettings);
-    assertProviderExecutable(modelSettings?.providerName, provider?.name);
+    assertProviderSupported(modelSettings?.providerName, provider?.name);
 
     // Every native new-session launch shares admission; capability bits only
     // describe the narrower workflows supported by older clients.
@@ -1744,6 +1746,7 @@ export class Supervisor {
     const startup = stored
       ? this.sessionMetadataService?.creations?.getForSession(stored.sessionId)
       : undefined;
+    assertProviderSupported(stored?.provider);
     if (
       stored &&
       startup?.request?.launch?.runtimeOwner !== "host" &&
@@ -1753,9 +1756,7 @@ export class Supervisor {
             (startup.attempt.delivery !== "consumed" &&
               !startup.request?.intent))))
     )
-      throw new SessionMessageRejectedError(
-        "Session startup has not completed; use creation recovery",
-      );
+      throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
     const { projectPath, modelSettings } = this.withSettledSandbox(
       resumeSessionId,
       requestedProjectPath,
@@ -2529,7 +2530,7 @@ export class Supervisor {
     const identities = this.sessionMetadataService?.identities;
     const stored = identities?.resolveYa(sessionId);
     if (!stored) return undefined;
-    assertProviderExecutable(stored.provider);
+    assertProviderSupported(stored.provider);
     if (!stored.native) throw new Error("Session has no native continuation");
     const savedCreation =
       this.sessionMetadataService?.creations?.getForSession(sessionId);
@@ -2582,9 +2583,7 @@ export class Supervisor {
         current.attempt.state !== "bound" ||
         (current.attempt.delivery !== "consumed" && !current.request?.intent)
       )
-        throw new SessionMessageRejectedError(
-          "Session startup has not completed; use creation recovery",
-        );
+        throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
     };
     const identity = boundProcessIdentity(
       identities!,
@@ -3063,6 +3062,7 @@ export class Supervisor {
           identity.sessionId,
         )
       : undefined;
+    assertProviderSupported(identity?.provider);
     const preparedIncumbent =
       startup?.initialInputExpected === false &&
       ["dispatching", "bound"].includes(startup.state) &&
@@ -3077,9 +3077,7 @@ export class Supervisor {
             (startup.delivery !== "consumed" &&
               startup.initialInputExpected !== false))))
     ) {
-      throw new SessionMessageRejectedError(
-        "Session startup has not completed; use creation recovery",
-      );
+      throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
     }
     const { projectPath, modelSettings } = this.withSettledSandbox(
       sessionId,
@@ -6511,7 +6509,7 @@ export class Supervisor {
           modelSettings,
         )
       : { permissionMode, modelSettings };
-    assertProviderExecutable(resolved.modelSettings?.providerName);
+    assertProviderSupported(resolved.modelSettings?.providerName);
     const provider = this.resolveProvider(resolved.modelSettings);
     if (!provider) throw new Error("Requested provider is not available");
 

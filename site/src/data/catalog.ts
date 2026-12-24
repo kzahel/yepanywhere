@@ -26,10 +26,9 @@ export function validateCatalog() {
     providers.flatMap((provider) => provider.runtimeIds),
   );
 
-  // Gemini history and external Copilot CLI sessions are read-only viewers,
-  // and legacy Claude + Ollama compatibility is deprecated and omitted from
-  // the public provider catalog.
-  const viewOnlyFamilies = new Set(["gemini", "copilot"]);
+  // External Copilot CLI sessions are a read-only viewer, and legacy Claude +
+  // Ollama compatibility is deprecated and omitted from the public catalog.
+  const viewOnlyFamilies = new Set(["copilot"]);
   const deprecatedRuntimeProviders = new Set<ProviderName>(["claude-ollama"]);
   const executableProviderIds = ALL_PROVIDERS.filter(
     (provider) =>

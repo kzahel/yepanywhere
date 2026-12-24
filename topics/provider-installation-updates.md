@@ -46,13 +46,12 @@ Other current mechanisms are separate:
 | Codex Homebrew/cargo hint | No, YA only displays a command | External mutation recovery below |
 | Codex bundled in a desktop app | No, it updates with ChatGPT/Codex | External mutation recovery below |
 | Claude SDK dependency refresh | No runtime package-manager command | YA release/provider-refresh process |
-| Gemini, Grok, OpenCode, Pi detection | No current updater | Must register here before gaining one |
+| Grok, OpenCode, Pi detection | No current updater | Must register here before gaining one |
 | Tauri desktop updater | No, it updates the YA shell | `desktop-v0.md` |
 | Yep server update notices | No provider mutation | Version/remote compatibility topics |
 
 Provider rows are not installation identities. `codex` and `codex-oss` share
-one `codex` CLI installation. If YA later updates Gemini, `gemini` and
-`gemini-acp` likewise share one Gemini CLI installation. Coordination is keyed
+one `codex` CLI installation. Coordination is keyed
 by a stable **installation family** such as `codex-cli`, with an explicit set
 of affected provider names and one resolved package/install identity. A
 versioned realpath is not a stable key because the updater may replace it.

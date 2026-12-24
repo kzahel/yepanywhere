@@ -107,7 +107,6 @@ describe("E2E startup failure ownership", () => {
       serverExecutable: process.execPath,
       claudeSessionsDir: join(root, "claude"),
       codexSessionsDir: join(root, "codex"),
-      geminiSessionsDir: join(root, "gemini"),
       dataDir: join(root, "data"),
       wsUrl: "ws://127.0.0.1:1234",
       baseUrl: "http://127.0.0.1:1234",

@@ -116,7 +116,6 @@ export async function nativeFixture(
     dataDir: join(profile, "ya"),
     claudeSessionsDir: join(profile, "claude", "projects"),
     codexSessionsDir: join(profile, "codex", "sessions"),
-    geminiSessionsDir: join(profile, ".gemini", "tmp"),
   };
   const configuredService =
     provider === "claude-gateway" || provider === "codex-oss";

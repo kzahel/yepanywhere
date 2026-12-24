@@ -52,7 +52,7 @@ export const providers = [
     summary:
       "First-class Antigravity support through agy acp, available automatically when agy 1.5.13 or later is installed.",
     notes:
-      "Paged native history with session/resume, reload survival via Provider Host, model and thinking controls, advertised permission modes (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. macOS and Linux (macOS live-qualified); fork, rewind, and inline images are not yet supported. Earlier Gemini CLI history stays readable.",
+      "Paged native history with session/resume, reload survival via Provider Host, model and thinking controls, advertised permission modes (Auto since 1.5.18), subagents, detached work, /compact, agy usage quota (1.5.22+), and optional Agent Auth Router routing. macOS and Linux (macOS live-qualified); fork, rewind, and inline images are not yet supported.",
     runtimeIds: ["antigravity"],
     sourceRefs: [
       "topics/antigravity.md",

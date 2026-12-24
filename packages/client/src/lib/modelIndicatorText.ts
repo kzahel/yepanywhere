@@ -6,8 +6,6 @@ const providerGlyphMap: Record<string, string> = {
   "claude-ollama": "Cl↓",
   codex: "Cd",
   "codex-oss": "Cd↓",
-  gemini: "✦",
-  "gemini-acp": "✦",
   antigravity: "Agy",
   grok: "Gk",
   opencode: "OC",
@@ -326,7 +324,6 @@ export function getModelIndicatorModelParts(
   const normalizedModel = normalizeForModelGlyphMatching(trimmedModel);
 
   // Antigravity is the agent runtime; its header identifies the model family.
-  // Keep legacy Gemini providers' frozen presentation unchanged.
   if (providerKey === "antigravity" && !trimmedModel.includes("/")) {
     const familyKey = inferModelFamilyProviderKey(trimmedModel) ?? providerKey;
     const gemini = trimmedModel.match(

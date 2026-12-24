@@ -63,7 +63,6 @@ export function standaloneYaEnvironment(
     CLAUDE_SESSIONS_DIR: paths.claudeSessionsDir,
     CODEX_HOME: join(home, "codex"),
     CODEX_SESSIONS_DIR: paths.codexSessionsDir,
-    GEMINI_SESSIONS_DIR: paths.geminiSessionsDir,
     GEMINI_CLI_HOME: home,
     GEMINI_HOME: join(home, ".gemini"),
     PI_CODING_AGENT_DIR: join(home, "pi"),

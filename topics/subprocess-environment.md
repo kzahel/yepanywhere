@@ -52,7 +52,7 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   pre-2026-08-17 `YEP_AGENT_*` names so a nested YA cannot present the outer
   session's launch as this one's. Model and effort markers describe the initial
   launch only. The later session-id bridge is host-owned: every hosted worker
-  installs `BASH_ENV` before `startSession` so Grok, Gemini, OpenCode, and Pi
+  installs `BASH_ENV` before `startSession` so Grok, OpenCode, and Pi
   inherit it even when the adapter has no session method. Claude and Codex
   still chain their own bridges. A resume may also set `AGENTCTL_SESSION_ID`
   on the worker environment; a new session receives it through the bridge
@@ -172,7 +172,7 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
 - The agentctl bridge stops chaining the prior `BASH_ENV`, publishing a later
   session id with its wake environment, or seeding a known resume id before
   provider startup.
-- A hosted provider other than Claude/Codex (Grok, Gemini, OpenCode, Pi)
+- A hosted provider other than Claude/Codex (Grok, OpenCode, Pi)
   starts without `BASH_ENV` or without `AGENTCTL_SESSION_ID` in later Bash
   shells after init.
 - A session-sandboxed Bash shell reads an empty `AGENTCTL_SESSION_ID` after

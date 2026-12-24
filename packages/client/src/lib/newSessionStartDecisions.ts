@@ -480,9 +480,7 @@ export function newSessionStartErrorMessage(
     lowerMessage.includes("authentication_error") ||
     lowerMessage.includes("please run /login") ||
     (status === 401 &&
-      (selectedProvider === "claude" ||
-        selectedProvider === "gemini" ||
-        selectedProvider === "codex"))
+      (selectedProvider === "claude" || selectedProvider === "codex"))
   ) {
     return t("newSessionProviderAuthError", { provider: displayName });
   }

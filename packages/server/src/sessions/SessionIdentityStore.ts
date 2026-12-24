@@ -17,6 +17,7 @@ import {
   type UrlProjectId,
   type YaSessionId,
 } from "@yep-anywhere/shared";
+import { isUnsupportedProvider } from "../sdk/providers/unsupported-provider.js";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
 
 export interface SessionIdentity {
@@ -123,9 +124,18 @@ function validateNative(native: NativeSessionRef): NativeSessionRef {
 
 function decode(row: IdentityRow | undefined): SessionIdentity | undefined {
   if (!row) return;
-  const provider = ALL_PROVIDERS.find((name) => name === row.provider);
-  if (!provider) throw new Error("Invalid stored session provider");
+  const provider = row.provider as ProviderName;
   assertUrlProjectId(row.project_id);
+  // A provider this version removed has no native family to bind to. The id
+  // stays claimed but unbound, so no reader or resume substitutes another one.
+  if (isUnsupportedProvider(provider))
+    return {
+      sessionId: parseYaSessionId(row.session_id),
+      provider,
+      projectId: row.project_id,
+      createdAt: row.created_at,
+      native: null,
+    };
   let native: NativeSessionRef | null = null;
   if (row.native_family !== null) {
     const family = NATIVE_SESSION_FAMILIES.find(

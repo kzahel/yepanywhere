@@ -76,7 +76,6 @@ function setup(
   scanner = new ProjectScanner({
     projectsDir: join(root, "claude"),
     enableCodex: false,
-    enableGemini: false,
     eventBus,
     catalogProjects: {
       read: (refresh) => collections.readProjects(refresh),

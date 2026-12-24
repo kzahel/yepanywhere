@@ -5,6 +5,7 @@ import {
   type SessionCreationStatus,
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { isUnsupportedProvider } from "../sdk/providers/unsupported-provider.js";
 import type { SessionSummary } from "../supervisor/types.js";
 import type { SessionCreationProjection } from "./SessionCreationStore.js";
 import type { SessionIdentity } from "./SessionIdentityStore.js";
@@ -20,6 +21,7 @@ export function savedCreationView(
   if (
     signal?.aborted ||
     !metadata ||
+    isUnsupportedProvider(identity.provider) ||
     (identity.native && !missingNativeTranscript)
   )
     return;

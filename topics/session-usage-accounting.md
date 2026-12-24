@@ -152,7 +152,7 @@ not a defect in what is there now.
   read/write split (throughput)? The gateway's premium-request billing argues
   for showing classes and rates plainly, and reserving money to providers that
   really bill per token.
-- Codex, Gemini, Grok, and OpenCode transcripts each report usage differently;
+- Codex, Grok, and OpenCode transcripts each report usage differently;
   `packages/server/src/sdk/providers/opencode.ts` already aggregates a
   four-class shape. Whether one normalized `SessionUsage` covers all of them is
   unproven.

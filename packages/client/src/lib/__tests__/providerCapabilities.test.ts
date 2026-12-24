@@ -60,8 +60,8 @@ describe("resolveSessionProviderCapabilities", () => {
 
   it("honors non-Codex providers that advertise steering", () => {
     const capabilities = resolveSessionProviderCapabilities({
-      providers: [provider("gemini", true)],
-      providerName: "gemini",
+      providers: [provider("antigravity", true)],
+      providerName: "antigravity",
     });
 
     expect(capabilities.generallySupportsSteering).toBe(true);
@@ -97,6 +97,20 @@ describe("resolveSessionProviderCapabilities", () => {
     expect(capabilities.supportsCurrentTurnSteering).toBe(true);
     expect(capabilities.supportsSteerNow).toBe(true);
   });
+
+  it("makes a removed provider's session read-only once discovery omits it", () => {
+    // An older server can still list one.
+    const readOnly = (catalogLoaded: boolean, providerName: string) =>
+      resolveSessionProviderCapabilities({
+        providers: [],
+        providerName: providerName as ProviderInfo["name"],
+        catalogLoaded,
+      }).readOnly;
+    expect(readOnly(false, "gemini")).toBe(false);
+    expect(readOnly(true, "gemini")).toBe(true);
+    // A known provider that is only disabled keeps its composer.
+    expect(readOnly(true, "codex")).toBe(false);
+  });
 });
 
 describe("providerSupportsLocalSessionSandbox", () => {
@@ -107,16 +121,12 @@ describe("providerSupportsLocalSessionSandbox", () => {
     },
   );
 
-  it.each([
-    "codex-oss",
-    "gemini",
-    "gemini-acp",
-    "grok",
-    "opencode",
-    "pi",
-  ] as const)("hides the unimplemented %s backend", (providerName) => {
-    expect(providerSupportsLocalSessionSandbox(providerName)).toBe(false);
-  });
+  it.each(["codex-oss", "grok", "opencode", "pi"] as const)(
+    "hides the unimplemented %s backend",
+    (providerName) => {
+      expect(providerSupportsLocalSessionSandbox(providerName)).toBe(false);
+    },
+  );
 });
 
 describe("resolveSteerNowDefault", () => {

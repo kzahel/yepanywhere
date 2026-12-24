@@ -118,7 +118,6 @@ it("names only the projects whose facts changed in projects-changed", async () =
   const scanner = new ProjectScanner({
     projectsDir,
     enableCodex: false,
-    enableGemini: false,
     eventBus,
     catalogProjects: { read: async () => view, peek: () => view },
   });

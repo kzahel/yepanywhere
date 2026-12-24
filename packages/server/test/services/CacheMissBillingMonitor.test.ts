@@ -130,9 +130,7 @@ describe("CacheMissBillingMonitor", () => {
       60,
     );
     expect(getCacheMissBillingFreshWindowMinutes(normalized, "codex")).toBe(10);
-    expect(getCacheMissBillingFreshWindowMinutes(normalized, "gemini")).toBe(
-      60,
-    );
+    expect(getCacheMissBillingFreshWindowMinutes(normalized, "grok")).toBe(60);
   });
 
   it("reads Claude usage from the nested SDK message", () => {

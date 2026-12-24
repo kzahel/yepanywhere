@@ -118,7 +118,7 @@ export function limitedDetachedProjectPath(username: string): string {
   );
 }
 
-/** Root for Grok Build sessions (persistent across restarts, similar to Gemini/Codex) */
+/** Root for Grok Build sessions (persistent across restarts, similar to Codex) */
 const GROK_DIR =
   process.env.GROK_SESSIONS_DIR?.replace(new RegExp(`\\${sep}sessions$`), "") ??
   join(homedir(), ".grok");

@@ -95,7 +95,7 @@ only the first-ever list of a scope (fresh data dir) still blocks.
 
 ## The freshness contract
 
-- **Per-file sessions** (Claude/Codex/pi jsonl, Gemini json, OpenCode
+- **Per-file sessions** (Claude/Codex/pi jsonl, OpenCode
   file-tree json): the entry's `filePath` is exclusive to the session, so
   full validation compares `stat(filePath)` mtime/size against the cached
   `fileMtime`/`indexedBytes`. Cheap and exact.

@@ -5,14 +5,12 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import * as pathTokens from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
-import { hashProjectPath } from "../../src/projects/gemini-project-map.js";
 import { grokSessionMediaRoots } from "../../src/projects/paths.js";
 import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
 import { CopilotSessionReader } from "../../src/sessions/copilot-reader.js";
-import { GeminiSessionReader } from "../../src/sessions/gemini-reader.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import { OpenCodeSessionReader } from "../../src/sessions/opencode-reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
@@ -31,7 +29,7 @@ vi.mock("@yep-anywhere/shared", async (importOriginal) => {
  * Providers whose reader always returns the complete transcript. Each fixture
  * is the smallest native file with a prompt, a long tool body and a reply.
  */
-type Provider = "copilot" | "gemini" | "grok" | "opencode";
+type Provider = "copilot" | "grok" | "opencode";
 type Row = Message & { _bodyTrimmed?: true; toolResultMedia?: unknown[] };
 
 const BODY = "a line of tool output\n".repeat(200);
@@ -89,59 +87,6 @@ const readers: Record<
     return {
       sessionId,
       reader: new CopilotSessionReader(projectPath, join(root, "store")),
-    };
-  },
-
-  async gemini() {
-    const sessionId = "gemini-trimmed";
-    const call = (id: string, status: string) => ({
-      id,
-      name: "run_shell_command",
-      args: { command: `run ${id}` },
-      status,
-      timestamp: at(3),
-      result: [
-        {
-          functionResponse: {
-            id,
-            name: "run_shell_command",
-            response: { output: BODY },
-          },
-        },
-      ],
-    });
-    await write(
-      join(root, "store", "slug", "chats", `session-${sessionId}.json`),
-      {
-        sessionId,
-        projectHash: hashProjectPath(projectPath),
-        startTime: at(0),
-        lastUpdated: at(9),
-        messages: [
-          { id: "ask", type: "user", timestamp: at(1), content: "Go" },
-          {
-            id: "mixed",
-            type: "gemini",
-            timestamp: at(2),
-            content: "**Running** both",
-            toolCalls: [call("good", "success"), call("bad", "error")],
-          },
-          {
-            id: "reply",
-            type: "gemini",
-            timestamp: at(4),
-            content: "**Done**",
-          },
-          { id: "thanks", type: "user", timestamp: at(9), content: "Thanks" },
-        ],
-      },
-    );
-    return {
-      sessionId,
-      reader: new GeminiSessionReader({
-        sessionsDir: join(root, "store"),
-        projectPath,
-      }),
     };
   },
 
@@ -332,7 +277,6 @@ async function open(provider: Provider) {
 const idOf = (row: Row) => String(row.uuid ?? row.id);
 
 it.each([
-  ["gemini", 1],
   ["grok", 2],
   ["opencode", 1],
 ] as const)("trims and hydrates %s", async (provider, trimmedRows) => {

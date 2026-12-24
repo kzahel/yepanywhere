@@ -92,8 +92,8 @@ preview on an eligible hosted client. See the
 | GitHub Copilot CLI | Read-only | Lists and follows existing Copilot CLI sessions; does not start or drive them |
 
 Claude Gateway (an Anthropic-compatible endpoint) and CodexOSS (local models)
-are advanced opt-in routes, and retired Gemini CLI history stays readable. See
-the [provider guide](https://yepanywhere.com/docs/providers).
+are advanced opt-in routes. See the
+[provider guide](https://yepanywhere.com/docs/providers).
 
 ## Screenshots
 

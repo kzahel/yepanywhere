@@ -9,7 +9,6 @@ export const FOCUSED_NATIVE_FAMILIES: readonly NativeSessionRef["family"][] = [
   "opencode",
   "pi",
   "grok",
-  "gemini",
   "antigravity",
   "copilot",
 ];

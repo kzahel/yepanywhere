@@ -88,7 +88,6 @@ function createProbeApp() {
     dataDir: join(temporary, "data"),
     projectsDir: join(temporary, "empty-claude"),
     codexSessionsDir: join(codexHome, "sessions"),
-    geminiSessionsDir: join(temporary, "empty-gemini"),
     grokSessionsDir: join(temporary, "empty-grok"),
     piSessionsDir: join(temporary, "empty-pi"),
     enabledProviders: ["codex"],

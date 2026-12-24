@@ -1,7 +1,6 @@
 import type { ModelInfo, ProviderInfo } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import { createProvidersRoutes } from "../../src/routes/providers.js";
-import { getRawProvider } from "../../src/sdk/providers/index.js";
 import type {
   AgentProvider,
   AuthStatus,
@@ -45,17 +44,15 @@ function deferred<T>(): {
 }
 
 describe("Providers Routes", () => {
-  it("keeps Antigravity in discovery when stale allowlists include Gemini", async () => {
+  it("keeps Antigravity in discovery when stale allowlists include removed providers", async () => {
     const routes = createProvidersRoutes({
       enabledProviders: ["gemini", "gemini-acp", "antigravity"],
     });
     expect(await (await routes.request("/descriptors")).json()).toEqual({
       providers: [{ name: "antigravity", displayName: "Antigravity" }],
     });
-    for (const name of ["gemini", "gemini-acp"] as const) {
+    for (const name of ["gemini", "gemini-acp"])
       expect((await routes.request(`/${name}`)).status).toBe(404);
-      expect(getRawProvider(name)).toBeNull();
-    }
   });
 
   it("publishes model-aware image preparation through provider discovery", async () => {
@@ -123,7 +120,6 @@ describe("Providers Routes", () => {
         "codex",
         "codex-oss",
         "grok",
-        "gemini",
         "opencode",
         "pi",
       ].map((name) =>
@@ -149,7 +145,6 @@ describe("Providers Routes", () => {
         ["codex", true],
         ["codex-oss", true],
         ["grok", false],
-        ["gemini", false],
         ["opencode", false],
         ["pi", true],
       ],

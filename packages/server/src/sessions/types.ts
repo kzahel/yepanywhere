@@ -2,7 +2,7 @@ import type { ProviderChildSource } from "./ProviderChildRelationshipService.js"
 /**
  * Session reader interface for provider-agnostic session reading.
  *
- * Each provider (Claude, Codex, Gemini) has different JSONL formats,
+ * Each provider (Claude, Codex, OpenCode) has different JSONL formats,
  * but all readers implement this interface to provide a common API.
  */
 
@@ -469,7 +469,7 @@ export interface ISessionReader {
   /**
    * Enumerate session files in a directory with their IDs.
    * Used by SessionIndexService for providers where the session ID
-   * can't be derived from the filename (e.g., Gemini JSON files).
+   * can't be derived from the filename (e.g., a provider's shared store).
    *
    * When not implemented, the index service falls back to JSONL
    * filename-based enumeration.
@@ -489,10 +489,9 @@ export interface ISessionReader {
   /**
    * Return a stable cache/index scope key for this reader.
    *
-   * Most providers can use the physical sessionDir directly, but providers like
-   * Codex/Gemini share a single root session directory across many projects and
-   * rely on reader-level filtering. Those readers should return a key that also
-   * includes the logical project scope to avoid cache/index contamination.
+   * Most providers can use the physical sessionDir directly, but Codex
+   * shares a single root session directory across many projects and relies on
+   * reader-level filtering. Such a reader should return a key that also includes the logical project scope to avoid cache/index contamination.
    */
   getIndexScopeKey?(sessionDir: string): string;
 }

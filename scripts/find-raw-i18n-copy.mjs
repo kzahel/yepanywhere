@@ -47,8 +47,6 @@ const skippedExactText = new Set([
   "Codex CLI",
   "CodexOSS",
   "diff",
-  "Gemini",
-  "Gemini ACP",
   "Grok",
   "Grok STT",
   "Mother",

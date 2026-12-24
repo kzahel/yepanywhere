@@ -912,12 +912,12 @@ describe("session sandbox", { timeout: 20_000 }, () => {
     await expect(
       prepareSessionSandbox({
         level: "project-write",
-        provider: "gemini",
+        provider: "opencode",
         projectPath,
         stateKey: "unsupported-provider",
         stateRoot: join(root, "state-provider"),
       }),
-    ).rejects.toThrow(/not yet supported for provider gemini/);
+    ).rejects.toThrow(/not yet supported for provider opencode/);
   });
 
   it("states the enforced boundary for the agent's launch context", () => {

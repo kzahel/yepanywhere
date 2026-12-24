@@ -58,7 +58,7 @@ environment names a local fork through `PI_EXECUTABLE` keeps running that fork
 after the npm package updates. Check the server's effective target, not
 `pi --version` in a shell, before concluding which version YA runs.
 
-Other user-installed providers (Grok, OpenCode, Gemini) follow the same
+Other user-installed providers (Grok, OpenCode) follow the same
 contract; their topics own their specifics.
 
 ## Current Version Gates

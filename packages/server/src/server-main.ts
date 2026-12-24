@@ -478,12 +478,6 @@ const providerSessionWatchers = new ProviderSessionWatcherRegistry({
       provider: "claude",
       debounceMs: 200,
     },
-    {
-      family: "gemini",
-      watchDir: config.geminiSessionsDir,
-      provider: "gemini",
-      debounceMs: 200,
-    },
     codexSessionWatcherSpec(
       config.codexSessionsDir,
       config.codexWatchPeriodicRescanMs,

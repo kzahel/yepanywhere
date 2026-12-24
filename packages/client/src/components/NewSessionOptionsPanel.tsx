@@ -168,9 +168,7 @@ export function NewSessionOptionsPanel({
     off: t("promptSuggestionModeOff"),
     native: t("promptSuggestionModeNative"),
   };
-  // Retired Gemini names stay in ProviderName for history but cannot launch.
-  const providerDescriptions: Partial<Record<ProviderName, string>> &
-    Record<Exclude<ProviderName, "gemini" | "gemini-acp">, string> = {
+  const providerDescriptions: Record<ProviderName, string> = {
     claude: t("newSessionProviderDescriptionClaude"),
     "claude-gateway": t("newSessionProviderDescriptionClaudeGateway"),
     "claude-ollama": t("newSessionProviderDescriptionClaudeOllama"),

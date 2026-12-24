@@ -76,7 +76,6 @@ beforeEach(async () => {
   scanner = new ProjectScanner({
     projectsDir: join(root, "claude"),
     enableCodex: false,
-    enableGemini: false,
     projectMetadataService: metadata,
   });
   store = new ProjectAppStore(dataDir);

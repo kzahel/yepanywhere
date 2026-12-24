@@ -142,10 +142,9 @@ with their runtime limits: reload survival where the Provider Host is
 available, permission modes as advertised by `agy` (Auto since 1.5.18), and
 direct `agy usage` quota from 1.5.22. Fork, rewind and inline images or
 documents are noted as not yet supported, alongside macOS live qualification,
-Linux support, and unavailable Windows. It replaces retired legacy Gemini
-execution, whose history stays readable. The retired Gemini runtimes are
-history viewers only and need no public provider entry; public copy must not
-offer them as a way to start sessions.
+Linux support, and unavailable Windows. It replaces the Gemini CLI
+provider, which is removed: public copy offers neither Gemini CLI sessions nor
+their history.
 
 The provider guide also documents two non-runtime or advanced paths. GitHub
 Copilot CLI sessions are a read-only viewer: YA lists and follows existing

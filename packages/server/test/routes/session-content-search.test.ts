@@ -96,7 +96,6 @@ it("answers availability from the resolved reader, not the advertised provider l
       scanner: new ProjectScanner({
         projectsDir,
         enableCodex: false,
-        enableGemini: false,
       }),
       readerFactory: () => new ClaudeSessionReader({ sessionDir }),
     }),
@@ -171,7 +170,6 @@ it("searches cold turns in bounded batches through the mounted route, with role/
       scanner: new ProjectScanner({
         projectsDir,
         enableCodex: false,
-        enableGemini: false,
       }),
       readerFactory: () => new ClaudeSessionReader({ sessionDir }),
     }),

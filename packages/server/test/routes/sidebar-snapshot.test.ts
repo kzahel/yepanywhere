@@ -72,7 +72,6 @@ it("replaces independent granted windows using bounded SQL reads after edits", a
     scanner = new ProjectScanner({
       projectsDir: join(dataDir, "empty"),
       enableCodex: false,
-      enableGemini: false,
     });
     const discover = vi
       .spyOn(scanner, "listProjects")

@@ -29,7 +29,6 @@ export function createApp(options: AppOptions): AppResult {
   const dataDir = options.dataDir ?? join(root!, `app-${randomUUID()}`);
   const result = createProductionApp({
     codexSessionsDir: join(EMPTY_PROVIDER_ROOT, "codex"),
-    geminiSessionsDir: join(EMPTY_PROVIDER_ROOT, "gemini"),
     grokSessionsDir: join(EMPTY_PROVIDER_ROOT, "grok"),
     piSessionsDir: join(EMPTY_PROVIDER_ROOT, "pi"),
     provider: null,

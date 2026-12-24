@@ -7,7 +7,6 @@ import type { UrlProjectId } from "./projectId.js";
  * - "claude-ollama": Legacy Claude SDK transport for Ollama
  * - "codex": OpenAI Codex via SDK (cloud models)
  * - "codex-oss": Codex via CLI with --oss (local models via Ollama)
- * - "gemini", "gemini-acp": historical Gemini CLI sessions
  * - "antigravity": Google Antigravity via ACP
  * - "grok": Grok Build via ACP (`grok agent stdio`) - Phase 1 isolated prototype
  * - "opencode": OpenCode via HTTP server (multi-provider agent)
@@ -23,8 +22,6 @@ export type ProviderName =
   | "claude-ollama"
   | "codex"
   | "codex-oss"
-  | "gemini"
-  | "gemini-acp"
   | "antigravity"
   | "grok"
   | "opencode"
@@ -44,8 +41,6 @@ export const ALL_PROVIDERS: readonly ProviderName[] = [
   "claude-ollama",
   "codex",
   "codex-oss",
-  "gemini",
-  "gemini-acp",
   "antigravity",
   "grok",
   "opencode",
@@ -82,8 +77,6 @@ export function agentHarness(provider: string): string {
       return "claude";
     case "codex-oss":
       return "codex";
-    case "gemini-acp":
-      return "gemini";
     default:
       return provider;
   }

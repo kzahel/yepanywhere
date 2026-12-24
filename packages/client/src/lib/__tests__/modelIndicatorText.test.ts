@@ -141,19 +141,19 @@ describe("getModelIndicatorModelLabel", () => {
 
   describe("gemini models", () => {
     it("2.5-flash", () => {
-      expect(getModelIndicatorModelLabel("gemini", "gemini-2.5-flash")).toBe(
-        "✦ ⚡",
-      );
+      expect(
+        getModelIndicatorModelLabel("opencode", "google/gemini-2.5-flash"),
+      ).toBe("OC google ⚡");
     });
     it("2.5-pro", () => {
-      expect(getModelIndicatorModelLabel("gemini", "gemini-2.5-pro")).toBe(
-        "✦ ✹",
-      );
+      expect(
+        getModelIndicatorModelLabel("opencode", "google/gemini-2.5-pro"),
+      ).toBe("OC google ✹");
     });
     it("1.5-pro", () => {
-      expect(getModelIndicatorModelLabel("gemini", "gemini-1.5-pro")).toBe(
-        "✦ ✹",
-      );
+      expect(
+        getModelIndicatorModelLabel("opencode", "google/gemini-1.5-pro"),
+      ).toBe("OC google ✹");
     });
   });
 
@@ -238,8 +238,6 @@ describe("getModelIndicatorModelLabel", () => {
       ["claude-ollama", "Cl↓"],
       ["codex", "Cd"],
       ["codex-oss", "Cd↓"],
-      ["gemini", "✦"],
-      ["gemini-acp", "✦"],
       ["grok", "Gk"],
       ["opencode", "OC"],
     ])("provider %s uses abbrev %s", (provider, abbrev) => {
@@ -266,11 +264,6 @@ describe("getModelIndicatorModelLabel", () => {
       expect(getModelIndicatorModelLabel("grok", "grok-build")).toBe("Gk");
     });
 
-    it("gemini-acp uses gemini model rules", () => {
-      expect(
-        getModelIndicatorModelLabel("gemini-acp", "gemini-2.5-flash"),
-      ).toBe("✦ ⚡");
-    });
     it("codex-oss uses its own explicit rules (not codex fallback)", () => {
       expect(getModelIndicatorModelLabel("codex-oss", "gpt-5.4-mini")).toBe(
         "Cd↓ ◇ 5.4-mini",

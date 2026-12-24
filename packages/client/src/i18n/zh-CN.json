@@ -687,7 +687,7 @@
   "sessionExternalWarning": "当前有外部会话正在运行，发送消息需自行承担风险。",
   "sessionExternalWarningElapsed": "检测于 {duration} 前。",
   "sessionExternalWarningExplainTitle": "为什么说“可能产生风险”？",
-  "sessionExternalRiskIntro": "另一个程序——通常是你在其他位置启动的代理（例如终端中的 Claude、Codex 或 Gemini、IDE 扩展或其他工具）——正在写入此对话的记录文件。每个会话在磁盘上只对应一个文件；如果你也从这里发送，两套程序会在没有协调的情况下同时追加到同一个文件。最可能出现以下情况：",
+  "sessionExternalRiskIntro": "另一个程序——通常是你在其他位置启动的代理（例如终端中的 Claude、Codex 或 Antigravity、IDE 扩展或其他工具）——正在写入此对话的记录文件。每个会话在磁盘上只对应一个文件；如果你也从这里发送，两套程序会在没有协调的情况下同时追加到同一个文件。最可能出现以下情况：",
   "sessionExternalRiskUnseenLead": "另一个程序可能看不到你发送的消息。",
   "sessionExternalRiskUnseenBody": "终端或 IDE 会话会把对话保存在自身内存中，通常不会在本应用追加内容后重新加载记录。因此，你从这里添加的轮次可能在那里完全不可见——无论是在界面上，还是下一次发给模型的上下文中。",
   "sessionExternalRiskForkLead": "对话可能在不知情的情况下分成两条分支。",

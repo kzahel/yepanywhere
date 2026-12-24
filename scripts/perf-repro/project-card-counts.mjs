@@ -240,7 +240,6 @@ async function run(population) {
       dataDir,
       projectsDir: join(root, "claude"),
       codexSessionsDir,
-      geminiSessionsDir: join(root, "gemini"),
       piSessionsDir: join(root, "pi"),
       grokSessionsDir: join(root, "grok"),
       provider: null,

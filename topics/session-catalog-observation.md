@@ -75,7 +75,7 @@ the first discovery settles.
 
 `RetainedSessionCollections` owns one finite refresh shared by both routes and
 all callers. The first read loads durable state and queues reconciliation after
-300 ms. Eligible Claude/Codex/Gemini stores reuse exact retained or indexed
+300 ms. Eligible Claude/Codex stores reuse exact retained or indexed
 facts, otherwise obtain bounded heads (Claude title prefixes stop at 256 KiB).
 Grok, pi, and OpenCode use their native catalog adapters. No list projection
 writes complete-summary cache freshness. Unknown titles, counts, models, full
@@ -109,7 +109,7 @@ read cannot certify the mixed result as a fresh projection.
 Known file changes update only those rows: they do not enumerate projects or
 list unrelated session files. A new Claude transcript in a store whose rows all
 belong to one project joins that project the same way. Other unknown files
-request discovery (Codex and Gemini still do, see
+request discovery (Codex still does, see
 [the gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
 A changed set that mixes native-store paths and files rescans those stores and
 rereads those files. Session activity events do not invalidate the catalog:
@@ -344,7 +344,7 @@ Hidden-project membership uses canonical identity lookup, rebuilt only after
 hidden membership changes or metadata reload. Checking each discovered project
 does not rescan the hidden-project list. Provider merging also indexes the
 settled Claude projects by identity, preserving first-match/provider precedence
-without searching the growing project array for each Codex or Gemini project.
+without searching the growing project array for each Codex project.
 These indexes are memory-only; hiding still preserves native files and sessions.
 
 Servers advertising `retained-projects` accept `summaryMode=retained` on
@@ -496,25 +496,16 @@ the directory inventory; source input retention does not certify a stale full
 project snapshot as fresh. Failed directory reads preserve accepted inputs and
 retain the affected directories for retry. Shutdown drains acquisition.
 
-Gemini discovery retains native session-file metadata. A file event replaces or
-removes only that file's contribution, then project grouping uses the current
-hash-to-cwd map. Concurrent readers share acquisition; events arriving during
-it remain pending, and full invalidation prevents an older scan from publishing
-over the reset. Read failures preserve accepted inputs and pending paths for
-retry. Invalid session JSON retains the existing skip behavior. Complete
-age-driven reconciliation and explicit full invalidation still enumerate the
-store; targeted refresh alone does not remove those paths.
-
-Codex file events likewise reconcile only the affected physical rollout and
+Codex file events reconcile only the affected physical rollout and
 retain the other session contributions. Plain `.jsonl` and compressed
 `.jsonl.zst` siblings share one discovery key, with plain-file precedence.
 Compression, materialization and deletion therefore replace one contribution
 without enumerating unrelated date directories. Concurrent readers share
 acquisition, full invalidation fences publication, and pending file changes
-survive failures or an in-flight scan. Both provider scanners drain every
-admitted file read before releasing a failed acquisition for retry.
+survive failures or an in-flight scan. The scanner drains every admitted file
+read before releasing a failed acquisition for retry.
 
-An event-driven project refresh reuses unchanged Codex/Gemini inputs even when
+An event-driven project refresh reuses unchanged Codex inputs even when
 their short request cache has aged out. Pending file changes still reconcile
 before grouping; a provider event never renews another provider by walking its
 store. Explicit project-cache invalidation also invalidates provider inputs,
@@ -522,8 +513,7 @@ and complete-read age reconciliation keeps the existing discovery behavior.
 
 Claude and Codex project inputs are acquired concurrently. Publication waits
 for both acquisitions to settle, including on failure, then merges Claude
-before Codex to preserve identity precedence. Gemini still follows known-path
-registration because its hash resolution depends on those merged paths.
+before Codex to preserve identity precedence.
 
 Without any snapshot to display, initial retained discovery is queued for the
 next event-loop turn. The 300 ms debounce applies only when a snapshot already
@@ -686,8 +676,7 @@ One mutable discovery or summary index scope has one process-local cold-load
 owner, and scans acknowledge only the invalidation revision they observed at
 start. A file event that arrives during a scan or summary parse remains pending
 even if the older request returns a coherent pre-event result. Derived disk
-snapshots publish through serialized atomic replacement; Gemini's durable
-project mapping additionally serializes its complete load/mutate/save cycle.
+snapshots publish through serialized atomic replacement.
 
 Staleness is nevertheless an allowed state. An old, offscreen, unowned session
 may remain at its last durable compact observation until a file/process event,
@@ -754,7 +743,7 @@ owns grouping, sharding, and persistence. Three rules keep families joinable:
   updated timestamp. It is what a retained projection of that row stays valid
   for; a coarser value silently serves stale derived work.
 - **A reused row must also be current in format.** An adapter that answers an
-  unchanged source from its retained row (the Claude/Codex/Gemini file
+  unchanged source from its retained row (the Claude/Codex file
   adapter does) records the version of the projection that built it in
   `rowFormat`, and reuses a row only at its current format. When the facts a
   row stores change — the whole title, the summary's creation time — bumping
@@ -968,36 +957,13 @@ per transcript — and names what is left. Removing that remaining parse is what
 the durable catalog is for, and it has no production caller, so a restart still
 costs the routes a first read of every project.
 
-### Gemini native-source membership
+### Stored rows of a removed provider
 
-Gemini catalogue enumeration supports both the configured native root and an
-individual native `chats` directory. Both enumerate only the selected project's
-header hashes. Source ids come from the JSON header, and canonical native-root
-facts are retained before public projection; old rows lacking that fact are
-rebuilt once. A qualified reader whose native proof disappears during a scan
-omits that candidate; it cannot publish an unqualified native-id alias. A slug
-or filename cannot authorize another project. Point reads,
-summary reads and path proof enforce the same membership, including replacement
-of a previously cached source. Working-project moves preserve the original
-source, public id and launch variant. Focused observation shares the existing
-viewer-owned file watcher and releases it with the last viewer. Native file
-changes also invalidate warm Gemini summary indexes before the validation
-interval. Index-requested root enumeration observes new files immediately;
-point lookup's discovery TTL cannot hide them. See
-[YA-owned session identity](session-identity.md#current-implementation).
-
-## YA-owned provider cache storage
-
-Gemini's YA-owned hash-to-project map lives at
-`gemini-project-map.json` in the server's data directory, outside the
-recursively watched native session tree. That directory is the one
-`getDataDir()` resolves — `YEP_DATA_DIR`, else `~/.yep-anywhere-<YEP_PROFILE>`,
-else `~/.yep-anywhere` — so two profiles keep two maps rather than overwriting
-one. On first use, an existing `<GEMINI_SESSIONS_DIR>/project-map.json`
-is copied into that location; subsequent reads and atomic writes use only the
-new map. The legacy file is retained for older installs. Besides avoiding
-spurious provider events, this keeps short-lived atomic-write files away from
-Node 20's recursive watcher, which can throw while statting a renamed file.
+Point updates rescan only stores an adapter owns, so rows of a provider family
+YA no longer reads would otherwise stay published for good. Loading the stored
+catalog deletes those rows and their source entries once, as an ordinary
+published change, and keeps every other family's rows without a rescan. See
+[removed providers](provider-abstraction.md#records-of-a-removed-provider).
 
 ## Client and browser reuse
 

@@ -4,9 +4,9 @@ import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import { hasHostedProviderRuntime } from "../sdk/providers/provider-runtime-host.js";
 import {
-  assertProviderExecutable,
-  RetiredProviderError,
-} from "../sdk/providers/retired-provider.js";
+  assertProviderSupported,
+  UnsupportedProviderError,
+} from "../sdk/providers/unsupported-provider.js";
 import type { UserMessage } from "../sdk/types.js";
 import { RouterRefusedBeforeProvider } from "../services/agent-auth-router-control.js";
 import type { Process } from "../supervisor/Process.js";
@@ -69,7 +69,7 @@ function resumeFailure(
       message:
         "The saved provider is unavailable. Check its installation and sign-in.",
     };
-  if (error instanceof RetiredProviderError)
+  if (error instanceof UnsupportedProviderError)
     return {
       code: "retired_provider",
       message: "This session's provider has been retired.",
@@ -184,7 +184,7 @@ export function nativeSessionResume(
         const savedProvider =
           deps.sessionMetadataService?.getProvider?.(session.id) ??
           session.provider;
-        assertProviderExecutable(savedProvider);
+        assertProviderSupported(savedProvider);
         const provider = ALL_PROVIDERS.find((id) => id === savedProvider);
         if (!provider || !configuredProviders.includes(provider))
           throw new ResumeAdmissionError(

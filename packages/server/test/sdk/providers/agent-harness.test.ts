@@ -7,11 +7,9 @@ describe("agentHarness", () => {
     expect(agentHarness("claude-gateway")).toBe("claude");
     expect(agentHarness("claude-ollama")).toBe("claude");
     expect(agentHarness("codex-oss")).toBe("codex");
-    expect(agentHarness("gemini-acp")).toBe("gemini");
   });
 
   it("leaves a name that is already a harness alone", () => {
-    expect(agentHarness("gemini")).toBe("gemini");
     expect(agentHarness("grok")).toBe("grok");
     expect(agentHarness("opencode")).toBe("opencode");
     expect(agentHarness("pi")).toBe("pi");

@@ -29,7 +29,7 @@ import {
 } from "../packages/server/src/storage/sqlite.js";
 
 const DEFAULT_DATA_DIR = path.join(homedir(), ".yep-anywhere");
-const EXTERNAL_PROVIDERS = ["grok", "codex", "gemini"] as const;
+const EXTERNAL_PROVIDERS = ["grok", "codex"] as const;
 const USAGE = `Usage:
   pnpm tsx scripts/prune-stale-index-entries.ts --dry-run
   pnpm tsx scripts/prune-stale-index-entries.ts
@@ -143,8 +143,6 @@ const grokSessionsDir =
   process.env.GROK_SESSIONS_DIR ?? path.join(homedir(), ".grok", "sessions");
 const codexSessionsDir =
   process.env.CODEX_SESSIONS_DIR ?? path.join(homedir(), ".codex", "sessions");
-const geminiSessionsDir =
-  process.env.GEMINI_SESSIONS_DIR ?? path.join(homedir(), ".gemini", "tmp");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -265,22 +263,6 @@ async function codexSessionExists(sessionId: string): Promise<boolean> {
   );
 }
 
-async function geminiSessionExists(sessionId: string): Promise<boolean> {
-  return findInTree(
-    geminiSessionsDir,
-    async (entryPath, entryName) => {
-      if (entryName === `${sessionId}.json`) {
-        return fileExists(entryPath);
-      }
-      if (entryName === sessionId) {
-        return directoryExists(entryPath) || fileExists(entryPath);
-      }
-      return false;
-    },
-    4,
-  );
-}
-
 async function externalSessionExists(
   sessionId: string,
   provider: ExternalProvider,
@@ -290,8 +272,6 @@ async function externalSessionExists(
       return grokSessionExists(sessionId);
     case "codex":
       return codexSessionExists(sessionId);
-    case "gemini":
-      return geminiSessionExists(sessionId);
   }
 }
 

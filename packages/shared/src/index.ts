@@ -1428,23 +1428,6 @@ export {
   parseCodexSessionEntry,
 } from "./codex-schema/session.js";
 
-// Gemini session file types (for reading ~/.gemini/tmp/<hash>/chats/)
-export type {
-  GeminiFunctionResponse,
-  GeminiToolCallResult,
-  GeminiToolCall,
-  GeminiThought,
-  GeminiTokens,
-  GeminiUserMessage,
-  GeminiAssistantMessage,
-  GeminiSessionMessage,
-  GeminiSessionFile,
-} from "./gemini-schema/session.js";
-export {
-  getGeminiUserMessageText,
-  parseGeminiSessionFile,
-} from "./gemini-schema/session.js";
-
 // OpenCode SDK schema types (for opencode serve SSE events and session storage)
 export type {
   // SSE event types

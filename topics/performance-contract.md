@@ -64,7 +64,7 @@ Providers are governed by two explicit tiers:
 | Tier | Providers | Binding contract |
 | --- | --- | --- |
 | **Tier 1** | Claude, Codex, Antigravity, Pi (eligible history paths) | **Full bounded contract on eligible ordinary paths:** bounded history windows (`O(window)` for tail/older pages and previews; `O(delta)` for unchanged/append catch-up; zero unrelated transcript-body reads on warm open, unchanged follow, or known-file append), store-scoped discovery and keyed SQL catalog updates (including scoped change reconciliation and bounded live-owner windows), all provider-owned SQLite reads/writes off the main event loop, shared work per request key and source version, explicit named-reason complete reads recorded in [provider history facts](provider-history-facts.md#consumers), and scale-invariant work budgets enforced on every PR. |
-| **Tier 2** | Copilot, OpenCode, Grok, Gemini (read-only) | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
+| **Tier 2** | Copilot, OpenCode, Grok | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
 
 ### Eligible ordinary paths versus permitted exceptional reads
 
@@ -191,8 +191,7 @@ Stop here once the four criteria above hold. Do not block completion on:
   remaining follow-ups stay deferred
   ([conversation acquisition](../gaps/conversation-window-acquisition-cost.md)).
 - **Whole-file Tier-2 session detail and hover-preview reads:** Copilot,
-  OpenCode, Grok, and read-only Gemini may read whole transcripts on explicit
-  user open unless promoted to Tier 1.
+  OpenCode and Grok may read whole transcripts on explicit user open unless promoted to Tier 1.
 - **Compressed Codex compact-tail windows:** compressed rollouts already stream
   line-by-line; a compact-tail index is deliberately not built
   ([provider history facts](provider-history-facts.md#delivery-order)).
@@ -248,9 +247,8 @@ what is **enforced today** separately from **pending work tracked in
     and client render-window/active-window trim unit tests.
 - **Pending in Plan 204 (Stage 5):**
   - `tier2-non-toxicity-budget.test.ts`: deterministic Layer-1 enforcement of
-    Tier-2 non-toxicity across populated and empty projects (including multiple
-    populated Gemini projects), single-file edits (`forChangedPaths`), and
-    zero Gemini full re-read on Claude handover.
+    Tier-2 non-toxicity across populated and empty projects and single-file
+    edits (`forChangedPaths`).
 
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
@@ -260,7 +258,7 @@ what is **enforced today** separately from **pending work tracked in
     [performance measurement hosts](performance-regression-suite.md#performance-measurement-hosts).
 - **Pending in Plan 204 (Stage 6):**
   - Daily scheduled runs on free Linux GitHub Actions runners covering
-    mixed-provider scale (all Tier-1 and Tier-2 providers including Gemini),
+    mixed-provider scale (all Tier-1 and Tier-2 providers),
     fixed offered work across 1k→10k sessions and 1→100 MiB history, a genuine
     persisted-state backend restart with a 20-client reconnect herd, an explicit
     slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`

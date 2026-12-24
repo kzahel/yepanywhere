@@ -820,7 +820,11 @@ it("reports safe failed receipts and discards staged files on pre-spawn memory r
       message: expect.stringContaining("not configured"),
     },
   });
-  await f.metadata.setProvider(sessionId, "gemini");
+  await f.metadata.setProvider(
+    sessionId,
+    // Saved by a version that still had this provider.
+    "gemini" as ProviderName,
+  );
   const retired = await f.submit("retired-provider");
   await f.commands.idle();
   expect(await f.receipt(retired.id)).toMatchObject({

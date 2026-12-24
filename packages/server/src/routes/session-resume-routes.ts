@@ -3,6 +3,7 @@ import {
   type ProviderName,
   isThinkingOption,
   isUrlProjectId,
+  isYaSessionId,
 } from "@yep-anywhere/shared";
 import type { Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
@@ -35,10 +36,10 @@ import type { ProjectQueueScheduler } from "../services/ProjectQueueScheduler.js
 import { getProvider } from "../sdk/providers/index.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import {
-  isRetiredProvider,
-  RETIRED_GEMINI_MESSAGE,
-  RetiredProviderError,
-} from "../sdk/providers/retired-provider.js";
+  isUnsupportedProvider,
+  UNSUPPORTED_PROVIDER_MESSAGE,
+  UnsupportedProviderError,
+} from "../sdk/providers/unsupported-provider.js";
 import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
 import type {
@@ -105,6 +106,21 @@ function isPermissionRules(value: unknown): value is PermissionRules {
   });
 }
 
+/** Checked before resolution, which reports an unsupported session as missing. */
+function savedProviderUnsupported(
+  deps: Pick<SessionResumeRouteDeps, "sessionMetadataService">,
+  sessionId: string,
+): boolean {
+  const metadata = deps.sessionMetadataService;
+  return (
+    isUnsupportedProvider(metadata?.getMetadata?.(sessionId)?.provider) ||
+    (isYaSessionId(sessionId) &&
+      isUnsupportedProvider(
+        metadata?.identities?.resolveYa(sessionId)?.provider,
+      ))
+  );
+}
+
 function parseOptionalReactivateSessionBody(
   rawBody: string,
 ): { body: CreateSessionBody } | { error: string } {
@@ -115,8 +131,6 @@ function parseOptionalReactivateSessionBody(
   if (Object.hasOwn(body, "model") && typeof body.model !== "string") {
     return { error: "model must be a string" };
   }
-  if (isRetiredProvider(body.provider))
-    return { error: RETIRED_GEMINI_MESSAGE };
   if (
     Object.hasOwn(body, "provider") &&
     (typeof body.provider !== "string" ||
@@ -254,6 +268,11 @@ export function registerSessionResumeRoutes(
     const metadataProvider = deps.sessionMetadataService?.getProvider(
       sessionId,
     ) as ProviderName | undefined;
+    if (
+      isUnsupportedProvider(body.provider) ||
+      savedProviderUnsupported(deps, sessionId)
+    )
+      return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
     const identity = await continueAfterDeletedClaudeWorktree(
       await resolveExistingSessionIdentity({
         sessionId,
@@ -268,16 +287,6 @@ export function registerSessionResumeRoutes(
     );
     if (!identity) {
       return c.json({ error: "Session not found" }, 404);
-    }
-    if (
-      [
-        body.provider,
-        metadataProvider,
-        identity.provider,
-        identity.native?.family,
-      ].some(isRetiredProvider)
-    ) {
-      return c.json({ error: RETIRED_GEMINI_MESSAGE }, 409);
     }
     const settledSandboxLevel = persistedMetadata?.sandboxLevel ?? "none";
     const settledSandboxNetworkFirewall =
@@ -492,7 +501,7 @@ export function registerSessionResumeRoutes(
       }
       if (
         error instanceof SessionMessageRejectedError ||
-        error instanceof RetiredProviderError
+        error instanceof UnsupportedProviderError
       ) {
         return c.json({ error: error.message, reason: error.message }, 409);
       }
@@ -638,6 +647,8 @@ export function registerSessionResumeRoutes(
       );
       const hasHelperSideModel = Object.hasOwn(body, "helperSideModel");
 
+      if (savedProviderUnsupported(deps, sessionId))
+        return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
       const existingProcess = deps.supervisor.getProcessForSession?.(sessionId);
       const identity = existingProcess
         ? null
@@ -656,16 +667,6 @@ export function registerSessionResumeRoutes(
           );
       if (!existingProcess && !identity) {
         return c.json({ error: "Session not found" }, 404);
-      }
-      if (
-        [
-          metadata?.provider,
-          identity?.provider,
-          identity?.native?.family,
-          existingProcess?.provider,
-        ].some(isRetiredProvider)
-      ) {
-        return c.json({ error: RETIRED_GEMINI_MESSAGE }, 409);
       }
       let providerName = hasProvider
         ? body.provider

@@ -40,8 +40,8 @@ similarity, but in practice:
   by the dot and badge border, so the glyph adds zero signal.
 
 **Exception**: Gemini's `✦` (U+2726 BLACK FOUR POINTED STAR) *is* their
-actual brand mark and may be recognized by Gemini-familiar users. Worth
-keeping for that provider at least.
+actual brand mark. It labelled the Gemini CLI provider, removed 2026-12-24;
+Gemini models keep the family's blue under the provider that runs them.
 
 ## Recognizability analysis
 
@@ -75,8 +75,6 @@ highlightable but looked like only the thinking-colored status dot.
 | `claude-ollama`| `Cl↓`  | `--provider-claude`    | `↓` = local download |
 | `codex`        | `Cd`   | `--provider-codex`     | OpenAI green |
 | `codex-oss`    | `Cd↓`  | `--provider-codex`     | OSS / local |
-| `gemini`       | `✦`    | `--provider-gemini`    | Keep brand mark |
-| `gemini-acp`   | `✦↓`   | `--provider-gemini`    | ACP = local transport |
 | `antigravity`  | `Agy`  | `--provider-gemini`    | Unknown model only; known models show their own family |
 | `grok`         | `Gk`   | `--provider-grok`      | xAI Grok |
 | `opencode`     | `OC`   | `--provider-opencode`  | OpenCode purple |
@@ -173,9 +171,6 @@ Switching to text abbreviations is a pure data change in that file:
 replace `providerGlyphMap` values with strings like `"Cl"`, `"Cd"`, etc.
 The rest of the rendering pipeline (density negotiation, tooltip wiring)
 stays unchanged.
-
-For Gemini keep `"✦"` — it is brand-recognizable and renders well at small
-sizes. Consider keeping it even if other providers move to text.
 
 ## Matching contract (unchanged)
 

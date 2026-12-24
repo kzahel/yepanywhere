@@ -395,8 +395,6 @@ export function ProcessInfoBody({
         return "Codex (OpenAI)";
       case "codex-oss":
         return "Codex OSS (Local)";
-      case "gemini":
-        return "Gemini (Google)";
       case "opencode":
         return "OpenCode";
       default:

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import { CodexSessionScanner } from "../../src/projects/codex-scanner.js";
-import { GeminiSessionScanner } from "../../src/projects/gemini-scanner.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
 import { encodeProjectId, type Project } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
@@ -61,7 +60,6 @@ describe("ProjectScanner missing projectsDir", () => {
       projectsDir: nonExistentDir,
       codexSessionsDir: codexDir,
       enableCodex: true,
-      enableGemini: false,
     });
 
     const projects = await scanner.listProjects();
@@ -97,7 +95,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
     });
 
@@ -129,7 +126,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
     });
     await scanner.listProjects();
@@ -167,7 +163,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 0,
     });
 
@@ -205,7 +200,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       codexScanner,
-      enableGemini: false,
     });
     const internals = scanner as unknown as {
       readClaudeDirectories: () => Promise<Map<string, unknown>>;
@@ -245,7 +239,6 @@ describe("ProjectScanner cache", () => {
       const scanner = new ProjectScanner({
         projectsDir,
         enableCodex: false,
-        enableGemini: false,
         eventBus,
       });
       try {
@@ -394,7 +387,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       eventBus,
     });
     await scanner.listProjects();
@@ -446,7 +438,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir: join(dataDir, "no-transcripts"),
       enableCodex: false,
-      enableGemini: false,
       projectMetadataService: metadata,
     });
     try {
@@ -477,7 +468,6 @@ describe("ProjectScanner cache", () => {
         projectsDir,
         projectScanCachePath,
         enableCodex: false,
-        enableGemini: false,
         cacheTtlMs: 60_000,
       };
       await createClaudeProject(
@@ -538,7 +528,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
     });
     await scanner.listProjects();
     const internals = scanner as unknown as {
@@ -581,7 +570,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       eventBus,
     });
     await scanner.listProjects();
@@ -647,7 +635,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       eventBus,
     });
     try {
@@ -684,7 +671,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
     });
     const refresh = vi
       .spyOn(scanner, "refreshRetainedProjects")
@@ -704,7 +690,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir: join(tmpdir(), randomUUID()),
       enableCodex: false,
-      enableGemini: false,
     });
     const internals = scanner as unknown as {
       scanProjects: () => Promise<Project[]>;
@@ -733,7 +718,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
     });
     const internals = scanner as unknown as {
@@ -779,7 +763,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
     });
     const internals = scanner as unknown as {
@@ -831,7 +814,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
       projectScanCachePath: join(projectsDir, "project-cache.json"),
     });
@@ -902,7 +884,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
       eventBus,
     });
@@ -958,28 +939,9 @@ describe("ProjectScanner cache", () => {
         provider: "codex",
       },
     ]);
-    vi.spyOn(
-      GeminiSessionScanner.prototype,
-      "registerKnownPaths",
-    ).mockResolvedValue(undefined);
-    vi.spyOn(GeminiSessionScanner.prototype, "listProjects").mockResolvedValue([
-      {
-        id: encodeProjectId("/home/user/project-one"),
-        path: "/home/user/project-one",
-        name: "project-one",
-        sessionCount: 2,
-        sessionDir: "/gemini/tmp/project-one/chats",
-        activeOwnedCount: 0,
-        activeExternalCount: 0,
-        lastActivity: "2099-02-01T00:00:00.000Z",
-        provider: "gemini",
-      },
-    ]);
-
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: true,
-      enableGemini: true,
       cacheTtlMs: 60000,
     });
 
@@ -988,15 +950,13 @@ describe("ProjectScanner cache", () => {
     expect(projects[0]?.provider).toBe("claude");
     expect(projects[0]).toMatchObject({
       path: "/home/user/project-one",
-      sessionCount: 6,
+      sessionCount: 4,
       sessionCountsByProvider: {
         claude: 1,
         codex: 3,
-        gemini: 2,
       },
       hasCodexSessions: true,
-      hasGeminiSessions: true,
-      lastActivity: "2099-02-01T00:00:00.000Z",
+      lastActivity: "2099-01-01T00:00:00.000Z",
     });
   });
 
@@ -1029,7 +989,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
     });
 
@@ -1070,7 +1029,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
     });
 
@@ -1078,14 +1036,13 @@ describe("ProjectScanner cache", () => {
     expect(projects).toHaveLength(2);
   });
 
-  it.each(["claude", "codex", "gemini"] as const)(
+  it.each(["claude", "codex"] as const)(
     "does not rescan unrelated aged provider inputs for a %s event",
     async (provider) => {
       const root = join(tmpdir(), `provider-isolation-${randomUUID()}`);
       tempDirs.push(root);
       const projectsDir = join(root, "claude");
       const codexDir = join(root, "codex");
-      const geminiDir = join(root, "gemini");
       const claudeSuffix = await createClaudeProject(
         projectsDir,
         "localhost",
@@ -1093,60 +1050,32 @@ describe("ProjectScanner cache", () => {
         "one",
       );
       await mkdir(codexDir, { recursive: true });
-      await mkdir(join(geminiDir, "project", "chats"), { recursive: true });
       const codexFile = join(codexDir, "rollout-one.jsonl");
-      const geminiFile = join(
-        geminiDir,
-        "project",
-        "chats",
-        "session-one.json",
-      );
       await writeFile(
         codexFile,
         `${JSON.stringify({ type: "session_meta", payload: { id: "one", cwd: "/projects/codex", timestamp: "2026-10-09T00:00:00Z" } })}\n`,
       );
-      await writeFile(
-        geminiFile,
-        JSON.stringify({
-          sessionId: "one",
-          projectHash: "gemini-hash",
-          startTime: "2026-10-09T00:00:00Z",
-          lastUpdated: "2026-10-09T00:00:00Z",
-          messages: [],
-        }),
-      );
       const codexScanner = new CodexSessionScanner({ sessionsDir: codexDir });
-      const geminiScanner = new GeminiSessionScanner({
-        sessionsDir: geminiDir,
-      });
       const codexScans = vi.spyOn(
         codexScanner as unknown as {
           scanFiles: (...args: unknown[]) => Promise<unknown>;
         },
         "scanFiles",
       );
-      const geminiScans = vi.spyOn(
-        geminiScanner as unknown as { scanFilesystem: () => Promise<unknown> },
-        "scanFilesystem",
-      );
       const eventBus = new EventBus();
       const scanner = new ProjectScanner({
         projectsDir,
         codexScanner,
-        geminiScanner,
         eventBus,
       });
       try {
-        expect(await scanner.listProjects()).toHaveLength(3);
+        expect(await scanner.listProjects()).toHaveLength(2);
         codexScans.mockClear();
-        geminiScans.mockClear();
         vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
         const path =
           provider === "claude"
             ? join(projectsDir, claudeSuffix, "one.jsonl")
-            : provider === "codex"
-              ? codexFile
-              : geminiFile;
+            : codexFile;
         eventBus.emit({
           type: "file-change",
           provider,
@@ -1156,21 +1085,18 @@ describe("ProjectScanner cache", () => {
           timestamp: new Date().toISOString(),
           fileType: "session",
         });
-        expect(await scanner.listProjects()).toHaveLength(3);
+        expect(await scanner.listProjects()).toHaveLength(2);
         if (provider === "codex")
           expect(codexScans).toHaveBeenCalledWith([codexFile]);
         else expect(codexScans).not.toHaveBeenCalled();
-        expect(geminiScans).not.toHaveBeenCalled();
 
         codexScans.mockClear();
         await rm(codexFile);
-        await rm(geminiFile);
         scanner.invalidateCache();
         expect(await scanner.listProjects()).toEqual([
           expect.objectContaining({ path: "/projects/claude" }),
         ]);
         expect(codexScans).toHaveBeenCalledTimes(1);
-        expect(geminiScans).toHaveBeenCalledTimes(1);
       } finally {
         await scanner.dispose();
       }
@@ -1199,7 +1125,6 @@ describe("ProjectScanner cache", () => {
       projectsDir: join(root, "claude"),
       codexScanner,
       enableCodex: true,
-      enableGemini: false,
       eventBus,
     });
     try {
@@ -1226,111 +1151,6 @@ describe("ProjectScanner cache", () => {
         sessionsParsed: 1,
         discovery: { firstLineReadsPlain: 1 },
       });
-    } finally {
-      await scanner.dispose();
-    }
-  });
-
-  it("updates only the changed Gemini file through watcher events", async () => {
-    const root = join(tmpdir(), `gemini-incremental-${randomUUID()}`);
-    tempDirs.push(root);
-    const sessionsDir = join(root, "gemini");
-    const eventBus = new EventBus();
-    const geminiScanner = new GeminiSessionScanner({ sessionsDir });
-    const files = ["first", "second"].map((name) =>
-      join(sessionsDir, name, "chats", `session-${name}.json`),
-    );
-    const writeSession = async (file: string, projectHash: string) => {
-      await writeFile(
-        file,
-        JSON.stringify({
-          sessionId: file,
-          projectHash,
-          startTime: "2026-10-09T00:00:00Z",
-          lastUpdated: "2026-10-09T00:00:00Z",
-          messages: [],
-        }),
-      );
-    };
-    for (const [index, file] of files.entries()) {
-      await mkdir(
-        join(sessionsDir, index === 0 ? "first" : "second", "chats"),
-        { recursive: true },
-      );
-      await writeSession(file, index === 0 ? "first-hash" : "second-hash");
-    }
-    const scanner = new ProjectScanner({
-      projectsDir: join(root, "claude"),
-      geminiScanner,
-      enableCodex: false,
-      enableGemini: true,
-      cacheTtlMs: 60_000,
-      eventBus,
-    });
-    const reads = vi.spyOn(
-      geminiScanner as unknown as {
-        readSessionMeta: (file: string, dir: string) => Promise<unknown>;
-      },
-      "readSessionMeta",
-    );
-    try {
-      expect(await scanner.listProjects()).toHaveLength(2);
-      reads.mockClear();
-      const changed = files[0]!;
-      await writeSession(changed, "second-hash");
-      eventBus.emit({
-        type: "file-change",
-        provider: "gemini",
-        path: changed,
-        relativePath: "first/chats/session-first.json",
-        changeType: "modify",
-        timestamp: new Date().toISOString(),
-        fileType: "session",
-      });
-      expect(await scanner.listProjects()).toEqual([
-        expect.objectContaining({ sessionCount: 2, provider: "gemini" }),
-      ]);
-      expect(reads.mock.calls.map(([file]) => file)).toEqual([changed]);
-      const notify = (
-        path: string,
-        changeType: "create" | "modify" | "delete",
-      ) => {
-        reads.mockClear();
-        eventBus.emit({
-          type: "file-change",
-          provider: "gemini",
-          path,
-          relativePath: "first/chats/session-first.json",
-          changeType,
-          timestamp: new Date().toISOString(),
-          fileType: "session",
-        });
-      };
-      await rm(changed);
-      notify(changed, "delete");
-      expect(await scanner.listProjects()).toEqual([
-        expect.objectContaining({ sessionCount: 1 }),
-      ]);
-      expect(reads.mock.calls.map(([file]) => file)).toEqual([changed]);
-
-      await writeSession(changed, "third-hash");
-      notify(changed, "create");
-      expect(await scanner.listProjects()).toHaveLength(2);
-      expect(reads.mock.calls.map(([file]) => file)).toEqual([changed]);
-
-      await rm(changed);
-      await mkdir(changed);
-      notify(changed, "modify");
-      await expect(scanner.listProjects()).rejects.toMatchObject({
-        code: "EISDIR",
-      });
-      await rm(changed, { recursive: true });
-      await writeSession(changed, "second-hash");
-      reads.mockClear();
-      expect(await scanner.listProjects()).toEqual([
-        expect.objectContaining({ sessionCount: 2 }),
-      ]);
-      expect(reads.mock.calls.map(([file]) => file)).toEqual([changed]);
     } finally {
       await scanner.dispose();
     }
@@ -1376,7 +1196,6 @@ describe("ProjectScanner cache", () => {
       projectsDir,
       codexScanner,
       enableCodex: true,
-      enableGemini: false,
       cacheTtlMs: 60000,
       eventBus,
     });
@@ -1428,7 +1247,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       projectMetadataService: metadata,
       cacheTtlMs: 60000,
     });
@@ -1452,7 +1270,6 @@ describe("ProjectScanner cache", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       projectMetadataService: metadata,
       cacheTtlMs: 60000,
     });
@@ -1498,7 +1315,6 @@ describe("ProjectScanner cache", () => {
       projectsDir,
       codexScanner,
       enableCodex: true,
-      enableGemini: false,
       projectMetadataService: metadata,
       cacheTtlMs: 60000,
     });
@@ -1535,7 +1351,6 @@ describe("ProjectScanner sandbox transcript directories", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 60000,
       getSandboxSessionDirs: () => sandboxDirs,
     });
@@ -1567,7 +1382,6 @@ describe("ProjectScanner sandbox transcript directories", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
       getSandboxSessionDirs: () =>
         new Map([[projectId, ["/data/session-sandboxes/key/claude/p"]]]),
     });

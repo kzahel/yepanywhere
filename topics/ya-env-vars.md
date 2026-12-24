@@ -172,10 +172,9 @@ rule.
 `AGENT_LAUNCHER=yepanywhere` says which launcher started the session, and
 selects the launcher-scoped agent instruction file. `AGENT_LAUNCH_HARNESS`
 identifies the harness family launched by YA's shared provider host (`claude`,
-`codex`, `gemini`, `grok`, `opencode`, or `pi`). A provider variant reports the
-harness that runs it, so `claude-gateway` and `claude-ollama` say `claude`,
-`codex-oss` says `codex`, and `gemini-acp` says `gemini`; the same answer is
-published whether the session was launched through the provider host or
+`codex`, `antigravity`, `grok`, `opencode`, or `pi`). A provider variant reports the
+harness that runs it, so `claude-gateway` and `claude-ollama` say `claude`
+and `codex-oss` says `codex`; the same answer is published whether the session was launched through the provider host or
 in-process, and whether it is read from this marker or from own-session
 inspection. `AGENT_LAUNCH_MODEL` and
 `AGENT_LAUNCH_EFFORT` record the explicit model and effort selected at that

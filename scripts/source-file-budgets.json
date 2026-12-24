@@ -61,13 +61,13 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4248
+      "maxLines": 4165
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1792
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
-      "maxLines": 2385
+      "maxLines": 2379
     },
     "packages/server/src/projects/projectWorktreeSubscriptionManager.ts": {
       "maxLines": 1735
@@ -79,7 +79,7 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5137
+      "maxLines": 5131
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
       "maxLines": 2934
@@ -97,7 +97,7 @@
       "maxLines": 1733
     },
     "packages/server/src/server-main.ts": {
-      "maxLines": 1725
+      "maxLines": 1722
     },
     "packages/server/src/services/ProjectQueueService.ts": {
       "maxLines": 1532
@@ -112,7 +112,7 @@
       "maxLines": 3531
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2239
+      "maxLines": 2130
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1847
@@ -121,10 +121,10 @@
       "maxLines": 6027
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6629
+      "maxLines": 6627
     },
     "packages/shared/src/index.ts": {
-      "maxLines": 1902,
+      "maxLines": 1885,
       "raise": {
         "from": 1721,
         "reason": "The export-star ban expands the package barrel's 16 star re-exports into 187 explicit names; the package's export surface is unchanged. Maintainer-approved 2026-11-06."

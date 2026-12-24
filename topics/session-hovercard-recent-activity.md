@@ -191,7 +191,7 @@ Server:
   `allSessions.push` at ~424; client mirror at
   `packages/client/src/api/client.ts:86`, plus the WS-event builder in
   `packages/client/src/hooks/useGlobalSessions.ts`).
-- Other providers' readers (`codex-reader`, `gemini-reader`, `opencode-reader`,
+- Other providers' readers (`codex-reader`, `opencode-reader`,
   `grok-reader`) populate it as they're touched; absent → no reply line.
 
 Client:
@@ -286,7 +286,7 @@ when the user expresses interest:
 - **Provider-independent by construction.** The shared extractor
   `extractLastAgentExcerpt(messages)` (`sessions/agent-excerpt.ts`) operates on
   the uniform `Message[]` that every provider's reader yields through
-  `normalizeSession`, so one implementation covers Claude, Codex, Gemini,
+  `normalizeSession`, so one implementation covers Claude, Codex,
   OpenCode, Grok (and pi via whichever reader serves it).
 - **Endpoint** `POST …/sessions/:id/refresh-preview` asks the session's
   reader for `getLastAgentExcerpt`. Claude and Codex answer with a bounded
@@ -311,7 +311,7 @@ when the user expresses interest:
   Codex rollouts. The route then
   returns `lastAgentText: null`, emits nothing, and leaves the card as it was;
   it never retries with a complete read. Only providers whose readers have no
-  bounded excerpt yet (Gemini, Grok, OpenCode) take the named
+  bounded excerpt yet (Grok, OpenCode) take the named
   complete read through `loadRestartSourceSession`. See
   [provider history facts](provider-history-facts.md).
 - The extraction helpers (`formatAgentExcerpt`, `assistantContentParts`,

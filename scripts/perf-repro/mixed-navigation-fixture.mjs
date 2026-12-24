@@ -20,7 +20,6 @@ export function mixedProfilePaths(tempDir) {
     claudeSessionsDir: join(profileDir, "claude", "projects"),
     // Separate the experimental store from native CLI startup in CODEX_HOME.
     codexSessionsDir: join(tempDir, "rollouts", "sessions"),
-    geminiSessionsDir: join(profileDir, ".gemini", "tmp"),
   };
 }
 

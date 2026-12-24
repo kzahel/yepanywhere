@@ -5,11 +5,9 @@ import { afterEach, beforeEach, expect, it, type Mock, vi } from "vitest";
 import { getLogger } from "../../src/logging/logger.js";
 import type { CatalogProjectsView } from "../../src/projects/catalog-projects.js";
 import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.js";
-import {
-  GeminiSessionScanner,
-  hashProjectPath,
-} from "../../src/projects/gemini-scanner.js";
+import { CodexSessionScanner } from "../../src/projects/codex-scanner.js";
 import { ProjectScanner } from "../../src/projects/scanner.js";
+import { registerCodexRolloutTreeObserver } from "../../src/sessions/codex-rollout-tree-observation.js";
 import { EventBus, type FileChangeEvent } from "../../src/watcher/EventBus.js";
 import { withFsCounters } from "../perf-budgets/helpers/fs-counter.js";
 import {
@@ -20,22 +18,24 @@ import {
 /**
  * A discovery is discarded when a session file changes while it runs. These
  * drive that overlap by changing files after the Claude listing and before the
- * Gemini one, inside a real scan of real files.
+ * Codex one, inside a real scan of real files.
  */
 let root: string;
 let claudeRoot: string;
-let geminiRoot: string;
+let codexRoot: string;
 let bus: EventBus;
 let epochs: Record<string, number | null>;
 let scanner: ProjectScanner;
 let invalidateCatalog: Mock<() => void>;
 let duringScan: (() => Promise<void>) | undefined;
+let codexReads: { directories: number; files: number };
+let releaseObserver: () => void;
 
 const cwd = (name: string) => join(root, "work", name);
 const claudeFile = (project: string, session: string) =>
   join(claudeRoot, claudeCwdProjectDirectory(cwd(project)), `${session}.jsonl`);
-const geminiFile = (project: string, session: string) =>
-  join(geminiRoot, project, "chats", `session-${session}.json`);
+const codexFile = (project: string, session: string) =>
+  join(codexRoot, "2026", "12", project, `rollout-${session}.jsonl`);
 
 async function writeClaude(project: string, session: string): Promise<string> {
   const file = claudeFile(project, session);
@@ -46,23 +46,17 @@ async function writeClaude(project: string, session: string): Promise<string> {
   );
   return file;
 }
-async function writeGemini(project: string, session: string): Promise<string> {
-  const file = geminiFile(project, session);
+async function writeCodex(project: string, session: string): Promise<string> {
+  const file = codexFile(project, session);
   await mkdir(join(file, ".."), { recursive: true });
   await writeFile(
     file,
-    JSON.stringify({
-      sessionId: session,
-      projectHash: hashProjectPath(cwd(project)),
-      startTime: "2026-12-01T00:00:00Z",
-      lastUpdated: "2026-12-01T00:00:00Z",
-      messages: [],
-    }),
+    `${JSON.stringify({ type: "session_meta", payload: { id: session, cwd: cwd(project), timestamp: "2026-12-01T00:00:00Z" } })}\n`,
   );
   return file;
 }
 const report = (
-  provider: "claude" | "gemini",
+  provider: "claude" | "codex",
   path: string,
   changeType: FileChangeEvent["changeType"] = "create",
 ) =>
@@ -78,10 +72,11 @@ const report = (
 
 /** Scan once, counting how much of each native store it reads. */
 async function scan() {
-  const claude = await withFsCounters({ root: claudeRoot }, () =>
-    withFsCounters({ root: geminiRoot }, () => scanner.listProjects()),
+  codexReads = { directories: 0, files: 0 };
+  const { result: projects, counts: claude } = await withFsCounters(
+    { root: claudeRoot },
+    () => scanner.listProjects(),
   );
-  const { result: projects, counts: gemini } = claude.result;
   return {
     counts: Object.fromEntries(
       projects.map((project) => [
@@ -89,32 +84,48 @@ async function scan() {
         project.sessionCountsByProvider,
       ]),
     ),
-    claudeDirectoriesListed: claude.counts.readdir,
-    geminiDirectoriesListed: gemini.readdir,
-    geminiFilesRead: gemini.readFile,
+    claudeDirectoriesListed: claude.readdir,
+    codexDirectoriesListed: codexReads.directories,
+    codexFilesRead: codexReads.files,
   };
 }
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "project-handover-")));
   claudeRoot = join(root, "claude");
-  geminiRoot = join(root, "gemini");
+  codexRoot = join(root, "codex");
   for (const name of ["a", "b", "c"]) {
     await mkdir(cwd(name), { recursive: true });
     await writeClaude(name, `claude-${name}`);
-    await writeGemini(name, `gemini-${name}`);
+    await writeCodex(name, `codex-${name}`);
   }
   bus = new EventBus();
-  epochs = { claude: 1, gemini: 1 };
+  epochs = { claude: 1, codex: 1 };
   duringScan = undefined;
-  const geminiScanner = new GeminiSessionScanner({ sessionsDir: geminiRoot });
-  const register = geminiScanner.registerKnownPaths.bind(geminiScanner);
-  vi.spyOn(geminiScanner, "registerKnownPaths").mockImplementation(
-    async (paths) => {
-      await register(paths);
-      await duringScan?.();
-    },
+  releaseObserver = registerCodexRolloutTreeObserver(
+    codexRoot,
+    () => epochs.codex ?? null,
   );
+  const codexScanner = new CodexSessionScanner({ sessionsDir: codexRoot });
+  const codexInternals = codexScanner as unknown as {
+    scanFiles(changed: string[] | null): Promise<unknown[]>;
+  };
+  const scanCodex = codexInternals.scanFiles.bind(codexScanner);
+  vi.spyOn(codexInternals, "scanFiles").mockImplementation(async (changed) => {
+    const rows = await scanCodex(changed);
+    const metrics = codexScanner.getLastScanMetrics();
+    codexReads.directories += metrics?.directoriesVisited ?? 0;
+    codexReads.files += metrics?.sessionsParsed ?? 0;
+    return rows;
+  });
+  // The scanner starts both listings together; hold Codex behind Claude.
+  let claudeListing: Promise<unknown> | undefined;
+  const listCodex = codexScanner.listProjects.bind(codexScanner);
+  vi.spyOn(codexScanner, "listProjects").mockImplementation(async (options) => {
+    await claudeListing;
+    await duringScan?.();
+    return listCodex(options);
+  });
   const view: CatalogProjectsView = {
     projects: [],
     complete: true,
@@ -123,9 +134,8 @@ beforeEach(async () => {
   invalidateCatalog = vi.fn<() => void>();
   scanner = new ProjectScanner({
     projectsDir: claudeRoot,
-    geminiSessionsDir: geminiRoot,
-    geminiScanner,
-    enableCodex: false,
+    codexSessionsDir: codexRoot,
+    codexScanner,
     eventBus: bus,
     projectFactsDatabase: openTestDiscoveryDatabase(join(root, "data")),
     getProviderObservationEpoch: (family) => epochs[family] ?? null,
@@ -135,9 +145,18 @@ beforeEach(async () => {
       peek: () => view,
     },
   });
+  const claudeInternals = scanner as unknown as {
+    readClaudeDirectories(): Promise<unknown>;
+  };
+  const listClaude = claudeInternals.readClaudeDirectories.bind(scanner);
+  vi.spyOn(claudeInternals, "readClaudeDirectories").mockImplementation(() => {
+    claudeListing = listClaude();
+    return claudeListing;
+  });
 });
 afterEach(async () => {
   await scanner.dispose();
+  releaseObserver();
   vi.restoreAllMocks();
   closeTestDiscoveryDatabases();
   await rm(root, { recursive: true, force: true });
@@ -152,44 +171,44 @@ it("rereads only what changed when active writes keep discarding a discovery", a
     report("claude", await writeClaude("a", "claude-a2"));
   };
   const first = await scan();
-  expect(first.geminiFilesRead).toBe(3);
+  expect(first.codexFilesRead).toBe(3);
   expect(first.claudeDirectoriesListed).toBeGreaterThan(3);
   // The write landed after this scan listed its directory.
-  expect(first.counts.a).toEqual({ claude: 1, gemini: 1 });
+  expect(first.counts.a).toEqual({ claude: 1, codex: 1 });
 
-  // Past the Gemini scanner's own TTL, so only its coverage can spare the walk.
+  // Past the Codex scanner's own TTL, so only its coverage can spare the walk.
   elapsed += 60_000;
   duringScan = async () => {
-    report("gemini", await writeGemini("b", "gemini-b2"));
+    report("codex", await writeCodex("b", "codex-b2"));
   };
   const second = await scan();
   expect(second.claudeDirectoriesListed).toBe(1);
-  expect(second.counts.a).toEqual({ claude: 2, gemini: 1 });
-  // Written before the Gemini read of this same scan, so already included.
-  expect(second.geminiDirectoriesListed).toBe(0);
-  expect(second.geminiFilesRead).toBe(1);
-  expect(second.counts.b).toEqual({ claude: 1, gemini: 2 });
+  expect(second.counts.a).toEqual({ claude: 2, codex: 1 });
+  // Written before the Codex read of this same scan, so already included.
+  expect(second.codexDirectoriesListed).toBe(0);
+  expect(second.codexFilesRead).toBe(1);
+  expect(second.counts.b).toEqual({ claude: 1, codex: 2 });
 
   // A new project and a deletion are real changes too.
   elapsed += 60_000;
-  await rm(geminiFile("c", "gemini-c"));
-  report("gemini", geminiFile("c", "gemini-c"), "delete");
+  await rm(codexFile("c", "codex-c"));
+  report("codex", codexFile("c", "codex-c"), "delete");
   await mkdir(cwd("d"));
   report("claude", await writeClaude("d", "claude-d"));
   duringScan = undefined;
   const settled = await scan();
   expect(settled.claudeDirectoriesListed).toBe(1);
-  expect(settled.geminiDirectoriesListed).toBe(0);
-  expect(settled.geminiFilesRead).toBe(0);
+  expect(settled.codexDirectoriesListed).toBe(0);
+  expect(settled.codexFilesRead).toBe(0);
   expect(settled.counts).toEqual({
-    a: { claude: 2, gemini: 1 },
-    b: { claude: 1, gemini: 2 },
+    a: { claude: 2, codex: 1 },
+    b: { claude: 1, codex: 2 },
     c: { claude: 1 },
     d: { claude: 1 },
   });
 });
 
-it.each(["gemini", "claude"] as const)(
+it.each(["codex", "claude"] as const)(
   "drops only the %s enumeration when its watcher restarts between attempts",
   async (moved) => {
     duringScan = async () =>
@@ -198,19 +217,19 @@ it.each(["gemini", "claude"] as const)(
 
     // Neither store reports its change; only a new epoch can reveal one.
     await writeClaude("a", "claude-unreported");
-    await writeGemini("a", "gemini-unreported");
+    await writeCodex("a", "codex-unreported");
     epochs[moved] = 2;
     const discarded = await scan();
     expect(discarded.counts.a).toEqual({
       claude: moved === "claude" ? 2 : 1,
-      gemini: moved === "gemini" ? 2 : 1,
+      codex: moved === "codex" ? 2 : 1,
     });
-    if (moved === "gemini") {
+    if (moved === "codex") {
       expect(discarded.claudeDirectoriesListed).toBe(1);
-      expect(discarded.geminiFilesRead).toBe(4);
+      expect(discarded.codexFilesRead).toBe(4);
     } else {
       expect(discarded.claudeDirectoriesListed).toBeGreaterThan(3);
-      expect(discarded.geminiFilesRead).toBe(0);
+      expect(discarded.codexFilesRead).toBe(0);
     }
   },
 );
@@ -219,12 +238,12 @@ it("rediscovers the catalog once per watcher restart, not once per attempt", asy
   await scan();
   expect(invalidateCatalog).not.toHaveBeenCalled();
 
-  await writeGemini("a", "gemini-unreported");
-  epochs.gemini = 2;
+  await writeCodex("a", "codex-unreported");
+  epochs.codex = 2;
   duringScan = async () =>
     report("claude", claudeFile("b", "claude-b"), "modify");
   const discarded = await scan();
-  expect(discarded.counts.a).toEqual({ claude: 1, gemini: 2 });
+  expect(discarded.counts.a).toEqual({ claude: 1, codex: 2 });
   const invalidations = invalidateCatalog.mock.calls.length;
   expect(invalidations).toBeGreaterThan(0);
 
@@ -233,24 +252,23 @@ it("rediscovers the catalog once per watcher restart, not once per attempt", asy
   const settled = await scan();
   expect(settled.counts).toEqual(discarded.counts);
   expect(settled.claudeDirectoriesListed).toBe(1);
-  expect(settled.geminiFilesRead).toBe(0);
+  expect(settled.codexFilesRead).toBe(0);
   expect(invalidateCatalog).toHaveBeenCalledTimes(invalidations);
 });
 
 it("rereads an unwatched Claude store on every handover", async () => {
   epochs.claude = null;
-  duringScan = async () =>
-    report("gemini", geminiFile("b", "gemini-b"), "modify");
+  duringScan = async () => report("codex", codexFile("b", "codex-b"), "modify");
   await scan();
   await writeClaude("a", "claude-unreported");
   const retried = await scan();
-  expect(retried.counts.a).toEqual({ claude: 2, gemini: 1 });
-  expect(retried.geminiFilesRead).toBeLessThanOrEqual(1);
+  expect(retried.counts.a).toEqual({ claude: 2, codex: 1 });
+  expect(retried.codexFilesRead).toBeLessThanOrEqual(1);
 });
 
 it.each([false, true])(
-  "rereads a Claude change still queued when another change invalidates (Gemini watcher restarts: %s)",
-  async (geminiRestarts) => {
+  "rereads a Claude change still queued when another change invalidates (Codex watcher restarts: %s)",
+  async (codexRestarts) => {
     // No launch folder yet, so discovery cannot place this session.
     const file = claudeFile("d", "claude-d");
     await mkdir(join(file, ".."), { recursive: true });
@@ -262,12 +280,12 @@ it.each([false, true])(
     // discards that update in the same turn, before it can be applied.
     await writeClaude("d", "claude-d");
     const created = await writeClaude("a", "claude-a2");
-    if (geminiRestarts) epochs.gemini = 2;
+    if (codexRestarts) epochs.codex = 2;
     report("claude", file, "modify");
     report("claude", created);
 
     const next = await scan();
-    expect(next.counts.a).toEqual({ claude: 2, gemini: 1 });
+    expect(next.counts.a).toEqual({ claude: 2, codex: 1 });
     expect(next.counts.d).toEqual({ claude: 1 });
     // Exactly the two changed directories, not the whole store.
     expect(next.claudeDirectoriesListed).toBe(2);

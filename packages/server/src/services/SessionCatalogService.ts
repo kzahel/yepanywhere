@@ -8,6 +8,7 @@ import type {
   SessionCatalogRow,
   SessionCatalogScanMode,
 } from "../sessions/catalog-types.js";
+import { isProviderCatalogFamily } from "../sessions/provider-catalog-family.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import {
   LegacyCatalogCorruptionError,
@@ -245,6 +246,7 @@ export class SessionCatalogService {
         rowCount: stored.rowCount,
         sources: Object.freeze(sources),
       };
+      this.dropUnsupportedFamilies();
     } catch (error) {
       // A row the store cannot reassemble ends the lineage; the catalog is a
       // cache and reconciliation refills it. A database error (busy, I/O)
@@ -253,6 +255,27 @@ export class SessionCatalogService {
       this.recordReset(error);
       this.startLineage();
     }
+  }
+
+  /**
+   * Point updates never rescan a store no adapter owns, so rows of a provider
+   * family this version removed would otherwise stay published for good.
+   */
+  private dropUnsupportedFamilies(): void {
+    const { sources } = this.requirePublished();
+    const supported = sources.filter((source) =>
+      isProviderCatalogFamily(source.catalogFamily),
+    );
+    if (supported.length === sources.length) return;
+    const removed = sources
+      .filter((source) => !supported.includes(source))
+      .flatMap(({ catalogFamily, storeKey }) =>
+        this.withStore((store) => store.readStoreKeys(catalogFamily, storeKey)),
+      );
+    this.commitPartial(
+      removed.map((key) => ({ type: "delete" as const, key })),
+      supported,
+    );
   }
 
   /**

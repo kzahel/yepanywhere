@@ -230,7 +230,6 @@ async function projectDiscoveryFactsContract(database) {
     scope: () => ({
       claude: "/unused",
       codex: null,
-      gemini: null,
       metadata: null,
     }),
     codexSessionsDir: "/unused",

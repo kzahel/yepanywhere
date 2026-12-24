@@ -43,7 +43,6 @@ Where normalization lives today:
   per-provider switch that converts raw entries to normalized `Message`s,
   delegating to provider-specific helpers
   (`packages/server/src/codex/normalization.ts`,
-  `packages/server/src/sdk/providers/gemini-tools.ts`,
   `packages/server/src/sdk/providers/opencode-tools.ts`,
   `packages/server/src/sessions/claude-messages.ts`).
 - **Stream path.** Provider stream adapters under
@@ -135,10 +134,9 @@ accounted for in the registry inventory test; a provider diagnostic cannot
 substitute for a display contract. Malformed rows still contribute diagnostic
 issues even when rich content cannot mount.
 
-Gemini durable tool results retain their text and failure flag in the result
-block. The routing envelope (`tool_use_id`, `content`) is not a structured tool
-result. New clients also accept that older-server envelope as checked text, so
-the normalization correction does not introduce a server capability dependency.
+Older servers sent Gemini CLI tool results as their routing envelope
+(`tool_use_id`, `content`), which is not a structured tool result. Clients
+still accept that envelope as checked text.
 
 ## The normalized message envelope
 

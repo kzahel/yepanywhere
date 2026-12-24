@@ -11,8 +11,6 @@ describe("provider catalog families", () => {
     ["claude-ollama", "claude"],
     ["codex", "codex"],
     ["codex-oss", "codex"],
-    ["gemini", "gemini"],
-    ["gemini-acp", "gemini"],
     ["grok", "grok"],
     ["opencode", "opencode"],
     ["pi", "pi"],
@@ -22,7 +20,7 @@ describe("provider catalog families", () => {
 
   it("filters, deduplicates, and orders persisted values", () => {
     expect(
-      normalizeProviderCatalogFamilies(["pi", "invalid", "codex", "pi", null]),
+      normalizeProviderCatalogFamilies(["pi", "gemini", "codex", "pi", null]),
     ).toEqual(["codex", "pi"]);
   });
 });

@@ -131,7 +131,7 @@ describe("planNewSessionStart", () => {
     });
     for (const unsupported of [
       { hasLaunch: true },
-      { selectedProvider: "gemini" as const },
+      { selectedProvider: "grok" as const },
     ]) {
       expect(
         start({ finalMessage: "/slow careful review", ...unsupported }),
@@ -142,9 +142,10 @@ describe("planNewSessionStart", () => {
       toastKey: "turnEffortNeedsMessage",
     });
     // An unsupported provider is refused before an empty argument.
-    expect(
-      start({ finalMessage: "/slow", selectedProvider: "gemini" }),
-    ).toEqual({ kind: "refuse", toastKey: "turnEffortUnavailable" });
+    expect(start({ finalMessage: "/slow", selectedProvider: "grok" })).toEqual({
+      kind: "refuse",
+      toastKey: "turnEffortUnavailable",
+    });
     // Any other command is sent as typed.
     expect(start({ finalMessage: "/compact now" })).toEqual({
       kind: "proceed",
@@ -489,7 +490,7 @@ describe("newSessionStartErrorMessage", () => {
     expect(message(new Error("Please run /login"))).toBe(
       'newSessionProviderAuthError:{"provider":"Claude"}',
     );
-    for (const provider of ["claude", "gemini", "codex"] as const) {
+    for (const provider of ["claude", "codex"] as const) {
       expect(
         newSessionStartErrorMessage(
           Object.assign(new Error("no"), { status: 401 }),

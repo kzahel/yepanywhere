@@ -6,8 +6,8 @@ Status: the rule is in force. Trimmed 2026-11-15 from a proposed shared query
 architecture to a list of concrete readers; each fix updates the tables here.
 [Performance Contract](performance-contract.md#provider-tiers) defines the
 Tier-1 (Claude, Codex, Antigravity, Pi on its eligible history paths)
-bounded-history contract versus the Tier-2 (Copilot, OpenCode, Grok,
-read-only Gemini) non-toxicity contract.
+bounded-history contract versus the Tier-2 (Copilot, OpenCode, Grok)
+non-toxicity contract.
 
 ## The rule
 
@@ -150,7 +150,7 @@ consumer adds its row here before adding a reader.
 | Content search (`routes/session-content-search.ts`, `sessions/issue-text-reader.ts`, `sessions/pi-issue-text.ts`) | Forward | Claude, Codex and Pi use the fenced append source and bounded, resumable batches. Pi searches saved user/assistant text under display IDs in native record order, including turns retained on other branches. See below. |
 | Issue associations (`services/issues/IssueIndexer.ts`) | Forward | Keeps its scheduler, eligibility and atomic output/checkpoint commits. |
 | Copilot CLI catalog and conversation | Head, whole history | The catalog reads up to 32 KiB per discovered or changed session. Conversation reads stream the complete transcript, including when refreshing an open conversation after an append. |
-| OpenCode, Grok and Gemini readers; Antigravity summaries, titles and launch links | Various | Not audited: unsupported or explicitly expensive until they are. |
+| OpenCode and Grok readers; Antigravity summaries, titles and launch links | Various | Not audited: unsupported or explicitly expensive until they are. |
 | Proposed: usage ledger ([accounting](session-usage-accounting.md)), branch navigation ([session tree](provider-session-tree.md)) | Forward, position | Not built by this effort; facts should not preclude them. |
 
 ## Claude forward parents

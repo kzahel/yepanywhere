@@ -39,7 +39,6 @@ it("confines actual config/native/host resolution despite poisoned parent enviro
       dataDir: join(home, "ya"),
       claudeSessionsDir: join(home, "claude", "projects"),
       codexSessionsDir: join(home, "codex", "sessions"),
-      geminiSessionsDir: join(home, ".gemini", "tmp"),
     };
     const outerStartup = join(root, "outer-startup.sh");
     writeFileSync(
@@ -174,7 +173,7 @@ it("confines actual config/native/host resolution despite poisoned parent enviro
       import {OPENCODE_STORAGE_DIR,OPENCODE_DB_PATH} from ${JSON.stringify(moduleUrl("packages/server/src/sessions/opencode-reader.ts"))};
       import {resolveProviderHostPaths} from ${JSON.stringify(moduleUrl("scripts/provider-runtime-discovery.mjs"))};
       const c=loadConfig(); const h=resolveProviderHostPaths();
-      console.log(JSON.stringify({paths:[c.dataDir,c.claudeSessionsDir,c.codexSessionsDir,c.geminiSessionsDir,c.piSessionsDir,CLAUDE_PROJECTS_DIR,PI_SESSIONS_DIR,GROK_SESSIONS_DIR,DETACHED_PROJECT_PATH,OPENCODE_STORAGE_DIR,OPENCODE_DB_PATH,...(h ? [h.runtimeDir,h.controlSocketPath] : [process.env.YEP_PROVIDER_HOST_RUNTIME_DIR])],authority:[process.env.AGENT_SERVER_TOKEN,process.env.YEP_PROVIDER_RUNTIME_SOCKET,process.env.YEP_PROVIDER_WORKER_TOKEN,process.env.GOOGLE_APPLICATION_CREDENTIALS],runtime:process.versions.bun??"node",selectedCredential:process.env.OPENAI_API_KEY==="selected-fixture-only",hosting:process.env.YEP_PROVIDER_HOST_ENABLED}));
+      console.log(JSON.stringify({paths:[c.dataDir,c.claudeSessionsDir,c.codexSessionsDir,c.piSessionsDir,CLAUDE_PROJECTS_DIR,PI_SESSIONS_DIR,GROK_SESSIONS_DIR,DETACHED_PROJECT_PATH,OPENCODE_STORAGE_DIR,OPENCODE_DB_PATH,...(h ? [h.runtimeDir,h.controlSocketPath] : [process.env.YEP_PROVIDER_HOST_RUNTIME_DIR])],authority:[process.env.AGENT_SERVER_TOKEN,process.env.YEP_PROVIDER_RUNTIME_SOCKET,process.env.YEP_PROVIDER_WORKER_TOKEN,process.env.GOOGLE_APPLICATION_CREDENTIALS],runtime:process.versions.bun??"node",selectedCredential:process.env.OPENAI_API_KEY==="selected-fixture-only",hosting:process.env.YEP_PROVIDER_HOST_ENABLED}));
     `;
     const result = await exec(
       process.env.YA_STANDALONE_TEST_RUNTIME ?? process.execPath,

@@ -1,7 +1,7 @@
 import {
-  isRetiredProvider,
-  RETIRED_GEMINI_MESSAGE,
-} from "../sdk/providers/retired-provider.js";
+  isUnsupportedProvider,
+  UNSUPPORTED_PROVIDER_MESSAGE,
+} from "../sdk/providers/unsupported-provider.js";
 import { sessionCreationReceipt } from "../sessions/session-creation-acceptance.js";
 import { readLimitedJsonObject } from "./limited-json-body.js";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
@@ -104,8 +104,8 @@ export function registerSessionCreationRoutes(
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (isRetiredProvider(body.provider))
-      return c.json({ error: RETIRED_GEMINI_MESSAGE }, 409);
+    if (isUnsupportedProvider(body.provider))
+      return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
 
     const acceptance = creationAcceptance(c, body, projectId);
     if (acceptance instanceof Response) return acceptance;
@@ -280,8 +280,8 @@ export function registerSessionCreationRoutes(
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (isRetiredProvider(body.provider))
-      return c.json({ error: RETIRED_GEMINI_MESSAGE }, 409);
+    if (isUnsupportedProvider(body.provider))
+      return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
 
     const acceptance = creationAcceptance(c, body, "detached");
     if (acceptance instanceof Response) return acceptance;

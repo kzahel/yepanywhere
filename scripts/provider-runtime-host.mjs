@@ -116,8 +116,6 @@ export function agentHarness(providerName) {
       return "claude";
     case "codex-oss":
       return "codex";
-    case "gemini-acp":
-      return "gemini";
     default:
       return providerName;
   }

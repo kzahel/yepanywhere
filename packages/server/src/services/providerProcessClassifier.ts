@@ -87,9 +87,6 @@ function providerForExecutableName(value: string): ProviderName | undefined {
       return "claude";
     case "codex":
       return "codex";
-    case "gemini":
-    case "gemini-cli":
-      return "gemini";
     case "grok":
       return "grok";
     case "opencode":
@@ -148,12 +145,6 @@ export function classifyProviderProcess(
       normalized.includes("/node_modules/@openai/codex-")
     ) {
       return "codex";
-    }
-    if (
-      normalized.includes("/@google/gemini-cli/") ||
-      normalized.includes("/node_modules/@google/gemini-cli/")
-    ) {
-      return "gemini";
     }
   }
 

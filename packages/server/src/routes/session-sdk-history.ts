@@ -116,7 +116,7 @@ export function extractContextUsageFromSDKMessages(
       };
 
       // Codex context meter is based on fresh input tokens from the latest turn.
-      // Claude/OpenCode/Gemini paths continue to include cached+creation tokens.
+      // Claude/OpenCode paths continue to include cached+creation tokens.
       const rawInputTokens = isCodexProvider
         ? (usage.input_tokens ?? 0)
         : (usage.input_tokens ?? 0) +

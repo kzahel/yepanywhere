@@ -38,7 +38,6 @@ export type FileChangeType = "create" | "modify" | "delete";
 /** Provider that owns the watched directory */
 export type WatchProvider =
   | "claude"
-  | "gemini"
   | "codex"
   | "pi"
   | "grok"

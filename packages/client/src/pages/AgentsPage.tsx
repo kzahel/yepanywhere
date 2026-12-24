@@ -121,9 +121,6 @@ function getProviderLabel(
       return "Claude + Ollama";
     case "codex":
       return "Codex";
-    case "gemini":
-    case "gemini-acp":
-      return "Gemini";
     case "antigravity":
       return "Antigravity";
     case "grok":
@@ -146,8 +143,6 @@ function getProviderBadgeColor(
   switch (provider) {
     case "codex":
       return "var(--provider-codex)";
-    case "gemini":
-    case "gemini-acp":
     case "antigravity":
       return "var(--provider-gemini)";
     case "grok":

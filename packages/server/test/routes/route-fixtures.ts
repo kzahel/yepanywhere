@@ -22,14 +22,11 @@ export type ProjectLookups = Partial<
 >;
 
 export function stubProjectLookups(lookups?: ProjectLookups): ProjectScanner {
-  return Object.assign(
-    new ProjectScanner({ enableCodex: false, enableGemini: false }),
-    {
-      getProject: async () => null,
-      getOrCreateProject: async () => null,
-      ...lookups,
-    } satisfies ProjectLookups,
-  );
+  return Object.assign(new ProjectScanner({ enableCodex: false }), {
+    getProject: async () => null,
+    getOrCreateProject: async () => null,
+    ...lookups,
+  } satisfies ProjectLookups);
 }
 
 export function stubSessionReader(

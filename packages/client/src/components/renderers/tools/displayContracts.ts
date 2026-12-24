@@ -64,7 +64,7 @@ export const WriteDisplayResultSchema = z.union([
 ]);
 export const PlainToolOutputSchema = z.union([
   z.string(),
-  // Older Gemini servers advertised this routing envelope as structured data.
+  // Older servers sent Gemini CLI results as this routing envelope.
   // Keep their content readable without depending on a server-side correction.
   z
     .object({ tool_use_id: z.string(), content: z.string() })

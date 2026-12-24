@@ -329,7 +329,6 @@ Review restart persistence, provider-native resume and archive behavior on suppo
     YEP_DATA_DIR: dataDir,
     CLAUDE_SESSIONS_DIR: claudeDir,
     CODEX_SESSIONS_DIR: join(temp, "codex"),
-    GEMINI_SESSIONS_DIR: join(temp, "gemini"),
     YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeDir,
     YEP_PROVIDER_HOST_ENABLED: "false",
     ...(githubStatus

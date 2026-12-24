@@ -54,7 +54,7 @@ single-vs-array shape; Codex and hashline are the genuine outliers.
 | Codex CLI | `read_file` / shell (`sed`/`cat`/`head`) | `apply_patch` emitting V4A grammar (`*** Begin Patch` / `*** Update File:` / `@@` context / `+`/`-`/space) | context-anchored, deliberately no line numbers; tolerant fuzzy/whitespace matching |
 | OpenCode | `read` (`filePath`) | `edit` (`oldString`→`newString`, `replaceAll`), `write` | exact-string match (Claude-shaped under camelCase fields) |
 | pi | `read` (`path`,`offset`,`limit`), no `cat -n` prefixes | `edit` (`edits[]` of `{oldText,newText}`, each matched against the *original*, non-overlapping, unique), `write` | exact-string match; LF-normalized + BOM-stripped before matching, line endings restored on write |
-| Gemini / Grok (ACP) | provider tools over ACP | provider tools over ACP | provider-defined |
+| Grok (ACP) | provider tools over ACP | provider tools over ACP | provider-defined |
 
 **Claude — verbatim string with a read-gate.** The `Read` line numbers are
 inert; `Edit` locates by an exact `old_string` (raw bytes, whitespace included)
@@ -129,16 +129,7 @@ reloaded history agree:
   diff after reload. Non-vanilla pi sessions that emit an `apply_patch` tool
   also map to canonical `Edit` with the same raw-patch interpretation Codex
   uses; vanilla pi is unaffected because it does not emit that tool.
-- **Gemini-CLI server map** — `packages/server/src/sdk/providers/gemini-tools.ts`
-  `normalizeGeminiTool` maps the non-ACP `gemini` CLI's `read_file`→`Read`,
-  `replace`→`Edit` (`old_content`/`new_content`→`old_string`/`new_string`),
-  `write_file`→`Write`, `glob`→`Glob`, `search_file_content`→`Grep`,
-  `run_shell_command`→`Bash`. Retained by `normalization.ts`
-  `convertGeminiMessages` for durable history after removal of the deprecated
-  stream-JSON execution adapter. `write_todos` /
-  `delegate_to_agent` / `save_memory` stay unmapped (honest raw fallback — their
-  field shapes don't match a canonical renderer). The ACP gemini/grok path
-  instead canonicalizes via `toolCall.kind`→`mapKindToToolName`.
+- **ACP map (Grok)** — canonicalizes via `toolCall.kind`→`mapKindToToolName`.
 - **OpenCode server map** —
   `packages/server/src/sdk/providers/opencode-tools.ts`
   `OPENCODE_TOOL_NAME_MAP` plus `OPENCODE_TOOL_FIELD_RENAMES` (e.g. `edit`:
@@ -285,11 +276,6 @@ currently making.
 Checked each provider's example transcripts (`packages/server/test/fixtures/`)
 against the normalization code. Findings and resolutions:
 
-- **Closed — Gemini CLI (`gemini.ts`)** was emitting raw `tool_name`
-  (`read_file`/`replace`/`write_file`/`glob`/`search_file_content`/
-  `run_shell_command`), which hit the raw-JSON fallback (no rich card, no diff
-  augment). Added `gemini-tools.ts` (`normalizeGeminiTool`), wired into the live
-  and durable paths, with `gemini-tools.test.ts`.
 - **Closed — pi argument fields and durable reload parity.** `pi-tools.ts`
   (`normalizePiTool` / `normalizePiToolResult`) now renames fields in addition
   to names and structures pi built-in results for the renderer, with
@@ -297,7 +283,7 @@ against the normalization code. Findings and resolutions:
   durable `PiSessionReader` path both use the same canonical mapping, so pi
   sessions reloaded after a YA restart should keep the original action-card
   headline/detail quality.
-- **Verified OK — ACP (gemini-acp, grok).** Canonicalize via
+- **Verified OK — ACP (grok).** Canonicalize via
   `toolCall.kind`→`mapKindToToolName`; no gap.
 - **Verified OK — Codex / OpenCode.** Codex reverse-maps shell + `apply_patch`;
   OpenCode has the name+field map with tests.
@@ -305,10 +291,7 @@ against the normalization code. Findings and resolutions:
 ## Open follow-ups
 
 - **Unknown-tool honesty** — keep the "no misleading alias for unknown tools"
-  rule (OpenCode/Gemini/pi normalizers all pass unmapped tools through; see
+  rule (the OpenCode and pi normalizers pass unmapped tools through; see
   `opencode-backend.md` *Gaps To Close*).
 - **pi multi-edit** — a multi-element pi `edits[]` renders by name only (no
   MultiEdit renderer); revisit if multi-edit pi turns become common.
-- **Gemini todo/subagent rendering** — `write_todos`/`delegate_to_agent` are
-  intentionally unmapped; map them (with field remaps) if Gemini-CLI todo/Task
-  rendering becomes worth it.

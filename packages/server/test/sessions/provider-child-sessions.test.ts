@@ -128,7 +128,6 @@ describe("attachProviderChildSessions", () => {
           }) as unknown as ISessionReader,
       },
       "fresh",
-      { codexPaths: new Set(), geminiPaths: new Set() },
     );
     expect(attached[0]?.providerChildren).toBeUndefined();
     expect(readChildren).not.toHaveBeenCalled();

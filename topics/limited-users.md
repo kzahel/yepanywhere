@@ -708,12 +708,12 @@ this install and how much.
     (`packages/server/src/sdk/billableUsage.ts`) and separate from the
     cache-miss monitor's growth filter. Claude's assistant frames and Codex's
     out-of-band `token_usage` report each request; codex-oss's
-    `turn_complete` and the `result` of pi, OpenCode and Gemini report the
+    `turn_complete` and the `result` of pi and OpenCode report the
     turn's total. Claude's `result` and Codex's `turn_complete` restate
     requests already reported, so they are not read. **Subagent requests
     count**: a Claude Task subagent's frames are billed to the session that
-    delegated to it. Grok and Gemini ACP report no usage YA can read and
-    record nothing.
+    delegated to it. Grok reports no usage YA can read and records
+    nothing.
   - **Deduped per turn by response id.** One streaming Claude response repeats
     its usage on every completed content block, and a subagent's frames
     interleave with the main thread's, so each response id counts once per

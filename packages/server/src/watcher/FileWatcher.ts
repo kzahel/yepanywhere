@@ -1311,8 +1311,6 @@ export class FileWatcher {
         return "agent-session";
       case "claude":
         return this.parseClaudeFileType(relativePath);
-      case "gemini":
-        return this.parseGeminiFileType(relativePath);
       case "codex":
         return this.parseCodexFileType(relativePath);
       case "pi":
@@ -1453,21 +1451,6 @@ export class FileWatcher {
       return "agent-session";
     }
     if (relativePath.endsWith(".jsonl")) {
-      return "session";
-    }
-    return "other";
-  }
-
-  private parseGeminiFileType(
-    relativePath: string,
-  ): FileChangeEvent["fileType"] {
-    // Watching ~/.gemini/tmp - relativePath is {hash}/chats/session-*.json
-    // On Windows, path.relative() returns backslashes
-    if (
-      (relativePath.includes("/chats/") ||
-        relativePath.includes("\\chats\\")) &&
-      relativePath.endsWith(".json")
-    ) {
       return "session";
     }
     return "other";

@@ -412,7 +412,6 @@ describe("Project Queue Routes", () => {
     const scanner = new ProjectScanner({
       projectsDir: store,
       enableCodex: false,
-      enableGemini: false,
       cacheTtlMs: 0,
     });
     try {

@@ -136,7 +136,6 @@ function createProbeApp(suffix: string) {
     dataDir: join(root, `ya-data-${suffix}`),
     projectsDir: join(root, "empty-claude"),
     codexSessionsDir: join(root, "codex-profile", "sessions"),
-    geminiSessionsDir: join(root, "empty-gemini"),
     grokSessionsDir: join(root, "empty-grok"),
     piSessionsDir: join(root, "empty-pi"),
     enabledProviders: ["codex"],

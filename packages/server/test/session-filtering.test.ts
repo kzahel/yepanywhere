@@ -60,7 +60,6 @@ describe("Session Filtering", () => {
     scanner = new ProjectScanner({
       projectsDir: testDir,
       enableCodex: false,
-      enableGemini: false,
     });
     readers = new Map();
     app = new Hono();

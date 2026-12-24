@@ -34,7 +34,7 @@ requirements for this outcome.
 
 The maintainer reports no remaining personal use for SSH executors and wants
 YA-managed parallel checkout lanes removed. The Hosts placeholder is also
-selected. Legacy Gemini is frozen, future Google agent support targets
+selected. The Gemini CLI provider is removed in favor of
 Antigravity, and the alternate Conversation API/preview remains deferred. The
 current pass focuses on Kyle/kzahel-led features. Work led by
 `graehl@gmail.com`, including synthetic heartbeat automation, is deferred.
@@ -52,9 +52,9 @@ candidate to add upon first need, not replacement work required by this cut.
 The implemented removal set is **rows 1, 2, 3 and 11**: managed checkout
 lanes, released SSH executors, managed SSH executors and the YA Hosts
 placeholder. Row 12 was deferred on 2026-10-26; on 2026-10-27 the maintainer
-selected a legacy Gemini freeze and future Antigravity direction, with removal
-still an option if retaining Gemini impedes the core work. Row 10
-(Conversation API/preview) was deferred then and completed 2026-12-24. Other
+selected a legacy Gemini freeze and future Antigravity direction, and on
+2026-12-24 its complete removal. Row 10 (Conversation API/preview) was deferred
+then and completed 2026-12-24. Other
 Kyle-led surfaces remain follow-up candidates; finding another candidate does
 not automatically enlarge these first deletions.
 
@@ -88,13 +88,12 @@ replacement for the Claude Gateway use case, not a selected migration or
 evidence of equivalent behavior. Evaluate that workflow before proposing to
 retire the gateway.
 
-The maintainer personally uses neither Ollama nor Gemini. That informs review
-of Claude + Ollama and the existing conditional Gemini freeze; it is not a
-claim that nobody uses them or a new removal authorization. Codex OSS usage
+The maintainer does not personally use Ollama. That informs review of Claude +
+Ollama; it is not a claim that nobody uses it or a removal authorization. Codex OSS usage
 has not been established in this discussion.
 
-These are not one ACP implementation family. Grok Build and current Gemini
-use ACP. Claude Gateway and Claude + Ollama use the Claude SDK agent loop with
+These are not one ACP implementation family. Grok Build uses
+ACP. Claude Gateway and Claude + Ollama use the Claude SDK agent loop with
 different model endpoints. Removing an unused adapter must not remove shared
 ACP support needed by Grok Build or shared Claude support needed by Gateway.
 
@@ -117,60 +116,22 @@ are reference material. They are not an accepted implementation baseline, a
 requirement to restore its abstractions, or authorization to continue its old
 slice sequence.
 
-## Frozen Gemini and future Antigravity support
+## Gemini removal and Antigravity support
 
-Gemini CLI execution was retired on 2026-11-21. Both provider IDs remain
-readable in saved records; [the Antigravity contract](antigravity.md#gemini-retirement-and-optional-acp-consolidation)
-owns the current upgrade and refusal behavior.
+**Removed, 2026-12-24.** The maintainer selected complete removal of the Gemini
+CLI provider (`gemini` and `gemini-acp`) because Antigravity supersedes it. The
+steps were a freeze on 2026-10-27, removal of the stream-JSON adapter on
+2026-11-03, retirement of execution on 2026-11-21, and now removal of the
+history reader, project scanner, path map, watcher, process classification,
+transcript schema and provider entries.
 
-The maintainer selected this direction on **2026-10-27**:
-
-- **Freeze legacy Gemini.** Keep its current execution mapping for now; no
-  feature work, CLI/SDK refresh or protocol expansion is required for the core
-  refactor. Both `gemini` and `gemini-acp` currently select the same ACP
-  adapter. The older stream-JSON adapter and its exclusive event parser/tests
-  are removed as of 2026-11-03. Discovery retains `gemini` as an alias of the
-  same ACP adapter, including `ENABLED_PROVIDERS=gemini`; it no longer probes a
-  different implementation from the one used for launch. Historical session
-  readers and their normalization remain. Freeze does not certify
-  current compatibility. Failed or unsupported ACP resume now fails explicitly
-  without issuing `session/new` or sending input to a fresh conversation; a
-  controlled failed-resume peer verifies this ownership boundary. Scoped cold
-  continuation validates the actual native home/store and original physical
-  project before CLI effects. This adds no protocol support or target refresh;
-  see [retained ACP ownership](provider-abstraction.md#retained-acp-continuation-and-teardown).
-- **Retention is conditional.** If either Gemini implementation forces extra
-  core branches, lifecycle machinery, compatibility shims or qualification
-  work, reconsider removing Gemini execution entirely. Do not finish or
-  modernize it just to preserve it. This records a removal option, not a source
-  deletion in this documentation change.
-- **Require demonstrated abstraction value.** Gemini may justify retention if
-  it cheaply exercises a useful multi-provider boundary, such as differing
-  compact capabilities, input ownership, cancellation or session identity.
-  Keeping a second provider name or passing a mocked wiring test is not that
-  evidence. A useful regression can survive in a controlled adapter test even
-  if the Gemini runtime is removed. Retained Claude, Codex and other providers
-  also supply real boundary cases; Gemini-specific behavior must not dictate
-  the general core contract.
-- **Move future Google agent support toward Antigravity (`agy`).** Evaluate
-  Google's official Antigravity ACP runtime as a separate, bounded provider
-  integration. Prove create/resume, approvals, cancellation and identity in
-  that slice. Neither shipping AGY nor refreshing shared ACP infrastructure is
-  a prerequisite for cleanup or reliable queued compact/message delivery.
-  The [2026-11-03 opt-in preview](antigravity.md) establishes local macOS
-  creation and cold resume using native credentials; broader qualification
-  remains separate from cleanup.
-- **Keep retirement and migration explicit.** Preserve readable histories and
-  refuse unsupported execution if Gemini is later removed. Never silently
-  resume a Gemini record as a fresh session, another provider or Antigravity.
-  Keep shared ACP code needed by retained consumers such as Grok.
-
-Research supporting this direction: [Google's Gemini CLI transition](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/),
-the [official Antigravity ACP distribution](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json),
-and [T3 Code's dedicated Antigravity integration](https://github.com/pingdotgg/t3code/blob/28286d523f/docs/user/providers-antigravity.md).
-The ACP runtime is distinct from scripting the `agy` terminal UI. The managed
-Interactions API runs in a Google-hosted sandbox; it is a separate execution
-and workspace decision, not a drop-in replacement for a local provider.
+- **Saved records stay inert.** They are never resumed as a fresh session,
+  another provider or Antigravity;
+  [removed providers](provider-abstraction.md#records-of-a-removed-provider)
+  owns the contract. Native Gemini CLI files are left on disk.
+- **Antigravity is unaffected.** Its `~/.gemini` home, `gemini-*` model names
+  and `gemini` quota buckets are part of [that provider](antigravity.md).
+- **Shared ACP code stays** for Grok.
 
 ## Feature recommendations
 
@@ -195,12 +156,12 @@ an explicit deferred recommendation for the current pass.
 | 9 | Prompt-cache keepalive | **graehl** ([5404e0dab](https://github.com/kzahel/yepanywhere/commit/5404e0dab)). | [Prompt-cache keepalive](prompt-cache-keepalive.md) has viewer leases, one-shot provider operations and cadence/logging. Current Claude default-on behavior lacks the newly required budget and net-savings controls. | **Resolved, 2026-10-27: retain; default off with bounded cost.** Useful for a frequently used session with brief breaks; long absences can lose money. | Require explicit opt-in, at most ten refreshes between real uses, a running net-savings UI log, and persistent per-session disablement at a configured net-loss threshold. Keep live-viewer and no-context-pollution safeguards. New safeguards and default change remain unimplemented; loss threshold/accounting details need selection. |
 | 10 | Alternate Conversation preview and experimental API | **Kyle** ([0a8af0963](https://github.com/kzahel/yepanywhere/commit/0a8af0963), [89356dbb9](https://github.com/kzahel/yepanywhere/commit/89356dbb9)). | [Simple Client API](simple-client-api.md) records retirement of `/-/preview`, its client state machine, the `/api/experimental/conversation` HTTP, SSE and WebSocket operations, the Android preview models and the schema generator. | **Previews removed, 2026-12-24; v0 backend retained.** Supersedes the earlier deferral. See [plan 210](../docs/tactical/210-end-of-year-housecleaning-burndown.md) Slice 10. | The projection, subscription and acquisition modules serve the [v0 API](http-api-v0.md) and moved to `packages/server/src/conversation/` with `packages/shared/src/conversation-snapshot.ts`. Capability ID 69 stays reserved. The normal web transcript compiler and transports are unchanged. |
 | 11 | YA Hosts delegation preview | **Kyle** ([77fc0fa1b](https://github.com/kzahel/yepanywhere/commit/77fc0fa1b)). | [Cross-host delegation](cross-host-delegation.md) records retirement of the nonfunctional preview, its routes, preload entry and Developer setting. | **Removed, 2026-10-26.** Preserve actual host switching and delegation design. Verification: [plan 162](../docs/tactical/162-remove-hosts-preview.md). | Small direct core savings, but removes a misleading unfinished surface. Preserve the target-owned relay/API delegation direction and actual host identity/pairing used elsewhere. |
-| 12 | Gemini ACP execution path | **Kyle** ([3f58e0172](https://github.com/kzahel/yepanywhere/commit/3f58e0172)). | The registry currently maps both `gemini` and `gemini-acp` to ACP; the separate stream-JSON adapter is deprecated. ACP is therefore the current ordinary Gemini execution path, not merely an unused alternative. | **Frozen, 2026-10-27.** Future Google agent support targets Antigravity; Gemini retention is conditional on low cost or demonstrated provider-boundary test value. | Both execution IDs retired 2026-11-21. Preserve historical readability and shared ACP for Grok. |
+| 12 | Gemini ACP execution path | **Kyle** ([3f58e0172](https://github.com/kzahel/yepanywhere/commit/3f58e0172)). | [Antigravity](antigravity.md) is the supported Google agent. Execution was retired 2026-11-21; the read-only history support left behind is removed too. | **Removed, 2026-12-24.** See [Gemini removal](#gemini-removal-and-antigravity-support). | Remove every Gemini CLI provider surface. Preserve Antigravity and shared ACP for Grok. |
 | 13 | Legacy Claude + Ollama and other overlapping provider variants | **Mixed:** Kyle — Claude + Ollama ([fa5124fba](https://github.com/kzahel/yepanywhere/commit/fa5124fba)), Codex OSS ([7e3f6225c](https://github.com/kzahel/yepanywhere/commit/7e3f6225c)); graehl — Claude Gateway ([2d570447c](https://github.com/kzahel/yepanywhere/commit/2d570447c)). | The [provider registry](../packages/server/src/sdk/providers/index.ts) retains distinct paths. The maintainer uses Claude Gateway for work Copilot tokens, does not personally use Ollama, and has not established Codex OSS usage here. | **Retain Claude Gateway; review other variants separately.** Pi is a possible replacement to evaluate, not an approved migration. | Preserve the active Copilot workflow until a replacement is selected and verified. Personal non-use of Ollama informs review but does not authorize deletion or establish other users' needs. Gateway/Ollama use the Claude SDK, not ACP. |
 | 14 | `/btw` asides and Quick Question cards | **graehl** ([22580999d](https://github.com/kzahel/yepanywhere/commit/22580999d), [d9e24be17](https://github.com/kzahel/yepanywhere/commit/d9e24be17)). | [Asides](provider-agnostic-btw-asides.md#selected-disposition) include Quick Question's Continue /btw transition, which continues the answered child without another fork. | **Revised, 2026-10-27: defer `/btw` removal.** Supersedes the earlier removal selection; retain Quick Question and fork-from-turn. | Preserve Continue /btw, its destination and aside UI/routing/lifecycle. A general split-session browser for forks remains a future option, not a selected replacement. Unfinished report-back follows row 15 independently. |
 | 15 | Unfinished `/done` report-back behavior | **graehl** ([e5e139224](https://github.com/kzahel/yepanywhere/commit/e5e139224)). | The [aside contract](provider-agnostic-btw-asides.md#selected-disposition) distinguishes unfinished report-back from the built-in done/archive command lane. | **Removed, 2026-10-27.** Unfinished report-back is retired; built-in `/done` and `/archive` remain. [Plan 164](../docs/tactical/164-remove-retired-session-automation.md) records verification. | Remove aside report-back affordances and pending summary/file report modes; do not finish them. Preserve the ordinary done/archive behavior and Quick Question's explicit Save Q+A. |
 | 16 | YA-specific automatic compact/handoff policies | **graehl** ([70bac4a4d](https://github.com/kzahel/yepanywhere/commit/70bac4a4d), [6c7d14212](https://github.com/kzahel/yepanywhere/commit/6c7d14212)). | [Compact-and-handoff](compact-and-handoff.md) is a retired Spark-only plan. Current [resume compaction](resume-compaction.md) includes provider-neutral thresholds, explicit compact-first resume, native controls and Gateway context limits. | **Retire the obsolete Spark plan; defer broader policy removal.** Current runtime thresholds are not Spark-only. | Preserve current manual/native and automatic behavior pending separate decisions. Do not remove shared dispatch, ordinary resume, native thresholds or Gateway limits under the Spark-only authorization. |
-| 17 | Other providers: OpenCode, Pi, Grok, ordinary Gemini | **Mixed:** Kyle — OpenCode ([bc3214afe](https://github.com/kzahel/yepanywhere/commit/bc3214afe)), ordinary Gemini ([6b956331d](https://github.com/kzahel/yepanywhere/commit/6b956331d)); graehl — Pi ([0dbe625e3](https://github.com/kzahel/yepanywhere/commit/0dbe625e3)), Grok ([9ecd2a53f](https://github.com/kzahel/yepanywhere/commit/9ecd2a53f)). | The maintainer uses Pi and Grok at times and reports both work well enough. Gemini is not personally used. | **Resolved for Pi/Grok, 2026-10-27: retain both.** OpenCode remains retained; Gemini follows row 12's conditional freeze. | Preserve Pi and Grok on their own merits, including shared ACP support needed by Grok. Pi may separately be evaluated for the Copilot workflow; retaining it does not authorize a Gateway migration or removal. |
+| 17 | Other providers: OpenCode, Pi, Grok, ordinary Gemini | **Mixed:** Kyle — OpenCode ([bc3214afe](https://github.com/kzahel/yepanywhere/commit/bc3214afe)), ordinary Gemini ([6b956331d](https://github.com/kzahel/yepanywhere/commit/6b956331d)); graehl — Pi ([0dbe625e3](https://github.com/kzahel/yepanywhere/commit/0dbe625e3)), Grok ([9ecd2a53f](https://github.com/kzahel/yepanywhere/commit/9ecd2a53f)). | The maintainer uses Pi and Grok at times and reports both work well enough. Gemini follows row 12. | **Resolved for Pi/Grok, 2026-10-27: retain both.** OpenCode remains retained; Gemini is removed (row 12). | Preserve Pi and Grok on their own merits, including shared ACP support needed by Grok. Pi may separately be evaluated for the Copilot workflow; retaining it does not authorize a Gateway migration or removal. |
 | 18 | Boss mode, yacron, broad cross-session orchestration, federated migration and general embeddable core | **Mixed:** graehl — boss ([be9a7a4cc](https://github.com/kzahel/yepanywhere/commit/be9a7a4cc)), yacron ([e25c25489](https://github.com/kzahel/yepanywhere/commit/e25c25489)), agent access ([f8f30a616](https://github.com/kzahel/yepanywhere/commit/f8f30a616)), core API ([f4337a4ed](https://github.com/kzahel/yepanywhere/commit/f4337a4ed)); Kyle — federation ([33d51a825](https://github.com/kzahel/yepanywhere/commit/33d51a825)). | [Boss mode](boss-mode.md), [yacron](yacron.md), [agent access](agent-session-access.md), [federation](federated-super-sessions.md) and [core API](core-service-api.md) are predominantly proposals. | **Keep deferred.** Do not implement or delete graehl-led proposals in this pass. Kyle-led federation remains deferred, outside core acceptance. | Deferring a document does not delete running code. No scheduler, universal grant system, migration engine or package extraction is required to finish house cleaning. |
 | 19 | Target-owned delegation over direct API or encrypted relay | **Kyle** ([14a135a90](https://github.com/kzahel/yepanywhere/commit/14a135a90)). | [Plan 144](../docs/tactical/144-relay-peer-session-coordination.md) proposes separate sessions owned by independently installed target YA hosts. | **Retain the direction; defer implementation.** | Future callers submit to the target owner using explicit grants. Do not reintroduce SSH injection, workspace mirroring or same-conversation migration through this plan. |
 
@@ -283,14 +244,13 @@ consumers. Completion means no active launch or recovery path still selects a
 YA lane or SSH executor, and historical records cannot execute locally by
 accident. This step does not complete lane scheduling or remote recovery first.
 
-### 3 — remove the Hosts placeholder; freeze Gemini
+### 3 — remove the Hosts placeholder and Gemini
 
 Row 11 is complete in its own pushed commit. The nonfunctional Hosts page and
 Developer toggle are removed; actual saved-host selection, identity and the
-relay/API delegation design remain. Row 12 follows the conditional freeze
-above: preserve both Gemini names and their mapping for now, consider complete
-removal if they impede the core, and keep other retained ACP consumers. Future
-AGY support remains independent.
+relay/API delegation design remain. Row 12 is complete:
+the Gemini CLI provider was frozen, then retired, then removed on 2026-12-24.
+Other retained ACP consumers stay.
 Row 10's previews remained unchanged in that pass and were removed 2026-12-24,
 keeping the Conversation backend that v0 uses.
 

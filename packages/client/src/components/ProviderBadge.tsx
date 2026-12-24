@@ -15,9 +15,7 @@ const PROVIDER_COLORS: Record<ProviderName, string> = {
   "claude-ollama": "var(--provider-claude)", // Same as Claude (uses Claude SDK)
   codex: "var(--provider-codex)", // OpenAI green
   "codex-oss": "var(--provider-codex)", // OpenAI green (same as codex)
-  gemini: "var(--provider-gemini)", // Google blue
-  "gemini-acp": "var(--provider-gemini)", // Google blue (same as gemini)
-  antigravity: "var(--provider-gemini)",
+  antigravity: "var(--provider-gemini)", // Google blue
   grok: "var(--provider-grok)", // xAI Grok
   opencode: "var(--provider-opencode)", // OpenCode purple
   pi: "var(--provider-pi)", // pi teal
@@ -30,13 +28,17 @@ const PROVIDER_LABELS: Record<ProviderName, string> = {
   "claude-ollama": "Ollama",
   codex: "Codex",
   "codex-oss": "CodexOSS",
-  gemini: "Gemini",
-  "gemini-acp": "Gemini ACP",
   antigravity: "Antigravity",
   grok: "Grok",
   opencode: "OpenCode",
   pi: "pi",
   copilot: "Copilot",
+};
+
+/** Model families, including Gemini models that no provider here is named for. */
+const MODEL_FAMILY_COLORS: Readonly<Record<string, string>> = {
+  ...PROVIDER_COLORS,
+  gemini: "var(--provider-gemini)",
 };
 
 const MODEL_ACCENT_COLORS = {
@@ -78,8 +80,9 @@ export function ProviderBadge({
   className = "",
 }: ProviderBadgeProps) {
   const { t } = useI18n();
-  const color = PROVIDER_COLORS[provider];
-  const label = PROVIDER_LABELS[provider];
+  // An older server can still list sessions of a provider removed here.
+  const color = PROVIDER_COLORS[provider] ?? "var(--text-muted)";
+  const label = PROVIDER_LABELS[provider] ?? provider;
 
   const isGptModel =
     provider === "codex" &&
@@ -119,11 +122,9 @@ export function ProviderBadge({
   // Color the model glyph/version by the sub-badge it implies (e.g. claude for a
   // copilot-routed claude-opus), not the routing provider. Skip the override
   // when the family matches the running provider so normal badges are unchanged.
-  const familyKey = modelParts?.modelFamilyKey;
-  const modelFamilyColor =
-    familyKey && familyKey in PROVIDER_COLORS
-      ? PROVIDER_COLORS[familyKey as ProviderName]
-      : undefined;
+  const modelFamilyColor = modelParts
+    ? MODEL_FAMILY_COLORS[modelParts.modelFamilyKey]
+    : undefined;
   const modelAccentColor = modelParts?.modelAccent
     ? MODEL_ACCENT_COLORS[modelParts.modelAccent]
     : undefined;

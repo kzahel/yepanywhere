@@ -6,8 +6,6 @@ import {
   CodexOssProvider,
   CodexProvider,
 } from "./implementations/CodexProvider";
-import { GeminiACPProvider } from "./implementations/GeminiACPProvider";
-import { GeminiProvider } from "./implementations/GeminiProvider";
 import { GrokProvider } from "./implementations/GrokProvider";
 import { OpenCodeProvider } from "./implementations/OpenCodeProvider";
 import { PiProvider } from "./implementations/PiProvider";
@@ -19,8 +17,6 @@ const providers: Record<string, Provider> = {
   claude: new ClaudeProvider(),
   "claude-gateway": new ClaudeGatewayProvider(),
   "claude-ollama": new ClaudeOllamaProvider(),
-  gemini: new GeminiProvider(),
-  "gemini-acp": new GeminiACPProvider(),
   antigravity: new AntigravityProvider(),
   grok: new GrokProvider(),
   "codex-oss": new CodexOssProvider(),

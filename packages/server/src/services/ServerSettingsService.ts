@@ -77,6 +77,7 @@ import {
   parseRendezSettings,
   type RendezSettings,
 } from "./RendezWatchService.js";
+import { withoutUnsupportedProviders } from "./unsupported-provider-settings.js";
 
 const CURRENT_VERSION = 2;
 export const DEFAULT_SPEECH_AUDIO_RETENTION_MAX_AGE_DAYS = 56;
@@ -508,7 +509,8 @@ function mergeLoadedClientDefaults(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
+function normalizeLoadedSettings(saved: ServerSettings): ServerSettings {
+  const settings = withoutUnsupportedProviders(saved);
   const normalized = { ...DEFAULT_SERVER_SETTINGS, ...settings };
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);

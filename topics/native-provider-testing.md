@@ -177,8 +177,8 @@ The executable sources are deterministic test dependencies:
 - Pi 1.11.0 and OpenCode 1.19.6: exact nested npm
   test dependencies, including platform-native optional binaries where needed.
   The executable package is an explicit workspace so the full pnpm audit
-  includes its dependency graph. Gemini CLI is no longer installed or tested;
-  Antigravity owns the maintained Google CLI path.
+  includes its dependency graph. Antigravity is the only Google
+  CLI installed or tested.
 - Antigravity CLI 1.6.1 (`agy acp`) and Grok 1.0.106: official immutable artifacts in
   `test/native-provider/executables/artifacts.json`. The explicit installer
   verifies the published checksum before extracting into `node_modules/.cache/ya-native-provider-tests`.
@@ -339,7 +339,7 @@ or Codex runtime.
 | Grok 1.0.70 | Actual `spawn_subagent`, parent tool result, explicit sidecar ids, child's own summary, production content, SQL reopen | Default cwd; cross-cwd/worktree navigation and exclusion remain unqualified. |
 | OpenCode 1.18.9 | Actual `task`, own native database parent/directory, parent continuation id, production content/exclusion, SQL publication/reopen; configured depth-two child/grandchild chain and refused next depth | Default direct children; depth two explicitly enables Task permission and native depth setting. Other depths/platforms and unsupported 2.x remain unqualified. |
 | Pi | Transcript-node parent links | Those are not session-child proof. Common YA lineage still applies. |
-| Antigravity / frozen Gemini | No qualified YA native child source | Do not infer a child capability from the transport. |
+| Antigravity | No qualified YA native child source | Do not infer a child capability from the transport. |
 
 Grok parent/child calls also use the owned scripted model API. Its metadata
 contains the delegated prompt; the graph whitelist excludes it. Strict native

@@ -22,17 +22,17 @@ describe("classifyProviderProcess", () => {
     ).toBeUndefined();
   });
 
-  it("recognizes Windows executable names and the gemini-cli alias", () => {
+  it("recognizes Windows executable names and ignores removed providers", () => {
     expect(classifyProviderProcess("Claude.exe", [])).toBe("claude");
-    expect(classifyProviderProcess("gemini-cli", ["gemini-cli"])).toBe(
-      "gemini",
-    );
+    expect(
+      classifyProviderProcess("gemini-cli", ["gemini-cli"]),
+    ).toBeUndefined();
     expect(
       classifyProviderProcess("MainThread", [
         "node.exe",
         "C:\\npm\\node_modules\\@google\\gemini-cli\\index.js",
       ]),
-    ).toBe("gemini");
+    ).toBeUndefined();
   });
 
   it("does not classify a provider name past the entrypoint window", () => {

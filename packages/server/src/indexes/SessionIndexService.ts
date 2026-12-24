@@ -6,7 +6,7 @@
  * imported: they are rebuildable from provider transcripts.
  *
  * Supports any provider whose reader implements ISessionReader. For providers
- * where session IDs can't be derived from filenames (e.g., Gemini), the reader
+ * where session IDs can't be derived from filenames (e.g., Codex), the reader
  * must implement the optional `listSessionFiles()` method.
  */
 
@@ -62,7 +62,7 @@ export interface CachedSessionSummary {
   isEmpty?: boolean;
   /** AI provider for this session */
   provider: ProviderName;
-  /** Model used for this session (e.g. "gemini-2.5-pro") */
+  /** Model used for this session (e.g. "gpt-6-sol") */
   model?: string;
   /** Interactive Mother session for a YA-owned `/btw` aside. */
   parentSessionId?: string;
@@ -1233,12 +1233,6 @@ export class SessionIndexService implements ISessionIndexService {
 
     if (event.provider === "codex") {
       this.handleCodexFileChange(event);
-      return;
-    }
-
-    if (event.provider === "gemini") {
-      // Gemini uses the same shared-tree + project-scoped index pattern.
-      this.markMatchingScopesDirty("gemini::");
     }
   }
 
@@ -1497,7 +1491,7 @@ export class SessionIndexService implements ISessionIndexService {
 
     try {
       // Enumerate session files — delegate to reader if it supports custom
-      // enumeration (e.g., Gemini JSON where session ID is inside the file),
+      // enumeration (e.g., a shared tree whose session IDs are not file names),
       // otherwise use default JSONL filename-based discovery.
       let sessionFiles: {
         sessionId: string;

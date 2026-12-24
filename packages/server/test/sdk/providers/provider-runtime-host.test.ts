@@ -2487,7 +2487,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       await expect(
         assertHostedCreationSupport("opencode"),
       ).rejects.toBeInstanceOf(ProviderHostOutdated);
-      for (const provider of ["opencode", "gemini", "codex"] as const) {
+      for (const provider of ["opencode", "codex"] as const) {
         const session = await startHostedProviderSession(
           provider,
           {

@@ -12,7 +12,7 @@ import { assert } from "vitest";
  * - Permission handling paths exercised via onToolApproval + modes
  * - Opt-in real binary smoke (REAL_GROK_TESTS=true) for live `grok` when present
  *
- * No real binary required for majority of tests. Follows gemini.test.ts + opencode.test.ts
+ * No real binary required for majority of tests. Follows opencode.test.ts
  * patterns (dynamic import + vi.doMock for ACPClient/fs/child_process isolation).
  * Gated provider; tests respect ENABLED_PROVIDERS=grok implicitly (via direct import).
  *

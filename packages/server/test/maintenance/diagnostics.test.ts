@@ -75,7 +75,6 @@ it("serves cache, worker and catalog counters from GET /status, without paths", 
   const scanner = new ProjectScanner({
     projectsDir: join(dataDir, "projects"),
     enableCodex: false,
-    enableGemini: false,
   });
   cleanup.push(() => scanner.dispose());
   const eventBus = new EventBus();

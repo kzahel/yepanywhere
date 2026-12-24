@@ -8,7 +8,6 @@ import { Hono } from "hono";
 import { PRINCIPAL_VARIABLE, type Principal } from "../auth/principal.js";
 import type { ISessionIndexService } from "../indexes/types.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionScanner } from "../projects/gemini-scanner.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { RecentsService } from "../recents/index.js";
 import { decodeProjectId, getProjectName } from "../projects/paths.js";
@@ -16,7 +15,6 @@ import type { RetainedItemsDeps } from "./retained-session-collections.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { findSessionListSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
 import type { PiSessionReader } from "../sessions/pi-reader.js";
@@ -32,9 +30,6 @@ export interface RecentsDeps extends RetainedItemsDeps {
   codexScanner?: CodexSessionScanner;
   codexSessionsDir?: string;
   codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  geminiScanner?: GeminiSessionScanner;
-  geminiSessionsDir?: string;
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
   grokSessionsDir?: string;
   grokReaderFactory?: (projectPath: string) => GrokSessionReader;
   piSessionsDir?: string;
@@ -146,9 +141,6 @@ export function createRecentsRoutes(deps: RecentsDeps) {
           sessionIndexService: deps.sessionIndexService,
           codexSessionsDir: deps.codexSessionsDir,
           codexReaderFactory: deps.codexReaderFactory,
-          geminiSessionsDir: deps.geminiSessionsDir,
-          geminiReaderFactory: deps.geminiReaderFactory,
-          geminiHashToCwd: deps.geminiScanner?.getHashToCwd(),
           grokSessionsDir: deps.grokSessionsDir,
           grokReaderFactory: deps.grokReaderFactory,
           piSessionsDir: deps.piSessionsDir,

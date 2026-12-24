@@ -52,8 +52,8 @@ describe("Projects API", () => {
 
       expect(res.status).toBe(200);
       // No Claude projects with actual sessions should be found.
-      // The home-directory fallback (sessionCount: 0) or Codex/Gemini
-      // sessions may still appear.
+      // The home-directory fallback (sessionCount: 0) or Codex sessions
+      // may still appear.
       const claudeWithSessions = json.projects.filter(
         (p: { provider: string; sessionCount: number }) =>
           p.provider === "claude" && p.sessionCount > 0,

@@ -3,7 +3,6 @@ import type { ProviderName } from "@yep-anywhere/shared";
 const PROVIDER_CATALOG_FAMILIES = [
   "claude",
   "codex",
-  "gemini",
   "grok",
   "opencode",
   "pi",
@@ -24,9 +23,6 @@ export function providerCatalogFamily(
     case "codex":
     case "codex-oss":
       return "codex";
-    case "gemini":
-    case "gemini-acp":
-      return "gemini";
     case "grok":
       return "grok";
     case "opencode":
@@ -40,7 +36,7 @@ export function providerCatalogFamily(
   }
 }
 
-function isProviderCatalogFamily(
+export function isProviderCatalogFamily(
   value: unknown,
 ): value is ProviderCatalogFamily {
   return (PROVIDER_CATALOG_FAMILIES as readonly unknown[]).includes(value);

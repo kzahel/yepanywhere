@@ -748,7 +748,7 @@ describe("deriveComposerNewSessionSettings", () => {
     expect(
       derive(
         { provider: "claude", sandboxLevel: "project-write" },
-        { keepsProvider: false, newSessionProvider: "gemini" },
+        { keepsProvider: false, newSessionProvider: "antigravity" },
       ),
     ).toEqual({ refuse: "composerNewSessionSandboxUnsupported" });
   });

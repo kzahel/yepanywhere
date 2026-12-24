@@ -203,7 +203,7 @@
       "functions": 1
     },
     "packages/server/src/app.ts": {
-      "maxComplexity": 128,
+      "maxComplexity": 127,
       "functions": 1
     },
     "packages/server/src/artifacts/ProjectAppDelivery.ts": {

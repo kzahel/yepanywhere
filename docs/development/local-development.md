@@ -270,8 +270,7 @@ YEP_PROVIDER_HOST_ENABLED=false pnpm dev
 ENABLED_PROVIDERS=claude VOICE_INPUT=false PORT=4000 YEP_PROFILE=dev pnpm dev
 ```
 
-Gemini CLI history remains readable after retirement. Replace `gemini` or
-`gemini-acp` with `antigravity` in an existing allowlist to expose Antigravity.
+The Gemini CLI provider is removed. Replace `gemini` or `gemini-acp` with `antigravity` in an existing allowlist to expose Antigravity.
 
 Environment variables:
 - `ENABLED_PROVIDERS` - Comma-separated list of provider names to expose (default: all). Valid names: `claude`, `claude-gateway`, `claude-ollama`, `codex`, `codex-oss`, `antigravity`, `opencode`, `grok`, `pi`

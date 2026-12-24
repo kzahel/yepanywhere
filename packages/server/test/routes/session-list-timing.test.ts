@@ -65,7 +65,6 @@ async function listRoutes() {
   const scanner = new ProjectScanner({
     projectsDir: join(dataDir, "empty"),
     enableCodex: false,
-    enableGemini: false,
   });
   cleanup.push(() => scanner.dispose());
   const deps = {
@@ -175,7 +174,6 @@ describe("session_list_slow", () => {
     const scanner = new ProjectScanner({
       projectsDir: join(tmpdir(), "session-list-timing-none"),
       enableCodex: false,
-      enableGemini: false,
     });
     cleanup.push(() => scanner.dispose());
     const slowly = async () => {

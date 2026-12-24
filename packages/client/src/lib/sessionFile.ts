@@ -1,6 +1,6 @@
 export interface SessionFileEvent {
   relativePath: string;
-  provider?: "claude" | "gemini" | "codex";
+  provider?: "claude" | "codex";
 }
 
 export function extractSessionIdFromFileEvent(

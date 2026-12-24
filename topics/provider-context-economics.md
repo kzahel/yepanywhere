@@ -82,9 +82,8 @@ app-server protocol subset exposes cached-token accounting but no retention
 override, so normal YA Codex sessions should treat TTL as provider-owned unless
 a future protocol refresh proves otherwise.
 
-Same shape: cold resume = one full-price prefix replay. ACP providers
-(gemini-acp, grok-acp) and opencode hold session state behind their own
-protocols; we cannot see or control their cache behavior, only observe
+Same shape: cold resume = one full-price prefix replay. Grok over ACP and
+opencode hold session state behind their own protocols; we cannot see or control their cache behavior, only observe
 latency/usage.
 
 ## UI rule: no hidden costly ops

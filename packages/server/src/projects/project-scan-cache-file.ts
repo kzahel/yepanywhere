@@ -1,7 +1,7 @@
 import type { Project } from "../supervisor/types.js";
 
 /** Shape and acceptance rules of the optional on-disk project scan cache. */
-export const PROJECT_SCAN_CACHE_VERSION = 6;
+export const PROJECT_SCAN_CACHE_VERSION = 7;
 
 export interface ProjectScanSourceState {
   projectsDir: string;
@@ -11,14 +11,10 @@ export interface ProjectScanSourceState {
   codexSessionsDir: string;
   codexSessionsDirMtimeMs: number | null;
   codexSessionsDirExists: boolean;
-  geminiSessionsDir: string;
-  geminiSessionsDirMtimeMs: number | null;
-  geminiSessionsDirExists: boolean;
   projectMetadataFilePath: string | null;
   projectMetadataFileMtimeMs: number | null;
   projectMetadataFileExists: boolean;
   enableCodex: boolean;
-  enableGemini: boolean;
 }
 
 export interface CachedProjectSnapshotData {
@@ -43,14 +39,10 @@ export function areSourceStatesCompatible(
     current.codexSessionsDir === cached.codexSessionsDir &&
     current.codexSessionsDirExists === cached.codexSessionsDirExists &&
     current.codexSessionsDirMtimeMs === cached.codexSessionsDirMtimeMs &&
-    current.geminiSessionsDir === cached.geminiSessionsDir &&
-    current.geminiSessionsDirExists === cached.geminiSessionsDirExists &&
-    current.geminiSessionsDirMtimeMs === cached.geminiSessionsDirMtimeMs &&
     current.projectMetadataFilePath === cached.projectMetadataFilePath &&
     current.projectMetadataFileExists === cached.projectMetadataFileExists &&
     current.projectMetadataFileMtimeMs === cached.projectMetadataFileMtimeMs &&
-    current.enableCodex === cached.enableCodex &&
-    current.enableGemini === cached.enableGemini
+    current.enableCodex === cached.enableCodex
   );
 }
 
@@ -83,16 +75,11 @@ function isValidSourceState(value: unknown): value is ProjectScanSourceState {
     (state.codexSessionsDirMtimeMs === null ||
       typeof state.codexSessionsDirMtimeMs === "number") &&
     typeof state.codexSessionsDirExists === "boolean" &&
-    typeof state.geminiSessionsDir === "string" &&
-    (state.geminiSessionsDirMtimeMs === null ||
-      typeof state.geminiSessionsDirMtimeMs === "number") &&
-    typeof state.geminiSessionsDirExists === "boolean" &&
     (state.projectMetadataFilePath === null ||
       typeof state.projectMetadataFilePath === "string") &&
     (state.projectMetadataFileMtimeMs === null ||
       typeof state.projectMetadataFileMtimeMs === "number") &&
     typeof state.projectMetadataFileExists === "boolean" &&
-    typeof state.enableCodex === "boolean" &&
-    typeof state.enableGemini === "boolean"
+    typeof state.enableCodex === "boolean"
   );
 }

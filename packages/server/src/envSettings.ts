@@ -224,12 +224,6 @@ const ENV_VAR_REGISTRY: EnvVarDescriptor[] = [
       "Override the Claude projects directory (defaults to the sessions directory).",
   },
   {
-    name: "GEMINI_SESSIONS_DIR",
-    group: "Sessions & scanning",
-    description:
-      "Override the Gemini sessions directory (default ~/.gemini/tmp).",
-  },
-  {
     name: "CODEX_SESSIONS_DIR",
     group: "Sessions & scanning",
     description: "Override the Codex sessions directory.",

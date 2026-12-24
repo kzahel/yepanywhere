@@ -10,7 +10,7 @@ import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js"
  * Claude-style fields (`file_path`, `old_string`, `new_string`). This module
  * maps both so pi tool calls reach the rich renderers (and Edit gets the diff
  * augment) instead of the raw-JSON fallback — the same shared-normalizer shape
- * opencode-tools.ts / gemini-tools.ts use.
+ * opencode-tools.ts uses.
  *
  * Field renames are keyed by the *canonical* name, deliberately: pi `grep` uses
  * `path` and so does Claude's Grep, so `path` must NOT be renamed there — only

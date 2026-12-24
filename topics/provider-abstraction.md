@@ -472,3 +472,30 @@ An unavailable reader never falls through to another provider. Child-session
 lookups omit children when no reader exists; vocabulary collection fails that
 session's read, leaving its checkpoint unadvanced. A stored native binding
 continues to select the exact original store and native ID before legacy lookup.
+
+## Records of a removed provider
+
+Saved YA records and older clients can name a provider this version no longer
+has (`gemini` and `gemini-acp`, removed 2026-12-24). Any name outside
+`ALL_PROVIDERS` is unsupported, so the same rules cover a later removal and a
+record written by a newer version. None of these cases may crash a list, reset
+unrelated state, or continue the work under a different provider.
+
+- **Sessions.** The stored row keeps its public id claimed and resolves without
+  a native source, so detail and metadata reads answer 404 and lists omit it.
+  Resume and reactivate answer 409 with one general message, including when the
+  request names a supported provider. The supervisor refuses the same way, and
+  the v0 API reports `retired_provider`.
+- **New sessions and saved creations.** Creation requests answer 409. An
+  earlier saved creation can still be read, is omitted from session lists, and
+  is refused before dispatch.
+- **Stored catalog rows** are deleted when the catalog loads
+  ([catalog observation](session-catalog-observation.md#stored-rows-of-a-removed-provider)).
+- **Settings.** Per-provider choices naming it are dropped at load, before the
+  strict parsers that would otherwise reject the whole setting.
+- **Queued input** naming it is dropped on load with other malformed entries.
+- **Clients.** A client newer than its server can still list such a session. It
+  shows the provider's raw name in a neutral color, and once the server's
+  provider catalog has loaded without it, replaces the composer with a notice.
+
+The provider's own files are never deleted.

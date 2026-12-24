@@ -50,7 +50,7 @@ import {
  * added or changed. Rows without it predate the untruncated title and the
  * summary's creation time; format 1 rows lack the last human turn and, for a
  * Claude session without a cached summary, its creation time. Both are read
- * once more. Format 4 also requires native-root facts for Gemini rows.
+ * once more.
  */
 const FILE_ROW_FORMAT = 4;
 
@@ -213,7 +213,7 @@ async function refreshChangedRows(
       .filter(
         (row) =>
           row.location.kind === "file" &&
-          ["claude", "codex", "gemini"].includes(row.catalogFamily),
+          ["claude", "codex"].includes(row.catalogFamily),
       )
       .map((row) => (row.location.kind === "file" ? row.location.path : "")),
   );
@@ -261,16 +261,7 @@ async function refreshChangedRows(
     added.push(file);
   }
   const rows: SessionCatalogRow[] = [];
-  const needsGemini = previousRows.some(
-    (row) =>
-      row.catalogFamily === "gemini" &&
-      row.location.kind === "file" &&
-      changedPaths.has(row.location.path),
-  );
-  const resolution = providerResolutionDeps({
-    ...deps,
-    geminiScanner: needsGemini ? deps.geminiScanner : undefined,
-  });
+  const resolution = providerResolutionDeps(deps);
   const reread = async (
     row: Readonly<SessionCatalogRow>,
     file: { sessionId: string; filePath: string },
@@ -448,19 +439,14 @@ export async function collectionCatalogAdapters(
   if (lookup) previousRows = await lookup.readAllRows();
   const families = new Set(deps.getCatalogFamilies());
   const fileFamilies = new Set(
-    [...families].filter((family) =>
-      ["claude", "codex", "gemini"].includes(family),
-    ),
+    [...families].filter((family) => ["claude", "codex"].includes(family)),
   );
   const projects = fileFamilies.size
     ? await deps.scanner.listFileCatalogProjects()
     : [];
   signal.throwIfAborted();
   const providerCatalog = await buildProviderProjectCatalog({ projects });
-  const resolution = providerResolutionDeps({
-    ...deps,
-    geminiScanner: fileFamilies.has("gemini") ? deps.geminiScanner : undefined,
-  });
+  const resolution = providerResolutionDeps(deps);
   const previous = new Map(
     previousRows.map((row) => [sessionCatalogRowKey(row), row]),
   );
@@ -482,10 +468,7 @@ export async function collectionCatalogAdapters(
       fileFamilies,
     )) {
       const family = providerCatalogFamily(source.provider);
-      if (
-        !families.has(family) ||
-        !["claude", "codex", "gemini"].includes(family)
-      )
+      if (!families.has(family) || !["claude", "codex"].includes(family))
         continue;
       const key = JSON.stringify([family, source.sessionDir]);
       let store = stores.get(key);

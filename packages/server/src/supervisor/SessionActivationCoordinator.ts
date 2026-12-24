@@ -22,7 +22,7 @@ import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { RecoveredSessionLaunchSettings } from "../sessions/types.js";
 import type { BootInstructions } from "../sessions/session-boot-instructions.js";
 import type { AdmissionTier } from "../sdk/providers/provider-memory-budget.mjs";
-import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
+import { assertProviderSupported } from "../sdk/providers/unsupported-provider.js";
 import {
   type AgentProvider,
   resolveInheritedForkModel,
@@ -430,7 +430,7 @@ export class SessionActivationCoordinator {
     const binding = isYaSessionId(sessionId)
       ? metadata?.identities?.resolveYa(sessionId)
       : undefined;
-    assertProviderExecutable(
+    assertProviderSupported(
       storedProvider,
       binding?.provider,
       modelSettings?.providerName,
@@ -443,7 +443,7 @@ export class SessionActivationCoordinator {
         projectId,
       );
       providerName = summary?.provider;
-      assertProviderExecutable(providerName);
+      assertProviderSupported(providerName);
     }
     const saved = metadata?.getMetadata?.(sessionId);
     const durable = metadata?.getEffectiveLaunchSettings(sessionId);

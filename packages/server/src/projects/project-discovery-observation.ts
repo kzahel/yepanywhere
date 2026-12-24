@@ -8,19 +8,18 @@ export type ProjectObservationEpoch = NonNullable<
 export interface ProjectDiscoveryScope {
   claude: string;
   codex: string | null;
-  gemini: string | null;
   metadata: string | null;
   metadataRevision?: number;
 }
 interface RootObservation {
-  family: "claude" | "codex" | "gemini";
+  family: "claude" | "codex";
   path: string;
   epoch: number | null;
   empty?: string;
   absent?: boolean;
   checkedAt: number;
 }
-/** At most three native roots; no session/file inventory and no timer. */
+/** At most two native roots; no session/file inventory and no timer. */
 export interface ProjectDiscoveryObservation {
   roots: readonly RootObservation[];
   /** Only metadata registrations not represented by native file discovery; bounded by registrations. */
@@ -38,7 +37,7 @@ export async function captureProjectObservation(
   epoch?: ProjectObservationEpoch,
 ): Promise<ProjectDiscoveryObservation> {
   const roots = await Promise.all(
-    (["claude", "codex", "gemini"] as const).flatMap((family) => {
+    (["claude", "codex"] as const).flatMap((family) => {
       const path = scope[family];
       return path
         ? [

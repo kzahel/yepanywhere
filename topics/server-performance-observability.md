@@ -572,9 +572,8 @@ table above or the distinct read-only summary/projection coordination tracked
 by tacticals 038 and 056.
 
 The 2026-08-24 mutable-store slice also gave Codex discovery shards one shared
-process owner, made summary-index dirty acknowledgement revision-aware, fenced
-project-snapshot publication against invalidation, and serialized Gemini
-project-map persistence. These are correctness owners, not memory-pressure
+process owner, made summary-index dirty acknowledgement revision-aware, and fenced
+project-snapshot publication against invalidation. These are correctness owners, not memory-pressure
 limits; their remaining retention work stays in the table above. The durable
 contract and deterministic test requirements live in
 [`server-cache-publication.md`](server-cache-publication.md).

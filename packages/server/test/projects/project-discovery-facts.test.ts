@@ -78,7 +78,6 @@ async function setup() {
     projectsDir,
     codexSessionsDir: codexRoot,
     codexScanner,
-    enableGemini: false,
     eventBus: bus,
     projectFactsDatabase: database,
     getProviderObservationEpoch: () => epoch,
@@ -120,7 +119,6 @@ async function setup() {
     const full = new ProjectScanner({
       projectsDir,
       codexSessionsDir: codexRoot,
-      enableGemini: false,
       cacheTtlMs: 0,
     });
     try {
@@ -308,7 +306,6 @@ it("SQL restores retained identity but cannot certify an unchanged complete read
     codexScanner: earlyCodexReader,
     projectsDir: world.projectsDir,
     codexSessionsDir: world.codexRoot,
-    enableGemini: false,
     projectFactsDatabase: world.database,
     waitForProjectWatchStartup: () => {
       entered();
@@ -428,7 +425,6 @@ it("malformed derived retention rebuilds from native files instead of poisoning 
   scanner = new ProjectScanner({
     projectsDir: world.projectsDir,
     codexSessionsDir: world.codexRoot,
-    enableGemini: false,
     projectFactsDatabase: world.database,
   });
   expect((await scanner.readRetainedProjects()).complete).toBe(false);

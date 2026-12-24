@@ -496,9 +496,7 @@ export function isProjectDiscoveryFact(value: unknown): value is Project {
       (Array.isArray(project.mergedSessionDirs) &&
         project.mergedSessionDirs.every((item) => typeof item === "string"))) &&
     (project.hasCodexSessions === undefined ||
-      typeof project.hasCodexSessions === "boolean") &&
-    (project.hasGeminiSessions === undefined ||
-      typeof project.hasGeminiSessions === "boolean")
+      typeof project.hasCodexSessions === "boolean")
   );
 }
 

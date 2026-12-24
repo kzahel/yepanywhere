@@ -49,10 +49,8 @@ import { getLogger } from "../logging/logger.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { NotificationService } from "../notifications/index.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionScanner } from "../projects/gemini-scanner.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { listSessionListSummariesAcrossProviders } from "../sessions/provider-resolution.js";
 import { SessionCollectionGeneration } from "../sessions/sessionCollectionGeneration.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
@@ -96,9 +94,6 @@ export interface InboxDeps {
   codexScanner?: CodexSessionScanner;
   codexSessionsDir?: string;
   codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  geminiScanner?: GeminiSessionScanner;
-  geminiSessionsDir?: string;
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
   grokSessionsDir?: string;
   grokReaderFactory?: (projectPath: string) => GrokSessionReader;
   piSessionsDir?: string;
@@ -392,7 +387,6 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     const logger = getLogger();
     const providerCatalog = await buildProviderProjectCatalog({
       codexScanner: deps.codexScanner,
-      geminiScanner: deps.geminiScanner,
     });
     const projectSessionResults = await Promise.all(
       projects.map(async (project) => {
@@ -407,9 +401,6 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
               sessionIndexService: deps.sessionIndexService,
               codexSessionsDir: deps.codexSessionsDir,
               codexReaderFactory: deps.codexReaderFactory,
-              geminiSessionsDir: deps.geminiSessionsDir,
-              geminiReaderFactory: deps.geminiReaderFactory,
-              geminiHashToCwd: providerCatalog.geminiHashToCwd,
               grokSessionsDir: deps.grokSessionsDir,
               grokReaderFactory: deps.grokReaderFactory,
               piSessionsDir: deps.piSessionsDir,

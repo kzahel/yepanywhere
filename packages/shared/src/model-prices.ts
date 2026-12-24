@@ -41,8 +41,6 @@ const UPSTREAM_PROVIDER_BY_YA_PROVIDER: Readonly<Record<string, string>> = {
   "codex-oss": "openai",
   opencode: "opencode",
   grok: "xai",
-  gemini: "google",
-  "gemini-acp": "google",
 };
 
 /**

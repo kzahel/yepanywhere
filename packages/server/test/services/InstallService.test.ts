@@ -175,25 +175,15 @@ describe("InstallService", () => {
         service.recordSuccessfulProviders([
           "codex",
           "codex-oss",
-          "gemini-acp",
-          "gemini",
           "claude-gateway",
           "claude-ollama",
         ]),
-      ).resolves.toEqual(["claude", "codex", "gemini"]);
-      expect(service.getCatalogFamilies()).toEqual([
-        "claude",
-        "codex",
-        "gemini",
-      ]);
+      ).resolves.toEqual(["claude", "codex"]);
+      expect(service.getCatalogFamilies()).toEqual(["claude", "codex"]);
 
       const reloaded = new InstallService({ dataDir: testDir });
       await reloaded.initialize();
-      expect(reloaded.getCatalogFamilies()).toEqual([
-        "claude",
-        "codex",
-        "gemini",
-      ]);
+      expect(reloaded.getCatalogFamilies()).toEqual(["claude", "codex"]);
     });
 
     it("performs no write for repeated successful use", async () => {

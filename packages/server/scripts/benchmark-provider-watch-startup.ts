@@ -8,7 +8,7 @@ import { EventBus } from "../src/watcher/EventBus.js";
 import { FileWatcher } from "../src/watcher/FileWatcher.js";
 import { ProviderSessionWatcherRegistry } from "../src/watcher/ProviderSessionWatcherRegistry.js";
 
-const FAMILIES = ["claude", "gemini", "codex", "pi"] as const;
+const FAMILIES = ["claude", "codex", "grok", "pi"] as const;
 const DIRECTORIES_PER_FAMILY = 40;
 const FILES_PER_DIRECTORY = 50;
 const WRITE_BATCH_SIZE = 256;

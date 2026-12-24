@@ -18,7 +18,7 @@ import {
 } from "../sdk/providers/provider-host-pool.js";
 import { ProviderMemoryBudget } from "../sdk/providers/provider-memory-budget.mjs";
 import { getProviderHostStatus } from "../sdk/providers/provider-runtime-host.js";
-import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
+import { assertProviderSupported } from "../sdk/providers/unsupported-provider.js";
 import type {
   AgentProvider,
   ProviderSessionSource,
@@ -250,7 +250,7 @@ export class DrainingHostTransition {
     const provider = this.options.resolveProvider(process.provider);
     if (provider?.runtimeOwner !== "host")
       return { skipped: "provider is not hosted" };
-    assertProviderExecutable(provider.name);
+    assertProviderSupported(provider.name);
     if (!this.isStartupSettled(process.sessionId))
       return { skipped: "saved creation is not settled" };
     if (!this.hasWorkerCapacity())

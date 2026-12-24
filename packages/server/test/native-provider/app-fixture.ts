@@ -206,7 +206,6 @@ export async function nativeAppFixture(
       dataDir: join(home, "ya"),
       claudeSessionsDir: join(home, "claude/projects"),
       codexSessionsDir: join(home, "codex/sessions"),
-      geminiSessionsDir: join(home, ".gemini/tmp"),
     };
     const parent = Object.fromEntries(
       [

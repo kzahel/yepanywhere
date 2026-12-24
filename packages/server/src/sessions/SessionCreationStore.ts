@@ -27,7 +27,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import {
   ALL_PERMISSION_MODES,
-  ALL_PROVIDERS,
   EFFORT_LEVEL_ORDER,
   assertUrlProjectId,
   parseYaSessionId,
@@ -50,6 +49,10 @@ import {
   validateNativeSessionNamespace,
   type NativeSessionNamespace,
 } from "./SessionIdentityStore.js";
+import {
+  assertProviderSupported,
+  isUnsupportedProvider,
+} from "../sdk/providers/unsupported-provider.js";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
 import type { CreationLineage } from "./SessionRelationshipWriter.js";
 
@@ -329,7 +332,8 @@ function requestSnapshot(request: SavedCreationRequest): SavedCreationRequest {
   }
   if (
     !request ||
-    !ALL_PROVIDERS.includes(request.provider) ||
+    // Admission and dispatch refuse a removed provider; its record stays readable.
+    typeof request.provider !== "string" ||
     typeof request.message !== "string" ||
     typeof request.projectPath !== "string" ||
     !isAbsolute(request.projectPath)
@@ -632,6 +636,7 @@ export class SessionCreationStore {
   listProjections(): SessionCreationProjection[] {
     return this.statements.projections
       .all<ProjectionRow>()
+      .filter((row) => !isUnsupportedProvider(row.provider))
       .map(creationProjection);
   }
 
@@ -646,7 +651,9 @@ export class SessionCreationStore {
       `${CREATION_PROJECTION_SQL} WHERE i.session_id = ?`,
     );
     const row = this.projectionBySession.get<ProjectionRow>(sessionId);
-    return row && creationProjection(row);
+    return row && !isUnsupportedProvider(row.provider)
+      ? creationProjection(row)
+      : undefined;
   }
 
   /** Point status avoids decoding the immutable request/context payload. */
@@ -783,6 +790,7 @@ export class SessionCreationStore {
     context: CreationContext;
     request: SavedCreationRequest;
   }): SavedSessionCreation {
+    assertProviderSupported(input.request?.provider);
     const requestId = key(input.requestId),
       context = contextSnapshot(input.context),
       request = requestSnapshot(input.request);

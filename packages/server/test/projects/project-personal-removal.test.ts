@@ -24,7 +24,6 @@ it("limited deletion hides lists after reconnect while the superuser retains the
   const scanner = new ProjectScanner({
     projectsDir: join(root, "claude"),
     enableCodex: false,
-    enableGemini: false,
     projectMetadataService: metadata,
   });
   let store = new ProjectAppStore(dataDir);

@@ -1221,7 +1221,7 @@ vocabulary, and Project Queue title lookups read accepted catalog facts without
 provider work. This does not unify all per-project readers, focused history
 watches or process-to-session correlation. Grok and OpenCode do not gain
 a new root watcher here; their existing invalidation and explicit catalog refresh
-behavior remains. Legacy Gemini execution and historical readers remain intact.
+behavior remains.
 Focused Antigravity observation remains unavailable. Database/WAL notifications
 alone did not authorize automatic `session/load`: it starts `agy`, which writes
 store-wide files and the summaries index
@@ -1232,15 +1232,16 @@ The next slice needs owner-aware history acquisition,
 a process budget shared across readers, and WAL-aware source versions before
 turning those notifications into automatic history refresh. The local owner
 map and per-reader limits do not establish those install-wide guarantees.
-The remaining sequence below still applies; this is not Gemini retirement.
+The remaining sequence below still applies.
 
 ## Discovery and cleanup scope — discussion, 2026-11-03
 
 The following records the original scoping discussion. The shared discovery
 first pass above implements the catalog registry and project join. A common
 reader registry, consumer migration, focused observation and transport sharing
-remain proposals, with no approved implementation sequence. Legacy Gemini
-history remains readable and never becomes an Antigravity continuation implicitly.
+remain proposals, with no approved implementation sequence. It predates the
+[Gemini CLI removal](#gemini-removal-and-optional-acp-consolidation); a Gemini
+record never becomes an Antigravity continuation implicitly.
 
 ### Existing work to extend
 
@@ -1333,23 +1334,25 @@ Do not add a common path while leaving the old path in active use by the very
 consumers being migrated. Each slice should identify which duplicate calls,
 switches or caches it removes and verify the surviving behavior.
 
-### Gemini retirement and optional ACP consolidation
+### Gemini removal and optional ACP consolidation
 
 The [ACP topic](acp.md) compares current YA and T3 sharing and recommends a
 bounded transport/session composition. It refines this discussion without
 authorizing implementation or changing the retirement/qualification sequence.
 
-Yep Anywhere retired execution for `gemini` and `gemini-acp` on 2026-11-21.
-Both IDs remain valid in historical records, URLs, and collection filters.
-Gemini transcripts can be opened without the Gemini CLI. The session page
-shows a read-only notice when its server omits the provider from discovery.
-Launch, resume, and saved dispatch refuse retired providers explicitly. A
-Gemini transcript retains its original provider and identity. Users can
-start a separate Antigravity session in the same project.
+The Gemini CLI provider (`gemini` and `gemini-acp`) is removed. Execution was
+retired on 2026-11-21 and history stayed readable; on 2026-12-24 the maintainer
+chose full removal because Antigravity supersedes it. YA no longer scans, lists,
+opens or watches Gemini CLI sessions. It never deletes them: their files stay
+under `~/.gemini/tmp`. `GEMINI_SESSIONS_DIR` has no effect.
+[Records of a removed provider](provider-abstraction.md#records-of-a-removed-provider)
+owns what happens to saved YA records that still name it.
 
-Retired IDs in `ENABLED_PROVIDERS` match no live provider. Replace the
-entries with `antigravity` if desired. Let active Gemini turns finish before
-upgrading and fully restart the provider host along with the server.
+Antigravity is unaffected: its `~/.gemini` home, `gemini-*` model names and
+`gemini` quota buckets are its own.
+
+Removed ids in `ENABLED_PROVIDERS` match no provider. Replace them with
+`antigravity` if desired. Fully restart the provider host along with the server.
 
 **Decided 2026-11-22: Antigravity keeps its own ACP transport.** The
 consolidation described below is set aside for this provider and stays as
@@ -1365,8 +1368,8 @@ currently differ; choose one implementation only after it passes both agents'
 real process/protocol cases. Keep session-load methods, native tool meanings,
 identity and permission choices in the individual adapters. Do not generalize
 Claude SDK, Codex app-server or Pi into ACP, or make this transport work a
-prerequisite for discovery. Gemini retirement removes a frozen live consumer;
-it does not authorize breaking retained Grok support.
+prerequisite for discovery. Removing Gemini did not authorize breaking
+retained Grok support.
 
 ### Acceptance and boundaries
 
@@ -1387,12 +1390,11 @@ it does not authorize breaking retained Grok support.
   not proof that a particular external process owns a session.
 - Queue/title lookups join accepted catalog facts without repeated provider
   reads. Each migrated reader consumer preserves its missing-source semantics.
-- With the Gemini executable absent, old histories still open; attempted legacy
-  execution is clearly unsupported and never becomes Antigravity execution.
+- A saved Gemini CLI session is refused as unsupported and never becomes
+  Antigravity execution.
 
 Excluded from the first pass: a new transcript store or application framework,
 account/OAuth management, new installers, model-setting unification, universal
 tool normalization, proving all CLI/IDE/ACP stores interchangeable, and a full
-external-process correlation rollout. Read-only support for old Gemini does
-not imply continuing its execution adapter. Existing storage, identity, resource
+external-process correlation rollout. Existing storage, identity, resource
 and compatibility contracts still govern implementation.

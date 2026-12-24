@@ -15,7 +15,6 @@ it("empty/absent inputs are cheap negative evidence; unobserved nonempty roots c
     const scope = {
       claude: empty,
       codex: join(root, "missing"),
-      gemini: null,
       metadata: null,
     };
     const proof = await captureProjectObservation(scope);
@@ -38,7 +37,6 @@ it("an observer acquired while negative evidence is checked cannot bless an earl
     const proof = await captureProjectObservation({
       claude: join(root, "missing"),
       codex: null,
-      gemini: null,
       metadata: null,
     });
     let reads = 0;

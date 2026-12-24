@@ -78,10 +78,10 @@ or drive them:
   `~/.copilot/session-state/` (or `COPILOT_SESSIONS_DIR`), shows their user and
   assistant text, and follows new transcript writes. The Copilot CLI keeps
   owning the session; Yep Anywhere cannot send messages to it.
-- **Gemini CLI (retired).** Earlier Gemini sessions remain readable history.
-  Use Antigravity for new sessions. If your server sets `ENABLED_PROVIDERS`,
-  replace any `gemini` or `gemini-acp` entries with `antigravity` and restart
-  the server and its provider host.
+
+Gemini CLI is no longer supported; use Antigravity instead. If your server
+sets `ENABLED_PROVIDERS`, replace any `gemini` or `gemini-acp` entries with
+`antigravity` and restart the server and its provider host.
 
 ## Session interoperability
 

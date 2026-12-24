@@ -88,7 +88,7 @@ export interface ProviderMetadata {
  * Encapsulates capabilities and metadata to avoid scattered "if/else" checks.
  */
 export interface Provider {
-  /** Internal ID (e.g. 'claude', 'gemini') */
+  /** Internal ID (e.g. 'claude', 'codex') */
   readonly id: string;
 
   /** Human-readable name */

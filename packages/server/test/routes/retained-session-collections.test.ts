@@ -320,11 +320,6 @@ it("publishes native heads before questions and refreshes only a modified sessio
       },
       codexSessionsDir: dataDir,
       codexReaderFactory: () => reader,
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["codex"],
     }),
   });
@@ -620,11 +615,6 @@ it("keeps a reaped Claude session at its content time, not its shutdown mtime", 
       codexReaderFactory: () => {
         throw new Error("Unexpected Codex reader");
       },
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["claude"],
     }),
   });
@@ -716,11 +706,6 @@ it("adds a new Claude session in a known store without rediscovering providers",
       codexSessionsDir: join(dataDir, "unused-codex"),
       codexReaderFactory: () => {
         throw new Error("Unexpected Codex reader");
-      },
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
       },
       getCatalogFamilies: () => ["claude"],
     }),
@@ -977,11 +962,6 @@ it("reads a row an older build stored for an unchanged file once more", async ()
       },
       codexSessionsDir: dataDir,
       codexReaderFactory: () => reader,
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["codex"],
     }),
   });

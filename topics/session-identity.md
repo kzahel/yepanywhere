@@ -596,19 +596,9 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   sources follow the actual native session directory rather than reconstructing
   it from public identity. Reader retirement discards pending results. See
   [Grok's source contract](grok.md#native-source-identity-and-observation).
-- Frozen Gemini CLI and ACP history share the existing CLI JSON family, with
-  canonical native-root/session-header proof. Bound reads use the original
-  project and only its known raw/physical path hashes; an ambient project's map
-  cannot select another source. Header hash membership applies to point reads,
-  lists, paths and indexed enumeration. Native directory slugs and filenames
-  do not replace header ids/hashes. A warmed source whose id/hash changes is
-  unavailable under the old binding. Existing `gemini:<hash-prefix>` discovery
-  coordinates retain their bounded historical grouping. Focused events retain
-  the YA id and working project; retired readers discard late results. This
-  preserves the frozen launch/protocol mapping. Scoped ACP continuation now
-  validates the launch store/original project, keeps public Process identity and
-  refuses failed resume without creating a replacement; see
-  [retained ACP ownership](provider-abstraction.md#retained-acp-continuation-and-teardown).
+- A row that names a provider YA has removed keeps its id claimed but resolves
+  with no native source, so no reader or resume can substitute another
+  provider. See [removed providers](provider-abstraction.md#records-of-a-removed-provider).
 - Fork-backed retitle, handoff-summary and recap generation resolve the public
   generator through the same scoped source boundary used for native forks.
   Provider requests carry a branded native generator id and the captured source;
@@ -1019,7 +1009,6 @@ Native input acceptance is separate: ACP confirms only after successful
 `thread/resume`. The earlier YA user echo is never confirmation. Lost acceptance proof preserves uncertainty and refuses fresh allocation
 on continuation; confirmed cold continuation addresses only the bound N/store.
 
-The frozen Gemini ACP protocol, target versions and model defaults are retained.
 This is internal identity migration, not an upstream refresh. The private host
 requires `session-creation-adapters-v1` from the running host and new worker for
 these additional adapters; an old host refuses before launch instead of
@@ -1210,7 +1199,7 @@ version changes are selected.
 time and nullable native family/scope/id columns. The three native columns are
 either all null or all present, with a unique composite index. Preserve metadata
 in its existing table and retain its public keys. Native family is the reader
-namespace (Claude, Codex, Gemini, OpenCode, Pi or Grok), not the launch variant.
+namespace (Claude, Codex, OpenCode, Pi or Grok), not the launch variant.
 The scope is the canonical provider storage root, resolved by trusted server
 configuration/discovery, including private routed/sandbox roots. It is never
 taken from a client field or inferred from the public id. Launch variant and

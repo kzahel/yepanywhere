@@ -48,7 +48,7 @@ export function extractMessageIdFromStart(
 }
 
 /**
- * Extract text from assistant messages (Gemini/non-delta).
+ * Extract text from non-delta assistant messages.
  * Returns the text content if this is an assistant message with string content.
  */
 export function extractTextFromAssistant(
@@ -66,7 +66,7 @@ export function extractTextFromAssistant(
 }
 
 /**
- * Extract UUID from assistant messages (Gemini/non-delta).
+ * Extract UUID from non-delta assistant messages.
  * Returns the UUID if present on an assistant message.
  */
 export function extractIdFromAssistant(
@@ -89,14 +89,14 @@ function isMessageStop(message: Record<string, unknown>): boolean {
 }
 
 /**
- * Check if a message is a result event (Gemini end of response).
+ * Check if a message is a result event (end of response).
  */
 function isResultMessage(message: Record<string, unknown>): boolean {
   return message.type === "result";
 }
 
 /**
- * Check if a message signals end of streaming (Claude message_stop or Gemini result).
+ * Check if a message signals end of streaming (Claude message_stop or a result).
  */
 export function isStreamingComplete(message: Record<string, unknown>): boolean {
   return isMessageStop(message) || isResultMessage(message);

@@ -71,7 +71,11 @@ const PROVIDERS: SegmentedOption<string>[] = [
     label: "Codex",
     icon: <Dot color="var(--success-color)" />,
   },
-  { value: "gemini", label: "Gemini", icon: <Dot color="var(--link-color)" /> },
+  {
+    value: "antigravity",
+    label: "Antigravity",
+    icon: <Dot color="var(--link-color)" />,
+  },
   {
     value: "local",
     label: "Local",

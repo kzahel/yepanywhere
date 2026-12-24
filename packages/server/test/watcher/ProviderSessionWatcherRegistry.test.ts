@@ -153,7 +153,7 @@ describe("ProviderSessionWatcherRegistry", () => {
         specs: [
           { family: "claude", provider: "claude", watchDir: "/claude" },
           { family: "codex", provider: "codex", watchDir: "/missing" },
-          { family: "gemini", provider: "gemini", watchDir: "/unused" },
+          { family: "pi", provider: "pi", watchDir: "/unused" },
         ],
         activationDelayMs: 1000,
         directoryExists: probe,

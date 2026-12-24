@@ -22,11 +22,6 @@ interface CodexSessionInfo {
   filePath: string;
 }
 
-interface GeminiSessionInfo {
-  id: string;
-  filePath: string;
-}
-
 interface SessionWatchTarget {
   controller: AbortController;
   key: string;
@@ -88,9 +83,6 @@ export interface FocusedSessionWatchManagerOptions {
   codexScanner: {
     getSessionsForProject(projectPath: string): Promise<CodexSessionInfo[]>;
   };
-  geminiScanner: {
-    getSessionsForProject(projectPath: string): Promise<GeminiSessionInfo[]>;
-  };
   pollMs?: number;
   debounceMs?: number;
 }
@@ -113,7 +105,6 @@ export class FocusedSessionWatchManager {
     process.env.SESSION_FOCUSED_WATCH_LOG_EVENTS === "true";
   private readonly scanner: FocusedSessionWatchManagerOptions["scanner"];
   private readonly codexScanner: FocusedSessionWatchManagerOptions["codexScanner"];
-  private readonly geminiScanner: FocusedSessionWatchManagerOptions["geminiScanner"];
   private readonly resolveStoredSessionFile: FocusedSessionWatchManagerOptions["resolveStoredSessionFile"];
   private readonly pollMs: number;
   private readonly debounceMs: number;
@@ -129,7 +120,6 @@ export class FocusedSessionWatchManager {
   constructor(options: FocusedSessionWatchManagerOptions) {
     this.scanner = options.scanner;
     this.codexScanner = options.codexScanner;
-    this.geminiScanner = options.geminiScanner;
     this.resolveStoredSessionFile = options.resolveStoredSessionFile;
     this.pollMs = Math.max(250, options.pollMs ?? 1500);
     this.debounceMs = Math.max(50, options.debounceMs ?? 200);
@@ -581,19 +571,6 @@ export class FocusedSessionWatchManager {
         if (match) {
           return { filePath: match.filePath, provider };
         }
-        continue;
-      }
-
-      if (provider === "gemini") {
-        const sessions = await this.geminiScanner.getSessionsForProject(
-          project.path,
-        );
-        const match = sessions.find(
-          (session) => session.id === target.sessionId,
-        );
-        if (match) {
-          return { filePath: match.filePath, provider };
-        }
       }
     }
 
@@ -614,7 +591,6 @@ export class FocusedSessionWatchManager {
     pushCandidate(this.normalizeProvider(projectProvider));
     pushCandidate("claude");
     pushCandidate("codex");
-    pushCandidate("gemini");
     return candidates;
   }
 
@@ -623,7 +599,6 @@ export class FocusedSessionWatchManager {
   ): WatchProvider | null {
     if (!provider) return null;
     if (provider === "codex" || provider === "codex-oss") return "codex";
-    if (provider === "gemini" || provider === "gemini-acp") return "gemini";
     if (isClaudeProviderName(provider) || provider === "opencode") {
       return "claude";
     }

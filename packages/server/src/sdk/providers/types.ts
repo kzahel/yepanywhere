@@ -667,7 +667,7 @@ export interface AgentSession {
 
 /**
  * Agent provider interface.
- * All providers (Claude, Codex, Gemini, local) implement this interface.
+ * All providers (Claude, Codex, Antigravity, local) implement this interface.
  */
 export interface AgentProvider {
   /** Registry-selected owner; independent/raw adapters default to local. */

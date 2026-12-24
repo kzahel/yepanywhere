@@ -8,7 +8,6 @@ export function defaultProfilePaths(tempDir: string) {
     testDir,
     claudeSessionsDir: join(testDir, "claude", "projects"),
     codexSessionsDir: join(testDir, "codex", "sessions"),
-    geminiSessionsDir: join(testDir, "gemini", "tmp"),
     dataDir: join(testDir, "yep-anywhere"),
     portFile: join(tempDir, "port"),
     maintenancePortFile: join(tempDir, "maintenance-port"),

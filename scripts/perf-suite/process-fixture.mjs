@@ -843,7 +843,6 @@ export async function startServer({
     CODEX_SESSIONS_DIR: path.join(root, "empty-codex"),
     ENABLED_PROVIDERS:
       isDevBrowser || isBuiltClient ? "perf-fixture-none" : "claude",
-    GEMINI_SESSIONS_DIR: path.join(root, "empty-gemini"),
     GROK_SESSIONS_DIR: path.join(root, "empty-grok"),
     LOG_LEVEL: MEASURED_SERVER_LOG_LEVEL,
     LOG_TO_FILE: "false",

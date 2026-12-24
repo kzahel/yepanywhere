@@ -53,14 +53,7 @@ function loaded(data: UnifiedSession): LoadedSession {
 }
 export interface NativeDisplayCase {
   id: string;
-  provider:
-    | "claude"
-    | "codex"
-    | "codex-oss"
-    | "gemini"
-    | "opencode"
-    | "grok"
-    | "pi";
+  provider: "claude" | "codex" | "codex-oss" | "opencode" | "grok" | "pi";
   rawOutput?: unknown;
   provenance?: string;
   expectedKind?: "rich" | "partial" | "raw";
@@ -228,7 +221,6 @@ export async function runNativeDisplayCase(fixture: NativeDisplayCase) {
       durable: await readClaudeDisplayEntries(entries),
     };
   }
-  if (fixture.provider === "gemini") return runGeminiHistory(fixture);
   if (fixture.provider === "opencode") return runOpenCodePair(fixture);
   if (fixture.provider === "grok") return runGrokPair(fixture);
   if (fixture.provider === "pi") return runPiPair(fixture);
@@ -363,13 +355,11 @@ import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 const renamedCases = [
   {
     tool: "Read",
-    gemini: "read_file",
     opencode: "read",
     input: { file_path: "/tmp/contract.js" },
   },
   {
     tool: "Edit",
-    gemini: "replace",
     opencode: "edit",
     input: {
       file_path: "/tmp/contract.js",
@@ -379,55 +369,46 @@ const renamedCases = [
   },
   {
     tool: "Write",
-    gemini: "write_file",
     opencode: "write",
     input: { file_path: "/tmp/contract.js", content: "contract content" },
   },
   {
     tool: "Glob",
-    gemini: "glob",
     opencode: "glob",
     input: { pattern: "*.js" },
   },
   {
     tool: "Grep",
-    gemini: "search_file_content",
     opencode: "grep",
     input: { pattern: "contract" },
   },
   {
     tool: "Bash",
-    gemini: "run_shell_command",
     opencode: "bash",
     input: { command: "printf contract" },
   },
 ] as const;
 for (const fixture of renamedCases) {
-  for (const provider of ["gemini", "opencode"] as const) {
-    const renames: Record<string, string> =
-      provider === "opencode"
-        ? {
-            file_path: "filePath",
-            old_string: "oldString",
-            new_string: "newString",
-          }
-        : { old_string: "old_content", new_string: "new_content" };
-    const input = Object.fromEntries(
-      Object.entries(fixture.input).map(([key, value]) => [
-        renames[key] ?? key,
-        value,
-      ]),
-    );
-    nativeDisplayCases.push({
-      id: `${provider}/${fixture.tool}/plain-text`,
-      provider,
-      tool: fixture.tool,
-      nativeName: fixture[provider],
-      input,
-      result: "Contract text output",
-      text: "Contract text output",
-    });
-  }
+  const renames: Record<string, string> = {
+    file_path: "filePath",
+    old_string: "oldString",
+    new_string: "newString",
+  };
+  const input = Object.fromEntries(
+    Object.entries(fixture.input).map(([key, value]) => [
+      renames[key] ?? key,
+      value,
+    ]),
+  );
+  nativeDisplayCases.push({
+    id: `opencode/${fixture.tool}/plain-text`,
+    provider: "opencode",
+    tool: fixture.tool,
+    nativeName: fixture.opencode,
+    input,
+    result: "Contract text output",
+    text: "Contract text output",
+  });
 }
 for (const [tool, nativeName, input] of [
   [
@@ -482,49 +463,6 @@ for (const [tool, nativeName, input] of [
     text: "Contract text output",
   });
 
-async function runGeminiHistory(fixture: NativeDisplayCase) {
-  const callId = `display-${fixture.id}`;
-  const nativeName = fixture.nativeName ?? fixture.tool;
-  const input = z.record(z.string(), z.unknown()).parse(fixture.input);
-  const output = z.string().parse(fixture.result);
-  const durable = await runPersistedPipeline(
-    loaded({
-      provider: "gemini",
-      session: {
-        sessionId: "display-corpus",
-        projectHash: "fixture",
-        startTime: timestamp,
-        lastUpdated: timestamp,
-        messages: [
-          {
-            id: `${callId}-message`,
-            timestamp,
-            type: "gemini",
-            content: "",
-            toolCalls: [
-              {
-                id: callId,
-                name: nativeName,
-                args: input,
-                status: fixture.isError ? "error" : "success",
-                result: [
-                  {
-                    functionResponse: {
-                      id: callId,
-                      name: nativeName,
-                      response: { output },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-    }),
-  );
-  return { live: null, durable };
-}
 async function runOpenCodePair(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
   const provider = new OpenCodeProvider();
@@ -762,16 +700,6 @@ for (const [tool, nativeName, input, text] of [
     result: "Contract text output",
     text,
   });
-nativeDisplayCases.push({
-  id: "gemini/Write/rejected",
-  provider: "gemini",
-  tool: "Write",
-  nativeName: "write_file",
-  input: { content: "validation-test" },
-  result: "Missing file_path",
-  text: "file_path",
-  isError: true,
-});
 
 for (const [tool, cmd, result, text] of [
   ["Read", "cat /tmp/contract.ts", "contract content", "contract content"],

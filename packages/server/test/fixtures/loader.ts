@@ -14,7 +14,7 @@ const FIXTURES_DIR = join(__dirname);
 /**
  * Load a fixture file by provider and name.
  *
- * @param provider - The provider name (claude, codex, gemini)
+ * @param provider - The provider name (claude, codex)
  * @param name - The fixture name (without extension)
  * @returns MockScenario from the fixture
  */

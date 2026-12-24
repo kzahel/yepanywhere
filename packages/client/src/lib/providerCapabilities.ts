@@ -1,4 +1,5 @@
 import {
+  ALL_PROVIDERS,
   type ClientDefaults,
   DEFAULT_STEER_NOW_ENABLED,
   type ProviderInfo,
@@ -61,7 +62,8 @@ export function resolveSessionProviderCapabilities(params: {
       providerName === "copilot" ||
       (params.catalogLoaded === true &&
         !providerInfo &&
-        (providerName === "gemini" || providerName === "gemini-acp")),
+        providerName !== undefined &&
+        !ALL_PROVIDERS.includes(providerName)),
     generallySupportsSteering:
       metadataSupportsSteering || staticSupportsSteering,
     supportsCurrentTurnSteering: providerInfo

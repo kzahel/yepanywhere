@@ -425,7 +425,7 @@ export function SessionComposerFooter({
           {t(
             session.provider === "copilot"
               ? "sessionCopilotReadOnly"
-              : "sessionGeminiRetired",
+              : "sessionProviderUnsupported",
           )}
         </Banner>
       </footer>

@@ -137,10 +137,10 @@ still open. Do not advertise tree support until the Codex multi-writer repro in
 rollout per resume, the right UI may be a related-rollouts graph, not a parent
 tree.
 
-### OpenCode, Gemini, Grok
+### OpenCode, Grok
 
 No tree support should be assumed. OpenCode's modern durable source is SQLite;
-Gemini/Grok ACP surfaces are provider-owned sessions. A future audit may find
+Grok's ACP surface is a provider-owned session. A future audit may find
 parent links, but the first tree proposal should not block on them.
 
 ## UI proposal

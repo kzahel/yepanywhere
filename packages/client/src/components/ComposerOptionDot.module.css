@@ -37,14 +37,6 @@
   background: var(--provider-codex);
 }
 
-.provider-option-dot.provider-gemini {
-  background: var(--provider-gemini);
-}
-
-.provider-option-dot.provider-gemini-acp {
-  background: var(--provider-gemini);
-}
-
 .provider-option-dot.provider-antigravity {
   background: var(--provider-gemini);
 }

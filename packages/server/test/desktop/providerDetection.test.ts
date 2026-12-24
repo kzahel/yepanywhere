@@ -56,7 +56,7 @@ describe("desktop provider application detection", () => {
 
   it("does not treat unrelated provider data as Claude or Codex", () => {
     expect(
-      detectDesktopProviderApplication("gemini", {
+      detectDesktopProviderApplication("grok", {
         exists: () => true,
       }),
     ).toBe(false);

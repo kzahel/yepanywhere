@@ -246,8 +246,8 @@ describe("tokenCostUsd", () => {
   it("ignores a long-context flag for a provider with no tier", () => {
     const classes = { ...noTokens, freshInputTokens: 1_000_000 };
     expect(
-      tokenCostUsd(classes, prices, { provider: "gemini", longContext: true }),
-    ).toBe(tokenCostUsd(classes, prices, { provider: "gemini" }));
+      tokenCostUsd(classes, prices, { provider: "grok", longContext: true }),
+    ).toBe(tokenCostUsd(classes, prices, { provider: "grok" }));
   });
 });
 

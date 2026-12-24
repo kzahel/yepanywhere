@@ -80,7 +80,6 @@ it("matches cold discovery for new threads in a shared date directory and defers
   function owner(label: string) {
     const scanner = new ProjectScanner({
       projectsDir: join(root, "claude"),
-      enableGemini: false,
       codexSessionsDir: sessionsDir,
       eventBus: bus,
     });

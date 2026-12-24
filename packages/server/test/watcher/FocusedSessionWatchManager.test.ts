@@ -65,9 +65,6 @@ describe("FocusedSessionWatchManager", () => {
         codexScanner: {
           getSessionsForProject: async () => [],
         },
-        geminiScanner: {
-          getSessionsForProject: async () => [],
-        },
         debounceMs: 200,
       });
       const internals = manager as unknown as {
@@ -143,9 +140,6 @@ describe("FocusedSessionWatchManager", () => {
         codexScanner: {
           getSessionsForProject: async () => [],
         },
-        geminiScanner: {
-          getSessionsForProject: async () => [],
-        },
         pollMs: 100,
         debounceMs: 30,
       });
@@ -208,7 +202,6 @@ describe("FocusedSessionWatchManager", () => {
         getOrCreateProject: async () => project,
       },
       codexScanner: { getSessionsForProject: async () => [] },
-      geminiScanner: { getSessionsForProject: async () => [] },
       pollMs: 100,
       debounceMs: 30,
     });
@@ -264,7 +257,6 @@ describe("FocusedSessionWatchManager", () => {
         getOrCreateProject: async () => null,
       },
       codexScanner: { getSessionsForProject: async () => [] },
-      geminiScanner: { getSessionsForProject: async () => [] },
       resolveStoredSessionFile: async ({ sessionId }) => ({
         filePath: join(root, sessionId),
         provider: "claude",
@@ -325,7 +317,6 @@ describe("FocusedSessionWatchManager", () => {
         getOrCreateProject: async () => project,
       },
       codexScanner: { getSessionsForProject: async () => [] },
-      geminiScanner: { getSessionsForProject: async () => [] },
     });
     const internals = manager as unknown as {
       directoryWatches: Map<string, unknown>;
@@ -380,9 +371,6 @@ describe("FocusedSessionWatchManager", () => {
         getOrCreateProject: async () => project,
       },
       codexScanner,
-      geminiScanner: {
-        getSessionsForProject: async () => [],
-      },
       pollMs: 100,
       debounceMs: 30,
     });

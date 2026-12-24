@@ -201,6 +201,39 @@ describe("ServerSettingsService", () => {
     });
   });
 
+  it("drops choices saved for a removed provider and keeps the rest", async () => {
+    await fs.writeFile(
+      path.join(testDir, "server-settings.json"),
+      JSON.stringify({
+        version: 2,
+        settings: {
+          serviceWorkerEnabled: false,
+          newSessionDefaults: {
+            provider: "gemini",
+            permissionMode: "plan",
+            providers: {
+              gemini: { model: "old" },
+              codex: { model: "gpt-5.5" },
+            },
+          },
+          clientDefaults: {
+            steerNowDefaultByProvider: { gemini: true, codex: false },
+          },
+        },
+      }),
+    );
+    const service = new ServerSettingsService({ dataDir: testDir });
+    await service.initialize();
+    expect(service.getSetting("newSessionDefaults")).toEqual({
+      permissionMode: "plan",
+      providers: { codex: { model: "gpt-5.5" } },
+    });
+    expect(
+      service.getSetting("clientDefaults")?.steerNowDefaultByProvider,
+    ).toEqual({ codex: false });
+    expect(service.getSetting("serviceWorkerEnabled")).toBe(false);
+  });
+
   it("makes retired automation enablement inert without changing other settings", async () => {
     await fs.writeFile(
       path.join(testDir, "server-settings.json"),

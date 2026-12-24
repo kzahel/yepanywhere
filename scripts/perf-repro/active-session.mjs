@@ -513,7 +513,6 @@ function serverEnv(w) {
       [codexStore, path.join(world, "codex-sessions")].find((dir) =>
         existsSync(dir),
       ) ?? empty,
-    GEMINI_SESSIONS_DIR: empty,
     GROK_SESSIONS_DIR: empty,
     PI_SESSIONS_DIR: empty,
     CLIENT_DIST_PATH: path.resolve(

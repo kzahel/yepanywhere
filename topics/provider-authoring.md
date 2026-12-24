@@ -51,7 +51,7 @@ as real authoring friction is found, rather than duplicating the schemas.
 1. **Live session** (running turns): implement `AgentProvider`
    (`sdk/providers/types.ts:191`) — install/auth checks, `startSession`
    yielding an `AsyncIterableIterator` of messages, a send `queue`, and `abort`.
-   Existing impls: `sdk/providers/{claude,codex,codex-oss,gemini,gemini-acp,opencode,grok-acp,pi}.ts`.
+   Existing impls: `sdk/providers/{claude,codex,codex-oss,antigravity,opencode,grok-acp,pi}.ts`.
 2. **Persisted reader** (reload from disk): a `sessions/<provider>-reader.ts`
    that reads the provider's stored format and produces the same normalized
    `Message` objects the live path yields. Existing: `codex-reader.ts`,

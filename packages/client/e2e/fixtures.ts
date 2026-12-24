@@ -83,7 +83,6 @@ interface E2EPaths {
   testDir: string;
   claudeSessionsDir: string;
   codexSessionsDir: string;
-  geminiSessionsDir: string;
   dataDir: string;
 }
 
@@ -107,9 +106,6 @@ export const e2ePaths = {
   },
   get codexSessionsDir() {
     return getTestPaths().codexSessionsDir;
-  },
-  get geminiSessionsDir() {
-    return getTestPaths().geminiSessionsDir;
   },
   get dataDir() {
     return getTestPaths().dataDir;

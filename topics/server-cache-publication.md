@@ -7,8 +7,7 @@
 Topic: server-cache-publication-safety
 
 Status: Accepted correctness contract; the first transcript, discovery-index,
-summary-index, project-snapshot, and Gemini mapping owners landed on
-2026-08-24. Remaining audited surfaces are tracked in
+summary-index, and project-snapshot owners landed on 2026-08-24. Remaining audited surfaces are tracked in
 [`docs/tactical/116-server-cache-concurrency-safety.md`](../docs/tactical/116-server-cache-concurrency-safety.md).
 
 See also:
@@ -104,17 +103,6 @@ unsubscribes observations, rejects new scans, drops the queued disposable
 snapshot and awaits the active writer. A scan already in flight may finish for
 its caller but cannot schedule persistence after close. No snapshot filesystem
 work remains after disposal resolves, so its app-data directory can be removed.
-
-### Gemini project mapping
-
-The Gemini hash-to-project map is durable identity-adjacent state rather than
-a disposable performance cache. One initial load is shared. `set`, `remove`,
-`clean`, and explicit `save` operations run through one mutation tail; each
-operation builds a private candidate, persists it atomically, and publishes it
-to memory only after the rename succeeds. Reads wait for mutations already in
-the tail. A persistence failure rejects the originating mutation, leaves the
-last accepted map in memory and on disk, and does not prevent a later mutation
-from retrying.
 
 ## Required deterministic tests
 

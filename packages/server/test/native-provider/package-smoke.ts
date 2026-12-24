@@ -78,7 +78,6 @@ async function profile(label: string, inputs: NodeJS.ProcessEnv = {}) {
       dataDir: join(home, "ya"),
       claudeSessionsDir: join(home, "claude", "projects"),
       codexSessionsDir: join(home, "codex", "sessions"),
-      geminiSessionsDir: join(home, ".gemini", "tmp"),
     };
     // A small platform allowlist also excludes arbitrary inherited credentials,
     // package-manager hooks and proxies. The shared scrubber owns all profile roots.

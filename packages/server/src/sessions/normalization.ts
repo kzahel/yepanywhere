@@ -13,9 +13,6 @@ import type {
   CodexSessionEntry,
   CodexUserTurnMessageProvenance,
   CodexWebSearchCallPayload,
-  GeminiAssistantMessage,
-  GeminiSessionMessage,
-  GeminiUserMessage,
   OpenCodeSessionEntry,
   OpenCodeStoredPart,
 } from "@yep-anywhere/shared";
@@ -23,7 +20,6 @@ import {
   CODEX_TOOL_CORRELATION_FIELD,
   createCodexToolCorrelation,
   getCodexResponseItemTurnId,
-  getGeminiUserMessageText,
   mcpAppToolCallFromCodexItem,
   normalizeCodexAsyncUserInputQuestions,
 } from "@yep-anywhere/shared";
@@ -55,7 +51,6 @@ import { codexReasoningText } from "../codex/reasoning-text.js";
 import * as subagents from "../codex/subagentActivity.js";
 import { codexWebSearchBlock } from "../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../media/inlineImageData.js";
-import { normalizeGeminiTool } from "../sdk/providers/gemini-tools.js";
 import {
   normalizeOpenCodeTool,
   normalizeOpenCodeToolResult,
@@ -383,13 +378,6 @@ export function normalizeSession(
         ...summary,
         messages: stampTurnIndexes(
           convertCodexEntries(data.session.entries, summary.id),
-        ),
-      };
-    case "gemini":
-      return {
-        ...summary,
-        messages: stampTurnIndexes(
-          convertGeminiMessages(data.session.messages),
         ),
       };
     case "grok":
@@ -1953,103 +1941,6 @@ function convertCodexEventMsg(
     default:
       return null;
   }
-}
-
-// --- Gemini Conversion Logic ---
-
-function convertGeminiMessages(
-  sessionMessages: GeminiSessionMessage[],
-): Message[] {
-  const messages: Message[] = [];
-  for (const msg of sessionMessages) {
-    if (msg.type === "user") {
-      const userMsg = msg as GeminiUserMessage;
-      messages.push({
-        uuid: userMsg.id,
-        type: "user",
-        message: {
-          role: "user",
-          content: getGeminiUserMessageText(userMsg.content),
-        },
-        timestamp: userMsg.timestamp,
-      });
-    } else if (msg.type === "gemini") {
-      const assistantMsg = msg as GeminiAssistantMessage;
-      const content: ContentBlock[] = [];
-
-      if (assistantMsg.thoughts) {
-        for (const thought of assistantMsg.thoughts) {
-          content.push({
-            type: "thinking",
-            thinking: `${thought.subject}: ${thought.description}`,
-          });
-        }
-      }
-
-      if (assistantMsg.content) {
-        content.push({
-          type: "text",
-          text: assistantMsg.content,
-        });
-      }
-
-      if (assistantMsg.toolCalls) {
-        for (const toolCall of assistantMsg.toolCalls) {
-          const { name, input } = normalizeGeminiTool(
-            toolCall.name,
-            toolCall.args,
-          );
-          content.push({
-            type: "tool_use",
-            id: toolCall.id,
-            name,
-            input,
-          });
-        }
-      }
-
-      messages.push({
-        uuid: assistantMsg.id,
-        type: "assistant",
-        message: {
-          role: "assistant",
-          content,
-        },
-        timestamp: assistantMsg.timestamp,
-      });
-
-      if (assistantMsg.toolCalls) {
-        for (const toolCall of assistantMsg.toolCalls) {
-          if (toolCall.result && toolCall.result.length > 0) {
-            for (const result of toolCall.result) {
-              const toolUseResult = {
-                tool_use_id: result.functionResponse.id,
-                content: result.functionResponse.response.output,
-              };
-              messages.push({
-                uuid: `${assistantMsg.id}-result-${result.functionResponse.id}`,
-                type: "user",
-                message: {
-                  role: "user",
-                  content: [
-                    {
-                      type: "tool_result",
-                      ...toolUseResult,
-                      ...(toolCall.status === "error"
-                        ? { is_error: true }
-                        : {}),
-                    },
-                  ],
-                },
-                timestamp: toolCall.timestamp ?? assistantMsg.timestamp,
-              });
-            }
-          }
-        }
-      }
-    }
-  }
-  return messages;
 }
 
 // --- OpenCode Conversion Logic ---

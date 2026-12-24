@@ -179,7 +179,6 @@ function nodeEnvironment(node, ui) {
     CODEX_HOME: directory(providers, "codex"),
     GEMINI_CLI_HOME: directory(providers, "gemini-home"),
     GEMINI_HOME: directory(providers, "gemini-home", ".gemini"),
-    GEMINI_SESSIONS_DIR: directory(providers, "gemini-sessions"),
     PI_CODING_AGENT_DIR: directory(providers, "pi"),
     PI_SESSIONS_DIR: directory(providers, "pi", "sessions"),
     GROK_HOME: directory(providers, "grok"),
