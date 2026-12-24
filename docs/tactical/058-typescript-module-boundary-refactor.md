@@ -435,6 +435,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.13 | Not started | Claude helper sessions and session object | Move the recap, fork-summary and prompt-cache keepalive helper queries behind a provider host, then give the live Claude session its own object, as plan 186 did for Codex. | Write a plan doc first. `ClaudeGatewayProvider` and `ClaudeOllamaProvider` override protected hooks (`getEnv`, `getSettings`, `getDisallowedTools`, `getSystemPrompt`, `sessionEnvironment`, `normalizeSupportedModels`), so moved code must reach them through the provider at call time, with a Gateway test per slice. Tier 3. |
 | 4.14 | Done 2026-11-11 | Provider instruction assembly and interpretation | Move Claude session system-prompt assembly to `claude-system-prompt.ts` and Codex developer-message/text interpretation to `codex/instruction-messages.ts`, preparing native Agent API bootstrap routing. | Move-only prerequisite. Claude reaches subclass `getSystemPrompt` through an explicit callback; sandbox and content-filter behavior stay unchanged. `claude.ts` 2,469 -> 2,455; `sessions/normalization.ts` 2,451 -> 2,438. Tier 1/2, Claude/Codex provider and native tests, Gateway/Ollama native cases and the two native browser cases. Full browser Tier 3 is replaced by the owned native browser/live-history checks because no React or transport boundary moves. |
 | 4.15 | Done 2026-11-23 | Provider Host proxy queue, snapshots and worker protocol | Move `HostedMessageQueue` to `hosted-message-queue.ts` and the activity/retention snapshot revival to `hosted-provider-snapshots.ts` from `provider-runtime-host.ts`, and the worker protocol interfaces (ready metadata, start hooks and result, owner options, attached state) from `provider-session-owner.ts` to `provider-session-protocol.ts`. | Move-only prerequisite for plan 195 step 9, which changes the queue, the retention revival and the protocol shapes for a hosted Antigravity owner. `provider-runtime-host.ts` 2,066 -> 1,950; `provider-session-owner.ts` 1,528 -> 1,433, under the threshold, so its entry is retired. The host's budget is recorded by step 9's commit, after its wiring. `provider-runtime-fake.ts` imports the start hooks from the new module. Tier 1 plus the provider-host and owner tests.
+| 4.16 | Done 2026-12-24 | Codex agent mappings | Move the spawn-call collector, the mapping cache record, its anchors, digest and end-of-file check, and the leaf-ordinal check from `sessions/codex-reader.ts` into `sessions/codex-agent-mappings.ts`. | 181 lines, stateless. The per-session mapping cache, its listeners and the reads that fill it stay in `CodexSessionReader`. `codex-reader.ts` 3,531 -> 3,366. Move-only, Codex provider row of the tripwire matrix. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -499,6 +500,36 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 4.16 — Codex agent mappings (Landed 2026-12-24, this commit)
+
+Moved from `packages/server/src/sessions/codex-reader.ts` to new
+`packages/server/src/sessions/codex-agent-mappings.ts`:
+- `CodexAgentMapping`, `CodexAgentMappingCache`, `codexMappingAnchors`,
+  `CodexAgentMappingCollector`, `agentMappingDigest`,
+  `collectCodexAgentMappings`, `validateContiguousCodexOrdinals`.
+- `verifyMappingCache`, a private method that never read `this`, now a
+  function.
+Signature conversions: none.
+Behavior changes:
+- None. No Codex-facing type, protocol or version marker changes, so the
+  version bump audit does not apply.
+Verification:
+- Tier 1: shared build; server `tsc --noEmit`; Biome lint and format on the
+  changed files; `git diff --check`; `--color-moved` review, where the only
+  non-move lines are imports, `export` and the method-to-function header; the
+  Codex reader, child-session, summary-worker, identity, clone, conversation,
+  compact-tail and perf-budget tests through `run-with-safe-home.js` (659
+  passed, 2 skipped).
+- Tier 2: root `pnpm lint`, `pnpm format:check` and `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  slices 4.16-4.18 before they merge.
+- `codex-reader.ts` 3,531 -> 3,366 lines. No function-complexity or
+  double-cast entry changes: the reader has neither.
+Follow-ups recorded:
+- `validateContiguousCodexOrdinals` checks rollout ordinals, not mappings. Its
+  only users pass it as a callback to `codex-entry-ingestion.ts`, which would
+  be its better home; calling it there directly would drop the callback.
 
 ### Slice 1.9c — Relay Subscriptions (Landed 2026-12-24, this commit)
 
