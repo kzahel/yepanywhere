@@ -109,7 +109,9 @@ export async function listenerStillRunning(
   return processIdentity(identity.pid).then(
     (info) => info.start === identity.start,
     (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return false;
+      // The process can disappear before the open (ENOENT) or, once the file
+      // is open, during the read (ESRCH).
+      if (error.code === "ENOENT" || error.code === "ESRCH") return false;
       throw error;
     },
   );
