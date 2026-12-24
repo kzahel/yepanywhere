@@ -173,7 +173,7 @@ export function sameAntigravitySplit(
  * read from a file other than the one the boundary pins is no part of that
  * owner's history, so none of it is kept.
  */
-export function throughAntigravityBoundary(
+function throughAntigravityBoundary(
   conversationId: string,
   window: AntigravityLogWindow,
   boundary: AntigravityLogBoundary,

@@ -62,7 +62,7 @@ const inventory = z.strictObject({
 export type TemplateManifest = z.infer<typeof manifest>;
 type FileEntry = z.infer<typeof contribution>;
 type OverrideEntry = z.infer<typeof override>;
-export interface TemplateFile {
+interface TemplateFile {
   content: Buffer;
   executable: boolean;
   sources: string[];

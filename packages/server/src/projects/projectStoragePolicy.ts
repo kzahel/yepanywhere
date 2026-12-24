@@ -271,7 +271,7 @@ async function removeTransitionJournal(filePath: string): Promise<void> {
   await syncDirectory(dirname(filePath));
 }
 
-export function projectStorageKey(projectPath: string): string {
+function projectStorageKey(projectPath: string): string {
   return createHash("sha256")
     .update(resolve(projectPath))
     .digest("hex")

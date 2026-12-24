@@ -15,7 +15,7 @@ import { getCodexAsyncAgentMessageItem } from "./normalization.js";
 import { readCodexSessionMeta } from "./codex-rollout-lineage.js";
 
 type QuestionSummary = NonNullable<AppSessionSummary["asyncQuestions"]>;
-export const CODEX_QUESTION_PREVIEW_BYTES = 2 * 1024 * 1024;
+const CODEX_QUESTION_PREVIEW_BYTES = 2 * 1024 * 1024;
 const MAX_QUESTIONS = 128;
 const MAX_TURN_AGE = 32;
 const previews = new SourceVersionedSingleFlight<string, QuestionSummary>({

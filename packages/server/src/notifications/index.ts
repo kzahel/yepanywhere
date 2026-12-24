@@ -1,7 +1,1 @@
-export {
-  NotificationService,
-  type NotificationServiceOptions,
-  type NotificationState,
-  type LastSeenEntry,
-  type SessionSeenEvent,
-} from "./NotificationService.js";
+export { NotificationService } from "./NotificationService.js";

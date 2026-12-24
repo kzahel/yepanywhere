@@ -43,7 +43,6 @@ import {
 
 export const CODEX_SESSIONS_DIR =
   process.env.CODEX_SESSIONS_DIR ?? getDefaultCodexSessionsDir();
-export const CODEX_DIR = process.env.CODEX_HOME ?? join(homedir(), ".codex");
 
 export function getDefaultCodexHomeDir(): string {
   return process.env.CODEX_HOME ?? join(homedir(), ".codex");
@@ -548,9 +547,6 @@ export class CodexSessionScanner {
     getLogger().debug(payload, "CODEX_SCANNER: scan complete");
   }
 }
-
-// Singleton for convenience
-export const codexSessionScanner = new CodexSessionScanner();
 
 function createCodexScannerMetrics(sessionsDir: string): CodexScannerMetrics {
   return {

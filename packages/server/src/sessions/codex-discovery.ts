@@ -16,7 +16,7 @@ import {
 import { isZstdJsonlSupported, readFirstLine } from "../utils/jsonl.js";
 import type { CodexSessionFile } from "./codex-shared-scan-cache.js";
 
-export const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
+const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
 
 /**
  * Raise when `childDisplayMetadata` reads more of a child's header, so
@@ -484,6 +484,7 @@ function nativeParentThreadId(
   return direct && nested && direct !== nested ? null : (direct ?? nested);
 }
 
+/** @public Loaded by `scripts/perf-repro/codex-complete-read-fallbacks.mjs`. */
 export function isSubagentSessionMeta(
   meta: Partial<CodexSessionMetaEntry["payload"]>,
 ): boolean {

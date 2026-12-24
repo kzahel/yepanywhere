@@ -24,7 +24,7 @@ import {
   SessionRelationshipPages,
 } from "./session-relationship-pages.js";
 
-export const relationshipPageQuery = z.object({
+const relationshipPageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z.string().min(40).max(1024).optional(),
   direction: z.enum(["incoming", "outgoing", "both"]).optional(),

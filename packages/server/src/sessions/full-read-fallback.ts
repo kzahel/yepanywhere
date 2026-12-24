@@ -12,7 +12,7 @@ import type { CurrentBranchUnknown, CurrentBranchWalk } from "./types.js";
  */
 
 /** Reading this much whole costs about what a window costs. */
-export const SMALL_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
+const SMALL_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 
 export type ClaudeFullReadReason =
   /** The transcript cache has no byte budget, so no index can be kept. */

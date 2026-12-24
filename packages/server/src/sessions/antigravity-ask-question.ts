@@ -1,6 +1,6 @@
 import { isRecord } from "@yep-anywhere/shared";
 
-export interface AntigravityAskQuestionOption {
+interface AntigravityAskQuestionOption {
   label: string;
   description: string;
 }
@@ -16,11 +16,6 @@ export interface AntigravityAskQuestionItem {
 
 export interface AntigravityNormalizedAskQuestionInput {
   questions: AntigravityAskQuestionItem[];
-}
-
-export interface AntigravityAskQuestionResult {
-  questions: AntigravityAskQuestionItem[];
-  answers: Record<string, string | string[]>;
 }
 
 export interface AntigravityAskQuestionOutcome {

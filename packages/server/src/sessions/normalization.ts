@@ -128,7 +128,7 @@ function tagCodexMessageSourceId(message: Message, sourceId: string): void {
  * re-reads the same rollout and must recognize a message it already has.
  * Plain-rollout reads carry a byte offset, ordinal reads their ordinal.
  */
-export function getCodexMessageSourceId(message: Message): string | undefined {
+function getCodexMessageSourceId(message: Message): string | undefined {
   return (message as MessageWithCodexSourceId)[CODEX_MESSAGE_SOURCE_ID];
 }
 

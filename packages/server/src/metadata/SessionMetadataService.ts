@@ -196,11 +196,6 @@ export interface SessionMetadata {
   transcriptProjectId?: UrlProjectId;
 }
 
-export interface SessionMetadataState {
-  /** Map of sessionId -> metadata */
-  sessions: Record<string, SessionMetadata>;
-}
-
 const MAX_RECAP_MESSAGES_PER_SESSION = 200;
 const MAX_SYNTHETIC_DONE_MESSAGES_PER_SESSION = 200;
 const MAX_CACHE_MISS_BILLING_EVENTS_PER_SESSION = 100;

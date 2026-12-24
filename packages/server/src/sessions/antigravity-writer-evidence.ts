@@ -40,7 +40,7 @@ const LOG = new RegExp(
  * the page only: its events carry absolute paths and the root watcher
  * reports the same files.
  */
-export function antigravityWriteEvidence(
+function antigravityWriteEvidence(
   event: FileChangeEvent,
 ): { scopeDir: string; id: string } | undefined {
   if (

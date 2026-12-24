@@ -118,7 +118,7 @@ function readRow(database: SqliteDatabase, sql: string) {
  * Bring an open cache database to the latest schema. Returns the reason when
  * it cannot be done in place and the file must be replaced by an empty one.
  */
-export function prepareCacheDatabase(
+function prepareCacheDatabase(
   database: SqliteDatabase,
   steps: readonly CacheSchemaStep[] = CACHE_SCHEMA_STEPS,
 ): string | undefined {

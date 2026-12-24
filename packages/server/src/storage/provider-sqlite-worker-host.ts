@@ -31,7 +31,7 @@ const SLOW_QUERY_MS = 250;
 
 const WORKER_URL = new URL("./provider-sqlite-worker.mjs", import.meta.url);
 
-export class ProviderSqliteWorkerError extends Error {
+class ProviderSqliteWorkerError extends Error {
   override name = "ProviderSqliteWorkerError";
   readonly code?: string;
 
@@ -41,7 +41,7 @@ export class ProviderSqliteWorkerError extends Error {
   }
 }
 
-export interface ProviderSqliteQueryRequest {
+interface ProviderSqliteQueryRequest {
   op: "query";
   path: string;
   sql: string;
@@ -57,7 +57,7 @@ export interface ProviderSqliteBatchStep {
   mode: "get" | "all";
 }
 
-export interface ProviderSqliteBatchQueryRequest {
+interface ProviderSqliteBatchQueryRequest {
   op: "batchQuery";
   path: string;
   steps: readonly ProviderSqliteBatchStep[];
@@ -65,21 +65,21 @@ export interface ProviderSqliteBatchQueryRequest {
   keepOpen?: boolean;
 }
 
-export interface ProviderSqliteAntigravityReadRowRequest {
+interface ProviderSqliteAntigravityReadRowRequest {
   op: "antigravity.readRow";
   databasePath: string;
   conversationId: string;
   keepOpen?: boolean;
 }
 
-export interface ProviderSqliteAntigravityReadAllRowsRequest {
+interface ProviderSqliteAntigravityReadAllRowsRequest {
   op: "antigravity.readAllRows";
   databasePath: string;
   limit: number;
   keepOpen?: boolean;
 }
 
-export interface ProviderSqliteAntigravityRelationshipRequest {
+interface ProviderSqliteAntigravityRelationshipRequest {
   op: "antigravity.readRelationshipSnapshot";
   databasePath: string;
   parentIds: readonly string[];

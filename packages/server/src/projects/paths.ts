@@ -82,7 +82,7 @@ export async function isProjectFolder(projectPath: string): Promise<boolean> {
 }
 
 /** The root directory where Claude stores project sessions */
-export const CLAUDE_DIR =
+const CLAUDE_DIR =
   process.env.CLAUDE_SESSIONS_DIR?.replace(
     new RegExp(`\\${sep}projects$`),
     "",
@@ -107,7 +107,7 @@ export const DETACHED_PROJECT_PATH = join(
   realTmpdir(),
   "yep-anywhere-no-project",
 );
-export const DETACHED_PROJECT_NAME = "No project";
+const DETACHED_PROJECT_NAME = "No project";
 
 /** Stable private workspace; never grants access to the shared detached root. */
 export function limitedDetachedProjectPath(username: string): string {
@@ -119,7 +119,7 @@ export function limitedDetachedProjectPath(username: string): string {
 }
 
 /** Root for Grok Build sessions (persistent across restarts, similar to Gemini/Codex) */
-export const GROK_DIR =
+const GROK_DIR =
   process.env.GROK_SESSIONS_DIR?.replace(new RegExp(`\\${sep}sessions$`), "") ??
   join(homedir(), ".grok");
 export const GROK_SESSIONS_DIR =
@@ -144,7 +144,7 @@ export function grokSessionMediaRoots(
 }
 
 /** Root for pi sessions (append-only JSONL, persistent across restarts) */
-export const PI_DIR =
+const PI_DIR =
   process.env.PI_SESSIONS_DIR?.replace(new RegExp(`\\${sep}sessions$`), "") ??
   join(homedir(), ".pi", "agent");
 export const PI_SESSIONS_DIR =

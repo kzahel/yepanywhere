@@ -15,9 +15,7 @@ import type { ProviderSessionWatcherSpec } from "../watcher/ProviderSessionWatch
  * Codex's own thread index beside a conventional `sessions/` root. An explicit
  * SQLite-home override is not borrowed: it may belong to a different scope.
  */
-export function codexStateDatabasePath(
-  sessionsDir: string,
-): string | undefined {
+function codexStateDatabasePath(sessionsDir: string): string | undefined {
   return basename(sessionsDir).toLowerCase() === "sessions"
     ? join(dirname(sessionsDir), "state_5.sqlite")
     : undefined;

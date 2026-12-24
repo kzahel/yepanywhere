@@ -1,11 +1,11 @@
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { SessionSummary } from "../supervisor/types.js";
 
-export type SummaryParserWorkerProvider = "claude" | "codex";
+type SummaryParserWorkerProvider = "claude" | "codex";
 
 export type SummaryParserWorkerMode = "off" | "on" | "required";
 
-export type SummaryParserResponseStatus = "ok" | "empty" | "error";
+type SummaryParserResponseStatus = "ok" | "empty" | "error";
 
 export type SummaryParserClientStatus =
   | SummaryParserResponseStatus
@@ -14,18 +14,18 @@ export type SummaryParserClientStatus =
   | "crash"
   | "protocol_error";
 
-export interface SummaryParserWorkerFileStats {
+interface SummaryParserWorkerFileStats {
   size: number;
   mtimeMs: number;
   mtimeIso?: string;
 }
 
-export interface SummaryParserContextWindowHints {
+interface SummaryParserContextWindowHints {
   byModelProvider?: Record<string, number>;
   defaultContextWindow?: number;
 }
 
-export interface SummaryParserWorkerSourceHints {
+interface SummaryParserWorkerSourceHints {
   claude?: {
     sessionDir?: string;
     localModelProvider?: "claude-gateway" | "claude-ollama";
@@ -104,10 +104,6 @@ export interface SummaryParserWorkerReady {
   pid: number;
   nodeVersion: string;
 }
-
-export type SummaryParserWorkerMessage =
-  | SummaryParserWorkerReady
-  | SummaryParserWorkerResponse;
 
 export interface SummaryParserClientEvent {
   event: "summary_parser_worker_fallback" | "summary_parser_worker_result";

@@ -36,7 +36,7 @@ import {
  */
 
 /** A page's own bytes; the first record or tool group may extend past it. */
-export const ANTIGRAVITY_LOG_PAGE_BYTES = 4 * 1024 * 1024;
+const ANTIGRAVITY_LOG_PAGE_BYTES = 4 * 1024 * 1024;
 const ATTEMPTS = 3;
 const LOG_READ_SLOW_MS = 250;
 
@@ -53,7 +53,7 @@ export type AntigravityLogWindowRequest =
   | { kind: "head" };
 
 /** Why a page omitted earlier records. */
-export type AntigravityLogCut = "compactions" | "bytes";
+type AntigravityLogCut = "compactions" | "bytes";
 
 export type AntigravityLogWindow =
   | {

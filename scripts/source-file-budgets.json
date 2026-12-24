@@ -70,7 +70,7 @@
       "maxLines": 2385
     },
     "packages/server/src/projects/projectWorktreeSubscriptionManager.ts": {
-      "maxLines": 1741
+      "maxLines": 1735
     },
     "packages/server/src/review/ReviewCommentService.ts": {
       "maxLines": 1646

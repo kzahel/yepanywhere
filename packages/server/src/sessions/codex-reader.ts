@@ -251,7 +251,7 @@ function trimCodexFullSummaryCache(): void {
   }
 }
 
-export type CodexSessionReaderScanCacheStatus = "hit" | "in-flight" | "miss";
+type CodexSessionReaderScanCacheStatus = "hit" | "in-flight" | "miss";
 
 export interface CodexSessionReaderScanMetrics {
   sessionsDir: string;

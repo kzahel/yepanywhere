@@ -50,7 +50,7 @@ const hashPattern = /^[a-f0-9]{64}$/;
  * Each operation copies its files into a sealed bundle, so its bytes are
  * bounded per operation. There is no profile-wide total (plan 189 step 1).
  */
-export const MAX_OPERATION_ATTACHMENT_BYTES = 2 * 1024 ** 3;
+const MAX_OPERATION_ATTACHMENT_BYTES = 2 * 1024 ** 3;
 function exceedsOperationBytes(files: readonly { size: number }[]): boolean {
   return (
     files.reduce((sum, file) => sum + file.size, 0) >

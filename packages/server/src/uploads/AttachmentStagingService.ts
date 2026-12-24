@@ -21,7 +21,7 @@ import {
 } from "./manager.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
-export const DEFAULT_DRAFT_STAGING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_DRAFT_STAGING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface StagingIndexFile {
   version: 1;

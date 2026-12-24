@@ -53,7 +53,7 @@ export function sessionOwnershipAfterProcess(process: {
 }
 
 /** Which kind of answer a waiting session needs: a tool approval or a user question. */
-export function pendingInputTypeFromProcess(
+function pendingInputTypeFromProcess(
   process: SessionRuntimeProcess | undefined,
 ): PendingInputType | undefined {
   const request = process?.getPendingInputRequest();

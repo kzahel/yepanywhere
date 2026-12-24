@@ -73,7 +73,7 @@ export interface AntigravityChildStatus {
   lastModifiedMs?: number;
 }
 
-export interface AntigravityActiveDirectChild {
+interface AntigravityActiveDirectChild {
   conversationId: string;
   title?: string;
   agentName?: string;

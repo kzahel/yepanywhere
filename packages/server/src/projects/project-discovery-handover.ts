@@ -15,7 +15,7 @@ type Family = ProjectDiscoveryObservation["roots"][number]["family"];
  */
 export type EnumerationCoverage = "covered" | "moved" | "unobserved";
 
-export type ProjectHandoverKind = "first-observed" | "changed";
+type ProjectHandoverKind = "first-observed" | "changed";
 
 export interface ProjectScanTiming {
   handover?: ProjectHandoverKind;

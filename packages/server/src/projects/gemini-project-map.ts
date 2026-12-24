@@ -1,16 +1,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { getDataDir } from "../config.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export const GEMINI_TMP_DIR =
   process.env.GEMINI_SESSIONS_DIR ?? join(homedir(), ".gemini", "tmp");
-export const GEMINI_DIR = GEMINI_TMP_DIR.replace(
-  new RegExp(`\\${sep}tmp$`),
-  "",
-);
 const LEGACY_PROJECT_MAP_FILE = join(GEMINI_TMP_DIR, "project-map.json");
 // YA-owned lookup state must not generate atomic-write events inside the
 // provider's recursively watched store (Node 20 can race a removed temp file).
@@ -25,7 +21,7 @@ export function hashProjectPath(path: string): string {
   return createHash("sha256").update(path).digest("hex");
 }
 
-export interface ProjectMapData {
+interface ProjectMapData {
   // hash -> cwd
   [hash: string]: string;
 }

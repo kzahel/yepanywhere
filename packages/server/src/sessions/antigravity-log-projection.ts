@@ -138,7 +138,7 @@ export type AntigravityLogRecord = {
  * `CANCELED` (`agy` 1.5.26): a call cut off when the turn stopped, such as
  * an `ask_question` nobody answered; its content is only "Step was canceled".
  */
-export type AntigravityResultStatus = "DONE" | "ERROR" | "RUNNING" | "CANCELED";
+type AntigravityResultStatus = "DONE" | "ERROR" | "RUNNING" | "CANCELED";
 
 type RecordType = AntigravityLogRecord["type"];
 interface Shape {

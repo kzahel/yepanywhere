@@ -63,7 +63,7 @@ interface ParseMetrics {
   maxLineLength: number;
 }
 
-export interface ClaudeSummaryStreamMetrics extends ParseMetrics {
+interface ClaudeSummaryStreamMetrics extends ParseMetrics {
   fileSize: number;
   parseMs: number;
   rssBefore: number;

@@ -153,20 +153,6 @@ export function projectProviderChildren(
   );
 }
 
-export function readerForProviderChildren(
-  project: Project,
-  deps: ProviderResolutionDeps,
-  provider?: ProviderName,
-  catalog?: ProviderProjectCatalog,
-): ISessionReader | undefined {
-  return getSessionSourceForProvider(
-    project,
-    deps,
-    provider ?? project.provider,
-    catalog,
-  )?.reader;
-}
-
 export async function attachProviderChildSessions<
   T extends {
     id: string;

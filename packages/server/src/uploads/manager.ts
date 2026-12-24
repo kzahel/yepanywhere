@@ -7,7 +7,7 @@ import { getDataDir } from "../config.js";
 import { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 
 /** Legacy root directory for uploads (kept for old files during transition). */
-export const UPLOADS_DIR = join(getDataDir(), "uploads");
+const UPLOADS_DIR = join(getDataDir(), "uploads");
 const ATTACHMENTS_DIR_NAME = "attachments";
 
 /**
@@ -120,13 +120,6 @@ export function resolveUploadStoragePath(
     return null;
   }
   return resolved;
-}
-
-export function getProjectAttachmentDir(
-  projectPath: string,
-  sessionId: string,
-): string {
-  return join(projectPath, ".yep", ATTACHMENTS_DIR_NAME, sessionId);
 }
 
 export function getLegacyProjectAttachmentDir(

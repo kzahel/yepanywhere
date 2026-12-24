@@ -12,7 +12,7 @@ import { ForkSettingsPersistenceError } from "../supervisor/Supervisor.js";
 import type { EventBus } from "../watcher/index.js";
 
 /** The sandbox a launched session records for later resumes. */
-export interface LaunchSandboxRecord {
+interface LaunchSandboxRecord {
   level: SessionSandboxLevel;
   networkFirewall?: boolean;
   stateKey?: string;

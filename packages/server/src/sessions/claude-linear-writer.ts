@@ -27,7 +27,7 @@ export interface ClaudeAppendRow {
   offset: number;
   info: TranscriptLineInfo;
 }
-export interface ClaudeQueuedFact {
+interface ClaudeQueuedFact {
   record: ClaudeRecordRef;
   position?: number;
 }

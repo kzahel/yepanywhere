@@ -12,7 +12,7 @@ import { iterateJsonlLineRecords, readFirstLine } from "../utils/jsonl.js";
 
 const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
 
-export interface CodexRolloutLineageSegment {
+interface CodexRolloutLineageSegment {
   rolloutId: string;
   filePath: string;
   startOrdinal: number;
@@ -42,7 +42,7 @@ export type ResolveCodexRolloutPath = (
   rolloutId: string,
 ) => Promise<string | null>;
 
-export class CodexRolloutLineageError extends Error {
+class CodexRolloutLineageError extends Error {
   constructor(sessionId: string, detail: string) {
     super(`Invalid Codex rollout lineage for ${sessionId}: ${detail}`);
     this.name = "CodexRolloutLineageError";

@@ -138,7 +138,7 @@ relying on the current `~/.claude.json` assumption.
 
 ### Session discovery and binding
 
-`CLAUDE_PROJECTS_DIR` in `projects/paths.ts` and `CODEX_DIR` in
+`CLAUDE_PROJECTS_DIR` in `projects/paths.ts` and `CODEX_SESSIONS_DIR` in
 `projects/codex-scanner.ts` are module constants evaluated at import. They
 become lists of roots derived from settings, refreshed when the profile list
 changes without a server restart. Roots are deduplicated by directory

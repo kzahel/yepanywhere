@@ -20,7 +20,7 @@ import {
 } from "./transcript-tail.js";
 
 export const PI_SMALL_TRANSCRIPT_BYTES = 256 * 1024;
-export const PI_WINDOW_BYTES = 8 * 1024 * 1024;
+const PI_WINDOW_BYTES = 8 * 1024 * 1024;
 const PI_WINDOW_RECORDS = 8192;
 
 export function piSourceVersion(stats: {

@@ -25,7 +25,7 @@ export type SessionRelationshipType =
 export type RelationshipResource =
   | { kind: "session"; serverId: string; sessionId: string }
   | { kind: "native"; serverId: string; native: NativeSessionRef };
-export type RelationshipTrust =
+type RelationshipTrust =
   | "local-authenticated"
   | "peer-attested"
   | "provider-observed"

@@ -78,7 +78,7 @@ export interface FileWatcherChangeHints {
 }
 
 export type FileWatcherRescanReason = "fallback" | "periodic";
-export type FileWatcherBackoffReason =
+type FileWatcherBackoffReason =
   | "disabled"
   | "overlap"
   | "recovered"

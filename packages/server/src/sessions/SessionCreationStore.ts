@@ -64,7 +64,7 @@ export type CreationContext = {
     | { kind: "unknown"; reason: "legacy-project-queue" }
     | { kind: "internal"; reason: "recap" | "retitle" | "fork-summary" };
 };
-export interface CreationCopySnapshot {
+interface CreationCopySnapshot {
   kind: "fork" | "clone";
   sourceSessionId: string;
   source: ProviderForkSource;

@@ -177,7 +177,7 @@ interface OpenCodeExport {
  * @param storageDir - The OpenCode storage directory (default: ~/.local/share/opencode/storage)
  * @returns The OpenCode project ID, or null if not found
  */
-export async function findOpenCodeProjectId(
+async function findOpenCodeProjectId(
   projectPath: string,
   storageDir: string = OPENCODE_STORAGE_DIR,
 ): Promise<string | null> {

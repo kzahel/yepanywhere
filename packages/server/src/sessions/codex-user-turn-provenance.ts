@@ -170,7 +170,7 @@ export function codexUserResponseText(
   ).trim();
 }
 
-export function isCodexStartupInstructionText(text: string): boolean {
+function isCodexStartupInstructionText(text: string): boolean {
   const trimmed = text.trimStart();
   return (
     CODEX_STARTUP_INSTRUCTIONS_RE.test(trimmed) &&
@@ -259,7 +259,7 @@ export function isCodexContextualUserResponse(
   return isCodexStartupInstructionText(codexUserResponseText(payload, ""));
 }
 
-export function isCodexVisibleProviderUserResponse(
+function isCodexVisibleProviderUserResponse(
   payload: CodexMessagePayload,
 ): boolean {
   const textBlocks = payload.content.filter(

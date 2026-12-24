@@ -2,7 +2,7 @@ import type { ProviderSqliteWorkerHost } from "../storage/provider-sqlite-worker
 import { queryCodexStateOffThread } from "./codex-thread-index.js";
 
 /** Positive locators only. Native child headers still prove scoped parentage. */
-export interface CodexSpawnLocator {
+interface CodexSpawnLocator {
   parentId: string;
   parentPath: string;
   childId: string | null;

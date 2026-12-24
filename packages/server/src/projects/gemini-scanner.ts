@@ -14,7 +14,6 @@ import { basename, join, relative, sep } from "node:path";
 import { parseGeminiSessionFile } from "@yep-anywhere/shared";
 import type { Project } from "../supervisor/types.js";
 import {
-  GEMINI_DIR,
   GEMINI_TMP_DIR,
   geminiProjectMap,
   hashProjectPath,
@@ -26,7 +25,7 @@ import {
 } from "./paths.js";
 
 // Re-export constants for compatibility
-export { GEMINI_DIR, GEMINI_TMP_DIR, hashProjectPath };
+export { GEMINI_TMP_DIR, hashProjectPath };
 
 interface GeminiSessionInfo {
   id: string;
@@ -419,6 +418,3 @@ export class GeminiSessionScanner {
     }
   }
 }
-
-// Singleton for convenience
-export const geminiSessionScanner = new GeminiSessionScanner();

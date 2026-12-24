@@ -1479,6 +1479,3 @@ export class ProjectScanner {
 
   private getProjectDirInfo = readClaudeProjectDirectory;
 }
-
-// Singleton for convenience
-export const projectScanner = new ProjectScanner();

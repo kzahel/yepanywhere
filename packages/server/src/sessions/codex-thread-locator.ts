@@ -21,7 +21,7 @@ const THREAD_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Why the native row did not answer; every reason means enumerate. */
-export type CodexThreadFallback =
+type CodexThreadFallback =
   | "unsupported-id"
   | "unavailable"
   | "missing-row"

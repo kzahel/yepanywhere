@@ -1,6 +1,6 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 
-export const PROVIDER_CATALOG_FAMILIES = [
+const PROVIDER_CATALOG_FAMILIES = [
   "claude",
   "codex",
   "gemini",
@@ -40,7 +40,7 @@ export function providerCatalogFamily(
   }
 }
 
-export function isProviderCatalogFamily(
+function isProviderCatalogFamily(
   value: unknown,
 ): value is ProviderCatalogFamily {
   return (PROVIDER_CATALOG_FAMILIES as readonly unknown[]).includes(value);

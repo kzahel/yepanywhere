@@ -42,7 +42,7 @@ export async function initializeLegacyMetadata(
   }
 }
 
-export async function importLegacyMetadata(
+async function importLegacyMetadata(
   legacyFilePath: string,
   database: SqliteDatabase,
   rows: SessionMetadataRows,

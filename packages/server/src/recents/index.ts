@@ -1,6 +1,1 @@
-export {
-  RecentsService,
-  type RecentEntry,
-  type RecentsServiceOptions,
-  type RecentsState,
-} from "./RecentsService.js";
+export { RecentsService } from "./RecentsService.js";

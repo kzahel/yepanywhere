@@ -66,7 +66,7 @@ export async function resolveAttachmentFile(
 }
 
 /** Expand a leading `~` the same way the project file APIs do. */
-export function expandUserHomePath(filePath: string): string {
+function expandUserHomePath(filePath: string): string {
   if (filePath === "~") {
     return homedir();
   }

@@ -213,12 +213,6 @@ export interface ProjectWorktreeSubscriptionManagerOptions {
   ) => Promise<ProjectWorktreeScan>;
 }
 
-const ALL_COVERAGE: GitWorktreeCoverage = {
-  tracked: true,
-  untracked: true,
-  ignored: true,
-};
-
 function isDotGitPath(path: string): boolean {
   return path.split("/").includes(".git");
 }
@@ -1738,4 +1732,4 @@ function isMissingPathError(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-export { ALL_COVERAGE, diffFiles, resolveGitMetadata };
+export { resolveGitMetadata };

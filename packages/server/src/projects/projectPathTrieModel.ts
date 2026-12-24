@@ -3,7 +3,7 @@ import { lstat } from "node:fs/promises";
 import { isAbsolute, normalize, sep } from "node:path";
 
 /** Estimated retained bytes per cached path component. */
-export const NODE_BASE_BYTES = 96;
+const NODE_BASE_BYTES = 96;
 
 /** What one directory-component edge is known to be. */
 export type NodeState = "absent" | "directory" | "file";
@@ -62,10 +62,7 @@ export interface ParsedCandidate {
   original: string;
 }
 
-export type WatchListener = (
-  event: string,
-  filename: string | Buffer | null,
-) => void;
+type WatchListener = (event: string, filename: string | Buffer | null) => void;
 
 export interface WatchObservation {
   absolutePath: string;
@@ -274,9 +271,7 @@ export function readDirectoryIdentitySync(path: string): string | undefined {
   }
 }
 
-export async function readDirectoryIdentity(
-  path: string,
-): Promise<string | null> {
+async function readDirectoryIdentity(path: string): Promise<string | null> {
   try {
     const stats = await lstat(path);
     return stats.isDirectory() ? `${stats.dev}:${stats.ino}` : null;

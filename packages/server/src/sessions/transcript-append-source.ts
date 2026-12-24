@@ -24,7 +24,7 @@ export interface AppendSourceSegment {
   path: string;
   end?: number;
 }
-export interface AppendSourceRecord<T> {
+interface AppendSourceRecord<T> {
   /** Index into the segments the batch was read from. */
   segment: number;
   /** Byte offset of the record's line in its segment. */
@@ -33,7 +33,7 @@ export interface AppendSourceRecord<T> {
   entry: T;
 }
 /** A record that was skipped: malformed, refused by `decode`, or too long. */
-export interface AppendSourceDiagnostic {
+interface AppendSourceDiagnostic {
   segment: number;
   offset: number;
   reason: string;

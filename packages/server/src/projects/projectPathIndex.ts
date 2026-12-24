@@ -31,7 +31,7 @@ import {
   subtreeContains,
 } from "./projectPathTrieModel.js";
 
-export type { PathIndexIo, ProjectPathCacheStats, ProjectPathIndexStats };
+export type { PathIndexIo, ProjectPathCacheStats };
 import {
   getDirectoryWatchIdentity,
   getDirectoryWatchStallGeneration,

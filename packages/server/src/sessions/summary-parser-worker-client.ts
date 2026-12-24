@@ -25,7 +25,7 @@ export interface SupportedSummaryParserWorkerEntrypoint {
   execArgv: string[];
 }
 
-export interface UnsupportedSummaryParserWorkerEntrypoint {
+interface UnsupportedSummaryParserWorkerEntrypoint {
   supported: false;
   runtime: RuntimeKind;
   reason: string;

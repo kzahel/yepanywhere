@@ -110,7 +110,7 @@ export interface CatalogIdentityProjection {
   conflicts: Readonly<SessionCatalogRow>[];
 }
 
-export const CATALOG_IDENTITY_CONFLICT_MESSAGE =
+const CATALOG_IDENTITY_CONFLICT_MESSAGE =
   "Some sessions could not be matched to their saved project folders. Other sessions are still available.";
 
 /** Existing catalogue uncertainty/error fields also describe withheld rows. */

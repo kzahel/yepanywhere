@@ -1,9 +1,8 @@
 /** Session seen state is canonical per-row SQLite data, shared across tabs. */
 import * as path from "node:path";
 import type { SqliteDatabase } from "../storage/sqlite.js";
-import type { EventBus, SessionSeenEvent } from "../watcher/EventBus.js";
+import type { EventBus } from "../watcher/EventBus.js";
 import { SessionLastSeen } from "./session-last-seen.js";
-export type { SessionSeenEvent };
 
 export interface LastSeenEntry {
   timestamp: string;

@@ -26,8 +26,6 @@ import {
   type ProjectCodeNameUpdate,
 } from "./ProjectCodeNameRegistry.js";
 
-export type { ProjectCodeNameMetadata } from "./ProjectCodeNameRegistry.js";
-
 export interface ProjectMetadata {
   /** The absolute path to the project directory */
   path: string;
@@ -52,13 +50,13 @@ export interface HiddenProjectMetadata {
   ownerUsername?: string;
 }
 
-export interface ProjectCaptionMetadata {
+interface ProjectCaptionMetadata {
   /** User-entered caption that overrides the README/manifest derivation. */
   caption: string;
   updatedAt: string;
 }
 
-export interface ProjectNameMetadata {
+interface ProjectNameMetadata {
   /** User-chosen name that replaces the path's last component. */
   name: string;
   updatedAt: string;

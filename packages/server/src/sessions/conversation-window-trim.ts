@@ -47,7 +47,7 @@ interface FilenameSeeds {
  * opened. The client can also pair a trimmed Codex call, so correctness does
  * not depend on how long that read took.
  */
-export const LIVE_EDGE_MS = 120_000;
+const LIVE_EDGE_MS = 120_000;
 
 export interface TrimmedConversationWindow {
   messages: Message[];

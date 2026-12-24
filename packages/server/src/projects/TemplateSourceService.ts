@@ -115,9 +115,7 @@ export type TemplateSourceGit = (
  * rewrites, credential helpers, proxy and CA settings apply to neither call.
  * `emptyConfig` names an empty file standing in for the global config.
  */
-export function isolatedTemplateSourceGit(
-  emptyConfig: string,
-): TemplateSourceGit {
+function isolatedTemplateSourceGit(emptyConfig: string): TemplateSourceGit {
   return (args, options) =>
     execute("git", args, {
       ...options,

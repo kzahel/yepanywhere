@@ -161,7 +161,7 @@ export function mergeRecapMessages(
   return merged;
 }
 
-export function mergeSyntheticDoneMessages(
+function mergeSyntheticDoneMessages(
   messages: readonly Message[],
   doneMessages: readonly DurableSyntheticDoneMessage[],
 ): Message[] {
@@ -449,17 +449,6 @@ export function applyRecapOverlayToSummary<T extends SessionSummary>(
     ...summary,
     updatedAt: latest.timestamp,
     ...(lastAgentText ? { lastAgentText } : {}),
-  };
-}
-
-export function applyRecapOverlayToSession<T extends Session>(
-  session: T,
-  recaps: readonly DurableRecapMessage[],
-): T {
-  const summary = applyRecapOverlayToSummary(session, recaps);
-  return {
-    ...summary,
-    messages: mergeRecapMessages(session.messages, recaps),
   };
 }
 
