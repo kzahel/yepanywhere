@@ -1,36 +1,10 @@
 import { useSyncExternalStore } from "react";
 import {
   readMultiHostWorkspaceEnabled,
-  readMultiHostWorkspacePreferences,
-  setMultiHostWorkspaceEnabled,
-  setMultiHostWorkspaceHostIds,
   subscribeMultiHostWorkspaceEnabled,
-  subscribeMultiHostWorkspacePreferences,
 } from "../lib/multiHostWorkspacePreference";
 
-export {
-  MULTI_HOST_WORKSPACE_DEFAULT_HOST_LIMIT,
-  readMultiHostWorkspacePreferences,
-  selectMultiHostWorkspaceHosts,
-  setMultiHostWorkspaceEnabled,
-  setMultiHostWorkspaceHostIds,
-} from "../lib/multiHostWorkspacePreference";
-export type { MultiHostWorkspacePreferences } from "../lib/multiHostWorkspacePreference";
-
-/** Experimental multi-host workspace opt-in and checked-host selection. */
-export function useMultiHostWorkspacePreference() {
-  const preferences = useSyncExternalStore(
-    subscribeMultiHostWorkspacePreferences,
-    readMultiHostWorkspacePreferences,
-    readMultiHostWorkspacePreferences,
-  );
-  return {
-    enabled: preferences.enabled,
-    hostIds: preferences.hostIds,
-    setEnabled: setMultiHostWorkspaceEnabled,
-    setHostIds: setMultiHostWorkspaceHostIds,
-  };
-}
+export { setMultiHostWorkspaceEnabled } from "../lib/multiHostWorkspacePreference";
 
 const subscribeNothing = () => () => {};
 const readDisabled = () => false;

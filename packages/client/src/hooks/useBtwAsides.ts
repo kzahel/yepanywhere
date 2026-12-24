@@ -38,7 +38,7 @@ const BTW_ASIDE_FORK_PROVIDERS = new Set<ProviderName>([
 
 type ShowToast = (message: string, type?: Toast["type"]) => void;
 
-export type BtwAsideStatus =
+type BtwAsideStatus =
   | "draft"
   | "starting"
   | "running"

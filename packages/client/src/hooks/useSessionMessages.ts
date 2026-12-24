@@ -19,10 +19,7 @@ import {
   getReturnedMarkdownAugments,
   getReturnedSessionMessages,
 } from "../lib/sessionDetail/returnedDetail";
-import type {
-  SessionLoadProgress,
-  SessionLoadProgressStage,
-} from "../lib/sessionDetail/loadProgress";
+import type { SessionLoadProgress } from "../lib/sessionDetail/loadProgress";
 import { createConversationDetailView } from "../lib/sessionDetail/conversationDetailView";
 import {
   createSessionDetailCoordinator,
@@ -97,12 +94,12 @@ function isDocumentVisibleForScrollMemory(): boolean {
   );
 }
 
-export type SessionMetadataUpdate =
+type SessionMetadataUpdate =
   | SessionMetadata
   | null
   | ((previous: SessionMetadata | null) => SessionMetadata | null);
 
-export type { SessionLoadProgress, SessionLoadProgressStage };
+export type { SessionLoadProgress };
 
 export type IncrementalFetchTrigger = Record<string, unknown>;
 

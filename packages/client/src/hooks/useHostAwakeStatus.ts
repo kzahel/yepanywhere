@@ -54,11 +54,6 @@ function acceptSnapshot(
   emitChange();
 }
 
-export function resetHostAwakeStatusForTests(): void {
-  snapshots.clear();
-  listeners.clear();
-}
-
 export function useHostAwakeStatus(enabled: boolean) {
   const sourceKey = useClientSummarySourceKey();
   const remoteConnection = useOptionalRemoteConnection();

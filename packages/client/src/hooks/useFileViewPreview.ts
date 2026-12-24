@@ -8,6 +8,7 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 const PREVIEW_LINES = 12;
 const CACHE_LIMIT = 24;
 
+/** @public Named by declaration emit for `useFileViewCompletion`. */
 export interface FileViewPreview {
   /** First line's 1-indexed number. */
   startLine: number;

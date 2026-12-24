@@ -48,7 +48,7 @@ export function toMathematicalBold(value: string): string {
   });
 }
 
-export function fromMathematicalBold(value: string): string {
+function fromMathematicalBold(value: string): string {
   return mapCodePoints(value, (codePoint) => {
     if (codePoint >= 0x1d400 && codePoint <= 0x1d419) {
       return 0x41 + codePoint - 0x1d400;

@@ -42,7 +42,7 @@ export function clearMediaGalleryCache(
   });
 }
 
-export function mediaThumbApiPath(id: string, width: number): string {
+function mediaThumbApiPath(id: string, width: number): string {
   return `/api/media/${encodeURIComponent(id)}/thumb?w=${width}`;
 }
 

@@ -11,11 +11,10 @@ export interface ProjectCodeNamePreferences {
   activityPulseEnabled: boolean;
 }
 
-export const DEFAULT_PROJECT_CODE_NAME_PREFERENCES: ProjectCodeNamePreferences =
-  {
-    enabled: false,
-    activityPulseEnabled: false,
-  };
+const DEFAULT_PROJECT_CODE_NAME_PREFERENCES: ProjectCodeNamePreferences = {
+  enabled: false,
+  activityPulseEnabled: false,
+};
 
 /**
  * The reader's explicit choice, or "unset" when they never made one. Stored as

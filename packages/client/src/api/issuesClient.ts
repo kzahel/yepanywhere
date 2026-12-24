@@ -48,5 +48,3 @@ export function createIssuesApi(fetcher: Fetcher) {
     },
   };
 }
-
-export type IssuesApi = ReturnType<typeof createIssuesApi>;

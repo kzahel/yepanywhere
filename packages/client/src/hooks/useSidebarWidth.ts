@@ -4,7 +4,6 @@ import { UI_KEYS } from "../lib/storageKeys";
 // ===== Configuration Constants (easy to tweak) =====
 export const SIDEBAR_MIN_WIDTH = 280; // Current default, minimum allowed
 export const SIDEBAR_MAX_WIDTH = 560; // 2x minimum
-export const SIDEBAR_COLLAPSED_WIDTH = 56;
 export const MIN_CONTENT_WIDTH = 600; // Minimum main content area width
 // Desktop breakpoint must match CSS @media (min-width: 1100px) in NavigationLayout.module.css
 export const DESKTOP_BREAKPOINT = 1100;
@@ -75,12 +74,4 @@ export function useSidebarWidth(): UseSidebarWidthResult {
     canShowDesktop,
     canShowExpanded,
   };
-}
-
-/**
- * Get sidebar width from localStorage without React state.
- * Useful for initial calculations before component mounts.
- */
-export function getSidebarWidth(): number {
-  return loadWidth();
 }

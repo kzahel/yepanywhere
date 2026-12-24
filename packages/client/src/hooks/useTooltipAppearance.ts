@@ -40,7 +40,7 @@ export const SESSION_HOVERCARD_DELAY_MULTIPLIER = 3;
 export const TOOLTIP_CLOSE_DELAY_MULTIPLIER = 2;
 
 /** Ignore residual hand/sensor motion near a tooltip hover boundary. */
-export const TOOLTIP_POINTER_JITTER_PX = 4;
+const TOOLTIP_POINTER_JITTER_PX = 4;
 
 /** Keep pointer re-hit events quiet across at least one typing cadence. */
 export const COMPOSER_TYPING_TOOLTIP_SUPPRESSION_MS = 100;
@@ -167,7 +167,7 @@ const tooltipDelayStore = createLocalStorageValue(
   },
 );
 
-export function getTooltipMode(): TooltipMode {
+function getTooltipMode(): TooltipMode {
   return tooltipModeStore.read();
 }
 
@@ -246,7 +246,7 @@ export function initializeTooltipAppearance(): void {
   applyTooltipDelayCssVariable(getTooltipDelayMs());
 }
 
-export function useTooltipDelayMs(): number {
+function useTooltipDelayMs(): number {
   return useSyncExternalStore(
     subscribe,
     getTooltipDelayMs,

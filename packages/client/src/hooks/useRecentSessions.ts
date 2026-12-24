@@ -29,13 +29,6 @@ export { resetRecentSessionsForTests } from "../lib/recentsQuery";
 
 export type { EnrichedRecentEntry };
 
-/** @deprecated Use EnrichedRecentEntry instead */
-export interface RecentSessionEntry {
-  sessionId: string;
-  projectId: string;
-  visitedAt: string;
-}
-
 interface UseRecentSessionsOptions {
   limit?: number;
 }

@@ -6,8 +6,7 @@ export const GENERATED_TITLE_LENGTH_MAX = 132;
 export const GENERATED_TITLE_LENGTH_STEP = 1;
 export const DEFAULT_GENERATED_TITLE_LENGTH = 80;
 
-export const GENERATED_TITLE_LENGTH_CHANGE_EVENT =
-  "yep-generated-title-length-change";
+const GENERATED_TITLE_LENGTH_CHANGE_EVENT = "yep-generated-title-length-change";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -28,7 +27,7 @@ function readStoredNumber(key: string, fallback: number): number {
   return stored === null ? fallback : Number(stored);
 }
 
-export function getGeneratedTitleLength(): number {
+function getGeneratedTitleLength(): number {
   return normalizeGeneratedTitleLength(
     readStoredNumber(
       UI_KEYS.sessionGeneratedTitleLength,

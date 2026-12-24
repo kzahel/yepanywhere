@@ -7,7 +7,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   type ClientSummarySourceKey,
   useClientSummarySourceKey,
-  useDraftSessionIds,
 } from "../lib/clientSummaryStore";
 import { hasDraftContentValue, readDraftTextValue } from "../lib/draftEnvelope";
 import { subscribeDraftPresenceChanges } from "../lib/draftPresenceEvents";
@@ -36,17 +35,6 @@ export function setsEqual<T>(prev: Set<T>, next: Set<T>): Set<T> {
     if (!prev.has(id)) return next;
   }
   return prev;
-}
-
-/**
- * Hook to track which sessions have draft messages in localStorage.
- * Returns session IDs with non-empty drafts.
- *
- * The client summary store owns the initial scan, cross-tab storage listener,
- * and owned same-tab presence-event feed.
- */
-export function useDrafts(): ReadonlySet<string> {
-  return useDraftSessionIds();
 }
 
 /**

@@ -36,10 +36,7 @@ export {
 } from "../lib/frontendReload";
 
 // Re-export for consumers
-export type {
-  SourceChangeEvent,
-  WorkerActivityEvent,
-} from "../lib/activityBus";
+export type { SourceChangeEvent } from "../lib/activityBus";
 
 export interface PendingReloads {
   backend: boolean;
@@ -134,15 +131,6 @@ function useDevStatusSnapshot() {
     isManualReloadMode:
       devStatus?.noBackendReload || devStatus?.noFrontendReload,
   };
-}
-
-/**
- * Just the reload mode, for consumers that show or hide a control rather than
- * render a banner. They share the same one-per-source dev-status acquisition
- * without retaining the restart-safety family they never display.
- */
-export function useIsManualReloadMode(): boolean | undefined {
-  return useDevStatusSnapshot().isManualReloadMode;
 }
 
 /**

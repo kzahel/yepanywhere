@@ -6,7 +6,7 @@ export const UI_FONT_SCALE_MAX_PERCENT = 300;
 export const UI_FONT_SCALE_SLIDER_MIN_PERCENT = 85;
 export const UI_FONT_SCALE_SLIDER_MAX_PERCENT = 130;
 export const UI_FONT_SCALE_STEP_PERCENT = 5;
-export const DEFAULT_UI_FONT_SCALE_PERCENT = 115;
+const DEFAULT_UI_FONT_SCALE_PERCENT = 115;
 export const UI_FONT_SCALE_PRESETS = [85, 100, 115, 130] as const;
 
 const legacyFontSizePercents = {

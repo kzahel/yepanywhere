@@ -27,7 +27,7 @@ import type { Message } from "../types";
 import type { DraftControls } from "./useDraftPersistence";
 import { useRemoteBasePath } from "./useRemoteBasePath";
 
-export type SessionRewindCommand = "clear" | "fork" | "clearloop";
+type SessionRewindCommand = "clear" | "fork" | "clearloop";
 
 export interface UseSessionRewindControlsOptions {
   projectId: string;

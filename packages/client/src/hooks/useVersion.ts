@@ -54,8 +54,6 @@ function versionFetcher(
   );
 }
 
-export { readVersionInfo } from "../lib/versionQuery";
-
 /** Local entrypoint hint; mounted consumers join the same capability read. */
 export function primeLocalVersion() {
   return ensureVersionInfo(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);

@@ -14,14 +14,14 @@ import { QUALITY_TO_CRF, getEmulatorSettings } from "./useEmulatorSettings";
 const LOG_PREFIX = "[DeviceStream]";
 const MAX_PROFILE_EVENT_HISTORY = 8;
 
-export type EmulatorConnectionState =
+type EmulatorConnectionState =
   | "idle"
   | "connecting"
   | "connected"
   | "disconnected"
   | "failed";
 
-export interface EmulatorProfileEvent extends DeviceStreamProfileEvent {
+interface EmulatorProfileEvent extends DeviceStreamProfileEvent {
   receivedAt: number;
 }
 

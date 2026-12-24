@@ -26,7 +26,7 @@ function describeReason(t: Translate, reason: ConnectionImpactReason): string {
   }
 }
 
-export function describeConnectionImpact(
+function describeConnectionImpact(
   t: Translate,
   reasons: ConnectionImpactReason[],
 ): string {

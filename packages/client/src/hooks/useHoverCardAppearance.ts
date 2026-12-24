@@ -16,8 +16,7 @@ export const HOVERCARD_MAX_HEIGHT_MAX_PX = 600;
 export const HOVERCARD_MAX_HEIGHT_STEP_PX = 10;
 export const DEFAULT_HOVERCARD_MAX_HEIGHT_PX = 150;
 
-export const HOVERCARD_APPEARANCE_CHANGE_EVENT =
-  "yep-hovercard-appearance-change";
+const HOVERCARD_APPEARANCE_CHANGE_EVENT = "yep-hovercard-appearance-change";
 
 const nativeHoverCardShowDelayStore = createLocalStorageValue(
   UI_KEYS.sessionHoverCardShowDelayMs,

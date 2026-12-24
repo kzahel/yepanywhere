@@ -91,7 +91,6 @@ import { fileApi } from "./fileClient";
 import { gitApi } from "./gitClient";
 import { reviewApi } from "./reviewClient";
 import { onboardingApi } from "./onboardingClient";
-import { getDesktopAuthToken } from "./plainFetch";
 import { pushApi, pushSettingsApi } from "./pushClient";
 import { recentsApi } from "./recentsClient";
 import { projectsApi } from "./projectsClient";
@@ -183,8 +182,7 @@ export interface GlobalSessionsRequest {
  * A read that offers a generation this client already holds rows for, from a
  * prior response to this same query.
  */
-export interface ConditionalGlobalSessionsRequest
-  extends GlobalSessionsRequest {
+interface ConditionalGlobalSessionsRequest extends GlobalSessionsRequest {
   knownGeneration: number;
 }
 
@@ -235,33 +233,13 @@ export interface SessionOptions {
 
 export type { UploadedFile } from "@yep-anywhere/shared";
 
-/** Get the desktop auth token (if running inside Tauri iframe). */
-export { getDesktopAuthToken };
-
-export type { AuthStatus } from "./authClient";
-
 export type {
   EnvSettingEntry,
-  EnvSettingsReport,
-  GetVersionOptions,
   ServerInfo,
   VersionInfo,
 } from "./serverMetadataClient";
 
 export { fetchJSON } from "./sourceApiFetch";
-
-// Re-export upload functions
-export {
-  buildStagedUploadUrl,
-  buildUploadUrl,
-  fileToChunks,
-  UploadError,
-  uploadChunks,
-  uploadFile,
-  uploadStagedChunks,
-  uploadStagedFile,
-  type UploadOptions,
-} from "./upload";
 
 /**
  * Overloaded so only a caller that sends `knownGeneration` has to narrow: the
@@ -1739,7 +1717,7 @@ export interface ServerSettings {
   projectQueueReadinessCheck?: ProjectQueueReadinessCommand | null;
 }
 
-export type RelayClientStatus =
+type RelayClientStatus =
   | "disconnected"
   | "connecting"
   | "registering"

@@ -98,7 +98,7 @@ export function buildPublicShareFileHref(
   return `${url.pathname}${url.search}`;
 }
 
-export interface PublicShareFileReference {
+interface PublicShareFileReference {
   columnNumber?: number;
   lineEnd?: number;
   lineNumber?: number;
@@ -106,7 +106,7 @@ export interface PublicShareFileReference {
   viewMode?: PublicShareFileViewMode;
 }
 
-export function getPublicShareFileReferenceFromLocalAppHref(
+function getPublicShareFileReferenceFromLocalAppHref(
   href: string,
   context: PublicShareContextValue,
   currentHref = window.location.href,

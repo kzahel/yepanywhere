@@ -3,7 +3,7 @@
   "updated": "2026-12-24",
   "files": {
     "packages/client/src/api/client.ts": {
-      "maxLines": 1767
+      "maxLines": 1745
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "maxLines": 1645

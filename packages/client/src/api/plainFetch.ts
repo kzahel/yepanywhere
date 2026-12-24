@@ -5,7 +5,7 @@ import { debugLog } from "../lib/diagnostics/debugLog";
 import { type ApiRefusalFields, refusalFields } from "./refusal";
 import { requestDeadlineSignal } from "./requestDeadline";
 
-export const API_BASE = "/api";
+const API_BASE = "/api";
 
 /**
  * Desktop auth token read from URL query parameter (?desktop_token=...).

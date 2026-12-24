@@ -14,7 +14,7 @@ import {
 } from "../api/connectionImpact";
 import { useConnectionImpactConfirmation } from "./useConnectionImpactConfirmation";
 
-export interface RelayConfig {
+interface RelayConfig {
   /** Relay server URL (e.g., wss://relay.yepanywhere.com/ws) */
   url: string;
   /** Username for relay registration */
@@ -28,13 +28,13 @@ export type RelayStatus =
   | "waiting"
   | "rejected";
 
-export interface RelayStatusInfo {
+interface RelayStatusInfo {
   status: RelayStatus;
   error: string | null;
   reconnectAttempts: number;
 }
 
-export interface RemoteAccessConfig {
+interface RemoteAccessConfig {
   /** Whether remote access is enabled */
   enabled: boolean;
   /** Username (if enabled) */
@@ -43,7 +43,7 @@ export interface RemoteAccessConfig {
   createdAt?: string;
 }
 
-export interface RemoteSession {
+interface RemoteSession {
   sessionId: string;
   username: string;
   createdAt: string;

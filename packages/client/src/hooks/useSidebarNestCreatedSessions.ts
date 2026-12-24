@@ -18,5 +18,3 @@ export function useSidebarNestCreatedSessions() {
     setSidebarNestCreatedSessionsEnabled: store.set,
   };
 }
-
-export const getSidebarNestCreatedSessionsEnabled = store.read;

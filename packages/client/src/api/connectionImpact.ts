@@ -6,8 +6,8 @@
  * the server half is packages/server/src/network/connection-impact.ts.
  */
 
-export const CONNECTION_IMPACT_CONFIRM_PARAM = "confirmConnectionImpact";
-export const CONNECTION_IMPACT_REFUSAL_REASON = "connection-impact";
+const CONNECTION_IMPACT_CONFIRM_PARAM = "confirmConnectionImpact";
+const CONNECTION_IMPACT_REFUSAL_REASON = "connection-impact";
 
 export type ConnectionImpactReason =
   | { kind: "listener-closed"; listener: string }

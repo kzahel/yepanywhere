@@ -2,15 +2,11 @@ import { useSyncExternalStore } from "react";
 import { createLocalStorageValue } from "../lib/localStorageValue";
 import { UI_KEYS } from "../lib/storageKeys";
 
-export const CACHE_MISS_EVENT_OUTCOME_FILTERS = [
-  "misses",
-  "hits",
-  "all",
-] as const;
+const CACHE_MISS_EVENT_OUTCOME_FILTERS = ["misses", "hits", "all"] as const;
 export type CacheMissEventOutcomeFilter =
   (typeof CACHE_MISS_EVENT_OUTCOME_FILTERS)[number];
 
-export const DEFAULT_CACHE_MISS_EVENT_OUTCOME_FILTER: CacheMissEventOutcomeFilter =
+const DEFAULT_CACHE_MISS_EVENT_OUTCOME_FILTER: CacheMissEventOutcomeFilter =
   "misses";
 
 function parseCacheMissEventOutcomeFilter(
@@ -27,7 +23,6 @@ const store = createLocalStorageValue(
   parseCacheMissEventOutcomeFilter,
 );
 
-export const setCacheMissEventOutcomeFilterPreference = store.set;
 export const resetCacheMissEventOutcomeFilterPreference = store.reset;
 
 export function useCacheMissEventOutcomeFilter() {

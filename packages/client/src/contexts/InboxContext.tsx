@@ -61,7 +61,6 @@ import {
 
 // Re-export types for consumers
 export type { InboxItem, InboxResponse } from "../api/client";
-export { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 
 const INBOX_STALE_TIME_MS = 0;
 

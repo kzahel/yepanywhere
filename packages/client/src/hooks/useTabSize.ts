@@ -3,17 +3,7 @@ import { UI_KEYS } from "../lib/storageKeys";
 
 export type TabSize = "2" | "4" | "8";
 
-const tabSizeLabels: Record<TabSize, string> = {
-  "2": "2",
-  "4": "4",
-  "8": "8",
-};
-
 export const TAB_SIZES: TabSize[] = ["2", "4", "8"];
-
-export function getTabSizeLabel(size: TabSize): string {
-  return tabSizeLabels[size];
-}
 
 function applyTabSize(size: TabSize) {
   document.documentElement.style.setProperty("--tab-size", size);

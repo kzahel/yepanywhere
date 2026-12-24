@@ -57,7 +57,7 @@ function emitChange() {
   }
 }
 
-export function setSettingsIconStylePreference(style: SettingsIconStyle): void {
+function setSettingsIconStylePreference(style: SettingsIconStyle): void {
   saveSettingsIconStyle(style);
   emitChange();
 }

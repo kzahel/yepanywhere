@@ -11,7 +11,7 @@ import {
 } from "react";
 
 export type RenderMode = "rendered" | "source";
-export type RenderModeState = RenderMode | "mixed";
+type RenderModeState = RenderMode | "mixed";
 
 interface RenderModeContextValue {
   globalMode: RenderMode;

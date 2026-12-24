@@ -51,11 +51,3 @@ export function useSchemaValidation() {
 
   return { settings, setEnabled, setIgnoredTools };
 }
-
-/**
- * Get schema validation settings without React state (for non-component code).
- * Use this in renderers to avoid unnecessary re-renders.
- */
-export function getSchemaValidationSettings(): SchemaValidationSettings {
-  return loadSettings();
-}

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { UI_KEYS } from "../lib/storageKeys";
 
 /** The desktop sidebar's display modes (topics/ui-architecture.md). */
-export type SidebarDisplayMode = "expanded" | "collapsed" | "minimized";
+type SidebarDisplayMode = "expanded" | "collapsed" | "minimized";
 
 // The mode persists as the two browser-local keys (sidebarExpanded,
 // sidebarMinimized) rather than one enum key, so stored preferences and

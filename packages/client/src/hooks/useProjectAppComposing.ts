@@ -3,7 +3,7 @@ import { createLocalStorageBoolean } from "../lib/localStorageValue";
 import { UI_KEYS } from "../lib/storageKeys";
 
 /** Browser-local setting for the New Session project-app composing link. */
-export const projectAppComposingSetting = createLocalStorageBoolean(
+const projectAppComposingSetting = createLocalStorageBoolean(
   UI_KEYS.projectAppComposing,
   true,
 );

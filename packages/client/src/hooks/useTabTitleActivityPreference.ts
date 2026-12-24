@@ -6,10 +6,9 @@ export interface TabTitleActivityPreference {
   enabled: boolean;
 }
 
-export const DEFAULT_TAB_TITLE_ACTIVITY_PREFERENCE: TabTitleActivityPreference =
-  {
-    enabled: false,
-  };
+const DEFAULT_TAB_TITLE_ACTIVITY_PREFERENCE: TabTitleActivityPreference = {
+  enabled: false,
+};
 
 const store = createLocalStorageBoolean(
   UI_KEYS.tabTitleActivityEnabled,

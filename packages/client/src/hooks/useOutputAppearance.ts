@@ -80,7 +80,7 @@ export const DEFAULT_USER_TURN_FONT_SIZE_OFFSET_PX = 0;
 export const TOOLTIP_FONT_SIZE_OFFSET_MIN_PX = -3;
 export const TOOLTIP_FONT_SIZE_OFFSET_MAX_PX = 6;
 export const TOOLTIP_FONT_SIZE_OFFSET_STEP_PX = 0.5;
-export const DEFAULT_TOOLTIP_FONT_SIZE_OFFSET_PX = 0;
+const DEFAULT_TOOLTIP_FONT_SIZE_OFFSET_PX = 0;
 
 export const OUTPUT_LINE_SPACING_MIN_PERCENT = -30;
 export const OUTPUT_LINE_SPACING_MAX_PERCENT = 50;
@@ -632,7 +632,7 @@ function applyOutputAppearance(appearance: OutputAppearance) {
   announceOutputAppearance();
 }
 
-export function getOutputToolPreviewLineCount(): number {
+function getOutputToolPreviewLineCount(): number {
   return normalizeToolPreviewLineCount(
     readStoredNumber(
       UI_KEYS.outputToolPreviewLineCount,

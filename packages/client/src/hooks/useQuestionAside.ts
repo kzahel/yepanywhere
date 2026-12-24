@@ -22,10 +22,7 @@ interface QuestionAside
   snapshotRequestedAt: string;
 }
 
-export function questionAsideAnswers(
-  messages: Message[],
-  marker: string,
-): string[] {
+function questionAsideAnswers(messages: Message[], marker: string): string[] {
   const start = messages.findIndex((message) =>
     turnContentText(message.content ?? message.message?.content).includes(
       marker,

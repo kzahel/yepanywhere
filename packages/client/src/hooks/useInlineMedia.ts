@@ -13,7 +13,6 @@ const galleryStore = createLocalStorageBoolean(
 );
 
 export const setInlineMediaExpandedPreference = store.set;
-export const setCompactMultiImageGalleriesPreference = galleryStore.set;
 
 export function useInlineMedia() {
   const storedExpandedByDefault = useSyncExternalStore(

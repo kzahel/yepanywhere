@@ -1,7 +1,7 @@
 import { withImpactConfirmation } from "./connectionImpact";
 import { fetchJSON } from "./sourceApiFetch";
 
-export interface NetworkInterface {
+interface NetworkInterface {
   /** Interface name (e.g., "eth0", "wlan0") */
   name: string;
   /** IP address */

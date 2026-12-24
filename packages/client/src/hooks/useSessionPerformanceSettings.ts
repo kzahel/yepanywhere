@@ -23,7 +23,7 @@ const DEFAULT_SESSION_ACTIVE_WINDOW_TRIM_ENABLED = true;
 export const DEFAULT_SESSION_INITIAL_HISTORY_COMPACTIONS = 2;
 export const MAX_SESSION_INITIAL_HISTORY_COMPACTIONS = 20;
 export type SessionInitialHistoryCompactions = number | null;
-export const DEFAULT_REVERSE_SEARCH_PAGES_PER_ATTEMPT = 100;
+const DEFAULT_REVERSE_SEARCH_PAGES_PER_ATTEMPT = 100;
 export const MAX_REVERSE_SEARCH_PAGES_PER_ATTEMPT = 1000;
 
 /** Budget 0 disables the cache (matching the old default-off toggle). */
@@ -119,10 +119,7 @@ const performancePreferenceStores = [
 // Canonical home is the memory-cache facade so non-hook consumers (client
 // telemetry) can sample the same stats; re-exported here for the settings
 // surface.
-export {
-  getSessionTranscriptMemoryStats,
-  type SessionTranscriptMemoryStats,
-} from "../lib/sessionDetail/sessionDetailStore";
+export { getSessionTranscriptMemoryStats } from "../lib/sessionDetail/sessionDetailStore";
 
 function getStorage(): Storage | null {
   if (
@@ -278,7 +275,7 @@ sessionTranscriptCacheTtlHoursStore.subscribe(
   applySessionDetailRetentionPreferences,
 );
 
-export function setSessionDomLingerPreference(enabled: boolean): void {
+function setSessionDomLingerPreference(enabled: boolean): void {
   sessionDomLingerStore.set(enabled);
 }
 
@@ -314,9 +311,7 @@ export function setReverseSearchMaxPagesPerAttemptPreference(
   reverseSearchMaxPagesPerAttemptStore.set(normalized);
 }
 
-export function setSessionTranscriptCacheBudgetMbPreference(
-  budgetMb: number,
-): void {
+function setSessionTranscriptCacheBudgetMbPreference(budgetMb: number): void {
   const normalized = Number.isFinite(budgetMb) ? Math.max(0, budgetMb) : 0;
   sessionTranscriptCacheBudgetMbStore.set(normalized);
   // Keep the legacy boolean coherent for older bundles reading it.
@@ -326,9 +321,7 @@ export function setSessionTranscriptCacheBudgetMbPreference(
   }
 }
 
-export function setSessionTranscriptCacheTtlHoursPreference(
-  ttlHours: number,
-): void {
+function setSessionTranscriptCacheTtlHoursPreference(ttlHours: number): void {
   const normalized =
     Number.isFinite(ttlHours) && ttlHours > 0
       ? ttlHours
@@ -336,7 +329,7 @@ export function setSessionTranscriptCacheTtlHoursPreference(
   sessionTranscriptCacheTtlHoursStore.set(normalized);
 }
 
-export function setSessionScrollBehaviorModePreference(
+function setSessionScrollBehaviorModePreference(
   mode: SessionScrollBehaviorMode,
 ): void {
   const normalized = parseSessionScrollBehaviorMode(mode);

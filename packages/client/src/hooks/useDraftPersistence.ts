@@ -93,7 +93,7 @@ export interface DraftControls {
 }
 
 /** A post-submit recovery copy and the server-clock time of its submit. */
-export interface PendingSendRecovery {
+interface PendingSendRecovery {
   text: string;
   sentAtMs: number;
 }

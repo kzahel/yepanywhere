@@ -7,7 +7,7 @@ import { UI_KEYS } from "../lib/storageKeys";
  * composers. Browser-local and off by default: the drag-to-insert rail is a
  * YA-novel interaction most users would not recognize.
  */
-export const composerPromptRailSetting = createLocalStorageBoolean(
+const composerPromptRailSetting = createLocalStorageBoolean(
   UI_KEYS.composerPromptRail,
   false,
 );

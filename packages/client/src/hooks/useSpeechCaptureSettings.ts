@@ -17,7 +17,7 @@ export type SpeechMessagePrefixMode =
   | "dictation"
   | "custom";
 
-export const DEFAULT_SPEECH_MESSAGE_PREFIX_MODE: SpeechMessagePrefixMode =
+const DEFAULT_SPEECH_MESSAGE_PREFIX_MODE: SpeechMessagePrefixMode =
   "microphone";
 
 const SPEECH_MESSAGE_PREFIX_MODES = new Set<SpeechMessagePrefixMode>([
@@ -38,12 +38,12 @@ function canUseLocalStorage(): boolean {
   );
 }
 
-export function getSpeechKeepMicWarmSetting(): boolean {
+function getSpeechKeepMicWarmSetting(): boolean {
   if (!canUseLocalStorage()) return false;
   return globalThis.localStorage.getItem(UI_KEYS.speechKeepMicWarm) === "true";
 }
 
-export function getSpeechReducePlaybackSetting(): boolean {
+function getSpeechReducePlaybackSetting(): boolean {
   if (!canUseLocalStorage()) return true;
   return (
     globalThis.localStorage.getItem(UI_KEYS.speechReducePlayback) !== "false"
@@ -58,7 +58,7 @@ export function getSpeechUnspokenPunctuationSetting(): boolean {
   );
 }
 
-export function getSpeechMicDeviceIdSetting(): string | null {
+function getSpeechMicDeviceIdSetting(): string | null {
   if (!canUseLocalStorage()) return null;
   const deviceId = globalThis.localStorage.getItem(UI_KEYS.speechMicDeviceId);
   return deviceId && deviceId.length > 0 ? deviceId : null;
@@ -71,14 +71,14 @@ function getClampedMillisecondSetting(key: string, max: number): number {
   return Math.round(Math.min(max, Math.max(0, parsed)));
 }
 
-export function getSpeechFollowUpListenMsSetting(): number {
+function getSpeechFollowUpListenMsSetting(): number {
   return getClampedMillisecondSetting(
     UI_KEYS.speechFollowUpListenMs,
     MAX_SPEECH_FOLLOW_UP_LISTEN_MS,
   );
 }
 
-export function getSpeechAsrAttributionMsSetting(): number {
+function getSpeechAsrAttributionMsSetting(): number {
   return getClampedMillisecondSetting(
     UI_KEYS.speechAsrAttributionMs,
     MAX_SPEECH_ASR_ATTRIBUTION_MS,
@@ -127,7 +127,7 @@ export function resolveSpeechMessagePrefix(
   return null;
 }
 
-export function setSpeechKeepMicWarmSetting(enabled: boolean): void {
+function setSpeechKeepMicWarmSetting(enabled: boolean): void {
   if (canUseLocalStorage()) {
     globalThis.localStorage.setItem(
       UI_KEYS.speechKeepMicWarm,
@@ -140,7 +140,7 @@ export function setSpeechKeepMicWarmSetting(enabled: boolean): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-export function setSpeechReducePlaybackSetting(enabled: boolean): void {
+function setSpeechReducePlaybackSetting(enabled: boolean): void {
   const previousValue = getSpeechReducePlaybackSetting();
   if (canUseLocalStorage()) {
     globalThis.localStorage.setItem(
@@ -154,7 +154,7 @@ export function setSpeechReducePlaybackSetting(enabled: boolean): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-export function setSpeechAudioWorkletSetting(enabled: boolean): void {
+function setSpeechAudioWorkletSetting(enabled: boolean): void {
   // Read at each capture start, so the next dictation or memo uses it.
   if (canUseLocalStorage()) {
     globalThis.localStorage.setItem(
@@ -175,7 +175,7 @@ export function setSpeechUnspokenPunctuationSetting(enabled: boolean): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-export function setSpeechMicDeviceIdSetting(deviceId: string | null): void {
+function setSpeechMicDeviceIdSetting(deviceId: string | null): void {
   const previousDeviceId = getSpeechMicDeviceIdSetting();
   const nextDeviceId = deviceId && deviceId.length > 0 ? deviceId : null;
   if (canUseLocalStorage()) {
@@ -201,7 +201,7 @@ function setMillisecondSetting(key: string, value: number, max: number): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-export function setSpeechFollowUpListenMsSetting(value: number): void {
+function setSpeechFollowUpListenMsSetting(value: number): void {
   setMillisecondSetting(
     UI_KEYS.speechFollowUpListenMs,
     value,
@@ -209,7 +209,7 @@ export function setSpeechFollowUpListenMsSetting(value: number): void {
   );
 }
 
-export function setSpeechAsrAttributionMsSetting(value: number): void {
+function setSpeechAsrAttributionMsSetting(value: number): void {
   setMillisecondSetting(
     UI_KEYS.speechAsrAttributionMs,
     value,
@@ -217,7 +217,7 @@ export function setSpeechAsrAttributionMsSetting(value: number): void {
   );
 }
 
-export function setSpeechMessagePrefixModeSetting(
+function setSpeechMessagePrefixModeSetting(
   mode: SpeechMessagePrefixMode,
 ): void {
   const cleanMode = SPEECH_MESSAGE_PREFIX_MODES.has(mode) ? mode : "off";

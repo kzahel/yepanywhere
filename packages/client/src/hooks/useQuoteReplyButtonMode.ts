@@ -39,5 +39,3 @@ export function useQuoteReplyButtonMode() {
     setQuoteReplyButtonMode: store.set,
   };
 }
-
-export const getQuoteReplyButtonMode = store.read;

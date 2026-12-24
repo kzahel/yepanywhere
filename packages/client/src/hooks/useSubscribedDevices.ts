@@ -15,12 +15,7 @@ export function notifyPushSubscriptionChanged(): void {
 
 export type PushDeliveryUrgency = "very-low" | "low" | "normal" | "high";
 export type TestNotificationUrgency = "normal" | "persistent" | "silent";
-export type PushDeviceType =
-  | "android"
-  | "ios"
-  | "mobile"
-  | "desktop"
-  | "unknown";
+type PushDeviceType = "android" | "ios" | "mobile" | "desktop" | "unknown";
 
 export interface SubscribedDevice {
   browserProfileId: string;

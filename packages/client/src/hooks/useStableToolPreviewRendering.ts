@@ -20,5 +20,3 @@ export function useStableToolPreviewRendering() {
     setStableToolPreviewRendering: store.set,
   };
 }
-
-export const getStableToolPreviewRendering = store.read;

@@ -99,7 +99,7 @@ interface StoredCredentials {
 }
 
 /** Relay connection status for UI feedback */
-export type RelayConnectionStatus =
+type RelayConnectionStatus =
   | "idle"
   | "connecting_relay"
   | "waiting_server"
@@ -1426,16 +1426,4 @@ export function useRemoteConnection(): RemoteConnectionState {
  */
 export function useOptionalRemoteConnection(): RemoteConnectionState | null {
   return useContext(RemoteConnectionContext);
-}
-
-/**
- * Hook to get the connection, throwing if not connected.
- * Use this in components that require an active connection.
- */
-export function useRequiredConnection(): Connection {
-  const { connection } = useRemoteConnection();
-  if (!connection) {
-    throw new Error("No active connection");
-  }
-  return connection;
 }

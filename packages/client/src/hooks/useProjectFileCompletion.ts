@@ -19,7 +19,7 @@ import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 const EMPTY_ITEMS: RenderItem[] = [];
 const enabledProjects = new Set<string>();
 
-export function projectFileQuery(text: string, cursor: number) {
+function projectFileQuery(text: string, cursor: number) {
   const match = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, cursor));
   if (!match) return null;
   return {

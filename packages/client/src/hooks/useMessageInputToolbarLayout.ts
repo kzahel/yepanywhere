@@ -16,7 +16,7 @@ const COMPOSER_OVERFLOW_TIERS: ComposerOverflowTier[] = [
 ];
 
 // Configured priority wins; this fixed order breaks ties, first hidden first.
-export const COMPOSER_OVERFLOW_ORDER: readonly SessionToolbarVisibilityKey[] = [
+const COMPOSER_OVERFLOW_ORDER: readonly SessionToolbarVisibilityKey[] = [
   "transcriptSearch",
   "shortcutsHelp",
   "syntheticDone",

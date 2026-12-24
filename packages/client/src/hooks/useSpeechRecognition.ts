@@ -10,15 +10,14 @@ import {
   XAI_DIRECT_STREAMING_SPEECH_METHOD,
   getServerBackendIdForSpeechMethod,
 } from "../lib/speechProviders/methods";
-import {
-  SPEECH_STATUS_LABELS as PROVIDER_SPEECH_STATUS_LABELS,
-  type SpeechProvider,
-  type SpeechProviderState,
-  type SpeechProviderStatus,
-  type SpeechSmartTurnSettings,
-  type SpeechTranscriptionContext,
-  type SpeechTranscriptionResultMetadata,
-  type SpeechTranscriptionSettlement,
+import type {
+  SpeechProvider,
+  SpeechProviderState,
+  SpeechProviderStatus,
+  SpeechSmartTurnSettings,
+  SpeechTranscriptionContext,
+  SpeechTranscriptionResultMetadata,
+  SpeechTranscriptionSettlement,
 } from "../lib/speechProviders/SpeechProvider";
 
 export interface UseSpeechRecognitionOptions {
@@ -66,8 +65,7 @@ export interface UseSpeechRecognitionOptions {
   onTranscriptionSettled?: (settlement: SpeechTranscriptionSettlement) => void;
 }
 
-export type SpeechRecognitionStatus = SpeechProviderStatus;
-export const SPEECH_STATUS_LABELS = PROVIDER_SPEECH_STATUS_LABELS;
+type SpeechRecognitionStatus = SpeechProviderStatus;
 
 export interface UseSpeechRecognitionReturn {
   isSupported: boolean;

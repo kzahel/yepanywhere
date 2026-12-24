@@ -27,7 +27,7 @@ export interface ReviewCommentsList {
  * Structural mirror of the server's per-comment relocation (from
  * `relocateAnchors.ts`) — flattened so the client needs no server import.
  */
-export interface ReviewPreviewRelocation {
+interface ReviewPreviewRelocation {
   status: "relocated" | "gone";
   path: string;
   line?: number;

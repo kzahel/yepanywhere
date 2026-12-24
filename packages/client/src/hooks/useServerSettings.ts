@@ -100,7 +100,11 @@ export async function primeLocalServerSettings() {
   return getServerSettingsSnapshot(LOCAL_CLIENT_SUMMARY_SOURCE_KEY).settings;
 }
 
-/** A write's body, stating each cleared setting as null for the server. */
+/**
+ * A write's body, stating each cleared setting as null for the server.
+ *
+ * @public `GatewayServicesSettings.test.tsx` loads it with `importActual`.
+ */
 export function serializeServerSettingsUpdate(
   updates: ServerSettingsUpdate,
 ): string {

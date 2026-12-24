@@ -55,6 +55,7 @@ export interface UseRetainedClientQueryResult {
   scheduleRevalidation: () => void;
 }
 
+/** @public Named by declaration emit for hooks that return `refetch`. */
 export interface RetainedClientQueryRunOptions {
   force?: boolean;
   background?: boolean;

@@ -18,5 +18,3 @@ export function useSidebarDuplicateHiding() {
     setSidebarDuplicateHidingEnabled: store.set,
   };
 }
-
-export const getSidebarDuplicateHidingEnabled = store.read;

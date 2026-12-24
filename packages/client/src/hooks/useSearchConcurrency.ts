@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { createLocalStorageValue } from "../lib/localStorageValue";
 import { UI_KEYS } from "../lib/storageKeys";
 
-export const DEFAULT_SEARCH_CONCURRENCY = 4;
+const DEFAULT_SEARCH_CONCURRENCY = 4;
 export const MAX_SEARCH_CONCURRENCY = 64;
 const store = createLocalStorageValue(
   UI_KEYS.searchConcurrency,

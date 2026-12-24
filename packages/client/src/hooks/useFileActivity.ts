@@ -15,12 +15,10 @@ import {
 export type { AgentActivity } from "@yep-anywhere/shared";
 export type {
   FileChangeEvent,
-  FileChangeType,
   FileType,
   ProcessStateEvent,
   SessionCreatedEvent,
   SessionMetadataChangedEvent,
-  SessionSeenEvent,
   SessionStatusEvent,
   SessionUpdatedEvent,
 } from "../lib/activityBus";

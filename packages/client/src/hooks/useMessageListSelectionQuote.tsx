@@ -68,6 +68,3 @@ export function useSelectionActions({
     selectionContextMenu: selectionActions.selectionContextMenu,
   };
 }
-
-/** Compatibility name for the transcript owner that established this hook. */
-export const useMessageListSelectionQuote = useSelectionActions;
