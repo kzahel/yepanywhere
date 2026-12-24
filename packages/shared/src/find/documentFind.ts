@@ -115,7 +115,7 @@ function blockOf(element: Element): Element {
   return block;
 }
 
-function indexText(root: Node, doc: Document): TextIndex {
+function indexText(root: Node, doc: Document, skipped: string): TextIndex {
   const nodes: Text[] = [];
   const starts: number[] = [];
   const parts: string[] = [];
@@ -126,7 +126,7 @@ function indexText(root: Node, doc: Document): TextIndex {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node as Text;
     const parent = text.parentElement;
-    if (!parent || !text.data || parent.closest(SKIPPED)) continue;
+    if (!parent || !text.data || parent.closest(skipped)) continue;
     const block = blockOf(parent);
     let shown = visible.get(block);
     if (shown === undefined) {
@@ -165,6 +165,50 @@ function locate(index: TextIndex, at: number, end: boolean): [Text, number] {
     node.data.length,
   );
   return [node, offset];
+}
+
+function documentOf(root: Node): Document {
+  return root.nodeType === 9
+    ? (root as Document)
+    : (root.ownerDocument as Document);
+}
+
+/** `smart` is case-sensitive only when the query has an uppercase letter. */
+export type FindCaseMode = "smart" | "sensitive" | "insensitive";
+
+export interface TextRangeOptions {
+  caseMode: FindCaseMode;
+  /** Selector for further elements whose text is not searched. */
+  exclude?: string;
+}
+
+/**
+ * The matches for `query` in the text `root` renders, in document order. Any
+ * whitespace in the query matches any whitespace, including a block boundary.
+ */
+export function* findTextRanges(
+  root: Node,
+  query: string,
+  { caseMode, exclude }: TextRangeOptions,
+): Generator<{ start: number; range: Range }> {
+  if (!query.trim()) return;
+  const doc = documentOf(root);
+  const caseSensitive =
+    caseMode === "sensitive" ||
+    (caseMode === "smart" && query !== query.toLowerCase());
+  const index = indexText(
+    root,
+    doc,
+    exclude ? `${SKIPPED},${exclude}` : SKIPPED,
+  );
+  const haystack = caseSensitive ? index.text : foldCase(index.text);
+  for (const match of haystack.matchAll(queryPattern(query, caseSensitive))) {
+    const start = match.index;
+    const range = doc.createRange();
+    range.setStart(...locate(index, start, false));
+    range.setEnd(...locate(index, start + match[0].length, true));
+    yield { start, range };
+  }
 }
 
 /**
@@ -218,8 +262,7 @@ export function createDocumentFinder(
   root: Node,
   options: DocumentFinderOptions = {},
 ): DocumentFinder {
-  const doc =
-    root.nodeType === 9 ? (root as Document) : (root.ownerDocument as Document);
+  const doc = documentOf(root);
   let matches: Range[] = [];
   let starts: number[] = [];
   let current = -1;
@@ -276,37 +319,18 @@ export function createDocumentFinder(
       clear();
       return EMPTY;
     }
-    const caseSensitive = query !== query.toLowerCase();
-    const index = indexText(root, doc);
-    const haystack = caseSensitive ? index.text : foldCase(index.text);
-    const pattern = queryPattern(query, caseSensitive);
     const found: Range[] = [];
     const foundStarts: number[] = [];
     capped = false;
-    for (
-      let match = pattern.exec(haystack);
-      match;
-      match = pattern.exec(haystack)
-    ) {
-      if (match[0].length === 0) {
-        pattern.lastIndex += 1;
-        continue;
-      }
+    for (const { start, range } of findTextRanges(root, query, {
+      caseMode: "smart",
+    })) {
       if (found.length === FIND_MATCH_LIMIT) {
         capped = true;
         break;
       }
-      const range = doc.createRange();
-      const [startNode, startOffset] = locate(index, match.index, false);
-      const [endNode, endOffset] = locate(
-        index,
-        match.index + match[0].length,
-        true,
-      );
-      range.setStart(startNode, startOffset);
-      range.setEnd(endNode, endOffset);
       found.push(range);
-      foundStarts.push(match.index);
+      foundStarts.push(start);
     }
     matches = found;
     starts = foundStarts;

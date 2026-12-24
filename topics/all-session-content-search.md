@@ -282,6 +282,11 @@ All Sessions and the in-session rail share excerpt generation and highlighted
 text rendering: 24 characters before and 118 after the first match. A result
 uses a stable normalized message ID; opening it loads older bounded pages
 when necessary and jumps through the normal transcript navigation owner.
+The landing marks the first drawn occurrence in the target turn, in the case
+mode the search used. It shares viewer find's
+[matcher](media-rendering-and-routing.md), so a word cannot match across the
+end of one block and the start of the next, and it skips button labels and
+`aria-hidden` text.
 
 Title matches appear in the session title itself, with no separate Title row.
 The title or matching opening prompt is fitted around the needle using the

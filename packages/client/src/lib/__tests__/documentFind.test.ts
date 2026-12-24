@@ -1,4 +1,7 @@
-import { createDocumentFinder } from "@yep-anywhere/shared/find/documentFind";
+import {
+  createDocumentFinder,
+  findTextRanges,
+} from "@yep-anywhere/shared/find/documentFind";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // jsdom has no layout: give ranges the empty box a real browser would
@@ -119,5 +122,38 @@ describe("createDocumentFinder", () => {
     } finally {
       rangeBox.mockRestore();
     }
+  });
+});
+
+describe("findTextRanges", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  const texts = (
+    root: HTMLElement,
+    query: string,
+    options: Parameters<typeof findTextRanges>[2],
+  ) => [...findTextRanges(root, query, options)].map((m) => String(m.range));
+
+  it("takes its case handling from the caller, not only the query", () => {
+    // "\u0130" lowercases to two characters, which must not shift offsets.
+    const root = mount("<p>\u0130 alpha Alpha</p>");
+    expect(texts(root, "Alpha", { caseMode: "smart" })).toEqual(["Alpha"]);
+    expect(texts(root, "alpha", { caseMode: "sensitive" })).toEqual(["alpha"]);
+    expect(texts(root, "ALPHA", { caseMode: "insensitive" })).toEqual([
+      "alpha",
+      "Alpha",
+    ]);
+  });
+
+  it("skips excluded text besides script and style", () => {
+    const root = mount(
+      "<style>.copy{}</style><button>copy</button><p>copy that</p>",
+    );
+    const found = texts(root, "copy", {
+      caseMode: "insensitive",
+      exclude: "button",
+    });
+    expect(found).toHaveLength(1);
+    expect(texts(root, "copy", { caseMode: "smart" })).toHaveLength(2);
   });
 });

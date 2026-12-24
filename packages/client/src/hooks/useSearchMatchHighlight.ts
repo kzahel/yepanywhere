@@ -1,56 +1,21 @@
+import { findTextRanges } from "@yep-anywhere/shared/find/documentFind";
 import { useCallback, useEffect, useRef } from "react";
 import styles from "./useSearchMatchHighlight.module.css";
 
+/** The first match the reader can see drawn, rather than one in clipped text. */
 function findVisibleMatch(
   row: HTMLElement,
   query: string,
   caseSensitive: boolean,
 ): Range | null {
-  const nodes: Text[] = [];
-  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return node.parentElement?.closest(
-        "button, script, style, [aria-hidden=true]",
-      )
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  for (let node = walker.nextNode(); node; node = walker.nextNode())
-    nodes.push(node as Text);
-  const text = nodes.map((node) => node.data).join("");
-  if (!query) return null;
-  const pattern = query
-    .split(/\s+/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("\\s+");
-  for (const match of text.matchAll(
-    new RegExp(pattern, caseSensitive ? "gu" : "giu"),
-  )) {
-    const index = match.index;
-    const matchLength = match[0].length;
-    const range = document.createRange();
-    let offset = 0;
-    let started = false;
-    for (const node of nodes) {
-      const end = offset + node.length;
-      if (!started && index < end) {
-        range.setStart(node, index - offset);
-        started = true;
-      }
-      if (started && index + matchLength <= end) {
-        range.setEnd(node, index + matchLength - offset);
-        break;
-      }
-      offset = end;
+  if (typeof Range.prototype.getClientRects !== "function") return null;
+  for (const { range } of findTextRanges(row, query, {
+    caseMode: caseSensitive ? "sensitive" : "insensitive",
+    exclude: "button,[aria-hidden=true]",
+  })) {
+    for (const rect of range.getClientRects()) {
+      if (rect.width > 0 && rect.height > 0) return range;
     }
-    if (
-      typeof range.getClientRects === "function" &&
-      [...range.getClientRects()].some(
-        (rect) => rect.width > 0 && rect.height > 0,
-      )
-    )
-      return range;
   }
   return null;
 }
