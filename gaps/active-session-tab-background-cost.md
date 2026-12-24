@@ -230,8 +230,8 @@ Total API requests include the whole browser, including activity during
 indexing and dwell. Only badge work is attributed to the badge.
 
 The [isolated runner](../scripts/perf-repro/issue-navigation.mjs) documents
-the build and invocation. A [separate Claude discovery gap](claude-discovery-large-first-record.md)
-covers an image-heavy first record before any short cwd-bearing record.
+the build and invocation. It places a short cwd-bearing record first because
+discovery could not then read a cwd from an image-heavy first record.
 
 ## Codex project detail during streaming — 2026-11-26
 

@@ -476,6 +476,10 @@ regardless of transcript enumeration order or which cwd appears most often.
 Discovery searches bounded batches until it finds that match. If none matches,
 the first readable cwd remains the fallback, with regular sessions preferred
 over agent transcripts. A folder key is lossy and is never decoded into a path.
+A transcript's cwd is found even when its first record is far larger than the
+256 KiB prefix normally read, as with inline images, and wherever the record
+stores it. The scan holds one chunk at a time, stops at the cwd and never reads
+past 32 MiB.
 Discovery, registered/virtual projects and Claude copy operations use the same
 native encoding, including punctuation, macOS Unicode normalization and the
 pinned provider's long-path hash suffix. Older disk project snapshots are

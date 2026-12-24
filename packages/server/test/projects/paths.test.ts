@@ -17,6 +17,9 @@ import {
   normalizeProjectPathForDedup,
   readCwdFromSessionFile,
 } from "../../src/projects/paths.js";
+import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.js";
+import { readClaudeProjectDirectory } from "../../src/projects/claude-project-discovery.js";
+import { withFsCounters } from "../perf-budgets/helpers/fs-counter.js";
 
 describe("Project Path Utilities", () => {
   describe("encodeProjectId / decodeProjectId", () => {
@@ -395,6 +398,103 @@ describe("Project Path Utilities", () => {
 
       const cwd = await readCwdFromSessionFile(sessionFile);
       expect(cwd).toBe("/home/user/project");
+    });
+
+    // Image bytes between quotes, backslashes and nested fields that only look
+    // like the record's own cwd.
+    const largeMessage = (bytes: number) => ({
+      role: "user",
+      cwd: "/nested/decoy",
+      content: [
+        { type: "text", text: 'say "cwd":"/quoted/decoy" \\\\' },
+        {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: "image/png",
+            data: "iVBORw0KGgo+/A".repeat(Math.ceil(bytes / 14)),
+          },
+        },
+      ],
+    });
+    const cwd = '/home/user/pro "j" é\\x';
+    const KIB = 1024;
+
+    it.each([
+      ["300 KiB, cwd first", 300 * KIB, true],
+      ["300 KiB, cwd last", 300 * KIB, false],
+      ["1.5 MiB, cwd first", 1536 * KIB, true],
+      ["1.5 MiB, cwd last", 1536 * KIB, false],
+    ] as const)(
+      "reads cwd from a first record of %s",
+      async (_name, bytes, cwdFirst) => {
+        const sessionFile = join(testDir, "session.jsonl");
+        const message = largeMessage(bytes);
+        const record = `${JSON.stringify(
+          cwdFirst
+            ? { type: "user", cwd, message }
+            : { type: "user", message, toolUseResult: { cwd: "/no" }, cwd },
+        )}\n`;
+        // Later history must stay unread.
+        await writeFile(
+          sessionFile,
+          record + '{"type":"assistant"}\n'.repeat(100_000),
+        );
+
+        const { result, counts } = await withFsCounters({ root: testDir }, () =>
+          readCwdFromSessionFile(sessionFile),
+        );
+        expect(result).toBe(cwd);
+        // The prefix, then at most the record again and one chunk.
+        const prefix = 256 * KIB;
+        const chunk = 64 * KIB;
+        expect(counts.bytesRead).toBeLessThanOrEqual(
+          prefix + chunk + (cwdFirst ? 0 : Buffer.byteLength(record)),
+        );
+      },
+    );
+
+    it("reads cwd from the record after an oversized one without it", async () => {
+      const sessionFile = join(testDir, "session.jsonl");
+      await writeFile(
+        sessionFile,
+        `${JSON.stringify({ type: "queue-operation", message: largeMessage(1536 * KIB) })}\n${JSON.stringify({ type: "user", cwd })}\n`,
+      );
+      expect(await readCwdFromSessionFile(sessionFile)).toBe(cwd);
+    });
+
+    it("gives up on a long transcript that never records a cwd", async () => {
+      const sessionFile = join(testDir, "session.jsonl");
+      const line = `${JSON.stringify({ type: "user", text: "x".repeat(20 * KIB) })}\n`;
+      await writeFile(sessionFile, line.repeat(200));
+      const { result, counts } = await withFsCounters({ root: testDir }, () =>
+        readCwdFromSessionFile(sessionFile),
+      );
+      expect(result).toBeNull();
+      expect(counts.bytesRead).toBeLessThanOrEqual(256 * KIB + 64 * KIB);
+    });
+
+    it("discovers a project whose every transcript opens with images", async () => {
+      const projectPath = "/home/user/images";
+      const directory = join(testDir, claudeCwdProjectDirectory(projectPath));
+      await mkdir(directory);
+      await Promise.all(
+        Array.from({ length: 10 }, (_, index) => {
+          const message = largeMessage((index % 2 ? 1536 : 300) * KIB);
+          return writeFile(
+            join(directory, `session-${index}.jsonl`),
+            `${JSON.stringify(
+              index % 4 < 2
+                ? { type: "user", cwd: projectPath, message }
+                : { type: "user", message, cwd: projectPath },
+            )}\n`,
+          );
+        }),
+      );
+      expect(await readClaudeProjectDirectory(directory)).toMatchObject({
+        projectPath,
+        sessionCount: 10,
+      });
     });
   });
 });
