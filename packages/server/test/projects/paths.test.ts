@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -472,6 +472,20 @@ describe("Project Path Utilities", () => {
       );
       expect(result).toBeNull();
       expect(counts.bytesRead).toBeLessThanOrEqual(256 * KIB + 64 * KIB);
+    });
+
+    it("never reads past the 32 MiB cap", async () => {
+      const sessionFile = join(testDir, "session.jsonl");
+      const cap = 32 * KIB * KIB;
+      // A cwd just past the cap, in a record that starts just before it.
+      const record = Buffer.alloc(cap - KIB, "x");
+      record[record.length - 1] = 0x0a;
+      await writeFile(sessionFile, record);
+      await appendFile(
+        sessionFile,
+        `${JSON.stringify({ type: "user", text: "x".repeat(2 * KIB), cwd })}\n`,
+      );
+      expect(await readCwdFromSessionFile(sessionFile)).toBeNull();
     });
 
     it("discovers a project whose every transcript opens with images", async () => {

@@ -386,7 +386,7 @@ async function readCwdFromPrefix(
   start: number,
 ): Promise<{ cwd: string | null; unfinishedRecord: number | null }> {
   const decoder = new StringDecoder("utf8");
-  const end = start + CWD_SCAN_PREFIX_BYTES;
+  const end = Math.min(start + CWD_SCAN_PREFIX_BYTES, CWD_SCAN_MAX_BYTES);
   const buf = Buffer.allocUnsafe(CWD_SCAN_CHUNK_BYTES);
   let offset = start;
   let recordStart = start;
