@@ -1,5 +1,9 @@
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { api } from "../api/client";
+import { publicSharePlayUrlFromFileShareUrl } from "./publicSharePlay";
+
+/** `play` opens the shared document running rather than rendered. */
+export type PublicFileShareForm = "view" | "play";
 
 /**
  * Public file share URL for Copy public URL: the file's existing live public
@@ -10,10 +14,11 @@ import { api } from "../api/client";
 export async function reuseOrCreatePublicFileShareUrl(
   projectId: UrlProjectId,
   path: string,
+  form: PublicFileShareForm = "view",
 ): Promise<string> {
   const existing = await api.getPublicFileShares(projectId, path);
-  const reusable = existing.items[0]?.url;
-  if (reusable) return reusable;
-  const created = await api.createPublicFileShare({ projectId, path });
-  return created.url;
+  const url =
+    existing.items[0]?.url ??
+    (await api.createPublicFileShare({ projectId, path })).url;
+  return (form === "play" && publicSharePlayUrlFromFileShareUrl(url)) || url;
 }

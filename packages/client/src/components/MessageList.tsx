@@ -170,7 +170,7 @@ import type {
   ConversationThinkingPreviewSlot,
   RenderItem,
 } from "@yep-anywhere/shared/transcript/items";
-import { useSessionViewerSessionId } from "./SessionManagedViewer";
+import { useSessionViewerSessionId } from "../contexts/SessionViewerContext";
 import {
   ComposerTailRows,
   type DeferredMessage,

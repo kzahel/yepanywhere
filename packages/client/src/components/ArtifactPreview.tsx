@@ -3,7 +3,6 @@ import {
   serverHasCapability,
   SERVER_CAPABILITIES,
   type LocalResourceRef,
-  type UrlProjectId,
 } from "@yep-anywhere/shared";
 import {
   useEffect,
@@ -13,17 +12,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { ResourceContextMenu } from "./FileResourceActions";
+import { ShareableResourceContextMenu } from "./ShareableResourceContextMenu";
 import { useSessionAppAnnouncer } from "./SessionAppLinks";
 import { ViewerModeToggle } from "./ViewerModeToggle";
 import { useScriptlessPreviewLinks } from "../hooks/useScriptlessPreviewLinks";
 import { useArtifactGrant } from "../hooks/useArtifactGrant";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
-import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
 import { useI18n } from "../i18n";
-import { writeClipboardTextLater } from "../lib/clipboard";
-import { reuseOrCreatePublicFileShareUrl } from "../lib/publicFileShareLink";
-import { publicSharePlayUrlFromFileShareUrl } from "../lib/publicSharePlay";
 import {
   createScriptlessHtmlPreviewDocument,
   SCRIPTLESS_PREVIEW_SANDBOX,
@@ -379,26 +374,15 @@ function RunningPreviewMenu({
   onStop: () => void;
 }) {
   const { t } = useI18n();
-  const canCreateFileShare = usePublicFileSharesCreatable();
   return (
-    <ResourceContextMenu
+    <ShareableResourceContextMenu
       x={x}
       y={y}
       canStartNewSession={false}
       onClose={onClose}
       onOpen={() => window.open(grantUrl, "_blank", "noopener,noreferrer")}
       fileTarget={projectId ? { projectId, path } : undefined}
-      onCopyPublicUrl={
-        canCreateFileShare && projectId
-          ? () =>
-              void writeClipboardTextLater(
-                reuseOrCreatePublicFileShareUrl(
-                  projectId as UrlProjectId,
-                  path,
-                ).then((url) => publicSharePlayUrlFromFileShareUrl(url) ?? url),
-              )
-          : undefined
-      }
+      share={projectId ? { projectId, path, form: "play" } : undefined}
       onStop={onStop}
       stopLabel={t("artifactStop")}
     />

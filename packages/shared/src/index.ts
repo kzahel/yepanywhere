@@ -831,6 +831,7 @@ export {
 } from "./ya-client-url.js";
 
 export type { FileOwnerProject, FileOwnerResponse } from "./file-owner.js";
+export type { ArtifactFile, ArtifactFilesResponse } from "./artifact-files.js";
 
 export {
   type UrlProjectId,

@@ -17,6 +17,7 @@ import { createApp } from "../../server/test/setup/create-app";
 import { createFrontendProxy } from "../../server/src/frontend/proxy";
 import { ScriptedClaudeProvider } from "../../server/test/support/scripted-provider.js";
 import { ServerSettingsService } from "../../server/src/services/ServerSettingsService";
+import { ProjectMetadataService } from "../../server/src/metadata/ProjectMetadataService";
 import { initFileAccess } from "../../server/src/middleware/file-access";
 import { recordUiCapture } from "./support/ui-capture";
 
@@ -57,6 +58,10 @@ test.beforeAll(async () => {
     dataDir: join(directory, "data"),
   });
   await settings.initialize();
+  const projectMetadataService = new ProjectMetadataService({
+    dataDir: join(directory, "data"),
+  });
+  await projectMetadataService.initialize();
   initFileAccess({
     uploadsDir: directory,
     homeDir: directory,
@@ -84,6 +89,7 @@ test.beforeAll(async () => {
     dataDir: join(directory, "data"),
     projectsDir: join(directory, "sessions"),
     serverSettingsService: settings,
+    projectMetadataService,
     frontendProxy: createFrontendProxy({
       vitePort: viteAddress.port,
       viteHost: "127.0.0.1",
@@ -897,6 +903,115 @@ test("artifact Edit links open an authenticated editor tab and preserve the orig
     await expect(edit).toHaveAttribute("aria-pressed", "false");
     await tab.close();
   }
+});
+
+test("copies public links for an artifact page and its source from the viewer", async ({
+  page,
+  context,
+}, testInfo) => {
+  const project = join(directory, "talks");
+  const build = join(project, "talk", "_build");
+  await mkdir(build, { recursive: true });
+  await writeFile(join(project, "talk", "talk.md"), "# A talk\n");
+  const talk = join(build, "talk.html");
+  await writeFile(
+    talk,
+    "<!doctype html><title>A talk</title><style>body{font:28px Georgia;padding:48px}</style><h1>A talk</h1><p>Built from Markdown.</p>",
+  );
+  const added = await page.request.post(`${base}/api/projects`, {
+    headers: { "X-Yep-Anywhere": "true" },
+    data: { path: project },
+  });
+  expect(added.ok()).toBe(true);
+  // Minting a real share needs a relay; the status and the mint are stubbed.
+  await page.route("**/api/public-shares/status", (route) =>
+    route.fulfill({ json: { enabled: true, canCreate: true } }),
+  );
+  const shared: string[] = [];
+  await page.route("**/api/public-file-shares*", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { items: [] } });
+    const body = route.request().postDataJSON();
+    shared.push(body.path);
+    return route.fulfill({
+      json: {
+        url: `https://client.test/share/secret/file?${new URLSearchParams({
+          h: "host",
+          projectId: body.projectId,
+          path: body.path,
+        })}`,
+      },
+    });
+  });
+  const lookups: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/artifacts/files")
+      lookups.push(request.url());
+  });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: base,
+  });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+
+  const grant = await instance.artifactServer.createGrant(talk, "local");
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto(
+    `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
+  );
+  const frame = page.frameLocator("iframe[title='talk.html']");
+  await expect(frame.getByRole("heading", { name: "A talk" })).toBeVisible();
+  const trigger = page.getByRole("button", { name: "Share or open files" });
+  await expect(trigger).toBeVisible();
+  expect(lookups).toEqual([]);
+
+  await trigger.click();
+  const files = page.getByRole("dialog", { name: "Share or open files" });
+  const rows = files.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("talk/_build/talk.html");
+  await expect(rows.nth(1)).toContainText("talk/talk.md");
+  await rows.nth(0).getByRole("button", { name: "Copy public link" }).click();
+  await expect(rows.nth(0).getByRole("button")).toHaveText("Copied!");
+  expect(await clipboard()).toContain("play.html");
+  await recordUiCapture(
+    page,
+    `${testInfo.project.name}-artifact-files-desktop`,
+  );
+
+  // Right-click on the source's viewer link copies its link in place.
+  await rows.nth(1).getByRole("link", { name: "talk.md" }).click({
+    button: "right",
+  });
+  await expect(
+    page.getByRole("menuitem", { name: "Copy public URL" }),
+  ).toBeVisible();
+  await recordUiCapture(
+    page,
+    `${testInfo.project.name}-artifact-files-menu-desktop`,
+  );
+  await page.getByRole("menuitem", { name: "Copy public URL" }).click();
+  await expect.poll(clipboard).toContain("talk.md");
+  expect(await clipboard()).not.toContain("play.html");
+  expect(shared).toEqual(["talk/_build/talk.html", "talk/talk.md"]);
+  await expect(files).toBeVisible();
+
+  // The frame swallows the press, so the popover watches for lost focus.
+  await frame
+    .getByRole("heading", { name: "A talk" })
+    .click({ position: { x: 5, y: 5 } });
+  await expect(files).toBeHidden();
+
+  // A click on a file link keeps this page and opens the viewer in a tab.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await trigger.click();
+  await expect(rows).toHaveCount(2);
+  await recordUiCapture(page, `${testInfo.project.name}-artifact-files-phone`);
+  const opened = context.waitForEvent("page");
+  await rows.nth(1).getByRole("link", { name: "talk.md" }).click();
+  const tab = await opened;
+  await expect(tab.getByRole("heading", { name: "A talk" })).toBeVisible();
+  await tab.close();
+  await expect(files).toBeVisible();
 });
 
 test("edits ordinary HTML without source maps", async ({ page }) => {

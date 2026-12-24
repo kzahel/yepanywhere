@@ -1,8 +1,6 @@
 import { type ReactNode, useRef } from "react";
-import {
-  SessionManagedPanel,
-  useSessionViewerSessionId,
-} from "./SessionManagedViewer";
+import { SessionManagedPanel } from "./SessionManagedViewer";
+import { useSessionViewerSessionId } from "../contexts/SessionViewerContext";
 import { Modal } from "./ui/Modal";
 import { ViewerSelectAllButton } from "./ViewerSelectAllButton";
 

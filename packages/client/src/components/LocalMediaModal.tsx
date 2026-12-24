@@ -100,7 +100,7 @@ import styles from "./LocalMediaModal.module.css";
 import {
   useSessionArtifactLink,
   useSessionViewerSessionId,
-} from "./SessionManagedViewer";
+} from "../contexts/SessionViewerContext";
 import { MediaModalNavigation } from "./MediaModalNavigation";
 import { Banner } from "./ui/Banner";
 import { Modal } from "./ui/Modal";

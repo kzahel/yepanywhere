@@ -76,6 +76,7 @@ import {
 } from "./artifacts/config.js";
 import { createArtifactConfigWriter } from "./routes/artifactConfigWriter.js";
 import { createArtifactPreviewRoutes } from "./routes/artifact-previews.js";
+import { createArtifactFilesRoutes } from "./routes/artifact-files.js";
 import { createArtifactRoutes } from "./routes/artifacts.js";
 import { createVhostSiteRoutes } from "./routes/vhostSites.js";
 import { createVhostAppRoutes } from "./routes/vhostApps.js";
@@ -1329,6 +1330,14 @@ export function createApp(options: AppOptions): AppResult {
       scanner,
       writer: artifactConfigWriter,
       activeGrants: getActiveLimitedGrants,
+    }),
+  );
+  app.route(
+    "/api",
+    createArtifactFilesRoutes({
+      server: artifactServer,
+      scanner,
+      policy: localResourcePathPolicy,
     }),
   );
   app.route(

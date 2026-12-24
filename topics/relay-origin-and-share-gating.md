@@ -353,6 +353,26 @@ ordinary file link. File links reuse the established public-share
 relay registration and secret-only `/public-api/shares/:secret/files` reads;
 they do not add a relay protocol or registration mode.
 
+**Artifact viewer.** An artifact link names no file, so the header's
+**Share or open files** control asks the server on first open, never when the
+artifact is shown. `GET /api/artifacts/files?url=` (capability
+`artifact-files`) answers for a live grant with the page and up to eight
+sources, each with its owning project. Sources come from the page's own
+`ya-source-target:v1` comments, then source-format files in its
+`ya-artifact:v1` rebuild command, then a same-named source-format file beside
+the page, or one folder up when the page sits in a build folder such as
+`_build`. Each must exist and pass the file-access policy; dotfiles are never
+named. Pages whose source has another name and no declaration list only
+themselves.
+
+Each file is an ordinary file link, with its context menu, beside **Copy public
+link**. The page's link is in play form and a source's is not. Both are the
+bounded, revocable file share above, never a public artifact grant, which would
+cover the whole directory. A file outside every registered project has no
+share and says so. In a session the link opens the session's viewer; in a
+standalone artifact tab it opens another tab. Older servers, limited users and
+public views do not get the control, and it makes no request there.
+
 A live file share's URL is a relay bearer link. For a readable address such as
 `https://name.graehl.org/`, the same dialog can serve the file itself as a
 file vhost; that path uses the operator's tunnel rather than the relay, has

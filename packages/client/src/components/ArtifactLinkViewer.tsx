@@ -10,6 +10,7 @@ import {
   useModalBackspace,
   useModalLayer,
 } from "./ui/Modal";
+import { ArtifactFilesAction } from "./ArtifactFilesAction";
 import { Banner } from "./ui/Banner";
 import styles from "./ArtifactLinkViewer.module.css";
 import headerStyles from "./ViewerHeader.module.css";
@@ -103,6 +104,12 @@ export function ArtifactLinkViewer({
           onMinimize={controller.minimize}
           onClose={controller.close}
           closeRef={closeRef}
+          afterCopyLink={
+            <ArtifactFilesAction
+              artifactUrl={controller.url}
+              opensInNewTab={standalone}
+            />
+          }
         />
       </header>
       {blocked ? (

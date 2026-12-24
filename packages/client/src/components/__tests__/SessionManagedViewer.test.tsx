@@ -18,9 +18,11 @@ import {
 import {
   SessionViewerProvider,
   SessionViewerTranscriptGate,
+} from "../SessionManagedViewer";
+import {
   useSessionArtifactLink,
   useSessionViewerSessionId,
-} from "../SessionManagedViewer";
+} from "../../contexts/SessionViewerContext";
 
 const ARTIFACT_ORIGIN = "http://artifacts.localhost:3400";
 vi.mock("../../hooks/useVersion", async (importOriginal) => ({
