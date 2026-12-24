@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { type PublicShareStatusResponse, api } from "../api/client";
+import { api } from "../api/client";
+import type { PublicShareStatusResponse } from "../api/publicSharesClient";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
   createClientQueryKey,

@@ -7,11 +7,10 @@ The web New Session form offers no way to give that consent, so a user whose
 pool has only credit-backed accounts sees the refusal and must use the v0 API.
 
 Not added in place because `packages/client/src/components/NewSessionForm.tsx`
-and `packages/client/src/api/client.ts` are at their source-file budgets; the
-option needs a move-only extraction first. The likely shape is a Codex-only
-"Allow Codex credits" choice beside the router selection (or a retry action on
-the refusal notice), sending `routerAllowCredits` and showing each account's
-`credits` balance from selection. It must stay per-creation and never become a
-saved default.
+is over the source-file limit; the option needs a move-only extraction first.
+The likely shape is a Codex-only "Allow Codex credits" choice beside the
+router selection (or a retry action on the refusal notice), sending
+`routerAllowCredits` and showing each account's `credits` balance from
+selection. It must stay per-creation and never become a saved default.
 
 Found 2026-12-08 while adding Codex credit consent to AAR pool admission.

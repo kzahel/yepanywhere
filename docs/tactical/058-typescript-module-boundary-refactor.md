@@ -375,8 +375,9 @@ of their planned slices.
 | 3.9 | Done 2026-07-06 | `api/client.ts` Server Metadata domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved version, server-info, env-settings, and restart wrappers plus their public types into `serverMetadataClient.ts`; kept the exported `api` facade and type exports stable. Network binding stayed in `api/client.ts` because it mutates runtime listener configuration. |
 | 3.10 | Done 2026-07-07 | `api/client.ts` Push Notifications domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved push public-key, subscribe/unsubscribe, subscriptions, test, delete, and notification-settings wrappers into `pushClient.ts`; kept the exported `api` facade stable. `getConnections` stayed in `api/client.ts` because it is connected-device state, not a push route. |
 | 3.11 | Done 2026-07-07 | `api/client.ts` File/Diff domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved file fetch, raw file URL, and diff context expansion wrappers into `fileClient.ts`; kept the exported `api` facade stable. |
-| 3.12 | Not started | `api/client.ts` additional domain clients | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Good candidates: small read-only settings helpers. Treat public-share as session-adjacent, settings writes as moderate risk because of custom clear semantics, and network binding as runtime configuration work. |
+| 3.12 | Done 2026-12-24 | `api/client.ts` response types and further domain clients | Shorten the facade file and stop low-level modules importing it for types. | Landed as 3.12a and 3.12b; the file fell from 1,745 to 1,126 lines and leaves the over-1,500 list. What remains is mostly session, queue, process and router calls. |
 | 3.12a | Done 2026-12-24 | `api/client.ts` response and request types | Break the client's largest import-cycle group by declaring plain API shapes outside the facade. | Session shapes moved to `sessionApiTypes.ts` and global-session shapes to `globalSessions.ts`; `inbox.ts` became types-only, its request now in `inboxClient.ts`. Importers read the types directly. The largest group fell from 43 files to 8. |
+| 3.12b | Done 2026-12-24 | `api/client.ts` settings, public-share and project clients | Extract the three largest non-session endpoint groups behind the stable facade. | Settings calls and `ServerSettings` moved to `serverSettingsClient.ts`, public-share calls and their status type to `publicSharesClient.ts`, and project add, read, naming and removal to `projectsClient.ts`. `updateServerSettings` keeps its explicit-clear JSON replacer. |
 | 3.13 | Done 2026-12-14 | Codex Markdown directive seam | Move the existing Visualize renderer out of safe Markdown ahead of additional directive support. | Preserve the inline rule order and record the lower source budget. |
 
 Phase 3 scope note:
@@ -513,6 +514,41 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 3.12b — Settings, Public-Share And Project Clients (Landed 2026-12-24, this commit)
+
+Moved, each from `packages/client/src/api/client.ts` to a module beside it:
+- `ServerSettings` and the ten `/settings` calls (`getServerSettings` through
+  `detectGatewayServiceEffort`) -> `serverSettingsApi` in
+  `serverSettingsClient.ts`.
+- `PublicShareStatusResponse`, `RelayClientStatus` and the fourteen
+  `/public-shares` and `/public-file-shares` calls -> `publicSharesApi` in
+  `publicSharesClient.ts`.
+- `addProject`, `getProjectFolderState`, `updateProjectName`, `getProject`,
+  `updateProjectCodeName`, `updateProjectCaption` and `deleteProject` ->
+  `projectManagementApi` in the existing `projectsClient.ts`.
+
+`api` spreads each group where its members stood. Importers of the two types
+read the new modules; `api/client.ts` does not re-export them.
+
+Behavior changes:
+- None. `updateServerSettings` still sends undefined values as null.
+
+Verification:
+- Tier 2, without the full `pnpm test`: `pnpm lint`, `pnpm format:check`,
+  `pnpm typecheck` and the client API, summary, Inbox, session-list,
+  settings, project and public-share tests.
+- The bundled `api` object before 3.12a and after this slice has the same
+  keys in the same order, and every member has the same source text. The
+  compiler finds the type of every member identical.
+- Skipped: full `pnpm test`, `pnpm test:e2e:sdk` and the client Playwright
+  suite, deferred to the supervisor's pre-merge gate.
+- `api/client.ts` 1,619 -> 1,126 lines. Import cycles do not change.
+
+Follow-ups recorded:
+- `/project-queue` calls stayed: doc 054 owns Project Queue files.
+- `getSharingStatus` and `shareSession` stayed: they use the older `/sharing`
+  upload service, not public shares.
 
 ### Slice 3.12a — API Response And Request Types (Landed 2026-12-24, this commit)
 

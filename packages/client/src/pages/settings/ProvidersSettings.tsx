@@ -36,7 +36,7 @@ import {
   type ProviderName,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import type { ServerSettings } from "../../api/client";
+import type { ServerSettings } from "../../api/serverSettingsClient";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
 import { Button, buttonClassName } from "../../components/ui/Button";

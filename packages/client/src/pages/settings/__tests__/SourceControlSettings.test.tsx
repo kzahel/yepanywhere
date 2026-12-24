@@ -12,7 +12,7 @@ import {
   GIT_SOURCE_REVIEW_SUBMISSIONS_CAPABILITY,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { setSourceControlCleanLandingPreference } from "../../../hooks/useSourceControlCleanLanding";
 import { UI_KEYS } from "../../../lib/storageKeys";
 import { SourceControlSettings } from "../SourceControlSettings";

@@ -14,7 +14,7 @@ import {
   DEFAULT_STEER_NOW_ENABLED,
   PROJECT_QUEUE_CAPABILITY,
 } from "@yep-anywhere/shared";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { invalidateLocalStorageValues } from "../../../lib/localStorageValue";
 import { UI_KEYS } from "../../../lib/storageKeys";
 import { MessageDeliverySettings } from "../MessageDeliverySettings";

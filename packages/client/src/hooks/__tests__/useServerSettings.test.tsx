@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../api/client";
+import type { ServerSettings } from "../../api/serverSettingsClient";
 import { ConnectionReconnectingError } from "../../lib/connection/types";
 import { resetClientQueryBootstrapForTests } from "../../lib/clientQueryBootstrap";
 import { resetClientQueryControllerForTests } from "../../lib/clientQueryController";

@@ -14,7 +14,7 @@ import {
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useEffect, useId, useState } from "react";
-import type { PublicShareStatusResponse } from "../../api/client";
+import type { PublicShareStatusResponse } from "../../api/publicSharesClient";
 import { PublicShareManagerModal } from "../../components/PublicShareManagerModal";
 import { RemoteAccessSetup } from "../../components/RemoteAccessSetup";
 import { Banner } from "../../components/ui/Banner";

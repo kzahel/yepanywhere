@@ -10,7 +10,7 @@ import {
   applySettingsQuerySnapshot,
 } from "../lib/serverSettingsQuery";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import type { ServerSettings } from "../api/client";
+import type { ServerSettings } from "../api/serverSettingsClient";
 import {
   connectionImpactOf,
   withImpactConfirmation,

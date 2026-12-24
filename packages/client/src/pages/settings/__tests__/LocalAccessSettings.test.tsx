@@ -18,7 +18,7 @@ import {
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import type {
   FileAccessInfo,
   FileAccessSettings,

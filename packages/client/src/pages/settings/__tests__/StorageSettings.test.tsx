@@ -10,7 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { useSettingsUndoBaseline } from "../SettingsUndoContext";
 import { StorageSettings } from "../StorageSettings";
 

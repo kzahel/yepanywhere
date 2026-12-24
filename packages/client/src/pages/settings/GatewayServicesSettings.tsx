@@ -35,7 +35,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, type ServerSettings } from "../../api/client";
+import { api } from "../../api/client";
+import type { ServerSettings } from "../../api/serverSettingsClient";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Checkbox, Radio } from "../../components/ui/Checkbox";
 import { Field, Select, TextInput } from "../../components/ui/Field";

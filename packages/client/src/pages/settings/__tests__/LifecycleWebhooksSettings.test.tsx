@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { LifecycleWebhooksSettings } from "../LifecycleWebhooksSettings";
 
 const { mockUpdateSetting, mockUpdateSettings, hookState } = vi.hoisted(() => ({

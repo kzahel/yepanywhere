@@ -8,11 +8,8 @@ import {
 } from "@yep-anywhere/shared";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  api,
-  type ServerSettings,
-  type VersionInfo,
-} from "../../../api/client";
+import { api, type VersionInfo } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { GatewayServicesSettings } from "../GatewayServicesSettings";
 
 /**

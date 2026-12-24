@@ -1,4 +1,4 @@
-import type { ServerSettings } from "../api/client";
+import type { ServerSettings } from "../api/serverSettingsClient";
 import type { NewSessionDefaults } from "@yep-anywhere/shared";
 import {
   readNewSessionDisplayDefaults,
