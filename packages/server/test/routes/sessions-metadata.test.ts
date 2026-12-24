@@ -487,7 +487,7 @@ describe("Sessions metadata route", () => {
     expect(abortSessionWithVerification).toHaveBeenCalledWith("sess-1");
   });
 
-  it("redirects stale active-process detail links to the process project", async () => {
+  it("redirects stale active-process detail and agent links to the process project", async () => {
     const wrongProject = {
       ...createProject(),
       id: encodeProjectId("/tmp/wrong-project"),
@@ -517,6 +517,18 @@ describe("Sessions metadata route", () => {
     expect(response.headers.get("location")).toBe(
       `/api/projects/${rightProject.id}/sessions/sess-1?tailCompactions=2`,
     );
+
+    // A child address must still name the child, or the client reads the
+    // parent's detail response as the child's.
+    for (const path of ["agents", "agents/child-1?source=launch"]) {
+      const child = await routes.request(
+        `/projects/${wrongProject.id}/sessions/sess-1/${path}`,
+      );
+      expect(child.status).toBe(307);
+      expect(child.headers.get("location")).toBe(
+        `/api/projects/${rightProject.id}/sessions/sess-1/${path}`,
+      );
+    }
     expect(getOrCreateProject).not.toHaveBeenCalled();
   });
 

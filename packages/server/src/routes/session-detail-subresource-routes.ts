@@ -91,7 +91,7 @@ export function registerSessionDetailSubresourceRoutes(
         buildSessionProjectRedirectPath(
           routing.redirectProjectId,
           c.req.param("sessionId"),
-          "",
+          "/agents",
           c.req.url,
         ),
         307,
@@ -151,7 +151,7 @@ export function registerSessionDetailSubresourceRoutes(
           buildSessionProjectRedirectPath(
             routing.redirectProjectId,
             c.req.param("sessionId"),
-            "",
+            `/agents/${encodeURIComponent(agentId)}`,
             c.req.url,
           ),
           307,
