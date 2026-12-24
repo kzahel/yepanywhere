@@ -229,11 +229,12 @@ because its rollout filename was not canonical.
 - A submitted request stays visible until the aside session has saved it. When
   several requests are saved as one row, each is shown as its own turn.
 - A running aside shows rows from its own first saved request on, found by that
-  request's full text, ignoring whitespace, case and whether a skill is named
-  with `/` or `$` (Codex saves its own spelling). Parent rows before it are left
-  out of the turns and the preview, even when the parent holds an earlier aside
-  with different requests. Two cases are not told apart: an inherited aside
-  that made the identical request can appear, and reopening an aside from its
+  request's full text, ignoring whitespace, case and which command a `/name` or
+  `$name` word names (providers save a skill under their own spelling, which
+  can replace an alias). Parent rows before it are left out of the turns and
+  the preview, even when the parent holds an earlier aside with different
+  requests. Two cases are not told apart: an inherited aside whose request is
+  the same by that comparison can appear, and reopening an aside from its
   link starts at the first aside request in the session, inherited or not (or
   shows the whole session when it holds none).
 - Provider-specific context cloning must be bounded and explicit. If a provider

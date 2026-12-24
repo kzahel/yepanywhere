@@ -210,8 +210,9 @@ export function getBtwTranscriptCursor(
 }
 
 /**
- * Codex saves a skill named in a prompt under its own spelling, so
- * `/Code-Review` comes back as `$code-review`.
+ * A skill named in a prompt is saved under the provider's own spelling: Codex
+ * returns `/Code-Review` as `$code-review`, and Claude an alias as the skill's
+ * name. Any such word therefore equals any other; a path is not one.
  */
 function isSameRequest(left: string, right: string): boolean {
   const comparable = (text: string) =>
@@ -219,7 +220,7 @@ function isSameRequest(left: string, right: string): boolean {
       .replace(/\s+/g, " ")
       .trim()
       .toLowerCase()
-      .replace(/(^| )\/(?=[a-z0-9])/g, "$1$$");
+      .replace(/(^| )[/$][a-z0-9][a-z0-9._:-]*(?= |$)/g, "$1/*");
   return comparable(left) === comparable(right);
 }
 

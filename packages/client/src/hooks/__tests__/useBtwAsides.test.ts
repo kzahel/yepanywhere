@@ -589,28 +589,33 @@ describe("/btw aside bounded transcript reads", () => {
   });
 
   it.each([
-    ["/code-review the diff", "$code-review the diff"],
-    ["Use /code-review on this", "Use $code-review on this"],
-    ["$Code-Review x", "$code-review x"],
-  ])("shows the answer to %s, which Codex saves as %s", async (typed, kept) => {
-    const view = renderAsides();
-    await view.start(typed);
-    const { text } = canonicalizeSkillInvocations(
-      buildBtwAsideInitialPrompt(typed),
-      [
-        {
-          name: "code-review",
-          description: "",
-          invocation: { kind: "skill", prefix: "$" },
-        },
-      ],
-    );
-    saved.push(user("ask", text), assistant("answer", "Looks good"));
-    await view.poll();
-    expect(view.shown()).toEqual([`user: ${kept}`, "assistant: Looks good"]);
-    expect(view.aside().turns?.some((turn) => turn.pending)).toBe(false);
-    expectBoundedReads();
-  });
+    ["$", "/code-review the diff", "$code-review the diff"],
+    ["$", "Use /code-review on this", "Use $code-review on this"],
+    ["$", "$Code-Review x", "$code-review x"],
+    ["/", "/review the diff", "/code-review the diff"],
+    ["/", "please run /review", "please run /code-review"],
+  ] as const)(
+    "with %s skills, answers %s saved as %s",
+    async (prefix, typed, kept) => {
+      const view = renderAsides();
+      await view.start(typed);
+      const { text } = canonicalizeSkillInvocations(
+        buildBtwAsideInitialPrompt(typed),
+        [
+          {
+            name: "code-review",
+            description: "",
+            invocation: { kind: "skill", prefix, aliases: ["review"] },
+          },
+        ],
+      );
+      saved.push(user("ask", text), assistant("answer", "Looks good"));
+      await view.poll();
+      expect(view.shown()).toEqual([`user: ${kept}`, "assistant: Looks good"]);
+      expect(view.aside().turns?.some((turn) => turn.pending)).toBe(false);
+      expectBoundedReads();
+    },
+  );
 
   it("drops a trailing answer the session replaced or withdrew", async () => {
     const view = renderAsides();
@@ -635,21 +640,27 @@ describe("/btw aside bounded transcript reads", () => {
     expectBoundedReads();
   });
 
-  it("leaves out an earlier aside inherited from the parent", async () => {
-    saved = [
-      initial("old-ask", "continue with the sidebar"),
-      assistant("old-answer", "Old answer"),
-    ];
-    const view = renderAsides();
-    await view.start("continue");
-    await view.poll();
-    expect(view.shown()).toEqual(["user: continue"]);
+  it.each([
+    ["continue with the sidebar", "continue"],
+    ["check /src/a.ts", "check /src/b.ts"],
+  ])(
+    "leaves out an inherited aside asking %s from %s",
+    async (old, request) => {
+      saved = [initial("old-ask", old), assistant("old-answer", "Old answer")];
+      const view = renderAsides();
+      await view.start(request);
+      await view.poll();
+      expect(view.shown()).toEqual([`user: ${request}`]);
 
-    saved.push(initial("ask", "continue"), assistant("answer", "New answer"));
-    await view.poll();
-    expect(view.shown()).toEqual(["user: continue", "assistant: New answer"]);
-    expectBoundedReads();
-  });
+      saved.push(initial("ask", request), assistant("answer", "New answer"));
+      await view.poll();
+      expect(view.shown()).toEqual([
+        `user: ${request}`,
+        "assistant: New answer",
+      ]);
+      expectBoundedReads();
+    },
+  );
 
   it("continues a reopened aside from its last row", async () => {
     saved.push(initial("ask", "Start"), assistant("answer-1", "One"));
