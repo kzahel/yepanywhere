@@ -2,9 +2,9 @@ packages:
   - "packages/*"
   - "packages/server/test/native-provider/executables"
 
-# scripts/biome.cjs intentionally uses Biome's static musl binary on Linux so
-# lint and formatting also work on hosts with an older glibc. pnpm otherwise
-# installs only the current libc's optional package.
+# scripts/biome.cjs falls back to Biome's static musl binary on Linux hosts
+# whose glibc is too old for the regular one. pnpm otherwise installs only the
+# current libc's optional package.
 supportedArchitectures:
   libc:
     - current
