@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { OUTPUT_APPEARANCE_CHANGE_EVENT } from "../../hooks/useOutputAppearance";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 export const DEFERRED_PREVIEW_HEIGHT = {
@@ -144,10 +144,6 @@ export function estimateDeferredPreviewHeightPx(params: {
 }
 
 function readDeferredPreviewTypographyMetrics(): DeferredPreviewTypographyMetrics {
-  if (typeof document === "undefined") {
-    return DEFAULT_DEFERRED_PREVIEW_TYPOGRAPHY;
-  }
-
   const probe = document.createElement("span");
   probe.style.position = "absolute";
   probe.style.left = "-9999px";
@@ -189,19 +185,124 @@ function readDeferredPreviewTypographyMetrics(): DeferredPreviewTypographyMetric
   });
 }
 
+/**
+ * One measurement shared by every row. Measuring lays out the whole page, so a
+ * measurement per mounting row costs the square of the row count.
+ */
+let sharedMetrics = DEFAULT_DEFERRED_PREVIEW_TYPOGRAPHY;
+/** The inputs `sharedMetrics` was measured from; null means measure again. */
+let measuredInputs: string | null = null;
+let awaitedFonts: Promise<unknown> | null = null;
+let stopWatching: (() => void) | null = null;
+const subscribers = new Set<() => void>();
+
+/** What can change the metrics, readable without laying out the page. */
+function readTypographyInputs(): string {
+  return [
+    window.devicePixelRatio,
+    document.fonts?.size,
+    document.documentElement.style.cssText,
+  ].join("|");
+}
+
+/** Returns whether the metrics changed. */
+function measureSharedMetrics(): boolean {
+  const next = readDeferredPreviewTypographyMetrics();
+  measuredInputs = readTypographyInputs();
+  remeasureWhenFontsLoad();
+  if (
+    next.averageCharWidthPx === sharedMetrics.averageCharWidthPx &&
+    next.outputLineHeightPx === sharedMetrics.outputLineHeightPx &&
+    next.outputRowChromePx === sharedMetrics.outputRowChromePx
+  ) {
+    return false;
+  }
+  sharedMetrics = next;
+  return true;
+}
+
+function refreshSharedMetrics(): void {
+  if (!measureSharedMetrics()) return;
+  for (const notify of [...subscribers]) notify();
+}
+
+/**
+ * The probe itself requests the stylesheet font it needs, and measures the
+ * fallback until that arrives. WebKit does not dispatch `loadingdone`, so this
+ * waits for `ready`, which is a new promise for each round of loading.
+ */
+function remeasureWhenFontsLoad(): void {
+  const fonts = document.fonts;
+  if (fonts?.status !== "loading" || fonts.ready === awaitedFonts) return;
+  const ready = fonts.ready;
+  awaitedFonts = ready;
+  void ready.then(() => {
+    if (awaitedFonts !== ready) return;
+    if (subscribers.size > 0) refreshSharedMetrics();
+    else measuredInputs = null;
+  });
+}
+
+/**
+ * No stylesheet varies `--output-prose-*` or what it derives from by viewport
+ * size, so resizing is not watched. Page zoom and moving to another display
+ * change the pixel ratio, by which some platforms round glyph widths.
+ */
+function watchTypographyInputs(): () => void {
+  let pixelRatio: MediaQueryList | undefined;
+  const watchPixelRatio = () => {
+    pixelRatio?.removeEventListener("change", onPixelRatioChange);
+    pixelRatio = window.matchMedia?.(
+      `(resolution: ${window.devicePixelRatio}dppx)`,
+    );
+    pixelRatio?.addEventListener("change", onPixelRatioChange);
+  };
+  const onPixelRatioChange = () => {
+    watchPixelRatio();
+    refreshSharedMetrics();
+  };
+
+  watchPixelRatio();
+  window.addEventListener(OUTPUT_APPEARANCE_CHANGE_EVENT, refreshSharedMetrics);
+  return () => {
+    pixelRatio?.removeEventListener("change", onPixelRatioChange);
+    window.removeEventListener(
+      OUTPUT_APPEARANCE_CHANGE_EVENT,
+      refreshSharedMetrics,
+    );
+  };
+}
+
+function subscribeToSharedMetrics(notify: () => void): () => void {
+  subscribers.add(notify);
+  if (!stopWatching) {
+    stopWatching = watchTypographyInputs();
+    // Nothing was watched between the first render and this subscription.
+    if (measuredInputs !== readTypographyInputs()) refreshSharedMetrics();
+  }
+  return () => {
+    subscribers.delete(notify);
+    if (subscribers.size > 0) return;
+    stopWatching?.();
+    stopWatching = null;
+    measuredInputs = null;
+  };
+}
+
+function getSharedMetrics(): DeferredPreviewTypographyMetrics {
+  if (typeof document === "undefined") {
+    return DEFAULT_DEFERRED_PREVIEW_TYPOGRAPHY;
+  }
+  if (measuredInputs === null) measureSharedMetrics();
+  return sharedMetrics;
+}
+
 export function useDeferredPreviewTypographyMetrics(): DeferredPreviewTypographyMetrics {
-  const [metrics, setMetrics] = useState(readDeferredPreviewTypographyMetrics);
-
-  useEffect(() => {
-    const updateMetrics = () =>
-      setMetrics(readDeferredPreviewTypographyMetrics());
-    updateMetrics();
-    window.addEventListener(OUTPUT_APPEARANCE_CHANGE_EVENT, updateMetrics);
-    return () =>
-      window.removeEventListener(OUTPUT_APPEARANCE_CHANGE_EVENT, updateMetrics);
-  }, []);
-
-  return metrics;
+  return useSyncExternalStore(
+    subscribeToSharedMetrics,
+    getSharedMetrics,
+    () => DEFAULT_DEFERRED_PREVIEW_TYPOGRAPHY,
+  );
 }
 
 export function isBashLikeToolName(toolName: string): boolean {

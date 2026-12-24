@@ -496,14 +496,13 @@ async function main(): Promise<void> {
       };
       log("reading every session in the browser");
       const visit = (
-        { session, newestTurnMessages, windowMessages }: SessionFacts,
+        { session }: SessionFacts,
         viewport: ViewportName,
         mode: ClientMode,
       ) =>
         visitSession(
           run,
           session,
-          { newestTurn: newestTurnMessages, window: windowMessages },
           viewport,
           mode,
           session.provider === providers[0] && session.kind === "features",

@@ -56,13 +56,6 @@ export interface Visit {
   complaints: string[];
 }
 
-/**
- * Rows a step may put on the page at once. Every tool row forces a layout of
- * the whole page as it mounts (gaps/tool-row-metrics-force-layout-per-row.md),
- * so 1,200 rows of messages freeze it for half a minute in either mode.
- */
-const MAX_ROW_MESSAGES = 600;
-
 const SUMMARY = "[data-conversation-activity-summary]";
 const SETTLE_MS = 30_000;
 
@@ -217,7 +210,6 @@ export async function readFresh(run: BrowserRun, session: CorpusSession) {
 export async function visitSession(
   run: BrowserRun,
   session: CorpusSession,
-  sizes: { newestTurn: number; window: number },
   viewport: ViewportName,
   mode: ClientMode,
   capture: boolean,
@@ -233,16 +225,12 @@ export async function visitSession(
   };
   try {
     await see("opened");
-    if (sizes.newestTurn <= MAX_ROW_MESSAGES) {
-      await see("turn expanded", () => page.locator(SUMMARY).last().click());
-      await see("turn collapsed", () =>
-        page.locator(`${SUMMARY}[aria-expanded="true"]`).last().click(),
-      );
-    }
-    if (sizes.window <= MAX_ROW_MESSAGES) {
-      await see("full transcript", () => toggleConversationView(page));
-      await see("conversation again", () => toggleConversationView(page));
-    }
+    await see("turn expanded", () => page.locator(SUMMARY).last().click());
+    await see("turn collapsed", () =>
+      page.locator(`${SUMMARY}[aria-expanded="true"]`).last().click(),
+    );
+    await see("full transcript", () => toggleConversationView(page));
+    await see("conversation again", () => toggleConversationView(page));
     if (session.kind === "deep") {
       const before = visit.text.opened!.length;
       await see("older page", async () => {

@@ -53,8 +53,13 @@ rows hydrate while the user scrolls.
 1. **Content width**: measured from the row's `getBoundingClientRect` when
    available; falls back to 720px.
 2. **Typography metrics**: read from the active output appearance CSS variables
-   via a hidden probe and refreshed on output-appearance changes. Defaults remain
-   available for tests and non-DOM callers.
+   via one hidden probe whose result all rows share, so mounting many rows lays
+   out the page for typography once. The probe runs again only after an
+   output-appearance change, the arrival of a font it was waiting for, or a
+   device-pixel-ratio change (zoom, another display); rows render again only if
+   the metrics differ. Viewport size is not an input: no stylesheet varies
+   `--output-prose-*` by it, and one that did would have to be watched too.
+   Defaults remain available for non-DOM callers.
 3. **Chars per line**: `clamp(floor(width / averageCharWidthPx), 24, 160)`.
 4. **Output line count**: counts logical lines in stdout+stderr, wrapping long
    lines using the chars-per-line estimate.

@@ -463,6 +463,10 @@ function loadOutputAppearance(): OutputAppearance {
   };
 }
 
+function announceOutputAppearance(): void {
+  window.dispatchEvent(new Event(OUTPUT_APPEARANCE_CHANGE_EVENT));
+}
+
 function applyOutputAppearance(appearance: OutputAppearance) {
   const root = document.documentElement;
   const verticalSpacingPx = deriveFontRelativePx(
@@ -474,10 +478,13 @@ function applyOutputAppearance(appearance: OutputAppearance) {
     appearance.thinkingFontSizeOffsetPx,
   );
   if (appearance.font === "webfont") {
-    void ensureWebFontLoaded(
-      appearance.fontWebFont.source,
-      appearance.fontWebFont.italicUrl,
-    );
+    const { source, italicUrl } = appearance.fontWebFont;
+    const alreadyLoaded =
+      getCachedWebFontResult(source, italicUrl)?.status === "loaded";
+    // Browsers do not announce a face that was loaded before it was added.
+    void ensureWebFontLoaded(source, italicUrl).then(({ status }) => {
+      if (!alreadyLoaded && status === "loaded") announceOutputAppearance();
+    });
   }
   if (appearance.uiFont === "webfont") {
     void ensureWebFontLoaded(
@@ -622,7 +629,7 @@ function applyOutputAppearance(appearance: OutputAppearance) {
     "--thinking-prose-font-variation-settings",
     thinkingVariation.fontVariationSettings,
   );
-  window.dispatchEvent(new Event(OUTPUT_APPEARANCE_CHANGE_EVENT));
+  announceOutputAppearance();
 }
 
 export function getOutputToolPreviewLineCount(): number {
