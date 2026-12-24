@@ -357,6 +357,7 @@ and props stable.
 | 2.58 | Done 2026-12-24 | `MessageInputToolbar.tsx` view regions | Split what is left of `MessageInputToolbarView` into a component per region: session options, microphone, delivery actions, Project Queue buttons and the overflow menu. | Move-only: five `ComposerToolbar*.tsx` components; hooks and layout decisions stay in the view. 2,786 -> 1,921 lines; view complexity 184 -> 105. |
 | 2.59 | Done 2026-12-24 | `FileViewer.tsx` types, content helpers and comment components | Move everything above the `FileViewer` function except its props to modules of its own, and take the viewer out of the type-only import cycles. | Move-only: `lib/fileViewerTypes.ts`, `lib/fileViewerContent.ts`, `SessionFileCommentEditor.tsx` and `projectFileViewerSource.ts`. The function itself is byte-identical. `FileViewer.tsx` 2,404 -> 2,055 lines; client files in cycles 70 -> 65. |
 | 2.60 | Done 2026-12-24 | `FileViewer.tsx` feature hooks | Move four runs of consecutive hooks out of the component: link following, comment mode, reload and the standalone address. | Move-only: each run is contiguous, so the component calls the same hooks in the same order. `FileViewer.tsx` 2,055 -> 1,779 lines. |
+| 2.61 | Done 2026-12-24 | `FileViewer.tsx` render regions | Split the component's markup into its header, action row, source text, image, binary card, context menu and nested viewers. | Move-only: seven `FileViewer*.tsx` components; every hook stays where it was. `FileViewer.tsx` 1,779 -> 1,329 lines, which retires it from the oversized-file list; its functions over the complexity limit go from 137 and 79 to one at 84. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -516,6 +517,66 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.61 — File Viewer Render Regions (Landed 2026-12-24, this commit)
+
+Moved, each from `FileViewer` to a new file under
+`packages/client/src/components/`:
+- The header's measuring copy, back button, path, revision and size ->
+  `FileViewerHeader.tsx`, which takes the action row as its children.
+- The action row -> `FileViewerHeaderActions.tsx`.
+- The highlighted and plain source views and `PLAIN_RENDER_MAX_LINES` ->
+  `FileViewerSourceText.tsx`.
+- The image link and its label -> `FileViewerImage.tsx`.
+- `binaryCard` -> `FileViewerBinaryCard.tsx`.
+- The path's context menu and `localSource` -> `FileViewerContextMenu.tsx`.
+- The linked media, file and project file modals and the folder pick's viewer
+  -> `FileViewerNestedViewers.tsx`.
+
+`renderContent` stays as the switch that picks a pane for the file's type.
+
+Signature conversions (closure -> parameter):
+- View locals the markup closed over become props, mostly of the same names.
+  Handlers the header, image, card and menu share with nothing else take
+  `on*` names. `t` and the public share context come from each component's
+  own hook call.
+- The raw-source button's inline handler is `toggleRawSource` in the viewer,
+  because it sets preview state the viewer owns.
+- `windowActions`, `diffViewLinks` and `highlightedPart` are drawn by the
+  viewer and passed in. The first moves between two rows. The other two keep
+  the built CSS in its old order: the action row needs `SourceEditor`'s
+  styles before `FileDiffViewLinks`'s, and the source text needs `ShikiHtml`'s
+  before `ReviewCommentSplitLayout`'s, with other modules between.
+
+Behavior changes:
+- None that a reader can see. The source text is now a component, so switching
+  between a file's source and its diff replaces the pane's outer `<div>`
+  instead of reusing it. The old viewer left an empty `style=""` on the reused
+  element and listed its attributes in another order. The contents were
+  already replaced, and no state, listener or scroll position lives on that
+  element.
+
+Verification:
+- The checks and results of slice 2.59: every part of `pnpm lint`, format
+  check, typecheck, `pnpm i18n:scan`, the same 47 test files (376 passed),
+  byte-identical CSS in both builds and an unchanged cycle report.
+- The component still calls the same 104 hooks in the same order.
+- A throwaway test rendered the viewer from before the series and this one in
+  95 cases (text, Markdown, HTML, image, PDF, font, binary, error and diff
+  files, as a modal, a page and a public share) and compared the DOM at 1,340
+  points through clicks, comments and reloads. It was identical once empty
+  `style` attributes and attribute order were ignored.
+- Client browser specs for the file viewer's comments, header, minimize and
+  GitHub links, file line links, the file view command and the file browser:
+  29 passed, 2 skipped (they need the DuckDB CLI).
+- Series gates as for slice 2.59.
+
+Follow-ups recorded:
+- The header measurement is 60 lines of state and one layout effect with
+  other hooks between them. A hook for it is cohesive but moves the state
+  past those hooks, so it is not part of a move-only slice.
+- "No content read" and the "lines 1-6 of 90" readout are English text that
+  does not go through `t`. Both moved unchanged.
 
 ### Slice 2.60 — File Viewer Feature Hooks (Landed 2026-12-24, this commit)
 

@@ -1,17 +1,6 @@
 import { fileViewerFrameClassName } from "./fileViewerFrame";
 import { annotateHighlightedHtmlLines } from "./fileViewerLineHighlights";
-import {
-  FileViewerSelectionActions,
-  RefreshIcon,
-  RawSourceIcon,
-  CopyIcon,
-  CheckIcon,
-  PlusCircleIcon,
-  CommentIcon,
-  DownloadIcon,
-  FullscreenIcon,
-  ExitFullscreenIcon,
-} from "./FileViewerActions";
+import { FileViewerSelectionActions } from "./FileViewerActions";
 import type {
   FileContentResponse,
   GitFileDiffMode,
@@ -30,7 +19,6 @@ import {
   useState,
 } from "react";
 import { projectRawFileApiPath } from "../api/fileClient";
-import { BackArrowIcon } from "./BackArrowIcon";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useQuoteReply } from "../contexts/QuoteReplyContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
@@ -58,9 +46,7 @@ import {
   writeClipboardTextLater,
 } from "../lib/clipboard";
 import {
-  getContentEndLine,
   getContentStartLine,
-  getContentWindowLabel,
   getFileViewerTargetScrollTop,
   getProjectPath,
   isHtmlLikeFile,
@@ -74,20 +60,13 @@ import type {
   FileViewPresentation,
 } from "../lib/fileViewerTypes";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
-import { formatFileSize } from "../lib/formatFileSize";
 import { getRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import type { ViewerFindSource } from "../lib/viewerFind";
 import { ArtifactPreview } from "./ArtifactPreview";
-import { ViewerModeToggle } from "./ViewerModeToggle";
+import { FileViewerHeaderActions } from "./FileViewerHeaderActions";
 import { buildPublicSharePlayUrl } from "../lib/publicSharePlay";
-import { SourceEditAction } from "./SourceEditor";
-import { ViewerFindField } from "./ViewerFindField";
 import { ViewerWindowActions } from "./ViewerWindowActions";
-import {
-  prepareShikiHtml,
-  splitHighlightedSourceAfterLine,
-} from "../lib/shikiHtml";
 import { ShikiHtml } from "./ShikiHtml";
 import {
   SESSION_FILE_COMMENT_MODE_ATTR,
@@ -105,38 +84,34 @@ import {
   SessionFileCommentEditor,
 } from "./SessionFileCommentEditor";
 import { ReviewCommentSplitLayout } from "../pages/ReviewCommentSplitLayout";
-import { LocalFileModal, LocalMediaModal } from "./LocalMediaModal";
+import { FileViewerSourceText } from "./FileViewerSourceText";
+import { FileViewerNestedViewers } from "./FileViewerNestedViewers";
 import { useFileViewerLocalLinks } from "../hooks/useFileViewerLocalLinks";
 import { useLocalMediaInlinePreviews } from "./localMediaInlinePreviews";
 import { FileDiffViewLinks, type FileViewSelection } from "./FileDiffViewLinks";
 import { useStandaloneFileViewerUrl } from "../hooks/useStandaloneFileViewerUrl";
-import { FileRevisionLink } from "./FileRevisionLink";
+import { FileViewerHeader } from "./FileViewerHeader";
+import { FileViewerBinaryCard } from "./FileViewerBinaryCard";
+import { FileViewerImage } from "./FileViewerImage";
 import { getLanguageFromPath } from "./fileViewerLanguage";
-import { FileViewerPathBreadcrumbs } from "./FileViewerPathBreadcrumbs";
 import { DEFAULT_FILE_VIEWER_SOURCE } from "./projectFileViewerSource";
-import { PublicFileShareButton } from "./PublicFileShareButton";
 import { PublicFileShareModal } from "./PublicFileShareModal";
+import { FileViewerContextMenu } from "./FileViewerContextMenu";
 import {
-  ResourceContextMenu,
-  supportsSourceAndPreview,
-  localSourceTarget,
   useSaveResourceDownload,
   useStartNewSessionFromFile,
   useStartNewSessionWithPrefillAction,
 } from "./FileResourceActions";
 import { useImageResourceActions } from "./ImageResourceActions";
-import { Button, IconButton } from "./ui/Button";
 import viewerStyles from "./FileViewer.module.css";
 import {
   combineDensityOffsets,
   FILE_MARKDOWN_PREVIEW_BASE_DENSITY,
   FILE_SOURCE_BASE_DENSITY,
-  FileViewerDensityControls,
   getSourceViewStyle,
   MarkdownPreview,
   useFileViewerDensity,
 } from "./MarkdownPreview";
-import { ViewerSelectAllButton } from "./ViewerSelectAllButton";
 import { ParagraphQuoteRail } from "./ParagraphQuoteRail";
 import { fileViewerWindowControlsFit } from "./fileViewerHeaderLayout";
 import {
@@ -180,9 +155,6 @@ export interface FileViewerProps {
   /** A folder whose path-segment list opens on arrival (`folder=` in a URL). */
   initialFolder?: string;
 }
-
-/** Lines the unhighlighted fallback renders; matches server highlighting. */
-const PLAIN_RENDER_MAX_LINES = 10_000;
 
 /**
  * FileViewer component - displays file content with appropriate formatting.
@@ -401,26 +373,21 @@ export const FileViewer = memo(function FileViewer({
     [projectId, startNewSessionWithPrefill],
   );
   const markdownPreviewRef = useRef<HTMLDivElement>(null);
+  const localLinks = useFileViewerLocalLinks({
+    projectId,
+    projectPath,
+    markdownPreviewRef,
+    fileViewerBodyRef,
+  });
   const {
-    localMediaModal,
-    localFileModal,
-    projectFileModal,
     handleLocalResourceClick,
     handleLocalResourceContextMenu,
     handleLocalResourceKeyDown,
     handleMarkdownLocalResourceClick,
     handleMarkdownLocalResourceContextMenu,
     handleHtmlPreviewLocalResourceLink,
-    closeLocalMediaModal,
-    closeLocalFileModal,
-    closeProjectFileModal,
     localResourceContextMenu,
-  } = useFileViewerLocalLinks({
-    projectId,
-    projectPath,
-    markdownPreviewRef,
-    fileViewerBodyRef,
-  });
+  } = localLinks;
   const handleViewerBodyPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (
@@ -570,7 +537,7 @@ export const FileViewer = memo(function FileViewer({
     fileData,
     t,
   });
-  const { frameReloadKey, reloadRequest, reloadFromDisk } = reload;
+  const { frameReloadKey, reloadRequest } = reload;
 
   useEffect(() => {
     if (activeView === "source" || fileVersionControl.loading) return;
@@ -836,15 +803,7 @@ export const FileViewer = memo(function FileViewer({
       ? rawFileUrl
       : (rawObjectUrl ?? (!source.fetchRawFileBlob ? rawFileUrl : null))
     : null;
-  const openImageInNewTabLabel = t("fileViewerOpenImageNewTab" as never);
   const startNewSession = useStartNewSessionFromFile(projectId, filePath);
-  const localSource = localSourceTarget(
-    projectId,
-    absoluteCopyPath,
-    projectRelativeCopyPath,
-    publicShareContext !== null,
-  );
-
   const saveDownload = useSaveResourceDownload();
   const handleDownload = useCallback(() => {
     if (!fileData) return;
@@ -1042,29 +1001,12 @@ export const FileViewer = memo(function FileViewer({
         directMediaUrl ?? (source.fetchRawFileBlob ? rawObjectUrl : rawFileUrl);
       const imageLinkUrl = imageOpenUrl ?? imageUrl;
       return (
-        <div className={viewerStyles.fileViewerImage} data-file-viewer-image>
-          {imageUrl && imageLinkUrl ? (
-            <a
-              className={viewerStyles.fileViewerImageLink}
-              data-file-viewer-image-link
-              href={imageLinkUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={openImageInNewTabLabel}
-              aria-label={openImageInNewTabLabel}
-              onContextMenu={imageActions.handleContextMenu}
-            >
-              <img src={imageUrl} alt={fileName} />
-            </a>
-          ) : (
-            <div
-              className={viewerStyles.fileViewerLoading}
-              data-file-viewer-loading
-            >
-              {t("fileViewerLoading" as never, { name: fileName })}
-            </div>
-          )}
-        </div>
+        <FileViewerImage
+          fileName={fileName}
+          imageUrl={imageUrl}
+          imageLinkUrl={imageLinkUrl}
+          onContextMenu={imageActions.handleContextMenu}
+        />
       );
     }
 
@@ -1126,198 +1068,29 @@ export const FileViewer = memo(function FileViewer({
         );
       }
 
-      // Server-rendered syntax highlighting (preferred)
-      if (highlightedHtml) {
-        const contentWindowLabel = getContentWindowLabel(fileData);
-        // Offsets are carried before splitting, since they count from the
-        // start of the whole file.
-        const commentSplit =
-          splitCommentAfterLine !== undefined
-            ? splitHighlightedSourceAfterLine(
-                prepareShikiHtml(highlightedHtml, fileData.content),
-                splitCommentAfterLine,
-              )
-            : null;
-        const highlightedPart = (html: string, source?: string) => (
-          <ShikiHtml
-            html={html}
-            source={source}
-            onClick={handleLocalResourceClick}
-            onContextMenu={handleLocalResourceContextMenu}
-            onKeyDown={handleLocalResourceKeyDown}
-          />
-        );
-        return (
-          <div
-            className={`${viewerStyles.fileViewerCode} ${viewerStyles.fileViewerCodeHighlighted}`}
-            data-file-viewer-code
-            data-file-viewer-code-highlighted
-            data-language={fileData.highlightedLanguage ?? language}
-            style={sourceStyle}
-          >
-            {/* Source content carries project-path links too, so it needs the
-                same interception the Markdown preview has — otherwise a path
-                inside a JSON manifest would navigate away from the viewer
-                instead of opening beside it. */}
-            {commentSplit && commentEditor ? (
-              <ReviewCommentSplitLayout
-                before={highlightedPart(commentSplit.before)}
-                editor={commentEditor}
-                after={highlightedPart(commentSplit.after)}
-              />
-            ) : (
-              highlightedPart(highlightedHtml, fileData.content)
-            )}
-            {fileData.highlightedTruncated && (
-              <div
-                className={viewerStyles.fileViewerTruncated}
-                data-file-viewer-truncated
-              >
-                {t("fileViewerHighlightTruncated" as never)}
-              </div>
-            )}
-            {contentWindowLabel && (
-              <div
-                className={viewerStyles.fileViewerTruncated}
-                data-file-viewer-truncated
-              >
-                {contentWindowLabel}
-              </div>
-            )}
-          </div>
-        );
-      }
-
-      // Fallback: plain code (no syntax highlighting available). A large file
-      // renders only its leading lines, as server highlighting does.
-      const lines =
-        contentLines.length > PLAIN_RENDER_MAX_LINES
-          ? contentLines.slice(0, PLAIN_RENDER_MAX_LINES)
-          : contentLines;
-      const contentStartLine = getContentStartLine(fileData);
-      const highlightStart = effectiveLineNumber ?? 0;
-      const highlightEnd = Math.max(
-        highlightStart,
-        effectiveLineEnd ?? highlightStart,
+      const highlightedPart = (html: string, source?: string) => (
+        <ShikiHtml
+          html={html}
+          source={source}
+          onClick={handleLocalResourceClick}
+          onContextMenu={handleLocalResourceContextMenu}
+          onKeyDown={handleLocalResourceKeyDown}
+        />
       );
-      const singleLineHighlight = highlightStart === highlightEnd;
-      const contentWindowLabel = getContentWindowLabel(fileData);
-      const renderPlainLines = (startIndex: number, endIndex: number) => {
-        const visibleLines = lines.slice(startIndex, endIndex);
-        return visibleLines.length > 0 ? (
-          <div
-            className={viewerStyles.codeHighlighterPlain}
-            data-code-highlighter-plain
-          >
-            <div
-              className={viewerStyles.codeLineNumbers}
-              data-code-line-numbers
-            >
-              {visibleLines.map((_, index) => {
-                const num = contentStartLine + startIndex + index;
-                return <div key={`ln-${num}`}>{num}</div>;
-              })}
-            </div>
-            <pre className={viewerStyles.codeContent} data-code-content>
-              <code>
-                {visibleLines.map((line, index) => {
-                  const num = contentStartLine + startIndex + index;
-                  const inRange =
-                    effectiveLineNumber !== undefined &&
-                    num >= highlightStart &&
-                    num <= highlightEnd;
-                  const classes = [
-                    singleLineHighlight && inRange
-                      ? viewerStyles.highlightedLine
-                      : "",
-                    num === highlightStart
-                      ? viewerStyles.highlightedLineStart
-                      : "",
-                    num === highlightEnd ? viewerStyles.highlightedLineEnd : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ");
-                  return (
-                    <div
-                      key={`line-${num}`}
-                      ref={
-                        effectiveLineNumber !== undefined &&
-                        num === highlightStart
-                          ? (element) => setHighlightedLineRef(element)
-                          : undefined
-                      }
-                      className={classes || undefined}
-                      data-line={num}
-                      data-highlighted-line={
-                        (singleLineHighlight && inRange) || undefined
-                      }
-                      data-highlighted-line-start={
-                        num === highlightStart || undefined
-                      }
-                      data-highlighted-line-end={
-                        num === highlightEnd || undefined
-                      }
-                    >
-                      {line || " "}
-                    </div>
-                  );
-                })}
-              </code>
-            </pre>
-          </div>
-        ) : null;
-      };
-      const plainSplitIndex =
-        splitCommentAfterLine === undefined
-          ? null
-          : Math.min(
-              lines.length,
-              Math.max(0, splitCommentAfterLine - contentStartLine + 1),
-            );
-
       return (
-        <div
-          className={viewerStyles.fileViewerCode}
-          data-file-viewer-code
-          data-language={language}
-          style={sourceStyle}
-        >
-          {plainSplitIndex !== null && commentEditor ? (
-            <ReviewCommentSplitLayout
-              before={renderPlainLines(0, plainSplitIndex)}
-              editor={commentEditor}
-              after={renderPlainLines(plainSplitIndex, lines.length)}
-            />
-          ) : lines.length > 0 ? (
-            renderPlainLines(0, lines.length)
-          ) : (
-            <div
-              className={viewerStyles.fileViewerEmptyContent}
-              data-file-viewer-empty-content
-            >
-              No content read
-            </div>
-          )}
-          {lines.length < contentLines.length && (
-            <div
-              className={viewerStyles.fileViewerTruncated}
-              data-file-viewer-truncated
-            >
-              {t("fileViewerPlainTruncated" as never, {
-                count: lines.length,
-                total: contentLines.length,
-              })}
-            </div>
-          )}
-          {contentWindowLabel && (
-            <div
-              className={viewerStyles.fileViewerTruncated}
-              data-file-viewer-truncated
-            >
-              {contentWindowLabel}
-            </div>
-          )}
-        </div>
+        <FileViewerSourceText
+          fileData={fileData}
+          contentLines={contentLines}
+          highlightedHtml={highlightedHtml}
+          highlightedPart={highlightedPart}
+          language={language}
+          sourceStyle={sourceStyle}
+          effectiveLineNumber={effectiveLineNumber}
+          effectiveLineEnd={effectiveLineEnd}
+          setHighlightedLineRef={setHighlightedLineRef}
+          commentEditor={commentEditor}
+          splitCommentAfterLine={splitCommentAfterLine}
+        />
       );
     }
 
@@ -1336,21 +1109,11 @@ export const FileViewer = memo(function FileViewer({
 
   // Binary files, or media this browser cannot decode
   const binaryCard = (
-    <div className={viewerStyles.fileViewerBinary} data-file-viewer-binary>
-      <p>{t("fileViewerBinary" as never)}</p>
-      <p>
-        <strong>{t("fileViewerType" as never)}</strong> {metadata?.mimeType}
-      </p>
-      <p>
-        <strong>{t("fileViewerSize" as never)}</strong>{" "}
-        {metadata ? formatFileSize(metadata.size) : ""}
-      </p>
-      {canDownload && (
-        <Button variant="primary" onClick={handleDownload}>
-          {t("fileViewerDownloadFile" as never)}
-        </Button>
-      )}
-    </div>
+    <FileViewerBinaryCard
+      metadata={metadata}
+      canDownload={canDownload}
+      onDownload={handleDownload}
+    />
   );
 
   const windowActions = (
@@ -1369,242 +1132,87 @@ export const FileViewer = memo(function FileViewer({
     </div>
   );
 
+  const toggleRawSource = () => {
+    if (diffActive) {
+      selectView("source");
+      return;
+    }
+    setInteractivePreviewIdentity(
+      !showPreview && hasHtmlPreview ? viewIdentity : null,
+    );
+    setShowPreview((visible) => !visible);
+  };
+
   const header = (
-    <div
-      ref={setFileHeaderElement}
-      className={`${viewerStyles.fileViewerHeader} ${viewerStyles.header}`}
-      data-file-viewer-header
-      data-window-actions-top={windowActionsOnTop || undefined}
+    <FileViewerHeader
+      setFileHeaderElement={setFileHeaderElement}
+      fileHeaderContextRef={fileHeaderContextRef}
+      fileHeaderProvenanceRef={fileHeaderProvenanceRef}
+      fileHeaderPathMeasureRef={fileHeaderPathMeasureRef}
+      windowActionsOnTop={windowActionsOnTop}
+      windowActions={windowActions}
+      headerLeading={headerLeading}
+      onBack={onClose ? handleClose : undefined}
+      projectId={projectId}
+      filePath={filePath}
+      displayPath={displayPath}
+      requestPath={projectRelativeCopyPath ?? absoluteCopyPath ?? filePath}
+      projectPath={projectPath}
+      listFolder={source.listFolder}
+      onOpenFile={onNavigateFile ?? setBreadcrumbFile}
+      initialFolder={initialFolder}
+      handlePathContextMenu={handlePathContextMenu}
+      fileVersionControl={fileVersionControl}
+      fileData={fileData}
+      lineCount={contentLines.length}
+      diffActive={diffActive}
     >
-      <span className={viewerStyles.measurement} aria-hidden="true">
-        <span
-          ref={fileHeaderPathMeasureRef}
-          className={`${viewerStyles.path} ${viewerStyles.pathMeasure}`}
-        >
-          {displayPath}
-        </span>
-      </span>
-      <div className={viewerStyles.identityRow}>
-        <div ref={fileHeaderContextRef} className={viewerStyles.context}>
-          {headerLeading}
-          {onClose && (
-            <IconButton
-              size="small"
-              className={viewerStyles.backButton}
-              onClick={handleClose}
-              label={t("actionBack")}
-            >
-              <BackArrowIcon />
-            </IconButton>
-          )}
-        </div>
-        <div className={viewerStyles.info}>
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: right-click on the name or a separator opens the file action menu; folder segments own their own clicks and menus */}
-          <span
-            className={viewerStyles.path}
-            data-file-viewer-path=""
-            title={filePath}
-            onContextMenu={handlePathContextMenu}
-          >
-            <FileViewerPathBreadcrumbs
+      <FileViewerHeaderActions
+        projectId={projectId}
+        filePath={filePath}
+        source={source}
+        fileData={fileData}
+        error={error}
+        find={find}
+        diffViewLinks={
+          publicShareContext === null && (
+            <FileDiffViewLinks
+              activeView={activeView}
+              availability={fileVersionControl}
+              onSelect={selectView}
               projectId={projectId}
-              displayPath={displayPath}
-              requestPath={
-                projectRelativeCopyPath ?? absoluteCopyPath ?? filePath
-              }
-              projectPath={projectPath}
-              listFolder={
-                publicShareContext === null ? source.listFolder : undefined
-              }
-              onOpenFile={onNavigateFile ?? setBreadcrumbFile}
-              initialFolder={initialFolder}
+              variant="header"
             />
-          </span>
-          <div
-            ref={fileHeaderProvenanceRef}
-            className={viewerStyles.provenanceRow}
-          >
-            {publicShareContext === null && fileVersionControl.relativePath && (
-              <FileRevisionLink
-                projectId={projectId}
-                path={fileVersionControl.relativePath}
-                origPath={fileVersionControl.worktreeFile?.origPath}
-                dirtyLabel={t("fileRevisionDirty" as never)}
-                uncommittedLabel={t("fileRevisionUncommitted" as never)}
-              />
-            )}
-            <span className={viewerStyles.fileViewerMeta} data-file-viewer-meta>
-              {metadata ? formatFileSize(metadata.size) : ""}
-              {!diffActive && metadata?.isText && content !== undefined && (
-                <>
-                  {" \u2022 "}
-                  {fileData?.contentTruncated
-                    ? `lines ${getContentStartLine(fileData)}-${getContentEndLine(fileData)}${
-                        fileData?.contentTotalLines
-                          ? ` of ${fileData.contentTotalLines}`
-                          : ""
-                      }`
-                    : t("fileViewerLines" as never, {
-                        count: contentLines.length,
-                      })}
-                </>
-              )}
-            </span>
-          </div>
-        </div>
-        {windowActionsOnTop && windowActions}
-      </div>
-      <div className={viewerStyles.actions} data-file-viewer-actions="">
-        <ViewerFindField find={find} />
-        {publicShareContext === null && (
-          <FileDiffViewLinks
-            activeView={activeView}
-            availability={fileVersionControl}
-            onSelect={selectView}
-            projectId={projectId}
-            variant="header"
-          />
-        )}
-        {(diffActive || hasFilePreview) && (
-          <IconButton
-            label={t("fileViewerRawSource" as never)}
-            aria-pressed={!diffActive && !showPreview}
-            onClick={() => {
-              if (diffActive) {
-                selectView("source");
-                return;
-              }
-              setInteractivePreviewIdentity(
-                !showPreview && hasHtmlPreview ? viewIdentity : null,
-              );
-              setShowPreview((visible) => !visible);
-            }}
-          >
-            <RawSourceIcon />
-          </IconButton>
-        )}
-        {commentModeSupported && (
-          <IconButton
-            label={t("fileViewerCommentMode" as never)}
-            aria-pressed={commentMode}
-            onClick={handleCommentModeToggle}
-          >
-            <CommentIcon />
-          </IconButton>
-        )}
-        {publicShareContext === null &&
-          source === DEFAULT_FILE_VIEWER_SOURCE &&
-          !diffActive &&
-          metadata?.isText &&
-          content !== undefined && (
-            <SourceEditAction
-              source={{ path: filePath, projectId }}
-              line={effectiveLineNumber}
-              artifact={hasHtmlPreview}
-              onSaved={hasHtmlPreview ? undefined : reloadFromDisk}
-            />
-          )}
-        <span ref={setModeControlsHost} />
-        {!diffActive && (fileData || error) && (
-          <IconButton
-            label={t("fileViewerReload" as never)}
-            tooltip={reload.reloadTooltip}
-            variant={
-              reload.freshness?.state === "stale"
-                ? "attention-outline"
-                : "ghost"
-            }
-            onMouseEnter={reload.checkFreshness}
-            onFocus={reload.checkFreshness}
-            onClick={reloadFromDisk}
-          >
-            <RefreshIcon />
-          </IconButton>
-        )}
-        {!diffActive && metadata?.isText && content !== undefined && (
-          <FileViewerDensityControls
-            canZoomIn={viewerDensity.canZoomIn}
-            canZoomOut={viewerDensity.canZoomOut}
-            onZoomIn={viewerDensity.zoomIn}
-            onZoomOut={viewerDensity.zoomOut}
-          />
-        )}
-        {(diffActive ||
-          (!isImage &&
-            content !== undefined &&
-            !(showPreview && hasHtmlPreview))) && (
-          <ViewerSelectAllButton contentRef={fileViewerBodyRef} />
-        )}
-        {!diffActive && content !== undefined && (
-          <IconButton
-            onClick={handleCopy}
-            onContextMenu={handlePathContextMenu}
-            label={copied ? t("fileViewerCopied") : t("fileViewerCopyContent")}
-          >
-            {copied ? <CheckIcon /> : <CopyIcon />}
-          </IconButton>
-        )}
-        {publicShareContext === null &&
-          source === DEFAULT_FILE_VIEWER_SOURCE &&
-          !diffActive && (
-            <PublicFileShareButton
-              projectId={projectId}
-              filePath={filePath}
-              onOpen={setFileShareAnchor}
-            />
-          )}
-        {publicShareContext !== null &&
-          publicShareContext.projectId !== null &&
-          !diffActive &&
-          hasHtmlPreview &&
-          content !== undefined && (
-            <ViewerModeToggle
-              mode="interactive"
-              source={{}}
-              artifact
-              href={publicSharePlayHref!}
-              active={false}
-              label={t("publicSharePlay" as never)}
-              onToggle={() =>
-                window.open(publicSharePlayHref!, "_blank", "noopener")
-              }
-            />
-          )}
-        {publicShareContext === null && (
-          <IconButton
-            onClick={startNewSession}
-            label={t("fileViewerNewSession" as never)}
-          >
-            <PlusCircleIcon />
-          </IconButton>
-        )}
-        {!diffActive && canDownload && (
-          <IconButton
-            onClick={handleDownload}
-            label={t("fileViewerDownload" as never)}
-          >
-            <DownloadIcon />
-          </IconButton>
-        )}
-        <IconButton
-          className={viewerStyles.fullscreenButton}
-          onClick={() => setFullscreen(!fullscreen)}
-          label={
-            fullscreen
-              ? t("fileViewerExitFullscreen" as never)
-              : t("fileViewerFullscreen" as never)
-          }
-        >
-          {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
-        </IconButton>
-        <ViewerWindowActions
-          url={absoluteViewerLink}
-          onCopyLinkContextMenu={handlePathContextMenu}
-          moveOut={false}
-        />
-        {!windowActionsOnTop && windowActions}
-      </div>
-    </div>
+          )
+        }
+        diffActive={diffActive}
+        hasFilePreview={hasFilePreview}
+        hasHtmlPreview={hasHtmlPreview}
+        showPreview={showPreview}
+        toggleRawSource={toggleRawSource}
+        commentModeSupported={commentModeSupported}
+        commentMode={commentMode}
+        handleCommentModeToggle={handleCommentModeToggle}
+        effectiveLineNumber={effectiveLineNumber}
+        setModeControlsHost={setModeControlsHost}
+        reload={reload}
+        viewerDensity={viewerDensity}
+        isImage={isImage}
+        fileViewerBodyRef={fileViewerBodyRef}
+        copied={copied}
+        handleCopy={handleCopy}
+        handlePathContextMenu={handlePathContextMenu}
+        setFileShareAnchor={setFileShareAnchor}
+        publicSharePlayHref={publicSharePlayHref}
+        startNewSession={startNewSession}
+        canDownload={canDownload}
+        handleDownload={handleDownload}
+        fullscreen={fullscreen}
+        setFullscreen={setFullscreen}
+        absoluteViewerLink={absoluteViewerLink}
+        windowActions={!windowActionsOnTop && windowActions}
+      />
+    </FileViewerHeader>
   );
 
   const viewerClass = fileViewerFrameClassName(standalone, fullscreen);
@@ -1630,55 +1238,26 @@ export const FileViewer = memo(function FileViewer({
         />
       )}
       {contextMenu && (
-        <ResourceContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          canStartNewSession={publicShareContext === null}
+        <FileViewerContextMenu
+          position={contextMenu}
           onClose={closeContextMenu}
           onOpen={handleOpenInNewTab}
-          onOpenSource={
-            supportsSourceAndPreview(filePath)
-              ? () => {
-                  setInteractivePreviewIdentity(null);
-                  setShowPreview(false);
-                }
-              : undefined
-          }
-          onOpenPreview={
-            supportsSourceAndPreview(filePath) && hasFilePreview
-              ? () => {
-                  setInteractivePreviewIdentity(viewIdentity);
-                  setShowPreview(true);
-                }
-              : undefined
-          }
-          onStartNewSession={startNewSession}
-          localSource={localSource}
-          fileTarget={
-            publicShareContext === null
-              ? {
-                  projectId,
-                  path: projectRelativeCopyPath ?? filePath,
-                  origPath: fileVersionControl.worktreeFile?.origPath,
-                }
-              : undefined
-          }
-          onCopyProjectRelativePath={
-            projectRelativeCopyPath
-              ? () => void writeClipboardText(projectRelativeCopyPath)
-              : undefined
-          }
-          onCopyAbsolutePath={
-            publicShareContext === null && absoluteCopyPath
-              ? () => void writeClipboardText(absoluteCopyPath)
-              : undefined
-          }
-          onCopyFilePath={
-            !projectRelativeCopyPath && !absoluteCopyPath
-              ? () => void writeClipboardText(filePath)
-              : undefined
-          }
-          onCopyViewerLink={() => void writeClipboardText(absoluteViewerLink)}
+          showSource={() => {
+            setInteractivePreviewIdentity(null);
+            setShowPreview(false);
+          }}
+          showInteractivePreview={() => {
+            setInteractivePreviewIdentity(viewIdentity);
+            setShowPreview(true);
+          }}
+          hasFilePreview={hasFilePreview}
+          startNewSession={startNewSession}
+          projectId={projectId}
+          filePath={filePath}
+          projectRelativeCopyPath={projectRelativeCopyPath}
+          absoluteCopyPath={absoluteCopyPath}
+          fileVersionControl={fileVersionControl}
+          absoluteViewerLink={absoluteViewerLink}
           onCopyContents={handleCopyContentsFromMenu}
           onCopyRenderedContents={
             renderedClipboardPayload
@@ -1736,44 +1315,15 @@ export const FileViewer = memo(function FileViewer({
           />
         ) : null}
       </div>
-      {localMediaModal ? (
-        <LocalMediaModal
-          path={localMediaModal.path}
-          mediaType={localMediaModal.mediaType}
-          mediaSource={mediaSource}
-          dismissOnBack
-          parentViewerId={
-            localMediaModal.mediaType === "image" ? parentViewerId : undefined
-          }
-          onClose={closeLocalMediaModal}
-        />
-      ) : null}
-      {localFileModal ? (
-        <LocalFileModal
-          resource={localFileModal.resource}
-          initialPresentation={localFileModal.initialPresentation}
-          dismissOnBack
-          onClose={closeLocalFileModal}
-        />
-      ) : null}
-      {projectFileModal ? (
-        <FileModal
-          nestedViewer
-          projectId={projectFileModal.projectId}
-          filePath={projectFileModal.filePath}
-          lineNumber={projectFileModal.lineNumber}
-          lineEnd={projectFileModal.lineEnd}
-          initialPresentation={projectFileModal.initialPresentation}
-          onClose={closeProjectFileModal}
-        />
-      ) : null}
-      {breadcrumbFile ? (
-        <FileModal
-          projectId={projectId}
-          filePath={breadcrumbFile}
-          onClose={() => setBreadcrumbFile(null)}
-        />
-      ) : null}
+      <FileViewerNestedViewers
+        FileModal={FileModal}
+        links={localLinks}
+        mediaSource={mediaSource}
+        parentViewerId={parentViewerId}
+        projectId={projectId}
+        breadcrumbFile={breadcrumbFile}
+        setBreadcrumbFile={setBreadcrumbFile}
+      />
     </div>
   );
 });
