@@ -20,10 +20,10 @@ calls whole, and a call it trimmed pairs only under the stricter rule below.
 
 A cheap partial fix is to refuse a pair whose live start is later than the saved
 result, allowing for clock granularity. Calls loaded trimmed already follow that
-rule (`isSettledRunOf`), which also requires the nearest saved call. Runs that
-overlap in time stay ambiguous until the provider links the two IDs. It was left
-alone because it changes pairing for every Codex session, which needs native
-captures.
+rule (`isSettledRunOf`). They also require that the saved call started first, and
+choose among overlapping runs by when they ended. Runs that also end together
+stay ambiguous until the provider links the two IDs. It was left alone because
+it changes pairing for every Codex session, which needs native captures.
 
 See also [Bash calls that still duplicate](codex-bash-without-turn-cwd-or-with-login-still-duplicates.md).
 

@@ -1,7 +1,7 @@
 # A Codex command naming a project file can show twice
 
 The server links project paths in a command by adding `_projectPathLinks` to
-the tool input, on both live and saved copies. `getBashFingerprint` in
+the tool input, on both live and saved copies. `getBashSemantics` in
 [codexToolReconciliation.ts](../packages/client/src/lib/codexToolReconciliation.ts)
 accepts only a fixed list of input fields, so for a linked command it returns
 nothing and the comparison falls back to the exact input. The live copy still

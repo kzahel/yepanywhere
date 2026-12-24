@@ -375,14 +375,22 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   each provider applies. When a read is answered minutes after the stream
   opened, the stream can already have replayed a Codex call that arrives
   trimmed, under another ID. The two then become one complete row with the saved
-  ID if they are provably one run: the same turn, tool and input as far as
-  trimming kept it, starts at most 10 seconds apart, the saved call not ended
-  before the live one started (one second is allowed for event handling), and no
-  other saved call that fits more closely. A row completed since it was loaded
-  trimmed follows the same rule. Any other live call that looks like a trimmed
-  one is another run and keeps its own row. The times compared are those the
-  server and Codex wrote on the server's machine. Neither the browser's clock
-  nor the order of arrival matters, and no request is added.
+  ID if their own records show one run:
+  - the same turn, tool and input, as far as trimming kept it;
+  - the saved call started first, by at most 10 seconds, and had not ended when
+    the live one started (one second is allowed for event handling);
+  - of several saved calls that fit and have no live copy yet, it is the one that
+    ended closest to the live call, which must then have ended too.
+
+  A row completed since it was loaded trimmed follows the same rule. Any other
+  live call that looks like a trimmed one is another run and keeps its own row.
+  The times compared are those the server and Codex wrote on the server's
+  machine, never the browser's clock, and no request is added. The input is
+  compared as it is between complete copies, so commands that already show twice
+  in a complete window do so here too: those
+  [naming a project file](../gaps/codex-linked-command-shows-live-and-saved-copies.md)
+  and those [saved without a directory or with execution
+  settings](../gaps/codex-bash-without-turn-cwd-or-with-login-still-duplicates.md).
 - **Hydration changes bodies only.** It fills rows that are still loaded and
   still trimmed, by ID, without adding or moving any. Within a message it
   replaces the blocks that lost something and leaves the others as rendered,

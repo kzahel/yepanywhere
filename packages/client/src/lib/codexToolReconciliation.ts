@@ -194,6 +194,7 @@ function collectToolUseCandidates(messages: Message[]): {
    * live call that looks the same is normally another run.
    */
   settledCallIds: Set<unknown>;
+  /** When each finished call ended, by tool ID. */
   resultTimes: Map<unknown, number>;
 } {
   const candidates: ToolUseCandidate[] = [];
@@ -209,7 +210,7 @@ function collectToolUseCandidates(messages: Message[]): {
     const result = getToolBlock(message, "tool_result");
     if (result) {
       const resultMs = Date.parse(message.timestamp ?? "");
-      if (Number.isFinite(resultMs))
+      if (Number.isFinite(resultMs) && !message._isStreaming)
         resultTimes.set(result.tool_use_id, resultMs);
       continue;
     }
@@ -299,9 +300,10 @@ function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
  *
  * A stream can replay a call whose saved copy was trimmed, when the window was
  * read long after the stream opened. Such a pair must also show that it is one
- * run: the saved call was still running when the live one started, and no other
- * saved call fits the live one better. These are times the server and Codex
- * wrote on one machine; the browser's clock and arrival times play no part.
+ * run: the saved call was running when the live one started, and of several
+ * such saved calls without a live copy it is the one that ended closest to it.
+ * These are times the server and Codex wrote on one machine; the browser's
+ * clock and arrival times play no part.
  */
 export function reconcileCodexToolMessages(messages: Message[]): Message[] {
   const { candidates, settledCallIds, resultTimes } =
@@ -345,14 +347,31 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     (resultTimes.get(durable.toolUseId) ?? Number.POSITIVE_INFINITY) +
       LIVE_STAMP_LAG_MS <
     live.timestampMs;
+  /** Codex saves a call before it starts to run. */
+  const wasRunningAtStart = (
+    durable: ToolUseCandidate,
+    live: ToolUseCandidate,
+  ) => durable.timestampMs <= live.timestampMs && !endedBefore(durable, live);
+  /**
+   * Starts cannot tell parallel runs of one command apart: a live start lags its
+   * saved one, by 186 ms in a native capture, while the ends were 1 ms apart.
+   */
+  const endDelta = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
+    Math.abs(
+      (resultTimes.get(live.toolUseId) ?? Number.NaN) -
+        (resultTimes.get(durable.toolUseId) ?? Number.POSITIVE_INFINITY),
+    );
   const isSettledRunOf = (durable: ToolUseCandidate, live: ToolUseCandidate) =>
     resultTimes.has(durable.toolUseId) &&
-    !endedBefore(durable, live) &&
-    !durableCandidates.some(
+    wasRunningAtStart(durable, live) &&
+    durableCandidates.every(
       (other) =>
-        startDelta(live, other) < startDelta(live, durable) &&
-        !endedBefore(other, live) &&
-        mayBeCopies(live, other),
+        other === durable ||
+        durableToLive.has(other.toolUseId) ||
+        !wasRunningAtStart(other, live) ||
+        !mayBeCopies(live, other) ||
+        // Never true before the live run has ended.
+        endDelta(live, durable) <= endDelta(live, other),
     );
 
   const matchedLiveIds = new Set(liveToDurable.keys());

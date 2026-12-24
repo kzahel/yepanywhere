@@ -257,7 +257,7 @@ describe("Codex calls whose live and saved IDs differ", () => {
       ]);
     });
 
-    it("prefers the nearer of two runs that overlapped", async () => {
+    it("tells a short run from a longer one that overlapped it", async () => {
       const saved = [
         ...command("call_slow", "make check", "slow", 66, 90),
         ...command("call_fast", "make check", "fast", 71, 74),
@@ -294,22 +294,94 @@ describe("Codex calls whose live and saved IDs differ", () => {
       );
     });
 
-    it("pairs a copy whether it arrives before or after hydration", async () => {
-      const saved = [
-        ...command("call_1", long("A"), "out", 70, 75),
-        ...goingOn,
-      ];
-      const session = await load(saved, true);
-      const pending = session.detail.hydration.hydrate(["call_1"]);
-      await flush();
-      session.server.hydrations[0]?.answer();
-      expect(await pending).toBe(true);
-      for (const row of replayed(
-        command("exec-1", `/bin/zsh -lc '${long("A")}'`, "out", 70, 75),
-      ))
-        session.detail.applyStreamMessage(row);
-      expect(session.ids()).toEqual(["ask", ...saved.map(getMessageId)]);
-      expect(session.trimmed()).toEqual([]);
-    });
+    // One command run twice: [saved start, live start, end] of each run.
+    const twoRuns = {
+      "the second was saved after a slow start of the first": [
+        [70, 73.3, 76],
+        [74, 74.2, 78],
+      ],
+      "they started almost together": [
+        [70, 70.06, 75],
+        [70.1, 70.16, 75.1],
+      ],
+      // The lag of a native capture: each start is nearer to the other run.
+      "both were saved before either started": [
+        [70, 70.186, 75],
+        [70.1, 70.286, 75.1],
+      ],
+    } as const;
+    it.each(
+      Object.entries(twoRuns).flatMap(([name, runs]) =>
+        [false, true].map((reversed) => ({ name, runs, reversed })),
+      ),
+    )(
+      "gives each run its own output when $name (reversed: $reversed)",
+      async ({ runs: [a, b], reversed }) => {
+        const saved = [
+          ...command("call_A", "make check", "A-out", a[0], a[2]),
+          ...command("call_B", "make check", "B-out", b[0], b[2]),
+        ].sort((x, y) =>
+          String(x.timestamp).localeCompare(String(y.timestamp)),
+        );
+        const live = [
+          command("exec-A", "make check", "A-out", a[1], a[2] + 0.001),
+          command("exec-B", "make check", "B-out", b[1], b[2] + 0.001),
+        ];
+        if (reversed) live.reverse();
+        const session = await load(
+          [...saved, ...goingOn],
+          true,
+          replayed(live.flat()),
+        );
+        expect(session.ids()).toEqual([
+          "ask",
+          ...saved.map(getMessageId),
+          "later",
+          "edge",
+          "last",
+        ]);
+        expect(session.trimmed()).toEqual([]);
+        for (const run of ["A", "B"])
+          expect(outputOf(session.row(`call_${run}-result`))).toMatchObject([
+            { tool_use_id: `call_${run}`, content: longText(`${run}-out`) },
+          ]);
+      },
+    );
+
+    it.each(["before", "during", "after"])(
+      "pairs a copy that arrives %s hydration",
+      async (arrival) => {
+        const saved = [
+          ...command("call_1", long("A"), "out", 70, 75),
+          ...goingOn,
+        ];
+        const session = await load(saved, true);
+        const replay = () => {
+          for (const row of replayed(
+            command("exec-1", `/bin/zsh -lc '${long("A")}'`, "out", 70, 75),
+          ))
+            session.detail.applyStreamMessage(row);
+        };
+        if (arrival === "before") replay();
+        const pending = session.detail.hydration.hydrate([
+          "call_1",
+          "call_1-result",
+        ]);
+        await flush();
+        if (arrival === "during") replay();
+        session.server.hydrations[0]?.answer();
+        expect(await pending).toBe(true);
+        if (arrival === "after") replay();
+
+        expect(session.server.hydrations).toHaveLength(
+          arrival === "before" ? 0 : 1,
+        );
+        expect(session.ids()).toEqual(["ask", ...saved.map(getMessageId)]);
+        expect(session.trimmed()).toEqual([]);
+        expect(outputOf(session.row("call_1-result"))).toMatchObject([
+          { tool_use_id: "call_1", content: longText("out") },
+        ]);
+      },
+    );
   });
 });
