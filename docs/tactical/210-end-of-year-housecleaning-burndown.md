@@ -119,12 +119,16 @@ Status: **done 2026-12-24** (`170eaf5dc`..`8d382e2c5`, Opus impl + Opus review)
 
 ### 5 — Unused exports and types burn-down (`knip`)
 
-Status: pending (Wave 2)
+Status: in progress (Wave 2 — 5A landed, 5B approved & queued for E2E, 5C next)
 
-- Burn down unused exported values (748), unused exported types (589),
-  duplicate exports (5), and unlisted dependencies/binaries across `shared`,
-  `server`, and `client`.
-- Expand `pnpm dead-code:check` to enforce `exports,types,duplicates,unlisted`.
+- **5A (`shared`, `relay`, `push-broker`) — done 2026-12-24** (`90e1b47fa`..`e16603b8d`,
+  Opus impl + Opus review + full test & E2E verified): `shared` 115/46/1 → 0/0/0,
+  `relay` 1/9 → 0/0, `push-broker` 1/3 → 0/0.
+- **5B (`packages/server`) — Opus-approved, queued for E2E**: 328/295/1 → 2/0/0
+  (6 commits).
+- **5C (`packages/client`) & `dead-code:check` expansion — pending**: clear
+  remaining client unused exports/types and expand `pnpm dead-code:check` to
+  enforce `exports,types,duplicates,unlisted`.
 
 ### 6 — Complexity, import-cycle, async-safety, and double-cast ratchets
 
@@ -142,22 +146,28 @@ Status: pending (Wave 2)
 
 ### 7 — Client & server utility deduplication and timer / sync-I/O / console-chatter burn-downs
 
-Status: pending (Wave 2)
+Status: mostly done (Wave 2 — 7A, 7B, 7C landed 2026-12-24; replay-bucket-swap & sync-I/O burn-down remain)
 
-- Client timers & dedup: close `copied-flash-timers-have-private-copies.md`,
+- **7A (Client timers & dedup) — done 2026-12-24** (`16d55ed51`..`e34520df5`,
+  Opus impl + Opus review + full test & E2E verified): closed
+  `copied-flash-timers-have-private-copies.md`,
   `one-second-clocks-have-private-intervals.md`,
   `fixed-font-math-panel-duplicates.md`, `duplicate-token-count-formatters.md`,
-  `transcript-search-highlight-duplicates-find-engine.md`.
-- Server utility & ratchet burn-down: close
-  `atomic-file-writes-have-many-private-copies.md`,
-  `process-group-signalling-copies.md`,
-  `replay-bucket-swap-is-a-per-session-interval.md`, and burn down the 26
-  legacy async-migratable `hotPathFs` entries + `DeviceBridgeService`
-  `execSync` in `scripts/sync-io-ownership.json`.
-- Client `console.log` chatter burn-down: gate/route the 92 ungated sites
-  (`SecureConnection.ts` 27, `useEmulatorStream.ts` 20,
-  `RelayConnectionGate.tsx` 8, `RemoteConnectionContext.tsx` 6, etc.) and
-  ratchet `scripts/console-chatter-baseline.json` toward 0.
+  and `transcript-search-highlight-duplicates-find-engine.md` (`timer-ownership`
+  detached 14→10, recurring 63→55).
+- **7B (Server utils & 3 server bug fixes) — done 2026-12-24**
+  (`713c00705`..`a14f252c2`, Opus impl + Opus review + full test & E2E
+  verified): closed `atomic-file-writes-have-many-private-copies.md` (24 writers
+  unified), `process-group-signalling-copies.md`, `port-listener-exit-race.md`,
+  `agent-routes-redirect-to-the-session.md`, and
+  `compact-window-fallback-models-unreachable.md`.
+- **7C (Client `console.log` chatter) — done 2026-12-24** (`a25641e09`, Opus
+  impl + Opus review + full test & E2E verified): burned ungated client
+  `console.log` warnings down from **92 → 0** via `lib/diagnostics/debugLog.ts`
+  and ratcheted `scripts/console-chatter-baseline.json` `limits.warnings` to `0`.
+- **Remaining:** close `replay-bucket-swap-is-a-per-session-interval.md` and
+  burn down the 26 legacy async-migratable `hotPathFs` entries +
+  `DeviceBridgeService` `execSync` in `scripts/sync-io-ownership.json`.
 
 ### 8 — Test suite speed, sleep removal, giant-file decomposition, and mocked-E2E pruning
 
