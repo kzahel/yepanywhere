@@ -3,7 +3,7 @@ import {
   normalizeSearchPreviewText,
   type SessionContentMatch,
 } from "@yep-anywhere/shared";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import { getSessionDisplayTitle } from "../../utils";
 
 export type SearchField = "title" | "assistant" | "user";

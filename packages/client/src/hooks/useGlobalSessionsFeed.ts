@@ -8,16 +8,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
+import { api } from "../api/client";
 import {
-  api,
   isUnchangedGlobalSessionsResponse,
-  type GlobalSessionItem,
   type GlobalSessionsRequest,
   type GlobalSessionsResponse,
   type GlobalSessionsUnchangedResponse,
   type GlobalSessionStats,
   type ProjectOption,
-} from "../api/client";
+} from "../api/globalSessions";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { isRemoteClient } from "../lib/connection";

@@ -1,4 +1,4 @@
-import type { PaginationInfo } from "../../api/client";
+import type { PaginationInfo } from "../../api/sessionApiTypes";
 import type { Message } from "../../types";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { findMessageIndexById } from "../mergeMessages";

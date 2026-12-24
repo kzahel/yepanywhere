@@ -1,4 +1,4 @@
-import type { ClientSummarySourceKey } from "../clientSummaryStore";
+import type { ClientSummarySourceKey } from "../clientSummarySourceKey";
 import type { SessionRouteScrollSnapshot } from "../sessionRouteSnapshots";
 import { cloneScrollSnapshot } from "./sessionDetailSnapshots";
 import {

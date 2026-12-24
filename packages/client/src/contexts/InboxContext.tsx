@@ -20,7 +20,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { type InboxItem, type InboxResponse, api } from "../api/client";
+import { api } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import { useInboxIncludeHiddenForSource } from "../hooks/useInboxIncludeHidden";
 import {
   type RetainedClientQueryEvent,
@@ -60,7 +61,7 @@ import {
 } from "../lib/collectionUpdates";
 
 // Re-export types for consumers
-export type { InboxItem, InboxResponse } from "../api/client";
+export type { InboxItem, InboxResponse } from "../api/inbox";
 
 const INBOX_STALE_TIME_MS = 0;
 

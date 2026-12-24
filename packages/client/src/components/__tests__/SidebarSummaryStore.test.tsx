@@ -9,7 +9,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../../contexts/ToastContext";

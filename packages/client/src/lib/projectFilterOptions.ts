@@ -1,4 +1,4 @@
-import type { ProjectOption } from "../api/client";
+import type { ProjectOption } from "../api/globalSessions";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Idle longer than this puts a project below the fold. */

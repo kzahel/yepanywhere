@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionContentDiagnostic } from "@yep-anywhere/shared";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import { useI18n } from "../../i18n";
 import { getSessionDisplayTitle } from "../../utils";
 import { Button } from "../ui/Button";

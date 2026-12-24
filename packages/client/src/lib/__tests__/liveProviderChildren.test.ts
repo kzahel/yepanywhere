@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createSessionApi } from "../../api/sessionClient";
 import { mergeSessionMetadataRefresh } from "../sessionDetail/sessionMetadataRefresh";
 import type { SessionMetadata } from "../../types";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import {
   applyGlobalSessionsCollectionSnapshot,
   applySessionCollectionUpdated,

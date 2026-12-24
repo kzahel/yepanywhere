@@ -7,7 +7,7 @@ import type {
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import { activityBus } from "../../lib/activityBus";
 import { resetClientQueryControllerForTests } from "../../lib/clientQueryController";
 import {

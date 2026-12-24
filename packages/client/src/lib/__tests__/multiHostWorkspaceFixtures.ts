@@ -4,7 +4,7 @@
  * store) and a scriptable stand-in for the pool controller.
  */
 import { type Mock, vi } from "vitest";
-import type { InboxItem, InboxResponse } from "../../api/client";
+import type { InboxItem, InboxResponse } from "../../api/inbox";
 import { createClientSummaryHostSourceKey } from "../clientSummarySourceKey";
 import {
   EMPTY_MULTI_HOST_WORKSPACE_SNAPSHOT,

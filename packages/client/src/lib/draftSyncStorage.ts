@@ -4,7 +4,7 @@ import {
   getSyncedDraftSessionIds,
   setSyncedDraftSessionIds,
 } from "./syncedDraftPresence";
-import type { ClientSummarySourceKey } from "./clientSummaryStore";
+import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 import {
   EMPTY_DRAFT,
   draftHasContent,

@@ -5,7 +5,6 @@ import type {
   AgentAuthRouterPoolInput,
   AgentAuthRouterStatus,
   AgentAuthRouterRecovery,
-  RetainedSessionCollectionState,
   ProjectCaption,
   AgentContextHints,
   CacheMissBillingRecord,
@@ -43,7 +42,6 @@ import type {
   PublicFileShareListResponse,
   PublicShareManagementListResponse,
   PublicShareStorageState,
-  PromptSuggestionMode,
   PromptCacheKeepaliveSettings,
   LongContextEffortWarningSettings,
   ProviderLoginFlow,
@@ -59,7 +57,6 @@ import type {
   SessionQueuedMessageSummary,
   SessionRewindRecord,
   SessionSandboxEnforcement,
-  SessionSandboxLevel,
   SessionCreationProvenance,
   ShowThinking,
   ThinkingOption,
@@ -84,7 +81,14 @@ import type {
 } from "../types";
 import { authApi } from "./authClient";
 import type { CodexUpdateStatus } from "./codexUpdateStatus";
-import { getInboxRequest } from "./inbox";
+import type {
+  ConditionalGlobalSessionsRequest,
+  GlobalSessionStats,
+  GlobalSessionsRequest,
+  GlobalSessionsResponse,
+  GlobalSessionsUnchangedResponse,
+} from "./globalSessions";
+import { getInboxRequest } from "./inboxClient";
 import { usersApi } from "./usersClient";
 import { browserProfilesApi } from "./browserProfilesClient";
 import { fileApi } from "./fileClient";
@@ -97,139 +101,9 @@ import { projectsApi } from "./projectsClient";
 import { serverMetadataApi } from "./serverMetadataClient";
 import { networkBindingApi } from "./networkBindingClient";
 import { fetchJSON } from "./sourceApiFetch";
+import type { DeferredQueueMessage, SessionOptions } from "./sessionApiTypes";
 import { createSessionApi } from "./sessionClient";
 import { agentAuthRouterConnectionApi } from "./hostedRouter";
-
-/** Pagination metadata for compact-boundary-based session loading */
-export interface PaginationInfo {
-  hasOlderMessages: boolean;
-  /** Full-session count unless the provider omitted a known-hidden prefix. */
-  totalMessageCount: number;
-  returnedMessageCount: number;
-  truncatedBeforeMessageId?: string;
-  /** Full-session count unless the provider omitted a known-hidden prefix. */
-  totalCompactions: number;
-  totalUserTurns?: number;
-  truncatedBy?: "compact_boundary" | "user_turn";
-}
-
-export type { InboxItem, InboxResponse } from "./inbox";
-
-import type { GlobalSessionItem } from "./globalSessionItem";
-export type { GlobalSessionItem } from "./globalSessionItem";
-
-/** Stats about all sessions (computed during full scan on server) */
-export interface GlobalSessionStats {
-  totalCount: number;
-  unreadCount: number;
-  starredCount: number;
-  archivedCount: number;
-  /** Counts per provider (non-archived only) */
-  providerCounts: Partial<Record<ProviderName, number>>;
-  /** Counts per executor host (non-archived only, "local" key for sessions without executor) */
-  executorCounts: Record<string, number>;
-}
-
-export type DeferredQueueMessage = SessionQueuedMessageSummary;
-
-/** Minimal project info for filter dropdowns */
-export interface ProjectOption {
-  id: string;
-  name: string;
-}
-
-/** Response from the global sessions API. */
-export interface GlobalSessionsResponse {
-  catalog?: RetainedSessionCollectionState;
-  sessions: GlobalSessionItem[];
-  hasMore: boolean;
-  /** Global stats computed from all sessions (not just paginated results) */
-  stats: GlobalSessionStats;
-  /** All projects for filter dropdown */
-  projects: ProjectOption[];
-  /**
-   * The collection revision these rows reflect, present only on a server with
-   * `progressive-session-catalog`. Replaying it as `knownGeneration` against
-   * the same query is what earns {@link GlobalSessionsUnchangedResponse}.
-   */
-  generation?: number;
-}
-
-/**
- * The answer to a conditional read whose `knownGeneration` still holds: the
- * collection did not change, so the response carries no rows and the client
- * keeps the ones it has.
- */
-export interface GlobalSessionsUnchangedResponse {
-  unchanged: true;
-  generation: number;
-}
-
-export interface GlobalSessionsRequest {
-  summaryMode?: "retained";
-  project?: string;
-  q?: string;
-  after?: string;
-  limit?: number;
-  includeArchived?: boolean;
-  starred?: boolean;
-  /** Send only behind `sidebar-session-categories`; older servers ignore it. */
-  categorized?: boolean;
-  includeStats?: boolean;
-}
-
-/**
- * A read that offers a generation this client already holds rows for, from a
- * prior response to this same query.
- */
-interface ConditionalGlobalSessionsRequest extends GlobalSessionsRequest {
-  knownGeneration: number;
-}
-
-export function isUnchangedGlobalSessionsResponse(
-  response: GlobalSessionsResponse | GlobalSessionsUnchangedResponse,
-): response is GlobalSessionsUnchangedResponse {
-  return (response as GlobalSessionsUnchangedResponse).unchanged === true;
-}
-
-export interface SessionOptions {
-  /** The router for a routed launch; omitted to use the server default. */
-  routerId?: string;
-  routerAccountId?: string;
-  routerPoolId?: string;
-  routerPolicy?: string;
-  /** Sent only when router discovery reports claude.ai connector support. */
-  routerClaudeAiConnectors?: boolean;
-  creationProvenance?: SessionCreationProvenance;
-  /** @deprecated Old selection is rejected; use machineControl. */
-  computerControl?: boolean;
-  machineControl?: boolean;
-  mode?: PermissionMode;
-  /** Model ID (e.g., "sonnet", "opus", "qwen2.5-coder:0.5b") */
-  model?: string;
-  /** Provider-visible service tier. Omit for provider/default behavior. */
-  serviceTier?: string;
-  thinking?: ThinkingOption;
-  /** Display preference for thinking rows (default/on/off). */
-  showThinking?: ShowThinking;
-  provider?: ProviderName;
-  /** SSH host alias for remote execution (undefined = local) */
-  executor?: string;
-  /** Default-off YA host filesystem confinement for a newly created session. */
-  sandboxLevel?: SessionSandboxLevel;
-  /** Public-only egress boundary for project-write sessions. */
-  sandboxNetworkFirewall?: boolean;
-  /** Recap behavior for future away-return triggers in this session. */
-  recapMode?: RecapMode;
-  /** Browser-away duration before YA asks this session for a recap. */
-  recapAfterSeconds?: number;
-  /** Prompt suggestion behavior for this session. */
-  promptSuggestionMode?: PromptSuggestionMode;
-  /** Session-level helper side model for simulated helper features. */
-  helperSideModel?: string;
-  /** Existing-session resume strategy. */
-  resumeMode?: "full" | "compact-first";
-}
 
 export type { UploadedFile } from "@yep-anywhere/shared";
 

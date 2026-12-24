@@ -30,7 +30,7 @@ import {
   retainQueryRevalidation,
 } from "../../lib/clientQueryRevalidation";
 
-import type { GlobalSessionsResponse } from "../../api/client";
+import type { GlobalSessionsResponse } from "../../api/globalSessions";
 import {
   applyGlobalSessionsCollectionSnapshot,
   createEmptyClientSummaryState,

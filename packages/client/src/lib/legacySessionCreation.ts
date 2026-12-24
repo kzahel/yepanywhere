@@ -9,7 +9,8 @@ import {
   type PermissionMode,
   type SessionSandboxEnforcement,
 } from "@yep-anywhere/shared";
-import type { api as apiShape, SessionOptions } from "../api/client";
+import type { api as apiShape } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 
 /** Partial pre-admission servers keep their exact narrow contract. */
 export function supportsSessionCreation(

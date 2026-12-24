@@ -1,5 +1,5 @@
 import type { SessionProviderPhase } from "@yep-anywhere/shared";
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import type { SidebarSessionGroup } from "../hooks/useSidebarSessionOrder";
 import type {
   InboxRowDetails,

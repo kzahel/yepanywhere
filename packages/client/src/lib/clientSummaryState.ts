@@ -13,7 +13,8 @@ import type {
   SessionMetadataPayload,
   UrlProjectId,
 } from "@yep-anywhere/shared";
-import type { GlobalSessionItem, InboxItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
+import type { InboxItem } from "../api/inbox";
 import type { Project, SessionStatus } from "../types";
 import type {
   ProcessStateEvent,

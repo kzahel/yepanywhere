@@ -1,4 +1,4 @@
-import type { ClientSummarySourceKey } from "./clientSummaryStore";
+import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 
 export const SESSION_DRAFT_KEY_PREFIX = "draft-message-";
 export const LOCAL_CLIENT_SUMMARY_SOURCE_VALUE = "local";

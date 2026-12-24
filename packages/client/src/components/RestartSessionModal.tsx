@@ -14,7 +14,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { type SessionOptions, api } from "../api/client";
+import { api } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import { useI18n } from "../i18n";
 import type { PermissionMode, Project } from "../types";
 import { NewSessionForm } from "./NewSessionForm";

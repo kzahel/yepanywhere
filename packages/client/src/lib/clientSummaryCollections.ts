@@ -15,11 +15,8 @@ import type {
   ProviderRuntimeStatus,
   SessionInboxVisibility,
 } from "@yep-anywhere/shared";
-import type {
-  GlobalSessionItem,
-  InboxItem,
-  InboxResponse,
-} from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import type { Project, SessionStatus } from "../types";
 import {
   acceptInboxLineage,

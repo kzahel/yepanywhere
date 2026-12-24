@@ -1,4 +1,4 @@
-import type { ClientSummarySourceKey } from "./clientSummaryStore";
+import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 
 export interface DraftPresenceChange {
   storageKey: string;

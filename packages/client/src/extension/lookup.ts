@@ -14,7 +14,7 @@ import {
   type SessionProviderPhase,
   type SlackChannelPage,
 } from "@yep-anywhere/shared";
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import { createIssuesApi } from "../api/issuesClient";
 import type { SavedHost } from "../lib/hostStorage";
 import { type InboxSection, splitInboxSections } from "../lib/inboxSections";

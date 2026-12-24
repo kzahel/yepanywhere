@@ -11,7 +11,7 @@ import {
   type TurnEffort,
   isTurnEffort,
 } from "@yep-anywhere/shared";
-import type { SessionOptions } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import type { MessageKey } from "../i18n";
 import {
   getEffortLevelOptions,

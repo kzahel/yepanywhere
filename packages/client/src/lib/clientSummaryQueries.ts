@@ -6,7 +6,7 @@ import type {
   ProjectQueueRecoveredSessionQueueSummary,
   ProviderRuntimeStatus,
 } from "@yep-anywhere/shared";
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import {
   ALL_PROJECTS_QUERY_KEY,
   EMPTY_PROJECT_QUEUE_ITEMS,

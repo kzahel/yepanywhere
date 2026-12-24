@@ -1,7 +1,7 @@
 import btwStyles from "./BtwSessionAppearance.module.css";
 import { useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import type { AgentActivity } from "../hooks/useFileActivity";
 import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
 import { setElementTextTooltip } from "../hooks/useTooltipAppearance";

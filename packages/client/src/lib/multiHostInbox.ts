@@ -7,7 +7,7 @@
  * functions here are pure; React hooks feed them each host's live summary.
  */
 import type { SessionInboxVisibility } from "@yep-anywhere/shared";
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import type { SessionCollectionRecord } from "./clientSummaryCollections";
 import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 import { filterInboxItems, type InboxViewFilters } from "./inboxFilters";

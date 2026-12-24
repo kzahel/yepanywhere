@@ -8,7 +8,7 @@
  * `useMultiHostHiddenInbox` reports it fresh.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { InboxResponse } from "../api/client";
+import type { InboxResponse } from "../api/inbox";
 import type { ClientSummaryState } from "../lib/clientSummaryCollections";
 import {
   selectDraftSessionIds,

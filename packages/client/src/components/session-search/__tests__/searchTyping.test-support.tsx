@@ -1,10 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import type { SessionContentSearchBatch } from "@yep-anywhere/shared";
-import type {
-  GlobalSessionItem,
-  GlobalSessionsResponse,
-} from "../../../api/client";
+import type { GlobalSessionItem } from "../../../api/globalSessionItem";
+import type { GlobalSessionsResponse } from "../../../api/globalSessions";
 import { I18nProvider } from "../../../i18n";
 import { GlobalSessionsPage } from "../../../pages/GlobalSessionsPage";
 import "../../../styles/purposeGlobals";

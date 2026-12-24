@@ -1,4 +1,5 @@
-import { api, type GlobalSessionItem } from "../api/client";
+import { api } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 
 /**
  * Load every project session in the API's most-recently-active order.

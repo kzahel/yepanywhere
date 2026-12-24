@@ -26,7 +26,7 @@ import type {
   DeferredQueueMessage,
   PaginationInfo,
   SessionOptions,
-} from "./client";
+} from "./sessionApiTypes";
 import type { fetchJSON as FetchJson } from "./sourceApiFetch";
 import { noteReceived } from "../lib/receivedAt";
 

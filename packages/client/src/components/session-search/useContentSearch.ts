@@ -11,7 +11,7 @@ import type {
   SessionContentMatch,
 } from "@yep-anywhere/shared";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import { inTimeRange, type SearchField } from "./model";
 import { useSearchConcurrency } from "../../hooks/useSearchConcurrency";
 import {

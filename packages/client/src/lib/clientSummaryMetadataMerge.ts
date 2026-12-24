@@ -2,7 +2,7 @@ import type {
   SessionClearloopBadge,
   SessionInboxVisibility,
 } from "@yep-anywhere/shared";
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import type {
   SessionCollectionObservationKind,
   SessionCollectionObservationSource,

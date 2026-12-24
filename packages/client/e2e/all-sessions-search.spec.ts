@@ -6,7 +6,7 @@ import {
 import { mkdirSync, writeFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { GlobalSessionsResponse } from "../src/api/client.js";
+import type { GlobalSessionsResponse } from "../src/api/globalSessions.js";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 

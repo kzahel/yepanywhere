@@ -11,7 +11,6 @@ import type {
   ThinkingConfig,
   EffortLevel,
 } from "@yep-anywhere/shared";
-import { fetchJSON } from "./sourceApiFetch";
 
 type RetryingProviderRuntimeStatus = Extract<
   Exclude<ProviderRuntimeStatus, null>,
@@ -111,20 +110,4 @@ export interface InboxResponse {
    * `parents` entry. A child listed in `parents` is included in the count.
    */
   hiddenChildCounts?: Readonly<Record<string, number>>;
-}
-
-/**
- * `GET /inbox`. Pass `includeHidden` only to servers advertising
- * `session-labels`; it reveals sessions their Inbox visibility would hide.
- */
-export function getInboxRequest(
-  projectId?: string,
-  summaryMode?: "retained",
-  includeHidden?: boolean,
-) {
-  const params = new URLSearchParams();
-  if (projectId) params.set("projectId", projectId);
-  if (summaryMode) params.set("summaryMode", summaryMode);
-  if (includeHidden) params.set("includeHidden", "1");
-  return fetchJSON<InboxResponse>(params.size ? `/inbox?${params}` : "/inbox");
 }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import type { PaginationInfo } from "../../../api/client";
+import type { PaginationInfo } from "../../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../../types";
 import type { SessionRouteSnapshot } from "../../sessionRouteSnapshots";
 import {

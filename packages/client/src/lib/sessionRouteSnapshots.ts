@@ -1,4 +1,4 @@
-import type { PaginationInfo } from "../api/client";
+import type { PaginationInfo } from "../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../types";
 import type { MarkdownAugmentMap } from "./sessionDetail/types";
 

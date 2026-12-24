@@ -37,7 +37,7 @@ import {
   resetSourceRuntimeRegistryForTests,
 } from "../../lib/sourceRuntime";
 import { saveSessionDraft } from "../../lib/sessionDraftStorage";
-import type { InboxResponse } from "../../api/client";
+import type { InboxResponse } from "../../api/inbox";
 import { selectInboxCounts } from "../../lib/clientSummaryQueries";
 import {
   createClientSummaryHostSourceKey,

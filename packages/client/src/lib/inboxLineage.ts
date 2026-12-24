@@ -1,4 +1,4 @@
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import { INBOX_TIERS, type InboxTier } from "./inboxTiers";
 
 /**

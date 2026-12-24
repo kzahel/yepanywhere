@@ -5,7 +5,8 @@ import {
   getMessageId,
   type Message,
 } from "@yep-anywhere/shared/transcript/message";
-import type { GlobalSessionItem, PaginationInfo } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
+import type { PaginationInfo } from "../../api/sessionApiTypes";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useI18n } from "../../i18n";
 import { getSessionDisplayTitle } from "../../utils";

@@ -1,4 +1,4 @@
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 
 /**
  * Live sessions must remain visible even when another row shares their title.

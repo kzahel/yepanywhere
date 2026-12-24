@@ -1,12 +1,12 @@
 import { PROGRESSIVE_SESSION_CATALOG_CAPABILITY } from "@yep-anywhere/shared";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import type {
-  GlobalSessionItem,
   GlobalSessionsResponse,
   GlobalSessionStats,
   ProjectOption,
-} from "../../api/client";
+} from "../../api/globalSessions";
 import { activityBus } from "../../lib/activityBus";
 import {
   getClientQueryStates,
@@ -40,8 +40,6 @@ vi.mock("../../api/client", () => ({
     getGlobalSessions: mocks.getGlobalSessions,
     getGlobalSessionStats: mocks.getGlobalSessionStats,
   },
-  isUnchangedGlobalSessionsResponse: (response: { unchanged?: boolean }) =>
-    response.unchanged === true,
 }));
 
 vi.mock("../useFileActivity", () => ({

@@ -1,5 +1,8 @@
 import type { MarkdownAugment } from "@yep-anywhere/shared";
-import type { DeferredQueueMessage, PaginationInfo } from "../../api/client";
+import type {
+  DeferredQueueMessage,
+  PaginationInfo,
+} from "../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../types";
 import type {
   SessionRouteScrollSnapshot,

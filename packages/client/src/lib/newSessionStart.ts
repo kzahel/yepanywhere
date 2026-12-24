@@ -13,12 +13,8 @@ import type { useComposerSpeechState } from "../hooks/useComposerSpeechState";
 import type { ProjectAppTarget } from "../api/projectApp";
 import { rememberComposerPrompt } from "./composerHistory";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
-import {
-  type SessionOptions,
-  type UploadedFile,
-  type VersionInfo,
-  api,
-} from "../api/client";
+import { type UploadedFile, type VersionInfo, api } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import type { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import type { useToastContext } from "../contexts/ToastContext";
 import type { useDraftPersistence } from "../hooks/useDraftPersistence";

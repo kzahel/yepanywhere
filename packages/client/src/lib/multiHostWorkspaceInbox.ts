@@ -15,7 +15,8 @@ import {
   SESSION_LABELS_CAPABILITY,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import type { InboxResponse, VersionInfo } from "../api/client";
+import type { VersionInfo } from "../api/client";
+import type { InboxResponse } from "../api/inbox";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
 import type {

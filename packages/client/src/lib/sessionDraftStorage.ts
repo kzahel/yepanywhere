@@ -1,6 +1,6 @@
 import { getSyncedDraftSessionIds } from "./syncedDraftPresence";
 import { draftStorage } from "./draftSyncStorage";
-import type { ClientSummarySourceKey } from "./clientSummaryStore";
+import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 import {
   type DraftAttachmentState,
   draftStorageValueForAttachments,

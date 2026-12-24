@@ -8,7 +8,8 @@ import type {
 } from "@yep-anywhere/shared";
 import { getSessionDisplayTitle } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import type { GlobalSessionItem, InboxItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
+import type { InboxItem } from "../../api/inbox";
 import type { Project as GlobalProject } from "../../types";
 import type {
   SessionCreatedEvent,

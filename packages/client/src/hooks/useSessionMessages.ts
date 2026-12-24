@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { PaginationInfo } from "../api/client";
+import type { PaginationInfo } from "../api/sessionApiTypes";
 import { mergeSessionMetadataRefresh } from "../lib/sessionDetail/sessionMetadataRefresh";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";

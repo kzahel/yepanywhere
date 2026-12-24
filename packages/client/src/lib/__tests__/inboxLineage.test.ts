@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { InboxItem, InboxResponse } from "../../api/client";
+import type { InboxItem, InboxResponse } from "../../api/inbox";
 import { INBOX_TIERS } from "../inboxTiers";
 import {
   applyInboxCollectionSnapshot,

@@ -5,7 +5,7 @@ import type {
 } from "@yep-anywhere/shared";
 import { generateUUID } from "./uuid";
 import type { SourceTransport } from "./transport/types";
-import type { SessionOptions } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 
 export function getSessionCreation(
   transport: Pick<SourceTransport, "fetch">,

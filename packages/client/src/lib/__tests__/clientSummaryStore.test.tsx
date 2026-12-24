@@ -6,7 +6,8 @@ import type {
 } from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GlobalSessionItem, InboxItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
+import type { InboxItem } from "../../api/inbox";
 
 type MockActivityCallback = (event: unknown) => void;
 

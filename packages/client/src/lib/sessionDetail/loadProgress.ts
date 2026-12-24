@@ -1,4 +1,4 @@
-import type { PaginationInfo } from "../../api/client";
+import type { PaginationInfo } from "../../api/sessionApiTypes";
 
 export type SessionLoadProgressStage =
   | "idle"

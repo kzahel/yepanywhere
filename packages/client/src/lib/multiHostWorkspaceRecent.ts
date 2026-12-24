@@ -12,7 +12,7 @@
  * timer polling. Retention is reference counted per source, so the desktop
  * rail and mobile overlay share one feed.
  */
-import type { GlobalSessionsResponse } from "../api/client";
+import type { GlobalSessionsResponse } from "../api/globalSessions";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
 import { createGlobalSessionsCollectionQueryDescriptor } from "./clientSummaryQueries";

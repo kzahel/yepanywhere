@@ -4,7 +4,8 @@ import {
   MultiHostSignInRequiredError,
 } from "./savedHostConnection";
 export { MultiHostSignInRequiredError } from "./savedHostConnection";
-import type { GlobalSessionsResponse, InboxResponse } from "../api/client";
+import type { GlobalSessionsResponse } from "../api/globalSessions";
+import type { InboxResponse } from "../api/inbox";
 import { RelayMuxSocketPool } from "./connection/RelayMuxPool";
 import type {
   SecureConnection,

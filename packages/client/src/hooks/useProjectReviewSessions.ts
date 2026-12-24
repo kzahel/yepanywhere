@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { loadProjectSessions } from "../lib/reviewSessions";
 

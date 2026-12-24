@@ -11,7 +11,8 @@ import {
   diffCollectionView,
 } from "@yep-anywhere/shared/collection-updates";
 import { afterEach, expect, it, vi } from "vitest";
-import type { InboxResponse, VersionInfo } from "../../api/client";
+import type { VersionInfo } from "../../api/client";
+import type { InboxResponse } from "../../api/inbox";
 import { activityBus } from "../activityBus";
 import { asClientSummarySourceKey } from "../clientSummarySourceKey";
 import {

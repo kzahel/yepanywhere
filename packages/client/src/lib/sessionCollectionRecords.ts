@@ -1,4 +1,4 @@
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import {
   presentSessionLabelFields,
   type SessionCollectionRecord,

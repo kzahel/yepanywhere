@@ -376,6 +376,7 @@ of their planned slices.
 | 3.10 | Done 2026-07-07 | `api/client.ts` Push Notifications domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved push public-key, subscribe/unsubscribe, subscriptions, test, delete, and notification-settings wrappers into `pushClient.ts`; kept the exported `api` facade stable. `getConnections` stayed in `api/client.ts` because it is connected-device state, not a push route. |
 | 3.11 | Done 2026-07-07 | `api/client.ts` File/Diff domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved file fetch, raw file URL, and diff context expansion wrappers into `fileClient.ts`; kept the exported `api` facade stable. |
 | 3.12 | Not started | `api/client.ts` additional domain clients | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Good candidates: small read-only settings helpers. Treat public-share as session-adjacent, settings writes as moderate risk because of custom clear semantics, and network binding as runtime configuration work. |
+| 3.12a | Done 2026-12-24 | `api/client.ts` response and request types | Break the client's largest import-cycle group by declaring plain API shapes outside the facade. | Session shapes moved to `sessionApiTypes.ts` and global-session shapes to `globalSessions.ts`; `inbox.ts` became types-only, its request now in `inboxClient.ts`. Importers read the types directly. The largest group fell from 43 files to 8. |
 | 3.13 | Done 2026-12-14 | Codex Markdown directive seam | Move the existing Visualize renderer out of safe Markdown ahead of additional directive support. | Preserve the inline rule order and record the lower source budget. |
 
 Phase 3 scope note:
@@ -512,6 +513,47 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 3.12a — API Response And Request Types (Landed 2026-12-24, this commit)
+
+Moved, each to `packages/client/src/api/`:
+- `PaginationInfo`, `DeferredQueueMessage`, `SessionOptions` ->
+  `sessionApiTypes.ts`.
+- `GlobalSessionStats`, `ProjectOption`, `GlobalSessionsResponse`,
+  `GlobalSessionsUnchangedResponse`, `GlobalSessionsRequest`,
+  `ConditionalGlobalSessionsRequest` (now exported) and the guard
+  `isUnchangedGlobalSessionsResponse` -> `globalSessions.ts`.
+- `getInboxRequest` from `inbox.ts` -> `inboxClient.ts`. The Inbox types stay
+  in `inbox.ts`, which no longer imports the source runtime.
+
+Importers of these types, and of `InboxItem`, `InboxResponse` and
+`GlobalSessionItem`, now read the declaring module, including one browser
+spec, so `api/client.ts` stops re-exporting them. Six draft and
+session-detail modules import `ClientSummarySourceKey` from
+`clientSummarySourceKey.ts`, not through `clientSummaryStore.ts`.
+
+Behavior changes:
+- None. `useGlobalSessionsFeed.test.tsx` drops its mock copy of the guard,
+  which the hook no longer reads from `api/client`.
+
+Import cycles (client package):
+- Largest group 43 -> 8 files; files in any cycle 70 -> 36. This removes
+  `gaps/import-cycle-client.md`: the groups left are 8 files or fewer.
+- `api/client.ts` 1,745 -> 1,619 lines.
+
+Verification:
+- Tier 2, without the full `pnpm test`: `pnpm lint`, `pnpm format:check`,
+  `pnpm typecheck` and the client API, summary, Inbox, session-list,
+  session-detail and draft tests.
+- Skipped: full `pnpm test`, `pnpm test:e2e:sdk` and the client Playwright
+  suite, deferred to the supervisor's pre-merge gate.
+
+Follow-ups recorded:
+- The group of 8 is around `SecureConnection.ts`; declaring `StoredSession`
+  and `RelaySocketFactory` elsewhere leaves 5. That file is row 3.3, owned by
+  doc 057.
+- `api/client.ts` and `lib/legacySessionCreation.ts` still form a pair,
+  through `Pick<typeof api, "queueMessage">`.
 
 ### Slice 4.20 — OpenCode entry normalization (Landed 2026-12-24, this commit)
 
