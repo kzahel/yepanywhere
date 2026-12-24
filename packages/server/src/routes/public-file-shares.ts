@@ -20,10 +20,8 @@ import {
   resolveYaClientBaseUrl,
 } from "../utils/publicShareViewerUrl.js";
 import { findFileOwner } from "./file-owner.js";
-import {
-  normalizePublicShareProjectFilePath,
-  type RelayConfigForPublicShare,
-} from "./public-shares.js";
+import type { RelayConfigForPublicShare } from "./public-share-access.js";
+import { normalizePublicShareProjectFilePath } from "./public-share-project-files.js";
 
 export interface PublicFileShareRoutesDeps {
   publicShareService: PublicShareService;

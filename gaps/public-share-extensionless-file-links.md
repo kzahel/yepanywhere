@@ -13,8 +13,8 @@ name has no extension:
 - Serving asks whether the session text *mentions* the path, and
   `relativePathPattern` in
   `collectPublicShareMentionedProjectFiles()`
-  (`packages/server/src/routes/public-shares.ts`) requires a trailing
-  `.<1-16 chars>`.
+  (`packages/server/src/routes/public-share-project-files.ts`) requires a
+  trailing `.<1-16 chars>`.
 
 So an assistant turn saying `` `Makefile` `` renders a link in the share whose
 click returns "Invalid file path". Paths with extensions — the common case, and

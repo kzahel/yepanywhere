@@ -7,9 +7,10 @@ setting to turn file access off.
 
 Current behavior authorizes a file only when the session text *mentions* it
 in a recognized shape (`collectPublicShareMentionedProjectFiles()` in
-`packages/server/src/routes/public-shares.ts`), so a rendered link and the
-serving rule can disagree (see `gaps/public-share-extensionless-file-links.md`
-for one confirmed case). There is no setting either way.
+`packages/server/src/routes/public-share-project-files.ts`), so a rendered
+link and the serving rule can disagree (see
+`gaps/public-share-extensionless-file-links.md` for one confirmed case). There
+is no setting either way.
 
 Reported but not yet reproduced: on kzahel's yepanywhere.com shares, project
 relative links do not open for graehl as a viewer. Possibly a server setting on

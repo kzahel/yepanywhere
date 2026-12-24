@@ -285,6 +285,7 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.9a | Done 2026-12-24 | Connection types and uploads | Move the per-connection state and send types into `ws-relay-connection-state.ts`, and the upload messages into `ws-relay-uploads.ts`. | The types come first so that no extracted module, and no existing `ws-*` module, imports the hub. |
 | 1.9b | Done 2026-12-24 | Connection lifecycle and streamed responses | Move connection creation and cleanup into `ws-relay-connection-lifecycle.ts`, and the streamed response body with its acknowledgement window into `ws-relay-response-stream.ts`. | A stream whose receipt deadline passes cleans up its connection, and connection cleanup cancels its streams. `cancelResponseStream` therefore sits with the cleanup, so the stream module imports the lifecycle module and not the reverse. |
 | 1.9c | Done 2026-12-24 | Subscriptions | Move the session, activity, session-watch, glossary and worktree subscriptions, with their dispatch and cleanup, into `ws-relay-subscriptions.ts`. | Tripwire matrix: architecture-mandates row as well, for the three subscription heartbeats. Their timer-ownership entry moved with them. The file falls under the 1,500-line threshold. |
+| 1.10a | Done 2026-12-24 | `routes/public-shares.ts` project files | Move project-file path validation, mention and render-reference scanning, linked-site authorization and file serving into `public-share-project-files.ts`, and the route dependency types with the checks every share read makes first into `public-share-access.ts`. | Security boundary: path containment and the authorization scan move verbatim. The access module exists so that the file module does not import the hub. The file falls under the 1,500-line threshold. |
 
 ## Phase 2: Client Page And Component Boundaries
 
@@ -508,6 +509,45 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.10a — Public-Share Project Files (Landed 2026-12-24, this commit)
+
+Moved:
+- The share path flavor functions, `isPathInsideDirectory`,
+  `normalizePublicShareProjectFilePath` and `outsideProjectSharePath`; the
+  mention scan (`collectPublicShareMentionedProjectFiles` and the functions
+  only it and its neighbours use); the render-reference scan;
+  `linkedFileShareSite`; `buildDirectPublicSharePresentation` and
+  `extendPublicSharePresentationFromProjectRoot`; `publicShareFileRawUrl`,
+  `parsePositiveIntegerQuery`, `servePublicShareProjectFile` and
+  `restateStandInProjectLinks` -> new
+  `packages/server/src/routes/public-share-project-files.ts`.
+- `RelayConfigForPublicShare`, `PublicSharePublicRoutesDeps`,
+  `PublicShareRoutesDeps`, `publicShareStoreUnavailable`, `notFound`,
+  `selectedRepresentationUnavailable` and `loadLivePublicShareResponse` ->
+  new `packages/server/src/routes/public-share-access.ts`. Both the file
+  module and the routes use them, so leaving them would have needed an import
+  back into the hub.
+Signature conversions (closure -> parameter):
+- None. Seven moved functions gain `export`.
+Behavior changes:
+- None. Route paths, check order, headers, status codes and error text are
+  verbatim.
+Verification:
+- Tier 2, without the full `pnpm test`: shared build; root `pnpm lint`,
+  `pnpm format:check` and `pnpm typecheck`; `git diff --check`; all 52
+  top-level blocks of the old file found verbatim, `export` aside, in exactly
+  one of the three files; the public-share route and service tests, all of
+  `test/auth` and the session API tests, which mount shares through
+  `createApp` (24 files, 398 passed, 3 skipped).
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run after
+  review, before merge.
+- `public-shares.ts` 1,886 -> 935 lines. It leaves the oversized-file list.
+  `pnpm cycles:report`: no change.
+Follow-ups recorded:
+- `servePublicShareProjectFile` keeps its complexity of 55. Its
+  authorization step, from the `fileShare` branch to the `authorized` test,
+  would make one function and take it under 50.
 
 ### Slice 2.58 — Toolbar View Regions (Landed 2026-12-24, this commit)
 
