@@ -20,7 +20,10 @@ import {
   type SessionCatalogRow,
 } from "../sessions/catalog-types.js";
 import { readCodexAsyncQuestions } from "../sessions/codex-async-questions.js";
-import type { SqliteDatabase } from "../storage/sqlite.js";
+import {
+  type SqliteDatabase,
+  SqliteStatementCeilingError,
+} from "../storage/sqlite.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import {
   catalogStoreKey,
@@ -98,6 +101,12 @@ export class RetainedSessionCollections {
   private readonly changedPaths = new Set<string>();
   private retryAfter = 0;
   private refreshError?: string;
+  /**
+   * A statement-ceiling breach, kept for the life of this owner. It is a code
+   * defect no retry clears, so every later read throws it: serving the rows
+   * from before the lost write would show a defect as missing sessions.
+   */
+  private breach?: SqliteStatementCeilingError;
   private initialized = false;
   /**
    * A whole discovery finished in this process. An empty profile publishes
@@ -129,6 +138,20 @@ export class RetainedSessionCollections {
       legacyCatalogDir: join(options.dataDir, "session-catalog"),
       maxRowBytes: 256 * 1024,
     });
+  }
+
+  private latchBreach(error: unknown): void {
+    if (this.breach || !(error instanceof SqliteStatementCeilingError)) return;
+    this.breach = error;
+    getLogger().error(
+      { event: "session_catalog_statement_ceiling", err: error },
+      "SESSION_CATALOG: SQLite statement ceiling breached; refusing reads",
+    );
+  }
+
+  private assertReadable(): void {
+    this.controller.signal.throwIfAborted();
+    if (this.breach) throw this.breach;
   }
 
   private initialize(): Promise<void> {
@@ -166,6 +189,7 @@ export class RetainedSessionCollections {
       },
       (error: unknown) => {
         this.initialization = undefined;
+        this.latchBreach(error);
         throw error;
       },
     );
@@ -206,7 +230,7 @@ export class RetainedSessionCollections {
 
   /** Optional projections cannot initialize discovery or schedule a refresh. */
   async readPublishedRows() {
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     return this.initialized ? this.catalog.readRows() : { rows: [] };
   }
 
@@ -214,26 +238,26 @@ export class RetainedSessionCollections {
   async readPublishedProjectRows(
     projectId: UrlProjectId,
   ): Promise<readonly Readonly<SessionCatalogRow>[]> {
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     const accepted = await this.catalog.readProjectRows(
       getProjectIdentityKey(fromUrlProjectId(projectId)),
     );
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     return accepted.rows;
   }
 
   async readState() {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.schedule();
     return this.getState();
   }
 
   async read() {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.schedule();
     const result = await this.catalog.readRows();
     return {
@@ -257,6 +281,7 @@ export class RetainedSessionCollections {
         complete: false,
         version: "uninitialized",
         refreshing: Boolean(this.work || this.timer),
+        ...(this.refreshError ? { refreshError: this.refreshError } : {}),
       };
     return {
       ...this.projectView,
@@ -280,7 +305,7 @@ export class RetainedSessionCollections {
   async readProjects(refresh = false): Promise<CatalogProjectsView> {
     if (!this.options.projectStores?.().length) return this.peekProjects();
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     const storesKey = JSON.stringify(
       this.options.projectStores!().map(catalogStoreKey),
     );
@@ -290,7 +315,7 @@ export class RetainedSessionCollections {
     }
     if (refresh && (this.work || (this.dirty && Date.now() >= this.retryAfter)))
       await this.refresh();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.updateProjects();
     this.schedule();
     return this.peekProjects();
@@ -348,7 +373,7 @@ export class RetainedSessionCollections {
   ): Promise<SessionCatalogChanges> {
     markSynchronizeStart();
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     if (scheduleDiscovery) this.schedule();
     return this.catalog.readChanges(since);
   }
@@ -356,7 +381,7 @@ export class RetainedSessionCollections {
   /** The published row under a `sessionCatalogRowKey`, without discovery. */
   async readRow(key: string): Promise<Readonly<SessionCatalogRow> | undefined> {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     return this.catalog.readRow(key);
   }
 
@@ -369,7 +394,7 @@ export class RetainedSessionCollections {
     nativeIds: readonly string[],
   ): Promise<readonly Readonly<SessionCatalogRow>[]> {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.schedule();
     const rows = new Map<string, Readonly<SessionCatalogRow>>();
     for (const id of new Set(nativeIds))
@@ -450,6 +475,7 @@ export class RetainedSessionCollections {
         this.createdTimer = undefined;
         void this.confirmCreated()
           .catch((error: unknown) => {
+            this.latchBreach(error);
             // Disposed or unreadable: the next publication or reset covers it.
             if (!this.controller.signal.aborted)
               getLogger().warn(
@@ -502,20 +528,27 @@ export class RetainedSessionCollections {
       !this.dirty ||
       this.work ||
       this.timer ||
+      this.breach ||
       this.controller.signal.aborted ||
       Date.now() < this.retryAfter
     )
       return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.refresh();
+      // Rejects only for a latched breach, which the next read throws.
+      this.refresh().catch(() => {});
     }, 300);
     this.timer.unref?.();
   }
 
-  /** Explicit refresh is also the finite operation joined by lifecycle tests. */
+  /**
+   * Explicit refresh is also the finite operation joined by lifecycle tests.
+   * A provider or storage failure resolves, reported as `refreshError` beside
+   * the kept rows; a statement-ceiling breach rejects.
+   */
   refresh(): Promise<void> {
     if (this.controller.signal.aborted) return Promise.resolve();
+    if (this.breach) return Promise.reject(this.breach);
     if (this.work) return this.work;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
@@ -528,6 +561,7 @@ export class RetainedSessionCollections {
       .then(() => this.reconcile(changedPaths))
       .catch((error: unknown) => {
         if (this.controller.signal.aborted) return;
+        this.latchBreach(error);
         this.dirty = true;
         this.discover = true;
         this.retryAfter = Date.now() + REFRESH_RETRY_MS;
@@ -542,6 +576,7 @@ export class RetainedSessionCollections {
         );
         this.refreshError =
           error instanceof Error ? error.message : String(error);
+        if (this.breach) throw this.breach;
       })
       .finally(() => {
         this.work = undefined;
@@ -650,7 +685,7 @@ export class RetainedSessionCollections {
     if (this.createdTimer) clearTimeout(this.createdTimer);
     this.createdTimer = undefined;
     this.catalog.stop();
-    await this.work;
+    await this.work?.catch(() => {});
   }
 }
 

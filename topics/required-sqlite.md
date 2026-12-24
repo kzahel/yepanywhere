@@ -158,7 +158,16 @@ backend-specific call is a defect even when it is faster.
 statements pass the given count, naming the most repeated SQL. It is unset in
 production and set in each package's vitest config, because preparing per call
 is free-looking on Node and unbounded on Bun. Reusing one statement per SQL
-keeps the count flat regardless of request volume.
+keeps the count flat regardless of request volume. `cached(sql)` statements are
+not counted: the cache holds at most `SQLITE_STATEMENT_CACHE_SIZE` of them per
+connection, whatever SQL runs. Repeat callers should use it, with a bound list
+(`json_each(?)`) rather than one SQL text per list length.
+
+A breach throws `SqliteStatementCeilingError`. It is a caller defect that no
+retry clears, so code that degrades on a database error must not absorb it.
+After one breaks a session catalog refresh, every retained collection read
+fails with it instead of answering without the lost rows. Other refresh
+failures keep serving the last accepted rows beside `refreshError`.
 
 The adapter is `@yep-anywhere/shared/sqlite`. The server reaches it through
 `packages/server/src/storage/sqlite.ts`, which re-exports it so packaged
