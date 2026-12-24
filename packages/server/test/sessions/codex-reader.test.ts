@@ -81,13 +81,13 @@ function zstdCompressed(content: string): Buffer {
   return zstdCompressSync(Buffer.from(content, "utf-8"));
 }
 
-describe("CodexSessionReader - OSS Support", () => {
+describe("CodexSessionReader", () => {
   let testDir: string;
   let reader: CodexSessionReader;
   let extraTempDirs: string[];
 
   beforeEach(async () => {
-    testDir = join(tmpdir(), `codex-reader-oss-test-${randomUUID()}`);
+    testDir = join(tmpdir(), `codex-reader-test-${randomUUID()}`);
     extraTempDirs = [];
     await mkdir(testDir, { recursive: true });
     reader = new CodexSessionReader({ sessionsDir: testDir });

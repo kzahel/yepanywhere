@@ -3259,7 +3259,7 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/server/test/sessions/codex-entry-cache-budget.test.ts](../../../packages/server/test/sessions/codex-entry-cache-budget.test.ts)
 - [ ] [packages/server/test/sessions/codex-launch-settings.test.ts](../../../packages/server/test/sessions/codex-launch-settings.test.ts)
 - [ ] [packages/server/test/sessions/codex-normalization.test.ts](../../../packages/server/test/sessions/codex-normalization.test.ts)
-- [ ] [packages/server/test/sessions/codex-reader-oss.test.ts](../../../packages/server/test/sessions/codex-reader-oss.test.ts)
+- [ ] [packages/server/test/sessions/codex-reader.test.ts](../../../packages/server/test/sessions/codex-reader.test.ts)
 - [ ] [packages/server/test/sessions/codex-rollout-tree-observation.test.ts](../../../packages/server/test/sessions/codex-rollout-tree-observation.test.ts)
 - [ ] [packages/server/test/sessions/codex-root-file-index.test.ts](../../../packages/server/test/sessions/codex-root-file-index.test.ts)
 - [ ] [packages/server/test/sessions/codex-subagents.test.ts](../../../packages/server/test/sessions/codex-subagents.test.ts)

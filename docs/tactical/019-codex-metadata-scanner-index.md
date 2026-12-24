@@ -377,7 +377,7 @@ Automated:
   zstd.
 - Existing server tests:
   - `test/projects/codex-scanner.test.ts`
-  - `test/sessions/codex-reader-oss.test.ts`
+  - `test/sessions/codex-reader.test.ts`
   - `test/routes/global-sessions.test.ts`
   - `test/config.test.ts`
 

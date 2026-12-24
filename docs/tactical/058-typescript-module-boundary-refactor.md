@@ -203,7 +203,7 @@ Test TS/TSX top offenders (tests are outside the growth guard; see Phase 6):
 | 5,186 | `packages/client/src/components/__tests__/NewSessionForm.test.tsx` |
 | 4,532 | `packages/client/src/hooks/__tests__/useSessionMessages.cache.test.tsx` |
 | 4,254 | `packages/client/src/lib/__tests__/speechProviders.test.ts` |
-| 3,749 | `packages/server/test/sessions/codex-reader-oss.test.ts` |
+| 3,749 | `packages/server/test/sessions/codex-reader.test.ts` |
 
 The 2026-07-06 inventory (25 production and 25 test rows, generated with
 `rg --files` over the same exclusions) is in git history:

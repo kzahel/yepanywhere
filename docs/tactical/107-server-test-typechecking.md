@@ -51,7 +51,7 @@ full test config on November 28.
 | `test/supervisor.test.ts` | 99 | Live-process cases need to narrow queued and queue-full results. |
 | `test/services/RelayClientService.test.ts` | 67 | Captured WebSocket fixtures need explicit presence checks. |
 | `test/routes/sessions-metadata.test.ts` | 59 | Seventeen route fixtures omit both `scanner` and `readerFactory`. |
-| `test/sessions/codex-reader-oss.test.ts` | 43 | Reader fixtures and assertions need contract review. |
+| `test/sessions/codex-reader.test.ts` | 43 | Reader fixtures and assertions need contract review. |
 | `test/routes/global-sessions.test.ts` | 32 | Indexed response and collection entries need presence checks. |
 
 All 125 metadata tests passed in Vitest on the same checkout. That suite

@@ -498,7 +498,7 @@ pnpm --filter @yep-anywhere/server test -- \
   test/sessions/summary-parser-worker.test.ts \
   test/config.test.ts
 pnpm --filter @yep-anywhere/server test -- \
-  test/sessions/codex-reader-oss.test.ts
+  test/sessions/codex-reader.test.ts
 pnpm --filter @yep-anywhere/server build
 pnpm lint
 git diff --check

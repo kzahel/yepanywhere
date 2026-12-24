@@ -191,8 +191,8 @@ standing compatibility approval covers this gate.
   approval, and request validation.
 - `packages/server/test/artifacts/mcp-app-proxy.test.ts` — the served proxy's
   header policy and domain sanitizing.
-- `packages/server/test/sdk/providers/codex.test.ts` — the initialize
-  declaration and live `_mcpApp` normalization.
+- `packages/server/test/sdk/providers/codex-event-normalization.test.ts` —
+  the initialize declaration and live `_mcpApp` normalization.
 - `packages/server/test/sessions/normalization.test.ts` — replayed `_mcpApp`.
 - `packages/client/src/lib/__tests__/mcpAppBridge.test.ts` — handshake order,
   origin checks, and request routing.

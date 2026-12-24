@@ -487,7 +487,7 @@ Validation:
 ```bash
 pnpm --filter @yep-anywhere/server build
 pnpm --filter @yep-anywhere/server test -- \
-  test/sessions/codex-reader-oss.test.ts \
+  test/sessions/codex-reader.test.ts \
   test/indexes/SessionIndexService.test.ts
 ```
 
@@ -561,7 +561,7 @@ Validation:
 
 ```bash
 pnpm --filter @yep-anywhere/server test -- \
-  test/sessions/codex-reader-oss.test.ts \
+  test/sessions/codex-reader.test.ts \
   test/indexes/SessionIndexService.test.ts
 pnpm --filter @yep-anywhere/server build
 ```
@@ -608,7 +608,7 @@ Validation:
 
 ```bash
 pnpm --filter @yep-anywhere/server test -- \
-  test/sessions/codex-reader-oss.test.ts
+  test/sessions/codex-reader.test.ts
 pnpm --filter @yep-anywhere/server test -- \
   test/indexes/SessionIndexService.test.ts
 pnpm --filter @yep-anywhere/server build
