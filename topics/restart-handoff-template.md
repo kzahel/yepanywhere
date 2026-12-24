@@ -122,6 +122,14 @@ propagates; observation setup failure propagates before dispatch. Cleanup
 does not cancel provider work or establish readiness for the next queued turn.
 Restart and resume compaction retain their separate dispatch and result policies.
 
+- Restart compaction checks idle once, before command discovery, waits 12
+  seconds, and accepts only a compact boundary as completion.
+- [Resume compaction](resume-compaction.md) rechecks input intent and idle
+  after discovery, waits three minutes, and also accepts a success status.
+
+Do not merge them without choosing a policy. A compact boundary alone does not
+prove that the provider is ready for the next message.
+
 ## Provider transcript pointer (implemented)
 
 The provider's **reader** — not the runtime `AgentProvider` — owns transcript

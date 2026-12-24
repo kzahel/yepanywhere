@@ -240,8 +240,16 @@ generation and correction. Both immediate modes interrupted generation while
 gentle modes finished the numbered response first. Correction requests still
 reported cache hits. Aborted-generation accounting was incomplete, so this
 does not establish zero wasted output, lower cost or universal cache behavior.
-[Plan 174](../docs/tactical/174-shared-steering-and-native-urgency.md) records
-timings, token observations, test boundaries and the other-provider audit.
+
+With one trial per cell, correction to idle took 10.1 s gentle and 0.8 s
+immediate on Claude, and 21.6 s and 3.8 s on Codex. That shows the mechanism,
+not a latency distribution, and did not test stopping a running tool. Claude
+reported zero usage for the aborted generation despite visible text; Codex
+repeated its previous usage before reporting the correction. Neither means the
+discarded output was free, and these samples do not justify changing a default.
+
+Pi's `set_steering_mode` (all or one at a time) only changes batching at the
+tool boundary; it is not an urgency control.
 
 Asymmetry worth knowing: Codex exposes steering in the protocol but
 queueing only as client-side holding; Claude exposes all three native
@@ -383,8 +391,7 @@ turn, patient only adds its quiet window. But "end of turn" and "agent is
 really done unless we say something" differ exactly when turns chain
 without user input: Claude background tasks settle and inject
 `task-notification` commands at priority `next` (waking a new turn),
-cron/loop prompts fire at `later`, and YA heartbeat turns start turns on
-idle sessions. The unattended-for-hours scenario is the one where
+and cron/loop prompts fire at `later`. The unattended-for-hours scenario is the one where
 chaining is common, so the patient lane is the only "wait for true
 quiet" option. Keep: queue = end of turn (default), patient = optional
 quiet window in seconds.
@@ -446,9 +453,8 @@ Caveats — "idle" is not literally "forever":
   turn end and inject `task-notification` commands at priority `next`,
   waking a new turn with no user input. Scheduled cron/loop prompts
   (priority `later`) likewise start turns.
-- YA's own heartbeat turns intentionally start new turns on idle sessions.
 
 This is why YA's patient queue gates on `verified-idle` plus a per-item
 quiet window (`patienceSeconds`) rather than trusting one idle edge: the
-quiet window absorbs turn-chaining (background-task wakeups, heartbeats)
+quiet window absorbs turn-chaining (background-task wakeups)
 that a bare end-of-turn signal misses.

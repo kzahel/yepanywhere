@@ -1,5 +1,8 @@
 # Roadmap
 
+A plan named here without a link has landed and been retired into its topic.
+`git log --diff-filter=D -- 'docs/tactical/<number>-*'` finds the text.
+
 [Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) completed
 on 2026-12-06: contribution policy and factual fixes, refreshed README and
 public guides, three-step onboarding wizard, dated `/compare` page and Winter
@@ -634,7 +637,7 @@ records the boundary.
 Row **5** synthetic heartbeat automation is removed: configured turns,
 forced nudges and candidate-driven resurrection are gone. Patient/done-action
 maintenance, transport health, provider liveness and shared resume exemptions
-remain. [Plan 164](../tactical/164-remove-retired-session-automation.md) tracks
+remain. Plan 164 tracks
 this removal pass and its verification.
 
 Row **6** is resolved as **keep or redesign; do not remove**. Addressed event
@@ -652,7 +655,7 @@ sustained-task intent. Preserve post-compact hooks/dispatch, their safety gates,
 general hidden injected-message support and historical replay recognition.
 The [replay disposition](../../topics/post-compact-replay.md#selected-disposition)
 records the implemented removal and retained opt-in runtime action hook;
-[plan 164](../tactical/164-remove-retired-session-automation.md) records verification.
+plan 164 records verification.
 
 Rows **8–9** are retained. Recaps keep their implementation, with a pending
 concise, expandable configuration UI and warnings about current fork economics.
@@ -680,12 +683,12 @@ workflow remains a separate evaluation, not a migration decision.
 
 Row **1** is implemented and locally verified: managed lane creation,
 selection, scanner grouping and launch plumbing are removed; existing
-checkouts remain untouched. [Plan 160](../tactical/160-remove-managed-checkout-lanes.md)
+checkouts remain untouched. Plan 160
 records the verification.
 
 Row **2** removes released SSH/rsync execution and its settings/selector.
 Historical executor records are read-only and cannot fall back to local
-execution; [plan 161](../tactical/161-remove-ssh-executors.md) records evidence.
+execution; plan 161 records evidence.
 
 Row **3** removes the managed SSH runner, remote workspace/auth/mirroring
 stack and placement protocol. Same-host workers remain; plan 161 records
@@ -693,7 +696,7 @@ verification.
 
 The nonfunctional YA Hosts placeholder (11), both routes, preload entry and
 Developer setting are removed; actual host switching and identity remain.
-[Plan 162](../tactical/162-remove-hosts-preview.md) records verification.
+Plan 162 records verification.
 
 **Updated direction, 2026-10-27:** freeze legacy Gemini (row 12) and move
 future Google agent support toward Antigravity (`agy`), preferably through its
@@ -800,7 +803,7 @@ Rows 1, 2, 3 and 11 are the completed removal set. The independent review
 closed direct-fork and background-candidate SSH boundaries; plan 161 records
 the verification. The purpose is a smaller local core that can reliably run
 queued `/compact` followed by message delivery. The maintainer selected
-[the bounded session-queue plan](../tactical/173-queued-compact-delivery.md)
+the bounded session-queue plan (retired plan 173)
 on November 3. Regular/patient compact operations and their composer workflow
 are implemented, qualified locally and accepted by the requested Opus 5.5 High
 review after bounded repairs. The archived general core remains paused. Neither Gemini
@@ -825,7 +828,7 @@ discovery keeps both Gemini names on ACP, while historical readers and
 normalization/display coverage remain. Both changes pass workspace/static
 checks. This does not raise provider-version floors or expand frozen Gemini.
 The maintainer's next bounded architecture slice,
-[shared steering and native urgency](../tactical/174-shared-steering-and-native-urgency.md),
+shared steering and native urgency (retired plan 174),
 is implemented with provider capability facts and adapter-owned translation. Claude retains
 per-message Now; Codex adds an opt-in launch-scoped Immediate experiment with
 gentle as the default and native configuration authoritative. Real standalone
@@ -873,7 +876,7 @@ Release-delivery work remains independently required; local sessions,
 same-host provider ownership, ordinary queues, direct/relay access and native
 client transport remain retained foundations.
 
-[HTTP-independent restart compaction](../tactical/163-http-independent-restart-compaction.md)
+HTTP-independent restart compaction (retired plan 163)
 is implemented: extracted in `06cff21d6`, with observer cleanup fixed in the
 follow-up commit. Workspace checks and independent Opus review passed. This
 standalone hygiene work leaves resume compaction, queued compact delivery,

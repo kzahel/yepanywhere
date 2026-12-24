@@ -339,7 +339,7 @@ the queue advances only after the native command returns and a new completed
 checkpoint appears in the native transcript. A missing checkpoint fails the
 command. An unreadable outcome stays unconfirmed. Both hold later input under
 the existing
-[queued compaction rules](../docs/tactical/173-queued-compact-delivery.md).
+[queued compaction rules](queued-messages.md#explicit-queued-compaction).
 
 `agy` answers instructions: after its checkpoint, in the same native prompt,
 the model receives only the new summary, which lists `/compact <instructions>`

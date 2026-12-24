@@ -15,7 +15,7 @@ and the repair-to-ready boundary if it recurs; preserve the actual nested
 upload contract rather than masking it with a larger timeout.
 
 Found 2026-10-26 while verifying the unrelated managed-checkout lane removal
-in [plan 160](../docs/tactical/160-remove-managed-checkout-lanes.md).
+in plan 160.
 
 
 2026-10-27: a full Node 22.23.3 workspace run during synthetic-heartbeat
