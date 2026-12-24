@@ -1,11 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type StartupView = "dashboard" | "server_output" | "tray_only";
-export type DashboardCloseBehavior =
-  | "unload_after_delay"
-  | "keep_loaded"
-  | "quit";
 export type ServerStatus =
   | "stopped"
   | "starting"
@@ -13,29 +8,10 @@ export type ServerStatus =
   | "stopping"
   | "error";
 
-export interface AppConfig {
-  setup_complete: boolean;
-  agents: string[];
-  /** User-specified port override. Undefined/null = auto-pick a free port on each launch. */
-  port?: number | null;
-  /** Backwards-compatible field for configs saved before startup_view. */
-  start_minimized: boolean;
-  startup_view: StartupView;
-  dashboard_close_behavior: DashboardCloseBehavior;
-}
-
 export interface ServerOutputChunk {
   sequence: number;
   stream: "stdout" | "stderr" | "system";
   data: string;
-}
-
-export async function getConfig(): Promise<AppConfig> {
-  return invoke("get_config");
-}
-
-export async function saveConfig(config: AppConfig): Promise<void> {
-  return invoke("save_app_config", { cfg: config });
 }
 
 export async function getDataDir(): Promise<string> {
@@ -77,10 +53,6 @@ export async function openServerOutputWindow(): Promise<void> {
 
 export async function openDiagnosticsWindow(): Promise<void> {
   return invoke("open_diagnostics_window");
-}
-
-export async function openUpdaterWindow(): Promise<void> {
-  return invoke("open_updater_window");
 }
 
 export async function quitApp(): Promise<void> {

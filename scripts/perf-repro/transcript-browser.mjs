@@ -23,10 +23,10 @@ import { verifyTranscriptProbe } from "./transcript-browser-integrity.mjs";
 import { installTranscriptProbe } from "./transcript-browser-probe.mjs";
 import { summarizeTranscriptProbe } from "./transcript-browser-metrics.mjs";
 
-const require = createRequire(
+const clientRequire = createRequire(
   new URL("../../packages/client/package.json", import.meta.url),
 );
-const { chromium } = require("@playwright/test");
+const { chromium } = clientRequire("@playwright/test");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const projectId = "L3N5bnRoZXRpYy9mcm9udGVuZA";
 

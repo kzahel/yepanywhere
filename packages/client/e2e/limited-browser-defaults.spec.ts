@@ -24,8 +24,8 @@ import { SESSION_COOKIE_NAME } from "../../server/src/auth/routes";
 test.setTimeout(60_000);
 
 const clientRoot = resolve(import.meta.dirname, "..");
-const require = createRequire(join(clientRoot, "../server/package.json"));
-const { getRequestListener } = require("@hono/node-server");
+const serverRequire = createRequire(join(clientRoot, "../server/package.json"));
+const { getRequestListener } = serverRequire("@hono/node-server");
 let vite: Awaited<ReturnType<typeof createTestViteServer>>;
 let instance: ReturnType<typeof createApp>;
 let listener: ReturnType<typeof createServer>;

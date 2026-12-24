@@ -18,7 +18,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
-import type { ZodType } from "zod";
 import {
   AskUserQuestionResultSchema,
   BashOutputResultSchema,
@@ -41,7 +40,10 @@ import {
 } from "../packages/shared/src/claude-sdk-schema/tool/ToolResultSchemas.js";
 
 // Registry of tool result schemas
-const toolSchemas: Record<string, ZodType> = {
+const toolSchemas: Record<
+  string,
+  Pick<typeof TaskResultSchema, "safeParse">
+> = {
   Task: TaskResultSchema,
   Agent: TaskResultSchema, // SDK 0.2.76+ renamed Task → Agent
   Bash: BashResultSchema,

@@ -128,10 +128,10 @@ export async function startExtensionDevelopment({
   let timer;
   let child;
   const watchers = [];
-  const require = createRequire(join(clientRoot, "package.json"));
+  const clientRequire = createRequire(join(clientRoot, "package.json"));
   const vite = build
     ? null
-    : join(dirname(require.resolve("vite/package.json")), "bin/vite.js");
+    : join(dirname(clientRequire.resolve("vite/package.json")), "bin/vite.js");
   const command = (script, args, env) =>
     new Promise((done, reject) => {
       child = spawn(process.execPath, [script, ...args], {

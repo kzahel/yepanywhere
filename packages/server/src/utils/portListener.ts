@@ -43,7 +43,7 @@ async function processIdentity(pid: number) {
  * Throws when the host cannot answer or when several processes listen, because
  * "which one did the user mean" has no safe default.
  */
-export async function findPortListener(port: number): Promise<number | null> {
+async function findPortListener(port: number): Promise<number | null> {
   if (!portListenerControlAvailable) {
     throw new Error("Port listener control is unavailable on this host");
   }
