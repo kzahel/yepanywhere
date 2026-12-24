@@ -77,7 +77,7 @@ interface PlaceKeeperProps {
   absent: AbsentBodies;
   items: readonly RenderItem[];
   phase: RevealPhase;
-  /** False until something trimmed was loaded: before that nothing applies. */
+  /** False until something trimmed was loaded: before that no bodies arrive. */
   active: boolean;
   captureReadingPosition: () => (() => void) | null;
   children: ReactNode;
@@ -97,6 +97,8 @@ function summaryRowId(summary: Element): string | null {
 }
 
 /**
+ * Keeps the reader's focus and position through a commit that moves them.
+ *
  * Bodies arrive in a deferred render, long after the request that asked for
  * them, so only the commit itself knows when rows are about to grow. That
  * moment, before the DOM changes, is what a class component can still see.
@@ -104,7 +106,13 @@ function summaryRowId(summary: Element): string | null {
 class PlaceKeeper extends Component<PlaceKeeperProps> {
   override getSnapshotBeforeUpdate(previous: PlaceKeeperProps): Place | null {
     const { absent, active, items, phase, captureReadingPosition } = this.props;
-    if (!active) return null;
+    // Expanding a turn can replace the summary that was just activated.
+    const focusedSummary = document.activeElement?.closest(SUMMARY);
+    const focusedSummaryRowId = focusedSummary
+      ? summaryRowId(focusedSummary)
+      : null;
+    if (!active)
+      return { restorePosition: null, focusedSummary, focusedSummaryRowId };
     const failureChanged =
       phase !== previous.phase &&
       (phase === "error" || previous.phase === "error");
@@ -115,13 +123,11 @@ class PlaceKeeper extends Component<PlaceKeeperProps> {
         (item) =>
           previous.absent.rowIds.has(item.id) && !absent.rowIds.has(item.id),
       );
-    // Expanding a turn can replace the summary that was just activated.
-    const focusedSummary = document.activeElement?.closest(SUMMARY);
     return {
       restorePosition:
         failureChanged || bodiesArrived ? captureReadingPosition() : null,
       focusedSummary,
-      focusedSummaryRowId: focusedSummary ? summaryRowId(focusedSummary) : null,
+      focusedSummaryRowId,
     };
   }
 
@@ -149,7 +155,8 @@ class PlaceKeeper extends Component<PlaceKeeperProps> {
 /**
  * Keeps the promise that no revealed row stays without its body: requests
  * what is missing, tells rows how that is going, and holds the reading
- * position when bodies land. Without trimmed messages it renders nothing.
+ * position when bodies land. Without trimmed messages it renders nothing, and
+ * only keeps the focus on an activity summary.
  */
 export function TrimmedRowsProvider({
   entries,

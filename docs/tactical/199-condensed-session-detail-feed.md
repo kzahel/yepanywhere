@@ -350,8 +350,7 @@ Points that differ from, or add to, the plan above:
   has no summary, and an expanded turn is often taller than the screen.
 - **Keyboard focus** is restored to a summary that expanding replaces, but only
   in sessions that loaded trimmed rows, to keep the default behavior unchanged.
-  The general defect is recorded in
-  [a gap](../../gaps/conversation-activity-toggle-drops-focus.md).
+  Since 2026-12-24 every session restores it.
 
 Typing while the bodies of a whole window arrived, with new messages coming in,
 kept every character. On a 14-core Mac most keys took 5 to 20 ms, as they do

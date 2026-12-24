@@ -140,6 +140,8 @@ provider-history rewrite and not deletion.
   activity, recap, and other synthetic rows that change height — cannot leave
   the reader at the pre-search place. Opening search leaves tail-follow.
   Closing search does not restart progressive reveal.
+- Expanding or collapsing a turn's activity keeps keyboard focus on its
+  summary, in every session, although the turn is rendered anew.
 - The thinking-transcript visibility control composes with Conversation View
   instead of being shadowed by it. When thinking is visible, a compact preview
   follows the final activity summary on the same wrapping row. A completed turn
@@ -426,7 +428,7 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   the last window: nothing queued runs, and no request starts. These rules hold
   for every session view, trimmed or not.
 
-A session that never loaded a trimmed row does no extra work per stream frame.
+A session that never loaded a trimmed row looks for none in a stream frame.
 
 Trimmed results keep their local app URLs, so the Apps menu is complete before
 hydration. Only finished, saved output is trimmed, so an app it names counts as
