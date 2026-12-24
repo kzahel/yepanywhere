@@ -29,8 +29,8 @@ buffer, and no batching: emit is in-process, in-thread, one frame per event.
    provider message to a unified `SDKMessage`, and (when `LOG_SDK_MESSAGES=true`)
    tees a copy to `{logDir}/sdk-raw.jsonl` via `messageLogger.ts`.
 2. **Process intake** — `Process.processMessages()` receives each `SDKMessage`,
-   updates state (idle / in-turn / waiting-input), and writes it into
-   `currentBucket` (the rolling replay buffer).
+   updates state (idle / in-turn / waiting-input), and appends it to the
+   rolling replay buffer (`packages/server/src/supervisor/replay-buffer.ts`).
 3. **Streaming text accumulation** — for `stream_event` deltas,
    `Process._streamingText` accumulates text keyed by
    `Process._streamingMessageId`. This is *not* sent as one frame per token at
@@ -102,8 +102,8 @@ Process:
 
 1. Send `connected` with `processId`, `state`, `permissionMode`,
    `deferredMessages`.
-2. Walk `process.getMessageHistory()` (concatenation of `previousBucket` +
-   `currentBucket`) and re-emit each as a `message` with `isReplay: true`.
+2. Walk `process.getMessageHistory()` (concatenation of the previous and
+   current replay buckets) and re-emit each as a `message` with `isReplay: true`.
    Process numbers each message when first buffered; tool-result updates are
    renumbered. Every session event id (`<processId>.<cursor>.<frame>`) names a cursor the subscriber
    has fully received. A resubscribe passing its last event id skips messages
@@ -121,10 +121,15 @@ keeps growing output from multiplying replay memory by snapshot count and lets
 a reconnect after an earlier snapshot receive its completion. Ordinary echoed
 user inputs retain their existing UUID deduplication.
 
-The two buckets swap every 15 s (`BUCKET_SWAP_INTERVAL_MS`). That gives a
+The two buckets rotate every 15 s (`PROCESS_REPLAY_BUCKET_MS`). That gives a
 15–30 s replay window — long enough to
-cover most page reloads / network hiccups, short enough that an idle Process
-holds at most ~30 s of messages in memory regardless of session length. Older
+cover most page reloads / network hiccups, short enough that a Process
+holds little in memory regardless of session length. No timer rotates them:
+each append and read first catches up with a fixed monotonic 15 s grid, so a
+message past its window is never replayed. A Process with buffered messages
+joins the process-wide idle sweep, which releases what nobody reads within
+about 90 s, and leaves it once empty. When the Process terminates, aborts or
+detaches, it keeps the messages readable at that moment. Older
 history is the responsibility of the JSONL files the provider CLI writes; the
 client loads those over REST on session open.
 
@@ -188,8 +193,8 @@ response: if WS clients hang, `GET /status` still answers.
 - **Sync fan-out, no queue.** O(subscribers) work per event, all on the main
   event loop. Justified at single-user / small-team scale; the hot path is
   short and the failure mode (slow listener) is contained by try/catch.
-- **Two-bucket replay (15 s swap).** A standard ring buffer would also work,
-  but bucket swap gives O(1) eviction and a coarse upper bound on memory per
+- **Two-bucket replay (15 s rotation).** A standard ring buffer would also work,
+  but bucket rotation gives O(1) eviction and a coarse upper bound on memory per
   Process without bookkeeping per message. The cost is a coarse retention
   window (15–30 s, not exactly 15 s).
 - **Streaming text accumulator.** One string per active streaming message,
@@ -213,7 +218,7 @@ terms.
 | Mechanism | Standard concept it implements | Notes |
 |-----------|--------------------------------|-------|
 | `Set<Listener>` pub/sub on Process and EventBus | **EventEmitter** (synchronous, no wildcards). | Hand-rolled minimal version. A library (`mitt`, `eventemitter3`, RxJS) would not change semantics at YA's scale; the existing code is the EventEmitter pattern in ~10 LOC. |
-| Two-bucket replay | **Time-bucketed ring buffer with O(1) eviction.** | Hand-rolled minimal version (~20 LOC). The swap-on-timer shape is what bounds memory; a generic ring-buffer dep would lose the time-bucketed eviction without saving meaningful code. |
+| Two-bucket replay | **Time-bucketed ring buffer with O(1) eviction.** | Hand-rolled minimal version. Rotation on access plus the shared idle sweep is what bounds memory; a generic ring-buffer dep would lose the time-bucketed eviction without saving meaningful code. |
 | Wire framing (text / binary / encrypted+gzip) | **Negotiated protocol envelope** (cf. WebSocket subprotocols, gRPC frame types). | Bespoke because the envelope carries SRP+NaCl session state through a relay that must not see plaintext; this is product-specific. Adding a fourth variant warrants an `AGENTS.md`-level discussion. |
 | SRP rate limiter | **Token bucket.** | Hand-rolled minimal version (~30 LOC). Standard pattern, no library needed. |
 | Maintenance server on `PORT + 1` | **Out-of-band admin/diagnostics endpoint** (cf. Kubernetes liveness probes, JMX). | Standard concept; deliberately on raw `http` rather than the main Hono app so it stays responsive when the main loop is busy. Keep that isolation. |
@@ -233,12 +238,11 @@ pub/sub, higher-scale fan-out), see
 | 1 | Replace silent listener `try { } catch { }` in `Process.emit()` with a structured warn-log including subscription id and event type. | Trivial. ~5 LOC. | Stuck/buggy listeners stop being invisible; oncall has a thread to pull. | **Do it next time `Process.ts` is touched.** |
 | 2 | Expose fan-out counters on the maintenance `/status` endpoint: per-Process listener count, total events emitted, last emit timestamp. | Small. ~30 LOC, no new deps; reuse the `connectionStats` shape in `maintenance/server.ts`. | A live regression in fan-out (a Process with zero listeners but active state, or a listener leak) becomes one curl away. Also a precursor to the higher-scale fan-out proposal in `ARCHITECTURE.md`. | **Do it next time `/status` is touched.** |
 | 3 | Extract `useAdaptiveThrottle` hook shared by `useStreamingContent` and `useStreamingMarkdown`. | Medium. The two paths have parallel 100–750 ms adaptive logic; refs interact subtly so a regression test would be needed. | One place to tune the windows; less drift between the two surfaces. | **Do it the next time both files are edited in the same change**, not as a standalone refactor. |
-| 4 | Make the bucket swap interval a `const` exported from a config module (currently `BUCKET_SWAP_INTERVAL_MS = 15_000` inline). | Trivial. | Lets test code shorten it without monkey-patching; documents that 15 s is a tuning knob, not magic. | **Low priority**; combine with the next bucket-related change. |
-| 5 | Replace `getMessageHistory()`'s array concatenation with an iterator (or pass the two buckets directly to the replay loop). | Small. Maybe 10 LOC plus call-site updates. | Saves an allocation on every subscribe; matters under reconnect storms or many tabs. | **Skip until profiling shows it**; YA's typical client count makes this academic. |
+| 4 | Replace `getMessageHistory()`'s array concatenation with an iterator (or pass the two buckets directly to the replay loop). | Small. Maybe 10 LOC plus call-site updates. | Saves an allocation on every subscribe; matters under reconnect storms or many tabs. | **Skip until profiling shows it**; YA's typical client count makes this academic. |
 
 The pattern: **clean up things that improve observability today (rows 1, 2)**
 and **fold opportunistic refactors into changes that already touch the file
-(rows 3, 4)**. The Contribution Ethos in `DEVELOPMENT.md` discourages
+(row 3)**. The Contribution Ethos in `DEVELOPMENT.md` discourages
 introducing dependencies for narrow utilities, so none of these add a runtime
 dep.
 

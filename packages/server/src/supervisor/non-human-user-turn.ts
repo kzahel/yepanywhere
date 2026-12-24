@@ -50,6 +50,15 @@ export function extractDurableUserTurnIdentity(
   };
 }
 
+/** Provider tool-result rows use the user role, but are not echoed input. */
+export function isProviderToolResult(message: SDKMessage): boolean {
+  return (
+    message.type === "user" &&
+    Array.isArray(message.message?.content) &&
+    message.message.content.some((block) => block.type === "tool_result")
+  );
+}
+
 /**
  * Merge newly discovered `inputMessageIds` onto an already-buffered user echo
  * so late-joining SSE replay clients inherit verified durable ID aliases.

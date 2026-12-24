@@ -217,11 +217,6 @@
       "kind": "heartbeat",
       "stops": "One heartbeat per session and per activity subscription; each subscription's cleanup clears its own."
     },
-    "packages/server/src/supervisor/Process.ts": {
-      "count": 1,
-      "kind": "sweep",
-      "stops": "Replay-bucket swap for one provider process, idle or not, until it terminates. gaps/replay-bucket-swap-is-a-per-session-interval.md"
-    },
     "packages/server/src/supervisor/Supervisor.ts": {
       "count": 2,
       "kind": "sweep",

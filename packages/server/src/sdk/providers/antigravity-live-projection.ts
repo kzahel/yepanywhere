@@ -33,8 +33,8 @@ const limits = {
   capRows: 10_000,
   /**
    * How long after its prompt was sent a candidate may be used: Process's
-   * replay buckets rotate on a timer, so every row before it has left them
-   * by then unless the event loop stalled that long.
+   * replay buckets rotate by the same clock, so no reader finds a row from
+   * before it there by then.
    */
   splitAgeMs:
     PROCESS_REPLAY_RETENTION_MS + Math.min(5_000, PROCESS_REPLAY_BUCKET_MS),

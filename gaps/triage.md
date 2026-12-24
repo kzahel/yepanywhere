@@ -41,7 +41,6 @@ before working on one: several closed in this pass had been fixed for weeks.
 | Plan 210 step | Gaps |
 | --- | --- |
 | 1 and 3 — lint, diagnostics gate and E2E hygiene | Named in the plan |
-| 7 — duplicated helpers and timers | [replay bucket swap](replay-bucket-swap-is-a-per-session-interval.md) |
 | 8 — test speed and platform coverage | [CI platform holes](ci-platform-coverage-holes.md) |
 | 11 — diagnosed correctness fixes | About twelve, listed in the plan |
 

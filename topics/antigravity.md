@@ -854,10 +854,8 @@ log serves everything through its boundary, as above.
   plus a 5-second margin, measured on the monotonic clock (for an owner in
   a Provider Host worker, from when the backend acknowledged every row
   before P; see [in the Provider Host](#in-the-provider-host)). The buckets
-  rotate on a timer, so an event-loop stall longer than the margin can
-  leave a moved row in the buffer for a viewer that joins late, which then
-  receives it under its old ID beside the log's copy until its next
-  replacement.
+  rotate by that clock whenever they are read, so an event-loop stall cannot
+  leave a moved row there for a viewer that joins late.
 
 Nothing is read in the background beyond these checks, no timer drives
 them, and nothing is checked or moved after the owner closes, by natural

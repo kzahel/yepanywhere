@@ -118,7 +118,7 @@
       "maxLines": 1847
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6027
+      "maxLines": 5958
     },
     "packages/server/src/supervisor/Supervisor.ts": {
       "maxLines": 6627

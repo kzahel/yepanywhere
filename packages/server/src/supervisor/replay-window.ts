@@ -1,5 +1,5 @@
 /**
- * Process's replay buffer for late-joining clients: two buckets swapped
+ * Process's replay buffer for late-joining clients: two buckets rotated
  * every {@link PROCESS_REPLAY_BUCKET_MS}, so a buffered message stays at
  * most {@link PROCESS_REPLAY_RETENTION_MS}. In-turn steer echoes are put
  * back into that buffer at the turn's boundary. A provider that changes a

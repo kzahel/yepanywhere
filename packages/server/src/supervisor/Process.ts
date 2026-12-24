@@ -2,6 +2,7 @@ import { recapSideModelOptions } from "./recap-side-model.js";
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
   buildNonHumanUserTurn,
+  isProviderToolResult,
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
 import { hasTempId, InputOrder, type InputPlacement } from "./input-order.js";
@@ -144,7 +145,7 @@ import {
 import { providerInput, providerUserEchoContent } from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
-import { PROCESS_REPLAY_BUCKET_MS } from "./replay-window.js";
+import { ReplayBuffer } from "./replay-buffer.js";
 import type {
   AgentActivity,
   InputRequest,
@@ -264,15 +265,6 @@ function parseIsoMs(value: string | null | undefined): number | null {
   if (!value) return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
-}
-
-/** Provider tool-result rows use the user role, but are not echoed input. */
-function isProviderToolResult(message: SDKMessage): boolean {
-  return (
-    message.type === "user" &&
-    Array.isArray(message.message?.content) &&
-    message.message.content.some((block) => block.type === "tool_result")
-  );
 }
 
 /**
@@ -608,25 +600,7 @@ export class Process {
   /** Set synchronously when transport/spawn fails to prevent race with queueMessage */
   private transportFailed = false;
 
-  /**
-   * Two-bucket message buffer for SSE replay to late-joining clients: 15-30s
-   * of history (replay-window.ts), covering the JSONL persistence gap.
-   */
-  private currentBucket: SDKMessage[] = [];
-  private previousBucket: SDKMessage[] = [];
-  private bucketSwapTimer: ReturnType<typeof setInterval> | null = null;
-  private static readonly BUCKET_SWAP_INTERVAL_MS = PROCESS_REPLAY_BUCKET_MS;
-
-  /**
-   * Replay position of each buffered message. Tool-result state updates get a
-   * fresh position; other messages keep their original position on rebuffer.
-   * A resubscribing client can skip what it already received.
-   * Every buffered message is emitted synchronously after being buffered, so
-   * a subscriber that has received a live message has received every message
-   * buffered at or before `lastReplaySeq` at that moment.
-   */
-  private readonly replaySeqs = new WeakMap<SDKMessage, number>();
-  private lastReplaySeq = 0;
+  private readonly replay = new ReplayBuffer();
 
   /** Retained steer echoes, and where the provider took each input. */
   private readonly inputOrder = new InputOrder(
@@ -992,9 +966,6 @@ export class Process {
     };
     this.viewerLifecycle = new ProcessViewerLifecycle(viewerLifecycleOptions);
 
-    // Start bucket swap timer for bounded message history
-    this.startBucketSwapTimer();
-
     this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
       (messages) => {
         const compact = this.queuedCompaction;
@@ -1042,24 +1013,6 @@ export class Process {
 
     // Start processing messages from the SDK
     this.processMessages();
-  }
-
-  /**
-   * Start the timer that swaps message buckets.
-   * This bounds memory by discarding messages older than ~30 seconds.
-   */
-  private startBucketSwapTimer(): void {
-    this.bucketSwapTimer = setInterval(() => {
-      this.previousBucket = this.currentBucket;
-      this.currentBucket = [];
-    }, Process.BUCKET_SWAP_INTERVAL_MS);
-  }
-
-  private stopBucketSwapTimer(): void {
-    if (this.bucketSwapTimer) {
-      clearInterval(this.bucketSwapTimer);
-      this.bucketSwapTimer = null;
-    }
   }
 
   get sessionId(): string {
@@ -2229,7 +2182,7 @@ export class Process {
         placementAfterMessageId,
       );
       await persist?.(message);
-      this.bufferForReplay(message as SDKMessage);
+      this.replay.append(message as SDKMessage);
       this.emit({ type: "message", message: message as SDKMessage });
       return message;
     } finally {
@@ -2536,7 +2489,7 @@ export class Process {
 
     this.viewerLifecycle.stop();
     this.clearPromptCacheKeepaliveTimer();
-    this.stopBucketSwapTimer();
+    this.replay.stop();
     this.iteratorDone = true;
     this.clearRetryingProviderRuntimeStatus();
 
@@ -2700,7 +2653,7 @@ export class Process {
    * lose an accepted user message before its durable row exists.
    */
   getMessageHistory(): SDKMessage[] {
-    const buffered = [...this.previousBucket, ...this.currentBucket];
+    const buffered = this.replay.messages();
     return [...this.inputOrder.expiredSteerEchoes(buffered), ...buffered];
   }
 
@@ -2721,34 +2674,14 @@ export class Process {
     if (ids.length > 0) this.emit({ type: "inputs-placed", ids });
   }
 
-  /** Growing snapshots replace older states and get a fresh replay cursor. */
-  private bufferForReplay(message: SDKMessage): void {
-    const replaceable = (entry: SDKMessage) =>
-      isProviderToolResult(entry) || entry._passiveProviderUpdate === true;
-    const replace = Boolean(message.uuid) && replaceable(message);
-    if (replace) {
-      for (const bucket of [this.previousBucket, this.currentBucket]) {
-        const index = bucket.findIndex(
-          (old) => old.uuid === message.uuid && replaceable(old),
-        );
-        if (index !== -1) bucket.splice(index, 1);
-      }
-    }
-    if (replace || !this.replaySeqs.has(message)) {
-      this.lastReplaySeq += 1;
-      this.replaySeqs.set(message, this.lastReplaySeq);
-    }
-    this.currentBucket.push(message);
-  }
-
   /** Replay position of a `getMessageHistory()` entry, if it was buffered. */
   getReplaySeq(message: SDKMessage): number | undefined {
-    return this.replaySeqs.get(message);
+    return this.replay.positionOf(message);
   }
 
   /** Replay position of the most recently buffered message (0 before any). */
   getReplayCursor(): number {
-    return this.lastReplaySeq;
+    return this.replay.cursor;
   }
 
   /**
@@ -2934,7 +2867,7 @@ export class Process {
       isMeta: false,
       isSynthetic: true,
     } as unknown as SDKMessage);
-    this.bufferForReplay(synthetic);
+    this.replay.append(synthetic);
     this.emit({ type: "message", message: synthetic });
     const durable = toDurableRecapMessage(synthetic, "ya-synthetic");
     if (!durable) {
@@ -3217,7 +3150,7 @@ export class Process {
       },
     } as SDKMessage);
 
-    this.bufferForReplay(sdkMessage);
+    this.replay.append(sdkMessage);
     this.emit({ type: "message", message: sdkMessage });
   }
 
@@ -3458,13 +3391,13 @@ export class Process {
     // for the two-phase flow (createSession + queueMessage) where the client
     // may connect before the JSONL is written.
     if (!hidden && shouldEmitMessage(sdkMessage)) {
-      // Check for duplicates in both buckets before adding
+      // Check for duplicates before adding
       // This prevents duplicates if the provider echoes the message back with the same UUID
-      const isDuplicate =
-        this.currentBucket.some((m) => m.uuid && m.uuid === sdkMessage.uuid) ||
-        this.previousBucket.some((m) => m.uuid && m.uuid === sdkMessage.uuid);
+      const isDuplicate = this.replay
+        .messages()
+        .some((m) => m.uuid && m.uuid === sdkMessage.uuid);
       if (!isDuplicate) {
-        this.bufferForReplay(sdkMessage);
+        this.replay.append(sdkMessage);
       }
     }
 
@@ -4015,9 +3948,7 @@ export class Process {
     const echoed = this.getMessageHistory().filter((message) =>
       hasTempId(message, tempId),
     );
-    const kept = (message: SDKMessage) => !echoed.includes(message);
-    this.currentBucket = this.currentBucket.filter(kept);
-    this.previousBucket = this.previousBucket.filter(kept);
+    this.replay.remove(echoed);
     const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
     for (const id of ids) this.inputOrder.forget(id);
     this.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
@@ -4025,11 +3956,11 @@ export class Process {
   }
 
   private releaseActiveSteerEchoes(): void {
-    const buffered = [...this.previousBucket, ...this.currentBucket];
+    const buffered = this.replay.messages();
     for (const message of this.inputOrder.expiredSteerEchoes(buffered))
-      this.bufferForReplay(message);
+      this.replay.append(message);
     this.inputOrder.steerEchoes.clear();
-    this.publishInputPlacement(this.inputOrder.turnEnded(this.lastReplaySeq));
+    this.publishInputPlacement(this.inputOrder.turnEnded(this.replay.cursor));
   }
 
   /**
@@ -4659,7 +4590,7 @@ export class Process {
   private async abortAndVerify(): Promise<ProcessAbortResult> {
     this.viewerLifecycle.stop();
     this.clearPromptCacheKeepaliveTimer();
-    this.stopBucketSwapTimer();
+    this.replay.stop();
     this.clearRetryingProviderRuntimeStatus();
     const pid = this.pid;
     const deadline = Date.now() + PROCESS_ABORT_TIMEOUT_MS;
@@ -4743,7 +4674,7 @@ export class Process {
     const viewerPresencePublication =
       this.viewerLifecycle.prepareForServerReload();
     this.clearPromptCacheKeepaliveTimer();
-    this.stopBucketSwapTimer();
+    this.replay.stop();
     this.clearRetryingProviderRuntimeStatus();
     await viewerPresencePublication;
     const deadline = Date.now() + PROCESS_ABORT_TIMEOUT_MS;
@@ -4871,7 +4802,7 @@ export class Process {
           await this.localNoticePublication;
         }
         this.publishInputPlacement(
-          this.inputOrder.taken(takenInputIds(message), this.lastReplaySeq),
+          this.inputOrder.taken(takenInputIds(message), this.replay.cursor),
         );
         // YA's own notice says nothing about provider activity.
         if (isInputTakenNotice(message)) continue;
@@ -4904,7 +4835,7 @@ export class Process {
         const userTurnObservation = isProviderUserTurn
           ? observeProviderUserTurn(
               message,
-              [this.currentBucket, this.previousBucket],
+              [this.replay.messages()],
               this.inputOrder.steerEchoes,
             )
           : undefined;
@@ -4921,7 +4852,7 @@ export class Process {
           message.type !== "stream_event" &&
           !isDuplicateUserEcho
         )
-          this.bufferForReplay(message);
+          this.replay.append(message);
 
         // Capture completed assistant text for recaps (topics/recaps.md),
         // excluding local slash-command output from recaps and activity counts.
