@@ -218,6 +218,32 @@ such as `packages/android/app/src` are out), excluding tests, `__tests__/`,
 Tests are outside the guard: scenario-ledger tests may stay long (see the
 Phase 6 rules in the tactical worklog).
 
+### Function and Cast Ledgers
+
+A line budget does not see a function that grows inside a small file.
+`pnpm lint` therefore also runs a per-file ledger over the same production
+source scope, with the same rules as the line budgets: recorded values only
+shrink, an unrecorded file fails, `--record` lowers or retires entries, and a
+raised or added entry needs maintainer approval and a `raise` record compared
+with the same base revision (`SOURCE_BUDGET_BASE` in CI). `--list` prints
+every site with its line. `scripts/lib/shrink-only-ledger.mjs` owns the shared
+comparison.
+
+- **Cognitive complexity** (`pnpm complexity:check`,
+  `scripts/function-complexity-budgets.json`). No function may exceed 50 under
+  Biome's `noExcessiveCognitiveComplexity`. A recorded file keeps its highest
+  value (`maxComplexity`) and its number of functions over 50 (`functions`).
+  The threshold is a constant in the script. The 2026-12-24 baseline
+  grandfathered 203 functions in 164 files; a threshold of 40 would have
+  recorded 314 in 241, and the functions it adds are already capped at 50.
+  Fix a failure by extracting a named function or custom hook. A suppression
+  comment is not a way around it: `pnpm lint` rejects one for this rule as
+  unused.
+
+A `raise` whose `from` is `null` is also how a move-only extraction carries an
+already recorded function to its new file. Say so in the reason, and run
+`--record` so the old file's entry shrinks in the same commit.
+
 ## Non-Goals
 
 - Enforcing a hard repository-wide LOC limit. The growth guard is a

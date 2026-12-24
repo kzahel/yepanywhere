@@ -228,7 +228,7 @@ jobs:
           node-version: 22.23.4
           cache: "pnpm"
       - run: pnpm install
-      # The source-file budget check compares raises with this revision; the
+      # The shrink-only source budgets compare raises with this revision; the
       # shallow checkout only holds HEAD, which already contains any raise.
       - name: Fetch source budget base
         id: budget-base

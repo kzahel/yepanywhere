@@ -1,0 +1,662 @@
+{
+  "$comment": "Highest cognitive complexity and number of functions over the threshold fixed in scripts/check-function-complexity.mjs, per production source file. Owned by topics/typescript-module-boundary-refactor.md#function-and-cast-ledgers. Lower with `pnpm complexity:check --record`; never raise without maintainer approval and a raise record.",
+  "updated": "2026-12-24",
+  "files": {
+    "packages/client/src/api/routerDashboard.ts": {
+      "maxComplexity": 71,
+      "functions": 1
+    },
+    "packages/client/src/components/AgentAuthRouterControls.tsx": {
+      "maxComplexity": 59,
+      "functions": 1
+    },
+    "packages/client/src/components/EmulatorStream.tsx": {
+      "maxComplexity": 63,
+      "functions": 1
+    },
+    "packages/client/src/components/FileViewer.tsx": {
+      "maxComplexity": 137,
+      "functions": 2
+    },
+    "packages/client/src/components/MessageInput.tsx": {
+      "maxComplexity": 216,
+      "functions": 2
+    },
+    "packages/client/src/components/MessageInputToolbar.tsx": {
+      "maxComplexity": 199,
+      "functions": 2
+    },
+    "packages/client/src/components/MessageList.tsx": {
+      "maxComplexity": 171,
+      "functions": 3
+    },
+    "packages/client/src/components/ModelSwitchModal.tsx": {
+      "maxComplexity": 58,
+      "functions": 1
+    },
+    "packages/client/src/components/NewSessionForm.tsx": {
+      "maxComplexity": 187,
+      "functions": 1
+    },
+    "packages/client/src/components/NewSessionOptionsPanel.tsx": {
+      "maxComplexity": 134,
+      "functions": 1
+    },
+    "packages/client/src/components/ProcessInfoModal.tsx": {
+      "maxComplexity": 63,
+      "functions": 1
+    },
+    "packages/client/src/components/ProjectAppViewer.tsx": {
+      "maxComplexity": 111,
+      "functions": 1
+    },
+    "packages/client/src/components/ReloadBanner.tsx": {
+      "maxComplexity": 97,
+      "functions": 1
+    },
+    "packages/client/src/components/RenderItemComponent.tsx": {
+      "maxComplexity": 141,
+      "functions": 1
+    },
+    "packages/client/src/components/SessionComposerFooter.tsx": {
+      "maxComplexity": 96,
+      "functions": 1
+    },
+    "packages/client/src/components/SessionCreationNotice.tsx": {
+      "maxComplexity": 74,
+      "functions": 1
+    },
+    "packages/client/src/components/SessionHeader.tsx": {
+      "maxComplexity": 103,
+      "functions": 1
+    },
+    "packages/client/src/components/SessionListItem.tsx": {
+      "maxComplexity": 184,
+      "functions": 1
+    },
+    "packages/client/src/components/Sidebar.tsx": {
+      "maxComplexity": 63,
+      "functions": 1
+    },
+    "packages/client/src/components/SourceEditor.tsx": {
+      "maxComplexity": 51,
+      "functions": 1
+    },
+    "packages/client/src/components/ToolApprovalPanel.tsx": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/client/src/components/VoiceInputButton.tsx": {
+      "maxComplexity": 84,
+      "functions": 1
+    },
+    "packages/client/src/components/blocks/ToolCallRow.tsx": {
+      "maxComplexity": 158,
+      "functions": 1
+    },
+    "packages/client/src/components/renderers/tools/EditRenderer.tsx": {
+      "maxComplexity": 56,
+      "functions": 1
+    },
+    "packages/client/src/components/session-search/SearchPreviews.tsx": {
+      "maxComplexity": 57,
+      "functions": 1
+    },
+    "packages/client/src/components/session-search/useContentSearch.ts": {
+      "maxComplexity": 72,
+      "functions": 1
+    },
+    "packages/client/src/components/sidebarCreatedSessionNesting.ts": {
+      "maxComplexity": 91,
+      "functions": 1
+    },
+    "packages/client/src/extension/sidepanel/SidePanel.tsx": {
+      "maxComplexity": 76,
+      "functions": 1
+    },
+    "packages/client/src/hooks/useInboxSelection.ts": {
+      "maxComplexity": 85,
+      "functions": 1
+    },
+    "packages/client/src/hooks/useMessageListIsearch.tsx": {
+      "maxComplexity": 60,
+      "functions": 2
+    },
+    "packages/client/src/hooks/useNewSessionOptions.ts": {
+      "maxComplexity": 69,
+      "functions": 1
+    },
+    "packages/client/src/hooks/useSession.ts": {
+      "maxComplexity": 255,
+      "functions": 1
+    },
+    "packages/client/src/hooks/useStreamingContent.ts": {
+      "maxComplexity": 99,
+      "functions": 1
+    },
+    "packages/client/src/lib/artifactSourceTargets.ts": {
+      "maxComplexity": 65,
+      "functions": 1
+    },
+    "packages/client/src/lib/collectionUpdates.ts": {
+      "maxComplexity": 69,
+      "functions": 1
+    },
+    "packages/client/src/lib/draftSyncStorage.ts": {
+      "maxComplexity": 94,
+      "functions": 2
+    },
+    "packages/client/src/lib/linearMessageDedup.ts": {
+      "maxComplexity": 51,
+      "functions": 1
+    },
+    "packages/client/src/lib/managedArtifactViewer.ts": {
+      "maxComplexity": 78,
+      "functions": 1
+    },
+    "packages/client/src/lib/newSessionStart.ts": {
+      "maxComplexity": 94,
+      "functions": 1
+    },
+    "packages/client/src/lib/publicMarkdownCopy.ts": {
+      "maxComplexity": 78,
+      "functions": 2
+    },
+    "packages/client/src/lib/semanticHtmlClipboard.ts": {
+      "maxComplexity": 65,
+      "functions": 1
+    },
+    "packages/client/src/lib/sessionComposerSend.ts": {
+      "maxComplexity": 122,
+      "functions": 3
+    },
+    "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
+      "maxComplexity": 57,
+      "functions": 1
+    },
+    "packages/client/src/pages/CommitRevisionPane.tsx": {
+      "maxComplexity": 58,
+      "functions": 1
+    },
+    "packages/client/src/pages/GlobalSessionsPage.tsx": {
+      "maxComplexity": 71,
+      "functions": 1
+    },
+    "packages/client/src/pages/SessionPage.tsx": {
+      "maxComplexity": 109,
+      "functions": 1
+    },
+    "packages/client/src/pages/settings/LocalAccessSettings.tsx": {
+      "maxComplexity": 110,
+      "functions": 1
+    },
+    "packages/client/src/pages/settings/ModelSettings.tsx": {
+      "maxComplexity": 57,
+      "functions": 1
+    },
+    "packages/client/src/pages/settings/ProvidersSettings.tsx": {
+      "maxComplexity": 52,
+      "functions": 1
+    },
+    "packages/client/src/pages/settings/ServerConnectionsSettings.tsx": {
+      "maxComplexity": 53,
+      "functions": 1
+    },
+    "packages/server/src/app.ts": {
+      "maxComplexity": 128,
+      "functions": 1
+    },
+    "packages/server/src/artifacts/ProjectAppDelivery.ts": {
+      "maxComplexity": 60,
+      "functions": 1
+    },
+    "packages/server/src/artifacts/VhostOauth.ts": {
+      "maxComplexity": 67,
+      "functions": 1
+    },
+    "packages/server/src/artifacts/vhosts.ts": {
+      "maxComplexity": 54,
+      "functions": 1
+    },
+    "packages/server/src/augments/citation-sources.ts": {
+      "maxComplexity": 60,
+      "functions": 1
+    },
+    "packages/server/src/augments/codex-directive-syntax.ts": {
+      "maxComplexity": 56,
+      "functions": 1
+    },
+    "packages/server/src/augments/codex-directives.ts": {
+      "maxComplexity": 52,
+      "functions": 1
+    },
+    "packages/server/src/augments/edit-raw-patch.ts": {
+      "maxComplexity": 77,
+      "functions": 1
+    },
+    "packages/server/src/augments/project-path-links.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/auth/limitedUserPolicy.ts": {
+      "maxComplexity": 132,
+      "functions": 1
+    },
+    "packages/server/src/codex/displayActions.ts": {
+      "maxComplexity": 56,
+      "functions": 2
+    },
+    "packages/server/src/codex/normalization.ts": {
+      "maxComplexity": 62,
+      "functions": 2
+    },
+    "packages/server/src/core-api/native-session-commands.ts": {
+      "maxComplexity": 67,
+      "functions": 1
+    },
+    "packages/server/src/core-api/service.ts": {
+      "maxComplexity": 230,
+      "functions": 1
+    },
+    "packages/server/src/experimental/conversation-acquisition.ts": {
+      "maxComplexity": 162,
+      "functions": 2
+    },
+    "packages/server/src/experimental/conversation-groups.ts": {
+      "maxComplexity": 90,
+      "functions": 1
+    },
+    "packages/server/src/experimental/conversation-source.ts": {
+      "maxComplexity": 131,
+      "functions": 2
+    },
+    "packages/server/src/indexes/SessionIndexService.ts": {
+      "maxComplexity": 66,
+      "functions": 1
+    },
+    "packages/server/src/logging/stall-recording.ts": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/server/src/maintenance/server.ts": {
+      "maxComplexity": 53,
+      "functions": 1
+    },
+    "packages/server/src/media/media-index-extraction.ts": {
+      "maxComplexity": 60,
+      "functions": 1
+    },
+    "packages/server/src/metadata/SessionMetadataService.ts": {
+      "maxComplexity": 69,
+      "functions": 2
+    },
+    "packages/server/src/peer-api/connections.ts": {
+      "maxComplexity": 69,
+      "functions": 1
+    },
+    "packages/server/src/peer-api/router.ts": {
+      "maxComplexity": 71,
+      "functions": 1
+    },
+    "packages/server/src/peer-api/srp-client.ts": {
+      "maxComplexity": 59,
+      "functions": 2
+    },
+    "packages/server/src/routes/files.ts": {
+      "maxComplexity": 113,
+      "functions": 1
+    },
+    "packages/server/src/routes/git-status.ts": {
+      "maxComplexity": 51,
+      "functions": 1
+    },
+    "packages/server/src/routes/global-sessions.ts": {
+      "maxComplexity": 51,
+      "functions": 1
+    },
+    "packages/server/src/routes/inbox.ts": {
+      "maxComplexity": 81,
+      "functions": 1
+    },
+    "packages/server/src/routes/project-app.ts": {
+      "maxComplexity": 54,
+      "functions": 1
+    },
+    "packages/server/src/routes/projects.ts": {
+      "maxComplexity": 78,
+      "functions": 1
+    },
+    "packages/server/src/routes/providers.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/routes/public-shares.ts": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/server/src/routes/review-comments.ts": {
+      "maxComplexity": 89,
+      "functions": 1
+    },
+    "packages/server/src/routes/session-content-search.ts": {
+      "maxComplexity": 77,
+      "functions": 1
+    },
+    "packages/server/src/routes/session-detail-routes.ts": {
+      "maxComplexity": 227,
+      "functions": 1
+    },
+    "packages/server/src/routes/session-detail-subresource-routes.ts": {
+      "maxComplexity": 67,
+      "functions": 1
+    },
+    "packages/server/src/routes/session-existing-identity.ts": {
+      "maxComplexity": 65,
+      "functions": 1
+    },
+    "packages/server/src/routes/session-resume-routes.ts": {
+      "maxComplexity": 121,
+      "functions": 2
+    },
+    "packages/server/src/routes/sessions.ts": {
+      "maxComplexity": 108,
+      "functions": 6
+    },
+    "packages/server/src/routes/settings-parsers.ts": {
+      "maxComplexity": 123,
+      "functions": 5
+    },
+    "packages/server/src/routes/settings.ts": {
+      "maxComplexity": 255,
+      "functions": 1
+    },
+    "packages/server/src/routes/speech.ts": {
+      "maxComplexity": 56,
+      "functions": 1
+    },
+    "packages/server/src/routes/upload.ts": {
+      "maxComplexity": 97,
+      "functions": 1
+    },
+    "packages/server/src/routes/ws-message-router.ts": {
+      "maxComplexity": 54,
+      "functions": 1
+    },
+    "packages/server/src/routes/ws-relay-handlers.ts": {
+      "maxComplexity": 90,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/antigravity-live-advance.ts": {
+      "maxComplexity": 57,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/antigravity-subagent-tracker.ts": {
+      "maxComplexity": 74,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/antigravity-transcript.ts": {
+      "maxComplexity": 109,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/antigravity.ts": {
+      "maxComplexity": 90,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/codex-item-conversion.ts": {
+      "maxComplexity": 100,
+      "functions": 2
+    },
+    "packages/server/src/sdk/providers/codex-live-event-conversion.ts": {
+      "maxComplexity": 83,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/codex-turn-consumer.ts": {
+      "maxComplexity": 70,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/instruction-restoration.ts": {
+      "maxComplexity": 60,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/opencode.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/pi.ts": {
+      "maxComplexity": 82,
+      "functions": 1
+    },
+    "packages/server/src/sdk/providers/provider-runtime-host.ts": {
+      "maxComplexity": 62,
+      "functions": 2
+    },
+    "packages/server/src/server-main.ts": {
+      "maxComplexity": 68,
+      "functions": 1
+    },
+    "packages/server/src/services/AgentAuthRouter.ts": {
+      "maxComplexity": 68,
+      "functions": 2
+    },
+    "packages/server/src/services/CacheMissBillingMonitor.ts": {
+      "maxComplexity": 59,
+      "functions": 1
+    },
+    "packages/server/src/services/LegacyPublicShareReader.ts": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/server/src/services/ProjectQueueScheduler.ts": {
+      "maxComplexity": 89,
+      "functions": 1
+    },
+    "packages/server/src/services/agent-auth-router-control.ts": {
+      "maxComplexity": 53,
+      "functions": 1
+    },
+    "packages/server/src/services/agent-auth-router-dashboard.ts": {
+      "maxComplexity": 53,
+      "functions": 1
+    },
+    "packages/server/src/services/issues/IssueIndexer.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/services/issues/IssueStore.ts": {
+      "maxComplexity": 74,
+      "functions": 1
+    },
+    "packages/server/src/services/issues/content.ts": {
+      "maxComplexity": 63,
+      "functions": 1
+    },
+    "packages/server/src/services/retained-session-query.ts": {
+      "maxComplexity": 95,
+      "functions": 1
+    },
+    "packages/server/src/services/voice/VocabularyLearning.ts": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/server/src/sessions/NestedHarnessRelationshipService.ts": {
+      "maxComplexity": 120,
+      "functions": 2
+    },
+    "packages/server/src/sessions/ProviderChildRelationshipService.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/sessions/SessionCreationStore.ts": {
+      "maxComplexity": 71,
+      "functions": 1
+    },
+    "packages/server/src/sessions/antigravity-child-source.ts": {
+      "maxComplexity": 81,
+      "functions": 1
+    },
+    "packages/server/src/sessions/antigravity-db-errors.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/sessions/antigravity-log-projection.ts": {
+      "maxComplexity": 72,
+      "functions": 1
+    },
+    "packages/server/src/sessions/antigravity-log-window.ts": {
+      "maxComplexity": 54,
+      "functions": 1
+    },
+    "packages/server/src/sessions/antigravity-reader.ts": {
+      "maxComplexity": 124,
+      "functions": 1
+    },
+    "packages/server/src/sessions/antigravity-subagent-links.ts": {
+      "maxComplexity": 61,
+      "functions": 1
+    },
+    "packages/server/src/sessions/catalog-identity.ts": {
+      "maxComplexity": 120,
+      "functions": 1
+    },
+    "packages/server/src/sessions/claude-branch-tail.ts": {
+      "maxComplexity": 59,
+      "functions": 1
+    },
+    "packages/server/src/sessions/claude-child-source.ts": {
+      "maxComplexity": 66,
+      "functions": 1
+    },
+    "packages/server/src/sessions/claude-durable-index.ts": {
+      "maxComplexity": 119,
+      "functions": 1
+    },
+    "packages/server/src/sessions/claude-linear-writer.ts": {
+      "maxComplexity": 151,
+      "functions": 1
+    },
+    "packages/server/src/sessions/claude-messages.ts": {
+      "maxComplexity": 111,
+      "functions": 2
+    },
+    "packages/server/src/sessions/claude-source-index.ts": {
+      "maxComplexity": 58,
+      "functions": 2
+    },
+    "packages/server/src/sessions/claude-transcript-cache.ts": {
+      "maxComplexity": 65,
+      "functions": 1
+    },
+    "packages/server/src/sessions/codex-async-questions.ts": {
+      "maxComplexity": 54,
+      "functions": 1
+    },
+    "packages/server/src/sessions/codex-discovery.ts": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/server/src/sessions/codex-rollout-lineage.ts": {
+      "maxComplexity": 66,
+      "functions": 1
+    },
+    "packages/server/src/sessions/codex-saved-copies.ts": {
+      "maxComplexity": 72,
+      "functions": 1
+    },
+    "packages/server/src/sessions/creation-attachments.ts": {
+      "maxComplexity": 78,
+      "functions": 1
+    },
+    "packages/server/src/sessions/dag.ts": {
+      "maxComplexity": 74,
+      "functions": 1
+    },
+    "packages/server/src/sessions/grok-child-source.ts": {
+      "maxComplexity": 83,
+      "functions": 2
+    },
+    "packages/server/src/sessions/normalization.ts": {
+      "maxComplexity": 82,
+      "functions": 1
+    },
+    "packages/server/src/sessions/opencode-child-source.ts": {
+      "maxComplexity": 135,
+      "functions": 2
+    },
+    "packages/server/src/sessions/pi-tail-window.ts": {
+      "maxComplexity": 94,
+      "functions": 1
+    },
+    "packages/server/src/sessions/session-creation-input.ts": {
+      "maxComplexity": 90,
+      "functions": 1
+    },
+    "packages/server/src/sessions/session-creation-launch.ts": {
+      "maxComplexity": 62,
+      "functions": 1
+    },
+    "packages/server/src/sessions/session-relationship-reconciliation.ts": {
+      "maxComplexity": 81,
+      "functions": 1
+    },
+    "packages/server/src/sessions/transcript-append-source.ts": {
+      "maxComplexity": 60,
+      "functions": 1
+    },
+    "packages/server/src/storage/provider-sqlite-worker.mjs": {
+      "maxComplexity": 141,
+      "functions": 1
+    },
+    "packages/server/src/supervisor/Process.ts": {
+      "maxComplexity": 148,
+      "functions": 1
+    },
+    "packages/server/src/supervisor/Supervisor.ts": {
+      "maxComplexity": 113,
+      "functions": 5
+    },
+    "packages/server/src/supervisor/liveness.ts": {
+      "maxComplexity": 82,
+      "functions": 1
+    },
+    "packages/server/src/supervisor/observed-native-session.ts": {
+      "maxComplexity": 79,
+      "functions": 1
+    },
+    "packages/server/src/utils/jsonl-string-field.ts": {
+      "maxComplexity": 75,
+      "functions": 1
+    },
+    "packages/shared/src/ansi-renderer.ts": {
+      "maxComplexity": 58,
+      "functions": 1
+    },
+    "packages/shared/src/codex-tool-correlation.ts": {
+      "maxComplexity": 53,
+      "functions": 1
+    },
+    "packages/shared/src/gateway-services.ts": {
+      "maxComplexity": 112,
+      "functions": 1
+    },
+    "packages/shared/src/glossary/compiler.ts": {
+      "maxComplexity": 55,
+      "functions": 1
+    },
+    "packages/shared/src/glossary/markdown.ts": {
+      "maxComplexity": 105,
+      "functions": 1
+    },
+    "packages/shared/src/transcript/messageProjection.ts": {
+      "maxComplexity": 239,
+      "functions": 1
+    },
+    "packages/shared/src/transcript/shellFolding.ts": {
+      "maxComplexity": 58,
+      "functions": 1
+    },
+    "packages/shared/src/transcript/workflowTags.ts": {
+      "maxComplexity": 120,
+      "functions": 2
+    }
+  }
+}
