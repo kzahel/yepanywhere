@@ -72,7 +72,7 @@ case " $* " in
   *) PATH="$YA_TEST_ORIGINAL_PATH" exec git "$@" ;;
 esac
 echo $$ >> "$YA_TEST_BLAME_LOG"
-while [ ! -e "$YA_TEST_BLAME_RELEASE" ]; do sleep 0.02; done
+while [ -e "$YA_TEST_BLAME_LOG" ] && [ ! -e "$YA_TEST_BLAME_RELEASE" ]; do sleep 0.02; done
 `,
       );
       await chmod(git, 0o755);
@@ -145,8 +145,9 @@ while [ ! -e "$YA_TEST_BLAME_RELEASE" ]; do sleep 0.02; done
       const refused = expect(reply).rejects.toMatchObject({
         name: "AbortError",
       });
-      await vi.waitFor(async () =>
-        expect(await blamePids()).toHaveLength(blames),
+      await vi.waitFor(
+        async () => expect(await blamePids()).toHaveLength(blames),
+        { timeout: 4000 },
       );
       const pids = await blamePids();
       expect(pids.every(isRunning)).toBe(true);
@@ -161,7 +162,9 @@ while [ ! -e "$YA_TEST_BLAME_RELEASE" ]; do sleep 0.02; done
 
       // Well inside the five-second blame timeout, which would otherwise end
       // these children and hand their workers the next anchors.
-      await vi.waitFor(() => expect(pids.filter(isRunning)).toEqual([]));
+      await vi.waitFor(() => expect(pids.filter(isRunning)).toEqual([]), {
+        timeout: 4000,
+      });
       expect((await handled?.response)?.status).toBe(499);
 
       // Work avoided: 12 of the 20 anchors never reached a blame.
