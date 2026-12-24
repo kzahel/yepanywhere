@@ -69,7 +69,12 @@ import {
   type CodexEntryReadPurpose,
   CodexReadMetrics,
   type CodexSummaryStreamMetrics,
+  withoutCodexPaths,
 } from "./codex-read-metrics.js";
+import type {
+  CodexFullReadReason,
+  CodexWindowFallback,
+} from "./full-read-fallback.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { getLogger } from "../logging/logger.js";
 import {
@@ -344,6 +349,8 @@ interface CodexReadEntriesOptions {
   purpose: CodexEntryReadPurpose;
   cache?: boolean;
   startByte?: number;
+  /** Set when a window was asked for and this read replaces it. */
+  windowFallback?: CodexWindowFallback;
 }
 
 export interface CodexAgentMappingCacheStats {
@@ -795,6 +802,7 @@ export class CodexSessionReader implements ISessionReader {
       const summaryHint = options?.summaryHint;
       let compactWindow: CodexCompactWindowSnapshot | null = null;
       let referenceBackedHistory = false;
+      let fallbackReason: CodexFullReadReason = "missing_summary_hint";
       if (
         Number.isInteger(requestedTailCompactions) &&
         requestedTailCompactions !== undefined &&
@@ -819,6 +827,13 @@ export class CodexSessionReader implements ISessionReader {
           !referenceBackedHistory &&
           summaryHint.updatedAt <= snapshotUpdatedAt
         ) {
+          fallbackReason = isCompressedCodexRolloutPath(sessionFile.filePath)
+            ? "compressed"
+            : afterMessageId
+              ? "catch_up_window_unavailable"
+              : beforeMessageId
+                ? "page_window_unavailable"
+                : "tail_window_unavailable";
           compactWindow = afterMessageId
             ? await this.readIncrementalSnapshot(
                 sessionId,
@@ -849,7 +864,10 @@ export class CodexSessionReader implements ISessionReader {
               stats,
               entries: compactWindow.entries,
             });
-        }
+        } else
+          fallbackReason = referenceBackedHistory
+            ? "reference_backed"
+            : "stale_summary_hint";
       }
 
       const transcriptSnapshot =
@@ -857,6 +875,14 @@ export class CodexSessionReader implements ISessionReader {
         (await this.readEntries(sessionId, sessionFile.filePath, {
           purpose: "detail",
           cache: true,
+          ...(requestedTailCompactions && requestedTailCompactions > 0
+            ? {
+                windowFallback: {
+                  reason: fallbackReason,
+                  tailCompactions: requestedTailCompactions,
+                },
+              }
+            : {}),
         }));
       const { entries, transcriptSnapshotUpdatedAt } = transcriptSnapshot;
       const summary = compactWindow
@@ -2122,7 +2148,7 @@ export class CodexSessionReader implements ISessionReader {
       ...metrics,
     };
     if (metrics.durationMs >= this.slowLogThresholdMs) {
-      getLogger().warn(payload, "CODEX_READER: slow scan");
+      getLogger().warn(withoutCodexPaths(payload), "CODEX_READER: slow scan");
     } else if (metrics.sharedCacheStatus === "miss") {
       getLogger().debug(payload, "CODEX_READER: scan complete");
     }
@@ -2299,6 +2325,7 @@ export class CodexSessionReader implements ISessionReader {
           filePath,
           purpose,
           stats,
+          windowFallback: options?.windowFallback,
         });
       }
 
@@ -2326,6 +2353,7 @@ export class CodexSessionReader implements ISessionReader {
         purpose,
         revision,
         startByte,
+        windowFallback: options?.windowFallback,
       })
         .catch((error) =>
           recoverCodexAppendMismatch(
@@ -2395,6 +2423,7 @@ export class CodexSessionReader implements ISessionReader {
     purpose: CodexEntryReadPurpose;
     revision: number;
     startByte: number;
+    windowFallback?: CodexWindowFallback;
   }): Promise<CodexEntryCache | null> {
     const {
       startedAt,
@@ -2515,6 +2544,7 @@ export class CodexSessionReader implements ISessionReader {
       purpose,
       cacheMode: "read-write",
       cacheStatus: "miss",
+      windowFallback: options.windowFallback,
       stats,
       readLinesMs: parsed.readLinesMs,
       parseMs: parsed.parseMs,
@@ -2534,6 +2564,7 @@ export class CodexSessionReader implements ISessionReader {
     filePath: string;
     purpose: CodexEntryReadPurpose;
     stats: Awaited<ReturnType<typeof stat>>;
+    windowFallback?: CodexWindowFallback;
   }): Promise<CodexEntrySnapshot> {
     const { startedAt, memoryBefore, sessionId, filePath, purpose, stats } =
       options;
@@ -2553,6 +2584,7 @@ export class CodexSessionReader implements ISessionReader {
       purpose,
       cacheMode: "read-only",
       cacheStatus: "miss",
+      windowFallback: options.windowFallback,
       stats,
       readLinesMs: parsed.readLinesMs,
       parseMs: parsed.parseMs,

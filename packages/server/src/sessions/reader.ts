@@ -5,6 +5,10 @@ import { ClaudeProjectionChangedError } from "./claude-source-index.js";
 import { TranscriptAppendMismatchError } from "./transcript-ingestion.js";
 import { projectClaudeSummary } from "./claude-summary-projection.js";
 import {
+  type ClaudeFullReadReason,
+  warnClaudeFullReadFallback,
+} from "./full-read-fallback.js";
+import {
   readIssueTextBatch,
   type IssueReadOptions,
 } from "./issue-text-reader.js";
@@ -373,6 +377,7 @@ export class ClaudeSessionReader implements ISessionReader {
     const filePath = await this.findSessionFile(sessionId);
     if (!filePath) return null;
 
+    let fallbackReason: ClaudeFullReadReason | undefined;
     if (_options?.tailCompactions && _options.tailCompactions > 0) {
       const indexed = await this.transcriptCache.loadIndexed(
         filePath,
@@ -458,13 +463,24 @@ export class ClaudeSessionReader implements ISessionReader {
             },
           };
         }
+        fallbackReason = "window_unavailable";
+      } else if (this.transcriptCache.budgetBytes() <= 0) {
+        fallbackReason = "index_disabled";
       }
     }
 
     // One cached parse serves both the summary and the message list; the
     // previous shape read and parsed the full file twice per request.
+    const loadStartedAt = performance.now();
     const snapshot = await this.transcriptCache.load(filePath);
     if (!snapshot) return null;
+    if (fallbackReason)
+      warnClaudeFullReadFallback({
+        sessionId,
+        reason: fallbackReason,
+        fileSize: snapshot.stats.size,
+        durationMs: performance.now() - loadStartedAt,
+      });
 
     const summary = this.summaryFromSnapshot(
       snapshot,

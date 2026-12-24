@@ -6,7 +6,8 @@ import {
   augmentWriteToolUsesInMessage,
 } from "../augments/finalized-message-augmenter.js";
 import {
-  type MarkdownAugmentCacheResult,
+  type MarkdownAugmentCacheObserver,
+  type MarkdownUnretainedReason,
   observeMarkdownAugmentCache,
 } from "../augments/markdown-augments.js";
 import type { SafeMarkdownRenderOptions } from "../augments/safe-markdown.js";
@@ -17,6 +18,8 @@ export interface PersistedAugmentDiagnostics {
   cacheJoins: number;
   cacheMisses: number;
   unretainedCount: number;
+  /** The unretained misses by cause. */
+  unretainedReasons: Partial<Record<MarkdownUnretainedReason, number>>;
   changedMessages: number;
   inputMessages: number;
 }
@@ -115,13 +118,18 @@ export async function augmentExitPlanModeAndReadResults(
  */
 function countCacheResults(
   diagnostics: PersistedAugmentDiagnostics,
-): (result: MarkdownAugmentCacheResult, retained: boolean) => void {
-  return (result, retained) => {
+): MarkdownAugmentCacheObserver {
+  return (result, retained, unretainedReason) => {
     if (result === "hit") diagnostics.cacheHits += 1;
     else if (result === "joined") diagnostics.cacheJoins += 1;
     else {
       diagnostics.cacheMisses += 1;
-      if (!retained) diagnostics.unretainedCount += 1;
+      if (!retained && unretainedReason) {
+        const { unretainedReasons } = diagnostics;
+        diagnostics.unretainedCount += 1;
+        unretainedReasons[unretainedReason] =
+          (unretainedReasons[unretainedReason] ?? 0) + 1;
+      }
     }
   };
 }
@@ -143,6 +151,7 @@ export async function augmentPersistedSessionMessages(
     cacheJoins: 0,
     cacheMisses: 0,
     unretainedCount: 0,
+    unretainedReasons: {},
     changedMessages: 0,
     inputMessages: messages.length,
   };

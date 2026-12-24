@@ -36,10 +36,24 @@ let generatorPromise: Promise<AugmentGenerator> | null = null;
 
 const MAX_RETAINED_MARKDOWN_HTML_BYTES = 32 * 1024 * 1024;
 
+/** Why a rendered body was not kept, so its next read renders it again. */
+export type MarkdownUnretainedReason =
+  /** Inline images embed file bytes that have no revision of their own. */
+  | "inline_local_images"
+  | "no_path_index"
+  | "path_index_unavailable"
+  | "unversioned_lookup"
+  /** Highlighting was cut short, so a later render can do better. */
+  | "degraded_highlight"
+  /** The project path index moved while the body rendered. */
+  | "source_changed"
+  | "over_budget";
+
 interface CachedMarkdownHtml {
   html: string;
   retainedBytes: number;
-  retainable: boolean;
+  /** Absent when the result may be kept. */
+  unretainedReason?: MarkdownUnretainedReason;
   needsPathLinking?: boolean;
 }
 
@@ -51,7 +65,7 @@ function createMarkdownHtmlOwner(): SourceVersionedSingleFlight<
     acceptUnretainedWhenStale: true,
     maxRetainedBytes: MAX_RETAINED_MARKDOWN_HTML_BYTES,
     estimateBytes: (value) => value.retainedBytes,
-    shouldRetain: (value) => value.retainable,
+    shouldRetain: (value) => value.unretainedReason === undefined,
   });
 }
 
@@ -61,12 +75,18 @@ let fileExistsIdentities = new WeakMap<(...args: never[]) => unknown, number>();
 
 export type MarkdownAugmentCacheResult = "hit" | "joined" | "miss";
 
-const markdownCacheObserver = new AsyncLocalStorage<
-  (result: MarkdownAugmentCacheResult, retained: boolean) => void
->();
+/** `unretainedReason` is present exactly when `retained` is false. */
+export type MarkdownAugmentCacheObserver = (
+  result: MarkdownAugmentCacheResult,
+  retained: boolean,
+  unretainedReason?: MarkdownUnretainedReason,
+) => void;
+
+const markdownCacheObserver =
+  new AsyncLocalStorage<MarkdownAugmentCacheObserver>();
 
 export function observeMarkdownAugmentCache<T>(
-  observer: (result: MarkdownAugmentCacheResult, retained: boolean) => void,
+  observer: MarkdownAugmentCacheObserver,
   work: () => Promise<T>,
 ): Promise<T> {
   return markdownCacheObserver.run(observer, work);
@@ -155,7 +175,6 @@ async function renderMarkdownToHtmlUncached(
     return {
       html: "",
       retainedBytes: Buffer.byteLength(key),
-      retainable: true,
     };
   }
 
@@ -164,11 +183,14 @@ async function renderMarkdownToHtmlUncached(
   // Inline images embed mutable file bytes. They may share in-flight work but
   // stay outside retained Markdown HTML until they have their own content
   // revision fence.
-  let retainable =
-    !safeMarkdownOptions?.inlineLocalImages &&
-    (!projectLinks || Boolean(index));
+  let unretainedReason: MarkdownUnretainedReason | undefined =
+    safeMarkdownOptions?.inlineLocalImages
+      ? "inline_local_images"
+      : projectLinks && !index
+        ? "no_path_index"
+        : undefined;
   const markUnversionedLookup = (): void => {
-    retainable = false;
+    unretainedReason ??= "unversioned_lookup";
     projectLinks?.onUnversionedLookup?.();
   };
   if (index && projectLinks?.pathDiscovery !== "known-only") {
@@ -180,6 +202,7 @@ async function renderMarkdownToHtmlUncached(
       }
     } catch {
       // Path links are advisory; an unavailable index must not fail the render.
+      unretainedReason ??= "path_index_unavailable";
       markUnversionedLookup();
     }
   }
@@ -226,7 +249,7 @@ async function renderMarkdownToHtmlUncached(
           }
         : options;
       const augment = await generator.processBlock(block, i, blockOptions);
-      if (augment.degraded) retainable = false;
+      if (augment.degraded) unretainedReason ??= "degraded_highlight";
       htmlParts.push(augment.html);
       if (documentAnchors) {
         precedingHeadingSlugs.push(
@@ -252,7 +275,7 @@ async function renderMarkdownToHtmlUncached(
   return {
     html,
     retainedBytes: Buffer.byteLength(key) + Buffer.byteLength(html),
-    retainable,
+    ...(unretainedReason ? { unretainedReason } : {}),
     needsPathLinking,
   };
 }
@@ -311,13 +334,16 @@ export async function renderMarkdownToHtml(
     markdownCacheObserver.getStore()?.(
       result.status === "computed" ? "miss" : result.status,
       result.retained,
+      result.retained
+        ? undefined
+        : (result.value.unretainedReason ?? "over_budget"),
     );
     return html;
   }
 
   // Continuous watcher churn must not prevent the response itself. The direct
   // result is deliberately outside retention after two fenced attempts.
-  markdownCacheObserver.getStore()?.("miss", false);
+  markdownCacheObserver.getStore()?.("miss", false, "source_changed");
   const result = await compute();
   return result.needsPathLinking && pathLinkOptions
     ? linkifyProjectPaths(result.html, pathLinkOptions)

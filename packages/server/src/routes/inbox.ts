@@ -21,7 +21,7 @@ import { getProjectName } from "../projects/paths.js";
  */
 
 import { getSessionDisplayTitle } from "@yep-anywhere/shared";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type {
   ProviderRuntimeStatus,
@@ -38,7 +38,11 @@ import {
 import { readsCreatedSessionParents } from "../sessions/created-session-parent-read.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import { accessibleProjectIdsForRequest } from "./global-sessions.js";
-import { sessionListTiming } from "./session-list-timing.js";
+import { measureRetainedQuery } from "../services/session-list-phases.js";
+import {
+  recordSessionListPhases,
+  sessionListTiming,
+} from "./session-list-timing.js";
 import type { SessionIndexService } from "../indexes/index.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getLogger } from "../logging/logger.js";
@@ -553,6 +557,18 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
     return result.value;
   }
 
+  async function readRetained(
+    c: Context,
+    options: Parameters<ReturnType<typeof retainedSessionQuery>["inbox"]>[0],
+  ) {
+    recordSessionListPhases(c, { legacyFallback: false });
+    const { result, phases } = await measureRetainedQuery(() =>
+      retainedSessionQuery(deps.retainedCollections!, deps).inbox(options),
+    );
+    recordSessionListPhases(c, { legacyFallback: false, ...phases });
+    return result;
+  }
+
   // GET /api/inbox - Get prioritized inbox of sessions
   // Optional query param: projectId - filter to a single project
   routes.get("/", async (c) => {
@@ -573,7 +589,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       : undefined;
     const retained =
       c.req.query("summaryMode") === "retained" && deps.retainedCollections
-        ? await retainedSessionQuery(deps.retainedCollections, deps).inbox({
+        ? await readRetained(c, {
             projectId: filterProjectId,
             accessibleProjectIds: accessibleProjectIdsForRequest(c),
             queueIds: [...activeProjectQueueSessionIds],
@@ -582,6 +598,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             includeCreators: relationships !== undefined,
           })
         : undefined;
+    if (!retained) recordSessionListPhases(c, { legacyFallback: true });
     const allSessions: EnrichedInboxSession[] = retained
       ? retained.sessions
           .filter(

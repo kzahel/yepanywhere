@@ -71,6 +71,7 @@ import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { Project, SessionSummary } from "../supervisor/types.js";
 import { buildProviderProjectCatalog } from "./provider-catalog.js";
 import { getActiveSessionIndexOptions } from "./session-list-options.js";
+import { sessionListTiming } from "./session-list-timing.js";
 
 /** A typed project path as the server will store it: `~` expanded, no trailing separator. */
 function normalizeAddedProjectPath(typed: string): string {
@@ -479,7 +480,10 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   }
 
   // GET /api/projects - List all projects
-  routes.get("/", async (c) => {
+  // Per route: `use("*")` here would also time every other router the app
+  // mounts under `/api/projects`, session detail and streams among them.
+  const listTiming = sessionListTiming("projects");
+  routes.get("/", listTiming, async (c) => {
     const retained =
       c.req.query("summaryMode") === "retained"
         ? await deps.scanner.readRetainedProjects()
@@ -566,7 +570,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   });
 
   // GET /api/projects/:projectId - Get project info
-  routes.get("/:projectId", async (c) => {
+  routes.get("/:projectId", listTiming, async (c) => {
     const projectId = c.req.param("projectId");
 
     // Validate projectId format at API boundary
@@ -1029,7 +1033,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   });
 
   // GET /api/projects/:projectId/sessions - List sessions
-  routes.get("/:projectId/sessions", async (c) => {
+  routes.get("/:projectId/sessions", listTiming, async (c) => {
     const projectId = c.req.param("projectId");
 
     // Validate projectId format at API boundary

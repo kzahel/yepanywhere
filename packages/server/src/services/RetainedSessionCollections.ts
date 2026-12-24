@@ -1,4 +1,6 @@
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
+import { markSynchronizeStart } from "./session-list-phases.js";
 import { getProjectIdentityKey } from "../projects/paths.js";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,6 +30,7 @@ import {
 import {
   type SessionCatalogChanges,
   type SessionCatalogReconcilePlan,
+  SESSION_CATALOG_SLOW_MS,
   SessionCatalogService,
   type SessionCatalogToken,
 } from "./SessionCatalogService.js";
@@ -55,6 +58,8 @@ export interface RetainedSessionCollectionsOptions {
   /** How long a created session may take to arrive by its own file. */
   createdSessionGraceMs?: number;
 }
+
+const REFRESH_RETRY_MS = 5_000;
 
 /**
  * Families whose provider watcher reports only internally
@@ -177,6 +182,13 @@ export class RetainedSessionCollections {
     };
   }
 
+  /** Counters and the row working set, for maintenance diagnostics. */
+  getDiagnostics() {
+    // The reset reason quotes the damaged row or file, so only its count leaves.
+    const { lastResetReason: _reason, ...service } = this.catalog.getMetrics();
+    return { service, workingSet: this.catalog.getWorkingSetMetrics() };
+  }
+
   /** The collection query owner shares this profile's portable SQL connection. */
   get queryDatabase(): SqliteDatabase {
     return this.options.database;
@@ -297,13 +309,22 @@ export class RetainedSessionCollections {
     if (sameStores && sameToken(token, this.projectedToken)) return;
     const startedAt = performance.now();
     const next = this.catalog.readProjects(stores);
-    getLogger().debug(
-      {
-        projects: next.projects.length,
-        durationMs: performance.now() - startedAt,
-      },
-      "SESSION_CATALOG: projected projects",
-    );
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= SESSION_CATALOG_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "session_catalog_projection_slow",
+          projects: next.projects.length,
+          stores: stores.length,
+          durationMs: Math.round(durationMs),
+        },
+        "SESSION_CATALOG: slow project projection",
+      );
+    else
+      getLogger().debug(
+        { projects: next.projects.length, durationMs },
+        "SESSION_CATALOG: projected projects",
+      );
     if (next.version !== this.projectView.version) {
       this.projectView = next;
       this.projectByIdentity = new Map(
@@ -325,6 +346,7 @@ export class RetainedSessionCollections {
     since?: SessionCatalogToken,
     scheduleDiscovery = true,
   ): Promise<SessionCatalogChanges> {
+    markSynchronizeStart();
     await this.initialize();
     this.controller.signal.throwIfAborted();
     if (scheduleDiscovery) this.schedule();
@@ -427,8 +449,16 @@ export class RetainedSessionCollections {
       () => {
         this.createdTimer = undefined;
         void this.confirmCreated()
-          .catch(() => {
+          .catch((error: unknown) => {
             // Disposed or unreadable: the next publication or reset covers it.
+            if (!this.controller.signal.aborted)
+              getLogger().warn(
+                {
+                  event: "session_catalog_created_check_failed",
+                  ...boundedErrorMetadata(error),
+                },
+                "SESSION_CATALOG: confirming a created session failed",
+              );
           })
           .finally(() => {
             if (!this.controller.signal.aborted) this.armCreatedTimer();
@@ -500,7 +530,16 @@ export class RetainedSessionCollections {
         if (this.controller.signal.aborted) return;
         this.dirty = true;
         this.discover = true;
-        this.retryAfter = Date.now() + 5_000;
+        this.retryAfter = Date.now() + REFRESH_RETRY_MS;
+        getLogger().warn(
+          {
+            event: "session_catalog_refresh_failed",
+            ...boundedErrorMetadata(error),
+            scoped: changedPaths !== undefined,
+            retryAfterMs: REFRESH_RETRY_MS,
+          },
+          "SESSION_CATALOG: refresh failed; keeping the published rows",
+        );
         this.refreshError =
           error instanceof Error ? error.message : String(error);
       })

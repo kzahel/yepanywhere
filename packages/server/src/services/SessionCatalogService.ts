@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm, stat } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import type {
   NativeSessionCatalogAdapter,
   SessionCatalogRow,
@@ -26,6 +27,8 @@ import {
   sessionCatalogJsonHash,
 } from "./session-catalog-sqlite.js";
 
+/** A catalog step this long holds up the lists that wait for it. */
+export const SESSION_CATALOG_SLOW_MS = 250;
 const DEFAULT_MAX_ROW_BYTES = 64 * 1024;
 /**
  * Generations a tombstone outlives before it is purged. A change reader at
@@ -311,7 +314,10 @@ export class SessionCatalogService {
     } catch (error) {
       deleted = false;
       getLogger().warn(
-        { err: error, catalogDir },
+        {
+          event: "session_catalog_legacy_cleanup_failed",
+          ...boundedErrorMetadata(error),
+        },
         "SESSION_CATALOG: deleting the catalog files failed",
       );
     }
@@ -332,6 +338,10 @@ export class SessionCatalogService {
     this.resetFailures += 1;
     this.lastResetReason =
       reason instanceof Error ? reason.message : String(reason);
+    getLogger().warn(
+      { event: "session_catalog_reset", ...boundedErrorMetadata(reason) },
+      "SESSION_CATALOG: discarded an unreadable catalog; rebuilding it",
+    );
   }
 
   /** Start a fresh epoch at generation 0 with no rows, in memory and stored. */
@@ -568,7 +578,16 @@ export class SessionCatalogService {
         }
       }
       return { ...token, full: false, rows, removed };
-    } catch {
+    } catch (error) {
+      getLogger().warn(
+        {
+          event: "session_catalog_changes_fallback",
+          ...boundedErrorMetadata(error),
+          rowCount: current.rowCount,
+          generationsBehind: current.generation - since.catalogGeneration,
+        },
+        "SESSION_CATALOG: reading changed rows failed; reading every row",
+      );
       return everything();
     }
   }
@@ -775,10 +794,22 @@ export class SessionCatalogService {
       rowsTombstoned: write?.rowsTombstoned ?? 0,
       writeMs: write?.durationMs ?? 0,
     };
-    getLogger().debug(
-      { metrics, generation: this.published?.generation },
-      "SESSION_CATALOG: reconciled",
-    );
+    if (metrics.durationMs >= SESSION_CATALOG_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "session_catalog_reconcile_slow",
+          generation: this.published?.generation,
+          complete: replaceAll,
+          rowCount: this.published?.rowCount,
+          ...metrics,
+        },
+        "SESSION_CATALOG: slow reconciliation",
+      );
+    else
+      getLogger().debug(
+        { metrics, generation: this.published?.generation },
+        "SESSION_CATALOG: reconciled",
+      );
     return { snapshot: this.getSnapshot(), metrics };
   }
   private prepareRow(

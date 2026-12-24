@@ -17,11 +17,17 @@ import { Worker } from "node:worker_threads";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
+import { WarningThrottle } from "../logging/warning-throttle.js";
+import { providerDatabaseId } from "./provider-database-id.js";
 import type { SqliteValue } from "./sqlite.js";
 
 const DEFAULT_IDLE_MS = 5 * 60 * 1000;
 /** Longest one provider DB query may block before the worker is recycled. */
 const DEFAULT_STALL_MS = 15 * 1000;
+
+/** A single worker serves every provider, so one slow query delays them all. */
+const SLOW_QUERY_MS = 250;
 
 const WORKER_URL = new URL("./provider-sqlite-worker.mjs", import.meta.url);
 
@@ -157,9 +163,19 @@ export interface ProviderSqliteWorkerStats {
 interface QueuedJob {
   id: number;
   request: ProviderSqliteRequest | { op: "closePath"; path: string };
+  enqueuedAt: number;
+  startedAt?: number;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
+
+type WorkerFailureReason =
+  /** The worker answered that the query failed; it keeps running. */
+  | "query_error"
+  /** The worker was replaced. */
+  | "stalled"
+  | "crashed"
+  | "exited";
 
 interface WorkerSlot {
   worker: Worker;
@@ -180,6 +196,7 @@ export class ProviderSqliteWorkerHost {
   private readonly workerUrl: URL;
   private current: WorkerSlot | null = null;
   private readonly queue: QueuedJob[] = [];
+  private readonly queryWarnings = new WarningThrottle();
   private unregisterIdleSweep: (() => void) | null = null;
   private lastActivityAt = 0;
   private nextJobId = 1;
@@ -200,6 +217,7 @@ export class ProviderSqliteWorkerHost {
       this.queue.push({
         id: this.nextJobId++,
         request,
+        enqueuedAt: performance.now(),
         resolve: resolve as (value: unknown) => void,
         reject,
       });
@@ -218,6 +236,7 @@ export class ProviderSqliteWorkerHost {
       this.queue.push({
         id: this.nextJobId++,
         request: { op: "closePath", path },
+        enqueuedAt: performance.now(),
         resolve: () => resolve(),
         reject: () => resolve(),
       });
@@ -256,11 +275,13 @@ export class ProviderSqliteWorkerHost {
     if (slot.job) return;
     const job = this.queue.shift() as QueuedJob;
     slot.job = job;
+    job.startedAt = performance.now();
     slot.stallTimer = setTimeout(() => {
       slot.stallTimer = null;
       this.onFailure(
         slot,
         new ProviderSqliteWorkerError("Provider SQLite worker stalled"),
+        "stalled",
       );
     }, this.stallMs);
     slot.stallTimer.unref();
@@ -282,7 +303,9 @@ export class ProviderSqliteWorkerHost {
     this.workersStarted += 1;
 
     worker.on("message", (reply: WorkerReply) => this.onMessage(slot, reply));
-    worker.on("error", (error: Error) => this.onFailure(slot, error));
+    worker.on("error", (error: Error) =>
+      this.onFailure(slot, error, "crashed"),
+    );
     worker.on("exit", (code: number) => {
       if (this.current === slot) {
         this.onFailure(
@@ -290,6 +313,7 @@ export class ProviderSqliteWorkerHost {
           new ProviderSqliteWorkerError(
             `Provider SQLite worker exited unexpectedly (code ${code})`,
           ),
+          "exited",
         );
       }
     });
@@ -305,6 +329,7 @@ export class ProviderSqliteWorkerHost {
     slot.worker.unref();
     this.completedJobs += 1;
     this.lastActivityAt = Date.now();
+    this.warnIfSlow(job, reply.ok);
 
     if (reply.ok) {
       job.resolve(reply.result);
@@ -313,22 +338,81 @@ export class ProviderSqliteWorkerHost {
         reply.error?.message ?? "Provider SQLite worker query failed",
         reply.error?.code,
       );
+      this.warnFailure(job, "query_error", err);
       job.reject(err);
     }
     this.dispatch();
   }
 
-  private onFailure(slot: WorkerSlot, error: Error): void {
+  /** What a log may say about a job: no path, SQL, parameter or message. */
+  private describeJob(job: QueuedJob) {
+    const startedAt = job.startedAt ?? performance.now();
+    return {
+      op: job.request.op,
+      database: providerDatabaseId(job.request),
+      durationMs: Math.round(performance.now() - startedAt),
+      queuedMs: Math.round(startedAt - job.enqueuedAt),
+      pendingJobs: this.queue.length,
+    };
+  }
+
+  private warnIfSlow(job: QueuedJob, ok: boolean): void {
+    const described = this.describeJob(job);
+    if (described.durationMs < SLOW_QUERY_MS) return;
+    getLogger().warn(
+      { event: "provider_sqlite_worker_slow", ...described, ok },
+      "PROVIDER_SQLITE: slow worker query",
+    );
+  }
+
+  private warnFailure(
+    job: QueuedJob | null,
+    reason: WorkerFailureReason,
+    error: Error,
+  ): void {
+    const { errorCode } = boundedErrorMetadata(error);
+    // A provider that is not installed, or has no history yet, has no file.
+    if (reason === "query_error" && errorCode === "ENOENT") return;
+    const payload = {
+      event: "provider_sqlite_worker_failed",
+      reason,
+      ...(job
+        ? this.describeJob(job)
+        : {
+            op: null,
+            database: null,
+            durationMs: null,
+            pendingJobs: this.queue.length,
+          }),
+      errorCode,
+    };
+    if (reason !== "query_error") {
+      getLogger().warn(
+        payload,
+        "PROVIDER_SQLITE: worker failed; terminating and recycling",
+      );
+      return;
+    }
+    // A database that stays unreadable fails every poll of it.
+    this.queryWarnings.warn(
+      `${payload.op}:${payload.database}:${errorCode}`,
+      payload,
+      "PROVIDER_SQLITE: worker query failed",
+    );
+  }
+
+  private onFailure(
+    slot: WorkerSlot,
+    error: Error,
+    reason: WorkerFailureReason,
+  ): void {
     if (this.current !== slot) return;
     this.setCurrent(null);
     this.clearStallTimer(slot);
     this.workersFailed += 1;
     const job = slot.job;
     slot.job = null;
-    getLogger().warn(
-      { err: error, pendingJobs: this.queue.length },
-      "Provider SQLite worker failed; terminating and recycling",
-    );
+    this.warnFailure(job, reason, error);
     void slot.worker.terminate();
     job?.reject(
       error instanceof ProviderSqliteWorkerError

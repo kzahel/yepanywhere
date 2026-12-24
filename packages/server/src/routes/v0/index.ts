@@ -16,6 +16,7 @@ import {
   type ApiLaunchContext,
 } from "../../core-api/contracts.js";
 import { type CoreApi, CoreApiError } from "../../core-api/service.js";
+import { sessionListTiming } from "../session-list-timing.js";
 
 export const V0_BODY_LIMIT = 256 * 1024;
 const closeConnectionErrors = new WeakSet<CoreApiError>();
@@ -166,10 +167,15 @@ export function createV0Routes(
       });
     return c.json(result, method === "POST" ? 202 : 200);
   };
-  for (const operation of operations)
-    routes.on(operationMethod(operation), operation.path || "/", (c) =>
-      handle(c, operation),
-    );
+  const readTiming = sessionListTiming("v0");
+  for (const operation of operations) {
+    const method = operationMethod(operation),
+      path = operation.path || "/";
+    // A follow holds its request open on purpose, so its duration is no signal.
+    if (method === "GET" && !path.endsWith("/follow"))
+      routes.on(method, path, readTiming);
+    routes.on(method, path, (c) => handle(c, operation));
+  }
   routes.all("*", (c) => handle(c));
   return routes;
 }

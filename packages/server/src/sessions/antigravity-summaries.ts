@@ -9,6 +9,7 @@ import {
   type ProviderSqliteWorkerHost,
 } from "../storage/provider-sqlite-worker-host.js";
 import type { ProviderSessionWatcherSpec } from "../watcher/ProviderSessionWatcherRegistry.js";
+import { WarningThrottle } from "../logging/warning-throttle.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
 
 /** `agy` writes `0001-01-01 00:00:00+00:00` while a subagent is still running. */
@@ -259,6 +260,26 @@ export function normalizeAntigravitySummaryRow(
     ...(lastUserInputMs !== undefined ? { lastUserInputMs } : {}),
     ...(stepCount !== undefined ? { stepCount } : {}),
   };
+}
+
+const truncationWarnings = new WarningThrottle();
+
+/** A bounded summary read left rows out, so what it feeds is incomplete. */
+function warnTruncated(
+  op: "catalog" | "relationships",
+  rowsRead: number,
+  limit: number | undefined,
+): void {
+  truncationWarnings.warn(
+    op,
+    {
+      event: "antigravity_summaries_truncated",
+      op,
+      rowsRead,
+      limit: limit ?? null,
+    },
+    "ANTIGRAVITY_SUMMARIES: bounded read left rows out",
+  );
 }
 
 async function assertInStoreAsync(
@@ -543,6 +564,7 @@ export class AntigravitySummariesReader {
       const normalized = normalizeAntigravitySummaryRow(raw);
       if (normalized) rows.set(normalized.conversationId, normalized);
     }
+    if (!complete) warnTruncated("catalog", rawRows.length, limit);
     return { rows, complete };
   }
 
@@ -571,15 +593,19 @@ export class AntigravitySummariesReader {
     }
     // The worker keeps this op's handle unless told otherwise.
     this.workerHandleKept ||= options.keepOpen !== false;
-    return this.workerHost.run<AntigravityRelationshipSnapshot | null>({
-      op: "antigravity.readRelationshipSnapshot",
-      databasePath: this.databasePath,
-      parentIds,
-      relatedIds,
-      limits,
-      expectedScopeDir: options.expectedScopeDir,
-      keepOpen: options.keepOpen,
-    });
+    const snapshot =
+      await this.workerHost.run<AntigravityRelationshipSnapshot | null>({
+        op: "antigravity.readRelationshipSnapshot",
+        databasePath: this.databasePath,
+        parentIds,
+        relatedIds,
+        limits,
+        expectedScopeDir: options.expectedScopeDir,
+        keepOpen: options.keepOpen,
+      });
+    if (snapshot?.truncated)
+      warnTruncated("relationships", snapshot.rows.length, limits.maxRows);
+    return snapshot;
   }
 
   async close(): Promise<void> {

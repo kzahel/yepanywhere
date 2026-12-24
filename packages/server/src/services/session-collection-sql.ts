@@ -1,3 +1,4 @@
+import { markSynchronizeStart, measureSelect } from "./session-list-phases.js";
 import { ProjectCardCounts } from "./project-card-counts.js";
 import { SessionApiCollection } from "./session-api-collection.js";
 import { SessionCreatorIndex } from "./session-creator-index.js";
@@ -107,6 +108,7 @@ export class SessionCollectionSql {
     this.reset();
   }
   async finishReplacement(signal: AbortSignal) {
+    markSynchronizeStart();
     for (const [suffix, columns] of ROW_INDEXES) {
       signal.throwIfAborted();
       this.db.exec(
@@ -520,6 +522,13 @@ export class SessionCollectionSql {
     extra = "",
     extraArgs: SqliteValue[] = [],
   ): CollectionStoredRow[] {
+    return measureSelect(() => this.selectRows(query, extra, extraArgs));
+  }
+  private selectRows(
+    query: CollectionPageQuery,
+    extra: string,
+    extraArgs: SqliteValue[],
+  ): CollectionStoredRow[] {
     if (query.sessionIds?.length === 0) return [];
     if (
       query.afterCursor?.startsWith("[") &&
@@ -538,14 +547,14 @@ export class SessionCollectionSql {
         Number.isFinite(Date.parse(value[0])) &&
         typeof value[1] === "string"
       ) {
-        const tied = this.select(
+        const tied = this.selectRows(
           { ...query, afterCursor: undefined, afterSessionId: value[1] },
           `${extra ? `(${extra}) AND ` : ""}updated_ms=?`,
           [...extraArgs, Date.parse(value[0])],
         );
         if (tied.length < query.limit)
           tied.push(
-            ...this.select(
+            ...this.selectRows(
               {
                 ...query,
                 afterCursor: value[0],

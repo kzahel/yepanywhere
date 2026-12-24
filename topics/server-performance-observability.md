@@ -8,9 +8,10 @@
 
 Topic: server-performance-observability
 
-Status: Draft proposal, with implemented resource samples and bounded Node
-stall profiles under *Server metrics* below
-(`packages/server/src/logging/resource-sample.ts`). No route, general event recorder, cache
+Status: Draft proposal, with implemented resource samples, bounded Node
+stall profiles and maintenance `GET /status` counters under *Server metrics*
+below, and the always-on *Slow-work and fallback warnings* under *Performance
+events*. No operator route, general event recorder, cache
 registry, pressure coordinator, or client panel described here is implemented
 or approved for implementation yet. The *Bounded retention* rule is a
 decision, implemented for the owners named there (tactical 149).
@@ -184,6 +185,22 @@ maintain their counters as work occurs. Reading metrics must remain useful when
 the ordinary HTTP server is impaired; the maintenance listener and its default
 configuration therefore belong to the implementation investigation.
 
+### Maintenance status counters
+
+The maintenance server's `GET /status` answers with `diagnostics`, built by
+`packages/server/src/maintenance/diagnostics.ts` from counters its owners
+already hold. Reading it opens no file, starts no scan and starts no worker.
+
+| Field | Source |
+|---|---|
+| `caches.claudeTranscript`, `caches.codexEntries`, `caches.markdownAugments`, `caches.projectPaths` | Retained entries and bytes with cumulative hit, miss and eviction counts |
+| `caches.highlightCache` | In-process Shiki results: `cacheSize`, `cacheBytes`, `maxBytes` |
+| `caches.highlightWorker`, `caches.providerSqliteWorker` | Worker liveness, `pendingJobs`, `completedJobs`, and workers started, retired and failed |
+| `caches.sessionIndex` | Session summary index: `requests`, `fastHits`, `incrementalRuns`, `fullScans`, `statCalls`, `parseCalls`, `avgDurationMs`, and dirty scopes |
+| `caches.sessionCatalogWorkingSet` | Catalog rows held in memory against their row and byte budgets |
+| `sessionCatalog` | Reconciliation, publication and reset counts, `lastWrite`, `legacyImport`, generation and `rowCount`. The reason for a reset is left out because it can quote a damaged row |
+| `relay.responseSerialization`, `background.*` | Relay serialization, provider watchers, external-session tracking and live worktrees |
+
 ### The periodic resource sample
 
 A query-time snapshot answers nothing about a server that has already stopped
@@ -311,6 +328,68 @@ YA app data, never in a selected project or its Git metadata. Retention needs a
 fixed byte/age budget and rotation so the recorder cannot become the next
 resource problem. A small persisted tail is justified because a process-local
 buffer disappears in the crash it is meant to explain.
+
+### Slow-work and fallback warnings
+
+These structured `warn` records are always on, so a slow live host explains
+itself without a debug build. They go to the server log. No payload carries a
+filesystem path, SQL, an error message or transcript text: an error is reduced
+to `errorCode` and `errorName` by `boundedErrorMetadata`, a provider database
+to a fixed name, and a route to its template. Session IDs are kept, to locate
+the work; so is the project ID on `session_detail_slow`, which encodes the
+project's directory and should be removed before sharing a log.
+
+A condition that can repeat faster than anyone reads it is marked *throttled*:
+one record per kind per minute, with `suppressed` counting those held back
+(`logging/warning-throttle.ts`).
+
+| Event | Emitted when | Beyond the duration |
+|---|---|---|
+| `session_detail_slow` | A detail request takes 250 ms | `timings` per phase, `readMode`, `augmentDiagnostics` |
+| `session_list_slow` | An Inbox, session-list, project or v0 read takes 1 s, or fails unexpectedly | `route`, `path` template, `outcome`, `legacyFallback`, `syncMs`, `selectMs`, `hydrateMs` |
+| `session_list_pending` | The same request is unanswered after 10 s | `legacyFallback` |
+| `conversation_unavailable` | A v0 conversation read hits its 4 s acquisition deadline and answers `503` | `reason: "acquisition_timeout"`, `follow`, `anchored`, window size |
+| `claude_full_read_fallback` | A windowed read, or a changed known transcript, reads a file over 2 MiB whole | `reason`, `fileSize` |
+| `codex_full_read_fallback` | A windowed read reads a rollout over 2 MiB per requested compaction whole | `reason`, `fileSize`, `tailCompactions` |
+| `antigravity_log_read_slow` | One log window takes 250 ms | `reason` (the requested window), `status`, `fileSize`, `bytesRead` |
+| `antigravity_read_capacity_rejected` | A history read is refused because 8 are pending (throttled) | `pendingReads`, `limit` |
+| `antigravity_summaries_truncated` | A bounded summary read left rows out (throttled) | `op`, `rowsRead`, `limit` |
+| `provider_sqlite_worker_slow` | A worker query takes 250 ms once started | `op`, `database`, `queuedMs`, `pendingJobs`, `ok` |
+| `provider_sqlite_worker_failed` | A query fails (throttled), or the worker stalls, crashes or exits | `op`, `database`, `reason`, `errorCode` |
+| `session_catalog_reconcile_slow`, `session_catalog_projection_slow` | A catalog reconciliation or project projection takes 250 ms | Scan and write counts |
+| `session_catalog_refresh_failed`, `session_catalog_changes_fallback`, `session_catalog_reset`, `session_catalog_created_check_failed`, `session_catalog_legacy_cleanup_failed` | The catalog recovers from an error by retrying, reading every row, or rebuilding | `errorCode` |
+| `session_query_checkpoint_slow`, `session_query_checkpoint_unreadable` | A list checkpoint step takes 250 ms, or its saved state cannot be parsed | `op` |
+
+Reading them:
+
+- **`readMode`** is what the reader returned: `indexed` (a Claude index
+  selection), `compact-tail` (a Codex byte window), `log-window` (an
+  Antigravity or Pi page) or `full-fallback` (no window). A request that asked
+  for full history is also `full-fallback`; `fullHistory` tells them apart. Pi
+  can read a file whole and still return a page of it.
+- **`augmentDiagnostics`** counts Markdown cache hits, joins and misses.
+  `unretainedReasons` divides `unretainedCount`, the misses that will render
+  again on the next read: `inline_local_images`, `no_path_index`,
+  `path_index_unavailable`, `unversioned_lookup`, `degraded_highlight`,
+  `source_changed` or `over_budget`. It is `null` for a public share.
+- **List phases** cover only the query's own turn. `durationMs` well above
+  their sum means the request waited for other list reads. `hydrateMs` is
+  everything after the last row selection, stats included.
+  `legacyFallback: true` means a walk over provider history answered, which
+  has no phases.
+- **Full-read reasons.** Claude: `index_disabled`, `window_unavailable`,
+  `source_replaced`, `source_truncated`, `source_rewritten`,
+  `append_unverified`. Codex: `missing_summary_hint`, `stale_summary_hint`,
+  `reference_backed`, `compressed`, `tail_window_unavailable`,
+  `page_window_unavailable`, `catch_up_window_unavailable`. Several are
+  [permitted](performance-contract.md); the warning makes their frequency
+  visible. The first index build of an unseen Claude transcript, retained
+  transcripts and explicit full-history requests do not warn.
+- **`database`** is `antigravity-summaries`, `antigravity-conversation`,
+  `codex-state`, `codex-thread-history`, `opencode-db` or `other`. A database
+  file that does not exist is not a failure: that provider is not installed or
+  has no history. `queuedMs` separates a slow query from one that waited
+  behind it on the single worker.
 
 Search should filter by time, owner, event name, outcome, minimum duration,
 project/session identity when recorded, and free text over the bounded

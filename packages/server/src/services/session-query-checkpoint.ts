@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
-import type { SessionCatalogToken } from "./SessionCatalogService.js";
+import {
+  SESSION_CATALOG_SLOW_MS,
+  type SessionCatalogToken,
+} from "./SessionCatalogService.js";
 
 export interface QueryCheckpoint {
   /** Format 7 includes the creator index. */
@@ -25,6 +30,25 @@ const TABLES = {
   creators: "id,creator",
 };
 
+/** These steps block the event loop for their whole duration. */
+function timed<T>(op: "claim" | "replace" | "save", work: () => T): T {
+  const startedAt = performance.now();
+  try {
+    return work();
+  } finally {
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= SESSION_CATALOG_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "session_query_checkpoint_slow",
+          op,
+          durationMs: Math.round(durationMs),
+        },
+        "SESSION_QUERY: slow checkpoint",
+      );
+  }
+}
+
 /** One replaceable durable checkpoint; TEMP working owners remain isolated.
  * Mirroring invalidates before each mutation and writes only changed rows.
  * A superseded owner can keep serving its working index, but cannot certify
@@ -43,6 +67,12 @@ export class SessionQueryCheckpoint {
       .get<{ revision: number }>()!.revision;
   }
   claim(signature: string, hasMetadata: boolean): QueryCheckpoint | undefined {
+    return timed("claim", () => this.claimOwnership(signature, hasMetadata));
+  }
+  private claimOwnership(
+    signature: string,
+    hasMetadata: boolean,
+  ): QueryCheckpoint | undefined {
     return this.db.transaction(() => {
       const statement = this.db.prepare(
         "SELECT valid,revision,snapshot FROM collection_checkpoint WHERE id=1",
@@ -76,8 +106,15 @@ export class SessionQueryCheckpoint {
               )
             )
               restored = saved;
-          } catch {
-            /* Derived state can always rebuild. */
+          } catch (error) {
+            // Derived state can always rebuild.
+            getLogger().warn(
+              {
+                event: "session_query_checkpoint_unreadable",
+                ...boundedErrorMetadata(error),
+              },
+              "SESSION_QUERY: checkpoint is unreadable; rebuilding the index",
+            );
           }
         }
       } finally {
@@ -135,6 +172,9 @@ export class SessionQueryCheckpoint {
   }
   finishReplacement() {
     this.lastSaved = undefined;
+    timed("replace", () => this.copyReplacement());
+  }
+  private copyReplacement() {
     this.db.transaction(() => {
       const owned =
         this.db
@@ -187,12 +227,14 @@ export class SessionQueryCheckpoint {
       this.lastSaved.stable === stable
     )
       return;
-    this.db
-      .cached(
-        `UPDATE collection_checkpoint SET snapshot=?,valid=?
+    timed("save", () =>
+      this.db
+        .cached(
+          `UPDATE collection_checkpoint SET snapshot=?,valid=?
       WHERE id=1 AND owner=? AND (snapshot IS NOT ? OR valid<>?)`,
-      )
-      .run(json, Number(stable), this.owner, json, Number(stable));
+        )
+        .run(json, Number(stable), this.owner, json, Number(stable)),
+    );
     this.lastSaved = { json, stable };
   }
 }

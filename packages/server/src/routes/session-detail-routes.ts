@@ -83,6 +83,7 @@ import {
   type DurableSessionOverlayMessage,
   selectSessionDetailWindow,
 } from "./session-detail-window.js";
+import { sessionDetailReadMode } from "./session-detail-read-mode.js";
 import { registerSessionHydrationRoute } from "./session-hydration-routes.js";
 import { extractContextUsageFromSDKMessages } from "./session-sdk-history.js";
 
@@ -1028,6 +1029,8 @@ export function registerSessionDetailRoute(
           transcriptProjectId,
           provider: session.provider,
           publicShare,
+          readMode: sessionDetailReadMode(loadedSession),
+          augmentDiagnostics: augmentDiagnostics ?? null,
           returnedMessageCount: session.messages.length,
           sessionId,
           tailCompactions: effectiveTailCompactions ?? null,

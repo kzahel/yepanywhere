@@ -9,7 +9,10 @@ import {
   SnapshotEnvelopeSchema,
 } from "@yep-anywhere/shared/experimental/simple-client.generated";
 import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
+import { getLogger } from "../logging/logger.js";
 import { CoreApiError } from "./errors.js";
+
+const ACQUISITION_DEADLINE_MS = 4000;
 
 export const conversationQuery = z
   .object({
@@ -274,7 +277,22 @@ function observeConversation(
         signal?.reason ?? new Error("Conversation read aborted"),
       );
     // Below the controller bridge deadline; stalled sources release all demand.
-    let deadline = setTimeout(unavailable, 4000);
+    let deadline = setTimeout(() => {
+      getLogger().warn(
+        {
+          event: "conversation_unavailable",
+          reason: "acquisition_timeout",
+          sessionId,
+          deadlineMs: ACQUISITION_DEADLINE_MS,
+          follow: follow !== undefined,
+          anchored: query.anchorMessageId !== undefined,
+          maxMessages,
+          compactions,
+        },
+        "CONVERSATION: history was not acquired before its deadline",
+      );
+      unavailable();
+    }, ACQUISITION_DEADLINE_MS);
     let waiting = false;
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) {

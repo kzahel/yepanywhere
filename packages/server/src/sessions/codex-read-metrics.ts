@@ -1,6 +1,10 @@
 import type { BigIntStats, Stats } from "node:fs";
 import { getLogger } from "../logging/logger.js";
 import { isCompressedCodexRolloutPath } from "../utils/codexRolloutFiles.js";
+import {
+  type CodexWindowFallback,
+  warnCodexFullReadFallback,
+} from "./full-read-fallback.js";
 import type { SessionSummaryReadMode } from "./types.js";
 
 const LOG_ENTRY_READS = process.env.CODEX_READER_LOG_PARSE === "true";
@@ -82,6 +86,18 @@ export interface CodexReadMetricsSource {
   entryCacheStats(): CodexEntryCacheStats;
 }
 
+/** Warnings reach the default log, which carries no filesystem paths. */
+export function withoutCodexPaths(payload: object) {
+  const {
+    filePath: _file,
+    projectPath: _project,
+    sessionsDir: _root,
+    cacheKey: _key,
+    ...rest
+  } = payload as Record<string, unknown>;
+  return rest;
+}
+
 /** Timing and memory records for one reader's rollout reads. */
 export class CodexReadMetrics {
   constructor(private readonly source: CodexReadMetricsSource) {}
@@ -103,8 +119,16 @@ export class CodexReadMetrics {
     parsedEntries?: number;
     dedupedEntries?: number;
     maxLineLength?: number;
+    windowFallback?: CodexWindowFallback;
   }): void {
     const durationMs = Date.now() - options.startedAt;
+    if (options.windowFallback && options.cacheStatus === "miss")
+      warnCodexFullReadFallback({
+        sessionId: options.sessionId,
+        ...options.windowFallback,
+        fileSize: Number(options.stats.size),
+        durationMs,
+      });
     if (!LOG_ENTRY_READS && durationMs < this.source.slowLogThresholdMs) {
       return;
     }
@@ -154,7 +178,10 @@ export class CodexReadMetrics {
     };
 
     if (durationMs >= this.source.slowLogThresholdMs) {
-      getLogger().warn(payload, "CODEX_READER: slow entry read");
+      getLogger().warn(
+        withoutCodexPaths(payload),
+        "CODEX_READER: slow entry read",
+      );
       return;
     }
     getLogger().debug(payload, "CODEX_READER: entry read");
@@ -216,7 +243,10 @@ export class CodexReadMetrics {
     }
 
     if (durationMs >= this.source.slowLogThresholdMs) {
-      getLogger().warn(payload, "CODEX_READER: slow summary stream");
+      getLogger().warn(
+        withoutCodexPaths(payload),
+        "CODEX_READER: slow summary stream",
+      );
       return payload;
     }
     getLogger().debug(payload, "CODEX_READER: summary stream");

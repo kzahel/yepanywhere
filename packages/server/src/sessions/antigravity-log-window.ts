@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-owners.js";
+import { getLogger } from "../logging/logger.js";
 import type { Message } from "../supervisor/types.js";
 import {
   ANTIGRAVITY_LOG_RECORD_BYTES,
@@ -37,6 +38,7 @@ import {
 /** A page's own bytes; the first record or tool group may extend past it. */
 export const ANTIGRAVITY_LOG_PAGE_BYTES = 4 * 1024 * 1024;
 const ATTEMPTS = 3;
+const LOG_READ_SLOW_MS = 250;
 
 export type AntigravityLogWindowRequest =
   /** The newest records: back to the `compactions`-th checkpoint, within the page budget. */
@@ -587,6 +589,34 @@ function firstUserText(messages: readonly Message[]): string | undefined {
 export async function readAntigravityLogWindow(
   options: AntigravityLogWindowOptions,
 ): Promise<AntigravityLogWindow> {
+  const startedAt = performance.now();
+  const observed: { fileSize?: number } = {};
+  let window: AntigravityLogWindow | undefined;
+  try {
+    window = await readWindowAttempts(options, observed);
+    return window;
+  } finally {
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= LOG_READ_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "antigravity_log_read_slow",
+          conversationId: options.conversationId,
+          reason: options.request.kind,
+          status: window?.status ?? "failed",
+          durationMs: Math.round(durationMs),
+          fileSize: observed.fileSize ?? null,
+          bytesRead: window?.bytesRead ?? null,
+        },
+        "ANTIGRAVITY_READER: slow log read",
+      );
+  }
+}
+
+async function readWindowAttempts(
+  options: AntigravityLogWindowOptions,
+  observed: { fileSize?: number },
+): Promise<AntigravityLogWindow> {
   // A boundary at offset 0 is an empty log (a new session before its log
   // holds anything): nothing to read, whether or not the file exists yet.
   if (options.boundary?.end === 0) {
@@ -621,6 +651,7 @@ export async function readAntigravityLogWindow(
           bytesRead,
         };
       close = () => opened.handle.close().catch(() => {});
+      observed.fileSize = opened.size;
       const pinned = options.boundary;
       if (
         pinned?.ino !== undefined &&

@@ -298,6 +298,15 @@ export async function highlightFile(
   return highlightCode(content, lang);
 }
 
+/** The in-process cache; `HighlightWorkerHost.getStats()` covers the worker. */
+export function highlightCacheDiagnostics() {
+  return {
+    cacheSize: highlightCache.size,
+    cacheBytes: highlightCacheBytes,
+    maxBytes: HIGHLIGHT_CACHE_MAX_BYTES,
+  };
+}
+
 /**
  * @internal
  * Exported for testing purposes only. Do not use in production code.

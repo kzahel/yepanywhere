@@ -24,6 +24,7 @@ import {
 import { physicalProjectPath } from "../projects/launch-project.js";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
 import { getLogger } from "../logging/logger.js";
+import { WarningThrottle } from "../logging/warning-throttle.js";
 import { AntigravityChildSourceOwner } from "./antigravity-child-source.js";
 import {
   antigravityLogRequest,
@@ -83,6 +84,9 @@ import type {
  * saying so. No background watcher or polling: bounded reads are owned by
  * explicit interest.
  */
+const MAX_PENDING_READS = 8;
+const readWarnings = new WarningThrottle();
+
 export class AntigravitySessionReader implements ISessionReader {
   /** Create a single reader or a merged reader across direct + routed stores. */
   static create(options: {
@@ -253,7 +257,17 @@ export class AntigravitySessionReader implements ISessionReader {
   }
 
   private assertReadCapacity(): void {
-    if (this.details.size + this.agentReads.size >= 8) {
+    const pendingReads = this.details.size + this.agentReads.size;
+    if (pendingReads >= MAX_PENDING_READS) {
+      readWarnings.warn(
+        "capacity",
+        {
+          event: "antigravity_read_capacity_rejected",
+          pendingReads,
+          limit: MAX_PENDING_READS,
+        },
+        "ANTIGRAVITY_READER: refused a history read at capacity",
+      );
       throw new Error("Too many Antigravity history reads");
     }
   }

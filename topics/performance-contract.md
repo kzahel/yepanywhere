@@ -270,18 +270,21 @@ what is **enforced today** separately from **pending work tracked in
     warnings; 60 s resource-sample telemetry; stall-timeout recycles on the
     provider-SQLite and highlight workers; and baseline cache/worker/watcher/
     relay metrics on maintenance `GET /status`.
+  - The always-on
+    [slow-work and fallback warnings](server-performance-observability.md#slow-work-and-fallback-warnings):
+    phase breakdowns on Inbox and session lists, slow project and v0 reads,
+    logged `503` conversation timeouts, read mode and unretained augment
+    causes on slow details, full-read fallbacks with their reason, slow and
+    failed provider-SQLite work under logical database names, and slow or
+    recovered catalog work; with worker, catalog, index and highlight-cache
+    counters on maintenance `GET /status`.
 - **Pending in Plan 204 (Stage 3):**
   - Decoupling stall recording from resource sampling and replacing always-on
     30 s V8 profiler rotations with a lightweight event-loop delay watcher plus
     lazy/opt-in profiling (documenting the first-stall stack trade-off, Node
     vs. Bun differences, and `>= 1 s` stall handling).
-  - Extending slow-route and phase-breakdown warnings to project and v0 routes
-    (including logged `503` conversation timeouts), enriching slow detail logs
-    with read mode and unretained augment-miss reasons, adding structured
-    full-read fallback warnings, emitting slow provider-SQLite worker warnings
-    with privacy-safe logical identifiers (never raw paths), escalating slow
-    catalog/scanner/fallback warnings, and wiring the missing worker/catalog/
-    index/highlight-cache stats into maintenance `GET /status`.
+  - Slow project-scanner warnings, and slow or recovered work inside the
+    retained list query itself.
 
 ### Regression-response rule
 

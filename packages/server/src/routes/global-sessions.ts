@@ -33,7 +33,11 @@ import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type { RetainedSessionCollectionState } from "@yep-anywhere/shared";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import { compareProjectOptions } from "./retained-session-collections.js";
-import { sessionListTiming } from "./session-list-timing.js";
+import { measureRetainedQuery } from "../services/session-list-phases.js";
+import {
+  recordSessionListPhases,
+  sessionListTiming,
+} from "./session-list-timing.js";
 import { createSessionContentSearchRoutes } from "./session-content-search.js";
 import type { SessionIndexService } from "../indexes/index.js";
 import type { SessionIndexListOptions } from "../indexes/types.js";
@@ -599,6 +603,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       return c.json({ stats: createEmptyStats() });
     }
 
+    recordSessionListPhases(c, { legacyFallback: true });
     const stats = await getCachedGlobalStats(accessibleProjectIdsForRequest(c));
     return c.json({ stats });
   });
@@ -616,6 +621,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       limits[feed] = limit;
     }
     const start = performance.now();
+    recordSessionListPhases(c, { legacyFallback: false });
     const { snapshot, timings } = await retainedSessionQuery(
       deps.retainedCollections,
       deps,
@@ -625,6 +631,12 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       deps.providerChildRelationships,
       readsCreatedSessionParents(principalFor(c)),
     );
+    recordSessionListPhases(c, {
+      legacyFallback: false,
+      syncMs: timings.synchronizeMs,
+      selectMs: timings.selectMs,
+      hydrateMs: timings.hydrateMs,
+    });
     const serialize = performance.now();
     const response = c.body(sharedJsonBody(snapshot), 200, JSON_HEADERS);
     response.headers.set(
@@ -664,26 +676,26 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     const generation = collectionGeneration.current;
     const clientToken = collectionGeneration.clientToken;
     if (c.req.query("summaryMode") === "retained" && deps.retainedCollections) {
-      return c.body(
-        sharedJsonBody(
-          await retainedSessionQuery(deps.retainedCollections, deps).page(
-            {
-              filterProjectId,
-              searchQuery,
-              afterCursor,
-              includeArchived,
-              starredOnly,
-              categorizedOnly,
-              limit,
-              accessibleProjectIds,
-            },
-            deps.providerChildRelationships,
-            readsCreatedSessionParents(principalFor(c)),
-          ),
+      const query = retainedSessionQuery(deps.retainedCollections, deps);
+      recordSessionListPhases(c, { legacyFallback: false });
+      const { result, phases } = await measureRetainedQuery(() =>
+        query.page(
+          {
+            filterProjectId,
+            searchQuery,
+            afterCursor,
+            includeArchived,
+            starredOnly,
+            categorizedOnly,
+            limit,
+            accessibleProjectIds,
+          },
+          deps.providerChildRelationships,
+          readsCreatedSessionParents(principalFor(c)),
         ),
-        200,
-        JSON_HEADERS,
       );
+      recordSessionListPhases(c, { legacyFallback: false, ...phases });
+      return c.body(sharedJsonBody(result), 200, JSON_HEADERS);
     }
 
     // A cursor page is not a whole-collection read, so it never short-circuits;
@@ -705,6 +717,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       return c.json(unchanged);
     }
 
+    recordSessionListPhases(c, { legacyFallback: true });
     const walked = await readCollection({
       filterProjectId,
       searchQuery,

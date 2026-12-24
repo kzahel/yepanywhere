@@ -13,6 +13,7 @@ import {
   type TranscriptRange,
 } from "./transcript-ingestion.js";
 import type { Stats } from "node:fs";
+import { basename } from "node:path";
 import { stat } from "node:fs/promises";
 import type {
   ClaudeSessionEntry,
@@ -20,6 +21,10 @@ import type {
 } from "@yep-anywhere/shared";
 import { type LruMap, createLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
+import {
+  type ClaudeFullReadReason,
+  warnClaudeFullReadFallback,
+} from "./full-read-fallback.js";
 import {
   type ClaudeSummaryParseState,
   addEntryToState,
@@ -123,6 +128,18 @@ function sameFileSnapshot(left: Stats, right: Stats): boolean {
     left.mtimeMs === right.mtimeMs &&
     left.size === right.size
   );
+}
+
+/** Why a transcript this cache already held has to be read again whole. */
+function changedSourceReason(
+  previous: Stats,
+  current: Stats,
+): ClaudeFullReadReason {
+  if (!sameFileIdentity(previous, current)) return "source_replaced";
+  if (current.size < previous.size) return "source_truncated";
+  return current.size > previous.size
+    ? "append_unverified"
+    : "source_rewritten";
 }
 
 export class ClaudeTranscriptCache {
@@ -269,6 +286,7 @@ export class ClaudeTranscriptCache {
       populate: boolean;
       indexed?: boolean;
       rewindRecords?: readonly SessionRewindRecord[];
+      rebuildReason?: ClaudeFullReadReason;
     },
   ): Promise<ClaudeTranscriptSnapshot | null> {
     if (this.closed) return null;
@@ -334,6 +352,7 @@ export class ClaudeTranscriptCache {
       populate: boolean;
       indexed?: boolean;
       rewindRecords?: readonly SessionRewindRecord[];
+      rebuildReason?: ClaudeFullReadReason;
     },
     owner: {
       token: { invalidated: boolean };
@@ -355,7 +374,12 @@ export class ClaudeTranscriptCache {
       ) {
         if (!owner.token.invalidated && !this.inFlight.has(filePath))
           this.forget(filePath);
-        return this.loadInternal(filePath, options);
+        return this.loadInternal(
+          filePath,
+          error instanceof TranscriptAppendMismatchError
+            ? { ...options, rebuildReason: "append_unverified" }
+            : options,
+        );
       }
       if (owner.token.invalidated) return this.loadInternal(filePath, options);
       throw error;
@@ -368,6 +392,7 @@ export class ClaudeTranscriptCache {
       populate: boolean;
       indexed?: boolean;
       rewindRecords?: readonly SessionRewindRecord[];
+      rebuildReason?: ClaudeFullReadReason;
     },
     token: { invalidated: boolean },
   ): Promise<CacheEntry | null> {
@@ -385,6 +410,7 @@ export class ClaudeTranscriptCache {
       return null;
     }
 
+    let rebuildReason = options.rebuildReason;
     let cached = this.entriesByPath.get(filePath);
     if (cached && !!cached.sourceIndex !== !!options.indexed) {
       this.forget(filePath);
@@ -455,16 +481,27 @@ export class ClaudeTranscriptCache {
         if (token.invalidated) return null;
       }
       // Shrunk or rewritten: fall through to a full re-parse.
+      rebuildReason = changedSourceReason(cached.stats, stats);
       this.forget(filePath);
     }
 
-    return this.fullParse(
+    const startedAt = performance.now();
+    const parsed = await this.fullParse(
       filePath,
       cached ? await stat(filePath) : stats,
       options.populate,
       token,
       options.indexed,
     );
+    // A first read of an unseen transcript has no reason: it builds the index.
+    if (rebuildReason && parsed)
+      warnClaudeFullReadFallback({
+        sessionId: basename(filePath, ".jsonl"),
+        reason: rebuildReason,
+        fileSize: parsed.stats.size,
+        durationMs: performance.now() - startedAt,
+      });
+    return parsed;
   }
 
   private installDurable(entry: CacheEntry, source: DurableClaudeSourceIndex) {

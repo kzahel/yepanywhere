@@ -7,6 +7,7 @@ import type { GlossaryIndexService } from "./projects/glossaryIndexService.js";
 import type { ProjectScanner } from "./projects/scanner.js";
 import type { SubscriptionAccessTarget } from "./routes/ws-access-target.js";
 import type { SrpLimitedUserLookup } from "./routes/ws-srp-handlers.js";
+import type { RetainedSessionCollections } from "./services/RetainedSessionCollections.js";
 import type { SafeRestartService } from "./services/SafeRestartService.js";
 import type { createClaudeTranscriptCache } from "./sessions/claude-transcript-cache.js";
 import type { ISessionReader } from "./sessions/types.js";
@@ -29,6 +30,8 @@ export interface AppResult {
   /** Project scanner for debug API access */
   scanner: ProjectScanner;
   claudeTranscripts: ReturnType<typeof createClaudeTranscriptCache>;
+  /** The retained catalog, for maintenance diagnostics. */
+  sessionCatalog: Pick<RetainedSessionCollections, "getDiagnostics">;
   readerFactory: (
     project: Project,
     native?: NativeSessionRef,

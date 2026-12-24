@@ -37,7 +37,6 @@ import {
 import { QueueRestartHandoff } from "./services/QueueRestartHandoff.js";
 import { restoreRestartQueues } from "./services/restoreRestartQueues.js";
 import { effectiveGlobalInstructions } from "./sessions/derived-launch-sources.js";
-import { markdownAugmentCacheDiagnostics } from "./augments/markdown-augments.js";
 import { AuthService } from "./auth/AuthService.js";
 import { UserUsageService } from "./auth/UserUsageService.js";
 import { LimitedUsersService } from "./auth/LimitedUsersService.js";
@@ -56,7 +55,6 @@ import {
   createFrontendProxy,
   createStaticRoutes,
 } from "./frontend/index.js";
-import { highlightWorker } from "./highlighting/highlight-worker-host.js";
 import { ensureSelfSignedCertificate } from "./https/self-signed.js";
 import {
   SessionDiscoveryIndexRegistry,
@@ -69,6 +67,7 @@ import {
   interceptConsole,
   startResourceSampling,
 } from "./logging/index.js";
+import { createMaintenanceDiagnostics } from "./maintenance/diagnostics.js";
 import {
   setDebugContext,
   startMaintenanceServer,
@@ -86,7 +85,6 @@ import {
 } from "./storage/discovery-sqlite.js";
 import { ProjectGlossarySubscriptionManager } from "./projects/projectGlossarySubscriptionManager.js";
 import { ProjectWorktreeSubscriptionManager } from "./projects/projectWorktreeSubscriptionManager.js";
-import { projectPathCacheDiagnostics } from "./projects/projectPathIndex.js";
 import { OPENCODE_DB_PATH } from "./sessions/opencode-reader.js";
 import { antigravitySessionWatcherSpec } from "./sessions/antigravity-summaries.js";
 import { openCodeRelationshipWatcherSpec } from "./sessions/opencode-child-source.js";
@@ -102,7 +100,6 @@ import { createUploadRoutes } from "./routes/upload.js";
 import { getServerCompatibilityInfo } from "./routes/version.js";
 import { createWsRelayRoutes } from "./routes/ws-relay.js";
 import { createAcceptRelayConnection } from "./routes/ws-relay.js";
-import { relayResponseSerializationDiagnostics } from "./routes/ws-relay-handlers.js";
 import { warnIfCodexVersionMismatch } from "./codex-version-advisory.js";
 import { detectClaudeCli } from "./sdk/cli-detection.js";
 import { initMessageLogger } from "./sdk/messageLogger.js";
@@ -148,7 +145,6 @@ import {
   registerSpeechBackends,
 } from "./services/voice/registry.js";
 import { SpeechBackendInstallService } from "./services/voice/speechBackendInstall.js";
-import { codexEntryCacheBudget } from "./sessions/codex-entry-cache-budget.js";
 import { observeCodexRolloutTree } from "./sessions/codex-shared-scan-cache.js";
 import { codexSessionWatcherSpec } from "./sessions/codex-thread-index.js";
 import {
@@ -1045,6 +1041,7 @@ async function startServer() {
     scanner,
     readerFactory,
     claudeTranscripts,
+    sessionCatalog,
     disposeSessionReaders,
     stopNotifications,
     glossaryIndexService,
@@ -1691,22 +1688,13 @@ async function startServer() {
       portFile: config.maintenancePortFile,
       host: "127.0.0.1", // Maintenance always on localhost
       mainServerPort: effectivePort,
-      getDiagnostics: () => ({
-        caches: {
-          claudeTranscript: claudeTranscripts.getStats(),
-          codexEntries: codexEntryCacheBudget.getStats(),
-          markdownAugments: markdownAugmentCacheDiagnostics(),
-          projectPaths: projectPathCacheDiagnostics(),
-          highlightWorker: highlightWorker.getStats(),
-        },
-        relay: {
-          responseSerialization: relayResponseSerializationDiagnostics(),
-        },
-        background: {
-          providerSessionWatchers: providerSessionWatchers.getDiagnostics(),
-          externalSessionTracker: externalTracker?.getDiagnostics() ?? null,
-          liveWorktree: projectWorktreeSubscriptionManager.diagnostics(),
-        },
+      getDiagnostics: createMaintenanceDiagnostics({
+        claudeTranscripts,
+        sessionIndex: sessionIndexService,
+        sessionCatalog,
+        providerSessionWatchers,
+        externalTracker,
+        liveWorktree: projectWorktreeSubscriptionManager,
       }),
     });
     markStartup("maintenance server started");

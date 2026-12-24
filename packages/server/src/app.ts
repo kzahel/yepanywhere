@@ -4218,6 +4218,7 @@ export function createApp(options: AppOptions): AppResult {
     scanner,
     readerFactory,
     claudeTranscripts,
+    sessionCatalog: retainedCollections,
     disposeSessionReaders,
     stopNotifications,
     glossaryIndexService,

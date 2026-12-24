@@ -150,6 +150,9 @@ privacy-safe live-host tripwires plus missing maintenance `/status` metrics.
        armed or explicitly enabled.
 2. **Add remaining always-on Layer-3 tripwires (privacy-safe per
    [server-performance-observability.md](../../topics/server-performance-observability.md#performance-events)):**
+   - **Status:** implemented, except the warnings in `retained-session-query.ts`
+     and `projects/scanner.ts`. The events and `/status` fields are listed in
+     [Slow-work and fallback warnings](../../topics/server-performance-observability.md#slow-work-and-fallback-warnings).
    - Include `readMode` (`indexed` / `compact-tail` / `log-window` /
      `full-fallback`) and `augmentDiagnostics` (hits/joins/misses plus
      unretained count and reason breakdown) in the `session_detail_slow` warn
