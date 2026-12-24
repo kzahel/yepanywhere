@@ -1,6 +1,6 @@
 {
   "$comment": "Shrink-only ledger of hot-path synchronous node:fs (*Sync) calls and server-reachable synchronous subprocess calls (execSync/execFileSync/spawnSync), keyed by file::owner::api. Checked by scripts/check-sync-io-ownership.mjs. Lower with `pnpm sync-io:check --record`; new hot-path entries are banned without maintainer approval.",
-  "updated": "2026-12-18",
+  "updated": "2026-12-24",
   "hotPathFs": {
     "packages/server/src/augments/safe-markdown.ts::defaultProjectFileExists::statSync": {
       "count": 1,
@@ -156,10 +156,6 @@
     }
   },
   "subprocess": {
-    "packages/server/src/device/DeviceBridgeService.ts::DeviceBridgeService.killStaleProcesses::execSync": {
-      "count": 1,
-      "reason": "Legacy synchronous pgrep check when cleaning up stale device-bridge binaries on Linux/macOS."
-    },
     "packages/server/src/https/self-signed.ts::ensureOpenSslAvailable::spawnSync": {
       "count": 1,
       "reason": "One-time server startup check for openssl availability when generating self-signed HTTPS certificates."

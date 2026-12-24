@@ -1,3 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeviceBridgeService } from "../../src/device/DeviceBridgeService.js";
 
@@ -9,6 +14,7 @@ type DeviceBridgeOverrides = {
   ensureAndroidServerAPK?: DeviceBridgeService["ensureAndroidServerAPK"];
   ensureStarted?: DeviceBridgeService["ensureStarted"];
   findBinaryCandidate?: DeviceBridgeService["findBinaryCandidate"];
+  killStaleProcesses?: DeviceBridgeService["killStaleProcesses"];
   getInstalledBinaryVersion?: DeviceBridgeService["getInstalledBinaryVersion"];
   port?: DeviceBridgeService["port"];
   sendToSidecar?: DeviceBridgeService["sendToSidecar"];
@@ -242,4 +248,58 @@ describe("DeviceBridgeService", () => {
       ensureStarted.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
   });
+
+  it("does not start a sidecar when shut down while looking for stale ones", async () => {
+    const scanning = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const service = new DeviceBridgeService({
+      adbPath: "adb",
+      dataDir: "/tmp/yep-anywhere-test",
+    });
+    Object.assign(service, {
+      findBinaryCandidate: () => ({ path: process.execPath, source: "dev" }),
+      killStaleProcesses: () => {
+        scanning.resolve();
+        return release.promise;
+      },
+    } satisfies DeviceBridgeOverrides);
+
+    const started = expect(service.ensureStarted()).rejects.toThrow(
+      "shut down while starting",
+    );
+    await scanning.promise;
+    await service.shutdown();
+    release.resolve();
+    await started;
+    expect((service as unknown as { process: unknown }).process).toBeNull();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "terminates a sidecar left by a previous server",
+    async () => {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      const directory = await mkdtemp(join(tmpdir(), "yep-device-bridge-"));
+      const binary = join(directory, "bridge");
+      await writeFile(binary, "#!/bin/sh\necho ready\nread -r _\n");
+      await chmod(binary, 0o755);
+      const stale = spawn(binary, { stdio: ["pipe", "pipe", "ignore"] });
+      try {
+        await once(stale.stdout, "data");
+        const exited = once(stale, "exit");
+        const service = new DeviceBridgeService({
+          adbPath: "adb",
+          dataDir: directory,
+        });
+        await (
+          service as unknown as {
+            killStaleProcesses(path: string): Promise<void>;
+          }
+        ).killStaleProcesses(binary);
+        expect(await exited).toEqual([null, "SIGTERM"]);
+      } finally {
+        stale.kill("SIGKILL");
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 });

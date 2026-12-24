@@ -1,8 +1,9 @@
-import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import type {
   DeviceICECandidate,
   DeviceICECandidateEvent,
@@ -20,6 +21,8 @@ import { WebSocket } from "ws";
 import { isUpdateCheckEnabled } from "../update-check.js";
 import { isNewerSemver } from "../utils/semver.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
+
+const execFileAsync = promisify(execFile);
 
 /** Fallback bridge version if update server is unreachable. */
 const BRIDGE_VERSION_FALLBACK = "0.0.1";
@@ -157,6 +160,8 @@ export class DeviceBridgeService {
   private lastStartFailure = 0;
   /** Cooldown period after a failed start (10s). */
   private startCooldownMs = 10_000;
+  /** Counts shutdowns, so a start that was waiting does not outlive one. */
+  private shutdowns = 0;
   private activeBinaryPath: string | null = null;
   private runningBridgeVersion: string | null = null;
   private binaryVersionCache: CachedBinaryVersion | null = null;
@@ -541,32 +546,26 @@ export class DeviceBridgeService {
   }
 
   /** Kill any stale bridge processes from previous server runs. */
-  private killStaleProcesses(): void {
-    const binaryPath = this.findBinaryPath();
-    if (!binaryPath) return;
-
+  private async killStaleProcesses(binaryPath: string): Promise<void> {
     const currentPid = this.process?.pid;
 
     try {
       // Find all processes matching the bridge binary path
-      const result = execSync(`pgrep -f "${binaryPath}" 2>/dev/null`, {
+      const { stdout } = await execFileAsync("pgrep", ["-f", binaryPath], {
         encoding: "utf-8",
         timeout: 3000,
-      }).trim();
-
-      if (result) {
-        const pids = result
-          .split("\n")
-          .filter(Boolean)
-          .map(Number)
-          .filter((pid) => pid !== currentPid);
-        for (const pid of pids) {
-          try {
-            process.kill(pid, "SIGTERM");
-            console.log(`[DeviceBridge] Killed stale bridge process ${pid}`);
-          } catch {
-            // Process might have already exited.
-          }
+      });
+      const pids = stdout
+        .split("\n")
+        .filter(Boolean)
+        .map(Number)
+        .filter((pid) => pid !== currentPid);
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGTERM");
+          console.log(`[DeviceBridge] Killed stale bridge process ${pid}`);
+        } catch {
+          // Process might have already exited.
         }
       }
     } catch {
@@ -595,7 +594,11 @@ export class DeviceBridgeService {
       const binaryPath = binary.path;
 
       // Kill any orphaned bridge processes from previous server runs.
-      this.killStaleProcesses();
+      const shutdowns = this.shutdowns;
+      await this.killStaleProcesses(binaryPath);
+      if (shutdowns !== this.shutdowns) {
+        throw new Error("Device bridge was shut down while starting");
+      }
 
       console.log(`[DeviceBridge] Starting sidecar: ${binaryPath}`);
 
@@ -976,6 +979,7 @@ export class DeviceBridgeService {
 
   /** Graceful shutdown. */
   async shutdown(): Promise<void> {
+    this.shutdowns++;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
