@@ -864,194 +864,194 @@ function installObjectUrlMock() {
   vi.stubGlobal("URL", MockURL);
 }
 
+beforeEach(() => {
+  providerDescriptorsState.providers = undefined;
+  coarsePointerState.current = false;
+  sourceKeyState.current = "host:test";
+  voiceListeningState.current = false;
+  actingPrincipalState.principal = {
+    superuser: true,
+    username: null,
+    switched: false,
+    locked: false,
+    enabled: false,
+    hasLimitedUsers: false,
+    logoutRedirect: "stay",
+  };
+  installObjectUrlMock();
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+  providersState.providers = [
+    {
+      name: "claude",
+      displayName: "Claude",
+      installed: true,
+      authenticated: true,
+      supportsPermissionMode: true,
+      supportsThinkingToggle: true,
+      supportsRecaps: true,
+      supportsNativePromptSuggestions: true,
+      models: [
+        { id: "default", name: "Default" },
+        { id: "opus", name: "Opus 4.8" },
+      ],
+    },
+    {
+      name: "codex",
+      displayName: "Codex",
+      installed: true,
+      authenticated: true,
+      supportsPermissionMode: true,
+      supportsThinkingToggle: true,
+      supportsRecaps: true,
+      supportsNativePromptSuggestions: false,
+      models: [
+        { id: "gpt-5.4", name: "GPT-5.4" },
+        { id: "gpt-5.3-codex", name: "GPT-5.3-Codex" },
+      ],
+    },
+  ];
+  providersState.loading = false;
+  providersState.stale = false;
+  providerRowState.fresh = true;
+  providerRowState.refreshing = false;
+  providerRowState.error = null;
+  serverSettingsState.settings = null;
+  serverSettingsState.error = null;
+  serverSettingsState.refetch.mockClear();
+  serverSettingsState.displayDefaults = undefined;
+  serverSettingsState.isLoading = true;
+  filterDropdownState.selected = [];
+  toolbarVisibilityState.projectQueue = false;
+  inboxState.needsAttention = [];
+  inboxState.active = [];
+  projectQueueState.byProject = {};
+  modelSettingsState.thinkingMode = "off";
+  modelSettingsState.effortLevel = "high";
+  mockNavigate.mockReset();
+  mockRefetchProviders.mockReset();
+  mockRefetchProviders.mockResolvedValue(undefined);
+  mockRefreshProviderRow.mockReset();
+  mockRefreshProviderRow.mockResolvedValue(undefined);
+  mockUpdateSetting.mockReset();
+  mockStartSession.mockReset();
+  mockStartDetachedSession.mockReset();
+  mockCreateSession.mockReset();
+  mockCreateDetachedSession.mockReset();
+  mockQueueMessage.mockReset();
+  mockCreateProjectQueueItem.mockReset();
+  mockAddProject.mockReset();
+  mockGetProjectFolderState.mockReset();
+  mockShowToast.mockReset();
+  mockUpload.mockReset();
+  mockUploadStagedAttachment.mockReset();
+  mockConnectionFetch.mockReset();
+  mockCycleThinkingMode.mockReset();
+  mockSetEffortLevel.mockReset();
+  mockSetShowThinking.mockReset();
+  mockSetSpeechMethod.mockReset();
+  mockSetSpeechSmartTurnSettings.mockReset();
+  mockSetGrokSpeechAudioSettings.mockReset();
+  mockVoiceToggle.mockReset();
+  mockVoiceCancelProcessing.mockReset();
+  mockVoiceContinueAfterSpeechSend.mockReset();
+  voicePropsState.current = null;
+  draftKeys.length = 0;
+  draftAttachmentState.value = null;
+  remoteBasePathState.basePath = "";
+  versionState.version = { capabilities: [PROJECT_QUEUE_CAPABILITY] };
+  versionState.loading = false;
+  modelSettingsState.voiceInputEnabled = true;
+  modelSettingsState.speechMethod = "browser-native";
+  modelSettingsState.hasStoredSpeechMethod = false;
+  modelSettingsState.speechSmartTurnSettings = {
+    enabled: false,
+    threshold: 0.95,
+    timeoutMs: 3000,
+  };
+  modelSettingsState.grokSpeechAudioSettings = {
+    uplinkMode: "pcm16",
+  };
+  mockStartSession.mockResolvedValue({
+    sessionId: "session-1",
+    processId: "process-1",
+    projectId: "project-1",
+    permissionMode: "default",
+    modeVersion: 0,
+  });
+  mockStartDetachedSession.mockResolvedValue({
+    sessionId: "session-detached",
+    processId: "process-detached",
+    projectId: "detached-project",
+    permissionMode: "default",
+    modeVersion: 0,
+  });
+  mockCreateSession.mockResolvedValue({
+    sessionId: "session-created",
+    processId: "process-created",
+    projectId: "project-1",
+    permissionMode: "default",
+    modeVersion: 0,
+    serverTimestamp: 1000,
+  });
+  mockCreateDetachedSession.mockResolvedValue({
+    sessionId: "session-detached-created",
+    processId: "process-detached-created",
+    projectId: "detached-project",
+    permissionMode: "default",
+    modeVersion: 0,
+    serverTimestamp: 1000,
+  });
+  mockQueueMessage.mockResolvedValue({
+    serverTimestamp: 1001,
+  });
+  mockCreateProjectQueueItem.mockResolvedValue({
+    item: {
+      id: "queue-1",
+      projectId: "project-1",
+      target: { type: "new-session" },
+      messagePreview: "Queued work",
+      message: { text: "Queued work" },
+      createdAt: "2026-06-27T00:00:00.000Z",
+      updatedAt: "2026-06-27T00:00:00.000Z",
+      status: "queued",
+      attachmentCount: 0,
+    },
+    queue: { projectId: "project-1", items: [] },
+  });
+  mockAddProject.mockResolvedValue({
+    project: {
+      id: "project-added",
+      name: "added-project",
+      path: "/tmp/added-project",
+      sessionCount: 0,
+      activeOwnedCount: 0,
+      activeExternalCount: 0,
+      lastActivity: null,
+    },
+  });
+  window.localStorage.setItem(UI_KEYS.speechMessagePrefixMode, "asr");
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
 describe("NewSessionForm", () => {
-  beforeEach(() => {
-    providerDescriptorsState.providers = undefined;
-    coarsePointerState.current = false;
-    sourceKeyState.current = "host:test";
-    voiceListeningState.current = false;
-    actingPrincipalState.principal = {
-      superuser: true,
-      username: null,
-      switched: false,
-      locked: false,
-      enabled: false,
-      hasLimitedUsers: false,
-      logoutRedirect: "stay",
-    };
-    installObjectUrlMock();
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    );
-    providersState.providers = [
-      {
-        name: "claude",
-        displayName: "Claude",
-        installed: true,
-        authenticated: true,
-        supportsPermissionMode: true,
-        supportsThinkingToggle: true,
-        supportsRecaps: true,
-        supportsNativePromptSuggestions: true,
-        models: [
-          { id: "default", name: "Default" },
-          { id: "opus", name: "Opus 4.8" },
-        ],
-      },
-      {
-        name: "codex",
-        displayName: "Codex",
-        installed: true,
-        authenticated: true,
-        supportsPermissionMode: true,
-        supportsThinkingToggle: true,
-        supportsRecaps: true,
-        supportsNativePromptSuggestions: false,
-        models: [
-          { id: "gpt-5.4", name: "GPT-5.4" },
-          { id: "gpt-5.3-codex", name: "GPT-5.3-Codex" },
-        ],
-      },
-    ];
-    providersState.loading = false;
-    providersState.stale = false;
-    providerRowState.fresh = true;
-    providerRowState.refreshing = false;
-    providerRowState.error = null;
-    serverSettingsState.settings = null;
-    serverSettingsState.error = null;
-    serverSettingsState.refetch.mockClear();
-    serverSettingsState.displayDefaults = undefined;
-    serverSettingsState.isLoading = true;
-    filterDropdownState.selected = [];
-    toolbarVisibilityState.projectQueue = false;
-    inboxState.needsAttention = [];
-    inboxState.active = [];
-    projectQueueState.byProject = {};
-    modelSettingsState.thinkingMode = "off";
-    modelSettingsState.effortLevel = "high";
-    mockNavigate.mockReset();
-    mockRefetchProviders.mockReset();
-    mockRefetchProviders.mockResolvedValue(undefined);
-    mockRefreshProviderRow.mockReset();
-    mockRefreshProviderRow.mockResolvedValue(undefined);
-    mockUpdateSetting.mockReset();
-    mockStartSession.mockReset();
-    mockStartDetachedSession.mockReset();
-    mockCreateSession.mockReset();
-    mockCreateDetachedSession.mockReset();
-    mockQueueMessage.mockReset();
-    mockCreateProjectQueueItem.mockReset();
-    mockAddProject.mockReset();
-    mockGetProjectFolderState.mockReset();
-    mockShowToast.mockReset();
-    mockUpload.mockReset();
-    mockUploadStagedAttachment.mockReset();
-    mockConnectionFetch.mockReset();
-    mockCycleThinkingMode.mockReset();
-    mockSetEffortLevel.mockReset();
-    mockSetShowThinking.mockReset();
-    mockSetSpeechMethod.mockReset();
-    mockSetSpeechSmartTurnSettings.mockReset();
-    mockSetGrokSpeechAudioSettings.mockReset();
-    mockVoiceToggle.mockReset();
-    mockVoiceCancelProcessing.mockReset();
-    mockVoiceContinueAfterSpeechSend.mockReset();
-    voicePropsState.current = null;
-    draftKeys.length = 0;
-    draftAttachmentState.value = null;
-    remoteBasePathState.basePath = "";
-    versionState.version = { capabilities: [PROJECT_QUEUE_CAPABILITY] };
-    versionState.loading = false;
-    modelSettingsState.voiceInputEnabled = true;
-    modelSettingsState.speechMethod = "browser-native";
-    modelSettingsState.hasStoredSpeechMethod = false;
-    modelSettingsState.speechSmartTurnSettings = {
-      enabled: false,
-      threshold: 0.95,
-      timeoutMs: 3000,
-    };
-    modelSettingsState.grokSpeechAudioSettings = {
-      uplinkMode: "pcm16",
-    };
-    mockStartSession.mockResolvedValue({
-      sessionId: "session-1",
-      processId: "process-1",
-      projectId: "project-1",
-      permissionMode: "default",
-      modeVersion: 0,
-    });
-    mockStartDetachedSession.mockResolvedValue({
-      sessionId: "session-detached",
-      processId: "process-detached",
-      projectId: "detached-project",
-      permissionMode: "default",
-      modeVersion: 0,
-    });
-    mockCreateSession.mockResolvedValue({
-      sessionId: "session-created",
-      processId: "process-created",
-      projectId: "project-1",
-      permissionMode: "default",
-      modeVersion: 0,
-      serverTimestamp: 1000,
-    });
-    mockCreateDetachedSession.mockResolvedValue({
-      sessionId: "session-detached-created",
-      processId: "process-detached-created",
-      projectId: "detached-project",
-      permissionMode: "default",
-      modeVersion: 0,
-      serverTimestamp: 1000,
-    });
-    mockQueueMessage.mockResolvedValue({
-      serverTimestamp: 1001,
-    });
-    mockCreateProjectQueueItem.mockResolvedValue({
-      item: {
-        id: "queue-1",
-        projectId: "project-1",
-        target: { type: "new-session" },
-        messagePreview: "Queued work",
-        message: { text: "Queued work" },
-        createdAt: "2026-06-27T00:00:00.000Z",
-        updatedAt: "2026-06-27T00:00:00.000Z",
-        status: "queued",
-        attachmentCount: 0,
-      },
-      queue: { projectId: "project-1", items: [] },
-    });
-    mockAddProject.mockResolvedValue({
-      project: {
-        id: "project-added",
-        name: "added-project",
-        path: "/tmp/added-project",
-        sessionCount: 0,
-        activeOwnedCount: 0,
-        activeExternalCount: 0,
-        lastActivity: null,
-      },
-    });
-    window.localStorage.setItem(UI_KEYS.speechMessagePrefixMode, "asr");
-  });
-
-  afterEach(() => {
-    cleanup();
-    window.localStorage.clear();
-    vi.clearAllMocks();
-    vi.unstubAllGlobals();
-  });
-
   it("shows where the model list came from and refreshes it", () => {
     const claude = providersState.providers[0];
     if (!claude) throw new Error("expected Claude provider fixture");
@@ -2431,105 +2431,6 @@ describe("NewSessionForm", () => {
     });
   });
 
-  it("shows and submits the saved sandbox only with server capability", async () => {
-    versionState.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        SESSION_SANDBOX_NETWORK_FIREWALL_CAPABILITY,
-        SESSION_SANDBOXING_CAPABILITY,
-        SESSION_SANDBOXING_STATUS_CAPABILITY,
-      ],
-      sessionSandboxing: {
-        state: "available",
-        platform: "linux",
-        backend: "bubblewrap",
-        version: "0.4.0",
-      },
-    };
-    serverSettingsState.settings = {
-      newSessionDefaults: {
-        provider: "claude",
-        model: "opus",
-        permissionMode: "default",
-        sandboxLevel: "project-write",
-      },
-    };
-    serverSettingsState.isLoading = false;
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    openAdvancedOptions();
-    expect(selectedDropdownValue("newSessionSandboxTitle")).toBe(
-      "project-write",
-    );
-    expect(selectedDropdownValue("newSessionSandboxNetworkFirewallLabel")).toBe(
-      "on",
-    );
-    fireEvent.change(screen.getByPlaceholderText("newSessionPlaceholder"), {
-      target: { value: "sandbox this" },
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: "newSessionStartAction" }),
-    );
-
-    await waitFor(() => {
-      expect(mockStartSession).toHaveBeenCalledTimes(1);
-    });
-    expect(mockStartSession.mock.calls[0]?.[2]).toEqual(
-      expect.objectContaining({
-        sandboxLevel: "project-write",
-        sandboxNetworkFirewall: true,
-      }),
-    );
-    // Local auth enforced (or unreported): no warning.
-    expect(
-      document.querySelector("[data-new-session-sandbox-local-auth-warning]"),
-    ).toBeNull();
-  });
-
-  it("warns, without blocking, when local access needs no authentication", () => {
-    versionState.version = {
-      capabilities: [
-        SESSION_SANDBOX_NETWORK_FIREWALL_CAPABILITY,
-        SESSION_SANDBOXING_CAPABILITY,
-        SESSION_SANDBOXING_STATUS_CAPABILITY,
-      ],
-      sessionSandboxing: {
-        state: "available",
-        platform: "linux",
-        backend: "bubblewrap",
-        localAuthEnforced: false,
-      },
-    };
-    serverSettingsState.settings = {
-      newSessionDefaults: { provider: "claude", sandboxLevel: "project-write" },
-    };
-    serverSettingsState.isLoading = false;
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    openAdvancedOptions();
-    expect(selectedDropdownValue("newSessionSandboxTitle")).toBe(
-      "project-write",
-    );
-    expect(
-      document.querySelector("[data-new-session-sandbox-local-auth-warning]")
-        ?.textContent,
-    ).toBe("newSessionSandboxLocalAuthWarning");
-  });
-
   describe("a limited user's locked launch fields", () => {
     // Contract: topics/limited-users.md § Delivery v1 — Settings → Users.
     const actAsLimited = (lock: Record<string, string>) => {
@@ -2686,6 +2587,107 @@ describe("NewSessionForm", () => {
         }),
       );
     });
+  });
+});
+
+describe("NewSessionForm sandboxing", () => {
+  it("shows and submits the saved sandbox only with server capability", async () => {
+    versionState.version = {
+      capabilities: [
+        PROJECT_QUEUE_CAPABILITY,
+        SESSION_SANDBOX_NETWORK_FIREWALL_CAPABILITY,
+        SESSION_SANDBOXING_CAPABILITY,
+        SESSION_SANDBOXING_STATUS_CAPABILITY,
+      ],
+      sessionSandboxing: {
+        state: "available",
+        platform: "linux",
+        backend: "bubblewrap",
+        version: "0.4.0",
+      },
+    };
+    serverSettingsState.settings = {
+      newSessionDefaults: {
+        provider: "claude",
+        model: "opus",
+        permissionMode: "default",
+        sandboxLevel: "project-write",
+      },
+    };
+    serverSettingsState.isLoading = false;
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    openAdvancedOptions();
+    expect(selectedDropdownValue("newSessionSandboxTitle")).toBe(
+      "project-write",
+    );
+    expect(selectedDropdownValue("newSessionSandboxNetworkFirewallLabel")).toBe(
+      "on",
+    );
+    fireEvent.change(screen.getByPlaceholderText("newSessionPlaceholder"), {
+      target: { value: "sandbox this" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "newSessionStartAction" }),
+    );
+
+    await waitFor(() => {
+      expect(mockStartSession).toHaveBeenCalledTimes(1);
+    });
+    expect(mockStartSession.mock.calls[0]?.[2]).toEqual(
+      expect.objectContaining({
+        sandboxLevel: "project-write",
+        sandboxNetworkFirewall: true,
+      }),
+    );
+    // Local auth enforced (or unreported): no warning.
+    expect(
+      document.querySelector("[data-new-session-sandbox-local-auth-warning]"),
+    ).toBeNull();
+  });
+
+  it("warns, without blocking, when local access needs no authentication", () => {
+    versionState.version = {
+      capabilities: [
+        SESSION_SANDBOX_NETWORK_FIREWALL_CAPABILITY,
+        SESSION_SANDBOXING_CAPABILITY,
+        SESSION_SANDBOXING_STATUS_CAPABILITY,
+      ],
+      sessionSandboxing: {
+        state: "available",
+        platform: "linux",
+        backend: "bubblewrap",
+        localAuthEnforced: false,
+      },
+    };
+    serverSettingsState.settings = {
+      newSessionDefaults: { provider: "claude", sandboxLevel: "project-write" },
+    };
+    serverSettingsState.isLoading = false;
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    openAdvancedOptions();
+    expect(selectedDropdownValue("newSessionSandboxTitle")).toBe(
+      "project-write",
+    );
+    expect(
+      document.querySelector("[data-new-session-sandbox-local-auth-warning]")
+        ?.textContent,
+    ).toBe("newSessionSandboxLocalAuthWarning");
   });
 
   it("turns off side-session recaps when sandboxing is enabled", async () => {
@@ -3005,7 +3007,9 @@ describe("NewSessionForm", () => {
       expect.objectContaining({ sandboxLevel: "none" }),
     );
   });
+});
 
+describe("NewSessionForm machine control", () => {
   it.each([true, false])(
     "submits the explicit installed MC choice %s on supported local Codex launches",
     async (selected) => {
@@ -3134,7 +3138,9 @@ describe("NewSessionForm", () => {
       "computerControl",
     );
   });
+});
 
+describe("NewSessionForm attachments", () => {
   it.each([
     [false, new ConnectionReconnectingError(), null],
     [true, new ConnectionReconnectingError(), null],
@@ -3603,7 +3609,9 @@ describe("NewSessionForm", () => {
       "error",
     );
   });
+});
 
+describe("NewSessionForm Project Queue", () => {
   it("queues a new session through Project Queue when the toolbar action is visible", async () => {
     toolbarVisibilityState.projectQueue = true;
     inboxState.active = [
@@ -3758,63 +3766,6 @@ describe("NewSessionForm", () => {
     });
   });
 
-  it("expands for long-form editing and makes Ctrl+Enter start", async () => {
-    toolbarVisibilityState.projectQueue = true;
-    inboxState.active = [
-      { sessionId: "session-active", projectId: "project-1" },
-    ];
-    serverSettingsState.isLoading = false;
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    const composer = screen.getByPlaceholderText("newSessionPlaceholder");
-    const expandButton = screen.getByRole("button", {
-      name: "Expand composer",
-    });
-    const attachButton = screen.getByRole("button", {
-      name: "newSessionAttachFiles",
-    });
-    const auxiliaryToolbar = expandButton.closest(
-      "[data-new-session-form-toolbar-left]",
-    );
-    expect(attachButton.compareDocumentPosition(expandButton)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    expect(auxiliaryToolbar?.lastElementChild).toBe(expandButton);
-    expect(expandButton.title).toBe("Expand composer (Ctrl+U)");
-    fireEvent.click(expandButton);
-    expect(expandButton.getAttribute("aria-pressed")).toBe("true");
-
-    fireEvent.keyDown(composer, {
-      key: "u",
-      ctrlKey: true,
-    });
-    expect(expandButton.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.keyDown(composer, {
-      key: "u",
-      ctrlKey: true,
-    });
-    expect(expandButton.getAttribute("aria-pressed")).toBe("true");
-
-    fireEvent.change(composer, { target: { value: "edit the handoff" } });
-    fireEvent.keyDown(composer, { key: "Enter" });
-    expect(mockStartSession).not.toHaveBeenCalled();
-    expect(mockCreateProjectQueueItem).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(composer, { key: "Enter", ctrlKey: true });
-
-    await waitFor(() => {
-      expect(mockStartSession).toHaveBeenCalledTimes(1);
-    });
-    expect(mockCreateProjectQueueItem).not.toHaveBeenCalled();
-  });
-
   it("queues staged new-session files through Project Queue", async () => {
     toolbarVisibilityState.projectQueue = true;
     inboxState.active = [
@@ -3925,60 +3876,78 @@ describe("NewSessionForm", () => {
     ).toBe(null);
   });
 
-  it("shows and updates the initial provider effort selector", async () => {
-    modelSettingsState.thinkingMode = "on";
-    modelSettingsState.effortLevel = "medium";
-    serverSettingsState.isLoading = false;
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    expect(selectedDropdownValue("newSessionThinkingEffortTitle")).toBe(
-      "on:medium",
-    );
-
-    fireEvent.click(dropdownOption("newSessionThinkingEffortTitle", "Low"));
-
-    await waitFor(() => {
-      expect(mockUpdateSetting).toHaveBeenCalledWith(
-        "newSessionDefaults",
-        expect.objectContaining({
-          provider: "claude",
-          providers: expect.objectContaining({
-            claude: expect.objectContaining({
-              model: "opus",
-              thinkingMode: "on",
-              effortLevel: "low",
-            }),
+  it.each(["unmount", "account replacement"])(
+    "fences delayed Queue project resolution after %s",
+    async (retirement) => {
+      toolbarVisibilityState.projectQueue = true;
+      inboxState.active = [{ sessionId: "active", projectId: "project-1" }];
+      serverSettingsState.isLoading = false;
+      let finish!: (result: unknown) => void;
+      mockAddProject.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
           }),
+      );
+      const onProjectChange = vi.fn();
+      const form = () => (
+        <NewSessionForm
+          projectId="project-1"
+          selectedProject={chooserProjects[0]}
+          projects={[...chooserProjects]}
+          onProjectChange={onProjectChange}
+        />
+      );
+      const view = render(form());
+      const input = screen.getByPlaceholderText("newSessionPlaceholder");
+      fireEvent.change(input, { target: { value: "Queue this after speech" } });
+      act(() =>
+        voicePropsState.current?.onPendingSpeechChange?.("transcribing"),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /toolbarProjectQueueLabel/ }),
+      );
+      fireEvent.change(
+        screen.getByPlaceholderText("newSessionProjectPathPlaceholder"),
+        { target: { value: "/work/queue-after-speech" } },
+      );
+      act(() => {
+        voicePropsState.current?.onTranscript?.("final words");
+        voicePropsState.current?.onPendingSpeechChange?.(null, "completed");
+      });
+      await waitFor(() => expect(mockAddProject).toHaveBeenCalledOnce());
+      mockShowToast.mockClear();
+      onProjectChange.mockClear();
+      if (retirement === "unmount") view.unmount();
+      else {
+        actingPrincipalState.principal = {
+          ...actingPrincipalState.principal,
+          username: "replacement",
+        };
+        view.rerender(form());
+      }
+      await act(async () =>
+        finish({
+          project: { id: "created-late", path: "/work/queue-after-speech" },
+          created: true,
         }),
       );
-    });
-  });
+      expect(mockCreateProjectQueueItem).not.toHaveBeenCalled();
+      expect(onProjectChange).not.toHaveBeenCalled();
+      expect(mockShowToast).not.toHaveBeenCalled();
+      if (retirement !== "unmount")
+        expect(
+          (
+            screen.getByRole("button", {
+              name: /newSessionCreateAndStartAction/,
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
+    },
+  );
+});
 
-  it("shows the Show-thinking control in session setup", () => {
-    modelSettingsState.thinkingMode = "on";
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    // Provider thinking and Show-thinking are separate sections, but both are
-    // still available during session setup.
-    expect(screen.getByText("newSessionThinkingEffortTitle")).toBeDefined();
-    openAdvancedOptions();
-    expect(screen.getByText("showThinkingTitle")).toBeDefined();
-  });
-
+describe("NewSessionForm project choice", () => {
   it.each([
     [false, false, false],
     [true, false, false],
@@ -4522,205 +4491,6 @@ describe("NewSessionForm", () => {
     expect(optionNames[50]).toBe("Project 25");
   });
 
-  it("keeps attachment quality out of the bottom composer row", () => {
-    render(<NewSessionForm projects={[...chooserProjects]} />);
-
-    expect(screen.queryByRole("button", { name: "SD" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "HD" })).toBeNull();
-  });
-
-  it("places core launch controls before secondary session options", async () => {
-    serverSettingsState.isLoading = false;
-
-    const { container } = render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("newSessionRecapTitle")).toBeDefined();
-      expect(
-        screen.getByText("newSessionPromptSuggestionsTitle"),
-      ).toBeDefined();
-    });
-
-    const primaryHeadings = Array.from(
-      container.querySelectorAll("[data-new-session-provider-slot] h3"),
-      (element) => element.textContent,
-    );
-    expect(primaryHeadings.indexOf("newSessionModelTitle")).toBeGreaterThan(
-      primaryHeadings.indexOf("newSessionProviderTitle"),
-    );
-    expect(
-      primaryHeadings.indexOf("newSessionThinkingEffortTitle"),
-    ).toBeGreaterThan(primaryHeadings.indexOf("newSessionModelTitle"));
-
-    const secondaryHeadings = Array.from(
-      container.querySelectorAll(
-        '[data-new-session-secondary-options="true"] h3',
-      ),
-      (element) => element.textContent,
-    );
-    expect(secondaryHeadings[0]).toBe("newSessionModeTitle");
-    expect(secondaryHeadings[1]).toBe("showThinkingTitle");
-    expect(secondaryHeadings.indexOf("newSessionRecapTitle")).toBeGreaterThan(
-      secondaryHeadings.indexOf("showThinkingTitle"),
-    );
-    expect(
-      secondaryHeadings.indexOf("newSessionPromptSuggestionsTitle"),
-    ).toBeGreaterThan(secondaryHeadings.indexOf("newSessionRecapTitle"));
-  });
-
-  it("keeps option captions compact until help is expanded", () => {
-    serverSettingsState.isLoading = false;
-
-    const { container } = render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    const toggle = screen.getByRole("button", {
-      name: "newSessionShowOptionCaptions",
-    });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByText("showThinkingHint")).toBeNull();
-    expect(
-      container.querySelector('[title="showThinkingHint"]'),
-    ).not.toBeNull();
-
-    fireEvent.click(toggle);
-
-    expect(
-      screen.getByRole("button", {
-        name: "newSessionHideOptionCaptions",
-      }),
-    ).toBeDefined();
-    expect(screen.getByText("showThinkingHint")).toBeDefined();
-    const suggestionSection = screen
-      .getByText("newSessionPromptSuggestionsTitle")
-      .closest("[data-new-session-helper-section]");
-    expect(suggestionSection?.lastElementChild?.textContent).toBe(
-      "promptSuggestionModeOffDescription",
-    );
-  });
-
-  it("remembers whether Advanced options is expanded across form mounts", () => {
-    const first = render(<NewSessionForm projectId="project-1" />);
-    const advanced = screen
-      .getByTestId("filter-newSessionModeTitle")
-      .closest<HTMLElement>('[data-new-session-secondary-options="true"]');
-    expect(advanced?.id).toBe("new-session-advanced-options");
-    expect(advanced?.hidden).toBe(true);
-    expect(
-      window.localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded),
-    ).toBeNull();
-
-    openAdvancedOptions();
-    expect(advanced?.hidden).toBe(false);
-    expect(
-      window.localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded),
-    ).toBe("true");
-
-    first.unmount();
-    render(<NewSessionForm projectId="project-1" />);
-    expect(
-      screen
-        .getByRole("button", { name: "newSessionHideAdvancedOptions" })
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-    fireEvent.click(
-      screen.getByRole("button", { name: "newSessionHideAdvancedOptions" }),
-    );
-    expect(
-      window.localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded),
-    ).toBe("false");
-  });
-
-  it("uses the selected rapid-speech prefix for new-session Project Queue", async () => {
-    toolbarVisibilityState.projectQueue = true;
-    inboxState.active = [
-      { sessionId: "session-active", projectId: "project-1" },
-    ];
-    serverSettingsState.isLoading = false;
-    window.localStorage.setItem(UI_KEYS.speechAsrAttributionMs, "1000");
-    window.localStorage.setItem(UI_KEYS.speechMessagePrefixMode, "stt");
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    act(() => {
-      voicePropsState.current?.onListeningStart?.();
-      voicePropsState.current?.onTranscript?.("queued speech");
-    });
-
-    const projectQueueButton = screen.getByRole("button", {
-      name: /toolbarProjectQueueLabel.*\[STT\]/,
-    });
-    expect(projectQueueButton.textContent).toContain("STT");
-    expect(
-      screen.getByRole("button", { name: /newSessionStartAction.*\[STT\]/ }),
-    ).toBeDefined();
-    fireEvent.click(projectQueueButton);
-
-    await waitFor(() => {
-      expect(mockCreateProjectQueueItem).toHaveBeenCalledWith(
-        "project-1",
-        expect.objectContaining({
-          message: expect.objectContaining({ text: "[STT] queued speech" }),
-        }),
-      );
-    });
-  });
-
-  it("shows recap help below its dropdown when captions are expanded", async () => {
-    serverSettingsState.settings = {
-      newSessionDefaults: {
-        provider: "claude",
-        permissionMode: "default",
-        recapMode: "side-session",
-        recapAfterSeconds: 124,
-      },
-    };
-    serverSettingsState.isLoading = false;
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    const tailedDescription =
-      "Summarize tailed assistant output after backgrounding (not closing) for 124 s.";
-    openAdvancedOptions();
-    const tailedButton = dropdownOption(
-      "newSessionRecapTitle",
-      "recapModeSideSession",
-    );
-    expect(screen.queryByText(tailedDescription)).toBeNull();
-    const recapSection = tailedButton.closest(
-      "[data-new-session-helper-section]",
-    );
-    expect(recapSection?.getAttribute("title")).toBe(tailedDescription);
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "newSessionShowOptionCaptions" }),
-    );
-    expect(recapSection?.lastElementChild?.textContent).toBe(tailedDescription);
-  });
-
   it("keeps the drafted prompt when switching from detached to a project", async () => {
     const onProjectChange = vi.fn();
 
@@ -4869,6 +4639,282 @@ describe("NewSessionForm", () => {
       "/projects/detached-project/sessions/session-detached",
       expect.any(Object),
     );
+  });
+});
+
+describe("NewSessionForm option layout", () => {
+  it("expands for long-form editing and makes Ctrl+Enter start", async () => {
+    toolbarVisibilityState.projectQueue = true;
+    inboxState.active = [
+      { sessionId: "session-active", projectId: "project-1" },
+    ];
+    serverSettingsState.isLoading = false;
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    const composer = screen.getByPlaceholderText("newSessionPlaceholder");
+    const expandButton = screen.getByRole("button", {
+      name: "Expand composer",
+    });
+    const attachButton = screen.getByRole("button", {
+      name: "newSessionAttachFiles",
+    });
+    const auxiliaryToolbar = expandButton.closest(
+      "[data-new-session-form-toolbar-left]",
+    );
+    expect(attachButton.compareDocumentPosition(expandButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(auxiliaryToolbar?.lastElementChild).toBe(expandButton);
+    expect(expandButton.title).toBe("Expand composer (Ctrl+U)");
+    fireEvent.click(expandButton);
+    expect(expandButton.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.keyDown(composer, {
+      key: "u",
+      ctrlKey: true,
+    });
+    expect(expandButton.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.keyDown(composer, {
+      key: "u",
+      ctrlKey: true,
+    });
+    expect(expandButton.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.change(composer, { target: { value: "edit the handoff" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(mockStartSession).not.toHaveBeenCalled();
+    expect(mockCreateProjectQueueItem).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(composer, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => {
+      expect(mockStartSession).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateProjectQueueItem).not.toHaveBeenCalled();
+  });
+
+  it("shows and updates the initial provider effort selector", async () => {
+    modelSettingsState.thinkingMode = "on";
+    modelSettingsState.effortLevel = "medium";
+    serverSettingsState.isLoading = false;
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    expect(selectedDropdownValue("newSessionThinkingEffortTitle")).toBe(
+      "on:medium",
+    );
+
+    fireEvent.click(dropdownOption("newSessionThinkingEffortTitle", "Low"));
+
+    await waitFor(() => {
+      expect(mockUpdateSetting).toHaveBeenCalledWith(
+        "newSessionDefaults",
+        expect.objectContaining({
+          provider: "claude",
+          providers: expect.objectContaining({
+            claude: expect.objectContaining({
+              model: "opus",
+              thinkingMode: "on",
+              effortLevel: "low",
+            }),
+          }),
+        }),
+      );
+    });
+  });
+
+  it("shows the Show-thinking control in session setup", () => {
+    modelSettingsState.thinkingMode = "on";
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    // Provider thinking and Show-thinking are separate sections, but both are
+    // still available during session setup.
+    expect(screen.getByText("newSessionThinkingEffortTitle")).toBeDefined();
+    openAdvancedOptions();
+    expect(screen.getByText("showThinkingTitle")).toBeDefined();
+  });
+
+  it("keeps attachment quality out of the bottom composer row", () => {
+    render(<NewSessionForm projects={[...chooserProjects]} />);
+
+    expect(screen.queryByRole("button", { name: "SD" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "HD" })).toBeNull();
+  });
+
+  it("places core launch controls before secondary session options", async () => {
+    serverSettingsState.isLoading = false;
+
+    const { container } = render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("newSessionRecapTitle")).toBeDefined();
+      expect(
+        screen.getByText("newSessionPromptSuggestionsTitle"),
+      ).toBeDefined();
+    });
+
+    const primaryHeadings = Array.from(
+      container.querySelectorAll("[data-new-session-provider-slot] h3"),
+      (element) => element.textContent,
+    );
+    expect(primaryHeadings.indexOf("newSessionModelTitle")).toBeGreaterThan(
+      primaryHeadings.indexOf("newSessionProviderTitle"),
+    );
+    expect(
+      primaryHeadings.indexOf("newSessionThinkingEffortTitle"),
+    ).toBeGreaterThan(primaryHeadings.indexOf("newSessionModelTitle"));
+
+    const secondaryHeadings = Array.from(
+      container.querySelectorAll(
+        '[data-new-session-secondary-options="true"] h3',
+      ),
+      (element) => element.textContent,
+    );
+    expect(secondaryHeadings[0]).toBe("newSessionModeTitle");
+    expect(secondaryHeadings[1]).toBe("showThinkingTitle");
+    expect(secondaryHeadings.indexOf("newSessionRecapTitle")).toBeGreaterThan(
+      secondaryHeadings.indexOf("showThinkingTitle"),
+    );
+    expect(
+      secondaryHeadings.indexOf("newSessionPromptSuggestionsTitle"),
+    ).toBeGreaterThan(secondaryHeadings.indexOf("newSessionRecapTitle"));
+  });
+
+  it("keeps option captions compact until help is expanded", () => {
+    serverSettingsState.isLoading = false;
+
+    const { container } = render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", {
+      name: "newSessionShowOptionCaptions",
+    });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText("showThinkingHint")).toBeNull();
+    expect(
+      container.querySelector('[title="showThinkingHint"]'),
+    ).not.toBeNull();
+
+    fireEvent.click(toggle);
+
+    expect(
+      screen.getByRole("button", {
+        name: "newSessionHideOptionCaptions",
+      }),
+    ).toBeDefined();
+    expect(screen.getByText("showThinkingHint")).toBeDefined();
+    const suggestionSection = screen
+      .getByText("newSessionPromptSuggestionsTitle")
+      .closest("[data-new-session-helper-section]");
+    expect(suggestionSection?.lastElementChild?.textContent).toBe(
+      "promptSuggestionModeOffDescription",
+    );
+  });
+
+  it("remembers whether Advanced options is expanded across form mounts", () => {
+    const first = render(<NewSessionForm projectId="project-1" />);
+    const advanced = screen
+      .getByTestId("filter-newSessionModeTitle")
+      .closest<HTMLElement>('[data-new-session-secondary-options="true"]');
+    expect(advanced?.id).toBe("new-session-advanced-options");
+    expect(advanced?.hidden).toBe(true);
+    expect(
+      window.localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded),
+    ).toBeNull();
+
+    openAdvancedOptions();
+    expect(advanced?.hidden).toBe(false);
+    expect(
+      window.localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded),
+    ).toBe("true");
+
+    first.unmount();
+    render(<NewSessionForm projectId="project-1" />);
+    expect(
+      screen
+        .getByRole("button", { name: "newSessionHideAdvancedOptions" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    fireEvent.click(
+      screen.getByRole("button", { name: "newSessionHideAdvancedOptions" }),
+    );
+    expect(
+      window.localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded),
+    ).toBe("false");
+  });
+});
+
+describe("NewSessionForm voice input", () => {
+  it("uses the selected rapid-speech prefix for new-session Project Queue", async () => {
+    toolbarVisibilityState.projectQueue = true;
+    inboxState.active = [
+      { sessionId: "session-active", projectId: "project-1" },
+    ];
+    serverSettingsState.isLoading = false;
+    window.localStorage.setItem(UI_KEYS.speechAsrAttributionMs, "1000");
+    window.localStorage.setItem(UI_KEYS.speechMessagePrefixMode, "stt");
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    act(() => {
+      voicePropsState.current?.onListeningStart?.();
+      voicePropsState.current?.onTranscript?.("queued speech");
+    });
+
+    const projectQueueButton = screen.getByRole("button", {
+      name: /toolbarProjectQueueLabel.*\[STT\]/,
+    });
+    expect(projectQueueButton.textContent).toContain("STT");
+    expect(
+      screen.getByRole("button", { name: /newSessionStartAction.*\[STT\]/ }),
+    ).toBeDefined();
+    fireEvent.click(projectQueueButton);
+
+    await waitFor(() => {
+      expect(mockCreateProjectQueueItem).toHaveBeenCalledWith(
+        "project-1",
+        expect.objectContaining({
+          message: expect.objectContaining({ text: "[STT] queued speech" }),
+        }),
+      );
+    });
   });
 
   it("toggles new-session voice input on Ctrl+Space", () => {
@@ -5279,47 +5325,6 @@ describe("NewSessionForm", () => {
     });
   });
 
-  it("waits for server capabilities before choosing how to create the session", async () => {
-    // Unknown capabilities once sent the retired legacy route, which current
-    // servers answer with 404, shown as "Project not found".
-    versionState.version = null;
-    versionState.loading = true;
-    mockConnectionFetch.mockResolvedValue({
-      requestId: "after-capabilities",
-      sessionId: "session-after-capabilities",
-      projectId: "project-1",
-    });
-    const form = () => (
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />
-    );
-    const { rerender } = render(form());
-    const composer = screen.getByPlaceholderText("newSessionPlaceholder");
-    fireEvent.change(composer, { target: { value: "early start" } });
-    const start = screen.getByRole("button", { name: "newSessionStartAction" });
-    expect(start).toHaveProperty("disabled", true);
-    fireEvent.keyDown(composer, { key: "Enter" });
-    expect(mockStartSession).not.toHaveBeenCalled();
-    expect(mockConnectionFetch).not.toHaveBeenCalled();
-
-    versionState.version = {
-      capabilities: [SERVER_CAPABILITIES.sessionCreationAdmission.name],
-    };
-    versionState.loading = false;
-    rerender(form());
-    fireEvent.click(
-      screen.getByRole("button", { name: "newSessionStartAction" }),
-    );
-    await waitFor(() => expect(mockConnectionFetch).toHaveBeenCalledOnce());
-    expect(mockConnectionFetch.mock.calls[0]?.[0]).toBe(
-      "/projects/project-1/session-creations",
-    );
-    expect(mockStartSession).not.toHaveBeenCalled();
-  });
-
   it("keeps a pending background action authoritative over a final spoken send", async () => {
     localStorage.setItem(UI_KEYS.backgroundSessionCreation, "true");
     localStorage.setItem(UI_KEYS.speechAsrAttributionMs, "500");
@@ -5431,76 +5436,6 @@ describe("NewSessionForm", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockConnectionFetch).not.toHaveBeenCalled();
   });
-
-  it.each(["unmount", "account replacement"])(
-    "fences delayed Queue project resolution after %s",
-    async (retirement) => {
-      toolbarVisibilityState.projectQueue = true;
-      inboxState.active = [{ sessionId: "active", projectId: "project-1" }];
-      serverSettingsState.isLoading = false;
-      let finish!: (result: unknown) => void;
-      mockAddProject.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      );
-      const onProjectChange = vi.fn();
-      const form = () => (
-        <NewSessionForm
-          projectId="project-1"
-          selectedProject={chooserProjects[0]}
-          projects={[...chooserProjects]}
-          onProjectChange={onProjectChange}
-        />
-      );
-      const view = render(form());
-      const input = screen.getByPlaceholderText("newSessionPlaceholder");
-      fireEvent.change(input, { target: { value: "Queue this after speech" } });
-      act(() =>
-        voicePropsState.current?.onPendingSpeechChange?.("transcribing"),
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: /toolbarProjectQueueLabel/ }),
-      );
-      fireEvent.change(
-        screen.getByPlaceholderText("newSessionProjectPathPlaceholder"),
-        { target: { value: "/work/queue-after-speech" } },
-      );
-      act(() => {
-        voicePropsState.current?.onTranscript?.("final words");
-        voicePropsState.current?.onPendingSpeechChange?.(null, "completed");
-      });
-      await waitFor(() => expect(mockAddProject).toHaveBeenCalledOnce());
-      mockShowToast.mockClear();
-      onProjectChange.mockClear();
-      if (retirement === "unmount") view.unmount();
-      else {
-        actingPrincipalState.principal = {
-          ...actingPrincipalState.principal,
-          username: "replacement",
-        };
-        view.rerender(form());
-      }
-      await act(async () =>
-        finish({
-          project: { id: "created-late", path: "/work/queue-after-speech" },
-          created: true,
-        }),
-      );
-      expect(mockCreateProjectQueueItem).not.toHaveBeenCalled();
-      expect(onProjectChange).not.toHaveBeenCalled();
-      expect(mockShowToast).not.toHaveBeenCalled();
-      if (retirement !== "unmount")
-        expect(
-          (
-            screen.getByRole("button", {
-              name: /newSessionCreateAndStartAction/,
-            }) as HTMLButtonElement
-          ).disabled,
-        ).toBe(false);
-    },
-  );
 
   it("keeps the real new-session textarea editable while transcribing", async () => {
     render(
@@ -5699,6 +5634,46 @@ describe("NewSessionForm", () => {
       }),
     ).toBeNull();
   });
+});
+
+describe("NewSessionForm recaps and suggestions", () => {
+  it("shows recap help below its dropdown when captions are expanded", async () => {
+    serverSettingsState.settings = {
+      newSessionDefaults: {
+        provider: "claude",
+        permissionMode: "default",
+        recapMode: "side-session",
+        recapAfterSeconds: 124,
+      },
+    };
+    serverSettingsState.isLoading = false;
+
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
+
+    const tailedDescription =
+      "Summarize tailed assistant output after backgrounding (not closing) for 124 s.";
+    openAdvancedOptions();
+    const tailedButton = dropdownOption(
+      "newSessionRecapTitle",
+      "recapModeSideSession",
+    );
+    expect(screen.queryByText(tailedDescription)).toBeNull();
+    const recapSection = tailedButton.closest(
+      "[data-new-session-helper-section]",
+    );
+    expect(recapSection?.getAttribute("title")).toBe(tailedDescription);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "newSessionShowOptionCaptions" }),
+    );
+    expect(recapSection?.lastElementChild?.textContent).toBe(tailedDescription);
+  });
 
   it("defaults prompt suggestions off when the provider lacks native support", async () => {
     serverSettingsState.isLoading = false;
@@ -5864,6 +5839,49 @@ describe("NewSessionForm", () => {
         undefined,
       );
     });
+  });
+});
+
+describe("NewSessionForm starting", () => {
+  it("waits for server capabilities before choosing how to create the session", async () => {
+    // Unknown capabilities once sent the retired legacy route, which current
+    // servers answer with 404, shown as "Project not found".
+    versionState.version = null;
+    versionState.loading = true;
+    mockConnectionFetch.mockResolvedValue({
+      requestId: "after-capabilities",
+      sessionId: "session-after-capabilities",
+      projectId: "project-1",
+    });
+    const form = () => (
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />
+    );
+    const { rerender } = render(form());
+    const composer = screen.getByPlaceholderText("newSessionPlaceholder");
+    fireEvent.change(composer, { target: { value: "early start" } });
+    const start = screen.getByRole("button", { name: "newSessionStartAction" });
+    expect(start).toHaveProperty("disabled", true);
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(mockStartSession).not.toHaveBeenCalled();
+    expect(mockConnectionFetch).not.toHaveBeenCalled();
+
+    versionState.version = {
+      capabilities: [SERVER_CAPABILITIES.sessionCreationAdmission.name],
+    };
+    versionState.loading = false;
+    rerender(form());
+    fireEvent.click(
+      screen.getByRole("button", { name: "newSessionStartAction" }),
+    );
+    await waitFor(() => expect(mockConnectionFetch).toHaveBeenCalledOnce());
+    expect(mockConnectionFetch.mock.calls[0]?.[0]).toBe(
+      "/projects/project-1/session-creations",
+    );
+    expect(mockStartSession).not.toHaveBeenCalled();
   });
 
   // Plan 180 slice 0: what starting and queueing do today, pinned before the
