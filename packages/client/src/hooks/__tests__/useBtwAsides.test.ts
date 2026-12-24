@@ -548,25 +548,81 @@ describe("/btw aside bounded transcript reads", () => {
     expectBoundedReads();
   });
 
+  it.each([
+    ["Claude's newline", "\n"],
+    [
+      "the server's rule and time markers",
+      "\n\n[sent 2026-12-24T10:00:00.000Z]\n\n--------\n\n(45s later)\n\n",
+    ],
+  ])("settles follow-ups saved as one row, joined by %s", async (_, join) => {
+    const view = renderAsides();
+    await view.start("Start");
+    saved.push(initial("ask", "Start"), assistant("answer-1", "One"));
+    await view.poll();
+    await view.followUp("Second");
+    await view.followUp("Third");
+    await view.poll();
+    expect(view.shown().slice(-2)).toEqual(["user: Second", "user: Third"]);
+
+    saved.push(
+      user(
+        "merged",
+        ["Second", "Third"].map(buildBtwAsideFollowupPrompt).join(join),
+      ),
+      assistant("answer-2", "Both"),
+    );
+    const settled = [
+      "user: Start",
+      "assistant: One",
+      "user: Second",
+      "user: Third",
+      "assistant: Both",
+    ];
+    await view.poll();
+    expect(view.shown()).toEqual(settled);
+    expect(view.aside().turns?.some((turn) => turn.pending)).toBe(false);
+    await view.poll();
+    expect(view.shown()).toEqual(settled);
+    expect(requests.at(-1)?.afterMessageId).toBe("merged");
+    expectBoundedReads();
+  });
+
+  it("drops a trailing answer the session replaced or withdrew", async () => {
+    const view = renderAsides();
+    await view.start("Start");
+    saved.push(initial("ask", "Start"), assistant("draft", "Partial"));
+    await view.poll();
+    await view.followUp("Next");
+
+    saved.splice(-1, 1, assistant("final", "Complete"));
+    await view.poll();
+    expect(view.shown()).toEqual([
+      "user: Start",
+      "assistant: Complete",
+      "user: Next",
+    ]);
+
+    saved.pop();
+    await view.poll();
+    expect(view.shown()).toEqual(["user: Start", "user: Next"]);
+    expect(view.aside().responses).toEqual([]);
+    expect(view.aside().preview).toBeUndefined();
+    expectBoundedReads();
+  });
+
   it("leaves out an earlier aside inherited from the parent", async () => {
     saved = [
-      initial("old-ask", "Old question"),
+      initial("old-ask", "continue with the sidebar"),
       assistant("old-answer", "Old answer"),
     ];
     const view = renderAsides();
-    await view.start("New question");
+    await view.start("continue");
     await view.poll();
-    expect(view.shown()).toEqual(["user: New question"]);
+    expect(view.shown()).toEqual(["user: continue"]);
 
-    saved.push(
-      initial("ask", "New question"),
-      assistant("answer", "New answer"),
-    );
+    saved.push(initial("ask", "continue"), assistant("answer", "New answer"));
     await view.poll();
-    expect(view.shown()).toEqual([
-      "user: New question",
-      "assistant: New answer",
-    ]);
+    expect(view.shown()).toEqual(["user: continue", "assistant: New answer"]);
     expectBoundedReads();
   });
 

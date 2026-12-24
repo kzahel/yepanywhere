@@ -2,9 +2,14 @@ import type { AppContentBlock } from "@yep-anywhere/shared";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type { BtwAsideTranscriptTurn } from "../components/BtwAsidePane";
 import type { Message } from "../types";
+import {
+  stripQueuedTurnJoin,
+  stripQueuedTurnMarkers,
+} from "./queuedTurnMarkers";
 import { messageContentToPlainText } from "./sessionMessageText";
 
 export const BTW_ASIDE_PROMPT_MARKER = "[YA /btw aside]";
+const BTW_ASIDE_PROMPT_START = /^(?=\[YA \/btw aside\]$)/m;
 const BTW_ASIDE_PREVIEW_MAX_LENGTH = 700;
 
 export function messageContentToBtwLiveText(content: unknown): string {
@@ -91,59 +96,54 @@ export function getLatestAssistantText(messages: Message[]): string | null {
   return null;
 }
 
-function findLatestBtwPromptIndex(messages: Message[]): number {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (
-      isUserRole(messages[index]) &&
-      getBtwSideRequestFromPromptText(getMessagePlainText(messages[index])) !==
-        null
-    ) {
-      return index;
+/**
+ * The side requests in one saved user row. Messages sent while the aside is
+ * busy can be saved as one row holding several complete prompts.
+ */
+function getBtwSideRequests(message: Message): string[] {
+  const text = getMessagePlainText(message);
+  if (text.startsWith("[YA question aside ")) {
+    return [getTextAfter(text, "[Question]")?.trim() ?? ""].filter(Boolean);
+  }
+  if (!text.includes(BTW_ASIDE_PROMPT_MARKER)) return [];
+  const requests: string[] = [];
+  for (const part of text.split(BTW_ASIDE_PROMPT_START)) {
+    const request = getTextAfter(part, "[Side request]");
+    if (request !== null) {
+      requests.push(request);
+    } else if (requests.length > 0) {
+      // The request itself quotes the marker.
+      requests.push(`${requests.pop()}${part}`);
     }
   }
-  return -1;
+  return requests
+    .map((request, index) =>
+      stripQueuedTurnMarkers(
+        index < requests.length - 1 ? stripQueuedTurnJoin(request) : request,
+      ).trim(),
+    )
+    .filter(Boolean);
 }
 
-function findFirstBtwPromptIndex(messages: Message[]): number {
-  for (let index = 0; index < messages.length; index += 1) {
-    if (
-      isUserRole(messages[index]) &&
-      getBtwSideRequestFromPromptText(getMessagePlainText(messages[index])) !==
-        null
-    ) {
-      return index;
-    }
-  }
-  return -1;
+function getTextAfter(text: string, marker: string): string | null {
+  const index = text.indexOf(marker);
+  return index < 0 ? null : text.slice(index + marker.length);
 }
 
-function getBtwSideRequestFromPromptText(text: string): string | null {
-  const isQuestion = text.startsWith("[YA question aside ");
-  if (!isQuestion && !text.includes(BTW_ASIDE_PROMPT_MARKER)) return null;
-  const requestMarker = isQuestion ? "[Question]" : "[Side request]";
-  const requestIndex = text.indexOf(requestMarker);
-  if (requestIndex < 0) {
-    return null;
-  }
-  const request = text.slice(requestIndex + requestMarker.length).trim();
-  return request || null;
-}
-
-function getTranscriptTurn(
+function getRowTurns(
   message: Message,
   fallbackId: string,
-): BtwAsideTranscriptTurn | null {
+): BtwAsideTranscriptTurn[] {
   const messageId = getMessageId(message) || fallbackId;
   if (isUserRole(message)) {
-    const request = getBtwSideRequestFromPromptText(
-      getMessagePlainText(message),
-    );
-    return request
-      ? { id: `${messageId}-user`, role: "user", text: request }
-      : null;
+    return getBtwSideRequests(message).map((text, index) => ({
+      id: `${messageId}-user${index > 0 ? `-${index + 1}` : ""}`,
+      role: "user",
+      text,
+    }));
   }
   if (!isAssistantRole(message)) {
-    return null;
+    return [];
   }
   const assistantMessage = message as Message;
   const text = (
@@ -151,47 +151,68 @@ function getTranscriptTurn(
     messageContentToBtwLiveText(assistantMessage.message?.content)
   ).trim();
   return text
-    ? { id: `${messageId}-assistant`, role: "assistant", text }
-    : null;
+    ? [{ id: `${messageId}-assistant`, role: "assistant", text }]
+    : [];
 }
 
 /** Turns of a complete aside transcript, without the inherited parent rows. */
 export function getBtwTranscriptTurns(
   messages: Message[],
 ): BtwAsideTranscriptTurn[] {
-  const startIndex = Math.max(0, findFirstBtwPromptIndex(messages));
+  const startIndex = Math.max(
+    0,
+    messages.findIndex(
+      (message) =>
+        isUserRole(message) && getBtwSideRequests(message).length > 0,
+    ),
+  );
   return messages
     .slice(startIndex)
-    .flatMap(
-      (message, index) =>
-        getTranscriptTurn(message, `message-${startIndex + index}`) ?? [],
+    .flatMap((message, index) =>
+      getRowTurns(message, `message-${startIndex + index}`),
     );
 }
 
+/** The saved row to read after next time. */
+export interface BtwTranscriptCursor {
+  messageId: string;
+  /** How many shown turns end at or before that row. */
+  turnCount: number;
+}
+
 /**
- * The row to read after next time. The newest row is left out while it is the
- * assistant's, because its text can still grow under the same ID.
+ * The cursor for `turns` after reading `messages`. The newest row is left
+ * after the cursor while it is the assistant's: its text can still grow under
+ * the same ID, and the row can still be replaced or withdrawn.
  */
 export function getBtwTranscriptCursor(
   messages: readonly Message[],
-): string | undefined {
-  let newest = true;
+  turns: readonly BtwAsideTranscriptTurn[],
+): BtwTranscriptCursor | undefined {
+  let unsettledId: string | undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (!message) continue;
-    const id = getMessageId(message);
-    if (!id || !(isUserRole(message) || isAssistantRole(message))) continue;
-    if (!newest || !isAssistantRole(message)) return id;
-    newest = false;
+    const messageId = getMessageId(message);
+    if (!messageId || !(isUserRole(message) || isAssistantRole(message))) {
+      continue;
+    }
+    if (!unsettledId && isAssistantRole(message)) {
+      unsettledId = messageId;
+      continue;
+    }
+    const lastIsUnsettled =
+      unsettledId !== undefined &&
+      turns.at(-1)?.id === `${unsettledId}-assistant`;
+    return { messageId, turnCount: turns.length - (lastIsUnsettled ? 1 : 0) };
   }
   return undefined;
 }
 
-function isSameRequest(shown: string, persisted: string): boolean {
-  const request = shown.replace(/\s+/g, " ").trim();
-  const saved = persisted.replace(/\s+/g, " ").trim();
-  // A provider may append its own text to a submitted prompt.
-  return saved === request || saved.startsWith(`${request} `);
+function isSameRequest(left: string, right: string): boolean {
+  const comparable = (text: string) =>
+    stripQueuedTurnMarkers(text).replace(/\s+/g, " ").trim();
+  return comparable(left) === comparable(right);
 }
 
 /**
@@ -207,11 +228,13 @@ function findWindowJoin(
   const shownIndexes = new Map(shown.map((turn, index) => [turn.id, index]));
   const prompts: Array<{ row: number; text: string }> = [];
   for (const [row, message] of messages.entries()) {
-    const turn = getTranscriptTurn(message, "");
-    if (!turn) continue;
-    const index = getMessageId(message) ? shownIndexes.get(turn.id) : undefined;
-    if (index !== undefined) return { turn: index, row };
-    if (turn.role === "user") prompts.push({ row, text: turn.text });
+    for (const turn of getRowTurns(message, "")) {
+      const index = getMessageId(message)
+        ? shownIndexes.get(turn.id)
+        : undefined;
+      if (index !== undefined) return { turn: index, row };
+      if (turn.role === "user") prompts.push({ row, text: turn.text });
+    }
   }
 
   // No shared ID: a provider can rename its live rows once they are saved, and
@@ -239,15 +262,15 @@ function findWindowJoin(
 
 export interface BtwTranscriptPage {
   messages: Message[];
-  /** The `afterMessageId` this page was requested with. */
-  requestedCursor: string | undefined;
+  /** The cursor whose row this page was asked to follow. */
+  requestedCursor: BtwTranscriptCursor | undefined;
   /** The server missed the cursor and answered with its newest window. */
   replacesWindow: boolean;
 }
 
 /**
  * Join one bounded read of an aside session to the turns already shown. Turns
- * older than the page stay; rows inherited from the parent never enter.
+ * older than the page stay, and the page decides everything after them.
  *
  * Null when the page cannot be joined: the prompt has not been saved yet, or
  * a replacement window shares nothing with the shown turns.
@@ -255,16 +278,21 @@ export interface BtwTranscriptPage {
 export function joinBtwTranscriptPage(
   current: readonly BtwAsideTranscriptTurn[],
   { messages, requestedCursor, replacesWindow }: BtwTranscriptPage,
-): { turns: BtwAsideTranscriptTurn[]; cursor: string | undefined } | null {
+): {
+  turns: BtwAsideTranscriptTurn[];
+  cursor: BtwTranscriptCursor | undefined;
+} | null {
   const shown = current.filter((turn) => !turn.pending);
   let pending = current.filter((turn) => turn.pending);
   // A session with no saved transcript yet is answered whole, cursor or not.
   const continuesCursor =
     requestedCursor !== undefined &&
     !replacesWindow &&
-    !messages.some((message) => getMessageId(message) === requestedCursor);
+    !messages.some(
+      (message) => getMessageId(message) === requestedCursor.messageId,
+    );
   const join = continuesCursor
-    ? { turn: shown.length, row: 0 }
+    ? { turn: requestedCursor.turnCount, row: 0 }
     : findWindowJoin(shown, pending, messages);
   if (!join) return null;
 
@@ -272,12 +300,15 @@ export function joinBtwTranscriptPage(
   const replacedPrompts = shown
     .slice(join.turn)
     .filter((turn) => turn.role === "user");
-  for (const [index, message] of messages.slice(join.row).entries()) {
-    const turn = getTranscriptTurn(
-      message,
-      `message-${requestedCursor ?? "tail"}-${index}`,
+  const pageTurns = messages
+    .slice(join.row)
+    .flatMap((message, index) =>
+      getRowTurns(
+        message,
+        `message-${requestedCursor?.messageId ?? "tail"}-${index}`,
+      ),
     );
-    if (!turn) continue;
+  for (const turn of pageTurns) {
     const known = turns.findIndex((item) => item.id === turn.id);
     if (known >= 0) {
       turns[known] = turn;
@@ -301,15 +332,17 @@ export function joinBtwTranscriptPage(
   }
   return {
     turns: [...turns, ...pending],
-    cursor: getBtwTranscriptCursor(messages) ?? requestedCursor,
+    cursor:
+      getBtwTranscriptCursor(messages, turns) ??
+      (continuesCursor ? requestedCursor : undefined),
   };
 }
 
 export function getBtwRequestFromMessages(messages: Message[]): string | null {
-  const promptIndex = findLatestBtwPromptIndex(messages);
-  if (promptIndex < 0) {
-    return null;
-  }
-  const text = getMessagePlainText(messages[promptIndex] ?? {});
-  return getBtwSideRequestFromPromptText(text);
+  return (
+    messages
+      .filter((message) => isUserRole(message))
+      .flatMap(getBtwSideRequests)
+      .at(-1) ?? null
+  );
 }

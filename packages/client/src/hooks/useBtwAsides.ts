@@ -9,6 +9,7 @@ import {
 } from "../lib/btwAsideSessions";
 import {
   BTW_ASIDE_PROMPT_MARKER,
+  type BtwTranscriptCursor,
   getBtwRequestFromMessages,
   getBtwTranscriptCursor,
   getBtwTranscriptTurns,
@@ -48,8 +49,7 @@ export type BtwAsideStatus =
 export interface BtwAside {
   id: string;
   sessionId?: string;
-  /** The last transcript row the shown turns already cover. */
-  transcriptCursor?: string;
+  transcriptCursor?: BtwTranscriptCursor;
   request: string;
   followUps: string[];
   status: BtwAsideStatus;
@@ -229,7 +229,7 @@ export function useBtwAsides({
           const result = await sourceApi.getSession({
             projectId,
             sessionId: asideSessionId,
-            ...(cursor ? { afterMessageId: cursor } : { tailTurns }),
+            ...(cursor ? { afterMessageId: cursor.messageId } : { tailTurns }),
           });
           if (owner.signal.aborted) {
             return;
@@ -243,20 +243,18 @@ export function useBtwAsides({
               requestedCursor: cursor,
               replacesWindow: result.pagination !== undefined,
             });
-            const turns = joined?.turns ?? aside.turns ?? [];
-            const responses = turns
-              .filter((turn) => turn.role === "assistant")
-              .map((turn) => turn.text);
+            const responses =
+              joined?.turns
+                .filter((turn) => turn.role === "assistant")
+                .map((turn) => turn.text) ?? aside.responses;
+            const latestResponse = responses.at(-1);
             return {
               ...aside,
               transcriptCursor: joined?.cursor,
               status: nextStatus,
-              preview:
-                responses.length > 0
-                  ? truncateBtwPreview(responses[responses.length - 1] ?? "")
-                  : aside.preview,
-              responses: responses.length > 0 ? responses : aside.responses,
-              turns,
+              preview: latestResponse && truncateBtwPreview(latestResponse),
+              responses,
+              turns: joined?.turns ?? aside.turns,
               historyAt:
                 nextStatus === "complete"
                   ? (aside.historyAt ?? new Date().toISOString())
@@ -506,7 +504,7 @@ export function useBtwAsides({
         const hydratedAside: BtwAside = {
           id: asideId,
           sessionId: requestedBtwSessionId,
-          transcriptCursor: getBtwTranscriptCursor(result.messages),
+          transcriptCursor: getBtwTranscriptCursor(result.messages, turns),
           request,
           followUps: [],
           status: result.ownership.owner === "none" ? "complete" : "running",

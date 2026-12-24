@@ -13,6 +13,18 @@ export const QUEUED_TURN_TIME_MARKER =
 const TURN_TIMESTAMP_LEADING = /^\[sent [^\]\n]+\]\s*/;
 const TURN_TIMESTAMP_TRAILING = /\s*\[sent [^\]\n]+\]\s*$/;
 
+/**
+ * What the server puts between messages it delivers as one input: its rule,
+ * then the next message's own leading markers.
+ */
+const QUEUED_TURN_JOIN =
+  /(?:\n\s*(?:-{8}|\(\d+s (?:ago|later)(?:, had seen: "[^"\n]*")?\)|\(had seen: "[^"\n]*"\)|\[sent [^\]\n]+\]))+\s*$/;
+
+/** Strip that join from the end of a message that another one followed. */
+export function stripQueuedTurnJoin(text: string): string {
+  return text.replace(QUEUED_TURN_JOIN, "");
+}
+
 export function stripQueuedTurnMarkers(text: string): string {
   return text
     .replace(QUEUED_TURN_TIME_MARKER, "")

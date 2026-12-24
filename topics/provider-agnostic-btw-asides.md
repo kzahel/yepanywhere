@@ -224,10 +224,17 @@ because its rollout filename was not canonical.
 - Turns already shown stay in place as later reads arrive. When the server no
   longer has the cursor, its replacement window takes over from the first turn
   it shares with the view, by row ID or else by submitted request, and earlier
-  turns remain. A window that shares nothing changes nothing.
-- Rows inherited from the parent never appear as aside turns or as the aside's
-  preview, including an earlier aside's own turns. A submitted request stays
-  visible until the aside session has saved it.
+  turns remain. A window that shares nothing changes nothing. A newest answer
+  that the session replaced or withdrew leaves the view.
+- A submitted request stays visible until the aside session has saved it. When
+  several requests are saved as one row, each is shown as its own turn.
+- A running aside shows rows from its own first saved request on, found by that
+  request's exact text, ignoring whitespace. Parent rows before it are left
+  out of the turns and the preview, even when the parent holds an earlier aside
+  with different requests. Two cases are not told apart: an inherited aside
+  that made the identical request can appear, and reopening an aside from its
+  link starts at the first aside request in the session, inherited or not (or
+  shows the whole session when it holds none).
 - Provider-specific context cloning must be bounded and explicit. If a provider
   cannot fork cheaply, YA should expose that as a capability gap rather than
   replaying unbounded parent context by accident.
