@@ -162,6 +162,10 @@ median, so it still runs exactly once; stale durations only cost balance.
 Each shard uploads its JSON report; refresh the record from a green run with
 `node scripts/e2e-shard-plan.mjs record --run <ci-run-id>` when shard times
 drift apart or the plan notes ten or more unrecorded specs.
+Run the script without a command to see the planned total against the budget
+and the name of each unrecorded spec. Specs that another configuration owns are
+listed in `packages/client/e2e/specs-outside-default-suite.mjs`, which both the
+default configuration and the planner read.
 Compare the slower shard's wall time with the single-job gate and also report
 the sum of shard job times as runner cost. A partial local run stopped by the
 failure limit is not a valid speed comparison; the current measurements are in

@@ -8,10 +8,14 @@
  * the other's work. This plans shards from per-file seconds instead and writes
  * a Playwright `--test-list` file for one shard.
  *
+ *   (no command)
+ *       Report the suite's planned time against its budget and name the spec
+ *       files that have no recorded duration.
  *   plan --shard <i>/<n> --out <file>
- *       Longest-processing-time-first assignment of every spec file under
- *       packages/client/e2e. A file absent from the durations record gets the
- *       record's median, so a new spec still runs in exactly one shard.
+ *       Longest-processing-time-first assignment of every spec file the
+ *       default Playwright configuration runs. A file absent from the durations
+ *       record gets the record's median, so a new spec still runs in exactly
+ *       one shard.
  *   record --run <ci-run-id> | record <report.json>...
  *       Replace the durations record from Playwright JSON reports, one per
  *       shard of the same run; `--run` downloads a CI run's reports with gh.
@@ -39,6 +43,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { specsOutsideDefaultSuite } from "../packages/client/e2e/specs-outside-default-suite.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const testDir = join(repoRoot, "packages", "client", "e2e");
@@ -49,19 +54,24 @@ const specPattern = /\.(spec|test)\.(c|m)?[jt]sx?$/;
 function usage(message) {
   if (message) console.error(message);
   console.error(
-    "usage: e2e-shard-plan.mjs plan --shard <i>/<n> --out <file>\n" +
+    "usage: e2e-shard-plan.mjs\n" +
+      "       e2e-shard-plan.mjs plan --shard <i>/<n> --out <file>\n" +
       "       e2e-shard-plan.mjs record --run <ci-run-id> | <report.json>...",
   );
   process.exit(2);
 }
 
-function listSpecFiles(dir = testDir) {
+/** Spec files the default Playwright configuration runs. */
+export function listSpecFiles(dir = testDir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "node_modules") continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) files.push(...listSpecFiles(path));
-    else if (specPattern.test(entry.name))
+    else if (
+      specPattern.test(entry.name) &&
+      !specsOutsideDefaultSuite.includes(entry.name)
+    )
       files.push(relative(testDir, path).split(sep).join("/"));
   }
   return files.sort();
@@ -106,6 +116,27 @@ export function planShards(files, seconds, total) {
   return shards;
 }
 
+function reportOverBudget(planned, budgetSeconds) {
+  if (budgetSeconds === undefined || planned <= budgetSeconds) return;
+  annotate(
+    "error",
+    `E2E planned case time ${Math.round(planned)}s exceeds budgetSeconds ${budgetSeconds} in packages/client/e2e/shard-durations.json. Trim or move cases to a cheaper level, or raise the budget deliberately (topics/e2e-testing.md#suite-time-budget).`,
+  );
+  process.exit(1);
+}
+
+function summarize() {
+  const files = listSpecFiles();
+  const { budgetSeconds, seconds } = readRecord();
+  const [suite] = planShards(files, seconds, 1);
+  const unrecorded = files.filter((file) => seconds[file] === undefined);
+  console.log(
+    `E2E suite: ${files.length} spec files, ${unrecorded.length} without a recorded duration; planned ${Math.round(suite.load)}s of ${budgetSeconds ?? "unbudgeted"}s`,
+  );
+  for (const file of unrecorded) console.log(`  unrecorded: ${file}`);
+  reportOverBudget(suite.load, budgetSeconds);
+}
+
 function plan(args) {
   let shardArg;
   let out;
@@ -137,13 +168,7 @@ function plan(args) {
       `${unrecorded.length} E2E spec files have no recorded duration; refresh with \`node scripts/e2e-shard-plan.mjs record --run <green run id>\`.`,
     );
   const planned = shards.reduce((sum, shard) => sum + shard.load, 0);
-  if (budgetSeconds !== undefined && planned > budgetSeconds) {
-    annotate(
-      "error",
-      `E2E planned case time ${Math.round(planned)}s exceeds budgetSeconds ${budgetSeconds} in packages/client/e2e/shard-durations.json. Trim or move cases to a cheaper level, or raise the budget deliberately (topics/e2e-testing.md#suite-time-budget).`,
-    );
-    process.exit(1);
-  }
+  reportOverBudget(planned, budgetSeconds);
 }
 
 function downloadRunReports(runId) {
@@ -210,7 +235,8 @@ function record(args) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, ...rest] = process.argv.slice(2);
-  if (command === "plan") plan(rest);
+  if (command === undefined) summarize();
+  else if (command === "plan") plan(rest);
   else if (command === "record") record(rest);
   else usage();
 }

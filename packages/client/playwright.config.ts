@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { defineConfig } from "@playwright/test";
+import { specsOutsideDefaultSuite } from "./e2e/specs-outside-default-suite.mjs";
 
 // Playwright forces color for its worker output after loading this config. Do
 // not pass the contradictory NO_COLOR setting into those workers, which makes
@@ -13,13 +14,7 @@ const outputDir = process.env.YEP_E2E_RESULTS_DIR;
 
 export default defineConfig({
   testDir: "./e2e",
-  // Real native app qualification has its own configuration and cost budget.
-  testIgnore: [
-    "**/native-app-reload.spec.ts",
-    "**/native-input-identity.spec.ts",
-    // Runs against the static demo bundle; see playwright.demo.config.ts.
-    "**/demo.spec.ts",
-  ],
+  testIgnore: specsOutsideDefaultSuite.map((spec) => `**/${spec}`),
   outputDir,
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

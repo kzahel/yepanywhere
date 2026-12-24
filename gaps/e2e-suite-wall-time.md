@@ -99,6 +99,15 @@ new identity, authorization or protocol boundary.
      coherent test-only `YEP_TEST_PROCESS_REPLAY_BUCKET_MS=2000` override
      (cutting the two 50s real-time waits to 20.5s local / 32.6s Provider Host).
    - Hosted repeat reliability across multiple CI runs remains to be observed.
+   - 2026-12-24: the record understates the suite. Its last full refresh was
+     2026-12-10; nine entries were updated on 2026-12-24 from medians of the
+     last 16 completed `main` runs (`opencode-session-creation.spec.ts` from
+     local timing, because CI has not run its re-enabled cases). It plans
+     2,837s, but those 16 runs measured 2,880-3,498s, median about 3,163s, and
+     the latest green run, `51427152989`, measured 3,020s. A full
+     `record --run` refresh would therefore probably exceed the 3,000s budget
+     and fail CI planning. Trim the suite or raise the budget deliberately
+     before that refresh.
 2. **Session creation consolidations (most completed 2026-12-10):**
    - Done: moved `opencode-session-creation.spec.ts` HTTP-only refusal/fileless
      cases into `packages/server/test/sessions/session-identity-opencode-creation-refusal.test.ts`,
