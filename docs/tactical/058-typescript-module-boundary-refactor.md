@@ -5439,3 +5439,9 @@ its own commit.
   `ProjectQueueScheduler.ts` and `routes/sessions.ts` import the command
   functions from their new home. Persistence, dispatch state and attachment
   ownership stay in the service.
+- **Sandbox provider state.** `session-sandbox.ts` (1,574 to 1,429 lines) ->
+  `session-sandbox-provider-state.ts`: the first-launch bootstrap of a
+  sandbox's private Claude or Codex home, the shared Claude login and the
+  private `.claude.json` mount point. `hasErrorCode`, which both files need,
+  moves to `utils/errorCode.ts` rather than back-importing. The per-state-key
+  path functions stay with the state layout they mirror.

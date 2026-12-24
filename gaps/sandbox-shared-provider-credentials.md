@@ -2,7 +2,8 @@
 
 Sandboxed Claude sessions bind-mount the host's `.credentials.json`
 writable over their private `CLAUDE_CONFIG_DIR`
-(`sharedClaudeCredentials` in `packages/server/src/session-sandbox.ts`).
+(`sharedClaudeCredentials` in
+`packages/server/src/session-sandbox-provider-state.ts`).
 This replaced a one-time copy that stopped working once either side
 refreshed, because Claude rotates its refresh token on every refresh and
 the old one dies. On 2026-09-28 one project's copy was emptied by a failed
