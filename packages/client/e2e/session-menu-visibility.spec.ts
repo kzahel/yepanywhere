@@ -6,10 +6,7 @@ import { recordUiCapture } from "./support/ui-capture";
 
 let server: Awaited<ReturnType<typeof createTestViteServer>>;
 let base: string;
-test.beforeAll(async ({ browserName }) => {
-  const captures = process.env.YEP_E2E_UI_CAPTURE_DIR;
-  if (captures)
-    process.env.YEP_E2E_UI_CAPTURE_DIR = resolve(captures, browserName);
+test.beforeAll(async () => {
   server = await createTestViteServer({
     root: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     server: { host: "127.0.0.1" },
@@ -24,7 +21,7 @@ test.afterAll(async () => {
 for (const touch of [false, true]) {
   test(`session menus reveal only the active row on ${touch ? "touch" : "desktop"}`, async ({
     browser,
-  }, testInfo) => {
+  }) => {
     const context = await browser.newContext({
       viewport: { width: touch ? 375 : 1000, height: touch ? 812 : 600 },
       isMobile: touch,
@@ -54,7 +51,7 @@ for (const touch of [false, true]) {
         .toBe(true);
       await recordUiCapture(
         page,
-        `session-menu-${testInfo.project.name}-${touch ? "phone" : "desktop"}`,
+        `session-menu-${touch ? "phone" : "desktop"}`,
       );
 
       const first = compactRows.first();
