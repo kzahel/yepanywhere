@@ -20,7 +20,11 @@ export interface SourceVersionedSingleFlightStats {
   cacheHits: number;
   acceptedPeeks: number;
   joinedCalls: number;
+  /** Callers whose signal aborted before their result arrived. */
+  detachedWaiters: number;
   workStarts: number;
+  /** Computations aborted because their last waiter left. */
+  stoppedWork: number;
   staleCompletions: number;
   unretainedCompletions: number;
   failures: number;
@@ -28,8 +32,15 @@ export interface SourceVersionedSingleFlightStats {
   trackedKeys: number;
   retainedEntries: number;
   retainedBytes: number;
+  /** Includes stopped computations that have not settled yet. */
   inFlight: number;
 }
+
+/**
+ * What an unfinished computation does once every caller has left. `continue`
+ * suits work whose result is retained or is cheap to finish.
+ */
+export type LastWaiterPolicy = "continue" | "stop-on-last-waiter";
 
 export interface SourceVersionedSingleFlightOptions<Value> {
   /** Infinity retains every key; use only for an independently bounded key set. */
@@ -45,14 +56,26 @@ export interface SourceVersionedSingleFlightOptions<Value> {
    * during work. The value is never admitted to the cache.
    */
   acceptUnretainedWhenStale?: boolean;
+  /** Defaults to `continue`. */
+  lastWaiterPolicy?: LastWaiterPolicy;
 }
 
 export interface SourceVersionedWorkOptions<Key, Value> {
   key: Key;
   /** Exact source identity observed immediately before this admission. */
   sourceVersion: string;
+  /**
+   * This caller's interest. Aborting it rejects only this caller's promise; a
+   * caller without a signal stays interested until the work settles.
+   */
+  signal?: AbortSignal;
+  /**
+   * `ownerSignal` belongs to the computation, not to the caller that started
+   * it. It aborts only under `stop-on-last-waiter`.
+   */
   compute(
     previous: Readonly<SourceVersionedAcceptedValue<Value>> | undefined,
+    ownerSignal: AbortSignal,
   ): Promise<Value>;
   isCurrent(sourceVersion: string): boolean | Promise<boolean>;
 }
@@ -66,6 +89,10 @@ interface InFlight<Value> {
   sourceVersion: string;
   invalidationGeneration: number;
   promise: Promise<SourceVersionedWorkResult<Value>>;
+  owner: AbortController;
+  /** Callers that have not left. */
+  waiters: number;
+  computing: boolean;
 }
 
 interface WorkEntry<Value> {
@@ -81,6 +108,8 @@ interface WorkEntry<Value> {
  * publishing over or failing newer evidence. Callers must freshly observe
  * `sourceVersion`; `isCurrent` closes the race between that observation and
  * asynchronous completion. A failure from the current generation still rejects.
+ * Stopped work is never joined and never publishes, so a caller that arrives
+ * while it winds down starts its own computation.
  */
 export class SourceVersionedSingleFlight<Key, Value> {
   private readonly entries = new Map<Key, WorkEntry<Value>>();
@@ -88,12 +117,15 @@ export class SourceVersionedSingleFlight<Key, Value> {
   private readonly estimateBytes: (value: Value) => number;
   private readonly shouldRetain: (value: Value) => boolean;
   private readonly acceptUnretainedWhenStale: boolean;
+  private readonly lastWaiterPolicy: LastWaiterPolicy;
   private accessSequence = 0;
   private retainedBytes = 0;
   private cacheHits = 0;
   private acceptedPeeks = 0;
   private joinedCalls = 0;
+  private detachedWaiters = 0;
   private workStarts = 0;
+  private stoppedWork = 0;
   private staleCompletions = 0;
   private unretainedCompletions = 0;
   private failures = 0;
@@ -110,11 +142,13 @@ export class SourceVersionedSingleFlight<Key, Value> {
     this.estimateBytes = options.estimateBytes;
     this.shouldRetain = options.shouldRetain ?? (() => true);
     this.acceptUnretainedWhenStale = options.acceptUnretainedWhenStale ?? false;
+    this.lastWaiterPolicy = options.lastWaiterPolicy ?? "continue";
   }
 
   run(
     options: SourceVersionedWorkOptions<Key, Value>,
   ): Promise<SourceVersionedWorkResult<Value>> {
+    if (options.signal?.aborted) return Promise.reject(options.signal.reason);
     const entry = this.getOrCreateEntry(options.key);
     const invalidationGeneration = entry.invalidationGeneration;
 
@@ -133,7 +167,8 @@ export class SourceVersionedSingleFlight<Key, Value> {
     for (const candidate of entry.inFlights) {
       if (
         candidate.sourceVersion === options.sourceVersion &&
-        candidate.invalidationGeneration === invalidationGeneration
+        candidate.invalidationGeneration === invalidationGeneration &&
+        !candidate.owner.signal.aborted
       ) {
         existing = candidate;
         break;
@@ -141,7 +176,7 @@ export class SourceVersionedSingleFlight<Key, Value> {
     }
     if (existing) {
       this.joinedCalls += 1;
-      return existing.promise.then((result) =>
+      return this.waitFor(existing, options.signal).then((result) =>
         result.status === "computed" ? { ...result, status: "joined" } : result,
       );
     }
@@ -171,11 +206,17 @@ export class SourceVersionedSingleFlight<Key, Value> {
         : {}),
     });
 
+    const owner = new AbortController();
     let computeSucceeded = false;
     let inFlight!: InFlight<Value>;
     const promise = Promise.resolve()
-      .then(() => options.compute(previous))
+      .then(() => {
+        owner.signal.throwIfAborted();
+        return options.compute(previous, owner.signal);
+      })
       .then(async (value): Promise<SourceVersionedWorkResult<Value>> => {
+        owner.signal.throwIfAborted();
+        inFlight.computing = false;
         computeSucceeded = true;
         const shouldRetain = this.shouldRetain(value);
         if (await isStale()) {
@@ -222,6 +263,9 @@ export class SourceVersionedSingleFlight<Key, Value> {
         };
       })
       .catch(async (error: unknown) => {
+        inFlight.computing = false;
+        // Nobody is waiting, so this is neither a failure nor worth a fence.
+        if (owner.signal.aborted) throw error;
         this.failures += 1;
         // A failed read from an obsolete source says nothing about the current
         // source. Classify it exactly like a stale successful completion so a
@@ -242,9 +286,12 @@ export class SourceVersionedSingleFlight<Key, Value> {
       sourceVersion: options.sourceVersion,
       invalidationGeneration,
       promise,
+      owner,
+      waiters: 0,
+      computing: true,
     };
     entry.inFlights.add(inFlight);
-    return promise;
+    return this.waitFor(inFlight, options.signal);
   }
 
   /**
@@ -289,7 +336,9 @@ export class SourceVersionedSingleFlight<Key, Value> {
       cacheHits: this.cacheHits,
       acceptedPeeks: this.acceptedPeeks,
       joinedCalls: this.joinedCalls,
+      detachedWaiters: this.detachedWaiters,
       workStarts: this.workStarts,
+      stoppedWork: this.stoppedWork,
       staleCompletions: this.staleCompletions,
       unretainedCompletions: this.unretainedCompletions,
       failures: this.failures,
@@ -299,6 +348,42 @@ export class SourceVersionedSingleFlight<Key, Value> {
       retainedBytes: this.retainedBytes,
       inFlight,
     };
+  }
+
+  private waitFor(
+    inFlight: InFlight<Value>,
+    signal: AbortSignal | undefined,
+  ): Promise<SourceVersionedWorkResult<Value>> {
+    inFlight.waiters += 1;
+    if (!signal) return inFlight.promise;
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        this.detachedWaiters += 1;
+        inFlight.waiters -= 1;
+        if (
+          inFlight.waiters === 0 &&
+          inFlight.computing &&
+          this.lastWaiterPolicy === "stop-on-last-waiter"
+        ) {
+          this.stoppedWork += 1;
+          inFlight.owner.abort(signal.reason);
+        }
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", leave, { once: true });
+      // These handlers outlive a departed waiter, so work that fails after
+      // everyone left is not an unhandled rejection.
+      inFlight.promise.then(
+        (result) => {
+          signal.removeEventListener("abort", leave);
+          resolve(result);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", leave);
+          reject(error);
+        },
+      );
+    });
   }
 
   private getOrCreateEntry(key: Key): WorkEntry<Value> {

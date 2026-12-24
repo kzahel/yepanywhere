@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   SourceVersionedSingleFlight,
+  type LastWaiterPolicy,
   type SourceVersionedWorkResult,
 } from "../../src/lib/sourceVersionedSingleFlight.js";
 
@@ -452,5 +453,220 @@ describe("SourceVersionedSingleFlight", () => {
     });
     expect((await run("b", "unexpected")).status).toBe("hit");
     expect((await run("a", "rebuild")).status).toBe("computed");
+  });
+
+  describe("waiter interest", () => {
+    /** Work whose computations settle only when the test says so. */
+    function controlled(options?: {
+      lastWaiterPolicy?: LastWaiterPolicy;
+      shouldRetain?: () => boolean;
+    }) {
+      const work = new SourceVersionedSingleFlight<string, string>({
+        maxRetainedBytes: 1024,
+        estimateBytes: (value) => value.length,
+        ...options,
+      });
+      const computes: Array<
+        ReturnType<typeof deferred<string>> & { signal: AbortSignal }
+      > = [];
+      let currentVersion = "v1";
+      const run = (signal?: AbortSignal, sourceVersion = currentVersion) =>
+        work.run({
+          key: "session-1",
+          sourceVersion,
+          signal,
+          compute: (_previous, ownerSignal) => {
+            const gate = deferred<string>();
+            computes.push({ ...gate, signal: ownerSignal });
+            return gate.promise;
+          },
+          isCurrent: (version) => version === currentVersion,
+        });
+      return {
+        work,
+        computes,
+        run,
+        moveSource: (version: string) => {
+          currentVersion = version;
+        },
+      };
+    }
+    const stopping = {
+      lastWaiterPolicy: "stop-on-last-waiter",
+      shouldRetain: () => false,
+    } as const;
+
+    it("keeps computing for the waiter that stays", async () => {
+      const { work, computes, run } = controlled(stopping);
+      const leaving = new AbortController();
+      const left = run(leaving.signal);
+      const stayed = run(new AbortController().signal);
+      await Promise.resolve();
+
+      leaving.abort(new Error("navigated away"));
+      await expect(left).rejects.toThrow("navigated away");
+      expect(computes[0]?.signal.aborted).toBe(false);
+
+      computes[0]?.resolve("projection");
+      await expect(stayed).resolves.toMatchObject({
+        status: "joined",
+        value: "projection",
+      });
+      expect(computes).toHaveLength(1);
+      expect(work.getStats()).toMatchObject({
+        detachedWaiters: 1,
+        stoppedWork: 0,
+        inFlight: 0,
+      });
+    });
+
+    it("never stops work that a caller without a signal wants", async () => {
+      const { computes, run } = controlled(stopping);
+      const leaving = new AbortController();
+      const permanent = run();
+      const left = run(leaving.signal);
+      await Promise.resolve();
+      leaving.abort();
+      await expect(left).rejects.toBe(leaving.signal.reason);
+      expect(computes[0]?.signal.aborted).toBe(false);
+      computes[0]?.resolve("projection");
+      expect(successful(await permanent).value).toBe("projection");
+    });
+
+    it("stops for the last waiter and gives a newcomer its own work", async () => {
+      const { work, computes, run } = controlled(stopping);
+      const [first, second] = [new AbortController(), new AbortController()];
+      const left = [run(first.signal), run(second.signal)];
+      await Promise.resolve();
+      first.abort();
+      second.abort();
+      const outcomes = await Promise.allSettled(left);
+      expect(outcomes.map(({ status }) => status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+      expect(computes[0]?.signal.aborted).toBe(true);
+
+      const fresh = run(new AbortController().signal);
+      await Promise.resolve();
+      expect(computes).toHaveLength(2);
+      expect(computes[1]?.signal.aborted).toBe(false);
+      expect(work.getStats()).toMatchObject({ stoppedWork: 1, inFlight: 2 });
+
+      // The stopped computation ignored its signal and finished anyway.
+      computes[0]?.resolve("abandoned");
+      computes[1]?.resolve("fresh");
+      expect(await fresh).toMatchObject({ status: "computed", value: "fresh" });
+      await Promise.resolve();
+      expect(work.getStats()).toMatchObject({
+        failures: 0,
+        inFlight: 0,
+        trackedKeys: 0,
+      });
+    });
+
+    it("never retains what stopped work produced", async () => {
+      const { work, computes, run } = controlled({
+        lastWaiterPolicy: "stop-on-last-waiter",
+      });
+      const leaving = new AbortController();
+      const left = run(leaving.signal);
+      await Promise.resolve();
+      leaving.abort();
+      await expect(left).rejects.toBe(leaving.signal.reason);
+      computes[0]?.resolve("abandoned");
+      await new Promise(setImmediate);
+      expect(work.getAccepted("session-1")).toBeUndefined();
+      expect(work.getStats()).toMatchObject({ inFlight: 0, trackedKeys: 0 });
+    });
+
+    it("fences a newcomer's source version across a stopped generation", async () => {
+      const { computes, run, moveSource } = controlled(stopping);
+      const leaving = new AbortController();
+      const left = run(leaving.signal);
+      await Promise.resolve();
+      leaving.abort();
+      await expect(left).rejects.toBe(leaving.signal.reason);
+
+      const sameVersion = run(new AbortController().signal, "v1");
+      moveSource("v2");
+      const newVersion = run(new AbortController().signal, "v2");
+      await Promise.resolve();
+      expect(computes).toHaveLength(3);
+      computes[2]?.resolve("new");
+      computes[1]?.resolve("old");
+      computes[0]?.reject(new Error("stopped"));
+      expect(await newVersion).toMatchObject({ value: "new" });
+      expect((await sameVersion).status).toBe("stale");
+    });
+
+    it("finishes and retains abandoned work by default", async () => {
+      const { work, computes, run } = controlled();
+      const leaving = new AbortController();
+      const left = run(leaving.signal);
+      await Promise.resolve();
+      leaving.abort();
+      await expect(left).rejects.toBe(leaving.signal.reason);
+      expect(computes[0]?.signal.aborted).toBe(false);
+      computes[0]?.resolve("reusable");
+      await new Promise(setImmediate);
+      expect((await run()).status).toBe("hit");
+      expect(work.getStats()).toMatchObject({
+        detachedWaiters: 1,
+        stoppedWork: 0,
+        workStarts: 1,
+      });
+    });
+
+    it("starts nothing for a caller that has already left", async () => {
+      const { work, computes, run } = controlled(stopping);
+      await expect(run(AbortSignal.abort(new Error("gone")))).rejects.toThrow(
+        "gone",
+      );
+      expect(computes).toHaveLength(0);
+      expect(work.getStats()).toMatchObject({ workStarts: 0, trackedKeys: 0 });
+    });
+
+    it("removes its abort listener whether a waiter leaves or is served", async () => {
+      const { computes, run } = controlled(stopping);
+      const live = new Set<unknown>();
+      const observed = () => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const add = signal.addEventListener.bind(signal);
+        const remove = signal.removeEventListener.bind(signal);
+        signal.addEventListener = (type: string, listener: never) => {
+          const once = () => {
+            live.delete(listener);
+            (listener as () => void)();
+          };
+          live.add(listener);
+          wrapped.set(listener, once);
+          add(type, once, { once: true });
+        };
+        signal.removeEventListener = (type: string, listener: never) => {
+          live.delete(listener);
+          remove(type, wrapped.get(listener) ?? listener);
+        };
+        return controller;
+      };
+      const wrapped = new Map<unknown, () => void>();
+      const [served, leaving, failed] = [observed(), observed(), observed()];
+      const results = [run(served.signal), run(leaving.signal)];
+      await Promise.resolve();
+      expect(live.size).toBe(2);
+      leaving.abort();
+      expect(live.size).toBe(1);
+      computes[0]?.resolve("projection");
+      await Promise.allSettled(results);
+      expect(live.size).toBe(0);
+
+      const failing = run(failed.signal);
+      await Promise.resolve();
+      expect(live.size).toBe(1);
+      computes[1]?.reject(new Error("read failed"));
+      await expect(failing).rejects.toThrow("read failed");
+      expect(live.size).toBe(0);
+    });
   });
 });
