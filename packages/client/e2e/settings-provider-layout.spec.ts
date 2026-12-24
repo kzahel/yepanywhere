@@ -163,9 +163,11 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     const id = page.getByRole("textbox", { name: "Service id", exact: true });
     const idField = await id.elementHandle();
     await id.click();
+    const lineStartKey =
+      process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
     // Typing uppercase or punctuation inside an id normalizes in place without
     // jumping the caret to the end.
-    await page.keyboard.press("Home");
+    await page.keyboard.press(lineStartKey);
     await page.keyboard.press("ArrowRight");
     for (const key of ["G", "P", "U", "_"]) {
       await page.keyboard.press(key);
@@ -179,7 +181,7 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
     ).toEqual({ start: 5, end: 5 });
     // Replacing a letter with its own uppercase keeps the caret in place even
     // though the normalized value matches the previous draft state.
-    await page.keyboard.press("Home");
+    await page.keyboard.press(lineStartKey);
     await page.keyboard.press("Shift+ArrowRight");
     await page.keyboard.press("L");
     await page.keyboard.press("x");
