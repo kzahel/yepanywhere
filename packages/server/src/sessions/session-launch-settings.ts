@@ -169,11 +169,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
     sourceMetadata: SessionMetadata | undefined;
     sourceProvider: ProviderName;
     providerName: ProviderName;
-    /**
-     * @deprecated Ignored. Kept only for the callers in `routes/sessions.ts`;
-     * see gaps/sessions-route-passes-ignored-compact-models.md.
-     */
-    sourceModels?: (string | undefined)[];
     sandboxLevel: SessionSandboxLevel;
     sandboxNetworkFirewall: boolean;
     /**

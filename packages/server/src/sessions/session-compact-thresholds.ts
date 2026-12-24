@@ -37,11 +37,6 @@ export function resolveCompactModelSettings(
   options: {
     provider?: ProviderName;
     yaModelId?: string;
-    /**
-     * @deprecated Ignored. Kept only for the callers in `routes/sessions.ts`;
-     * see gaps/sessions-route-passes-ignored-compact-models.md.
-     */
-    modelCandidates?: (string | undefined)[];
   },
 ): Pick<
   ModelSettings,

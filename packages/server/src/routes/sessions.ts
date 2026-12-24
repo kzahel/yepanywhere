@@ -1969,7 +1969,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       sourceMetadata: originalMetadata,
       sourceProvider,
       providerName,
-      sourceModels: [oldProcess?.resolvedModel, sourceSession.model],
       sandboxLevel: restartSandboxLevel,
       sandboxNetworkFirewall: restartSandboxNetworkFirewall,
       request: {
@@ -2334,7 +2333,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
         sourceProvider,
         providerName:
           (launchBody.provider as ProviderName | undefined) ?? sourceProvider,
-        sourceModels: [oldProcess?.resolvedModel, sourceSession.model],
         sandboxLevel: sandbox.level,
         sandboxNetworkFirewall: sandbox.networkFirewall,
         instructionUsername: actingUsername(c),
@@ -3964,7 +3962,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
               ...resolveCompactModelSettings(deps, {
                 provider: providerName,
                 yaModelId: requestedModel,
-                modelCandidates: [requestedModel],
               }),
             },
           );
@@ -4434,7 +4431,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     const compactSettings = resolveCompactModelSettings(deps, {
       provider: requestedProvider,
       yaModelId,
-      modelCandidates: [yaModelId, process.resolvedModel, process.model],
     });
 
     // Use queueMessageToSession which handles thinking mode changes
