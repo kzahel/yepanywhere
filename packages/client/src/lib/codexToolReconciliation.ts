@@ -20,10 +20,13 @@ import { wasLoadedTrimmed } from "./sessionDetail/trimmedBodyMerge";
 const CODEX_TOOL_CORRELATION_WINDOW_MS = 10_000;
 
 /**
- * The server stamps a live call when it handles the event, so a short command
- * can seem to start just after its saved copy ended.
+ * The server stamps a live call when it handles the event, so a live time can
+ * be this much later than the saved one of the same run.
  */
 const LIVE_STAMP_LAG_MS = 1_000;
+
+/** Ends this close are one moment. A native capture had them 1 ms apart. */
+const SAME_END_MS = 50;
 
 /** What a call ran, in a form its live and its saved copy share. */
 interface ToolSemantics {
@@ -300,10 +303,11 @@ function mergeCanonicalMessage(existing: Message, incoming: Message): Message {
  *
  * A stream can replay a call whose saved copy was trimmed, when the window was
  * read long after the stream opened. Such a pair must also show that it is one
- * run: the saved call was running when the live one started, and of several
- * such saved calls without a live copy it is the one that ended closest to it.
- * These are times the server and Codex wrote on one machine; the browser's
- * clock and arrival times play no part.
+ * run: the saved call was running when the live one started, and it is the only
+ * such saved call, or the only one that can have ended when the live one did.
+ * Otherwise both rows stay, since a second row is better than another run's
+ * output. These are times the server and Codex wrote on one machine; the
+ * browser's clock and arrival times play no part.
  */
 export function reconcileCodexToolMessages(messages: Message[]): Message[] {
   const { candidates, settledCallIds, resultTimes } =
@@ -339,9 +343,8 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
 
   const startDelta = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
     Math.abs(live.timestampMs - durable.timestampMs);
-  const mayBeCopies = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
+  const isSameCommand = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
     live.metadata.turnId === durable.metadata.turnId &&
-    startDelta(live, durable) <= CODEX_TOOL_CORRELATION_WINDOW_MS &&
     ranTheSame(durable, live);
   const endedBefore = (durable: ToolUseCandidate, live: ToolUseCandidate) =>
     (resultTimes.get(durable.toolUseId) ?? Number.POSITIVE_INFINITY) +
@@ -353,26 +356,43 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     live: ToolUseCandidate,
   ) => durable.timestampMs <= live.timestampMs && !endedBefore(durable, live);
   /**
-   * Starts cannot tell parallel runs of one command apart: a live start lags its
-   * saved one, by 186 ms in a native capture, while the ends were 1 ms apart.
+   * A pair of a settled call was made by the rule below. Any other pair only
+   * took the nearest start, so its live copy can belong to a parallel run.
    */
-  const endDelta = (live: ToolUseCandidate, durable: ToolUseCandidate) =>
-    Math.abs(
-      (resultTimes.get(live.toolUseId) ?? Number.NaN) -
-        (resultTimes.get(durable.toolUseId) ?? Number.POSITIVE_INFINITY),
-    );
-  const isSettledRunOf = (durable: ToolUseCandidate, live: ToolUseCandidate) =>
-    resultTimes.has(durable.toolUseId) &&
-    wasRunningAtStart(durable, live) &&
-    durableCandidates.every(
+  const hasProvenCopy = (durable: ToolUseCandidate) =>
+    durableToLive.has(durable.toolUseId) &&
+    settledCallIds.has(durable.toolUseId);
+  const isSettledRunOf = (
+    durable: ToolUseCandidate,
+    live: ToolUseCandidate,
+  ) => {
+    if (
+      !resultTimes.has(durable.toolUseId) ||
+      !wasRunningAtStart(durable, live)
+    )
+      return false;
+    // However far apart the starts are: this one may have waited for approval.
+    const rivals = durableCandidates.filter(
       (other) =>
-        other === durable ||
-        durableToLive.has(other.toolUseId) ||
-        !wasRunningAtStart(other, live) ||
-        !mayBeCopies(live, other) ||
-        // Never true before the live run has ended.
-        endDelta(live, durable) <= endDelta(live, other),
+        other !== durable &&
+        !hasProvenCopy(other) &&
+        wasRunningAtStart(other, live) &&
+        isSameCommand(live, other),
     );
+    if (rivals.length === 0) return true;
+    // Starts cannot tell parallel runs apart, as a live start lags its saved
+    // one by more than they differ. Ends can, unless Codex saved them together.
+    const endLag = (saved: ToolUseCandidate) =>
+      (resultTimes.get(live.toolUseId) ?? Number.NaN) -
+      (resultTimes.get(saved.toolUseId) ?? Number.POSITIVE_INFINITY);
+    return (
+      Math.abs(endLag(durable)) <= SAME_END_MS &&
+      rivals.every(
+        (rival) =>
+          endLag(rival) < -SAME_END_MS || endLag(rival) > LIVE_STAMP_LAG_MS,
+      )
+    );
+  };
 
   const matchedLiveIds = new Set(liveToDurable.keys());
   for (const durable of durableCandidates) {
@@ -382,9 +402,10 @@ export function reconcileCodexToolMessages(messages: Message[]): Message[] {
     let bestDeltaMs = Number.POSITIVE_INFINITY;
     for (const live of liveCandidates) {
       if (matchedLiveIds.has(live.metadata.itemId)) continue;
-      if (!mayBeCopies(live, durable)) continue;
-      if (settled && !isSettledRunOf(durable, live)) continue;
       const deltaMs = startDelta(live, durable);
+      if (deltaMs > CODEX_TOOL_CORRELATION_WINDOW_MS) continue;
+      if (!isSameCommand(live, durable)) continue;
+      if (settled && !isSettledRunOf(durable, live)) continue;
       if (deltaMs < bestDeltaMs) {
         best = live;
         bestDeltaMs = deltaMs;

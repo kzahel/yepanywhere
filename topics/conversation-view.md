@@ -369,21 +369,26 @@ A message without its body carries `_bodyTrimmed`. The client then guarantees:
   hydration or the window being replaced is never overwritten by a trimmed one,
   while the durable row still supplies metadata. A streaming partial, or a live
   copy with different blocks, does not count as complete.
-- **One run of a call has one row, however late its window was read.** The
-  server keeps the [live edge](#what-the-server-sends) whole, so live and saved
-  copies of a call normally meet complete, and the ordinary reconciliation of
-  each provider applies. When a read is answered minutes after the stream
-  opened, the stream can already have replayed a Codex call that arrives
-  trimmed, under another ID. The two then become one complete row with the saved
-  ID if their own records show one run:
+- **A late window does not show one run of a call twice, or another run's
+  output.** The server keeps the [live edge](#what-the-server-sends) whole, so
+  live and saved copies of a call normally meet complete, and the ordinary
+  reconciliation of each provider applies. When a read is answered minutes after
+  the stream opened, the stream can already have replayed a Codex call that
+  arrives trimmed, under another ID. The two then become one complete row with
+  the saved ID if their own records show one run:
   - the same turn, tool and input, as far as trimming kept it;
   - the saved call started first, by at most 10 seconds, and had not ended when
     the live one started (one second is allowed for event handling);
-  - of several saved calls that fit and have no live copy yet, it is the one that
-    ended closest to the live call, which must then have ended too.
+  - if the turn was running the same command more than once at that moment, both
+    copies ended within 50 ms of each other, and no other of those runs can have
+    ended then. A run whose own live copy is already proven no longer counts.
 
-  A row completed since it was loaded trimmed follows the same rule. Any other
-  live call that looks like a trimmed one is another run and keeps its own row.
+  Codex often saves the results of parallel calls together. Identical runs are
+  then indistinguishable, and each live copy keeps its own row beside the saved
+  ones: a repeated row is preferred to a wrong output
+  ([gap](../gaps/codex-repeated-command-merges-into-saved-run.md)). A row
+  completed since it was loaded trimmed follows the same rule. Any other live
+  call that looks like a trimmed one is another run and keeps its own row.
   The times compared are those the server and Codex wrote on the server's
   machine, never the browser's clock, and no request is added. The input is
   compared as it is between complete copies, so commands that already show twice

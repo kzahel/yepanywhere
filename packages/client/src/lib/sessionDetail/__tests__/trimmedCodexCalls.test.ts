@@ -348,6 +348,98 @@ describe("Codex calls whose live and saved IDs differ", () => {
       },
     );
 
+    // Runs whose recorded times do not say which is which:
+    // [saved start, live start, saved end, live end].
+    const unclearRuns = {
+      "Codex saved both results 1 ms apart": [
+        [70, 70.186, 80, 80],
+        [70.1, 70.286, 80.001, 72],
+      ],
+      "Codex saved both results at once": [
+        [70, 70.186, 75, 75],
+        [70.1, 70.286, 75, 74.9],
+      ],
+      "the server handled both ends as late as the runs were apart": [
+        [70, 70.186, 75, 75.1],
+        [70.1, 70.286, 75.1, 75.2],
+      ],
+      "the first started too long after it was saved to be its copy": [
+        [59, 70.186, 75, 75],
+        [70.1, 70.286, 75, 75],
+      ],
+    } as const;
+    const arrivals = {
+      "one after the other": [0, 1, 2, 3],
+      reversed: [2, 3, 0, 1],
+      interleaved: [0, 2, 1, 3],
+    };
+    /** Only the output of the first run is long enough to be trimmed. */
+    const withShortB = (rows: Message[]) =>
+      rows.map((row) =>
+        JSON.parse(
+          JSON.stringify(row).replace(longText("B-out"), "short B-out"),
+        ),
+      ) as Message[];
+    it.each([
+      ...Object.entries(unclearRuns).flatMap(([name, runs]) =>
+        Object.entries(arrivals).map(([order, at]) => ({
+          name,
+          runs,
+          order,
+          at,
+          shortB: false,
+        })),
+      ),
+      ...Object.entries(arrivals).map(([order, at]) => ({
+        name: "only the first was trimmed",
+        runs: [
+          [70, 70.186, 75, 75],
+          [70.1, 70.286, 75.1, 75.1],
+        ] as const,
+        order,
+        at,
+        shortB: true,
+      })),
+    ])(
+      "never shows one run's output as another's when $name ($order)",
+      async ({ runs: [a, b], at, shortB }) => {
+        const size = shortB ? withShortB : (rows: Message[]) => rows;
+        const saved = size([
+          ...command("call_A", "make check", "A-out", a[0], a[2]),
+          ...command("call_B", "make check", "B-out", b[0], b[2]),
+        ]).sort((x, y) =>
+          String(x.timestamp).localeCompare(String(y.timestamp)),
+        );
+        const live = size([
+          ...command("exec-A", "make check", "A-out", a[1], a[3]),
+          ...command("exec-B", "make check", "B-out", b[1], b[3]),
+        ]);
+        const session = await load(
+          [...saved, ...goingOn],
+          true,
+          replayed(at.map((index) => live[index] as Message)),
+        );
+        const pending = session.detail.hydration.hydrateLoaded();
+        await flush();
+        session.server.hydrations[0]?.answer();
+        expect(await pending).toBe(true);
+
+        const output = { A: "A-out-399", B: shortB ? "short B" : "B-out-399" };
+        const shown = session.ids().filter((id) => id.endsWith("-result"));
+        expect(shown).toEqual(
+          expect.arrayContaining(["call_A-result", "call_B-result"]),
+        );
+        for (const id of shown)
+          expect(JSON.stringify(outputOf(session.row(id))), id).toContain(
+            output[id.includes("A") ? "A" : "B"],
+          );
+        if (!shortB)
+          expect(shown).toEqual(
+            expect.arrayContaining(["exec-A-result", "exec-B-result"]),
+          );
+      },
+    );
+
     it.each(["before", "during", "after"])(
       "pairs a copy that arrives %s hydration",
       async (arrival) => {
