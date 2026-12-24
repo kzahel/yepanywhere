@@ -11,6 +11,7 @@ import {
 } from "@yep-anywhere/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { useSecondNow } from "../hooks/useRelativeNow";
 import { type MessageKey, useI18n } from "../i18n";
 import type { Project } from "../types";
 import { ProjectQueueAttachmentEditor } from "./ProjectQueueAttachmentEditor";
@@ -515,13 +516,13 @@ export function ProjectQueueSection({
 }: ProjectQueueSectionProps) {
   const { t } = useI18n();
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const highlightedItemRef = useRef<HTMLLIElement | null>(null);
   const projectById = new Map(projects.map((project) => [project.id, project]));
   const itemGroups = groupProjectQueueItems(items, projectById, t);
   const recoveredGroups = groupRecoveredSessionQueues(recoveredSessionQueues);
   const recoveredCount = recoveredSessionQueues.length;
   const hasProjectQueueItems = items.length > 0;
+  const nowMs = useSecondNow(hasProjectQueueItems);
   const hasContent = hasProjectQueueItems || recoveredCount > 0;
   const highlightedItemIndex = highlightedItemId
     ? items.findIndex((item) => item.id === highlightedItemId)
@@ -547,12 +548,6 @@ export function ProjectQueueSection({
       behavior: "smooth",
     });
   }, [highlightedItemId, highlightedItemIndex]);
-
-  useEffect(() => {
-    if (!hasProjectQueueItems) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasProjectQueueItems]);
 
   if (!hasContent && !error) return null;
 

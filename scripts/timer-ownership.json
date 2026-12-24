@@ -7,35 +7,10 @@
       "kind": "poll",
       "stops": "Video-health and adaptive-bitrate checks for one mounted stream; each effect's cleanup clears its interval."
     },
-    "packages/client/src/components/ExternalSessionWarning.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while the banner is visible; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/components/ForkSummaryDisplayObject.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while the summary is generating; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/components/HostedRouterControls.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Pairing countdown while a pairing is pending; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/components/PendingToolWarning.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while the warning is mounted; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
     "packages/client/src/components/ProcessingIndicator.tsx": {
       "count": 1,
       "kind": "clock",
       "stops": "Quiet-time tick while a turn is processing and the indicator is in the viewport; the effect cleanup clears it."
-    },
-    "packages/client/src/components/ProjectQueueSection.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Countdown tick while the project queue has items; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
     },
     "packages/client/src/components/RemoteAccessSetup.tsx": {
       "count": 1,
@@ -47,25 +22,10 @@
       "kind": "clock",
       "stops": "Auto-send countdown while the tab is visible and a send time is pending; clears itself at the send time and in the effect cleanup."
     },
-    "packages/client/src/components/TemplateCreationProgress.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while template creation is active; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
     "packages/client/src/extension/sidepanel/SidePanel.tsx": {
       "count": 1,
       "kind": "poll",
       "stops": "Side-panel refresh while mounted, skipped when hidden; the effect cleanup clears it."
-    },
-    "packages/client/src/hooks/useBrowserDebugLease.ts": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Lease countdown while the debug lease is active; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/hooks/useFileActivity.ts": {
-      "count": 1,
-      "kind": "poll",
-      "stops": "Reads the activity bus connection flag each second while enabled, for want of a disconnect event; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
     },
     "packages/client/src/hooks/useGitStatus.ts": {
       "count": 1,
@@ -85,7 +45,7 @@
     "packages/client/src/hooks/useRelativeNow.ts": {
       "count": 2,
       "kind": "clock",
-      "stops": "The shared clocks: a minute clock that runs only while it has subscribers, and a per-caller interval cleared on unmount."
+      "stops": "The shared second and minute clocks, each running only while it has subscribers, and a per-caller interval cleared on unmount."
     },
     "packages/client/src/hooks/useSession.ts": {
       "count": 1,

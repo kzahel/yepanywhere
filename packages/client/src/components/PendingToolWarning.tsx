@@ -1,7 +1,7 @@
 import chromeExternalSessionWarningStyles from "./ExternalSessionWarning.module.css";
 import styles from "./PendingToolWarning.module.css";
-import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
+import { useSecondNow } from "../hooks/useRelativeNow";
 import { useTheme } from "../hooks/useTheme";
 import { toolRegistry } from "./renderers/tools";
 import { RiskAffordance } from "./RiskAffordance";
@@ -32,25 +32,11 @@ export function PendingToolWarning({
 }) {
   const { t } = useI18n();
   const { theme } = useTheme();
-  const [nowTick, setNowTick] = useState(() => Date.now());
-
-  // Tick the elapsed counter each second; resync on focus/visibility so a
-  // throttled background tab snaps to the right value when the user returns.
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
-    const resync = () => setNowTick(Date.now());
-    document.addEventListener("visibilitychange", resync);
-    window.addEventListener("focus", resync);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", resync);
-      window.removeEventListener("focus", resync);
-    };
-  }, []);
+  const nowMs = useSecondNow();
 
   const elapsedSeconds =
     pendingSinceMs != null && Number.isFinite(pendingSinceMs)
-      ? Math.max(0, Math.floor((nowTick - pendingSinceMs) / 1000))
+      ? Math.max(0, Math.floor((nowMs - pendingSinceMs) / 1000))
       : null;
   // Past this, a parked prompt is less likely than an abandoned call, so the
   // copy switches from "waiting" to the "may have been discarded" framing.

@@ -1,13 +1,8 @@
-import {
-  useCallback,
-  useEffect,
-  useReducer,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { browserDebugLeaseController } from "../lib/browserDebugLease";
+import { useSecondNow } from "./useRelativeNow";
 
 export function useBrowserDebugLease() {
-  const [, tickCountdown] = useReducer((value: number) => value + 1, 0);
   const snapshot = useSyncExternalStore(
     browserDebugLeaseController.subscribe,
     browserDebugLeaseController.getSnapshot,
@@ -34,11 +29,8 @@ export function useBrowserDebugLease() {
     void browserDebugLeaseController.reconcilePersistedLease();
   }, []);
 
-  useEffect(() => {
-    if (snapshot.phase !== "active") return;
-    const interval = window.setInterval(tickCountdown, 1_000);
-    return () => window.clearInterval(interval);
-  }, [snapshot.phase]);
+  // Re-render each second so the countdown and performance summary stay live.
+  useSecondNow(snapshot.phase === "active");
 
   const performanceSummary =
     snapshot.phase === "active"

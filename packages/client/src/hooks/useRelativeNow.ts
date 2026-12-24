@@ -13,36 +13,84 @@ export function useRelativeNow(intervalMs = 30 * 1000): number {
   return nowMs;
 }
 
-const MINUTE_MS = 60 * 1000;
-const minuteListeners = new Set<() => void>();
-let minuteNow = Date.now();
-let minuteTimer: number | undefined;
+/**
+ * One timer for every subscriber, running only while there are any. Shared
+ * ticks also land in one React batch, where private intervals drift out of
+ * phase and wake the page separately.
+ */
+function createSharedClock(periodMs: number) {
+  const listeners = new Set<() => void>();
+  let nowMs = Date.now();
+  let timer: number | undefined;
 
-function subscribeMinute(listener: () => void) {
-  minuteListeners.add(listener);
-  if (minuteTimer === undefined) {
-    // The clock stops while nothing listens; resume from the current time.
-    minuteNow = Date.now();
-    minuteTimer = window.setInterval(() => {
-      minuteNow = Date.now();
-      for (const notify of minuteListeners) notify();
-    }, MINUTE_MS);
-  }
-  return () => {
-    minuteListeners.delete(listener);
-    if (minuteListeners.size === 0 && minuteTimer !== undefined) {
-      window.clearInterval(minuteTimer);
-      minuteTimer = undefined;
-    }
+  const isStale = () => Math.abs(Date.now() - nowMs) >= periodMs;
+  const tick = () => {
+    nowMs = Date.now();
+    for (const notify of listeners) notify();
+  };
+  // Browsers throttle timers in a hidden tab; catch up as the reader returns.
+  const resync = () => {
+    if (isStale()) tick();
+  };
+
+  return {
+    getNow: () => {
+      // A stopped clock has nobody to notify, so a first render reads the
+      // current time. Within one period the snapshot stays stable for React.
+      if (timer === undefined && isStale()) nowMs = Date.now();
+      return nowMs;
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      if (timer === undefined) {
+        nowMs = Date.now();
+        timer = window.setInterval(tick, periodMs);
+        document.addEventListener("visibilitychange", resync);
+        window.addEventListener("focus", resync);
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0 || timer === undefined) return;
+        window.clearInterval(timer);
+        timer = undefined;
+        document.removeEventListener("visibilitychange", resync);
+        window.removeEventListener("focus", resync);
+      };
+    },
   };
 }
 
-const getMinuteNow = () => minuteNow;
+const minuteClock = createSharedClock(60 * 1000);
+const secondClock = createSharedClock(1000);
+const subscribeNothing = () => () => {};
 
 /**
  * The current time, refreshed each minute by one timer shared by every
  * subscriber, for components mounted many times over (one per list row).
  */
 export function useMinuteNow(): number {
-  return useSyncExternalStore(subscribeMinute, getMinuteNow);
+  return useSyncExternalStore(
+    minuteClock.subscribe,
+    minuteClock.getNow,
+    minuteClock.getNow,
+  );
 }
+
+/**
+ * The current time, refreshed each second by one shared timer. Call it in the
+ * component that renders the time, and pass `false` while no time is shown;
+ * the value is then unspecified and holds no timer.
+ */
+export function useSecondNow(enabled = true): number {
+  return useSyncExternalStore(
+    enabled ? secondClock.subscribe : subscribeNothing,
+    secondClock.getNow,
+    secondClock.getNow,
+  );
+}
+
+/**
+ * Run `listener` on each tick of the shared second clock, for an owner that
+ * must stop or freeze its reading at a moment of its own choosing.
+ */
+export const subscribeSecond = secondClock.subscribe;

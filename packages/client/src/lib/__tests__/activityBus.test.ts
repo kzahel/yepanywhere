@@ -124,6 +124,10 @@ describe("activityBus source streams", () => {
     const transport = new FakeSourceTransport();
     const onReconnect = vi.fn();
     activityBus.on("reconnect", onReconnect);
+    const connectionChanges: boolean[] = [];
+    const stopObserving = activityBus.subscribeConnected(() =>
+      connectionChanges.push(activityBus.connected),
+    );
 
     const release = activityBus.retainCurrentSourceStream(
       "source-a",
@@ -153,6 +157,8 @@ describe("activityBus source streams", () => {
     expect(activityBus.connected).toBe(true);
 
     release();
+    stopObserving();
+    expect(connectionChanges).toEqual([true, false, true, false]);
   });
 
   it("forwards session ID remaps from the source stream", () => {

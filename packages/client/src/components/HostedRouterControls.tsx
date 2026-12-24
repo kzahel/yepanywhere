@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AgentAuthRouterStatus } from "@yep-anywhere/shared";
 import { api } from "../api/client";
 import { hostedRouterApi } from "../api/hostedRouter";
+import { subscribeSecond } from "../hooks/useRelativeNow";
 import { useI18n } from "../i18n";
 import { Button, buttonClassName } from "./ui/Button";
 import { Field, TextInput } from "./ui/Field";
@@ -29,12 +30,12 @@ export function HostedRouterControls({
   useEffect(() => {
     if (!expiresAt || status.pairingExpired) return;
     setNow(Date.now());
-    const timer = setInterval(() => {
+    const stop = subscribeSecond(() => {
       const current = Date.now();
       setNow(current);
-      if (current >= expiresAt) clearInterval(timer);
-    }, 1000);
-    return () => clearInterval(timer);
+      if (current >= expiresAt) stop();
+    });
+    return stop;
   }, [expiresAt, status.pairingExpired]);
   const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const expired = status.pairingExpired || (pairing && seconds === 0);

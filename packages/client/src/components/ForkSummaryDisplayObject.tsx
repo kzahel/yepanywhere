@@ -1,6 +1,6 @@
 import styles from "./ForkSummaryDisplayObject.module.css";
 import type { ForkSummaryTranscriptDisplayObject } from "@yep-anywhere/shared";
-import { useEffect, useState } from "react";
+import { useSecondNow } from "../hooks/useRelativeNow";
 import { useI18n } from "../i18n";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
@@ -27,14 +27,7 @@ export function ForkSummaryDisplayObject({
   onFollow: () => void;
 }) {
   const { t } = useI18n();
-  const [now, setNow] = useState(() => Date.now());
-
-  // Tick the elapsed clock while generating.
-  useEffect(() => {
-    if (object.status !== "generating") return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [object.status]);
+  const nowMs = useSecondNow(object.status === "generating");
 
   if (object.status === "generating") {
     return (
@@ -56,7 +49,7 @@ export function ForkSummaryDisplayObject({
           className={styles.forkSummaryDisplayObjectElapsed}
           data-fork-summary-display-object-elapsed
         >
-          {formatElapsed(now - Date.parse(object.createdAt))}
+          {formatElapsed(nowMs - Date.parse(object.createdAt))}
         </span>
         <Checkbox
           className={styles.forkSummaryDisplayObjectAutoopen}

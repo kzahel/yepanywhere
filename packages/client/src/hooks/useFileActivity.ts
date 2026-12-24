@@ -26,7 +26,7 @@ export type {
 } from "../lib/activityBus";
 
 interface UseFileActivityOptions {
-  /** Whether this consumer should retain bus listeners and its connection poll. */
+  /** Whether this consumer should retain bus listeners. */
   enabled?: boolean;
   /** Maximum number of events to keep in buffer (default: 500) */
   maxEvents?: number;
@@ -81,7 +81,6 @@ export function useFileActivity(options: UseFileActivityOptions = {}) {
 
   // Local state for this hook instance
   const [events, setEvents] = useState<FileChangeEvent[]>([]);
-  const [connected, setConnected] = useState(activityBus.connected);
   const [paused, setPaused] = useState(false);
 
   // Use refs to avoid stale closures in callbacks
@@ -165,10 +164,8 @@ export function useFileActivity(options: UseFileActivityOptions = {}) {
       }),
     );
 
-    // Reconnect - update connected state and call callback
     unsubscribers.push(
       activityBus.on("reconnect", () => {
-        setConnected(true);
         onReconnectRef.current?.();
       }),
     );
@@ -185,18 +182,6 @@ export function useFileActivity(options: UseFileActivityOptions = {}) {
         unsub();
       }
     };
-  }, [enabled]);
-
-  // Sync connected state with bus (for initial render and disconnects)
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const checkConnection = () => {
-      setConnected(activityBus.connected);
-    };
-
-    // Check periodically since we don't have a disconnect event
-    const interval = setInterval(checkConnection, 1000);
-    return () => clearInterval(interval);
   }, [enabled]);
 
   const clearEvents = useCallback(() => {
@@ -234,7 +219,6 @@ export function useFileActivity(options: UseFileActivityOptions = {}) {
 
   return {
     events,
-    connected,
     paused,
     connect,
     disconnect,

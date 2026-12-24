@@ -80,7 +80,8 @@ file in `scripts/timer-ownership.json`:
   belongs to a process-wide owner with a fixed cadence, or to a client-held
   resource that stops when its last holder leaves. Join an existing owner
   before adding one: `lib/processIdleSweep.ts` for server idle release,
-  `hooks/useRelativeNow.ts` for client clocks.
+  `hooks/useRelativeNow.ts` for client clocks (`useSecondNow`,
+  `useMinuteNow`, each one timer however many components show a time).
 - **Zero-delay** (`setTimeout` with no delay or a literal `0`): the timer waits
   for something it does not name. Act on the event, promise or layout pass
   that makes the work ready. The recorded entries are browser event-order

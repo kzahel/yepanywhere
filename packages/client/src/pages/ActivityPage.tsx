@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "../components/ui/Button";
 import { TextInput } from "../components/ui/Field";
+import { useActivityStreamConnected } from "../hooks/useActivityStreamConnected";
 import {
   type FileChangeEvent,
   type FileType,
@@ -87,8 +88,10 @@ export function ActivityPage() {
   const { t } = useI18n();
   const [pathFilter, setPathFilter] = useState("");
   const [typeFilters, setTypeFilters] = useState<Set<FileType>>(new Set());
-  const { events, connected, paused, clearEvents, togglePause } =
-    useFileActivity({ bufferEvents: true });
+  const { events, paused, clearEvents, togglePause } = useFileActivity({
+    bufferEvents: true,
+  });
+  const connected = useActivityStreamConnected();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const isAtBottomRef = useRef(true);

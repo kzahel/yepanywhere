@@ -1,5 +1,6 @@
 import styles from "./ExternalSessionWarning.module.css";
 import { useEffect, useRef, useState } from "react";
+import { useSecondNow } from "../hooks/useRelativeNow";
 import { useI18n } from "../i18n";
 import { RiskAffordance } from "./RiskAffordance";
 import { Banner } from "./ui/Banner";
@@ -27,7 +28,7 @@ export function ExternalSessionWarning({
   const active = !readOnly && status.owner === "external";
   const { t } = useI18n();
   const [visible, setVisible] = useState(active);
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const nowMs = useSecondNow(visible);
   // When the external warning first appeared (the precipitating event).
   const detectedAtRef = useRef<number | null>(active ? Date.now() : null);
 
@@ -36,7 +37,6 @@ export function ExternalSessionWarning({
     if (active) {
       if (!visible) {
         detectedAtRef.current = Date.now();
-        setNowTick(Date.now());
         setVisible(true);
       }
       return;
@@ -59,26 +59,11 @@ export function ExternalSessionWarning({
     };
   }, [active, visible]);
 
-  // Tick the elapsed counter while visible. Recompute on focus/visibility so a
-  // throttled background tab snaps to the right value when the user returns.
-  useEffect(() => {
-    if (!visible) return;
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
-    const resync = () => setNowTick(Date.now());
-    document.addEventListener("visibilitychange", resync);
-    window.addEventListener("focus", resync);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", resync);
-      window.removeEventListener("focus", resync);
-    };
-  }, [visible]);
-
   if (!visible || readOnly) return null;
 
   const detectedAt = detectedAtRef.current;
   const elapsedSeconds = detectedAt
-    ? Math.max(0, Math.floor((nowTick - detectedAt) / 1000))
+    ? Math.max(0, Math.floor((nowMs - detectedAt) / 1000))
     : 0;
 
   return (

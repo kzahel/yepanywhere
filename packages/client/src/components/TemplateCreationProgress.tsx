@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { TemplateCreationOperation } from "../api/projectTemplatesClient";
+import { subscribeSecond } from "../hooks/useRelativeNow";
 import { useI18n } from "../i18n";
 import styles from "./TemplateCreationProgress.module.css";
 import { Banner } from "./ui/Banner";
@@ -30,11 +31,9 @@ export function TemplateCreationProgress({
     .at(-1);
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(
-      () => setElapsed(Math.floor((Date.now() - began.current) / 1000)),
-      1000,
+    return subscribeSecond(() =>
+      setElapsed(Math.floor((Date.now() - began.current) / 1000)),
     );
-    return () => clearInterval(timer);
   }, [active]);
   return (
     <div className={styles.progress}>

@@ -59,7 +59,7 @@ import { useRenderedTranscriptMessages } from "../hooks/useRenderedTranscriptMes
 import { useMessageListIsearch } from "../hooks/useMessageListIsearch";
 import { useSearchMatchHighlight } from "../hooks/useSearchMatchHighlight";
 import { useMessageListSelectionQuote } from "../hooks/useMessageListSelectionQuote";
-import { useRelativeNow } from "../hooks/useRelativeNow";
+import { useRelativeNow, useSecondNow } from "../hooks/useRelativeNow";
 import { useRecentProjectPathLinks } from "../hooks/useRecentProjectPathLinks";
 import { useTranscriptRenderWindow } from "../hooks/useTranscriptRenderWindow";
 import { useTranscriptDragSelection } from "../hooks/useTranscriptDragSelection";
@@ -974,7 +974,7 @@ function ClearloopCountdown({
   progress: SessionQueuedClearloopProgress;
 }) {
   const { t } = useI18n();
-  const nowMs = useRelativeNow(1000);
+  const nowMs = useSecondNow();
   const quietSinceMs = progress.quietSince
     ? Date.parse(progress.quietSince)
     : Number.NaN;

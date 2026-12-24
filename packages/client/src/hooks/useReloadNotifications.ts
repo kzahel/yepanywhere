@@ -26,6 +26,7 @@ import {
   subscribeRestartSafety,
 } from "../lib/devReloadStatusStore";
 import { buildFrontendReloadUrl } from "../lib/frontendReload";
+import { useActivityStreamConnected } from "./useActivityStreamConnected";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
 export {
@@ -53,14 +54,6 @@ export interface PendingReloads {
  */
 const RELOAD_STATUS_REVALIDATE_EVENTS = ["reconnect", "refresh"] as const;
 const RELOAD_STATUS_DEBOUNCE_MS = 0;
-
-function subscribeActivityConnected(listener: () => void): () => void {
-  return activityBus.subscribeConnected(listener);
-}
-
-function getActivityConnected(): boolean {
-  return activityBus.connected;
-}
 
 export function getVisibleReloadBanners(
   isManualReloadMode: boolean,
@@ -191,11 +184,7 @@ export function useReloadNotifications() {
     readRestartSafety,
     readRestartSafety,
   );
-  const connected = useSyncExternalStore(
-    subscribeActivityConnected,
-    getActivityConnected,
-    getActivityConnected,
-  );
+  const connected = useActivityStreamConnected();
 
   useRetainedClientQuery({
     sourceKey,
