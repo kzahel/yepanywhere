@@ -14,10 +14,10 @@ import { AuthService } from "../../src/auth/AuthService.js";
 import { LimitedUsersService } from "../../src/auth/LimitedUsersService.js";
 import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
+import type { WSAdapter } from "../../src/routes/ws-relay-connection-state.js";
 import {
   createConnectionState,
   handleRequest,
-  type WSAdapter,
 } from "../../src/routes/ws-relay-handlers.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { seedTestCatalog } from "../utils/session-catalog.js";

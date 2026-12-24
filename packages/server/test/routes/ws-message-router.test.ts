@@ -11,10 +11,8 @@ import {
   decodeFrameToParsedMessage,
   routeClientMessageSafely,
 } from "../../src/routes/ws-message-router.js";
-import {
-  createConnectionState,
-  type SendFn,
-} from "../../src/routes/ws-relay-handlers.js";
+import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
+import { createConnectionState } from "../../src/routes/ws-relay-handlers.js";
 
 function createMockWs() {
   return {

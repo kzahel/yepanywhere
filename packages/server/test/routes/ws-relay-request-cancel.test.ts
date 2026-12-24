@@ -26,9 +26,9 @@ import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
 import { readLocatedMedia } from "../../src/media/media-index-extraction.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createMediaGalleryRoutes } from "../../src/routes/media-gallery.js";
+import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
 import {
   type RelayHandlerDeps,
-  type SendFn,
   cleanupConnectionState,
   createConnectionState,
   handleMessage,

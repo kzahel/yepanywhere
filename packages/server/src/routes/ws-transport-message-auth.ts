@@ -5,7 +5,10 @@ import {
   isSequencedEncryptedPayload,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
-import type { ConnectionState, WSAdapter } from "./ws-relay-handlers.js";
+import type {
+  ConnectionState,
+  WSAdapter,
+} from "./ws-relay-connection-state.js";
 import {
   hasEstablishedSrpTransport,
   shouldMarkInternalWsAuthenticated,

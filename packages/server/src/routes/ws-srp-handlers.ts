@@ -23,7 +23,10 @@ import type {
   RemoteSessionService,
 } from "../remote-access/index.js";
 import type { SecurityClientService } from "../services/SecurityClientService.js";
-import type { ConnectionState, WSAdapter } from "./ws-relay-handlers.js";
+import type {
+  ConnectionState,
+  WSAdapter,
+} from "./ws-relay-connection-state.js";
 import {
   hasEstablishedSrpTransport,
   isSrpProofPending,

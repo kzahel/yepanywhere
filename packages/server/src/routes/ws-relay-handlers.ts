@@ -14,19 +14,11 @@ import * as responsePolicy from "./ws-stream-policy.js";
 import { randomUUID } from "node:crypto";
 import type { HttpBindings } from "@hono/node-server";
 import type {
-  BinaryFormatValue,
-  CapabilityBitset,
   GitWorktreeCoverage,
-  OriginMetadata,
   RelayRequest,
-  RelayUploadError,
   RelaySpeechEvent,
   RelaySubscribe,
-  RelayStagedUploadStart,
   RelayUnsubscribe,
-  RelayUploadChunk,
-  RelayUploadEnd,
-  RelayUploadStart,
   RemoteClientMessage,
   UrlProjectId,
   YepMessage,
@@ -39,8 +31,6 @@ import {
   TRANSPORT_CHUNK_PAYLOAD_MAX_BYTES,
   TRANSPORT_REASSEMBLY_MAX_BYTES,
   TransportChunkError,
-  UploadChunkError,
-  decodeUploadChunkPayload,
   encodeJsonBytesFrame,
   encodeJsonFrame,
   encodeResponseChunkPayload,
@@ -57,7 +47,6 @@ import {
   encryptBytesToBinaryEnvelopeWithCompression,
   encryptToBinaryEnvelopeWithCompression,
 } from "../crypto/index.js";
-import type { SrpServerSession } from "../crypto/index.js";
 import type { DeviceBridgeService } from "../device/DeviceBridgeService.js";
 import { getLogger } from "../logging/logger.js";
 import type { ProjectGlossarySubscriptionManager } from "../projects/projectGlossarySubscriptionManager.js";
@@ -100,9 +89,26 @@ import {
   type SpeechWsData,
 } from "./speech.js";
 import {
+  type HandleMessageOptions,
   decodeFrameToParsedMessage,
   routeClientMessageSafely,
 } from "./ws-message-router.js";
+import type {
+  ConnectionState,
+  RelayResponseStreamState,
+  RequestResponseFrameMode,
+  SendFn,
+  ValidatedJsonRelayResponse,
+  WSAdapter,
+} from "./ws-relay-connection-state.js";
+import {
+  type RelayUploadState,
+  handleBinaryUploadChunk,
+  handleStagedUploadStart,
+  handleUploadChunk,
+  handleUploadEnd,
+  handleUploadStart,
+} from "./ws-relay-uploads.js";
 import {
   abortRelayRequests,
   cancelRelayRequest,
@@ -129,14 +135,11 @@ import {
 } from "./ws-access-target.js";
 import { limitedIdentityForConnection } from "./ws-connection-identity.js";
 import {
-  type WsTransportAuthState,
   hasEstablishedSrpTransport,
   tryLockWsConnectionMode,
 } from "./ws-transport-auth.js";
 import { parseApplicationClientMessage } from "./ws-transport-message-auth.js";
 
-/** Progress report interval in bytes (64KB) */
-const PROGRESS_INTERVAL = 64 * 1024;
 export const LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES =
   PUBLIC_SHARE_RELAY_LIMIT_BYTES;
 export { LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES };
@@ -157,182 +160,6 @@ function parseRelayJsonBody(
   } catch {
     return { valid: false };
   }
-}
-
-interface SrpTokenBucket {
-  capacity: number;
-  refillPerMs: number;
-  tokens: number;
-  lastRefillAt: number;
-}
-
-interface SrpLimiterState {
-  helloBucket: SrpTokenBucket;
-  blockedUntil: number;
-  failedProofCount: number;
-}
-
-interface SrpConnectionLimiterState extends SrpLimiterState {
-  handshakeTimeout: ReturnType<typeof setTimeout> | null;
-}
-
-/** Per-connection state for secure connections */
-export interface ConnectionState extends WsTransportAuthState {
-  /** Process-unique id used to bind audit clients and active socket teardown. */
-  connectionId: string;
-  /** SRP session during handshake */
-  srpSession: SrpServerSession | null;
-  srpHandshakeCurrent?: () => boolean;
-  /** Long-lived base key derived from SRP/session key for resume proofs. */
-  baseSessionKey: Uint8Array | null;
-  /**
-   * Whether this authenticated connection must use encrypted envelopes.
-   * Set for SRP-authenticated connections; false for trusted local cookie auth.
-   */
-  requiresEncryptedMessages: boolean;
-  /** Username if authenticated */
-  username: string | null;
-  /**
-   * Limited username on the cookie session that upgraded a trusted-local
-   * socket, bound once at upgrade; null for the superuser or an SRP socket.
-   */
-  directLoginUsername: string | null;
-  /** Persistent session ID for resumption (set after successful auth) */
-  sessionId: string | null;
-  /** Transport nonce retained for the lifetime of an established SRP socket. */
-  transportNonce: string | null;
-  /** Whether this SRP socket used a full password proof or resume proof. */
-  authenticationMethod: "srp-full" | "srp-resume" | null;
-  /** Whether the client reached this YA server directly or through the relay. */
-  transport: "direct" | "relay";
-  /** Direct TCP peer address; absent for relay-mediated phone/browser peers. */
-  peerAddress: string | null;
-  /** Whether client sent binary frames (respond with binary if true) - Phase 0 */
-  useBinaryFrames: boolean;
-  /** Client's supported binary formats (Phase 3 capabilities) - defaults to [0x01] */
-  supportedFormats: Set<BinaryFormatValue>;
-  /** Client build version learned from the first application notification. */
-  clientVersion: string | null;
-  /** Explicit client capability IDs not implied by clientVersion. */
-  clientCapabilityBits: CapabilityBitset;
-  /** Browser profile ID from SRP hello (for session tracking) */
-  browserProfileId: string | null;
-  /** Origin metadata from SRP hello (for session tracking) */
-  originMetadata: OriginMetadata | null;
-  /** Pending one-time challenge for session resume (if any) */
-  pendingResumeChallenge: {
-    nonce: string;
-    clientNonce: string;
-    sessionId: string;
-    username: string;
-    issuedAt: number;
-  } | null;
-  /** SRP rate-limit and handshake timeout state */
-  srpLimiter: SrpConnectionLimiterState;
-  /** Next sequence number for encrypted messages sent to the peer */
-  nextOutboundSeq: number;
-  /** Next identifier for a complete binary message split across transport chunks. */
-  nextOutboundChunkMessageId: number;
-  lastInboundSeq: number | null;
-  /** One browser-tab registration shared by this socket's activity streams. */
-  browserTabConnection: {
-    browserProfileId: string;
-    connectionId: number;
-    activitySubscriptionCount: number;
-  } | null;
-  /** The sole unauthenticated public-share request allowed on this socket. */
-  preauthPublicShareRequest: {
-    requestId: string;
-    controller: AbortController;
-  } | null;
-  cleanupStarted: boolean;
-  outbound?: RelayOutboundScheduler;
-  /** Streamed response bodies in flight, by request id. */
-  responseStreams: Map<string, RelayResponseStreamState>;
-  /** Unacknowledged bytes across native connection-window streams, including tails. */
-  responseStreamBytes: number;
-  responseStreamWaiters: RelayResponseStreamState[];
-  responseStreamBorrowers: Set<RelayResponseStreamState>;
-}
-
-/** A streamed response body's position in the client's send window. */
-interface RelayResponseStreamState {
-  /** Total body bytes the client reports having consumed. */
-  ackedBytes: number;
-  sentBytes: number;
-  connectionWindow: boolean;
-  ended: boolean;
-  receiptTimer: ReturnType<typeof setTimeout> | null;
-  receiptExpired: () => void;
-  /** Set when the client cancels or the connection closes. */
-  cancelled: boolean;
-  /** Resumes a sender waiting for the window to open. */
-  wake: (() => void) | null;
-  /** Cancels a pending body read when the client leaves during a quiet part. */
-  cancelRead: () => Promise<void>;
-}
-
-/** Tracks an active upload over WebSocket relay */
-export interface RelayUploadState {
-  /** Client-provided upload ID */
-  clientUploadId: string;
-  /** Upload storage backend */
-  uploadKind: "session" | "draft-staging";
-  stagingService?: AttachmentStagingService;
-  /** Server-generated upload ID from UploadManager */
-  serverUploadId: string;
-  /** Expected total size */
-  expectedSize: number;
-  /** Bytes received (for offset validation) */
-  bytesReceived: number;
-  /** Last progress report sent */
-  lastProgressReport: number;
-  /** Pending chunk write promises (awaited before completing upload) */
-  pendingWrites: Promise<void>[];
-}
-
-/**
- * Adapter interface for WebSocket send/close operations.
- * Both Hono's WSContext and raw ws.WebSocket can be adapted to this interface.
- * Note: Hono's WSContext.send uses Uint8Array<ArrayBuffer> (not ArrayBufferLike)
- */
-export interface WSAdapter {
-  isOpen?(): boolean;
-  bufferedAmount?(): number;
-  send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void;
-  close(code?: number, reason?: string): void;
-}
-
-/**
- * Encryption-aware send function type.
- * Created per-connection, captures connection state for automatic encryption.
- */
-type RequestResponseFrameMode =
-  | { kind: "plaintext"; useBinaryFrames: boolean }
-  | { kind: "srp_encrypted" };
-
-interface ValidatedJsonRelayResponse {
-  type: "response";
-  id: string;
-  status: number;
-  headers?: Record<string, string>;
-  bodyBytes: Uint8Array;
-  bodyText: string;
-}
-
-export interface SendFn {
-  (msg: YepMessage, frameMode?: RequestResponseFrameMode): void;
-  /** Internal fast path; the public relay message shape stays unchanged. */
-  sendValidatedJsonResponse?: (
-    response: ValidatedJsonRelayResponse,
-    frameMode?: RequestResponseFrameMode,
-  ) => void;
-  /**
-   * Accepts raw body bytes for scheduled encryption and send. Returns false
-   * if the socket is closed or an immediate send fails.
-   * Available only on an encrypted connection.
-   */
-  sendResponseChunk?: (requestId: string, bytes: Uint8Array) => boolean;
 }
 
 export interface RelayResponseSerializationStats {
@@ -368,27 +195,6 @@ export const __relayResponseSerializationTest = {
     }
   },
 };
-
-function relayUploadErrorCode(error: unknown): string | undefined {
-  if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOSPC") {
-    return "DISK_FULL";
-  }
-  return undefined;
-}
-
-function relayUploadError(
-  uploadId: string,
-  error: string,
-  cause: unknown,
-): RelayUploadError {
-  const code = relayUploadErrorCode(cause);
-  return {
-    type: "upload_error",
-    uploadId,
-    error,
-    ...(code ? { code } : {}),
-  };
-}
 
 /**
  * Dependencies for relay handlers.
@@ -2146,413 +1952,6 @@ export function handleUnsubscribe(
     subscriptions.delete(subscriptionId);
     getLogger().debug(`[WS Relay] Unsubscribed (${subscriptionId})`);
   }
-}
-
-async function writeRelayUploadChunk(
-  state: RelayUploadState,
-  chunk: Buffer,
-  uploadManager: UploadManager,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<number> {
-  if (state.uploadKind === "draft-staging") {
-    attachmentStagingService = state.stagingService ?? attachmentStagingService;
-    if (!attachmentStagingService) {
-      throw new Error("Attachment staging is unavailable");
-    }
-    return attachmentStagingService.writeChunk(state.serverUploadId, chunk);
-  }
-
-  return uploadManager.writeChunk(state.serverUploadId, chunk);
-}
-
-async function cancelRelayUpload(
-  state: RelayUploadState,
-  uploadManager: UploadManager,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<void> {
-  if (state.uploadKind === "draft-staging") {
-    await (state.stagingService ?? attachmentStagingService)?.cancelUpload(
-      state.serverUploadId,
-    );
-    return;
-  }
-
-  await uploadManager.cancelUpload(state.serverUploadId);
-}
-
-/**
- * Handle upload_start message.
- */
-async function handleUploadStart(
-  uploads: Map<string, RelayUploadState>,
-  msg: RelayUploadStart,
-  send: SendFn,
-  uploadManager: UploadManager,
-): Promise<void> {
-  const {
-    uploadId,
-    projectId,
-    sessionId,
-    filename,
-    size,
-    mimeType,
-    width,
-    height,
-  } = msg;
-
-  if (uploads.has(uploadId)) {
-    send({
-      type: "upload_error",
-      uploadId,
-      error: "Upload ID already in use",
-    });
-    return;
-  }
-
-  try {
-    const { uploadId: serverUploadId } = await uploadManager.startUpload(
-      projectId,
-      sessionId,
-      filename,
-      size,
-      mimeType,
-      undefined,
-      width !== undefined && height !== undefined
-        ? { width, height }
-        : undefined,
-    );
-
-    uploads.set(uploadId, {
-      clientUploadId: uploadId,
-      uploadKind: "session",
-      serverUploadId,
-      expectedSize: size,
-      bytesReceived: 0,
-      lastProgressReport: 0,
-      pendingWrites: [],
-    });
-
-    send({ type: "upload_progress", uploadId, bytesReceived: 0 });
-
-    console.log(
-      `[WS Relay] Upload started: ${uploadId} (${filename}, ${size} bytes)`,
-    );
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to start upload";
-    send(relayUploadError(uploadId, message, err));
-  }
-}
-
-/**
- * Handle staged_upload_start message.
- */
-export async function handleStagedUploadStart(
-  uploads: Map<string, RelayUploadState>,
-  msg: RelayStagedUploadStart,
-  send: SendFn,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<void> {
-  const { uploadId, batchId, filename, size, mimeType, width, height } = msg;
-
-  if (uploads.has(uploadId)) {
-    send({
-      type: "upload_error",
-      uploadId,
-      error: "Upload ID already in use",
-    });
-    return;
-  }
-
-  if (!attachmentStagingService) {
-    send({
-      type: "upload_error",
-      uploadId,
-      error: "Attachment staging is unavailable",
-    });
-    return;
-  }
-
-  try {
-    const { uploadId: serverUploadId } =
-      await attachmentStagingService.startDraftUpload({
-        batchId,
-        originalName: filename,
-        size,
-        mimeType,
-        ...(width !== undefined ? { width } : {}),
-        ...(height !== undefined ? { height } : {}),
-      });
-
-    uploads.set(uploadId, {
-      clientUploadId: uploadId,
-      uploadKind: "draft-staging",
-      stagingService: attachmentStagingService,
-      serverUploadId,
-      expectedSize: size,
-      bytesReceived: 0,
-      lastProgressReport: 0,
-      pendingWrites: [],
-    });
-
-    send({ type: "upload_progress", uploadId, bytesReceived: 0 });
-
-    console.log(
-      `[WS Relay] Staged upload started: ${uploadId} (${filename}, ${size} bytes)`,
-    );
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to start staged upload";
-    send(relayUploadError(uploadId, message, err));
-  }
-}
-
-/**
- * Handle upload_chunk message.
- */
-export async function handleUploadChunk(
-  uploads: Map<string, RelayUploadState>,
-  msg: RelayUploadChunk,
-  send: SendFn,
-  uploadManager: UploadManager,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<void> {
-  const { uploadId, offset, data } = msg;
-
-  const state = uploads.get(uploadId);
-  if (!state) {
-    send({ type: "upload_error", uploadId, error: "Upload not found" });
-    return;
-  }
-
-  if (offset !== state.bytesReceived) {
-    send({
-      type: "upload_error",
-      uploadId,
-      error: `Invalid offset: expected ${state.bytesReceived}, got ${offset}`,
-    });
-    return;
-  }
-
-  // Track this write so handleUploadEnd can wait for it
-  let writeResolve!: () => void;
-  const writeTracker = new Promise<void>((resolve) => {
-    writeResolve = resolve;
-  });
-  state.pendingWrites.push(writeTracker);
-
-  try {
-    const chunk = Buffer.from(data, "base64");
-    const bytesReceived = await writeRelayUploadChunk(
-      state,
-      chunk,
-      uploadManager,
-      attachmentStagingService,
-    );
-
-    state.bytesReceived = bytesReceived;
-
-    if (
-      bytesReceived - state.lastProgressReport >= PROGRESS_INTERVAL ||
-      bytesReceived === state.expectedSize
-    ) {
-      send({ type: "upload_progress", uploadId, bytesReceived });
-      state.lastProgressReport = bytesReceived;
-    }
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to write chunk";
-    send(relayUploadError(uploadId, message, err));
-    uploads.delete(uploadId);
-    try {
-      await cancelRelayUpload(state, uploadManager, attachmentStagingService);
-    } catch {
-      // Ignore cleanup errors
-    }
-  } finally {
-    writeResolve?.();
-  }
-}
-
-/**
- * Handle binary upload chunk (format 0x02).
- * Payload format: [16 bytes UUID][8 bytes offset big-endian][chunk data]
- */
-async function handleBinaryUploadChunk(
-  uploads: Map<string, RelayUploadState>,
-  payload: Uint8Array,
-  send: SendFn,
-  uploadManager: UploadManager,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<void> {
-  let uploadId: string;
-  let offset: number;
-  let data: Uint8Array;
-  try {
-    ({ uploadId, offset, data } = decodeUploadChunkPayload(payload));
-  } catch (e) {
-    const message =
-      e instanceof UploadChunkError
-        ? `Invalid upload chunk: ${e.message}`
-        : "Invalid binary upload chunk format";
-    console.warn(`[WS Relay] ${message}`, e);
-    send({
-      type: "response",
-      id: "binary-upload-error",
-      status: 400,
-      body: { error: message },
-    });
-    return;
-  }
-
-  const state = uploads.get(uploadId);
-  if (!state) {
-    send({ type: "upload_error", uploadId, error: "Upload not found" });
-    return;
-  }
-
-  if (offset !== state.bytesReceived) {
-    send({
-      type: "upload_error",
-      uploadId,
-      error: `Invalid offset: expected ${state.bytesReceived}, got ${offset}`,
-    });
-    return;
-  }
-
-  // Track this write so handleUploadEnd can wait for it
-  let writeResolve!: () => void;
-  const writeTracker = new Promise<void>((resolve) => {
-    writeResolve = resolve;
-  });
-  state.pendingWrites.push(writeTracker);
-
-  try {
-    const bytesReceived = await writeRelayUploadChunk(
-      state,
-      Buffer.from(data),
-      uploadManager,
-      attachmentStagingService,
-    );
-
-    state.bytesReceived = bytesReceived;
-
-    if (
-      bytesReceived - state.lastProgressReport >= PROGRESS_INTERVAL ||
-      bytesReceived === state.expectedSize
-    ) {
-      send({ type: "upload_progress", uploadId, bytesReceived });
-      state.lastProgressReport = bytesReceived;
-    }
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to write chunk";
-    send(relayUploadError(uploadId, message, err));
-    uploads.delete(uploadId);
-    try {
-      await cancelRelayUpload(state, uploadManager, attachmentStagingService);
-    } catch {
-      // Ignore cleanup errors
-    }
-  } finally {
-    writeResolve?.();
-  }
-}
-
-/**
- * Handle upload_end message.
- */
-export async function handleUploadEnd(
-  uploads: Map<string, RelayUploadState>,
-  msg: RelayUploadEnd,
-  send: SendFn,
-  uploadManager: UploadManager,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<void> {
-  const { uploadId } = msg;
-
-  const state = uploads.get(uploadId);
-  if (!state) {
-    send({ type: "upload_error", uploadId, error: "Upload not found" });
-    return;
-  }
-
-  // Wait for any pending chunk writes to complete before finalizing
-  await Promise.all(state.pendingWrites);
-
-  try {
-    if (state.uploadKind === "draft-staging") {
-      attachmentStagingService =
-        state.stagingService ?? attachmentStagingService;
-      if (!attachmentStagingService) {
-        throw new Error("Attachment staging is unavailable");
-      }
-      const stagedRef = await attachmentStagingService.completeUpload(
-        state.serverUploadId,
-      );
-      uploads.delete(uploadId);
-      send({
-        type: "upload_complete",
-        uploadId,
-        stagedRef,
-        batchId: stagedRef.batchId,
-      });
-      getLogger().debug(
-        `[WS Relay] Staged upload complete: ${uploadId} (${stagedRef.size} bytes)`,
-      );
-      return;
-    }
-
-    const file = await uploadManager.completeUpload(state.serverUploadId);
-    uploads.delete(uploadId);
-    send({ type: "upload_complete", uploadId, file });
-    getLogger().debug(
-      `[WS Relay] Upload complete: ${uploadId} (${file.size} bytes)`,
-    );
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to complete upload";
-    send(relayUploadError(uploadId, message, err));
-    uploads.delete(uploadId);
-    try {
-      await cancelRelayUpload(state, uploadManager, attachmentStagingService);
-    } catch {
-      // Ignore cleanup errors
-    }
-  }
-}
-
-/**
- * Clean up all active uploads for a connection.
- */
-export async function cleanupUploads(
-  uploads: Map<string, RelayUploadState>,
-  uploadManager: UploadManager,
-  attachmentStagingService?: AttachmentStagingService,
-): Promise<void> {
-  for (const [clientId, state] of uploads) {
-    try {
-      await cancelRelayUpload(state, uploadManager, attachmentStagingService);
-      console.log(`[WS Relay] Cancelled upload on disconnect: ${clientId}`);
-    } catch (err) {
-      console.error(`[WS Relay] Error cancelling upload ${clientId}:`, err);
-    }
-  }
-  uploads.clear();
-}
-
-/**
- * Options for handleMessage that differ between direct and relay connections.
- */
-export interface HandleMessageOptions {
-  /**
-   * Whether the message was received as a binary frame.
-   * If provided, this takes precedence over isBinaryData() check.
-   * Required for raw ws connections where all data arrives as Buffers.
-   */
-  isBinary?: boolean;
-  /** Per-connection relayed speech session holder. */
-  speechSessionRef?: { current: SpeechWebSocketSession | null };
 }
 
 function isSrpControlAttempt(parsed: unknown): parsed is {

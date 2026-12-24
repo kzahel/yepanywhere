@@ -280,6 +280,8 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.8c | Done 2026-12-24 | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
 | 1.8d | Done 2026-12-24 | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
 | 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
+| 1.9 | In progress 2026-12-24 | `routes/ws-relay-handlers.ts` relay domains | The file joins three relay domains (uploads, streamed responses, subscriptions) to message dispatch, HTTP-over-relay requests and the encrypted send path. Move the three domains out in the sub-slices below; the rest stays. | Tripwire matrix: transport row. Doc 057 is complete, so no transport series is in flight. Framing, acknowledgement windows, deadlines and error strings are frozen. Tier 2 plus the full relay and transport test files. |
+| 1.9a | Done 2026-12-24 | Connection types and uploads | Move the per-connection state and send types into `ws-relay-connection-state.ts`, and the upload messages into `ws-relay-uploads.ts`. | The types come first so that no extracted module, and no existing `ws-*` module, imports the hub. |
 
 ## Phase 2: Client Page And Component Boundaries
 
@@ -495,6 +497,42 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.9a — Relay Connection Types And Uploads (Landed 2026-12-24, this commit)
+
+Moved:
+- `ConnectionState`, its SRP limiter types, `RelayResponseStreamState`,
+  `WSAdapter`, `RequestResponseFrameMode`, `ValidatedJsonRelayResponse` and
+  `SendFn` -> new `packages/server/src/routes/ws-relay-connection-state.ts`,
+  which holds types only.
+- `RelayUploadState`, `PROGRESS_INTERVAL`, `relayUploadErrorCode`,
+  `relayUploadError`, `writeRelayUploadChunk`, `cancelRelayUpload`,
+  `handleUploadStart`, `handleStagedUploadStart`, `handleUploadChunk`,
+  `handleBinaryUploadChunk`, `handleUploadEnd` and `cleanupUploads` -> new
+  `packages/server/src/routes/ws-relay-uploads.ts`.
+- `HandleMessageOptions` -> `ws-message-router.ts`, whose frame decoder takes
+  it. The hub already imported the router, and this was the router's last
+  import back.
+Signature conversions (closure -> parameter):
+- None.
+Behavior changes:
+- None. Five `ws-*` modules had type-only imports of the hub, which made
+  import cycles with it; they now import the types module.
+Verification:
+- Tier 1: shared build; server `tsc --noEmit`; exact-file format;
+  `git diff --check`; every top-level block compared as an exact substring of
+  the old file, and the old and new line sets compared as equal; no import
+  cycle among the relay modules, counting type-only imports; the `ws-*` route
+  tests, collection relay, public shares, limited-user SRP hello, session
+  access and session identity tests: 34 files, 251 passed.
+- Tier 2: every root `pnpm lint` step, `pnpm format:check` and
+  `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` and the client E2E gate run once for
+  slices 1.9a-1.9c before they merge.
+- `ws-relay-handlers.ts` 2,934 -> 2,333 lines.
+Follow-ups recorded:
+- `ws-message-router.ts` still receives `handleBinaryUploadChunk` through its
+  dependency object. It could import the uploads module directly.
 
 ### Slice 1.5b — Mode, Process And Input Routes (Landed 2026-12-24, this commit)
 

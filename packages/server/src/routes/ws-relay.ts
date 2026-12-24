@@ -27,19 +27,20 @@ import {
   deriveWsConnectionPolicy,
   isPolicyTrustedWithoutSrp,
 } from "./ws-auth-policy.js";
+import type {
+  ConnectionState,
+  WSAdapter,
+} from "./ws-relay-connection-state.js";
 import {
-  type ConnectionState,
   type RelayHandlerDeps,
-  type RelayUploadState,
-  type WSAdapter,
   cleanupConnectionState,
   cleanupDeviceSessions,
   cleanupSubscriptions,
-  cleanupUploads,
   createConnectionState,
   createSendFn,
   handleMessage,
 } from "./ws-relay-handlers.js";
+import { type RelayUploadState, cleanupUploads } from "./ws-relay-uploads.js";
 import {
   listenerPathFromIncoming,
   recordWsConnectionPath,

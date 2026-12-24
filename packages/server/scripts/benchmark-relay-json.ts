@@ -4,10 +4,10 @@ import {
   decompressGzip,
   decryptBinaryEnvelopeRaw,
 } from "../src/crypto/index.js";
+import type { WSAdapter } from "../src/routes/ws-relay-connection-state.js";
 import {
   createConnectionState,
   createSendFn,
-  type WSAdapter,
 } from "../src/routes/ws-relay-handlers.js";
 import {
   readHostCapacity,

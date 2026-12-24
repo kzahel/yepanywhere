@@ -1,4 +1,4 @@
-import type { ConnectionState } from "./ws-relay-handlers.js";
+import type { ConnectionState } from "./ws-relay-connection-state.js";
 import { shouldMarkInternalWsAuthenticated } from "./ws-transport-auth.js";
 
 const MAX_ACTIVE_REQUESTS = 256;

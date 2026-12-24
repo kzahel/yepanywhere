@@ -16,11 +16,11 @@ import type { UploadManager } from "../uploads/manager.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type {
   ConnectionState,
-  HandleMessageOptions,
-  RelayUploadState,
   SendFn,
   WSAdapter,
-} from "./ws-relay-handlers.js";
+} from "./ws-relay-connection-state.js";
+import type { RelayUploadState } from "./ws-relay-uploads.js";
+import type { SpeechWebSocketSession } from "./speech.js";
 import { isRelayRequestCancelId } from "./ws-relay-request-cancel.js";
 import { hasEstablishedSrpTransport } from "./ws-transport-auth.js";
 import {
@@ -28,6 +28,20 @@ import {
   rejectPlaintextBinaryWhenEncryptedRequired,
   unwrapSequencedClientMessage,
 } from "./ws-transport-message-auth.js";
+
+/**
+ * Options for handleMessage that differ between direct and relay connections.
+ */
+export interface HandleMessageOptions {
+  /**
+   * Whether the message was received as a binary frame.
+   * If provided, this takes precedence over isBinaryData() check.
+   * Required for raw ws connections where all data arrives as Buffers.
+   */
+  isBinary?: boolean;
+  /** Per-connection relayed speech session holder. */
+  speechSessionRef?: { current: SpeechWebSocketSession | null };
+}
 
 interface DecodeFrameDeps {
   uploads: Map<string, RelayUploadState>;

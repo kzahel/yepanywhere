@@ -12,8 +12,8 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decryptBinaryEnvelopeRaw } from "../../src/crypto/index.js";
 import { getLogger } from "../../src/logging/logger.js";
+import type { ConnectionState } from "../../src/routes/ws-relay-connection-state.js";
 import {
-  type ConnectionState,
   RELAY_BINARY_RESPONSE_MAX_BYTES,
   cleanupConnectionState,
   createConnectionState,

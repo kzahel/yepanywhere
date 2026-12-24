@@ -1,4 +1,4 @@
-import type { ConnectionState } from "./ws-relay-handlers.js";
+import type { ConnectionState } from "./ws-relay-connection-state.js";
 import { hasEstablishedSrpTransport } from "./ws-transport-auth.js";
 
 /**

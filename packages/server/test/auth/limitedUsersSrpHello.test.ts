@@ -6,7 +6,7 @@ import {
   resetSrpUsernameLimitersForTest,
   srpUsernameLimiterCountForTest,
 } from "../../src/routes/ws-srp-handlers.js";
-import type { WSAdapter } from "../../src/routes/ws-relay-handlers.js";
+import type { WSAdapter } from "../../src/routes/ws-relay-connection-state.js";
 
 /**
  * topics/limited-users.md § Delivery v1 — Login, switching, and logout.
