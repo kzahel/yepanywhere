@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,12 +9,12 @@ const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-const budgetRelativePath = "scripts/source-file-budgets.json";
-const budgetPath = path.join(repoRoot, budgetRelativePath);
 
-// Fixed here rather than in the budget file, so raising it is a reviewed code
-// change instead of a one-number JSON edit that would disable the ceiling.
 const THRESHOLD_LINES = 1500;
+// A file over the threshold may grow only to the next multiple of this above
+// its length at the base revision. Growth within a step never moves the limit,
+// so limits need no committed record and only ever fall.
+const STEP_LINES = 100;
 // `:(glob)` keeps `*` from crossing `/`, so only direct package source roots
 // (`packages/<name>/src/**`) are in scope, not nested trees such as
 // `packages/android/app/src` or a vendored `.../library/src`.
@@ -22,43 +22,37 @@ const SOURCE_PATHSPEC = ":(glob)packages/*/src/**";
 const SOURCE_EXTENSION = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const EXCLUDED_SOURCE =
   /(?:\/__tests__\/|\/test\/|\/tests\/|\/generated\/|\.test\.|\.spec\.|\.test-support\.|\.d\.ts$)/;
-const MIN_REASON_LENGTH = 20;
+// The reason is required, so an exception explains itself where it applies.
+const EXCEPTION = /^\/\/ source-size-limit: (\d+) (\S.{19,})$/m;
 
 function usage() {
   console.log(`Usage: node scripts/check-source-file-budgets.mjs [options]
 
 Options:
-  --record       Lower budgets to current line counts and retire entries for
-                 files now at or under ${THRESHOLD_LINES} lines. Never raises.
-  --list         Print every budgeted file with its current count and budget.
-  --base <rev>   Compare budget raises against <rev> instead of HEAD. CI passes
-                 the pull request base or the pre-push commit. Also read from
-                 SOURCE_BUDGET_BASE. An unavailable base fails the check.
+  --list         Print every file over ${THRESHOLD_LINES} lines with its count and limit.
+  --base <rev>   Measure growth from <rev>. CI passes the pull request base or
+                 the pre-push commit. Also read from SOURCE_BUDGET_BASE.
+                 Defaults to where HEAD left origin/main, else HEAD. An
+                 unavailable base fails the check.
   -h, --help     Show help.
 
-The check rejects:
-  - growth of a budgeted production source file above its maxLines;
-  - a production source file over ${THRESHOLD_LINES} lines with no budget entry;
-  - a budget raised above, or added since, the base revision without a
-    matching "raise" record;
-  - a stale or malformed budget entry.
+A production source file may not exceed ${THRESHOLD_LINES} lines, or, if it already did at
+the base, the next multiple of ${STEP_LINES} above its length there. A
+maintainer-approved exception is a line comment in the file:
 
-Read topics/typescript-module-boundary-refactor.md#growth-guard before
-editing ${budgetRelativePath}.
+  // source-size-limit: 1700 <why no extraction could offset this>
+
+Read topics/typescript-module-boundary-refactor.md#growth-guard before adding one.
 `);
 }
 
 function parseArgs(argv) {
-  const options = { record: false, list: false, base: undefined };
+  const options = { list: false, base: undefined };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "-h" || arg === "--help") {
       usage();
       process.exit(0);
-    }
-    if (arg === "--record") {
-      options.record = true;
-      continue;
     }
     if (arg === "--list") {
       options.list = true;
@@ -120,9 +114,9 @@ function lineCount(text) {
   return newlines + (text.endsWith("\n") ? 0 : 1);
 }
 
-async function readCount(file) {
+async function readSource(file) {
   try {
-    return lineCount(await readFile(path.join(repoRoot, file), "utf8"));
+    return await readFile(path.join(repoRoot, file), "utf8");
   } catch (error) {
     // A deleted-but-still-indexed file is not a source file any more.
     if (error?.code === "ENOENT") return undefined;
@@ -130,162 +124,95 @@ async function readCount(file) {
   }
 }
 
-/**
- * Budgets at the comparison revision. `introduced` means the revision predates
- * the budget file, so the entries being added are the baseline itself.
- */
-function readBaseBudgets(baseOption) {
-  const rev = baseOption ?? "HEAD";
-  if (!gitSucceeds(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`])) {
-    if (baseOption !== undefined) {
+function resolveBase(baseOption) {
+  if (baseOption !== undefined) {
+    if (
+      !gitSucceeds([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `${baseOption}^{commit}`,
+      ])
+    ) {
       throw new Error(
-        `base revision ${rev} is not available; fetch it before running the check`,
+        `base revision ${baseOption} is not available; fetch it before running the check`,
       );
     }
-    // A repository with no commits yet has nothing to compare against.
-    return { rev, files: {}, introduced: true };
+    return baseOption;
   }
-  if (!gitSucceeds(["cat-file", "-e", `${rev}:${budgetRelativePath}`])) {
-    return { rev, files: {}, introduced: true };
-  }
-  const parsed = JSON.parse(git(["show", `${rev}:${budgetRelativePath}`]));
-  return { rev, files: parsed.files ?? {}, introduced: false };
+  // Unpublished commits count as growth, so several cannot each add a step.
+  return gitSucceeds(["merge-base", "HEAD", "origin/main"])
+    ? git(["merge-base", "HEAD", "origin/main"]).trim()
+    : "HEAD";
 }
 
-function hasRaiseRecord(entry, from) {
-  const raise = entry.raise;
-  return (
-    raise !== null &&
-    typeof raise === "object" &&
-    raise.from === from &&
-    typeof raise.reason === "string" &&
-    raise.reason.trim().length >= MIN_REASON_LENGTH
-  );
+/** Line counts of these files at `rev`; a file absent there has none. */
+function countsAt(rev, files) {
+  const counts = new Map();
+  for (const file of files) {
+    if (gitSucceeds(["cat-file", "-e", `${rev}:${file}`]))
+      counts.set(file, lineCount(git(["show", `${rev}:${file}`])));
+  }
+  return counts;
 }
 
 const options = parseArgs(process.argv.slice(2));
-const budget = JSON.parse(await readFile(budgetPath, "utf8"));
-const files = budget.files ?? {};
-const errors = [];
-const lowerable = [];
-const droppable = [];
-
 let base;
 try {
-  base = readBaseBudgets(options.base);
+  base = resolveBase(options.base);
 } catch (error) {
   console.error(`source-file-budgets: ${error.message}`);
   process.exit(1);
 }
 
-const counts = new Map();
-for (const file of listProductionSources()) {
-  const count = await readCount(file);
-  if (count !== undefined) counts.set(file, count);
-}
-
-for (const [file, count] of counts) {
-  if (count > THRESHOLD_LINES && !Object.hasOwn(files, file)) {
-    errors.push(
-      `${file}: ${count} lines exceeds the ${THRESHOLD_LINES}-line threshold with no budget; split it along a domain seam before landing`,
-    );
-  }
-}
-
-for (const [file, entry] of Object.entries(files)) {
-  const limit = entry?.maxLines;
-  const count = counts.get(file);
-  if (!Number.isInteger(limit) || limit < 0) {
-    errors.push(`${file}: maxLines must be a non-negative integer`);
-    continue;
-  }
-  if (count === undefined) {
-    errors.push(
-      `${file}: budget entry has no matching production source file; remove it`,
-    );
-    continue;
-  }
-
-  const baseLimit = base.files[file]?.maxLines;
-  if (Number.isInteger(baseLimit)) {
-    if (limit > baseLimit && !hasRaiseRecord(entry, baseLimit)) {
-      errors.push(
-        `${file}: maxLines raised ${baseLimit}->${limit} since ${base.rev} without "raise": { "from": ${baseLimit}, "reason": "<why no extraction could offset this>" }`,
-      );
-    }
-  } else if (!base.introduced && !hasRaiseRecord(entry, null)) {
-    // A new entry is a raise from "no budget"; it must be justified too.
-    errors.push(
-      `${file}: budget entry added since ${base.rev} needs "raise": { "from": null, "reason": "<why this file cannot start under ${THRESHOLD_LINES} lines>" }`,
-    );
-  }
-
-  if (count > limit) {
-    errors.push(
-      `${file}: ${count} lines exceeds its budget of ${limit} (+${count - limit})`,
-    );
-  } else if (count <= THRESHOLD_LINES) {
-    droppable.push({ file, count, limit });
-  } else if (count < limit) {
-    lowerable.push({ file, count, limit });
-  }
-}
-
-const budgeted = Object.keys(files).length;
-console.log(
-  `Source file budgets: ${counts.size} production source files, ${budgeted} over-threshold files budgeted (threshold ${THRESHOLD_LINES} lines, raises compared with ${base.rev}).`,
-);
-
-if (options.list) {
-  const rows = Object.entries(files)
-    .map(([file, entry]) => ({
+const sources = listProductionSources();
+const oversized = [];
+for (const file of sources) {
+  const text = await readSource(file);
+  if (text === undefined) continue;
+  const count = lineCount(text);
+  if (count > THRESHOLD_LINES) {
+    oversized.push({
       file,
-      count: counts.get(file),
-      limit: entry?.maxLines,
-    }))
-    .sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
+      count,
+      exception: Number(EXCEPTION.exec(text)?.[1] ?? 0),
+    });
+  }
+}
+const baseCounts = countsAt(
+  base,
+  oversized.map(({ file }) => file),
+);
+const rows = oversized
+  .map(({ file, count, exception }) => ({
+    file,
+    count,
+    limit: Math.max(
+      THRESHOLD_LINES,
+      Math.ceil((baseCounts.get(file) ?? 0) / STEP_LINES) * STEP_LINES,
+      exception,
+    ),
+  }))
+  .sort((a, b) => b.count - a.count);
+
+console.log(
+  `Source file sizes: ${sources.length} production source files, ${rows.length} over ${THRESHOLD_LINES} lines (growth measured from ${base}).`,
+);
+if (options.list) {
   for (const { file, count, limit } of rows) {
-    console.log(`  ${count ?? "missing"}/${limit}  ${file}`);
+    console.log(`  ${count}/${limit}  ${file}`);
   }
 }
 
-if (errors.length > 0) {
-  for (const error of errors) {
-    console.error(`source-file-budgets: ${error}`);
+const over = rows.filter(({ count, limit }) => count > limit);
+if (over.length > 0) {
+  for (const { file, count, limit } of over) {
+    console.error(
+      `source-file-budgets: ${file}: ${count} lines exceeds its limit of ${limit} (+${count - limit})`,
+    );
   }
   console.error(
-    "Oversized files are frozen. Put new behavior in a domain-named module and keep only wiring in the hub, or extract existing code to offset growth. Do not raise a budget without maintainer approval.",
+    "Put new behavior in a domain-named module and keep only wiring in the large file, or extract existing code to offset growth. An exception needs maintainer approval; see --help.",
   );
   process.exit(1);
-}
-
-if (options.record) {
-  for (const { file, count } of lowerable) {
-    files[file].maxLines = count;
-  }
-  for (const { file } of droppable) {
-    delete files[file];
-  }
-  if (lowerable.length + droppable.length > 0) {
-    budget.files = Object.fromEntries(
-      Object.entries(files).sort(([a], [b]) => a.localeCompare(b)),
-    );
-    budget.updated = new Date().toISOString().slice(0, 10);
-    await writeFile(budgetPath, `${JSON.stringify(budget, null, 2)}\n`, "utf8");
-    console.log(
-      `source-file-budgets: lowered ${lowerable.length} and retired ${droppable.length} budget entries.`,
-    );
-  } else {
-    console.log(
-      "source-file-budgets: all budgets already match current counts.",
-    );
-  }
-} else if (lowerable.length + droppable.length > 0) {
-  const hints = [
-    ...lowerable.map(({ file, count, limit }) => `${file} ${limit}->${count}`),
-    ...droppable.map(({ file }) => `${file} retire`),
-  ];
-  console.log(
-    `source-file-budgets: below budget; run pnpm source:budgets --record to ratchet ${hints.join(", ")}.`,
-  );
 }

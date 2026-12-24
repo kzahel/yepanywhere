@@ -101,21 +101,19 @@ an owner that stops it rather than adding an entry; see
 
 ## Oversized Source Files
 
-Production source files over 1,500 lines are frozen at a recorded budget, and
-`pnpm lint` fails when one grows or a new file crosses the threshold. When a
-change needs code in such a hub (`app.ts`, `SessionPage.tsx`, `Supervisor.ts`,
-`Process.ts`, `codex.ts`, and the rest of `scripts/source-file-budgets.json`):
+`pnpm lint` fails when a production source file crosses 1,500 lines, or when
+one already over that grows past the next multiple of 100. When a change needs
+code in such a hub (`app.ts`, `SessionPage.tsx`, `Supervisor.ts`,
+`Process.ts`, `codex.ts`, and the rest of `pnpm source:budgets --list`):
 
 - Put the new logic in a domain-named module beside the hub, and keep only the
   wiring (import, call, mount, prop) in the hub. `helpers.ts`/`utils.ts`
   buckets are not domain names.
-- If even the wiring exceeds the budget, first land a separate move-only
+- If even the wiring exceeds the limit, first land a separate move-only
   extraction from that file, preferably a seam already named in the
   [refactor ledger](docs/tactical/058-typescript-module-boundary-refactor.md).
-- After any extraction, run `pnpm source:budgets --record` in the same commit
-  so the freed lines stay freed.
-- Never raise a budget to get lint green. A raise needs maintainer approval
-  and a `raise` record; see the
+- Never add a size exception to get lint green. One needs maintainer approval
+  and a reason in the file; see the
   [growth guard](topics/typescript-module-boundary-refactor.md#growth-guard).
 - Do not shorten a barrel with `export *`; lint rejects it. Name re-exports
   explicitly ([code quality](docs/development/code-quality.md#name-re-exports-explicitly)).

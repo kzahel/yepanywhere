@@ -148,8 +148,7 @@ slices — not after every slice. Production rows come from the
 [growth guard](../../topics/typescript-module-boundary-refactor.md#growth-guard)
 scope: tracked and untracked-not-ignored `packages/*/src` TS/JS files,
 excluding tests, test-support modules, `generated/` trees, and declaration
-files. `pnpm source:budgets --list` prints the full list; the budgets live in
-`scripts/source-file-budgets.json`.
+files. `pnpm source:budgets --list` prints the full list.
 
 What the refresh showed: the July slices landed (about 30 move-only
 extractions), and then the same hubs grew faster than those slices shrank
@@ -212,14 +211,12 @@ The 2026-07-06 inventory (25 production and 25 test rows, generated with
 
 Landed 2026-11-06, immediately before slice 1.8a. `pnpm lint` runs
 `scripts/check-source-file-budgets.mjs`, which freezes every production
-source file over 1,500 lines at its recorded budget, rejects a new file over
-the threshold, and requires a `raise` record (the previous limit plus a
-reason) before a budget may go up, compared with the pull request base or
-pre-push commit in CI. The contract and the authoring rule that
+source file over 1,500 lines and rejects a new file over the threshold. Until
+2026-12-24 it compared exact lengths recorded in a committed budget file, which
+the `pnpm source:budgets --record` steps in the slices below lowered; it now
+measures growth from git. The contract and the authoring rule that
 goes with it are in
 [the topic's growth guard section](../../topics/typescript-module-boundary-refactor.md#growth-guard).
-Slices run `pnpm source:budgets --record` in the same commit so extracted
-lines cannot silently regrow.
 
 ## Phase 0: Preparation And Tracking
 

@@ -177,43 +177,37 @@ landed in the file that composes it. The guard addresses the inflow.
 threshold puts its logic in a domain-named module (the
 [naming rules](#naming-and-placement) apply) and adds only the wiring to the
 hub — the import, the call, the mount, the prop. If the wiring itself would
-push the hub over its budget, offset it with a move-only extraction from the
+push the hub over its limit, offset it with a move-only extraction from the
 same file, ideally along a seam already named in the tactical ledger, in a
 separate commit ahead of the feature.
 
 **Mechanism.** `pnpm lint` runs `scripts/check-source-file-budgets.mjs`
-(`pnpm source:budgets` alone; `--list` prints every budgeted file with its
-count and budget). Scope: tracked and untracked-not-ignored TS/JS files in
+(`pnpm source:budgets` alone; `--list` prints every file over the threshold
+with its count and limit). Scope: tracked and untracked-not-ignored TS/JS files in
 direct package source roots (`:(glob)packages/*/src/**`, so nested trees
 such as `packages/android/app/src` are out), excluding tests, `__tests__/`,
 `test/`, `*.test-support.*`, `generated/` trees and `.d.ts` files.
 
-- Every in-scope file over the threshold (1,500 lines) needs an entry in
-  `scripts/source-file-budgets.json`, and may not exceed its `maxLines`.
-  The threshold is a constant in the script, not a budget-file field, so
-  changing it is a reviewed code change rather than a one-number edit that
-  would switch off the new-file ceiling. The 2026-11-06 baseline
-  grandfathered the 55 files then over the threshold at their current
-  length.
-- A new file over the threshold fails. Split it before landing rather than
-  adding an entry.
-- `--record` only lowers budgets to current counts and retires entries for
-  files now at or under the threshold. Run it in the same commit as any
-  extraction, so freed lines cannot silently regrow.
-- Raising a budget, or adding an entry, needs maintainer approval and a
-  `"raise": { "from": <base maxLines or null>, "reason": "..." }` record on
-  that entry. Raises are compared with a base revision: `HEAD` locally, so an
-  unrecorded raise fails before commit, and in CI the pull request base or
-  the commit before the push (`SOURCE_BUDGET_BASE`, fetched explicitly into
-  the shallow checkout), so committing the raise does not hide it. An
-  unavailable explicit base fails the check rather than skipping the
-  comparison. In review the record is the visible, greppable trace of the
-  exception. Explicit re-export names in a barrel, and importers split
-  across owning modules when a star barrel is removed, are accepted reasons:
-  `export *` is banned
+- A file over the threshold (1,500 lines) may grow only to the next multiple of
+  100 above its length at the base revision: a 2,330-line file may reach 2,400.
+  A file that was not over the threshold there, including a new one, may not
+  cross it. Growth inside a step leaves the limit where it was, so it cannot
+  creep upward, and it falls by itself when a file shrinks past a step.
+- The base is the pull request base or the commit before the push in CI
+  (`SOURCE_BUDGET_BASE`, fetched explicitly into the shallow checkout), and
+  locally the commit where `HEAD` left `origin/main`, so several unpublished
+  commits share one step. An unavailable explicit base fails the check.
+- No limits are committed. Exact recorded limits changed in 240 commits in
+  seven weeks and conflicted whenever two branches touched the same large file
+  (graehl, 2026-12-24). The cost is that growth which reaches `main` past a
+  failed check becomes the new base.
+- An exception needs maintainer approval and a line comment in the file,
+  `// source-size-limit: <lines> <reason>`. It can be removed once it has
+  landed, since the base then has that length. Explicit re-export names in a
+  barrel, and importers split across owning modules when a star barrel is
+  removed, are accepted reasons: `export *` is banned
   ([code quality](../docs/development/code-quality.md#name-re-exports-explicitly)),
   so it is not an offset.
-- A stale entry (file deleted or moved out of scope) fails until removed.
 
 Tests are outside the guard: scenario-ledger tests may stay long (see the
 Phase 6 rules in the tactical worklog).
@@ -222,9 +216,9 @@ Phase 6 rules in the tactical worklog).
 
 A line budget does not see a function that grows inside a small file, or a
 cast that switches off type checking. `pnpm lint` therefore also runs two
-per-file ledgers over the same production source scope, with the same rules
-as the line budgets: recorded values only shrink, an unrecorded file fails,
-`--record` lowers or retires entries, and a raised or added entry needs
+per-file ledgers over the same production source scope. Unlike line limits,
+their values are committed: recorded values only shrink, an unrecorded file
+fails, `--record` lowers or retires entries, and a raised or added entry needs
 maintainer approval and a `raise` record compared with the same base revision
 (`SOURCE_BUDGET_BASE` in CI). `--list` prints every site with its line.
 `scripts/lib/shrink-only-ledger.mjs` owns the shared comparison.

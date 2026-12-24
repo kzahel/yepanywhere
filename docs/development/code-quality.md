@@ -57,8 +57,8 @@ each name: `export { a, b } from "./x.js"` and
 - makes bundlers and the Vite dev server resolve every starred module to find
   one name.
 
-An explicit barrel is longer. When that pushes a budgeted barrel over its
-source-file budget, the explicit names are a legitimate `raise` reason; see the
+An explicit barrel is longer. When that pushes a barrel over its
+source-file size limit, the explicit names are a legitimate exception; see the
 [growth guard](../../topics/typescript-module-boundary-refactor.md#growth-guard).
 
 Files that predate the rule are exempted in the first `overrides` entry of

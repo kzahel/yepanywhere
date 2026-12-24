@@ -72,8 +72,8 @@ Core UX:
 5. **Independent failures:** One offline, slow, or `sign-in-required` host never
    signs out, blocks, or redirects healthy peer hosts.
 6. **File-budget & UI-control discipline:**
-   - `NewSessionForm.tsx` (2,661 lines) is at a frozen budget in
-     `scripts/source-file-budgets.json`, and `Sidebar.tsx` must stay under
+   - `NewSessionForm.tsx` (2,661 lines) may grow only to 2,700
+     (`pnpm source:budgets --list`), and `Sidebar.tsx` must stay under
      the 1,500-line threshold. Place new multi-host
      UI in domain-named modules (`MultiHostSidebarControl.tsx`,
      `ActiveHostsDialog.tsx`, `HostScopeDropdown.tsx`, etc.) with minimal
