@@ -410,12 +410,6 @@ export interface PromptCacheKeepaliveSettings {
   inactivityMinutes: number;
 }
 
-/** Optional callback to persist executor when session ID is received */
-export type OnSessionExecutorCallback = (
-  sessionId: string,
-  executor: string | undefined,
-) => Promise<void>;
-
 export type OnSuccessfulProviderSessionCallback = (
   sessionId: string,
   provider: ProviderName,
@@ -456,15 +450,10 @@ export interface SupervisorOptions {
   idlePreemptThresholdMs?: number;
   /** Maximum queue size. 0 = unlimited (default) */
   maxQueueSize?: number;
-  /** Callback to persist executor when session ID is received (for remote execution resume) */
-  onSessionExecutor?: OnSessionExecutorCallback;
   /** Persist install-wide provider use before a live process is registered. */
   onSuccessfulProviderSession?: OnSuccessfulProviderSessionCallback;
-  /** Child environment derived from a canonical session id and executor. */
-  getSessionChildEnv?: (
-    sessionId: string,
-    executor?: string,
-  ) => Record<string, string>;
+  /** Child environment derived from a canonical session id. */
+  getSessionChildEnv?: (sessionId: string) => Record<string, string>;
   /**
    * Mint an operator API token for one launch, or nothing while the setting
    * is off. Called only for unsandboxed local launches.
@@ -654,7 +643,6 @@ export class Supervisor {
   private workerQueue: WorkerQueue;
   private pendingCreationStarts = 0;
   private onProcessInventoryChanged?: () => void;
-  private onSessionExecutor?: OnSessionExecutorCallback;
   private onSuccessfulProviderSession?: OnSuccessfulProviderSessionCallback;
   private getSessionChildEnv?: SupervisorOptions["getSessionChildEnv"];
   private mintAgentServerAccess?: SupervisorOptions["mintAgentServerAccess"];
@@ -771,7 +759,6 @@ export class Supervisor {
       maxQueueSize: options.maxQueueSize,
     });
     this.onProcessInventoryChanged = options.onProcessInventoryChanged;
-    this.onSessionExecutor = options.onSessionExecutor;
     this.onSuccessfulProviderSession = options.onSuccessfulProviderSession;
     this.getSessionChildEnv = options.getSessionChildEnv;
     this.mintAgentServerAccess = options.mintAgentServerAccess;
@@ -934,7 +921,6 @@ export class Supervisor {
       networkFirewall: modelSettings?.sandboxNetworkFirewall,
       provider,
       projectPath,
-      executor: modelSettings?.executor,
       stateKey: modelSettings?.sandboxStateKey,
       resumeSessionId,
       stateRoot: this.sandboxStateRoot,
@@ -2696,7 +2682,6 @@ export class Supervisor {
     const agentServerAccess = this.agentServerAccessForLaunch(
       Boolean(sessionSandbox) ||
         modelSettings?.sandboxLevel === "project-write",
-      modelSettings?.executor,
     );
     const truncation = this.resolveLaunchTruncation(
       resumeSessionId,
@@ -2706,11 +2691,7 @@ export class Supervisor {
     const routed =
       validateRouterLaunchSelection(modelSettings) ||
       this.sessionMetadataService?.getMetadata(tempSessionId)?.routerBinding;
-    if (
-      routed &&
-      (modelSettings?.executor ||
-        sessionSandboxOptions?.level === "project-write")
-    ) {
+    if (routed && sessionSandboxOptions?.level === "project-write") {
       throw new Error(
         "Router sessions require a local unsandboxed owner launch",
       );
@@ -2780,7 +2761,7 @@ export class Supervisor {
         activeProvider.name,
         resumeSessionId,
         projectId,
-        Boolean(sessionSandbox) || Boolean(modelSettings?.executor),
+        Boolean(sessionSandbox),
         modelSettings,
         managedIdentity?.sessionId,
         retainedOnly,
@@ -2831,18 +2812,12 @@ export class Supervisor {
         claudeSteerBackgroundBash:
           this.getClaudeSteerBackgroundBashSettings?.(),
         restoredGoal: this.readRestoredGoal(resumeSessionId),
-        executor: modelSettings?.executor,
         remoteEnv: modelSettings?.remoteEnv,
-        getSessionChildEnv: this.getSessionChildEnv
-          ? (sessionId) =>
-              this.getSessionChildEnv?.(sessionId, modelSettings?.executor) ??
-              {}
-          : undefined,
+        getSessionChildEnv: this.getSessionChildEnv,
         agentServerEnvironment: agentServerEnvironment(agentServerAccess),
         ...this.agentApiForLaunch(
           Boolean(sessionSandbox) ||
             modelSettings?.sandboxLevel === "project-write",
-          modelSettings?.executor,
         ),
         sessionSandbox,
         sessionSandboxOptions,
@@ -2970,7 +2945,6 @@ export class Supervisor {
         serviceTier: modelSettings?.serviceTier,
         thinking: modelSettings?.thinking,
         effort: modelSettings?.effort,
-        executor: modelSettings?.executor,
         permissions: modelSettings?.permissions,
         recapMode: modelSettings?.recapMode,
         recapAfterSeconds: modelSettings?.recapAfterSeconds,
@@ -3905,10 +3879,6 @@ export class Supervisor {
       timestamp: new Date().toISOString(),
     });
     await this.sessionMetadataService.setProvider(childSessionId, providerName);
-    await this.sessionMetadataService.setExecutor(
-      childSessionId,
-      process.executor,
-    );
     await this.sessionMetadataService.setRequestedModel(
       childSessionId,
       process.requestedModel,
@@ -5402,7 +5372,6 @@ export class Supervisor {
       thinking: sourceProcess.thinking,
       effort: sourceProcess.effort,
       providerName,
-      executor: sourceProcess.executor,
       permissions: sourceProcess.permissions,
       recapAfterSeconds: sourceProcess.recapAfterSeconds,
     };
@@ -5523,9 +5492,7 @@ export class Supervisor {
     for (const [process, session] of this.instructionSessions) {
       if (only && only !== process) continue;
       const enabled =
-        settings?.providers[process.provider] &&
-        !process.executor &&
-        !process.sandboxEnforcement;
+        settings?.providers[process.provider] && !process.sandboxEnforcement;
       try {
         await session.configureInstructionRestoration?.({
           settings: enabled ? settings : null,
@@ -5911,19 +5878,18 @@ export class Supervisor {
   }
 
   /**
-   * An operator API token for a launch that may hold one: local and outside
-   * any YA session sandbox. A limited user's launch is always sandboxed.
+   * An operator API token for a launch that may hold one: outside any YA
+   * session sandbox. A limited user's launch is always sandboxed.
    */
   private agentServerAccessForLaunch(
     sandboxed: boolean,
-    executor: string | undefined,
   ): AgentServerAccess | undefined {
-    if (sandboxed || executor) return undefined;
+    if (sandboxed) return undefined;
     return this.mintAgentServerAccess?.();
   }
 
-  private agentApiForLaunch(sandboxed: boolean, executor?: string) {
-    if (sandboxed || executor) return {};
+  private agentApiForLaunch(sandboxed: boolean) {
+    if (sandboxed) return {};
     const access = this.getAgentApiAccess?.();
     return access
       ? {
@@ -6168,7 +6134,6 @@ export class Supervisor {
       provider: process.provider,
       initialPrompt: optimistic.fullTitle ?? undefined,
       model: info.model,
-      executor: info.executor,
       activity: info.state,
     };
 

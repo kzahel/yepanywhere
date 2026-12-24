@@ -73,7 +73,10 @@ export interface ModelSettings {
   clientName?: string;
   /** Provider to use for this session. undefined = use default (Claude) */
   providerName?: ProviderName;
-  /** SSH host for remote execution (undefined = local) */
+  /**
+   * Retired SSH host from a saved session or queued item. Supervisor refuses
+   * a launch that names one, so it never reaches a process or provider.
+   */
   executor?: string;
   /** Environment variables to set on remote. */
   remoteEnv?: Record<string, string>;
@@ -640,10 +643,6 @@ export class SessionActivationCoordinator {
     let wroteMetadata = false;
     if (Object.hasOwn(updates, "providerName")) {
       await service.setProvider(process.sessionId, process.provider);
-      wroteMetadata = true;
-    }
-    if (Object.hasOwn(updates, "executor")) {
-      await service.setExecutor(process.sessionId, process.executor);
       wroteMetadata = true;
     }
     if (
@@ -1216,9 +1215,6 @@ export class SessionActivationCoordinator {
         updates.claudeAutoCompactPercentOverride ??
         process.launchCompactPercentOverride,
       providerName: updates.providerName ?? process.provider,
-      executor: Object.hasOwn(updates, "executor")
-        ? updates.executor
-        : process.executor,
       permissions: Object.hasOwn(updates, "permissions")
         ? updates.permissions
         : process.permissions,
@@ -1253,9 +1249,6 @@ export class SessionActivationCoordinator {
     const desiredProvider = Object.hasOwn(updates, "providerName")
       ? (updates.providerName ?? process.provider)
       : process.provider;
-    const desiredExecutor = Object.hasOwn(updates, "executor")
-      ? updates.executor
-      : process.executor;
     const desiredPermissions = Object.hasOwn(updates, "permissions")
       ? updates.permissions
       : process.permissions;
@@ -1294,7 +1287,6 @@ export class SessionActivationCoordinator {
 
     const restartChanges = [
       desiredProvider !== process.provider ? "provider" : undefined,
-      desiredExecutor !== process.executor ? "executor" : undefined,
       !permissionRulesEqual(desiredPermissions, process.permissions)
         ? "permission rules"
         : undefined,
@@ -1329,7 +1321,6 @@ export class SessionActivationCoordinator {
           ...coldSettings,
           ...updates,
           providerName: desiredProvider,
-          executor: desiredExecutor,
           permissions: desiredPermissions,
           promptSuggestionMode: desiredPromptSuggestionMode,
           recapMode: desiredRecapMode,

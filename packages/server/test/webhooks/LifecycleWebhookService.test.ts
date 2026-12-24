@@ -26,7 +26,6 @@ describe("LifecycleWebhookService", () => {
       projectPath: "/tmp/repo",
       provider: "claude",
       resolvedModel: "claude-sonnet-4-5",
-      executor: undefined,
       permissionMode: "default",
       state: { type: "idle" as const },
       getMessageHistory: () => [
@@ -142,7 +141,6 @@ describe("LifecycleWebhookService", () => {
       projectPath: "/tmp/repo",
       provider: "claude",
       resolvedModel: "claude-sonnet-4-5",
-      executor: "devbox",
       permissionMode: "default",
       getMessageHistory: () => [
         { type: "user", message: { role: "user", content: "fix the tests" } },
@@ -199,7 +197,6 @@ describe("LifecycleWebhookService", () => {
       process: {
         id: "proc-1",
         provider: "claude",
-        executor: "devbox",
       },
     });
   });

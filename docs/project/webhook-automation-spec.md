@@ -40,7 +40,6 @@ interface SessionInactiveWebhook {
     id: string;
     provider?: ProviderName;
     model?: string;
-    executor?: string;
     permissionMode?: string;
   };
   reason?: "idle" | "error";

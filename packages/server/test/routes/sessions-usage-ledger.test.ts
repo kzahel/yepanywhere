@@ -91,7 +91,6 @@ describe("Usage records on the session routes", () => {
           lineageRootId: "sess-1",
         })),
         setProvider: vi.fn(async () => undefined),
-        setExecutor: vi.fn(async () => undefined),
         setInitialPrompt: vi.fn(async () => undefined),
         setRequestedModel: vi.fn(async () => undefined),
         setSessionSandbox: vi.fn(async () => undefined),

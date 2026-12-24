@@ -95,7 +95,6 @@ export async function reattachProviderRuntimes(
                   thinking: runtime.reattach.thinking,
                   effort: runtime.reattach.effort,
                   clientName: runtime.reattach.clientName,
-                  executor: runtime.reattach.executor,
                   sandboxLevel: runtime.reattach.sandboxLevel,
                   sandboxNetworkFirewall:
                     runtime.reattach.sandboxNetworkFirewall,

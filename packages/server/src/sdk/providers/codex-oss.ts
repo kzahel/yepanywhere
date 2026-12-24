@@ -690,7 +690,7 @@ export class CodexOSSProvider implements AgentProvider {
     const source = options.nativeResumeSource;
     const id = options.resumeSessionId;
     if (source) {
-      if (!id || !source.filePath || options.executor || options.sessionSandbox)
+      if (!id || !source.filePath || options.sessionSandbox)
         throw new Error(
           "Codex OSS scoped continuation requires its local native source",
         );
@@ -700,12 +700,7 @@ export class CodexOSSProvider implements AgentProvider {
       );
       if (!NATIVE_UUID.test(id))
         throw new Error("Codex OSS scoped continuation requires a native UUID");
-    } else if (
-      !id ||
-      !NATIVE_UUID.test(id) ||
-      options.executor ||
-      options.sessionSandbox
-    ) {
+    } else if (!id || !NATIVE_UUID.test(id) || options.sessionSandbox) {
       return undefined;
     }
 

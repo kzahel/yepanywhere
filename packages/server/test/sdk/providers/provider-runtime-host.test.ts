@@ -2400,40 +2400,6 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await host.shutdown("callback test complete");
   });
 
-  it("resolves hosted child environment for the selected executor", async () => {
-    const runtimeRoot = await mkdtemp(
-      join(runtimeTmpDir, "provider-proxy-test-"),
-    );
-    temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
-    const host = new ProviderRuntimeHost({
-      runtimeDir: runtimeRoot,
-      controlSocketPath,
-      token: "executor-environment-token",
-      workerPath: fixtureWorker,
-    });
-    await host.start();
-    process.env.YEP_PROVIDER_RUNTIME_SOCKET = controlSocketPath;
-    process.env.YEP_PROVIDER_RUNTIME_TOKEN = "executor-environment-token";
-    process.env.YEP_SERVER_GENERATION = "executor-environment";
-    expect(await initializeProviderRuntimeHost()).toBe(true);
-    const getSessionChildEnv = vi.fn(() => ({}));
-
-    const session = await startHostedProviderSession(
-      "claude",
-      {
-        cwd: runtimeRoot,
-        executor: "remote-shell",
-        getSessionChildEnv,
-      },
-      {},
-    );
-
-    expect(getSessionChildEnv).toHaveBeenCalledWith("", "remote-shell");
-    await session.abort();
-    await host.shutdown("executor environment test complete");
-  });
-
   it("propagates provider approval cancellation to the active callback", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-proxy-test-"),

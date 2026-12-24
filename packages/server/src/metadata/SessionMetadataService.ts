@@ -154,7 +154,10 @@ export interface SessionMetadata {
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
   /** Provider used for this session (for backward compatibility with sessions that don't have provider in JSONL) */
   provider?: ProviderName;
-  /** SSH host alias for remote execution (undefined = local) */
+  /**
+   * SSH host a retired remote session ran on. Nothing writes a new value;
+   * saved ones keep these sessions read-only (docs/project/remote-executors.md).
+   */
   executor?: string;
   /** Initial prompt text accepted by YA for new-session recovery/copy. */
   initialPrompt?: string;
@@ -870,21 +873,6 @@ export class SessionMetadataService {
   }
 
   /**
-   * Set the executor (SSH host) for a session.
-   * Used to track which remote executor ran a session for resume.
-   */
-  async setExecutor(
-    sessionId: string,
-    executor: string | undefined,
-  ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      executor: executor || undefined,
-    }));
-    await this.save();
-  }
-
-  /**
    * Claim the next fork ordinal for a source session: 1 for the lineage's first
    * fork, 2 for the next, and so on. Callers use it to title repeated forks
    * "Fork: X", "Fork 2: X", "Fork 3: X" instead of naming them alike, and must
@@ -1091,8 +1079,7 @@ export class SessionMetadataService {
   }
 
   /**
-   * Get the executor for a session.
-   * Returns undefined if the session ran locally or executor is unknown.
+   * The retired SSH host a session ran on, or undefined for a local session.
    */
   getExecutor(sessionId: string): string | undefined {
     return this.getMetadata(sessionId)?.executor;

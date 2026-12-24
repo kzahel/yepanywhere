@@ -1117,16 +1117,15 @@ async function startServer() {
     limitedUserBrowserDefaultsService,
     serverSettingsService,
     sessionWakeSecret,
-    getSessionWakeBaseUrl: (executor) =>
+    getSessionWakeBaseUrl: () =>
       config.sessionWakeBaseUrl ??
-      (executor || tlsOptions
+      (tlsOptions
         ? undefined
         : `http://127.0.0.1:${networkBindingService.getLocalhostPort()}/`),
-    getBrowserDebugConnection: (executor) => {
+    getBrowserDebugConnection: () => {
       if (config.sessionWakeBaseUrl) {
         return { baseUrl: config.sessionWakeBaseUrl };
       }
-      if (executor) return undefined;
       return {
         baseUrl: `${serverProtocol}://127.0.0.1:${networkBindingService.getLocalhostPort()}/`,
         ...(tlsOptions

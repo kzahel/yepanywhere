@@ -462,7 +462,7 @@ resume that sends the next prompt (a clearloop iteration or the user's next
 send) uses what was last applied mid-session rather than the original launch
 values. An iteration's resume is assembled by the same code as the `/resume`
 route, with those saved launch settings standing in for a client's request:
-the session's saved model, executor, recap mode and timing, prompt-suggestion
+the session's saved model, recap mode and timing, prompt-suggestion
 preference, and settled sandbox all apply. Choices only a client request
 carries and the session never saves (a helper side model, permission rules)
 are absent, exactly as in a resume request that omits them.

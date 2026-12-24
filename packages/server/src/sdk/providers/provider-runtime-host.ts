@@ -136,7 +136,6 @@ export interface HostedProviderReattachSpec {
   thinking?: ThinkingConfig;
   effort?: EffortLevel;
   clientName?: string;
-  executor?: string;
   sandboxLevel?: StartSessionOptions["sessionSandboxOptions"] extends infer T
     ? T extends { level: infer L }
       ? L
@@ -702,7 +701,6 @@ function reattachSpec(
     thinking: options.thinking,
     effort: options.effort,
     clientName: options.clientName,
-    executor: options.executor,
     sandboxLevel,
     sandboxNetworkFirewall:
       sandboxLevel === "project-write"

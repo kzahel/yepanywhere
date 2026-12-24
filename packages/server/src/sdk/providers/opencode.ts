@@ -457,7 +457,7 @@ export class OpenCodeProvider implements AgentProvider {
           throw new Error(
             "OpenCode continuation is outside the launch data store",
           );
-        if (options.executor || options.sessionSandbox)
+        if (options.sessionSandbox)
           throw new Error(
             "OpenCode scoped continuation requires its local data store",
           );

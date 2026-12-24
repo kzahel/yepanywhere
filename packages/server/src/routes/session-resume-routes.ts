@@ -25,7 +25,7 @@ import {
 } from "../sessions/session-launch-outcome.js";
 import {
   type createSessionLaunchSettings,
-  parseOptionalExecutor,
+  retiredExecutorError,
 } from "../sessions/session-launch-settings.js";
 import { persistedSandboxNetworkFirewall } from "../sessions/session-sandbox-inheritance.js";
 import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
@@ -236,9 +236,9 @@ export function registerSessionResumeRoutes(
     if (!hasSessionMessageContent(body)) {
       return c.json({ error: "Message is required" }, 400);
     }
-    const parsedBodyExecutor = parseOptionalExecutor(body.executor);
-    if (parsedBodyExecutor.error) {
-      return c.json({ error: parsedBodyExecutor.error }, 400);
+    const executorError = retiredExecutorError(body.executor);
+    if (executorError) {
+      return c.json({ error: executorError }, 400);
     }
     const helperSettings = parseHelperSettings(body);
     if (helperSettings.error) {
@@ -428,7 +428,6 @@ export function registerSessionResumeRoutes(
         model: body.model,
         serviceTier: normalizeOptionalServiceTier(body.serviceTier),
         ...buildThinkingOptions(body),
-        executor: parsedBodyExecutor.executor,
         permissions: body.permissions,
         recapMode: helperSettings.recapMode,
         recapAfterSeconds: helperSettings.recapAfterSeconds,
@@ -450,10 +449,9 @@ export function registerSessionResumeRoutes(
     }
 
     // A stopped session starts a new process, which needs its folder.
-    const missingFolder =
-      previousProcess || resumeSettings.executor
-        ? undefined
-        : await missingProjectFolder(resumeProjectPath);
+    const missingFolder = previousProcess
+      ? undefined
+      : await missingProjectFolder(resumeProjectPath);
     if (missingFolder) return c.json(missingFolder, 409);
 
     let launched: LaunchResult;
@@ -595,9 +593,9 @@ export function registerSessionResumeRoutes(
       if (modeError) {
         return c.json({ error: modeError }, 400);
       }
-      const parsedBodyExecutor = parseOptionalExecutor(body.executor);
-      if (parsedBodyExecutor.error) {
-        return c.json({ error: parsedBodyExecutor.error }, 400);
+      const executorError = retiredExecutorError(body.executor);
+      if (executorError) {
+        return c.json({ error: executorError }, 400);
       }
       const helperSettings = parseHelperSettings(body);
       if (helperSettings.error) {
@@ -626,7 +624,6 @@ export function registerSessionResumeRoutes(
         return c.json({ error: parsedSandbox.error }, 400);
       }
       const hasProvider = Object.hasOwn(body, "provider");
-      const hasExecutor = Object.hasOwn(body, "executor");
       const hasModel = Object.hasOwn(body, "model");
       const hasServiceTier = Object.hasOwn(body, "serviceTier");
       const hasThinking = Object.hasOwn(body, "thinking");
@@ -680,9 +677,6 @@ export function registerSessionResumeRoutes(
       if (!providerName) {
         return c.json({ error: "Session provider not found" }, 404);
       }
-      const executor = hasExecutor
-        ? parsedBodyExecutor.executor
-        : metadata?.executor;
       const requestedModel = hasModel ? body.model : metadata?.requestedModel;
       const model =
         requestedModel && requestedModel !== "default"
@@ -722,7 +716,7 @@ export function registerSessionResumeRoutes(
         ...(hasServiceTier ? { serviceTier } : {}),
         ...thinkingOptions,
         providerName,
-        executor,
+        executor: metadata?.executor,
         ...(hasPermissions
           ? { permissions: body.permissions ?? undefined }
           : {}),
@@ -751,7 +745,6 @@ export function registerSessionResumeRoutes(
         ...(hasServiceTier ? { serviceTier } : {}),
         ...thinkingOptions,
         ...(hasProvider ? { providerName: body.provider } : {}),
-        ...(hasExecutor ? { executor: parsedBodyExecutor.executor } : {}),
         ...(hasPermissions
           ? { permissions: body.permissions ?? undefined }
           : {}),
@@ -812,10 +805,9 @@ export function registerSessionResumeRoutes(
             identity?.workingProject.path ??
             requestProject.path);
       // Waking a stopped session starts a new process, which needs its folder.
-      const missingFolder =
-        existingProcess || executor
-          ? undefined
-          : await missingProjectFolder(reactivationProjectPath);
+      const missingFolder = existingProcess
+        ? undefined
+        : await missingProjectFolder(reactivationProjectPath);
       if (missingFolder) return c.json(missingFolder, 409);
       const reservationProjectId =
         existingProcess?.projectId ?? identity?.workingProjectId ?? projectId;

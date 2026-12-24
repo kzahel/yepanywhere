@@ -1430,12 +1430,10 @@ export class ClaudeProvider implements AgentProvider {
     effort?: StartSessionOptions["effort"];
     globalInstructions?: string;
     bootInstructions?: StartSessionOptions["bootInstructions"];
-    executor?: string;
     pathToClaudeCodeExecutable?: string;
     env: Record<string, string | undefined>;
     sessionSandbox?: SessionSandboxRuntime;
   }): Promise<PromptCacheRefreshResult> {
-    if (options.executor) throw new Error("SSH executors have been removed");
     const abortController = new AbortController();
     const timeout = setTimeout(
       () => abortController.abort(),
@@ -1623,7 +1621,6 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   protected async sessionEnvironment(options: StartSessionOptions) {
-    if (options.executor) throw new Error("SSH executors have been removed");
     const autoCompactOverrideEnv = getClaudeAutoCompactOverrideEnv(
       options.launchCompactPercentOverride,
     );
@@ -1675,7 +1672,6 @@ export class ClaudeProvider implements AgentProvider {
   private async startSessionInternal(
     options: StartSessionOptions,
   ): Promise<AgentSession> {
-    if (options.executor) throw new Error("SSH executors have been removed");
     const log = getLogger();
     const queue = new MessageQueue(prepareClaudeInput);
     const abortController = new AbortController();

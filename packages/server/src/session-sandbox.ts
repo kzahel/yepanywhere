@@ -177,7 +177,6 @@ export interface PrepareSessionSandboxOptions {
   networkFirewall?: boolean;
   provider: ProviderName;
   projectPath: string;
-  executor?: string;
   /** Restores the project-private state selected by persisted metadata. */
   stateKey?: string;
   resumeSessionId?: string;
@@ -1366,11 +1365,6 @@ export async function prepareSessionSandbox(
   }
   if (level !== "project-write") {
     throw new Error(`Invalid session sandbox level: ${String(level)}`);
-  }
-  if (options.executor) {
-    throw new Error(
-      "Project-write session sandboxing is not supported for remote executors.",
-    );
   }
   if (!SUPPORTED_PROVIDERS.has(options.provider)) {
     throw new Error(

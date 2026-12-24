@@ -577,8 +577,6 @@ export class Process {
   readonly provider: ProviderName;
   readonly model: string | undefined;
   private _serviceTier: string | undefined;
-  /** SSH host for remote execution (undefined = local) */
-  readonly executor: string | undefined;
   readonly sandboxEnforcement: SessionSandboxEnforcement | undefined;
   readonly sandboxStateKey: string | undefined;
   readonly sandboxProjectPath: string | undefined;
@@ -910,7 +908,6 @@ export class Process {
     this.launchCompactPercentOverride = options.launchCompactPercentOverride;
     this.gatewayServiceId = options.gatewayServiceId;
     this._serviceTier = options.serviceTier;
-    this.executor = options.executor;
     this.sandboxEnforcement = options.sandboxEnforcement;
     this.sandboxStateKey = options.sandboxStateKey;
     this.sandboxProjectPath = options.sandboxProjectPath;
@@ -2677,7 +2674,6 @@ export class Process {
       serviceTier: this.serviceTier,
       thinking: this._thinking,
       effort: this.effort,
-      executor: this.executor,
       pid: this.pid,
       liveness: this.getLivenessSnapshot(),
       providerRuntimeStatus: this.providerRuntimeStatus,
@@ -3663,7 +3659,6 @@ export class Process {
       projectId: this.projectId,
       projectPath: this.projectPath,
       provider: this.provider,
-      ...(this.executor ? { executor: this.executor } : {}),
       ...(this.requestedModel ? { model: this.requestedModel } : {}),
       ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}),
       ...(mode ? { mode } : {}),
@@ -4674,7 +4669,7 @@ export class Process {
     );
 
     let verification: ProcessAbortResult["verification"] | undefined;
-    if (pid !== undefined && this.executor === undefined) {
+    if (pid !== undefined) {
       const remainingMs = Math.max(0, deadline - Date.now());
       if (!(await waitForLocalPidExit(pid, remainingMs))) {
         throw new Error(`Provider PID ${pid} is still running after abort`);

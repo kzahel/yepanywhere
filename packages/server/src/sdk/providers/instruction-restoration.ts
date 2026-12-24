@@ -398,17 +398,15 @@ export function withInstructionRestoration(
   const configure = (control: InstructionRestorationControl) => {
     if (
       control.settings &&
-      (options.executor ||
-        options.sessionSandbox ||
+      (options.sessionSandbox ||
         options.sessionSandboxOptions?.level === "project-write")
     )
       throw new Error(
-        "Instruction restoration requires verified session filesystem access; remote/sandboxed sessions are unsupported",
+        "Instruction restoration requires verified session filesystem access; sandboxed sessions are unsupported",
       );
     tracker.configure(control);
   };
   const isolated =
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write";
   if (isolated && options.instructionRestoration)

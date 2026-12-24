@@ -31,13 +31,13 @@
       "maxLines": 1562
     },
     "packages/client/src/hooks/useSession.ts": {
-      "maxLines": 2535
+      "maxLines": 2532
     },
     "packages/client/src/hooks/useSessionMessages.ts": {
       "maxLines": 1553
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 1883
+      "maxLines": 1882
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1587
@@ -61,13 +61,13 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4262
+      "maxLines": 4255
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1794
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
-      "maxLines": 2386
+      "maxLines": 2385
     },
     "packages/server/src/projects/projectWorktreeSubscriptionManager.ts": {
       "maxLines": 1741
@@ -79,25 +79,25 @@
       "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
-      "maxLines": 5171
+      "maxLines": 5137
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
       "maxLines": 2950
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2392
+      "maxLines": 2388
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
-      "maxLines": 1853
+      "maxLines": 1852
     },
     "packages/server/src/sdk/providers/opencode.ts": {
       "maxLines": 1933
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
-      "maxLines": 1739
+      "maxLines": 1737
     },
     "packages/server/src/server-main.ts": {
-      "maxLines": 1729
+      "maxLines": 1728
     },
     "packages/server/src/services/ProjectQueueService.ts": {
       "maxLines": 1532
@@ -106,7 +106,7 @@
       "maxLines": 1753
     },
     "packages/server/src/session-sandbox.ts": {
-      "maxLines": 1580
+      "maxLines": 1574
     },
     "packages/server/src/sessions/codex-reader.ts": {
       "maxLines": 3531
@@ -118,10 +118,10 @@
       "maxLines": 1847
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6033
+      "maxLines": 6027
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6664
+      "maxLines": 6629
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1902,

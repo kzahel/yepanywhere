@@ -349,8 +349,8 @@ export interface StartSessionOptions {
   agentEnvironment?: Record<string, string>;
   /**
    * This launch's operator API token (`AGENT_SERVER_TOKEN`), set only for an
-   * unsandboxed local launch. It enters the provider process environment and
-   * nothing else: never the Bash bridge file, a remote executor, or a log.
+   * unsandboxed launch. It enters the provider process environment and
+   * nothing else: never the Bash bridge file or a log.
    */
   agentServerEnvironment?: Record<string, string>;
   /** Working directory for the session */
@@ -436,15 +436,10 @@ export interface StartSessionOptions {
   claudeSteerBackgroundBash?: ClaudeSteerBackgroundBashSettings;
   /** Tool approval callback */
   onToolApproval?: CanUseTool;
-  /** Retired executor hint, retained so launch boundaries can refuse it. */
-  executor?: string;
   /** Legacy launch environment overrides, also consumed by local Pi. */
   remoteEnv?: Record<string, string>;
-  /** Session-scoped environment resolved for the canonical id and executor. */
-  getSessionChildEnv?: (
-    sessionId: string,
-    executor?: string,
-  ) => Record<string, string>;
+  /** Session-scoped environment resolved for the canonical id. */
+  getSessionChildEnv?: (sessionId: string) => Record<string, string>;
   /** Global instructions to append to system prompt (from server settings) */
   globalInstructions?: string;
   /**
@@ -869,15 +864,14 @@ export interface AgentProvider {
 }
 
 /**
- * The operator API token environment this launch may carry: none for a remote
- * executor or a YA session sandbox. A provider-runtime worker receives the
+ * The operator API token environment this launch may carry: none for a YA
+ * session sandbox. A provider-runtime worker receives the
  * sandbox only as `sessionSandboxOptions`, so both forms are checked.
  */
 export function agentServerEnvironmentFor(
   options: StartSessionOptions,
 ): Record<string, string> | undefined {
   if (
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write"
   ) {
@@ -891,7 +885,6 @@ export function agentApiEnvironmentFor(
   options: StartSessionOptions,
 ): Record<string, string> | undefined {
   if (
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write"
   )

@@ -3,8 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createSessionsRoutes } from "../../src/routes/sessions.js";
-import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
-import type { StartSessionOptions } from "../../src/sdk/providers/types.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 
@@ -92,13 +90,4 @@ describe("Removed execution targets", () => {
       expect(f.resumeSession).not.toHaveBeenCalled();
     },
   );
-
-  it("refuses SSH at the direct Claude adapter boundary before creating a query", async () => {
-    await expect(
-      new ClaudeProvider().startSession({
-        cwd: "/repo/main",
-        executor: "old-host",
-      } as StartSessionOptions),
-    ).rejects.toThrow("SSH executors have been removed");
-  });
 });

@@ -50,6 +50,30 @@ export function writeStoredMetadata(
   }
 }
 
+/**
+ * Label a session as run by a retired SSH executor, as servers did before the
+ * feature was removed. Production code only reads this field, so a live
+ * service has no public way to write it. `undefined` removes the label.
+ */
+export async function seedLegacyExecutor(
+  service: SessionMetadataService,
+  sessionId: string,
+  executor: string | undefined,
+): Promise<void> {
+  const writer = service as unknown as {
+    updateSessionMetadata(
+      sessionId: string,
+      updater: (current: SessionMetadata) => SessionMetadata,
+    ): void;
+    save(): Promise<void>;
+  };
+  writer.updateSessionMetadata(sessionId, (metadata) => ({
+    ...metadata,
+    executor,
+  }));
+  await writer.save();
+}
+
 export function closeTestDiscoveryDatabases(): void {
   for (const database of openDatabases) database.close();
   openDatabases.clear();

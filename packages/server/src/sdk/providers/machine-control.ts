@@ -51,7 +51,6 @@ export async function startMachineControlSession(
   if (
     !selected ||
     !["darwin", "win32", "linux"].includes(platform) ||
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write" ||
     options.permissionMode === "plan" ||

@@ -331,7 +331,6 @@ describe("ya-agent self real command/service", { timeout: 20_000 }, () => {
 
   it.each([
     { agentSelf: false },
-    { executor: "remote" },
     { sessionSandboxOptions: { level: "project-write" } },
     { permissionMode: "default" },
   ])(

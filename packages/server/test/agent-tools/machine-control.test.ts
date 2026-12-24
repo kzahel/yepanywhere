@@ -73,12 +73,11 @@ describe("installed Machine Control launch", () => {
     expect(verify).not.toHaveBeenCalled();
   });
 
-  it("does not advertise unsupported, remote, plan or sandboxed sessions", async () => {
+  it("does not advertise unsupported, plan or sandboxed sessions", async () => {
     const verify = vi.fn();
     for (const launch of [
       { ...options, permissionMode: "default" as const },
       { ...options, permissionMode: "plan" as const },
-      { ...options, executor: { name: "remote" } },
       { ...options, sessionSandboxOptions: { level: "project-write" } },
     ] as StartSessionOptions[]) {
       const launchProvider = start();

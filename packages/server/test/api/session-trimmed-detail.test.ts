@@ -32,6 +32,7 @@ import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
+  seedLegacyExecutor,
 } from "../utils/session-metadata-database.js";
 import {
   claudeFixtureFile,
@@ -994,7 +995,7 @@ describe("trimmed session detail requests", () => {
   it("follows the session to its project and reads retired SSH sessions", async () => {
     await open("claude");
     const id = TRIM_FIXTURE_IDS.claude;
-    await metadata.setExecutor(id, "old-host");
+    await seedLegacyExecutor(metadata, id, "old-host");
     expect((await hydrate(["prompt-4"])).messages).toHaveLength(1);
 
     const workspace = join(root, "workspace");

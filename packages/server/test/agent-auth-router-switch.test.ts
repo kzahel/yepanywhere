@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentAuthRouterRoutes } from "../src/routes/agent-auth-router.js";
 import { routerFixtureFor } from "./utils/agent-auth-router-fixture.js";
-import { closeTestDiscoveryDatabases } from "./utils/session-metadata-database.js";
+import {
+  closeTestDiscoveryDatabases,
+  seedLegacyExecutor,
+} from "./utils/session-metadata-database.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -252,7 +255,7 @@ describe.skipIf(process.platform === "win32")("router account switch", () => {
     ).toBe(400);
     expect((await switchTo("missing", { direct: true })).status).toBe(404);
     await f.metadata.setProvider("x", "codex");
-    await f.metadata.setExecutor("x", "remote");
+    await seedLegacyExecutor(f.metadata, "x", "remote");
     const refused = await switchTo("x", {
       routerPoolId: POOL,
       routerAccountId: "account",

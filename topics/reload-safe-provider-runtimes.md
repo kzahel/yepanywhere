@@ -414,7 +414,7 @@ Hono does not lose a policy transition.
 ### Launch facts and sandbox ownership
 
 Only cloneable launch facts cross into a worker: provider name, project path,
-resume identity, model/permission/thinking settings, executor and environment,
+resume identity, model/permission/thinking settings, environment,
 provider runtime configuration, and the session-sandbox preparation request.
 Functions and open descriptors do not cross the boundary.
 
@@ -504,7 +504,7 @@ Routing is evaluated on every provider launch, including a durable resume:
 | Launch | Runtime backend |
 |---|---|
 | Any provider, shared host available | shared provider host |
-| Shared host unavailable or incompatible | Supported boot attaches or starts the host; if that fails, ordinary in-Hono provider plus a non-dismissible degraded banner. SSH remote executors still launch from this server |
+| Shared host unavailable or incompatible | Supported boot attaches or starts the host; if that fails, ordinary in-Hono provider plus a non-dismissible degraded banner. |
 
 The retained Codex setting does not participate in this decision. A runtime
 keeps the owner selected when it launched until it reaches terminal cleanup.
@@ -1187,7 +1187,7 @@ README, `ThreadResumeParams`, the running-thread resume path, and WebSocket
 disconnect tests. They establish upstream capability, not YA integration.
 
 The first implementation kept one app-server per YA runtime entry. YA's outer
-Bubblewrap session sandbox, environment, executor, launch configuration, and
+Bubblewrap session sandbox, environment, launch configuration, and
 owned-tree teardown are process-scoped. Sharing one daemon is outside v1; it
 would require a separately proven isolation partition and teardown contract.
 
@@ -1238,11 +1238,6 @@ worker; what the backend reads of it, and how a replacement rebuilds that, is
 in [Antigravity in the Provider Host](antigravity.md#in-the-provider-host).
 Linux x64 passed on 2026-12-19 with `agy` 1.6.1; no hosted CI result is
 recorded.
-
-For remote executor sessions, the local worker owns the SSH transport and its
-provider SDK state. The remote provider PID alone remains insufficient. The
-local worker boundary is complete; its release validation still needs to prove
-terminal SSH/provider cleanup.
 
 ## Compatibility Setting And Platform Gate
 

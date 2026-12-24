@@ -136,8 +136,7 @@ Provider sessions receive only the derived factor; a caller-factor leak cannot
 recover the provider-host token or gain provider-control authority. Local
 directly launched provider sessions and newly launched hosted provider workers
 receive the two exact browser-debugging variables through the existing
-restricted agent-environment path. A remote executor gets them only when YA
-already has an explicit child-reachable server base URL. The provider host
+restricted agent-environment path. The provider host
 receives values as launch material, not a reusable general environment
 pass-through.
 

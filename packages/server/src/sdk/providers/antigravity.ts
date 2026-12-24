@@ -354,7 +354,7 @@ export class AntigravityProvider implements AgentProvider {
   private async startSessionInternal(
     options: StartSessionOptions,
   ): Promise<AgentSession> {
-    if (options.executor || options.sessionSandbox)
+    if (options.sessionSandbox)
       throw new Error("Antigravity supports ordinary local sessions only");
     if (options.nativeResumeSource) {
       await validateAntigravityResumeSource(

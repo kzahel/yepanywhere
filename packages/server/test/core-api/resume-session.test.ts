@@ -57,6 +57,7 @@ import { routerFixtureFor } from "../utils/agent-auth-router-fixture.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
+  seedLegacyExecutor,
 } from "../utils/session-metadata-database.js";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -828,7 +829,7 @@ it("reports safe failed receipts and discards staged files on pre-spawn memory r
   });
   await f.metadata.setProvider(sessionId, "claude");
   f.setProviderConfigured(true);
-  await f.metadata.setExecutor(sessionId, "old-host");
+  await seedLegacyExecutor(f.metadata, sessionId, "old-host");
   const remote = await f.submit("removed-executor");
   await f.commands.idle();
   expect(await f.receipt(remote.id)).toMatchObject({
@@ -838,7 +839,7 @@ it("reports safe failed receipts and discards staged files on pre-spawn memory r
       message: expect.stringContaining("SSH executors"),
     },
   });
-  await f.metadata.setExecutor(sessionId, undefined);
+  await seedLegacyExecutor(f.metadata, sessionId, undefined);
   await rm(f.projectPath, { recursive: true });
   const missing = await f.submit("directory-missing");
   await f.commands.idle();

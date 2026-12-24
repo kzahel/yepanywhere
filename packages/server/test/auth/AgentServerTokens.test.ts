@@ -103,9 +103,8 @@ describe("agentServerEnvironmentFor", () => {
       ...extra,
     });
 
-  it("keeps the token out of sandboxed and remote launches", () => {
+  it("keeps the token out of sandboxed launches", () => {
     expect(launch({})).toEqual(environment);
-    expect(launch({ executor: "gpu-box" })).toBeUndefined();
     // A provider-runtime worker sees the sandbox only as its options.
     expect(
       launch({

@@ -60,7 +60,6 @@ export async function startNativeSudoSession(
   if (
     !app ||
     platform !== "darwin" ||
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write" ||
     options.permissionMode === "plan" ||

@@ -590,9 +590,9 @@ export interface AppOptions extends ProviderObservationCallbacks {
   /** Session-wake diagnostics sink; injectable for warning-free tests. */
   sessionWakeLogger?: SessionWakeLogger;
   /** Reachable server base URL injected into local provider child shells. */
-  getSessionWakeBaseUrl?: (executor?: string) => string | undefined;
+  getSessionWakeBaseUrl?: () => string | undefined;
   /** Agent-reachable diagnostics broker and optional private trust anchor. */
-  getBrowserDebugConnection?: (executor?: string) =>
+  getBrowserDebugConnection?: () =>
     | {
         baseUrl: string;
         caCertificate?: string;
@@ -2410,12 +2410,6 @@ export function createApp(options: AppOptions): AppResult {
     dirtyFileEditorService: options.dirtyFileEditorService,
     harnessRelationships,
     sandboxStateRoot: join(effectiveDataDir, "session-sandboxes"),
-    // Save executor for remote sessions to support resume
-    onSessionExecutor: options.sessionMetadataService
-      ? (sessionId, executor) =>
-          options.sessionMetadataService?.setExecutor(sessionId, executor) ??
-          Promise.resolve()
-      : undefined,
     onSuccessfulProviderSession: options.onSuccessfulProviderSession,
     mintAgentServerAccess: () => agentServerTokens.mint(),
     getAgentApiAccess: () =>
@@ -2431,14 +2425,13 @@ export function createApp(options: AppOptions): AppResult {
               ) === true,
           }
         : undefined,
-    getSessionChildEnv: (sessionId, executor) => {
-      const wakeBaseUrl = options.getSessionWakeBaseUrl?.(executor);
-      const browserDebugConnection =
-        options.getBrowserDebugConnection?.(executor);
+    getSessionChildEnv: (sessionId) => {
+      const wakeBaseUrl = options.getSessionWakeBaseUrl?.();
+      const browserDebugConnection = options.getBrowserDebugConnection?.();
       const serverUrl = browserDebugConnection?.baseUrl ?? wakeBaseUrl;
       return {
         ...(serverUrl ? { AGENT_SERVER_URL: serverUrl } : {}),
-        ...artifactViewerAgentEnvironment(artifactServer, serverUrl, executor),
+        ...artifactViewerAgentEnvironment(artifactServer, serverUrl),
         ...(browserDebugConnection
           ? browserDebugService.getAgentEnvironment(
               browserDebugConnection.baseUrl,

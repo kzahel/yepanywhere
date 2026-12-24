@@ -156,12 +156,7 @@ export class MediaIndexService {
     }
   }
 
-  observe(
-    process: object,
-    session: GallerySession,
-    message: unknown,
-    localPaths = true,
-  ): void {
+  observe(process: object, session: GallerySession, message: unknown): void {
     if (this.lifetime.signal.aborted || !this.getSettings().enabled) return;
     let tools = this.liveTools.get(process);
     if (!tools) {
@@ -169,13 +164,7 @@ export class MediaIndexService {
       this.liveTools.set(process, tools);
     }
     this.store.writeLive(
-      extractLiveMedia(
-        message,
-        session,
-        tools,
-        localPaths,
-        this.deps.transient,
-      ),
+      extractLiveMedia(message, session, tools, this.deps.transient),
     );
   }
 

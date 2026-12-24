@@ -88,7 +88,7 @@ resume:
 - **`POST /api/projects/:projectId/sessions/:sessionId/reactivate`** — validates
   the complete optional body before project or process lookup, then separates
   exact request overrides from cold-launch fallbacks. Explicit mode, model,
-  service tier, thinking, provider, executor, permission rules, recap, prompt suggestion, and sandbox fields reconcile even when a process already exists;
+  service tier, thinking, provider, permission rules, recap, prompt suggestion, and sandbox fields reconcile even when a process already exists;
   explicit empty helper settings reset to their normal process defaults. The
   browser-only **Show thinking** preference remains outside process launch
   state. The route returns the process identity and mode; the established
@@ -119,7 +119,7 @@ resume:
   are saved through the normal snapshot boundary, while a failed launch writes
   nothing. Configuration success waits for provider application and for the
   coalesced metadata writer to flush the snapshot containing that state.
-  Explicit provider, executor, recap, prompt suggestion, and sandbox metadata
+  Explicit provider, recap, prompt suggestion, and sandbox metadata
   uses the same per-session transaction and receives a final durability flush
   before the response. A failed write leaves the live state in place and
   pending for retry; it is not reported as rolled back or successful. Identical

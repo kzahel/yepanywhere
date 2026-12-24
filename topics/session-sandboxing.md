@@ -13,9 +13,8 @@ sessions use trusted Bubblewrap plus a default-on, separately selectable
 public-egress network firewall. Local operator authentication is not required;
 without it New Session warns (see [Product Decision](#product-decision)).
 Persisted browser session material is non-bearer verifier data, and provider
-environments exclude YA operator credentials. Other providers,
-remote executors, and non-Linux hosts still fail an enabled launch before
-provider work begins.
+environments exclude YA operator credentials. Other providers and non-Linux
+hosts still fail an enabled launch before provider work begins.
 
 [Durable creation](session-identity.md#creation-consolidation--november-3)
 saves requested sandbox policy before preparation; unsupported or unavailable
@@ -70,9 +69,8 @@ new sessions** toggle. Both are off by default.
 The toggle appears only when the server advertises an actively available
 session-sandbox backend and the selected execution target is an implemented
 local Claude-family or standard Codex backend. New Session hides it on macOS,
-Windows, and other unsupported platforms, for unimplemented providers, and
-while a remote executor is selected; those cases get no explanatory
-placeholder copy.
+Windows, and other unsupported platforms, and for unimplemented providers;
+those cases get no explanatory placeholder copy.
 
 On Linux, where the operator can fix the host, a failed preflight instead
 shows the **Sandbox session** heading in Advanced options with a one-line
@@ -874,7 +872,7 @@ copied configuration has a different inode, missing, untrusted, and unusable
 Bubblewrap diagnostics stay distinct,
 relative config/skill/plugin links from symlinked Claude and Codex homes remain
 readable while outside target writes fail,
-unsupported providers and remote executors fail, project state keys are
+unsupported providers fail, project state keys are
 stable, Claude forks create separate JSONL in the inherited private root,
 agent-controlled transcript-directory symlinks are rejected, and persisted
 metadata reconstructs a replayable private reader after service reload.
@@ -919,9 +917,7 @@ The implemented provider matrix is intentionally small:
   Claude private-state launcher;
 - local standard `codex` sessions use the Codex private-state launcher;
 - `codex-oss`, Gemini, OpenCode, Grok, Pi, ACP, and other providers reject
-  `project-write`;
-- SSH/remote executors reject it because confinement must run on the remote
-  host; and
+  `project-write`; and
 - non-Linux hosts reject it until a backend satisfies the same contract.
 
 YA accepts only root-owned helper binaries at fixed system paths that are not

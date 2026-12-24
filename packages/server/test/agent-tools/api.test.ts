@@ -275,7 +275,7 @@ it("keeps a real owner API alive across controller detach/reattach and honors de
   }
 });
 
-it.each(["remote", "sandbox", "codex-default"])(
+it.each(["sandbox", "codex-default"])(
   "does not advertise API access for %s launches",
   async (mode) => {
     let delivered!: StartSessionOptions;
@@ -283,17 +283,15 @@ it.each(["remote", "sandbox", "codex-default"])(
       cwd: ".",
       agentSelf: false,
       agentApi: { serverId: "ineligible" },
-      ...(mode === "remote"
-        ? { executor: "remote" }
-        : mode === "sandbox"
-          ? {
-              sessionSandboxOptions: {
-                provider: "claude",
-                level: "project-write",
-                projectPath: "/fixture",
-              },
-            }
-          : { permissionMode: "default" }),
+      ...(mode === "sandbox"
+        ? {
+            sessionSandboxOptions: {
+              provider: "claude",
+              level: "project-write",
+              projectPath: "/fixture",
+            },
+          }
+        : { permissionMode: "default" }),
     };
     const session = await startAgentSelfSession(
       mode === "codex-default" ? "codex" : "claude",

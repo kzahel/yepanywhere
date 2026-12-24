@@ -64,7 +64,7 @@ export interface StartSessionBody {
   messageMetadata?: UserMessageMetadata;
   /** Client-generated temp ID for optimistic UI tracking */
   tempId?: string;
-  /** SSH host alias for remote execution (undefined = local) */
+  /** Retired SSH host alias; a request naming one is refused. */
   executor?: string;
   /** Default-off YA host filesystem confinement settled at session creation. */
   sandboxLevel?: SessionSandboxLevel;
@@ -159,7 +159,7 @@ export interface CreateSessionBody {
   /** Display preference for thinking rows (default/on/off). */
   showThinking?: ShowThinking;
   provider?: ProviderName;
-  /** SSH host alias for remote execution (undefined = local) */
+  /** Retired SSH host alias; a request naming one is refused. */
   executor?: string;
   /** Default-off YA host filesystem confinement settled at session creation. */
   sandboxLevel?: SessionSandboxLevel;

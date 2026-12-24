@@ -243,8 +243,8 @@ export async function startAgentSelfSession(
               .filter(Boolean)
               .join("\n\n")
           : options.globalInstructions,
-      getSessionChildEnv: (sessionId, executor) => ({
-        ...options.getSessionChildEnv?.(sessionId, executor),
+      getSessionChildEnv: (sessionId) => ({
+        ...options.getSessionChildEnv?.(sessionId),
         ...environment,
       }),
     });

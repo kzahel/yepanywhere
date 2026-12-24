@@ -394,7 +394,7 @@ export class PiProvider implements AgentProvider {
       },
       this.name,
     );
-    if (options.executor || options.sessionSandbox)
+    if (options.sessionSandbox)
       throw new Error(
         "Pi scoped continuation requires its local session store",
       );

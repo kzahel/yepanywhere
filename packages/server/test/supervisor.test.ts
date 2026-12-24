@@ -61,9 +61,6 @@ function createLaunchSettingsMetadata(
     setProvider: vi.fn<SessionMetadataService["setProvider"]>(
       async () => undefined,
     ),
-    setExecutor: vi.fn<SessionMetadataService["setExecutor"]>(
-      async () => undefined,
-    ),
     updateMetadata: vi.fn<SessionMetadataService["updateMetadata"]>(
       async () => undefined,
     ),
@@ -3467,7 +3464,6 @@ describe("Supervisor", () => {
               model: "opus",
               requestedModel: "opus",
               providerName: "claude",
-              executor: undefined,
               recapMode: "fork",
               recapAfterSeconds: 45,
               promptSuggestionMode: "off",
@@ -3494,10 +3490,6 @@ describe("Supervisor", () => {
       expect(metadata.writes.setProvider).toHaveBeenLastCalledWith(
         "serialized-reactivation",
         "claude",
-      );
-      expect(metadata.writes.setExecutor).toHaveBeenCalledWith(
-        "serialized-reactivation",
-        undefined,
       );
       expect(metadata.writes.updateMetadata).toHaveBeenCalledWith(
         "serialized-reactivation",
@@ -5636,7 +5628,6 @@ describe("Supervisor", () => {
         getRecapMessages: () => [...persistedRecaps],
         updateMetadata: async () => {},
         setProvider: async () => {},
-        setExecutor: async () => {},
         setRequestedModel: async () => {},
         setSessionSandbox,
         addRecapMessage: async () => {},

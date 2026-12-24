@@ -136,12 +136,9 @@ server-owned delivery ladder is not the target architecture above.
   drops the pair until the session's process is replaced. Scopes are defined
   in [subprocess environment](subprocess-environment.md).
 - A plain local
-  HTTP server derives the URL from its live localhost port. Remote executors
-  and self-signed-HTTPS servers require `YEP_SESSION_WAKE_BASE_URL` to name an
-  HTTP(S) origin the child can reach and trust. Claude remote resumes receive
-  the env at spawn; a brand-new remote Claude session cannot receive it after
-  its canonical id is learned because YA has no remote shell-env mutation
-  channel yet.
+  HTTP server derives the URL from its live localhost port. Self-signed-HTTPS
+  servers require `YEP_SESSION_WAKE_BASE_URL` to name an HTTP(S) origin the
+  child can reach and trust.
 - Per-session rate limit: burst capacity 3, refilling one wake per minute.
   Excess wakes receive 429 and are logged, never queued unboundedly. The
   in-memory buckets are LRU-bounded and refill from request timestamps, so

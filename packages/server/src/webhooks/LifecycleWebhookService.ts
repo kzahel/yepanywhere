@@ -25,7 +25,6 @@ interface SessionInactiveWebhookPayload {
     id: string;
     provider?: ProviderName;
     model?: string;
-    executor?: string;
     permissionMode?: string;
   };
   reason?: "idle" | "error";
@@ -90,7 +89,6 @@ export class LifecycleWebhookService {
         id: process.id,
         provider: process.provider,
         model: process.resolvedModel,
-        executor: process.executor,
         permissionMode: process.permissionMode,
       },
       projectPath: process.projectPath,
@@ -122,7 +120,6 @@ export class LifecycleWebhookService {
         id: event.processId,
         provider: event.provider as ProviderName,
         model: process?.resolvedModel,
-        executor: process?.executor,
         permissionMode: process?.permissionMode,
       },
       projectPath,

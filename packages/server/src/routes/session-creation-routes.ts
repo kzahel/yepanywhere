@@ -36,7 +36,7 @@ import {
   type CompactModelSettingsDeps,
   resolveCompactModelSettings,
 } from "../sessions/session-compact-thresholds.js";
-import { parseOptionalExecutor } from "../sessions/session-launch-settings.js";
+import { retiredExecutorError } from "../sessions/session-launch-settings.js";
 import { buildThinkingOptions } from "./session-thinking-options.js";
 import {
   actingUsername,
@@ -76,14 +76,12 @@ export function registerSessionCreationRoutes(
   const { creationAcceptance, getGlobalInstructions } = closures;
 
   const ensureDetachedProjectPath = async (
-    executor?: string,
     username?: string,
   ): Promise<string> => {
     const projectPath = username
       ? limitedDetachedProjectPath(username)
       : DETACHED_PROJECT_PATH;
     await ensureDetachedProjectDirectory(projectPath);
-    if (executor) throw new Error("SSH executors have been removed");
     return projectPath;
   };
 
@@ -153,9 +151,7 @@ export function registerSessionCreationRoutes(
     if (!hasSessionMessageContent(body) && body.intent !== "prepare") {
       return c.json({ error: "Message is required" }, 400);
     }
-    const { executor, error: executorError } = parseOptionalExecutor(
-      body.executor,
-    );
+    const executorError = retiredExecutorError(body.executor);
     if (executorError) {
       return c.json({ error: executorError }, 400);
     }
@@ -213,7 +209,6 @@ export function registerSessionCreationRoutes(
     // Debug: log what we received
     console.log("[startSession] Request body:", {
       provider: body.provider,
-      executor,
       model: body.model,
       serviceTier,
     });
@@ -240,7 +235,6 @@ export function registerSessionCreationRoutes(
         routerSessionSize: body.routerSessionSize,
         computerControl: body.computerControl,
         machineControl: body.machineControl,
-        executor,
         sandboxLevel: sandboxSelection.sandboxLevel,
         sandboxNetworkFirewall: sandboxSelection.sandboxNetworkFirewall,
         instructionUsername: actingUsername(c),
@@ -317,9 +311,7 @@ export function registerSessionCreationRoutes(
     if (!hasSessionMessageContent(body) && body.intent !== "prepare") {
       return c.json({ error: "Message is required" }, 400);
     }
-    const { executor, error: executorError } = parseOptionalExecutor(
-      body.executor,
-    );
+    const executorError = retiredExecutorError(body.executor);
     if (executorError) {
       return c.json({ error: executorError }, 400);
     }
@@ -342,10 +334,7 @@ export function registerSessionCreationRoutes(
       return c.json({ error: sandboxSettingsError }, 400);
     }
 
-    const projectPath = await ensureDetachedProjectPath(
-      executor,
-      actingUsername(c),
-    );
+    const projectPath = await ensureDetachedProjectPath(actingUsername(c));
     const serverTimestamp = Date.now();
     const userMessage: UserMessage = {
       text: body.message,
@@ -389,7 +378,6 @@ export function registerSessionCreationRoutes(
         routerSessionSize: body.routerSessionSize,
         computerControl: body.computerControl,
         machineControl: body.machineControl,
-        executor,
         sandboxLevel: sandboxSelection.sandboxLevel,
         sandboxNetworkFirewall: sandboxSelection.sandboxNetworkFirewall,
         globalInstructions: getGlobalInstructions(),

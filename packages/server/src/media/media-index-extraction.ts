@@ -461,7 +461,6 @@ function collectReferences(
   context: NativeMediaContext,
   tools: ToolPaths,
   projectPath = fromUrlProjectId(session.projectId as UrlProjectId),
-  localPaths = true,
   transient?: ToolResultMediaStore,
 ): MediaIndexItem[] {
   const items = new Map<string, MediaIndexItem>();
@@ -505,10 +504,9 @@ function collectReferences(
     role: MediaGalleryItem["role"],
     index = 0,
   ) => {
-    const path =
-      localPaths && candidate.path
-        ? mediaPath(candidate.path, projectPath)
-        : undefined;
+    const path = candidate.path
+      ? mediaPath(candidate.path, projectPath)
+      : undefined;
     const inline =
       candidate.url && (context.locator || transient)
         ? decodeInline(candidate.url)
@@ -959,7 +957,6 @@ export function extractLiveMedia(
   raw: unknown,
   session: GallerySession,
   tools: ToolPaths,
-  localPaths = true,
   transient?: ToolResultMediaStore,
 ): MediaIndexItem[] {
   const message = object(raw);
@@ -974,7 +971,6 @@ export function extractLiveMedia(
     },
     tools,
     undefined,
-    localPaths,
     transient,
   );
 }

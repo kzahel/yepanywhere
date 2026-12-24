@@ -81,7 +81,7 @@ describe("artifact vhosts", () => {
       AGENT_VHOST_ENV_NAMES: '["PLANNOTATOR_PORT"]',
     });
     expect(
-      artifactViewerAgentEnvironment(server, "https://ya.example.org", "ssh"),
+      artifactViewerAgentEnvironment(server, "https://ya.example.org"),
     ).toEqual({});
     expect(vhostSessionEnvironment(server.config.vhosts)).toEqual({
       PLANNOTATOR_PORT: "19432",

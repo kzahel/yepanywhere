@@ -242,7 +242,7 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
   });
   media.setGalleryObserver((process, message) => {
     if (!getSettings().enabled) return;
-    index.observe(process, processSession(process), message, !process.executor);
+    index.observe(process, processSession(process), message);
   });
   const routes = new Hono();
   routes.route(

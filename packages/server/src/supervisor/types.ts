@@ -134,8 +134,9 @@ export interface SessionSummary {
   provider: ProviderName;
   /** Model used for this session (extracted from JSONL, e.g. "claude-opus-4-5-20251101") */
   model?: string;
-  /** Current activity and executor, supplied with owned-session creation events. */
+  /** Current activity, supplied with owned-session creation events. */
   activity?: AgentActivity;
+  /** SSH host a retired remote session ran on; historical label only. */
   executor?: string;
   /**
    * Excerpt of the most recent visible regular agent turn or provider recap,
@@ -294,8 +295,6 @@ export interface ProcessInfo {
   gatewayServiceId?: string;
   /** Context window usage from the last assistant message */
   contextUsage?: ContextUsage;
-  /** SSH host for remote execution (undefined = local) */
-  executor?: string;
   /** OS PID of the spawned agent child process */
   pid?: number;
   /** Provider/session progress evidence, separate from transport liveness. */
@@ -437,8 +436,6 @@ export interface ProcessOptions {
   compactAtContextTokenLimit?: number;
   /** Provider auto-compaction-window percentage applied at launch. */
   launchCompactPercentOverride?: number;
-  /** SSH host for remote execution (undefined = local) */
-  executor?: string;
   /** How this process should answer away-recap requests. */
   recapMode?: RecapMode;
   /** Browser-away duration before YA asks this process for a recap. */

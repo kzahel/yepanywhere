@@ -72,7 +72,7 @@ import {
 } from "../sessions/session-launch-metadata.js";
 import {
   createSessionLaunchSettings,
-  parseOptionalExecutor,
+  retiredExecutorError,
 } from "../sessions/session-launch-settings.js";
 import {
   inheritedSandboxSettings,
@@ -977,7 +977,6 @@ function buildRestartHandoff(params: {
   sourceUrl?: string;
   sourceTranscriptPath?: string;
   sourceTranscriptHost?: string;
-  targetExecutor?: string;
   projectPath: string;
   omittedCount: number;
   transcript: string;
@@ -997,7 +996,6 @@ function buildRestartHandoff(params: {
     sourceUrl,
     sourceTranscriptPath,
     sourceTranscriptHost,
-    targetExecutor,
     projectPath,
     omittedCount,
     transcript,
@@ -1006,7 +1004,6 @@ function buildRestartHandoff(params: {
   const transcriptPathLine = formatRestartTranscriptPath({
     path: sourceTranscriptPath,
     host: sourceTranscriptHost,
-    targetExecutor,
   });
   const sessionTurnLine = formatRestartSessionTurnHint({
     provider: sourceProvider ?? sourceSession.provider,
@@ -1077,17 +1074,13 @@ function formatRestartSourceUrl(url: string | undefined): string | undefined {
 function formatRestartTranscriptPath(params: {
   path: string | undefined;
   host?: string;
-  targetExecutor?: string;
 }): string | undefined {
   const trimmed = (params.path ?? "").trim().split(/[\r\n]/)[0] ?? "";
   if (!trimmed) {
     return undefined;
   }
   const host = compactRestartLine(params.host?.trim() || "YA server", 160);
-  const executorNote = params.targetExecutor
-    ? `; successor executor: ${compactRestartLine(params.targetExecutor, 160)}`
-    : "";
-  return `- Full transcript on ${host}${executorNote} (read or grep there for detail beyond this summary): ${compactRestartLine(
+  return `- Full transcript on ${host} (read or grep there for detail beyond this summary): ${compactRestartLine(
     trimmed,
     400,
   )}`;
@@ -1700,7 +1693,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     sourceProvider: ProviderName;
     oldProcess?: Process;
     sourceUrl?: string;
-    targetExecutor?: string;
     projectPath: string;
     purpose?: "restart" | "cold-session";
   }): Promise<string> => {
@@ -1732,7 +1724,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       sourceUrl: params.sourceUrl,
       sourceTranscriptPath,
       sourceTranscriptHost: hostname(),
-      targetExecutor: params.targetExecutor,
       projectPath: params.projectPath,
       omittedCount,
       transcript,
@@ -1784,11 +1775,11 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
 
       const originalMetadata =
         deps.sessionMetadataService?.getMetadata?.(sessionId);
-      const parsedExecutor = parseOptionalExecutor(
+      const executorError = retiredExecutorError(
         deps.sessionMetadataService?.getExecutor(sessionId),
       );
-      if (parsedExecutor.error) {
-        return c.json({ error: parsedExecutor.error }, 400);
+      if (executorError) {
+        return c.json({ error: executorError }, 400);
       }
       const handoffTitle = deriveRestartTitle({
         preferredTitle: originalMetadata?.customTitle,
@@ -1803,7 +1794,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
         sourceProvider: sourceSession.provider ?? preferredSourceProvider,
         oldProcess,
         sourceUrl: c.req.query("sourceUrl"),
-        targetExecutor: parsedExecutor.executor,
         projectPath: sandboxWorkingProjectPath(originalMetadata, project.path),
       });
 
@@ -1851,9 +1841,9 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     }
     const { handoffText } = parsedHandoffText;
 
-    const parsedBodyExecutor = parseOptionalExecutor(body.executor);
-    if (parsedBodyExecutor.error) {
-      return c.json({ error: parsedBodyExecutor.error }, 400);
+    const bodyExecutorError = retiredExecutorError(body.executor);
+    if (bodyExecutorError) {
+      return c.json({ error: bodyExecutorError }, 400);
     }
     const helperSettings = parseHelperSettings(body);
     if (helperSettings.error) {
@@ -1885,15 +1875,11 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       return c.json({ error: sandboxSettingsError }, 400);
     }
 
-    let executor = parsedBodyExecutor.executor;
-    if (!executor) {
-      const parsedSavedExecutor = parseOptionalExecutor(
-        deps.sessionMetadataService?.getExecutor(sessionId),
-      );
-      if (parsedSavedExecutor.error) {
-        return c.json({ error: parsedSavedExecutor.error }, 400);
-      }
-      executor = parsedSavedExecutor.executor;
+    const savedExecutorError = retiredExecutorError(
+      deps.sessionMetadataService?.getExecutor(sessionId),
+    );
+    if (savedExecutorError) {
+      return c.json({ error: savedExecutorError }, 400);
     }
 
     const restartMode = body.restartMode ?? "handoff";
@@ -1990,7 +1976,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       sourceProvider,
       providerName,
       sourceModels: [oldProcess?.resolvedModel, sourceSession.model],
-      executor,
       sandboxLevel: restartSandboxLevel,
       sandboxNetworkFirewall: restartSandboxNetworkFirewall,
       request: {
@@ -2189,7 +2174,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
         sourceProvider,
         oldProcess,
         sourceUrl: body.sourceUrl,
-        targetExecutor: executor,
         projectPath: restartProjectPath,
       }));
 
@@ -2342,15 +2326,14 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
               networkFirewall:
                 persistedSandboxNetworkFirewall(originalMetadata),
             };
-      const parsedExecutor = limited
-        ? { executor: undefined }
-        : parseOptionalExecutor(
+      const executorError = limited
+        ? undefined
+        : retiredExecutorError(
             deps.sessionMetadataService?.getExecutor(sessionId),
           );
-      if ("error" in parsedExecutor && parsedExecutor.error) {
-        return c.json({ error: parsedExecutor.error }, 400);
+      if (executorError) {
+        return c.json({ error: executorError }, 400);
       }
-      const executor = parsedExecutor.executor;
       const { permissionMode, settings } = buildSuccessorLaunch({
         sessionId,
         sourceMetadata: originalMetadata,
@@ -2358,7 +2341,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
         providerName:
           (launchBody.provider as ProviderName | undefined) ?? sourceProvider,
         sourceModels: [oldProcess?.resolvedModel, sourceSession.model],
-        executor,
         sandboxLevel: sandbox.level,
         sandboxNetworkFirewall: sandbox.networkFirewall,
         instructionUsername: actingUsername(c),
@@ -2385,7 +2367,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
         sourceSession,
         sourceProvider,
         oldProcess,
-        targetExecutor: executor,
         projectPath,
         purpose: "cold-session",
       });
@@ -3552,9 +3533,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       );
     }
 
-    const savedExecutor = parseOptionalExecutor(
-      deps.sessionMetadataService.getExecutor(sessionId),
-    ).executor;
     let requestedModel = resolveInheritedForkModel(
       deps.sessionMetadataService.getRequestedModel(sessionId),
       liveSourceProcess?.resolvedModel,
@@ -3603,7 +3581,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
                 ? requestedModel
                 : undefined,
             providerName,
-            executor: savedExecutor,
             ...inheritedSandboxSettings(sourceMetadata),
             globalInstructions: getGlobalInstructions(),
             promptSuggestionMode,
@@ -3847,9 +3824,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
           await deps.sessionMetadataService?.nextForkOrdinal(sessionId);
         return forkTitleWithOrdinal(baseTitle, fallbackClaim?.ordinal ?? 1);
       };
-      const savedExecutor = parseOptionalExecutor(
-        deps.sessionMetadataService.getExecutor(sessionId),
-      ).executor;
       let requestedModel = resolveInheritedForkModel(
         deps.sessionMetadataService.getRequestedModel(sessionId),
         sourceProcess?.resolvedModel,
@@ -3984,7 +3958,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
             mode,
             {
               providerName,
-              executor: savedExecutor,
               ...inheritedSandboxSettings({
                 ...originalMetadata,
                 sandboxStateKey:
@@ -4432,15 +4405,13 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     const metadataProvider = deps.sessionMetadataService?.getProvider(
       sessionId,
     ) as ProviderName | undefined;
-    const metadataExecutor = parseOptionalExecutor(
+    const metadataExecutorError = retiredExecutorError(
       deps.sessionMetadataService?.getExecutor(sessionId),
     );
-    if (metadataExecutor.error) {
-      return c.json({ error: metadataExecutor.error }, 400);
+    if (metadataExecutorError) {
+      return c.json({ error: metadataExecutorError }, 400);
     }
-    const { executor, error: executorError } = parseOptionalExecutor(
-      body.executor,
-    );
+    const executorError = retiredExecutorError(body.executor);
     if (executorError) {
       return c.json({ error: executorError }, 400);
     }
@@ -4486,11 +4457,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
         thinking,
         effort,
         providerName: requestedProvider,
-        executor:
-          executor ??
-          metadataExecutor.executor ??
-          process.executor ??
-          undefined,
         globalInstructions: queueGlobalInstructions,
         permissions: body.permissions,
         ...compactSettings,

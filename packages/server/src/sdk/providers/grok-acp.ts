@@ -568,7 +568,6 @@ export class GrokACPProvider implements AgentProvider {
       if (
         !options.resumeSessionId ||
         !source.filePath ||
-        options.executor ||
         options.sessionSandbox
       )
         throw new Error(

@@ -68,14 +68,13 @@ describe("native sudo launch capability", () => {
     );
   });
 
-  it("does not advertise or verify for remote, sandboxed, plan, or unsupported launches", async () => {
+  it("does not advertise or verify for sandboxed, plan, or unsupported launches", async () => {
     const verify = vi.fn();
     for (const [platform, launch] of [
       ["win32", options],
       ["linux", options],
       ["darwin", { ...options, permissionMode: "default" }],
       ["darwin", { ...options, permissionMode: "plan" }],
-      ["darwin", { ...options, executor: { name: "remote" } }],
       [
         "darwin",
         { ...options, sessionSandboxOptions: { level: "project-write" } },

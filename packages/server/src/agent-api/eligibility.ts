@@ -9,7 +9,6 @@ export function agentApiEligible(
   options: StartSessionOptions,
 ): boolean {
   if (
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write"
   )

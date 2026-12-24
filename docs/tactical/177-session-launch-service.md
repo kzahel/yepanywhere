@@ -74,9 +74,8 @@ Landed 2026-11-06. `routes/session-launch-metadata.ts` now owns:
 - `persistLaunchMetadata(service, sessionId, record)`, the writer every route
   that records launch metadata itself uses, taking a named record instead of
   eight positional arguments. Its unused initial-prompt argument is gone; no
-  caller passed one. The executor field stays for now even though
-  `parseOptionalExecutor` always yields no executor; it goes when the
-  leftover SSH-executor plumbing is removed.
+  caller passed one. Its executor field, and the launch plumbing that only
+  ever carried an absent one, were later removed (2026-12-24).
 - `inheritedChildLaunchMetadata` and `inheritedSandboxRecord`, the metadata a
   cold transcript child inherits from its source. Fork, the retitle helper,
   and the fork-summary helper and target each built it by hand. The Codex
@@ -293,7 +292,7 @@ them without the REST layer:
 
 | Module | What it owns |
 | --- | --- |
-| `session-launch-settings.ts` | The resume and successor launch settings (`createSessionLaunchSettings`), and `parseOptionalExecutor`, the one rule for what executor a launch may name, which checks a saved executor as well as a request's |
+| `session-launch-settings.ts` | The resume and successor launch settings (`createSessionLaunchSettings`), and `retiredExecutorError` (formerly `parseOptionalExecutor`), the one refusal for a launch naming an executor, which checks a saved executor as well as a request's |
 | `session-launch-outcome.ts` | `settleLaunch` and the queued and queue-full checks every launcher reads a Supervisor result with |
 | `session-launch-metadata.ts` | The launch-metadata and new-session writers |
 | `session-sandbox-inheritance.ts` | What a launch inherits from a saved sandbox: the firewall, a successor's project-write settings, the directory it runs in |

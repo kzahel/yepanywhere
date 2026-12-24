@@ -25,7 +25,7 @@ A same-provider restart may inherit the source session's durable model, service
 tier, thinking, and effort settings. A cross-provider handoff does not: those
 fields describe the source provider's catalog and controls, so omitted values
 use the destination provider's defaults. Explicit destination values still
-apply. Provider-neutral policy—including permission mode, executor, and sandbox
+apply. Provider-neutral policy—including permission mode and sandbox
 ownership—continues across the handoff unless the request supplies a valid
 override.
 
@@ -96,8 +96,7 @@ invalid replacement request cannot sacrifice the live session.
   is self-documenting and clickable/resumable, unlike `Previous YA process:
   <uuid>`.
 - **Transcript pointer** (see below) identifies both the YA host and the
-  host-local path. When the successor uses an SSH executor, the line also
-  names that executor so the host boundary is explicit.
+  host-local path.
 - **session-turn consult line** (`formatRestartSessionTurnHint`): when the
   source provider is a claude or codex family, one line offers
   `echo '<question>' | session-turn <harness> <session-id>` — a live
@@ -151,16 +150,8 @@ as `sourceTranscriptPath` (rendered by `formatRestartTranscriptPath`).
 
 The pointer references the **source** session and is a plain file on the YA
 server host, so switching providers does not change which reader resolves it.
-The line names `os.hostname()` and, when present, the successor's executor.
+The line names `os.hostname()`.
 Absent/`null` → no line.
-
-Remote-executor seam: a successor running over SSH may not be able to open the
-YA host's absolute path, and the remote Claude transcript sync completes in the
-background after provider results. The qualified pointer is therefore useful
-provenance, not a promise that every successor can read a current file. A
-future executor-aware handoff artifact should either transfer/translate and
-confirm the path or retain omitted activity when it cannot establish that
-guarantee.
 
 ## User-highlight marking (proposed, postponed)
 

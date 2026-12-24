@@ -904,7 +904,7 @@ describe("session sandbox", { timeout: 20_000 }, () => {
     },
   );
 
-  it("rejects unsupported providers and remote executors before launch", async () => {
+  it("rejects unsupported providers before launch", async () => {
     const root = await fixtureRoot();
     const projectPath = join(root, "project");
     await mkdir(projectPath);
@@ -918,16 +918,6 @@ describe("session sandbox", { timeout: 20_000 }, () => {
         stateRoot: join(root, "state-provider"),
       }),
     ).rejects.toThrow(/not yet supported for provider gemini/);
-    await expect(
-      prepareSessionSandbox({
-        level: "project-write",
-        provider: "claude",
-        projectPath,
-        executor: "build-host",
-        stateKey: "remote-provider",
-        stateRoot: join(root, "state-remote"),
-      }),
-    ).rejects.toThrow(/not supported for remote executors/);
   });
 
   it("states the enforced boundary for the agent's launch context", () => {

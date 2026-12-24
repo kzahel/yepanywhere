@@ -37,7 +37,10 @@ import {
 } from "../process.test-support.js";
 import { apiCommand } from "../support/api-command-request.js";
 import { routerFixtureFor } from "../utils/agent-auth-router-fixture.js";
-import { closeTestDiscoveryDatabases } from "../utils/session-metadata-database.js";
+import {
+  closeTestDiscoveryDatabases,
+  seedLegacyExecutor,
+} from "../utils/session-metadata-database.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -450,13 +453,13 @@ describe.skipIf(process.platform === "win32")("v0 switchRouterAccount", () => {
         code: "unsupported",
         prepare: async () => {
           hosted.mockReturnValue(false);
-          await s.f.metadata.setExecutor("worker", "fixture-ssh");
+          await seedLegacyExecutor(s.f.metadata, "worker", "fixture-ssh");
         },
       },
       {
         code: "unsupported",
         prepare: async () => {
-          await s.f.metadata.setExecutor("worker", undefined);
+          await seedLegacyExecutor(s.f.metadata, "worker", undefined);
           await s.f.metadata.setSessionSandbox("worker", {
             level: "project-write",
             projectPath: s.f.root,
