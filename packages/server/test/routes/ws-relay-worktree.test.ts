@@ -7,7 +7,7 @@ import {
   cleanupSubscriptions,
   handleUnsubscribe,
   handleWorktreeSubscribe,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-subscriptions.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

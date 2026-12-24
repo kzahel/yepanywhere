@@ -20,7 +20,7 @@ import { OpenCodeSessionCatalogAdapter } from "../../src/sessions/catalog-adapte
 import { projectCatalogIdentities } from "../../src/sessions/catalog-identity.js";
 import { OpenCodeSessionReader } from "../../src/sessions/opencode-reader.js";
 import { listSessionsAcrossProviders } from "../../src/sessions/provider-resolution.js";
-import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-handlers.js";
+import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-subscriptions.js";
 import * as sharedWatches from "../../src/watcher/SharedDirectoryWatcher.js";
 import { createApp } from "../setup/create-app.js";
 

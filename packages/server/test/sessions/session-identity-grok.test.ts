@@ -24,7 +24,7 @@ import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import { GrokSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/grok-catalog-adapter.js";
 import { projectCatalogIdentities } from "../../src/sessions/catalog-identity.js";
 import { listSessionsAcrossProviders } from "../../src/sessions/provider-resolution.js";
-import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-handlers.js";
+import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-subscriptions.js";
 import * as sharedWatches from "../../src/watcher/SharedDirectoryWatcher.js";
 import { createApp } from "../setup/create-app.js";
 

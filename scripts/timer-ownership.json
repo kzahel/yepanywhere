@@ -167,7 +167,7 @@
       "kind": "heartbeat",
       "stops": "Transport liveness comment for one summary stream; cleared when the stream is cancelled."
     },
-    "packages/server/src/routes/ws-relay-handlers.ts": {
+    "packages/server/src/routes/ws-relay-subscriptions.ts": {
       "count": 3,
       "kind": "heartbeat",
       "stops": "One heartbeat per session-watch, glossary and worktree subscription; each subscription's cleanup clears its own."

@@ -280,9 +280,10 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.8c | Done 2026-12-24 | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
 | 1.8d | Done 2026-12-24 | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
 | 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
-| 1.9 | In progress 2026-12-24 | `routes/ws-relay-handlers.ts` relay domains | The file joins three relay domains (uploads, streamed responses, subscriptions) to message dispatch, HTTP-over-relay requests and the encrypted send path. Move the three domains out in the sub-slices below; the rest stays. | Tripwire matrix: transport row. Doc 057 is complete, so no transport series is in flight. Framing, acknowledgement windows, deadlines and error strings are frozen. Tier 2 plus the full relay and transport test files. |
+| 1.9 | Done 2026-12-24 | `routes/ws-relay-handlers.ts` relay domains | The file joins three relay domains (uploads, streamed responses, subscriptions) to message dispatch, HTTP-over-relay requests and the encrypted send path. Move the three domains out in the sub-slices below; the rest stays. | Tripwire matrix: transport row. Doc 057 is complete, so no transport series is in flight. Framing, acknowledgement windows, deadlines and error strings are frozen. Tier 2 plus the full relay and transport test files. |
 | 1.9a | Done 2026-12-24 | Connection types and uploads | Move the per-connection state and send types into `ws-relay-connection-state.ts`, and the upload messages into `ws-relay-uploads.ts`. | The types come first so that no extracted module, and no existing `ws-*` module, imports the hub. |
 | 1.9b | Done 2026-12-24 | Connection lifecycle and streamed responses | Move connection creation and cleanup into `ws-relay-connection-lifecycle.ts`, and the streamed response body with its acknowledgement window into `ws-relay-response-stream.ts`. | A stream whose receipt deadline passes cleans up its connection, and connection cleanup cancels its streams. `cancelResponseStream` therefore sits with the cleanup, so the stream module imports the lifecycle module and not the reverse. |
+| 1.9c | Done 2026-12-24 | Subscriptions | Move the session, activity, session-watch, glossary and worktree subscriptions, with their dispatch and cleanup, into `ws-relay-subscriptions.ts`. | Tripwire matrix: architecture-mandates row as well, for the three subscription heartbeats. Their timer-ownership entry moved with them. The file falls under the 1,500-line threshold. |
 
 ## Phase 2: Client Page And Component Boundaries
 
@@ -498,6 +499,41 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 1.9c — Relay Subscriptions (Landed 2026-12-24, this commit)
+
+Completes row 1.9.
+
+Moved:
+- `handleSessionSubscribe`, `handleActivitySubscribe`,
+  `retainBrowserTabConnection`, `handleSessionWatchSubscribe`,
+  `handleGlossarySubscribe`, `parseExpandedPrefixes` and
+  `parseWorktreeCoverage` with their two limits, `handleWorktreeSubscribe`,
+  `handleSubscribe`, `handleUnsubscribe` and `cleanupSubscriptions` -> new
+  `packages/server/src/routes/ws-relay-subscriptions.ts`.
+Signature conversions (closure -> parameter):
+- None.
+Behavior changes:
+- None. Each heartbeat keeps its interval and its owner, the subscription's
+  cleanup.
+Verification:
+- Tier 1: as slice 1.9a: server `tsc --noEmit`, exact-file format,
+  `git diff --check`, the block-by-block and line-set comparisons, no import
+  cycle among the relay modules, and the same 34 test files (251 passed).
+- Tier 2: every root `pnpm lint` step, `pnpm format:check` and
+  `pnpm typecheck`.
+- Root `pnpm test`, `pnpm test:e2e:sdk` (the architecture-mandates extra) and
+  the client E2E gate run once for slices 1.9a-1.9c before they merge.
+- `ws-relay-handlers.ts` 1,968 -> 1,240 lines; 2,934 before 1.9a. It leaves
+  the oversized-file list.
+- `scripts/timer-ownership.json`: the entry for the three heartbeats is under
+  the new file with the same count. The function-complexity entry stays:
+  `handleRequest` did not move.
+Follow-ups recorded:
+- `handleGlossarySubscribe` and `handleWorktreeSubscribe` hold near-copies of
+  one buffered open, heartbeat and release sequence. They differ in how `fail`
+  and a cancelled `open` release, so sharing it is a behavior review, not a
+  move.
 
 ### Slice 1.9b — Relay Connection Lifecycle And Streamed Responses (Landed 2026-12-24, this commit)
 

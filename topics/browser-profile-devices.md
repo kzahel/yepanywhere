@@ -58,7 +58,7 @@ would only grow if automation subscribed to push (it doesn't).
    `SecureConnection.startFullSrpHandshake` for remote-session tracking, but
    browser-profile persistence happens on the activity subscription.
 3. `handleActivitySubscribe` in
-   `packages/server/src/routes/ws-relay-handlers.ts`
+   `packages/server/src/routes/ws-relay-subscriptions.ts`
    calls `browserProfileService.recordConnection(...)` whenever both
    `browserProfileId` and `originMetadata` are present. First sight creates the
    profile; later subscriptions update `lastActiveAt` and the matching origin.

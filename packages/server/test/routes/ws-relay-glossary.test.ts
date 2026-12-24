@@ -5,7 +5,7 @@ import {
   cleanupSubscriptions,
   handleGlossarySubscribe,
   handleUnsubscribe,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-subscriptions.js";
 import { routeClientMessageSafely } from "../../src/routes/ws-message-router.js";
 
 function deferred<T>() {

@@ -5,7 +5,7 @@ import {
   cleanupSubscriptions,
   handleActivitySubscribe,
   handleSubscribe,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-subscriptions.js";
 import { ConnectedBrowsersService } from "../../src/services/ConnectedBrowsersService.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import { EventBus } from "../../src/watcher/EventBus.js";

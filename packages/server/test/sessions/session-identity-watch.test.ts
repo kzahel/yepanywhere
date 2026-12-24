@@ -18,7 +18,7 @@ import { PiSessionReader } from "../../src/sessions/pi-reader.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
-import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-handlers.js";
+import { handleSessionWatchSubscribe } from "../../src/routes/ws-relay-subscriptions.js";
 import * as sharedWatches from "../../src/watcher/SharedDirectoryWatcher.js";
 import { createApp } from "../setup/create-app.js";
 

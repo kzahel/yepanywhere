@@ -38,10 +38,10 @@ import {
 import {
   type RelayHandlerDeps,
   cleanupDeviceSessions,
-  cleanupSubscriptions,
   createSendFn,
   handleMessage,
 } from "./ws-relay-handlers.js";
+import { cleanupSubscriptions } from "./ws-relay-subscriptions.js";
 import { type RelayUploadState, cleanupUploads } from "./ws-relay-uploads.js";
 import {
   listenerPathFromIncoming,
