@@ -122,3 +122,11 @@ handler. The case now uses the shared two-frame probe from the event
 timestamp, attaches its diagnostics, records every target miss and uses the
 500 ms shared-CI ceiling (3.1 times the observed miss). The controlled-host
 gate stays at 100 ms.
+
+On December 24 the local 100 ms gate failed twice in
+`searchTyping.browser.test.ts` on a 16-core Linux host running other checks:
+once during the full client suite and once alone at load 17, where the last of
+17 keys took 118.2 ms and every other key at most 53.2 ms. Every prefix
+remained. Four runs in a row passed once the load had fallen below 4. The full
+suite is not a controlled host for this gate, because its own workers load the
+machine.

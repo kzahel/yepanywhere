@@ -105,9 +105,14 @@ test("↑ in the emptied composer leaves a queued message queued", async ({
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible({ timeout: 30_000 });
   await composer.fill(queuedText);
+  // Ctrl+Enter queues only once the page knows a turn is running.
+  await expect(composer).toHaveAttribute("placeholder", "Queue a message...");
   await composer.press("Control+Enter");
 
-  const chip = page.getByText(queuedText, { exact: true });
+  // Not getByText alone: that also matches the composer's own text.
+  const chip = page
+    .locator("[data-session-messages]")
+    .getByText(queuedText, { exact: true });
   await expect(chip).toBeVisible();
   await expect(composer).toHaveValue("");
   await expect(composer).toBeFocused();
