@@ -77,6 +77,88 @@ function inferAntigravityNativeToolName(
   return undefined;
 }
 
+type AntigravityTextKind =
+  | "user_message_chunk"
+  | "agent_message_chunk"
+  | "agent_thought_chunk";
+
+/** The text or thinking block being assembled. */
+interface LiveTextBlock {
+  kind: AntigravityTextKind;
+  message: SDKMessage;
+  value: string;
+  /** UTF-8 bytes in `value`; a live block stops growing past the cap. */
+  bytes: number;
+  /** True after `settle()` emitted a non-streaming snapshot while keeping the block resumable. */
+  settled?: boolean;
+}
+
+/**
+ * Adds a chunk to a block; false when the block was already cut, so nothing
+ * new shows. A block past the cap keeps its beginning and one notice.
+ */
+function appendLiveText(block: LiveTextBlock, added: string): boolean {
+  const bytes = Buffer.byteLength(added, "utf8");
+  if (block.bytes + bytes <= LIVE_TEXT_BYTES) {
+    block.value += added;
+    block.bytes += bytes;
+    return true;
+  }
+  if (block.bytes > LIVE_TEXT_BYTES) return false;
+  // The part of this chunk that fits, cut at a character boundary.
+  const fits = Buffer.from(added, "utf8");
+  let end = LIVE_TEXT_BYTES - block.bytes;
+  while (end > 0 && (fits[end]! & 0xc0) === 0x80) end--;
+  block.value += `${fits.subarray(0, end).toString("utf8")}${ANTIGRAVITY_LIVE_CUT_NOTICE}`;
+  block.bytes = LIVE_TEXT_BYTES + 1;
+  return true;
+}
+
+/** A native call as the normalized tool it is shown as. */
+function describeToolCall(update: AntigravityUpdate): {
+  name: string;
+  input: unknown;
+  subagent?: Record<string, unknown>;
+  askQuestion?: AntigravityNormalizedAskQuestionInput;
+} {
+  const { rawInput } = update;
+  if (isAntigravityInvokeSubagent(update)) {
+    const subagent = normalizeInvokeSubagentInput(rawInput);
+    return { name: "spawn_agent", input: subagent, subagent };
+  }
+  const askQuestion = isAntigravityAskQuestionUpdate(update)
+    ? normalizeAntigravityAskQuestionInput(rawInput)
+    : undefined;
+  if (askQuestion)
+    return { name: "AskUserQuestion", input: askQuestion, askQuestion };
+  if (isRecord(rawInput)) {
+    const nativeName = inferAntigravityNativeToolName(update, rawInput);
+    if (nativeName) return normalizeAntigravityToolCall(nativeName, rawInput);
+  }
+  return { name: update.title || "Antigravity tool", input: rawInput ?? {} };
+}
+
+function subagentCallFromInput(
+  toolUseId: string,
+  input: Record<string, unknown>,
+): AntigravitySubagentCall {
+  return {
+    toolUseId,
+    ...(typeof input.description === "string"
+      ? { role: input.description }
+      : {}),
+    ...(typeof input.subagent_type === "string"
+      ? { typeName: input.subagent_type }
+      : {}),
+    ...(typeof input.prompt === "string" ? { prompt: input.prompt } : {}),
+  };
+}
+
+function toolOutputText(output: unknown, isCommand: boolean): string {
+  if (isCommand) return unwrapAntigravityToolOutput(output);
+  return typeof output === "string" ? output : JSON.stringify(output);
+}
+
 /**
  * One live turn's ACP updates as normalized messages. It keeps none: its
  * owner's projection holds what readers serve (bounded there), so only the
@@ -84,15 +166,7 @@ function inferAntigravityNativeToolName(
  */
 export class AntigravityTranscript {
   private count = 0;
-  private text?: {
-    kind: string;
-    message: SDKMessage;
-    value: string;
-    /** UTF-8 bytes in `value`; a live block stops growing past the cap. */
-    bytes: number;
-    /** True after `settle()` emitted a non-streaming snapshot while keeping the block resumable. */
-    settled?: boolean;
-  };
+  private text?: LiveTextBlock;
   // Its most recent calls (a passive transcript lasts until the next prompt).
   private tools = new Map<string, SDKMessage>();
   private subagents = new Map<string, AntigravitySubagentCall>();
@@ -150,7 +224,7 @@ export class AntigravityTranscript {
     return text && !text.settled ? this.copy(text) : undefined;
   }
   /** A copy of the block being assembled, marked when it was cut. */
-  private copy(text: NonNullable<typeof this.text>): SDKMessage {
+  private copy(text: LiveTextBlock): SDKMessage {
     return {
       ...structuredClone(text.message),
       ...(text.bytes > LIVE_TEXT_BYTES ? { [ANTIGRAVITY_LIVE_CUT]: true } : {}),
@@ -221,53 +295,7 @@ export class AntigravityTranscript {
         typeof content.text !== "string"
       )
         return [];
-      if (kind === "agent_message_chunk" && content.text.length > 0) {
-        this.hasTrailingAssistantText = true;
-      }
-      const out: SDKMessage[] = [];
-      if (this.text?.kind !== kind) {
-        const committed = this.close();
-        if (committed) out.push(committed);
-        const role = kind === "user_message_chunk" ? "user" : "assistant";
-        const message: SDKMessage = {
-          type: role,
-          uuid: `${this.prefix}:${this.count}`,
-          session_id: this.sessionId,
-          ...this.stamp(),
-          message: {
-            role,
-            content:
-              kind === "agent_thought_chunk"
-                ? [{ type: "thinking", thinking: "" }]
-                : "",
-          },
-        };
-        this.count++;
-        this.text = { kind, message, value: "", bytes: 0 };
-      }
-      const added = Buffer.byteLength(content.text, "utf8");
-      // A block past the cap keeps its beginning and one notice.
-      if (this.text!.bytes + added > LIVE_TEXT_BYTES) {
-        // Already cut: nothing new to show.
-        if (this.text!.bytes > LIVE_TEXT_BYTES) return out;
-        // The part of this chunk that fits, cut at a character boundary.
-        const fits = Buffer.from(content.text, "utf8");
-        let end = LIVE_TEXT_BYTES - this.text!.bytes;
-        while (end > 0 && (fits[end]! & 0xc0) === 0x80) end--;
-        this.text!.value +=
-          `${fits.subarray(0, end).toString("utf8")}${ANTIGRAVITY_LIVE_CUT_NOTICE}`;
-        this.text!.bytes = LIVE_TEXT_BYTES + 1;
-      } else {
-        this.text!.value += content.text;
-        this.text!.bytes += added;
-      }
-      this.text!.settled = false;
-      this.text!.message.message!.content =
-        kind === "agent_thought_chunk"
-          ? [{ type: "thinking", thinking: this.text!.value }]
-          : this.text!.value;
-      out.push({ ...this.copy(this.text!), _isStreaming: true });
-      return out;
+      return this.acceptText(kind, content.text);
     }
     if (kind !== "tool_call" && kind !== "tool_call_update") return [];
     this.hasTrailingAssistantText = false;
@@ -275,124 +303,123 @@ export class AntigravityTranscript {
     const out = committed ? [committed] : [];
     const id = update.toolCallId;
     if (!id) return out;
-    if (kind === "tool_call") {
-      const isSubagent = isAntigravityInvokeSubagent(update);
-      const askQuestionInput =
-        !isSubagent && isAntigravityAskQuestionUpdate(update)
-          ? normalizeAntigravityAskQuestionInput(update.rawInput)
-          : undefined;
-      let message = this.tools.get(id);
-      if (!message) {
-        const subagentInput = isSubagent
-          ? normalizeInvokeSubagentInput(update.rawInput)
-          : undefined;
-        const rawInputRecord = isRecord(update.rawInput)
-          ? update.rawInput
-          : undefined;
-        const nativeName =
-          !isSubagent && !askQuestionInput && rawInputRecord
-            ? inferAntigravityNativeToolName(update, rawInputRecord)
-            : undefined;
-        const normalizedTool =
-          nativeName && rawInputRecord
-            ? normalizeAntigravityToolCall(nativeName, rawInputRecord)
-            : undefined;
-        const toolName = isSubagent
-          ? "spawn_agent"
-          : askQuestionInput
-            ? "AskUserQuestion"
-            : normalizedTool
-              ? normalizedTool.name
-              : update.title || "Antigravity tool";
-        const normalizedInput =
-          subagentInput ??
-          askQuestionInput ??
-          normalizedTool?.input ??
-          update.rawInput ??
-          {};
-        if (subagentInput) {
-          this.subagents.set(id, {
-            toolUseId: id,
-            ...(typeof subagentInput.description === "string"
-              ? { role: subagentInput.description }
-              : {}),
-            ...(typeof subagentInput.subagent_type === "string"
-              ? { typeName: subagentInput.subagent_type }
-              : {}),
-            ...(typeof subagentInput.prompt === "string"
-              ? { prompt: subagentInput.prompt }
-              : {}),
-          });
-        }
-        if (askQuestionInput) {
-          this.askQuestions.set(id, askQuestionInput);
-          trimOldest(this.askQuestions);
-        }
-        if (toolName === "Bash") {
-          this.commandCalls.add(id);
-          while (this.commandCalls.size > LIVE_CALLS) {
-            this.commandCalls.delete(this.commandCalls.values().next().value!);
-          }
-        }
-        message = {
-          type: "assistant",
-          uuid: `${id}:call`,
-          session_id: this.sessionId,
-          ...this.stamp(),
-          message: {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id,
-                name: toolName,
-                input: normalizedInput,
-              },
-            ],
-          },
-        };
-        this.count++;
-        this.tools.set(id, message);
-        trimOldest(this.tools);
-        trimOldest(this.subagents);
-      }
-      out.push(structuredClone(message));
-      return out;
+    if (kind === "tool_call") out.push(this.acceptToolCall(id, update));
+    else if (update.status === "completed" || update.status === "failed")
+      out.push(this.acceptToolResult(id, update));
+    return out;
+  }
+
+  private acceptText(kind: AntigravityTextKind, added: string): SDKMessage[] {
+    if (kind === "agent_message_chunk" && added.length > 0) {
+      this.hasTrailingAssistantText = true;
     }
-    if (update.status !== "completed" && update.status !== "failed") return out;
+    const out: SDKMessage[] = [];
+    let text = this.text;
+    if (text?.kind !== kind) {
+      const committed = this.close();
+      if (committed) out.push(committed);
+      text = this.openText(kind);
+    }
+    if (!appendLiveText(text, added)) return out;
+    text.settled = false;
+    text.message.message!.content =
+      kind === "agent_thought_chunk"
+        ? [{ type: "thinking", thinking: text.value }]
+        : text.value;
+    out.push({ ...this.copy(text), _isStreaming: true });
+    return out;
+  }
+
+  private openText(kind: AntigravityTextKind): LiveTextBlock {
+    const role = kind === "user_message_chunk" ? "user" : "assistant";
+    const message: SDKMessage = {
+      type: role,
+      uuid: `${this.prefix}:${this.count}`,
+      session_id: this.sessionId,
+      ...this.stamp(),
+      message: {
+        role,
+        content:
+          kind === "agent_thought_chunk"
+            ? [{ type: "thinking", thinking: "" }]
+            : "",
+      },
+    };
+    this.count++;
+    this.text = { kind, message, value: "", bytes: 0 };
+    return this.text;
+  }
+
+  /** The call's row; a repeated call keeps the row of its first update. */
+  private acceptToolCall(id: string, update: AntigravityUpdate): SDKMessage {
+    const known = this.tools.get(id);
+    if (known) return structuredClone(known);
+    const call = describeToolCall(update);
+    if (call.subagent)
+      this.subagents.set(id, subagentCallFromInput(id, call.subagent));
+    if (call.askQuestion) {
+      this.askQuestions.set(id, call.askQuestion);
+      trimOldest(this.askQuestions);
+    }
+    if (call.name === "Bash") {
+      this.commandCalls.add(id);
+      while (this.commandCalls.size > LIVE_CALLS) {
+        this.commandCalls.delete(this.commandCalls.values().next().value!);
+      }
+    }
+    const message: SDKMessage = {
+      type: "assistant",
+      uuid: `${id}:call`,
+      session_id: this.sessionId,
+      ...this.stamp(),
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id,
+            name: call.name,
+            input: call.input,
+          },
+        ],
+      },
+    };
+    this.count++;
+    this.tools.set(id, message);
+    trimOldest(this.tools);
+    trimOldest(this.subagents);
+    return structuredClone(message);
+  }
+
+  /** The result row of a call that completed or failed. */
+  private acceptToolResult(id: string, update: AntigravityUpdate): SDKMessage {
+    const completed = update.status === "completed";
+    const failed = update.status === "failed";
     const output = update.rawOutput ?? update.content ?? "";
     const isCommand = this.commandCalls.has(id);
-    const rawContent = isCommand
-      ? unwrapAntigravityToolOutput(output)
-      : typeof output === "string"
-        ? output
-        : JSON.stringify(output);
+    const rawContent = toolOutputText(output, isCommand);
     const subagent = this.subagents.get(id);
     if (subagent) {
-      subagent.completed = update.status === "completed";
-      subagent.failed = update.status === "failed";
+      subagent.completed = completed;
+      subagent.failed = failed;
     }
     const askQuestion = this.askQuestions.get(id);
     const askOutcome = this.askQuestionOutcomes?.get(id);
     if (askOutcome) this.askQuestionOutcomes?.delete(id);
+    const answered = completed ? askQuestion : undefined;
     const content =
-      askQuestion && update.status === "completed" && askOutcome
-        ? askOutcome.formattedText
-        : rawContent;
-    const toolUseResult =
-      askQuestion && update.status === "completed"
-        ? {
-            questions: askQuestion.questions,
-            answers:
-              askOutcome?.answers ??
-              parseAntigravityAskQuestionAnswers(
-                askQuestion.questions,
-                content,
-              ),
-          }
-        : isCommand
-          ? normalizeAntigravityCommandResult(output)
-          : undefined;
+      answered && askOutcome ? askOutcome.formattedText : rawContent;
+    let toolUseResult: SDKMessage["toolUseResult"];
+    if (answered) {
+      toolUseResult = {
+        questions: answered.questions,
+        answers:
+          askOutcome?.answers ??
+          parseAntigravityAskQuestionAnswers(answered.questions, content),
+      };
+    } else if (isCommand) {
+      toolUseResult = normalizeAntigravityCommandResult(output);
+    }
     const message: SDKMessage = {
       type: "user",
       uuid: `${id}:result`,
@@ -405,14 +432,13 @@ export class AntigravityTranscript {
             type: "tool_result",
             tool_use_id: id,
             content,
-            is_error: update.status === "failed",
+            is_error: failed,
           },
         ],
       },
       ...(toolUseResult ? { toolUseResult } : {}),
     };
     this.count++;
-    out.push(message);
-    return out;
+    return message;
   }
 }
