@@ -50,7 +50,7 @@ Each screen keeps what is its own: when and how it sends, the chips it
 renders, the incoming share, and the edit blocker. The text draft is
 already shared through `useDraftPersistence` and is not part of this
 plan. The gap this addresses is the duplication named in
-[the session page hub gap](../../gaps/session-page-react-hub.md) and
+the session page hub gap (retired 2026-12-25) and
 doc 058's open seam inventory.
 
 ## One model

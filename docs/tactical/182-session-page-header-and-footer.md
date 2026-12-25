@@ -5,8 +5,8 @@ Topic: typescript-module-boundary-refactor
 Status: done 2026-11-08 (slices 0 to 5); `SessionPage.tsx` went from
 5,157 to 3,909 lines.
 
-The next step after [plan 181](181-session-page-feature-hooks.md) for
-[the session page hub gap](../../gaps/session-page-react-hub.md). About
+The next step after [plan 181](181-session-page-feature-hooks.md) for the
+session page hub gap (retired 2026-12-25). About
 1,500 of the 5,157 lines in `packages/client/src/pages/SessionPage.tsx`
 (at `bbc6244b5`) are one block of markup returned by `SessionPageContent`.
 The header (about 630 lines), the composer footer (about 430) and the

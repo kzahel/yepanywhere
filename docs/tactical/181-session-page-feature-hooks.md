@@ -23,7 +23,7 @@ uses route retention, so that slices 5 and 6 read the page's `location`
 rather than the router's is checked by review and the `rg` check, not by
 the pins.
 
-Proposal 4 of [the session page hub gap](../../gaps/session-page-react-hub.md):
+Proposal 4 of the session page hub gap (retired 2026-12-25):
 move the remaining self-contained features out of `SessionPageContent` in
 `packages/client/src/pages/SessionPage.tsx` (6,560 lines at `e770fca38`),
 one feature hook per commit. Unlike plans 178 to 180 nothing is

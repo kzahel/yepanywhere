@@ -62,8 +62,8 @@ shared, and how risky it is to touch today.
    Moving small features out one at a time leaves these files
    structurally as they were; the burn-down order and the consolidations
    it needs (one shared message-box core, then sending as plain
-   functions) are in [the session page hub
-   gap](../../gaps/session-page-react-hub.md).
+   functions) were in the session page hub gap, retired on 2026-12-25 once
+   all five of its files were below 1,500 lines.
 3. **Codex provider split** (server). `sdk/providers/codex.ts` (about 8,200
    lines) is the largest source file and changes with every Codex refresh.
    Separating protocol IO from normalization makes those refreshes smaller and
@@ -420,9 +420,9 @@ Phase 3 scope note:
 
 ## Open seam inventory: later hub growth
 
-[`gaps/sketches/oversized-hub-modules.md`](../../gaps/sketches/oversized-hub-modules.md)
-recorded later feature growth in four files. All four are now below 1,500
-lines:
+The oversized hub modules sketch, retired on 2026-12-25, recorded later
+feature growth in four files. Those four, and `MessageList.tsx`, are now below
+1,500 lines:
 
 - `Process.ts`: retired on 2026-12-25 (rows 5.1-5.7, 6,093 -> 1,498 lines;
   complexity 148 -> 50 or less).
@@ -438,8 +438,7 @@ lines:
   `310d5f98d`, 3,494 -> 1,315 lines; complexity 109 -> 26).
 
 Add a candidate when later growth opens a cohesive seam in a governed file;
-size alone does not authorize a split. The gap can be deleted once the parallel
-Phase 5 and `MessageList.tsx` branches that share its references have landed.
+size alone does not authorize a split.
 
 ## Phase 4: Provider Adapter Splits
 
@@ -613,9 +612,8 @@ Verification, on the whole series:
   scroll positions. Server tests and `pnpm test:e2e:sdk`: no server or shared
   file changed.
 Follow-ups recorded:
-- `gaps/session-page-react-hub.md` now meets its own deletion rule. Deleting
-  it means updating the nine tactical docs that link to it, so it is left for
-  the maintainer.
+- The session page hub gap met its own deletion rule here. A later cleanup
+  on 2026-12-25 deleted it and the links to it.
 
 ### Slice 2.5 — Message List Scroll And Follow (Landed 2026-12-25, this commit)
 
@@ -1421,8 +1419,8 @@ Follow-ups recorded:
 
 ### Slice 2.56 — Toolbar Browser-Debug Control And Hide Popover (Landed 2026-12-24, this commit)
 
-First of three slices for item 6 of
-[`gaps/session-page-react-hub.md`](../../gaps/session-page-react-hub.md).
+First of three slices for item 6 of the session page hub gap (retired
+2026-12-25).
 Numbers 2.54 and 2.55 are left for a parallel `MessageList` series.
 
 Moved:
@@ -1464,7 +1462,7 @@ Follow-ups recorded:
 ### Slice 2.55 — Message List Pending And Queued Rows (Landed 2026-12-24, this commit)
 
 Second part of item 5 in the
-[session page hub gap](../../gaps/session-page-react-hub.md), under plan 210.
+session page hub gap (retired 2026-12-25), under plan 210.
 
 Moved from `packages/client/src/components/MessageList.tsx`:
 - The `composerTailRows.map` callback -> `ComposerTailRows` in new
@@ -1511,7 +1509,7 @@ Follow-ups recorded:
 ### Slice 2.54 — Message List Helpers And Standalone Components (Landed 2026-12-24, this commit)
 
 First part of item 5 in the
-[session page hub gap](../../gaps/session-page-react-hub.md), under plan 210.
+session page hub gap (retired 2026-12-25), under plan 210.
 
 Moved from `packages/client/src/components/MessageList.tsx`:
 - `getVisibleTurnEndTimestampMs`, `getMiddleVisibleTimestampMs`,
