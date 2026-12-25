@@ -70,6 +70,65 @@ async function capture(
   await testInfo.attach(name, { contentType: "image/png", path });
 }
 
+test("prompt actions never paint a provisional shape that moves the transcript", async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addInitScript(() => {
+    const painted: string[] = [];
+    Object.assign(window, { paintedPromptShapes: painted });
+    const sample = () => {
+      requestAnimationFrame(sample);
+      // A task queued from a frame runs after that frame has painted.
+      setTimeout(() => {
+        for (const prompt of document.querySelectorAll<HTMLElement>(
+          "[data-user-prompt-container]",
+        )) {
+          const { height } = prompt.getBoundingClientRect();
+          if (height <= 0) continue;
+          const id =
+            prompt.closest<HTMLElement>("[data-render-id]")?.dataset.renderId;
+          const shape = `${id}: ${Math.round(height)}px`;
+          if (!painted.includes(shape)) painted.push(shape);
+        }
+      });
+    };
+    requestAnimationFrame(sample);
+  });
+  // One-line prompts, whose stacked actions would more than double the turn.
+  await page.goto(
+    `${baseURL}/projects/${projectId}/sessions/history-search-001`,
+  );
+  const prompts = page.locator("[data-user-prompt-container]");
+  await expect(prompts).toHaveCount(4, { timeout: 10000 });
+  for (const [index, actions] of [3, 3, 3, 4].entries()) {
+    await waitForMeasuredLayout(prompts.nth(index), {
+      actions,
+      columns: actions,
+      rows: 1,
+    });
+  }
+
+  // Let the sampler record the frame that painted the last layout.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => setTimeout(resolve)),
+        ),
+      ),
+  );
+  // One height each, from first paint through the last action to appear.
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { paintedPromptShapes: string[] })
+          .paintedPromptShapes,
+    ),
+  ).toHaveLength(4);
+});
+
 for (const viewport of [
   {
     name: "desktop",

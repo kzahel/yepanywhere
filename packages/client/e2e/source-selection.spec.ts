@@ -218,21 +218,24 @@ async function enableAllSelectionActions(page: Page) {
   });
 }
 
-async function markerPoint(page: Page, marker: string) {
-  return page.locator("[data-message-list]").evaluate((list, text) => {
-    const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const textNode = node as Text;
-      const index = textNode.data.indexOf(text);
-      if (index < 0) continue;
-      const range = document.createRange();
-      range.setStart(textNode, index);
-      range.setEnd(textNode, index + 1);
-      const rect = range.getBoundingClientRect();
-      return { x: rect.left + 1, y: rect.top + rect.height / 2 };
-    }
-    throw new Error(`Marker not found: ${text}`);
-  }, marker);
+/** Marker positions from one layout, so a drag between them is one passage. */
+async function markerPoints(page: Page, markers: readonly string[]) {
+  return page.locator("[data-message-list]").evaluate((list, texts) => {
+    return texts.map((text) => {
+      const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const textNode = node as Text;
+        const index = textNode.data.indexOf(text);
+        if (index < 0) continue;
+        const range = document.createRange();
+        range.setStart(textNode, index);
+        range.setEnd(textNode, index + 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+      }
+      throw new Error(`Marker not found: ${text}`);
+    });
+  }, markers);
 }
 
 async function dragSelectAndCopy(
@@ -240,8 +243,8 @@ async function dragSelectAndCopy(
   startMarker: string,
   endMarker: string,
 ) {
-  const start = await markerPoint(page, startMarker);
-  const end = await markerPoint(page, endMarker);
+  const [start, end] = await markerPoints(page, [startMarker, endMarker]);
+  if (!start || !end) throw new Error("Expected two marker positions");
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 12 });
@@ -353,7 +356,10 @@ test("keeps a dragged selection in a windowed transcript", async ({
   await page.locator("[data-session-messages]").hover();
   await page.mouse.wheel(0, -180);
   await expect
-    .poll(async () => (await markerPoint(page, "Windowed reply 28 part 10")).y)
+    .poll(
+      async () =>
+        (await markerPoints(page, ["Windowed reply 28 part 10"]))[0]?.y,
+    )
     .toBeGreaterThan(80);
 
   const { copied, selected } = await dragSelectAndCopy(

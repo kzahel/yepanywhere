@@ -211,14 +211,20 @@ the short-prompt clipping case.
 
 The selected action grid participates in the turn's block-size allocation
 (normal flow, grid sizing, or an equivalent explicit minimum), even if the
-controls remain visually positioned at the edge. Geometry-driven packing is
-an optimization; containment is unconditional. A `ResizeObserver` re-evaluates
+controls remain visually positioned at the edge. Geometry-driven packing is an
+optimization; containment is unconditional. A `ResizeObserver` re-evaluates
 after available width, rendered bubble geometry, font/size/spacing, or action
 membership changes, coalesced through one animation frame and never through a
-polling loop. The initial one-column layout is containment-safe before the
-first measurement. Browser coverage exercises two and three actions at widths
-on both sides of a text-wrap boundary and asserts from element rectangles that
-the action grid stays within its turn and clear of the following turn.
+polling loop. The one-column layout is containment-safe until the first
+measurement, and after an action is added, but it is provisional and is never
+painted: a commit that mounts a turn, adds an action, or reveals a
+progressively loaded transcript measures and repacks before its paint. A
+painted provisional column moves every following row down and back within two
+frames, under a reader's pointer. Browser coverage checks that each turn paints
+at one height from first display through its last action to appear. It also
+exercises two and three actions at widths on both sides of a text-wrap boundary
+and asserts from element rectangles that the action grid stays within its turn
+and clear of the following turn.
 
 The Appearance typography panel also exposes a browser-local **User turn size
 offset** from -3 px through +6 px in 0.5 px steps, defaulting to 0. It applies

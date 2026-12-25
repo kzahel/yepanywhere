@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { measureDisplayedUserPromptActions } from "../components/blocks/useUserPromptActionPacking";
 import {
   getNextProgressiveEntryCount,
   getProgressiveTimelineVisibility,
@@ -217,6 +218,7 @@ export function useProgressiveTranscriptHydration({
     progressiveRenderAllowed,
     progressiveRenderCycleKey,
     progressiveRenderPaused,
+    progressiveRevealActive,
     retainedProgressiveHydrationStartedKeyRef,
     retainedProgressiveWindowActive,
     setProgressiveEntryCount,
@@ -400,6 +402,10 @@ export function useProgressiveTranscriptHydration({
     shouldAutoScrollRef,
     containerRef,
   ]);
+  // Rows mounted behind the reveal have no size until this commit shows them.
+  useLayoutEffect(() => {
+    if (!progressiveRevealActive) measureDisplayedUserPromptActions();
+  }, [progressiveRevealActive]);
 }
 
 /** Ends hydration at once, for a search match that needs every row mounted. */

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 
 const HEIGHT_EPSILON_PX = 0.5;
 const UNCONSTRAINED_WIDTH_MARGIN_PX = 1;
@@ -192,6 +193,8 @@ interface ProbeJob {
 
 const pendingMicrotaskTasks = new Set<PackingTask>();
 const pendingFrameTasks = new Set<PackingTask>();
+/** Mounted prompts that had no geometry to measure, such as in a hidden list. */
+const undisplayedTasks = new Set<PackingTask>();
 let microtaskScheduled = false;
 let frameHandle = 0;
 
@@ -213,7 +216,11 @@ function flushTasks(tasks: readonly PackingTask[]): void {
     const containerRect = container.getBoundingClientRect();
     const actionRect = firstAction.getBoundingClientRect();
     const actionsRect = actions.getBoundingClientRect();
-    if (containerRect.width <= 0 || actionRect.width <= 0) continue;
+    if (containerRect.width <= 0 || actionRect.width <= 0) {
+      undisplayedTasks.add(task);
+      continue;
+    }
+    undisplayedTasks.delete(task);
 
     const bubbleRect = bubble.getBoundingClientRect();
     const actionsStyle = getComputedStyle(actions);
@@ -433,8 +440,19 @@ function enqueueMicrotaskMeasure(task: PackingTask): void {
     if (pendingMicrotaskTasks.size === 0) return;
     const batch = [...pendingMicrotaskTasks];
     pendingMicrotaskTasks.clear();
-    flushTasks(batch);
+    // This microtask runs before the paint of the commit that queued it.
+    // Committing here keeps the provisional column from being painted, which
+    // would move every following row and then move it back.
+    flushSync(() => flushTasks(batch));
   });
+}
+
+/**
+ * Pack the prompts a commit has just displayed, before that commit paints.
+ * Call from a layout effect; the resize observer would be a frame late.
+ */
+export function measureDisplayedUserPromptActions(): void {
+  for (const task of undisplayedTasks) enqueueMicrotaskMeasure(task);
 }
 
 function enqueueFrameMeasure(task: PackingTask): void {
@@ -447,6 +465,13 @@ function enqueueFrameMeasure(task: PackingTask): void {
     pendingFrameTasks.clear();
     flushTasks(batch);
   });
+}
+
+function releaseTask(task: PackingTask): void {
+  task.mounted = false;
+  pendingMicrotaskTasks.delete(task);
+  pendingFrameTasks.delete(task);
+  undisplayedTasks.delete(task);
 }
 
 export interface UserPromptActionPacking {
@@ -505,9 +530,7 @@ export function useUserPromptActionPacking(
     if (actionCount <= 1) {
       task.lastMeasured = null;
       return () => {
-        task.mounted = false;
-        pendingMicrotaskTasks.delete(task);
-        pendingFrameTasks.delete(task);
+        releaseTask(task);
       };
     }
 
@@ -515,9 +538,7 @@ export function useUserPromptActionPacking(
 
     if (typeof ResizeObserver === "undefined") {
       return () => {
-        task.mounted = false;
-        pendingMicrotaskTasks.delete(task);
-        pendingFrameTasks.delete(task);
+        releaseTask(task);
       };
     }
 
@@ -529,9 +550,7 @@ export function useUserPromptActionPacking(
     if (actionsRef.current) observer.observe(actionsRef.current);
 
     return () => {
-      task.mounted = false;
-      pendingMicrotaskTasks.delete(task);
-      pendingFrameTasks.delete(task);
+      releaseTask(task);
       observer.disconnect();
     };
   }, [actionCount, measurementKey]);
