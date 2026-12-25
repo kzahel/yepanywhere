@@ -11,9 +11,7 @@ import { createSessionWakeService } from "./services/session-wake-delivery.js";
 import { createProjectQueueScheduler } from "./services/project-queue-scheduling.js";
 import { createCatalogConversationSubscriptions } from "./conversation/catalog-conversation-subscriptions.js";
 import { createLocalAgentApi } from "./core-api/local-agent-api.js";
-import { reviewLaunchDefaults } from "./sessions/derived-launch-sources.js";
 import { AuthorizedRelationshipSource } from "./sessions/authorized-relationship-source.js";
-import { createSessionRelationshipRoutes } from "./routes/session-relationships.js";
 import { CreationAttachments } from "./sessions/creation-attachments.js";
 import {
   isYaSessionId,
@@ -21,15 +19,10 @@ import {
   parseNativeSessionId,
   nativeSessionFamily,
 } from "@yep-anywhere/shared";
-import { getAuthenticatedSrpTransport } from "./middleware/authenticated-transport.js";
 import type { PeerAccessManager } from "./peer-api/manager.js";
-import { createPeerOwnerBinding } from "./peer-api/owner-proof.js";
-import { createPeerManagementRoutes } from "./peer-api/routes.js";
-import { API_OWNER_VARIABLE } from "./core-api/contracts.js";
 import type { ApiReceiptStore } from "./core-api/receipt-store.js";
 import { profileSessionRelationships } from "./sessions/SessionRelationshipWriter.js";
 import type { SessionCommands } from "./core-api/session-commands.js";
-import type { MiddlewareHandler, Context } from "hono";
 import { CoreApiError, type ApiReadPort } from "./core-api/service.js";
 import { readServerIdentity } from "./core-api/server-identity.js";
 import { createV0Routes } from "./routes/v0/index.js";
@@ -46,32 +39,14 @@ import {
 import { getSessionSources } from "./sessions/provider-resolution.js";
 import type { HttpBindings } from "@hono/node-server";
 import { artifactViewerAgentEnvironment } from "./artifacts/agentEnvironment.js";
-import { ArtifactServer } from "./artifacts/ArtifactServer.js";
-import {
-  validateArtifactConfig,
-  type ArtifactConfig,
-} from "./artifacts/config.js";
-import { createArtifactConfigWriter } from "./routes/artifactConfigWriter.js";
-import { createArtifactPreviewRoutes } from "./routes/artifact-previews.js";
-import { createArtifactFilesRoutes } from "./routes/artifact-files.js";
-import { createArtifactRoutes } from "./routes/artifacts.js";
-import { createVhostSiteRoutes } from "./routes/vhostSites.js";
-import { createVhostAppRoutes } from "./routes/vhostApps.js";
-import { createVhostAccessRoutes } from "./routes/vhostAccess.js";
-import { createVhostOauthRoutes } from "./routes/vhostOauth.js";
+import type { ArtifactServer } from "./artifacts/ArtifactServer.js";
+import type { ArtifactConfig } from "./artifacts/config.js";
 import {
   createSessionAppRoutes,
   sessionAppBrokerSocket,
 } from "./routes/sessionApps.js";
 import { createMcpAppRoutes } from "./routes/mcpApps.js";
-import { createSessionPathScopeResolver } from "./routes/session-path-scope.js";
-import { createSessionLocalFileRoutes } from "./routes/session-local-files.js";
-import {
-  VhostAppControl,
-  vhostAppControlAvailable,
-} from "./artifacts/VhostAppControl.js";
 import { gatewayServiceUsage } from "./sdk/providers/gatewayServiceUsage.js";
-import { syncGatewayServiceExports } from "./sdk/providers/gatewayServiceExport.js";
 import { noteGatewayServiceUsage } from "./sdk/providers/claude-gateway.js";
 import {
   isArtifactHost,
@@ -93,8 +68,6 @@ import {
 import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
   DEFAULT_SUBAGENT_MAX_DEPTH,
-  idleReapHoursToMs,
-  idleReapMsToHours,
   withPathGrantProjects,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
@@ -120,11 +93,6 @@ import { createProjectTemplateRoutes } from "./routes/project-templates.js";
 import { TemplateSourceService } from "./projects/TemplateSourceService.js";
 import { TemplateCreationService } from "./projects/TemplateCreationService.js";
 import { ProjectAppStore } from "./projects/ProjectAppStore.js";
-import { TailscaleFunnel } from "./projects/TailscaleFunnel.js";
-import { createProjectAppRuntime } from "./artifacts/projectAppRuntime.js";
-import { clientVhostSite } from "./artifacts/vhosts.js";
-import { createProjectAccessRoutes } from "./routes/project-access.js";
-import { createProjectAppRoutes } from "./routes/project-app.js";
 import { SESSION_COOKIE_NAME } from "./auth/routes.js";
 import { getCookie as getRequestCookie } from "hono/cookie";
 import { levelFor } from "./auth/limitedUserPolicy.js";
@@ -140,18 +108,12 @@ import type {
   SessionMetadataService,
 } from "./metadata/index.js";
 import { ToolResultMediaStore } from "./media/ToolResultMediaStore.js";
-import {
-  getSessionSandboxAvailability,
-  listSandboxPrivateTempRoots,
-} from "./session-sandbox.js";
-import { updateAllowedHosts } from "./middleware/allowed-hosts.js";
 import { AgentServerTokens } from "./auth/AgentServerTokens.js";
 import { createAuthMiddleware } from "./middleware/auth.js";
 import { structuredErrorHandler } from "./middleware/error-handler.js";
 import {
   getAllowedFilePaths,
   shouldIncludeProjects,
-  updateFileAccess,
 } from "./middleware/file-access.js";
 import {
   corsMiddleware,
@@ -173,7 +135,6 @@ import {
   PushNotifier,
   type PushService,
 } from "./push/index.js";
-import { createPushRoutes } from "./push/routes.js";
 import { ProjectStoragePolicy } from "./projects/projectStoragePolicy.js";
 import { settleGitAuthorPaletteRefreshes } from "./git/authorPalette.js";
 import type { RecentsService } from "./recents/index.js";
@@ -182,21 +143,11 @@ import type {
   RemoteSessionService,
 } from "./remote-access/index.js";
 import { createRemoteAccessRoutes } from "./remote-access/index.js";
-import { createAndroidHostSummaryRoutes } from "./routes/android-host-summary.js";
-import { createActivityRoutes } from "./routes/activity.js";
-import { createBrowserProfilesRoutes } from "./routes/browser-profiles.js";
-import { createBrowserSettingsBackupRoutes } from "./routes/browser-settings-backup.js";
 import {
   createBrowserDebugAgentRoutes,
   createBrowserDebugClientRoutes,
 } from "./routes/browser-debug.js";
-import { createClientLogsRoutes } from "./routes/client-logs.js";
-import { createConnectionsRoutes } from "./routes/connections.js";
-import { createDebugStreamingRoutes } from "./routes/debug-streaming.js";
-import { createDevRoutes } from "./routes/dev.js";
 import { createDesktopBootstrapRoutes } from "./routes/desktop-bootstrap.js";
-import { createDeviceRoutes } from "./routes/devices.js";
-import { createBangCommandsRoutes } from "./routes/bang-commands.js";
 import { BangCommandService } from "./services/BangCommandService.js";
 import {
   type ClearloopBadgeResolver,
@@ -219,25 +170,9 @@ import {
   providerCatalogFamily,
   type ProviderCatalogFamily,
 } from "./sessions/provider-catalog-family.js";
-import { createReviewCommentsRoutes } from "./routes/review-comments.js";
-import { createReviewInboxRoutes } from "./routes/review-inbox.js";
-import { createReviewSubmissionsRoutes } from "./routes/review-submissions.js";
-import { ReviewCaptureService } from "./review/ReviewCaptureService.js";
-import { ReviewCommentService } from "./review/ReviewCommentService.js";
-import { ReviewResponseObserver } from "./review/ReviewResponseObserver.js";
-import { createSupervisorReviewLauncher } from "./review/reviewSessionLauncher.js";
 import { health } from "./routes/health.js";
 import { createInboxRoutes } from "./routes/inbox.js";
-import { createNetworkBindingRoutes } from "./routes/network-binding.js";
-import {
-  formatListenerAddress,
-  type NetworkListenerControl,
-} from "./network/listeners.js";
-import { createOnboardingRoutes } from "./routes/onboarding.js";
-import { HostAgentProcessService } from "./services/HostAgentProcessService.js";
-import { describeNativeProcessSessions } from "./services/host-process-catalog.js";
-import { createHostAgentProcessesRoutes } from "./routes/host-agent-processes.js";
-import { createProcessesRoutes } from "./routes/processes.js";
+import type { NetworkListenerControl } from "./network/listeners.js";
 import {
   createGlobalProjectQueueRoutes,
   createProjectQueueRoutes,
@@ -249,40 +184,24 @@ import { mountIssueAssociations } from "./routes/issue-association-mounting.js";
 import { mountSpeechVocabulary } from "./routes/speech-vocabulary-mounting.js";
 import { mountProjectWorkspaceRoutes } from "./routes/project-workspace-mounting.js";
 import { mountPublicShareRoutes } from "./routes/public-share-mounting.js";
+import { mountArtifactDeliveryRoutes } from "./routes/artifact-delivery-mounting.js";
+import { mountClientChannelRoutes } from "./routes/client-channel-mounting.js";
+import { mountPeerRoutes } from "./routes/peer-mounting.js";
+import { mountProcessRoutes } from "./routes/process-mounting.js";
+import { mountServerAdministrationRoutes } from "./routes/server-administration-mounting.js";
+import { mountSessionControlRoutes } from "./routes/session-control-mounting.js";
+import { mountSettingsRoutes } from "./routes/settings-mounting.js";
+import { mountSourceReviewRoutes } from "./routes/source-review-mounting.js";
 import { createRecentsRoutes } from "./routes/recents.js";
-import { createServerAdminRoutes } from "./routes/server-admin.js";
 import { triggerSafeServerRestart } from "./safe-server-restart.js";
-import { createEnvSettingsRoutes } from "./routes/env-settings.js";
-import { createServerInfoRoutes } from "./routes/server-info.js";
-import { createSessionArchiveRoutes } from "./routes/session-archive.js";
-import { createSessionDoneRoutes } from "./routes/session-done.js";
-import { createSessionIndexRoutes } from "./routes/session-index.js";
-import { createSessionTerminateRoutes } from "./routes/session-terminate.js";
-import { createContextBreakdownRoutes } from "./routes/context-breakdown.js";
-import { createSessionViewRoutes } from "./routes/session-view.js";
-import { agentSelfEnabled } from "./sdk/providers/agent-self.js";
-import { createSessionsRoutes } from "./routes/sessions.js";
 import { createSessionWakeRoutes } from "./routes/session-wake.js";
-import { createSettingsRoutes } from "./routes/settings.js";
-import { createNewSessionBootstrapRead } from "./routes/new-session-bootstrap.js";
-import { readAuthenticatedJson } from "./routes/authenticated-json-read.js";
 import { createSharingRoutes } from "./routes/sharing.js";
-import { createSupervisorQueueRoutes } from "./routes/supervisor-queue.js";
-import { ClaudeGatewayProvider } from "./sdk/providers/claude-gateway.js";
-import { gatewayEffortProbeCache } from "./services/GatewayEffortProbe.js";
 import { ClaudeOllamaProvider } from "./sdk/providers/claude-ollama.js";
-import { grokACPProvider } from "./sdk/providers/grok-acp.js";
 
-import { createFileEditRoutes } from "./routes/file-edit.js";
-import { ArtifactRebuildService } from "./services/ArtifactRebuildService.js";
 import { createMediaThumbnailService } from "./media/MediaThumbnailService.js";
 import { createMediaGalleryRuntime } from "./media/media-gallery-runtime.js";
-import {
-  createLocalResourcePathPolicy,
-  isPathInsideDirectory,
-} from "./routes/local-resource-policy.js";
-import { type UploadDeps, createUploadRoutes } from "./routes/upload.js";
-import { createSpeechRoutes } from "./routes/speech.js";
+import { createLocalResourcePathPolicy } from "./routes/local-resource-policy.js";
+import type { UploadDeps } from "./routes/upload.js";
 import type { SpeechBackendInstallService } from "./services/voice/speechBackendInstall.js";
 import { createSecurityClientRoutes } from "./routes/security-clients.js";
 import { createNativePushRoutes } from "./routes/native-push.js";
@@ -290,10 +209,7 @@ import type { NativePushService } from "./push/NativePushService.js";
 import { DiscoverySqliteService } from "./storage/discovery-sqlite.js";
 import type { VersionRouteOptions } from "./routes/version.js";
 import { createProviderHostRoutes } from "./routes/provider-host.js";
-import {
-  getProvider,
-  isProviderRuntimeHostAvailable,
-} from "./sdk/providers/index.js";
+import { getProvider } from "./sdk/providers/index.js";
 import type {
   CodexCyberAccessProgram,
   CodexPlanToolMode,
@@ -565,12 +481,6 @@ export function createApp(options: AppOptions): AppResult {
   const sessionReadLifetime = new AbortController();
   let artifactServer: ArtifactServer;
   let supervisor!: Supervisor;
-  const isLocalAuthEnforced = (): boolean =>
-    options.authDisabled !== true &&
-    options.authService !== undefined &&
-    !options.authService.isLocalhostOpen() &&
-    (options.authService.isEnabled() ||
-      Boolean(options.desktopAuthToken || options.desktopBootstrapService));
   const getConfiguredSubagentMaxDepth = () => {
     const configured =
       options.serverSettingsService?.getSetting("subagentMaxDepth");
@@ -1124,177 +1034,18 @@ export function createApp(options: AppOptions): AppResult {
     scanner,
     includeProjects: shouldIncludeProjects,
   });
-  const artifactConfig = options.artifacts ??
-    options.serverSettingsService?.getSetting("artifactViewer") ?? {
-      port: 4402,
-    };
-  const sandboxStateRoot = join(effectiveDataDir, "session-sandboxes");
-  artifactServer = new ArtifactServer(
-    validateArtifactConfig(artifactConfig),
-    // Artifact reads also admit sandboxes' private /tmp scratch, where a
-    // sandboxed session writes what it wants to show; the session-scoped
-    // grant route confines a limited user to their own session's.
-    createLocalResourcePathPolicy({
-      allowedPaths: () => [
-        ...getAllowedFilePaths(),
-        ...listSandboxPrivateTempRoots(sandboxStateRoot),
-      ],
-      scanner,
-      includeProjects: shouldIncludeProjects,
-    }),
-    {
-      stateDir: join(effectiveDataDir, "artifacts"),
-      // An owning grant may never delete YA's own state or the checkout it
-      // runs from, however the request was phrased.
-      protectedPaths: [effectiveDataDir, process.cwd()],
-    },
-  );
-  // Paths as a session names them: a sandboxed session's /tmp is its own.
-  // Shared by the session-scoped file reads below and the artifact grant.
-  const sessionPathScope = createSessionPathScopeResolver({
-    sessionMetadataService: options.sessionMetadataService,
-    sandboxStateRoot,
-    allowedPaths: getAllowedFilePaths,
-    includeProjects: shouldIncludeProjects,
-  });
-  const artifactPreviews = createArtifactPreviewRoutes({
-    policy: localResourcePathPolicy,
-    scope: sessionPathScope,
+  const artifactDelivery = mountArtifactDeliveryRoutes(app, options, {
     scanner,
+    effectiveDataDir,
+    localResourcePathPolicy,
+    projectAppStore,
+    limitedUsersService,
+    getActiveLimitedGrants,
+    sessionAccessResolver,
+    mediaThumbnails,
   });
-  app.route("/api", artifactPreviews.routes);
-  const projectApps = createProjectAppRuntime({
-    dataDir: effectiveDataDir,
-    hosted: isProviderRuntimeHostAvailable(),
-    scanner,
-    store: projectAppStore,
-    artifacts: artifactServer,
-    activeGrants: getActiveLimitedGrants,
-  });
-  artifactServer.setProjectAppDelivery(projectApps.delivery);
-  app.route(
-    "/api",
-    createProjectAppRoutes({
-      scanner,
-      store: projectAppStore,
-      services: projectApps.services,
-      artifacts: artifactServer,
-      sessionAccess: sessionAccessResolver,
-      sessionPathScope,
-      activeGrants: getActiveLimitedGrants,
-      delivery: projectApps.delivery,
-      autoStart: projectApps.autoStart,
-      hostPorts: projectApps.hostPorts,
-      funnel: new TailscaleFunnel(),
-      onVisibilityChanged: (projectId) =>
-        options.eventBus?.emit({
-          type: "projects-changed",
-          projectIds: [projectId],
-          timestamp: new Date().toISOString(),
-        }),
-      openService: (projectId, audience) =>
-        projectApps.delivery.open(projectId, audience),
-    }),
-  );
-  if (limitedUsersService && options.projectMetadataService) {
-    app.route(
-      "/api",
-      createProjectAccessRoutes({
-        scanner,
-        limitedUsers: limitedUsersService,
-        metadata: options.projectMetadataService,
-      }),
-    );
-  }
-  // Settings saves and file vhost claims change one configuration in turn.
-  artifactServer.setFileSiteAdmission((site) => {
-    if (!site.ownerUsername) return true;
-    const grants = getActiveLimitedGrants(site.ownerUsername);
-    return (
-      !!grants &&
-      grants.allowPublicApps === true &&
-      !!site.projectId &&
-      grants.newSessionProjects.includes(site.projectId) &&
-      (site.public === true || grants.allowPrivateAppLinks !== false)
-    );
-  });
-  const artifactConfigWriter = createArtifactConfigWriter({
-    server: artifactServer,
-    settings: options.serverSettingsService,
-    locked: options.artifacts !== undefined,
-  });
-  app.route(
-    "/api",
-    createVhostSiteRoutes({
-      server: artifactServer,
-      scanner,
-      writer: artifactConfigWriter,
-      activeGrants: getActiveLimitedGrants,
-    }),
-  );
-  app.route(
-    "/api",
-    createArtifactFilesRoutes({
-      server: artifactServer,
-      scanner,
-      policy: localResourcePathPolicy,
-    }),
-  );
-  app.route(
-    "/api",
-    createArtifactRoutes({
-      server: artifactServer,
-      scanner,
-      settings: options.serverSettingsService,
-      locked: options.artifacts !== undefined,
-      writer: artifactConfigWriter,
-      onArtifactCreated: async (path, projectId) => {
-        const candidates = projectId
-          ? [await scanner.getProject(projectId)]
-          : await scanner.listProjects();
-        const project = candidates
-          .filter((candidate) => candidate !== null)
-          .filter((candidate) => isPathInsideDirectory(path, candidate.path))
-          .sort((left, right) => right.path.length - left.path.length)[0];
-        if (project) await projectAppStore.associate(project.id, path);
-      },
-    }),
-  );
-  app.route(
-    "/api",
-    createSessionLocalFileRoutes({
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-      scanner,
-      scope: sessionPathScope,
-      thumbnails: mediaThumbnails,
-      artifactServer,
-      onArtifactCreated: async (sessionId, path) => {
-        const session = await sessionAccessResolver.resolve(sessionId);
-        if (session && (await scanner.getProject(session.projectId)))
-          await projectAppStore.associate(session.projectId, path, sessionId);
-      },
-    }),
-  );
-  app.route(
-    "/api",
-    createFileEditRoutes({
-      policy: localResourcePathPolicy,
-      scanner,
-      resolveArtifactUrl: (url) => artifactServer.resolveSourceUrl(url),
-      isWritePending: async (path) =>
-        (await options.dirtyFileEditorService?.isWritePending(path)) ?? false,
-      rebuild: new ArtifactRebuildService(
-        join(effectiveDataDir, "artifact-rebuild"),
-      ),
-    }),
-  );
-  const vhostAppControl = new VhostAppControl(
-    () => artifactServer.config.vhosts ?? [],
-  );
-  app.route("/api", createVhostAppRoutes(vhostAppControl));
-  app.route("/api", createVhostAccessRoutes(artifactServer));
-  app.route("/api", createVhostOauthRoutes(artifactServer));
+  const { sessionPathScope, artifactPreviews, projectApps } = artifactDelivery;
+  artifactServer = artifactDelivery.artifactServer;
   // Sandboxed sessions' loopback servers, through their port brokers. The
   // supervisor is assigned later; both callbacks run only at request time.
   artifactServer.setSessionAppUpstream((sessionId) =>
@@ -1431,7 +1182,6 @@ export function createApp(options: AppOptions): AppResult {
     },
   });
   let conversationSubscriptions: ConversationSubscriptions | undefined;
-  let hostAgentProcessService: HostAgentProcessService | undefined;
   const unsubscribeCreationStatus = options.eventBus
     ? options.sessionMetadataService?.creations.subscribeChanges(
         (sessionId, creation) =>
@@ -2065,167 +1815,17 @@ export function createApp(options: AppOptions): AppResult {
     });
   }
 
-  // Health check (outside /api — needs CORS for Tauri desktop app)
-  app.use("/health", corsMiddleware);
-  app.use("/health/*", corsMiddleware);
-  app.route("/health", health);
-
-  // Version check (outside /api for easy access)
-  app.route(
-    "/api/version",
-    appProviderRuntime.versionRoutes({
-      getLatestVersion: options.getLatestVersion,
-      collectionQueryUpdatesAvailable: !!options.eventBus,
-      installedMachineControlAvailable: machineControlMounted,
-      agentSessionViewAvailable: agentSelfEnabled(),
-      peerConnectionsAvailable: !!options.peerAccess,
-      agentApiAvailable: ["darwin", "linux", "win32"].includes(
-        process.platform,
-      ),
-      // Windows pairs only with a hosted router; local connect refuses there.
-      agentAuthRouterAvailable: Boolean(options.sessionMetadataService),
-      getSqliteStatus: () => discoverySqlite.getStatus(),
-      getDraftSyncAvailable: () => Boolean(draftStore),
-      getRendezComposeAvailable: () => Boolean(rendezCompose),
-      getIssueAssociationsAvailable: () => Boolean(issueAssociations),
-      vhostAppControlAvailable,
-      getArtifactViewerStatus: () => ({
-        ...artifactServer.config,
-        vhostSites: (artifactServer.config.vhostSites ?? []).map(
-          clientVhostSite,
-        ),
-        available: artifactServer.available,
-        locked:
-          options.artifacts !== undefined || !options.serverSettingsService,
-        defaultLocalOrigin: `http://artifacts.localhost:${options.serverPort ?? 3400}`,
-      }),
-      browserSettingsBackupAvailable: !!options.browserSettingsBackupService,
-      securityClientAuditAvailable: !!options.securityClientService,
-      nativePush: options.nativePushService?.version(),
-      getDeviceBridgeState: () => {
-        if (!options.deviceBridgeService) return "unavailable";
-        return options.deviceBridgeService.hasBinary()
-          ? "available"
-          : "downloadable";
-      },
-      getDeviceBridgeStatus: ({ forceRefresh } = {}) => {
-        if (!options.deviceBridgeService) {
-          return Promise.resolve({ state: "unavailable" as const });
-        }
-        return options.deviceBridgeService.getBridgeStatus({ forceRefresh });
-      },
-      isDeviceBridgeEnabled: () =>
-        options.serverSettingsService?.getSetting("deviceBridgeEnabled") ??
-        false,
-      installId: options.installId,
-      voiceInputEnabled: options.voiceInputEnabled,
-      getEnabledVoiceBackends: () =>
-        options.speechBackendRegistry?.enabledIds() ?? [],
-      getVoiceBackendStatuses: () =>
-        options.speechBackendRegistry?.allInfo() ?? [],
-      getVoiceBackendCapabilities: () =>
-        options.speechBackendRegistry?.enabledCapabilities() ?? {},
-      getClientDefaults: () =>
-        options.serverSettingsService?.getSetting("clientDefaults"),
-      getSessionSandboxAvailability: async (availabilityOptions) => ({
-        ...(await getSessionSandboxAvailability({
-          ...availabilityOptions,
-          stateRoot: join(effectiveDataDir, "session-sandboxes"),
-        })),
-        localAuthEnforced: isLocalAuthEnforced(),
-      }),
-      desktopRuntime: options.desktopRuntime,
-      providerHostControlAvailable: isProviderRuntimeHostAvailable(),
-      isLiveWorktreeMonitoringEnabled: () =>
-        options.serverSettingsService?.getSetting(
-          "liveWorktreeMonitoringEnabled",
-        ) ?? false,
-    }),
-  );
-
-  // Server info (host/port binding info for Local Access settings)
-  if (options.serverHost && options.serverPort !== undefined) {
-    app.route(
-      "/api/server-info",
-      createServerInfoRoutes({
-        host: options.serverHost,
-        port: () =>
-          options.networkBindingCallbackHolder?.listeners?.current()
-            .localhostPort ??
-          options.serverPort ??
-          0,
-        installId: options.installId,
-        deviceBridgeAvailable: !!options.deviceBridgeService?.hasBinary(),
-      }),
-    );
-  }
-
-  // Documented startup env vars (read-only; secrets redacted server-side).
-  // The HOST entry is annotated with the live listen addresses; read the holder
-  // lazily since its getter is set after startServer() binds.
-  app.route(
-    "/api/env-settings",
-    createEnvSettingsRoutes({
-      getActiveListeners: () =>
-        options.networkBindingCallbackHolder?.listeners
-          ?.activeAddresses()
-          .map(formatListenerAddress) ?? [],
-    }),
-  );
-
-  // Server admin routes (restart, always available for remote relay)
-  app.route(
-    "/api/server",
-    createServerAdminRoutes({
-      supervisor,
-      notificationService: options.notificationService,
-      beforeRestart: disposeSessionReaders,
-    }),
-  );
-
-  if (options.sessionIndexService) {
-    app.route(
-      "/api/session-index",
-      createSessionIndexRoutes({
-        sessionIndexService: options.sessionIndexService,
-      }),
-    );
-  }
-
-  // Network binding routes (runtime port/interface configuration)
-  if (
-    options.networkBindingService &&
-    options.networkBindingCallbackHolder &&
-    options.eventBus
-  ) {
-    app.route(
-      "/api/network-binding",
-      createNetworkBindingRoutes({
-        networkBindingService: options.networkBindingService,
-        eventBus: options.eventBus,
-        listeners: () => options.networkBindingCallbackHolder?.listeners,
-      }),
-    );
-  }
-
-  // Onboarding routes (first-run wizard state)
-  if (options.dataDir) {
-    app.route(
-      "/api/onboarding",
-      createOnboardingRoutes({
-        dataDir: options.dataDir,
-        completeByDefault: options.desktopRuntime === true,
-      }),
-    );
-  }
-
-  // Client logs routes (remote log collection for connection diagnostics)
-  if (options.dataDir) {
-    app.route(
-      "/api/client-logs",
-      createClientLogsRoutes({ dataDir: options.dataDir }),
-    );
-  }
+  mountServerAdministrationRoutes(app, options, {
+    machineControlMounted,
+    discoverySqlite,
+    draftStore,
+    rendezCompose,
+    getIssueAssociationsAvailable: () => Boolean(issueAssociations),
+    artifactServer,
+    effectiveDataDir,
+    supervisor,
+    disposeSessionReaders,
+  });
 
   const retainedQueryDeps = {
     signal: sessionReadLifetime.signal,
@@ -2302,189 +1902,46 @@ export function createApp(options: AppOptions): AppResult {
       }),
     );
   }
-  app.route("/api", createSupervisorQueueRoutes(supervisor));
-  if (options.sessionMetadataService && bangCommandService) {
-    app.route(
-      "/api",
-      createBangCommandsRoutes({
-        scanner,
-        sessionMetadataService: options.sessionMetadataService,
-        bangCommandService,
-        bangHistoryViewEnabled: () =>
-          options.serverSettingsService?.getSetting("clientDefaults")
-            ?.bangCommandsEnabled === true,
-        sessionBelongsToProject: async (project, sessionId) => {
-          const metadataProjectId =
-            options.sessionMetadataService?.getMetadata(
-              sessionId,
-            )?.workingProjectId;
-          if (metadataProjectId) {
-            return metadataProjectId === project.id;
-          }
-          const process = supervisor.getProcessForSession(sessionId);
-          if (process) {
-            return process.projectId === project.id;
-          }
-          const summary = await getSessionListSummary(sessionId, project.id);
-          return summary?.projectId === project.id;
-        },
-      }),
-    );
-  }
-  app.route(
-    "/api",
-    createSessionRelationshipRoutes(
-      relationshipRead ??
-        (async () => {
-          throw new CoreApiError(
-            "relationships_unavailable",
-            "Relationships are unavailable",
-            503,
-          );
-        }),
-    ),
-  );
-  app.route(
-    "/api",
-    createSessionsRoutes({
-      providerChildRelationships,
-      harnessRelationships,
-      getLimitedUserGrants: getActiveLimitedGrants,
-      signal: sessionReadLifetime.signal,
-      onIssueWindow: (source, messages) =>
-        issueAssociations?.indexer.observe(source, messages),
-      supervisor,
-      scanner,
-      readerFactory,
-      externalTracker,
-      notificationService: options.notificationService,
-      sessionIndexService: options.sessionIndexService,
-      sessionMetadataService: options.sessionMetadataService,
-      userUsageService: options.userUsageService,
-      projectMetadataService: options.projectMetadataService,
-      projectQueueScheduler,
-      eventBus: options.eventBus,
-      codexScanner,
-      codexSessionsDir,
-      codexReaderFactory,
-      grokSessionsDir,
-      grokReaderFactory,
-      piSessionsDir,
-      piReaderFactory,
-      serverSettingsService: options.serverSettingsService,
-      modelInfoService: options.modelInfoService,
-      sessionQueuePersistenceService: options.sessionQueuePersistenceService,
-      toolResultMediaStore,
-      dataDir: options.dataDir,
-      persistedAugmentDelayMs: options.persistedAugmentDelayMs,
-      clearloopService,
-      resolveAbsoluteFilePaths: localResourcePathPolicy.findAllowedFilePaths,
-    }),
-  );
-  app.route(
-    "/api/sessions",
-    createSessionDoneRoutes({
-      supervisor,
-      sessionMetadataService: options.sessionMetadataService,
-      sessionQueuePersistenceService: options.sessionQueuePersistenceService,
-    }),
-  );
-  app.route(
-    "/api/sessions",
-    createSessionArchiveRoutes({
-      supervisor,
-      sessionMetadataService: options.sessionMetadataService,
-      sessionQueuePersistenceService: options.sessionQueuePersistenceService,
-      eventBus: options.eventBus,
-    }),
-  );
-  app.route(
-    "/api/sessions",
-    createSessionTerminateRoutes({
-      supervisor,
-      sessionMetadataService: options.sessionMetadataService,
-      sessionQueuePersistenceService: options.sessionQueuePersistenceService,
-      eventBus: options.eventBus,
-    }),
-  );
-  app.route("/api/sessions", createContextBreakdownRoutes({ supervisor }));
-  if (agentSelfEnabled())
-    app.route(
-      "/api/sessions",
-      createSessionViewRoutes({ sessionViews: supervisor.sessionViews }),
-    );
-  app.route(
-    "/api/processes",
-    createProcessesRoutes({
-      providerChildRelationships,
-      agentAuthRouter,
-      supervisor,
-      scanner,
-      readerFactory,
-      processSessionSourceFactory: (process, project) => {
-        const persistedProvider = options.sessionMetadataService?.getProvider(
-          process.sessionId,
-        );
-        const provider = persistedProvider ?? process.provider;
-
-        switch (provider) {
-          case "codex":
-          case "codex-oss":
-            return {
-              reader: codexReaderFactory(project.path),
-              sessionDir: codexSessionsDir,
-            };
-          case "grok":
-            return {
-              reader: grokReaderFactory(project.path),
-              sessionDir: grokSessionsDir,
-            };
-          default:
-            return {
-              reader: readerFactory(project),
-              sessionDir: project.sessionDir,
-            };
-        }
-      },
-      sessionIndexService: options.sessionIndexService,
-      sessionMetadataService: options.sessionMetadataService,
-      getClearloopBadge,
-      // Explicit Kill blocks YA's automatic resume gate while preserving the
-      // provider transcript for history and deliberate manual continuation.
-      blockSessionResume: async ({ sessionId }) => {
-        const result = await supervisor.disableSessionAutoResume(sessionId);
-        console.log(
-          `[Processes] Blocked auto-resume for killed session ${sessionId}` +
-            ` (heartbeatDisabled=${result.heartbeatDisabled})`,
-        );
-        return result;
-      },
-    }),
-  );
-  if (options.serverSettingsService) {
-    hostAgentProcessService = new HostAgentProcessService(
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      describeNativeProcessSessions({
-        metadata: options.sessionMetadataService,
-        readRows: () =>
-          retainedCollections?.readPublishedRows() ??
-          Promise.resolve({ rows: [] }),
-      }),
-    );
-    app.route(
-      "/api/host-agent-processes",
-      createHostAgentProcessesRoutes({
-        supervisor,
-        serverSettingsService: options.serverSettingsService,
-        enabled: options.externalSessionsEnabled !== false,
-        service: hostAgentProcessService,
-      }),
-    );
-  }
+  mountSessionControlRoutes(app, options, {
+    scanner,
+    supervisor,
+    sessionReadLifetime,
+    bangCommandService,
+    getSessionListSummary,
+    relationshipRead,
+    providerChildRelationships,
+    harnessRelationships,
+    getActiveLimitedGrants,
+    observeIssueWindow: (source, messages) =>
+      issueAssociations?.indexer.observe(source, messages),
+    readerFactory,
+    codexReaderFactory,
+    grokReaderFactory,
+    piReaderFactory,
+    externalTracker,
+    projectQueueScheduler,
+    codexScanner,
+    codexSessionsDir,
+    grokSessionsDir,
+    piSessionsDir,
+    toolResultMediaStore,
+    clearloopService,
+    localResourcePathPolicy,
+  });
+  const hostAgentProcessService = mountProcessRoutes(app, options, {
+    providerChildRelationships,
+    agentAuthRouter,
+    supervisor,
+    scanner,
+    readerFactory,
+    codexReaderFactory,
+    grokReaderFactory,
+    codexSessionsDir,
+    grokSessionsDir,
+    getClearloopBadge,
+    readPublishedRows: () =>
+      retainedCollections?.readPublishedRows() ?? Promise.resolve({ rows: [] }),
+  });
 
   retainedCollections = new RetainedSessionCollections({
     dataDir: effectiveDataDir,
@@ -2607,54 +2064,11 @@ export function createApp(options: AppOptions): AppResult {
   });
   const { scheduleRuntime } = localAgentApi;
   ({ apiReceipts, apiCommands, agentApiController } = localAgentApi);
-  if (options.peerAccess) {
-    if (options.peerAccess.serverId !== publicServerId)
-      throw new Error("Peer runtime profile identity mismatch");
-    options.peerAccess.setRetirementHandler((grantId) =>
-      supervisor.revokePeerAgentApiAccess(publicServerId, grantId),
-    );
-    const ownerBinding = options.authService
-      ? createPeerOwnerBinding({
-          authService: options.authService,
-          desktopAuthToken: options.desktopAuthToken,
-          desktopBootstrapService: options.desktopBootstrapService,
-          remoteAccessService: options.remoteAccessService,
-          agentServerTokens,
-        })
-      : () => null;
-    const ownerProof = async (c: Context) => Boolean(await ownerBinding(c));
-    const peerOwner: MiddlewareHandler = async (c, next) => {
-      // A failed optional owner lookup cannot break existing local API access.
-      if (await ownerProof(c).catch(() => false))
-        c.set(API_OWNER_VARIABLE, true);
-      await next();
-    };
-    app.use("/v0/*", peerOwner);
-    app.route(
-      "/api/peers",
-      createPeerManagementRoutes(
-        options.peerAccess,
-        ownerProof,
-        ownerBinding,
-        async (c) => {
-          const context = getAuthenticatedSrpTransport(c.env);
-          if (
-            !context ||
-            !options.remoteSessionService ||
-            !context.isActive?.()
-          )
-            throw new CoreApiError(
-              "forbidden",
-              "Cleanup requires this authenticated owner SRP session",
-              403,
-            );
-          await options.remoteSessionService.deleteSession(context.sessionId);
-          context.closeAfterResponse();
-        },
-      ),
-    );
-    options.peerAccess.startRoutes();
-  }
+  mountPeerRoutes(app, options, {
+    publicServerId,
+    supervisor,
+    agentServerTokens,
+  });
   app.route("/v0", createV0Routes(agentApiController));
 
   // Global sessions route (flat list of all sessions for navigation)
@@ -2688,108 +2102,12 @@ export function createApp(options: AppOptions): AppResult {
     effectiveDataDir,
   });
 
-  // Source-review draft comments (topic: source-review-to-session)
-  const reviewCaptureService = new ReviewCaptureService({
-    storagePolicy: projectStoragePolicy,
+  mountSourceReviewRoutes(app, options, {
+    scanner,
+    supervisor,
+    projectStoragePolicy,
+    sessionReadLifetime,
   });
-  const reviewCommentService = new ReviewCommentService({
-    captureWriter: reviewCaptureService,
-    storagePolicy: projectStoragePolicy,
-    listProjectPaths: async () =>
-      (await scanner.listProjects()).map((project) => project.path),
-  });
-  projectStoragePolicy.registerTransitionParticipant(reviewCommentService);
-  const sourceReviewSubmissionsEnabled = () =>
-    options.serverSettingsService?.getSetting(
-      "sourceReviewSubmissionsEnabled",
-    ) ?? false;
-  const reviewResponseObserver = new ReviewResponseObserver(
-    reviewCommentService,
-  );
-  options.eventBus?.subscribe((event) => {
-    if (event.type === "process-state-changed" && event.activity === "idle") {
-      if (!sourceReviewSubmissionsEnabled()) return;
-      const activeProcess = supervisor.getProcessForSession(event.sessionId);
-      if (activeProcess) {
-        void reviewResponseObserver
-          .observeIdle(activeProcess)
-          .then((results) => {
-            const submissionIds = (results ?? [])
-              .filter((result) => result.status === "ingested")
-              .map((result) => result.submissionId);
-            if (submissionIds.length > 0) {
-              options.eventBus?.emit({
-                type: "review-response-changed",
-                projectId: activeProcess.projectId,
-                submissionIds,
-                timestamp: new Date().toISOString(),
-              });
-            }
-          })
-          .catch((error) => {
-            console.warn(
-              `[sourceReviewResponseTurns] Could not inspect review responses for ${event.sessionId}:`,
-              error,
-            );
-          });
-      }
-      return;
-    }
-    if (event.type === "process-terminated") {
-      reviewResponseObserver.forget(event.processId);
-      return;
-    }
-  });
-  app.route(
-    "/api/projects",
-    createReviewCommentsRoutes({
-      signal: sessionReadLifetime.signal,
-      scanner,
-      service: reviewCommentService,
-      launcher: createSupervisorReviewLauncher(
-        supervisor,
-        async (projectPath, submissionId, acceptance) => {
-          const saved = await reviewCommentService.acceptSubmission(
-            projectPath,
-            {
-              submissionId,
-              ...acceptance,
-              responseTurnLimit:
-                options.serverSettingsService?.getSetting(
-                  "sourceReviewResponseTurns",
-                ) ?? 8,
-            },
-          );
-          if (!saved)
-            throw new Error("Review submission association is unavailable");
-        },
-        options.sessionMetadataService?.creations,
-        reviewLaunchDefaults(options),
-      ),
-      isSubmissionsEnabled: sourceReviewSubmissionsEnabled,
-      getResponseTurnLimit: () =>
-        options.serverSettingsService?.getSetting(
-          "sourceReviewResponseTurns",
-        ) ?? 8,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createReviewSubmissionsRoutes({
-      scanner,
-      service: reviewCommentService,
-      captureReader: reviewCaptureService,
-      isEnabled: sourceReviewSubmissionsEnabled,
-    }),
-  );
-  app.route(
-    "/api",
-    createReviewInboxRoutes({
-      scanner,
-      inbox: reviewCommentService.inbox,
-      isEnabled: sourceReviewSubmissionsEnabled,
-    }),
-  );
 
   // Recents routes (recently visited sessions)
   if (options.recentsService) {
@@ -2829,77 +2147,13 @@ export function createApp(options: AppOptions): AppResult {
     }),
   );
 
-  if (options.serverSettingsService) {
-    app.route(
-      "/api/settings",
-      createSettingsRoutes({
-        serverSettingsService: options.serverSettingsService,
-        onMediaGallerySettingsChanged: mediaGallery.applySettings,
-        newSessionBootstrap: createNewSessionBootstrapRead(app),
-        projectStoragePolicy,
-        hostAwakeService: options.hostAwakeService,
-        sessionMetadataService: options.sessionMetadataService,
-        getRendezStatus: rendezWatch ? () => rendezWatch.status() : undefined,
-        onAllowedHostsChanged: updateAllowedHosts,
-        onFileAccessChanged: updateFileAccess,
-        onRemoteSessionPersistenceChanged: options.remoteSessionService
-          ? (enabled) =>
-              options.remoteSessionService?.setDiskPersistenceEnabled(enabled)
-          : undefined,
-        onClaudeGatewaySettingsChanged: async (settings) => {
-          // Applied before the services are, so a read triggered by the
-          // reconfigure already sees the current answer about whether to ask.
-          gatewayEffortProbeCache.setEnabled(settings.effortDetection ?? true);
-          await ClaudeGatewayProvider.configureGatewayServices(settings);
-          // The export mirrors the configured list, so it re-syncs on every
-          // change rather than only when the export itself is toggled.
-          await syncGatewayServiceExports({
-            services: settings.services,
-            enabled: settings.exportToProviderClis ?? false,
-          });
-        },
-        onOllamaUrlChanged: (url) => {
-          ClaudeOllamaProvider.setOllamaUrl(url);
-        },
-        onProjectQueueReadinessChanged: () => {
-          projectQueueScheduler?.readinessSettingsChanged();
-        },
-        onOllamaSystemPromptChanged: (prompt) => {
-          ClaudeOllamaProvider.setSystemPrompt(prompt);
-        },
-        onOllamaUseFullSystemPromptChanged: (enabled) => {
-          ClaudeOllamaProvider.setUseFullSystemPrompt(enabled);
-        },
-        onGrokBuildUseXaiApiKeyChanged: (enabled) => {
-          grokACPProvider.setUseAmbientXaiApiKey(enabled);
-        },
-        getIdleReapHours: () =>
-          idleReapMsToHours(supervisor.getIdleTimeoutMs()),
-        onIdleReapHoursChanged: (hours) => {
-          supervisor.updateIdleTimeoutMs(idleReapHoursToMs(hours));
-        },
-        publicShareService: options.publicShareService,
-      }),
-    );
-  }
-  if (options.browserSettingsBackupService) {
-    app.route(
-      "/api/settings/browser-backup",
-      createBrowserSettingsBackupRoutes({
-        browserSettingsBackupService: options.browserSettingsBackupService,
-      }),
-    );
-  }
-  if (options.limitedUserBrowserDefaultsService) {
-    // Same slot shape as the backup above; limitedUserPolicy lets limited
-    // users read it and refuses their writes.
-    app.route(
-      "/api/settings/limited-user-defaults",
-      createBrowserSettingsBackupRoutes({
-        browserSettingsBackupService: options.limitedUserBrowserDefaultsService,
-      }),
-    );
-  }
+  mountSettingsRoutes(app, options, {
+    mediaGallery,
+    projectStoragePolicy,
+    rendezWatch,
+    projectQueueScheduler,
+    supervisor,
+  });
 
   // Codex CLI update checker
   const codexUpdateChecker = new CodexUpdateChecker({
@@ -2952,123 +2206,17 @@ export function createApp(options: AppOptions): AppResult {
     localResourcePathPolicy,
   });
 
-  // Connections routes (list connected browser profiles)
-  if (options.connectedBrowsers) {
-    app.route(
-      "/api/connections",
-      createConnectionsRoutes({
-        connectedBrowsers: options.connectedBrowsers,
-        pushService: options.pushService,
-      }),
-    );
-  }
-
-  // Browser profiles routes (list browser profiles with origins)
-  if (options.browserProfileService) {
-    app.route(
-      "/api/browser-profiles",
-      createBrowserProfilesRoutes({
-        browserProfileService: options.browserProfileService,
-        pushService: options.pushService,
-      }),
-    );
-  }
-
-  // Emulator streaming routes (Android emulator remote control)
-  if (options.deviceBridgeService) {
-    app.route(
-      "/api/devices",
-      createDeviceRoutes({
-        deviceBridgeService: options.deviceBridgeService,
-        serverSettingsService: options.serverSettingsService,
-      }),
-    );
-  }
-
-  // Upload routes (WebSocket file uploads)
-  if (options.upgradeWebSocket) {
-    app.route(
-      "/api",
-      createUploadRoutes({
-        scanner,
-        upgradeWebSocket: options.upgradeWebSocket,
-        maxUploadSizeBytes: options.maxUploadSizeBytes,
-        attachmentStagingService,
-        rendezDraftDelivery,
-        storagePolicy: projectStoragePolicy,
-        thumbnails: mediaThumbnails,
-      }),
-    );
-  }
-
-  // Speech audio WebSocket route
-  if (options.upgradeWebSocket && options.speechBackendRegistry) {
-    app.route(
-      "/api/speech",
-      createSpeechRoutes({
-        speechBackendRegistry: options.speechBackendRegistry,
-        upgradeWebSocket: options.upgradeWebSocket,
-        dataDir: options.dataDir,
-        serverSettingsService: options.serverSettingsService,
-        xaiSttApiKey: options.xaiSttApiKey,
-        shareXaiSttApiKeyWithClients: options.shareXaiSttApiKeyWithClients,
-        envVoiceBackends: options.envVoiceBackends,
-        speechBackendInstallService: options.speechBackendInstallService,
-        safeRestartService,
-      }),
-    );
-  }
-
-  // Push notification routes
-  if (options.pushService) {
-    app.route(
-      "/api/push",
-      createPushRoutes({ pushService: options.pushService }),
-    );
-  }
-
-  // This native-only count stream is paired with the app-private Android runtime.
-  // Hosted clients never depend on it; older staged payloads yield HTTP 404.
-  if (process.env.YEP_ANDROID_SAF_SOCKET && options.eventBus) {
-    app.route(
-      "/api/android-host",
-      createAndroidHostSummaryRoutes({
-        supervisor,
-        eventBus: options.eventBus,
-      }),
-    );
-  }
-
-  if (options.eventBus) {
-    app.route(
-      "/api/activity",
-      createActivityRoutes({
-        signal: sessionReadLifetime.signal,
-        readJson: (context, path, signal) =>
-          readAuthenticatedJson(app, context, path, signal),
-        eventBus: options.eventBus,
-        connectedBrowsers: options.connectedBrowsers,
-        browserProfileService: options.browserProfileService,
-      }),
-    );
-
-    // Dev routes (manual reload workflow) - mounted when manual reload is enabled
-    if (isManualReloadMode) {
-      console.log("[Dev] Mounting dev routes at /api/dev");
-      app.route(
-        "/api/dev",
-        createDevRoutes({
-          eventBus: options.eventBus,
-          safeRestartService,
-        }),
-      );
-    }
-  }
-
-  // Debug streaming routes (always mounted in dev, useful for debugging markdown rendering)
-  if (process.env.NODE_ENV !== "production") {
-    app.route("/api/debug", createDebugStreamingRoutes());
-  }
+  mountClientChannelRoutes(app, options, {
+    scanner,
+    supervisor,
+    attachmentStagingService,
+    rendezDraftDelivery,
+    projectStoragePolicy,
+    mediaThumbnails,
+    safeRestartService,
+    sessionReadLifetime,
+    isManualReloadMode,
+  });
 
   // Frontend proxy fallback: proxy all non-API requests to Vite dev server
   // This must be the last route to act as a catch-all
