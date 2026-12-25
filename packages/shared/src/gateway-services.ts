@@ -447,6 +447,197 @@ export function legacyGatewayServiceEntry(
   };
 }
 
+/** An absent name reads as empty; null rejects the entry. */
+function parseGatewayServiceName(
+  value: unknown,
+  isValid: (name: string) => boolean,
+): string | null {
+  const name = value === undefined ? "" : value;
+  return typeof name === "string" && isValid(name) ? name : null;
+}
+
+/** Undefined means the entry has no command; null rejects the entry. */
+function parseGatewayServiceCommand(value: unknown): string | undefined | null {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") return null;
+  const command = value.trim();
+  return isValidGatewayServiceCommand(command) ? command : null;
+}
+
+/** Undefined means the endpoint needs no key; null rejects the entry. */
+function parseGatewayServiceApiKey(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") return null;
+  const apiKey = value.trim();
+  if (!apiKey) return undefined;
+  return isValidGatewayServiceApiKey(apiKey) ? apiKey : null;
+}
+
+const GATEWAY_SERVICE_FLAGS = [
+  "enabled",
+  "autoStop",
+  "disableAgent",
+  "disablePlanMode",
+  "supportsVision",
+  "codexEnabled",
+] as const;
+
+type GatewayServiceFlags = Partial<
+  Pick<GatewayService, (typeof GATEWAY_SERVICE_FLAGS)[number]>
+>;
+
+/** The boolean fields an entry states; null rejects the entry. */
+function parseGatewayServiceFlags(
+  record: Record<string, unknown>,
+): GatewayServiceFlags | null {
+  const flags: GatewayServiceFlags = {};
+  for (const name of GATEWAY_SERVICE_FLAGS) {
+    const value = record[name];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") return null;
+    flags[name] = value;
+  }
+  return flags;
+}
+
+const GATEWAY_SERVICE_LIMITS = [
+  ["contextWindowTokens", MAX_GATEWAY_SERVICE_CONTEXT_TOKENS],
+  ["maxOutputTokens", MAX_GATEWAY_SERVICE_OUTPUT_TOKENS],
+  ["maxModels", MAX_GATEWAY_SERVICE_MODEL_LIMIT],
+] as const;
+
+type GatewayServiceLimits = Partial<
+  Pick<GatewayService, (typeof GATEWAY_SERVICE_LIMITS)[number][0]>
+>;
+
+/** The positive counts an entry states; null rejects the entry. */
+function parseGatewayServiceLimits(
+  record: Record<string, unknown>,
+): GatewayServiceLimits | null {
+  const limits: GatewayServiceLimits = {};
+  for (const [name, max] of GATEWAY_SERVICE_LIMITS) {
+    if (record[name] === undefined) continue;
+    const count = positiveTokenCount(record[name], max);
+    if (count === undefined) return null;
+    limits[name] = count;
+  }
+  return limits;
+}
+
+function parseGatewayAutoStopSeconds(value: unknown): number | null {
+  if (value === undefined) return DEFAULT_GATEWAY_AUTO_STOP_SECONDS;
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_GATEWAY_AUTO_STOP_SECONDS &&
+    value <= MAX_GATEWAY_AUTO_STOP_SECONDS
+    ? value
+    : null;
+}
+
+function parseGatewayCodexWireApi(
+  value: unknown,
+): GatewayServiceCodexWireApi | null {
+  if (value === undefined) return DEFAULT_GATEWAY_SERVICE_CODEX_WIRE_API;
+  return value === "chat" || value === "responses" ? value : null;
+}
+
+/** The effort levels an entry declares; null rejects the entry. */
+function parseGatewayServiceEffort(
+  record: Record<string, unknown>,
+): Pick<GatewayService, "effortLevels" | "defaultEffortLevel"> | null {
+  const { effortLevels, defaultEffortLevel } = record;
+  if (effortLevels === undefined) {
+    return defaultEffortLevel === undefined ? {} : null;
+  }
+  if (
+    !Array.isArray(effortLevels) ||
+    effortLevels.length === 0 ||
+    !effortLevels.every(isEffortLevel) ||
+    new Set(effortLevels).size !== effortLevels.length
+  ) {
+    return null;
+  }
+  if (defaultEffortLevel === undefined) return { effortLevels };
+  return isEffortLevel(defaultEffortLevel) &&
+    effortLevels.includes(defaultEffortLevel)
+    ? { effortLevels, defaultEffortLevel }
+    : null;
+}
+
+type GatewayServiceIdentity = Pick<
+  GatewayService,
+  "id" | "label" | "shortName" | "url"
+>;
+
+/** Which endpoint an entry describes and what it is called. */
+function parseGatewayServiceIdentity(
+  record: Record<string, unknown>,
+): GatewayServiceIdentity | null {
+  const { id } = record;
+  if (typeof id !== "string" || !isValidGatewayServiceId(id)) return null;
+  if (typeof record.url !== "string") return null;
+  const url = normalizeGatewayServiceUrl(record.url);
+  if (!url) return null;
+  const label = parseGatewayServiceName(
+    record.label,
+    isValidGatewayServiceLabel,
+  );
+  const shortName = parseGatewayServiceName(
+    record.shortName,
+    isValidGatewayServiceShortName,
+  );
+  if (label === null || shortName === null) return null;
+  return { id, label, shortName, url };
+}
+
+function parseGatewayService(entry: unknown): GatewayService | null {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const record = entry as Record<string, unknown>;
+
+  const identity = parseGatewayServiceIdentity(record);
+  const flags = parseGatewayServiceFlags(record);
+  const limits = parseGatewayServiceLimits(record);
+  const effort = parseGatewayServiceEffort(record);
+  if (!identity || !flags || !limits || !effort) return null;
+
+  const serviceCommand = parseGatewayServiceCommand(record.serviceCommand);
+  const apiKey = parseGatewayServiceApiKey(record.apiKey);
+  const autoStopAfterSeconds = parseGatewayAutoStopSeconds(
+    record.autoStopAfterSeconds,
+  );
+  const codexWireApi = parseGatewayCodexWireApi(record.codexWireApi);
+  if (
+    serviceCommand === null ||
+    apiKey === null ||
+    autoStopAfterSeconds === null ||
+    codexWireApi === null
+  ) {
+    return null;
+  }
+
+  // Optional fields are omitted rather than set to undefined, so an entry
+  // that states none keeps inheriting the server-wide setting.
+  const { disableAgent, disablePlanMode, supportsVision } = flags;
+  const { contextWindowTokens, maxOutputTokens, maxModels } = limits;
+  return {
+    ...identity,
+    ...(apiKey ? { apiKey } : {}),
+    enabled: flags.enabled ?? true,
+    ...(serviceCommand ? { serviceCommand } : {}),
+    autoStop: flags.autoStop ?? false,
+    autoStopAfterSeconds,
+    ...(disableAgent === undefined ? {} : { disableAgent }),
+    ...(disablePlanMode === undefined ? {} : { disablePlanMode }),
+    ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    ...(supportsVision === undefined ? {} : { supportsVision }),
+    ...(maxModels === undefined ? {} : { maxModels }),
+    ...effort,
+    codexEnabled: flags.codexEnabled ?? false,
+    codexWireApi,
+  };
+}
+
 /**
  * Parse the persisted/wire representation. Strict: one malformed entry
  * rejects the whole list rather than silently dropping a service the user
@@ -458,184 +649,10 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
   const seen = new Set<string>();
   const services: GatewayService[] = [];
   for (const entry of value) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      return null;
-    }
-    const record = entry as Record<string, unknown>;
-    if (typeof record.id !== "string" || !isValidGatewayServiceId(record.id)) {
-      return null;
-    }
-    if (seen.has(record.id)) return null;
-    if (typeof record.url !== "string") return null;
-    const url = normalizeGatewayServiceUrl(record.url);
-    if (!url) return null;
-
-    const label = record.label === undefined ? "" : record.label;
-    if (typeof label !== "string" || !isValidGatewayServiceLabel(label)) {
-      return null;
-    }
-
-    const shortName = record.shortName === undefined ? "" : record.shortName;
-    if (
-      typeof shortName !== "string" ||
-      !isValidGatewayServiceShortName(shortName)
-    ) {
-      return null;
-    }
-
-    let serviceCommand: string | undefined;
-    if (record.serviceCommand !== undefined && record.serviceCommand !== "") {
-      if (
-        typeof record.serviceCommand !== "string" ||
-        !isValidGatewayServiceCommand(record.serviceCommand.trim())
-      ) {
-        return null;
-      }
-      serviceCommand = record.serviceCommand.trim();
-    }
-
-    let apiKey: string | undefined;
-    if (record.apiKey !== undefined) {
-      if (typeof record.apiKey !== "string") return null;
-      apiKey = record.apiKey.trim() || undefined;
-      if (apiKey && !isValidGatewayServiceApiKey(apiKey)) return null;
-    }
-
-    if (record.enabled !== undefined && typeof record.enabled !== "boolean") {
-      return null;
-    }
-    if (record.autoStop !== undefined && typeof record.autoStop !== "boolean") {
-      return null;
-    }
-    if (
-      record.disableAgent !== undefined &&
-      typeof record.disableAgent !== "boolean"
-    ) {
-      return null;
-    }
-    if (
-      record.disablePlanMode !== undefined &&
-      typeof record.disablePlanMode !== "boolean"
-    ) {
-      return null;
-    }
-    if (
-      record.supportsVision !== undefined &&
-      typeof record.supportsVision !== "boolean"
-    ) {
-      return null;
-    }
-    if (
-      record.codexEnabled !== undefined &&
-      typeof record.codexEnabled !== "boolean"
-    ) {
-      return null;
-    }
-    if (
-      record.codexWireApi !== undefined &&
-      record.codexWireApi !== "chat" &&
-      record.codexWireApi !== "responses"
-    ) {
-      return null;
-    }
-
-    let autoStopAfterSeconds = DEFAULT_GATEWAY_AUTO_STOP_SECONDS;
-    if (record.autoStopAfterSeconds !== undefined) {
-      if (
-        typeof record.autoStopAfterSeconds !== "number" ||
-        !Number.isInteger(record.autoStopAfterSeconds) ||
-        record.autoStopAfterSeconds < MIN_GATEWAY_AUTO_STOP_SECONDS ||
-        record.autoStopAfterSeconds > MAX_GATEWAY_AUTO_STOP_SECONDS
-      ) {
-        return null;
-      }
-      autoStopAfterSeconds = record.autoStopAfterSeconds;
-    }
-
-    if (
-      record.contextWindowTokens !== undefined &&
-      positiveTokenCount(
-        record.contextWindowTokens,
-        MAX_GATEWAY_SERVICE_CONTEXT_TOKENS,
-      ) === undefined
-    ) {
-      return null;
-    }
-    if (
-      record.maxOutputTokens !== undefined &&
-      positiveTokenCount(
-        record.maxOutputTokens,
-        MAX_GATEWAY_SERVICE_OUTPUT_TOKENS,
-      ) === undefined
-    ) {
-      return null;
-    }
-    if (
-      record.maxModels !== undefined &&
-      positiveTokenCount(record.maxModels, MAX_GATEWAY_SERVICE_MODEL_LIMIT) ===
-        undefined
-    ) {
-      return null;
-    }
-
-    let effortLevels: EffortLevel[] | undefined;
-    if (record.effortLevels !== undefined) {
-      if (
-        !Array.isArray(record.effortLevels) ||
-        record.effortLevels.length === 0 ||
-        !record.effortLevels.every(isEffortLevel) ||
-        new Set(record.effortLevels).size !== record.effortLevels.length
-      ) {
-        return null;
-      }
-      effortLevels = record.effortLevels;
-    }
-    if (
-      record.defaultEffortLevel !== undefined &&
-      (!isEffortLevel(record.defaultEffortLevel) ||
-        !effortLevels?.includes(record.defaultEffortLevel))
-    ) {
-      return null;
-    }
-
-    seen.add(record.id);
-    services.push({
-      id: record.id,
-      label,
-      shortName,
-      url,
-      ...(apiKey ? { apiKey } : {}),
-      enabled: record.enabled ?? true,
-      ...(serviceCommand ? { serviceCommand } : {}),
-      autoStop: record.autoStop ?? false,
-      autoStopAfterSeconds,
-      ...(record.disableAgent === undefined
-        ? {}
-        : { disableAgent: record.disableAgent }),
-      ...(record.disablePlanMode === undefined
-        ? {}
-        : { disablePlanMode: record.disablePlanMode }),
-      ...(record.contextWindowTokens === undefined
-        ? {}
-        : { contextWindowTokens: record.contextWindowTokens as number }),
-      ...(record.maxOutputTokens === undefined
-        ? {}
-        : { maxOutputTokens: record.maxOutputTokens as number }),
-      ...(record.supportsVision === undefined
-        ? {}
-        : { supportsVision: record.supportsVision }),
-      ...(record.maxModels === undefined
-        ? {}
-        : { maxModels: record.maxModels as number }),
-      ...(effortLevels ? { effortLevels } : {}),
-      ...(record.defaultEffortLevel === undefined
-        ? {}
-        : { defaultEffortLevel: record.defaultEffortLevel as EffortLevel }),
-      codexEnabled: record.codexEnabled ?? false,
-      codexWireApi:
-        record.codexWireApi ?? DEFAULT_GATEWAY_SERVICE_CODEX_WIRE_API,
-    });
+    const service = parseGatewayService(entry);
+    if (!service || seen.has(service.id)) return null;
+    seen.add(service.id);
+    services.push(service);
   }
-
   return services;
 }

@@ -162,6 +162,181 @@ function findClosingMarkupDelimiter(
   return -1;
 }
 
+/** The emphasis or strikethrough delimiter that starts at `index`, if any. */
+function markupDelimiterAt(text: string, index: number): string | null {
+  if (text.startsWith("**", index)) return "**";
+  if (text.startsWith("__", index)) return "__";
+  if (text.startsWith("~~", index)) return "~~";
+  const char = text[index];
+  return char === "*" || char === "_" ? char : null;
+}
+
+interface InlineRange {
+  markdown: string;
+  end: number;
+  /** Whether the enclosing markup already makes this text required. */
+  required: boolean;
+  pieces: VisiblePiece[];
+}
+
+/** One consumed construct: where scanning resumes, and whether it held bold. */
+interface InlineStep {
+  next: number;
+  hasBold: boolean;
+}
+
+/** Where `closer` starts, or null when that is outside the range. */
+function closingIndexInRange(
+  range: InlineRange,
+  closer: string,
+  from: number,
+): number | null {
+  const close = range.markdown.indexOf(closer, from);
+  return close >= 0 && close < range.end ? close : null;
+}
+
+function readEscape(range: InlineRange, index: number): InlineStep | null {
+  if (index + 1 >= range.end) return null;
+  appendPiece(range.pieces, range.markdown[index + 1] ?? "", range.required);
+  return { next: index + 2, hasBold: false };
+}
+
+function readCodeSpan(range: InlineRange, index: number): InlineStep | null {
+  const length = delimiterLengthAt(range.markdown, index, "`");
+  const close = closingIndexInRange(range, "`".repeat(length), index + length);
+  if (close === null) return null;
+  let content = range.markdown
+    .slice(index + length, close)
+    .replace(/\s+/g, " ");
+  if (
+    content.startsWith(" ") &&
+    content.endsWith(" ") &&
+    content.trim().length > 0
+  ) {
+    content = content.slice(1, -1);
+  }
+  appendPiece(range.pieces, content, range.required, true);
+  return { next: close + length, hasBold: false };
+}
+
+/** Emphasis, strong or strikethrough; an unmatched delimiter stays visible. */
+function readEmphasis(range: InlineRange, index: number): InlineStep | null {
+  const { markdown, end, required, pieces } = range;
+  const delimiter = markupDelimiterAt(markdown, index);
+  if (!delimiter) return null;
+  const contentStart = index + delimiter.length;
+  if (delimiterCanOpen(markdown, index, delimiter)) {
+    const close = findClosingMarkupDelimiter(
+      markdown,
+      contentStart,
+      end,
+      delimiter,
+    );
+    if (close >= 0) {
+      const strong = delimiter === "**" || delimiter === "__";
+      const nestedHasBold = parseGlossaryInlineRange(
+        markdown,
+        contentStart,
+        close,
+        required || strong,
+        pieces,
+      );
+      return {
+        next: close + delimiter.length,
+        hasBold: strong || nestedHasBold,
+      };
+    }
+  }
+  appendPiece(pieces, delimiter, required);
+  return { next: contentStart, hasBold: false };
+}
+
+function skipHtmlComment(range: InlineRange, index: number): InlineStep | null {
+  if (!range.markdown.startsWith("<!--", index)) return null;
+  const close = closingIndexInRange(range, "-->", index + 4);
+  return close === null ? null : { next: close + 3, hasBold: false };
+}
+
+/** Drop an HTML tag, or show the target of an autolink. */
+function readAngleBrackets(
+  range: InlineRange,
+  index: number,
+): InlineStep | null {
+  const close = closingIndexInRange(range, ">", index + 1);
+  if (close === null) return null;
+  const inside = range.markdown.slice(index + 1, close);
+  const isTag = /^\/?[A-Za-z][^>]*$/.test(inside);
+  if (!isTag) {
+    if (!/^(?:https?:\/\/|mailto:)/i.test(inside)) return null;
+    appendPiece(range.pieces, inside, range.required);
+  }
+  return { next: close + 1, hasBold: false };
+}
+
+/** The index after a link label's `(destination)` or `[reference]`, if any. */
+function skipLinkTarget(range: InlineRange, index: number): number {
+  const opener = range.markdown[index];
+  if (opener !== "(" && opener !== "[") return index;
+  const close = closingIndexInRange(
+    range,
+    opener === "(" ? ")" : "]",
+    index + 1,
+  );
+  return close === null ? index : close + 1;
+}
+
+/** Show the label of a link or image and drop its target. */
+function readLink(range: InlineRange, index: number): InlineStep | null {
+  const { markdown, required, pieces } = range;
+  const bracket = markdown[index] === "!" ? index + 1 : index;
+  if (markdown[bracket] !== "[") return null;
+  const labelEnd = closingIndexInRange(range, "]", bracket + 1);
+  if (labelEnd === null) return null;
+  const nested = parseGlossaryInline(markdown.slice(bracket + 1, labelEnd));
+  for (const piece of nested.pieces) {
+    appendPiece(pieces, piece.text, required || piece.required, piece.code);
+  }
+  return {
+    next: skipLinkTarget(range, labelEnd + 1),
+    hasBold: nested.hasBold,
+  };
+}
+
+function readEntity(range: InlineRange, index: number): InlineStep | null {
+  const entity = /^&(?:#\d+|#x[\da-f]+|amp|lt|gt|quot|apos);/i.exec(
+    range.markdown.slice(index, range.end),
+  )?.[0];
+  if (!entity) return null;
+  appendPiece(range.pieces, decodeEntity(entity), range.required);
+  return { next: index + entity.length, hasBold: false };
+}
+
+/** Consume the construct at `index`, or return null when it is literal text. */
+function readInlineMarkup(
+  range: InlineRange,
+  index: number,
+): InlineStep | null {
+  switch (range.markdown[index]) {
+    case "\\":
+      return readEscape(range, index);
+    case "`":
+      return readCodeSpan(range, index);
+    case "*":
+    case "_":
+    case "~":
+      return readEmphasis(range, index);
+    case "<":
+      return skipHtmlComment(range, index) ?? readAngleBrackets(range, index);
+    case "[":
+    case "!":
+      return readLink(range, index);
+    case "&":
+      return readEntity(range, index);
+    default:
+      return null;
+  }
+}
+
 /**
  * Flatten the small inline-Markdown subset used by glossary cells while
  * retaining whether visible text came from strong emphasis.
@@ -173,145 +348,19 @@ function parseGlossaryInlineRange(
   required: boolean,
   pieces: VisiblePiece[],
 ): boolean {
+  const range: InlineRange = { markdown, end, required, pieces };
   let hasBold = false;
-
-  for (let index = start; index < end; ) {
-    const char = markdown[index] ?? "";
-    if (char === "\\" && index + 1 < end) {
-      appendPiece(pieces, markdown[index + 1] ?? "", required);
-      index += 2;
-      continue;
+  let index = start;
+  while (index < end) {
+    const step = readInlineMarkup(range, index);
+    if (step) {
+      hasBold ||= step.hasBold;
+      index = step.next;
+    } else {
+      appendPiece(pieces, markdown[index] ?? "", required);
+      index += 1;
     }
-
-    if (char === "`") {
-      const length = delimiterLengthAt(markdown, index, "`");
-      const delimiter = "`".repeat(length);
-      const close = findClosingDelimiter(markdown, index + length, delimiter);
-      if (close >= 0 && close < end) {
-        let content = markdown
-          .slice(index + length, close)
-          .replace(/\s+/g, " ");
-        if (
-          content.startsWith(" ") &&
-          content.endsWith(" ") &&
-          content.trim().length > 0
-        ) {
-          content = content.slice(1, -1);
-        }
-        appendPiece(pieces, content, required, true);
-        index = close + length;
-        continue;
-      }
-    }
-
-    const delimiter = markdown.startsWith("**", index)
-      ? "**"
-      : markdown.startsWith("__", index)
-        ? "__"
-        : markdown.startsWith("~~", index)
-          ? "~~"
-          : char === "*" || char === "_"
-            ? char
-            : null;
-    if (delimiter) {
-      const strong = delimiter === "**" || delimiter === "__";
-      if (delimiterCanOpen(markdown, index, delimiter)) {
-        const close = findClosingMarkupDelimiter(
-          markdown,
-          index + delimiter.length,
-          end,
-          delimiter,
-        );
-        if (close >= 0) {
-          const nestedHasBold = parseGlossaryInlineRange(
-            markdown,
-            index + delimiter.length,
-            close,
-            required || strong,
-            pieces,
-          );
-          hasBold ||= strong || nestedHasBold;
-          index = close + delimiter.length;
-          continue;
-        }
-      }
-      appendPiece(pieces, delimiter, required);
-      index += delimiter.length;
-      continue;
-    }
-
-    if (markdown.startsWith("<!--", index)) {
-      const close = markdown.indexOf("-->", index + 4);
-      if (close >= 0 && close < end) {
-        index = close + 3;
-        continue;
-      }
-    }
-
-    if (char === "<") {
-      const close = markdown.indexOf(">", index + 1);
-      if (close >= 0 && close < end) {
-        const inside = markdown.slice(index + 1, close);
-        if (/^\/?[A-Za-z][^>]*$/.test(inside)) {
-          index = close + 1;
-          continue;
-        }
-        if (/^(?:https?:\/\/|mailto:)/i.test(inside)) {
-          appendPiece(pieces, inside, required);
-          index = close + 1;
-          continue;
-        }
-      }
-    }
-
-    if (char === "[" || (char === "!" && markdown[index + 1] === "[")) {
-      const labelStart = char === "!" ? index + 2 : index + 1;
-      const labelEnd = markdown.indexOf("]", labelStart);
-      if (labelEnd >= 0 && labelEnd < end) {
-        const nested = parseGlossaryInline(
-          markdown.slice(labelStart, labelEnd),
-        );
-        hasBold ||= nested.hasBold;
-        for (const piece of nested.pieces) {
-          appendPiece(
-            pieces,
-            piece.text,
-            required || piece.required,
-            piece.code,
-          );
-        }
-        let next = labelEnd + 1;
-        if (markdown[next] === "(") {
-          const destinationEnd = markdown.indexOf(")", next + 1);
-          if (destinationEnd >= 0 && destinationEnd < end) {
-            next = destinationEnd + 1;
-          }
-        } else if (markdown[next] === "[") {
-          const referenceEnd = markdown.indexOf("]", next + 1);
-          if (referenceEnd >= 0 && referenceEnd < end) {
-            next = referenceEnd + 1;
-          }
-        }
-        index = next;
-        continue;
-      }
-    }
-
-    if (char === "&") {
-      const entity = /^&(?:#\d+|#x[\da-f]+|amp|lt|gt|quot|apos);/i.exec(
-        markdown.slice(index, end),
-      )?.[0];
-      if (entity) {
-        appendPiece(pieces, decodeEntity(entity), required);
-        index += entity.length;
-        continue;
-      }
-    }
-
-    appendPiece(pieces, char, required);
-    index += 1;
   }
-
   return hasBold;
 }
 
@@ -364,15 +413,7 @@ export function splitGlossaryAlternatives(markdown: string): string[] {
       continue;
     }
     if (codeDelimiter) continue;
-    const markupDelimiter = markdown.startsWith("**", index)
-      ? "**"
-      : markdown.startsWith("__", index)
-        ? "__"
-        : markdown.startsWith("~~", index)
-          ? "~~"
-          : char === "*" || char === "_"
-            ? char
-            : null;
+    const markupDelimiter = markupDelimiterAt(markdown, index);
     if (markupDelimiter && delimiterCanOpen(markdown, index, markupDelimiter)) {
       const close = findClosingMarkupDelimiter(
         markdown,
