@@ -69,12 +69,30 @@ describe("Antigravity version floor", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("agy --version probe", () => {
+/**
+ * How long a probe may take to start its processes. No assertion depends on
+ * it. 24 concurrent runs of this file beside 28 busy loops on 14 cores took
+ * up to 6.0 s for one test.
+ */
+const PROBE_START_MS = 20_000;
+/**
+ * On a held clock. `vi.waitFor` advances that clock as it polls, though never
+ * faster than real time, so this must exceed every wait before the deadline.
+ */
+const DEADLINE_MS = 60_000;
+
+const describePosix = describe.skipIf(process.platform === "win32");
+
+describePosix("agy --version probe", { timeout: 2 * PROBE_START_MS }, () => {
   let directory: string;
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), "ya-agy-version-"));
+    // The deadline passes when a test says so, not while a probe is starting.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   });
   afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   });
@@ -86,11 +104,31 @@ describe.skipIf(process.platform === "win32")("agy --version probe", () => {
     return path;
   }
 
-  async function readProbePid(marker: string) {
-    // Opening the marker can make it visible before the writer publishes the PID.
-    const contents = await readFile(marker, "utf8");
-    expect(contents).toMatch(/^[1-9]\d*\n$/);
-    return Number(contents);
+  function probePid(marker: string) {
+    return vi.waitFor(
+      async () => {
+        // Opening the marker can make it visible before the writer publishes the PID.
+        const contents = await readFile(marker, "utf8");
+        expect(contents).toMatch(/^[1-9]\d*\n$/);
+        return Number(contents);
+      },
+      { timeout: PROBE_START_MS },
+    );
+  }
+
+  /** For cleanup, where a missing process must not hide the test's failure. */
+  function killIfRunning(pid: number) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  }
+
+  /** Stop exactly on the deadline, so a timer it starts does not run too. */
+  function passDeadline() {
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersToNextTimer();
   }
 
   it("runs without YA credentials", async () => {
@@ -125,22 +163,15 @@ describe.skipIf(process.platform === "win32")("agy --version probe", () => {
       );
       await chmod(agy, 0o755);
       const controller = new AbortController();
-      const probe = readAgyVersion(
-        agy,
-        controller.signal,
-        ending === "deadline" ? 1_000 : 60_000,
-      );
+      const probe = readAgyVersion(agy, controller.signal, DEADLINE_MS);
       try {
-        const helper = await vi.waitFor(() => readProbePid(marker), {
-          timeout: 5_000,
-        });
+        const helper = await probePid(marker);
+        if (ending === "deadline") passDeadline();
         if (ending === "cancel") controller.abort();
         expect(await probe).toBe(expected);
         await vi.waitFor(
           () => expect(() => process.kill(helper, 0)).toThrow(),
-          {
-            timeout: 2_000,
-          },
+          { timeout: PROBE_START_MS / 2 },
         );
       } finally {
         controller.abort();
@@ -157,22 +188,30 @@ describe.skipIf(process.platform === "win32")("agy --version probe", () => {
       `const fs = require('node:fs');
 fs.writeSync(1, '1.5.13\\n');
 const helper = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
-fs.writeFileSync(${JSON.stringify(marker)}, String(helper.pid));
+fs.writeFileSync(${JSON.stringify(marker)}, String(helper.pid) + '\\n');
 process.exit(0);`,
     );
     const kill = vi.spyOn(process, "kill");
+    const groupSignals = () =>
+      kill.mock.calls.filter(([pid]) => typeof pid === "number" && pid < 0);
+    const controller = new AbortController();
+    const probe = readAgyVersion(agy, controller.signal, DEADLINE_MS);
     let helper = 0;
     try {
-      expect(await readAgyVersion(agy, undefined, 1_000)).toBeUndefined();
-      helper = Number(await readFile(marker, "utf8"));
-      // Only the signal sent while handling the leader's exit.
-      expect(
-        kill.mock.calls.filter(([pid]) => typeof pid === "number" && pid < 0),
-      ).toHaveLength(1);
+      helper = await probePid(marker);
+      // The signal sent while handling the leader's exit.
+      await vi.waitFor(() => expect(groupSignals()).toHaveLength(1), {
+        timeout: PROBE_START_MS / 2,
+      });
+      passDeadline();
+      expect(await probe).toBeUndefined();
+      expect(groupSignals()).toHaveLength(1);
       expect(() => process.kill(helper, 0)).not.toThrow();
     } finally {
+      controller.abort();
+      await probe;
       kill.mockRestore();
-      if (helper) process.kill(helper, "SIGKILL");
+      if (helper) killIfRunning(helper);
     }
   });
 
@@ -187,19 +226,13 @@ require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid) 
 setInterval(() => {}, 1000);`,
       );
       const controller = new AbortController();
-      const started = Date.now();
-      const probe = readAgyVersion(
-        agy,
-        controller.signal,
-        ending === "deadline" ? 1_500 : 60_000,
-      );
+      const probe = readAgyVersion(agy, controller.signal, DEADLINE_MS);
       try {
-        const pid = await vi.waitFor(() => readProbePid(marker), {
-          timeout: 5_000,
-        });
-        if (ending === "cancel") controller.abort();
+        const pid = await probePid(marker);
+        if (ending === "deadline") passDeadline();
+        else controller.abort();
+        // The clock is held, so this cannot wait out a SIGTERM grace period.
         expect(await probe).toBeUndefined();
-        expect(Date.now() - started).toBeLessThan(5_000);
         expect(() => process.kill(pid, 0)).toThrow();
       } finally {
         controller.abort();

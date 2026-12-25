@@ -12,9 +12,8 @@ new-session box sends the text visible at the press, now stated in the
 mic-button topic); D4, D7, D8, D10 and D11 follow the session composer,
 which the new-session box now matches; D5 (speech metadata for new
 sessions) is not wanted. Proposal 1
-of the [session page React hub gap](../../gaps/session-page-react-hub.md),
-owned by [doc 058](058-typescript-module-boundary-refactor.md)
-priority-queue item 2.
+of the session page React hub gap (retired 2026-12-25), owned by
+[doc 058](058-typescript-module-boundary-refactor.md) priority-queue item 2.
 
 The new-session box (`NewSessionForm.tsx`) and the in-session box
 (`MessageInput.tsx`) each hold their own copy of the dictation code: 14 and

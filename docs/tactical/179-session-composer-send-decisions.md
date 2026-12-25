@@ -43,7 +43,7 @@ Queue still does not follow a stale-session redirect: a deferred message
 has no handoff of its own to start, so that half of S5 stays as it is.
 
 Proposal 2 of the
-[session page React hub gap](../../gaps/session-page-react-hub.md), owned by
+session page React hub gap (retired 2026-12-25), owned by
 [doc 058](058-typescript-module-boundary-refactor.md) priority-queue item 2.
 Commits carry `Topic: typescript-module-boundary-refactor` and
 `Topic: message-control-steer-queue-btw-later-interrupt`.

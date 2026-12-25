@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import type { FSWatcher } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +17,7 @@ import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import { OpenCodeSessionReader } from "../../src/sessions/opencode-reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { Message } from "../../src/supervisor/types.js";
+import * as directoryWatcher from "../../src/watcher/SharedDirectoryWatcher.js";
 import { pngData } from "../utils/trimmed-session-fixtures.js";
 
 vi.mock("@yep-anywhere/shared", async (importOriginal) => {
@@ -45,6 +48,7 @@ beforeEach(async () => {
   await mkdir(projectPath);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -303,6 +307,12 @@ it.each([
 });
 
 it("does no filename work for a Copilot session, which has only text", async () => {
+  // A reply is cached only while its project directory is watched. A native
+  // watch that attaches late or reports an event would have a later read
+  // render, and so tokenize, the reply again.
+  vi.spyOn(directoryWatcher, "watchSharedDirectory").mockImplementation(() =>
+    Object.assign(new EventEmitter() as FSWatcher, { close: () => {} }),
+  );
   const session = await open("copilot");
   const tokenized = vi.mocked(pathTokens.findProjectPathTokens);
   // Rendered replies are cached by content after the first read.

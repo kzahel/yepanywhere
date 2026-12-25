@@ -37,7 +37,7 @@ they, N2 and N8 are recorded as possible follow-ups in
 [a gap](../../gaps/new-session-start-and-queue-differences.md).
 
 Proposal 3 of the
-[session page React hub gap](../../gaps/session-page-react-hub.md), owned by
+session page React hub gap (retired 2026-12-25), owned by
 [doc 058](058-typescript-module-boundary-refactor.md) priority-queue item 2.
 Commits carry `Topic: typescript-module-boundary-refactor` and
 `Topic: session-defaults`.

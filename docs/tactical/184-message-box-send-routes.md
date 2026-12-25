@@ -6,9 +6,8 @@ Status: done 2026-11-08 (slices 0 to 2); `MessageInput.tsx` went from
 4,023 to 3,185 lines, with the decisions in `lib/composerDelivery.ts` and
 the effects in `hooks/useComposerDelivery.ts`.
 
-Item 8 of the
-[session page React hub gap](../../gaps/session-page-react-hub.md)'s
-burn-down plan, owned by
+Item 8 of the burn-down plan in the session page React hub gap (retired
+2026-12-25), owned by
 [doc 058](058-typescript-module-boundary-refactor.md) priority-queue item 2.
 [Plan 179](179-session-composer-send-decisions.md) made the session page's
 side of sending plain decisions; this plan does the same for the message

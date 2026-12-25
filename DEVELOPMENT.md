@@ -103,8 +103,8 @@ an owner that stops it rather than adding an entry; see
 
 Production source files should stay under 1,500 lines. `pnpm lint` allows a
 change to add up to 100 lines past that to a file, or more when the total over
-all files does not rise. When a change needs code in a file already over (`app.ts`, `SessionPage.tsx`, `Supervisor.ts`,
-`Process.ts`, `codex.ts`, and the rest of `pnpm source:budgets --list`):
+all files does not rise. `pnpm source:budgets --list` names the files that are
+over. When a change needs code in one of them, or would push a file over:
 
 - Put the new logic in a domain-named module beside the hub, and keep only the
   wiring (import, call, mount, prop) in the hub. `helpers.ts`/`utils.ts`

@@ -5,7 +5,7 @@ Topic: typescript-module-boundary-refactor
 Status: done 2026-11-08 (slices 0 to 4); `SessionPage.tsx` went from
 3,903 to 3,621 lines. Doc 058 rows 2.44 to 2.47.
 
-The next step for [the session page hub gap](../../gaps/session-page-react-hub.md)
+The next step for the session page hub gap (retired 2026-12-25)
 after [plan 182](182-session-page-header-and-footer.md), taking two of the
 three `SessionPage.tsx` follow-ups named in doc 058's open seam inventory:
 the correction draft, and the composer attachment state with its draft
