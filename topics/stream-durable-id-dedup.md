@@ -526,7 +526,8 @@ anyway (pi doesn't emit it, and YA no longer needs it; see above).
 
 - `packages/client/src/providers/implementations/PiProvider.ts` — pi capability.
 - `packages/server/src/sessions/pi-reader.ts` — durable pi id mapping.
-- `packages/server/src/sdk/providers/pi.ts` — pi live stream user-echo uuid;
+- `packages/server/src/sdk/providers/pi-session-loop.ts` — pi live stream
+  user-echo uuid;
   `pi-user-turns.ts` — naming it to the extension.
 - `packages/server/src/sdk/providers/pi-yep-anywhere-extension.mjs` —
   `yaMessageId` stamping; `pi-event-mapping.ts` — live pi ids.

@@ -33,6 +33,16 @@ export interface PiModel {
   maxTokens?: number;
 }
 
+/** Subset of pi's `RpcSessionState` we read from get_state. */
+export interface PiSessionState {
+  sessionId: string;
+  sessionFile?: string;
+  isStreaming?: boolean;
+  model?: PiModel | null;
+  /** pi's active thinking level (`off`, `minimal`, … `max`). */
+  thinkingLevel?: string;
+}
+
 function isPositiveCount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }

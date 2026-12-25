@@ -24,7 +24,6 @@ import {
 } from "../../../src/sdk/providers/pi-rpc-client.js";
 import {
   PiProvider,
-  loweredEffortForRejection,
   piVersionUsesAgentSettled,
 } from "../../../src/sdk/providers/pi.js";
 import {
@@ -39,6 +38,8 @@ import {
   setPiEffort,
   setPiMaxThinkingTokens,
 } from "../../../src/sdk/providers/pi-controls.js";
+import { loweredEffortForRejection } from "../../../src/sdk/providers/pi-refused-turn.js";
+import { runPiSession } from "../../../src/sdk/providers/pi-session-loop.js";
 import { PI_USER_TURN_COMMAND } from "../../../src/sdk/providers/pi-user-turns.js";
 import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
@@ -336,29 +337,32 @@ async function runRefusedTurn(
   pi: ReturnType<typeof refusingPiProcess>,
   options: Partial<StartSessionOptions> = { effort: "high" },
   thinking?: string | PiThinkingState,
-  client = new PiRpcClient(pi.proc as unknown as ChildProcess),
+  connectedClient?: PiRpcClient,
 ): Promise<SDKMessage[]> {
-  const provider = new PiProvider();
+  const proc = pi.proc as unknown as ChildProcess;
+  const client = connectedClient ?? new PiRpcClient(proc);
   const queue = new MessageQueue();
   queue.push({ text: "ping" });
   const abort = new AbortController();
-  const run = (
-    provider as unknown as {
-      runSession(...args: unknown[]): AsyncIterableIterator<SDKMessage>;
-    }
-  ).runSession(
+  const run = runPiSession({
     client,
-    pi.proc,
-    "pi-session",
+    proc,
+    sessionId: "pi-session",
     queue,
-    abort.signal,
-    { cwd: "/tmp", ...options },
-    { lastRawProviderEventAt: null, lastRawProviderEventSource: null },
-    "agent_settled",
-    typeof thinking === "object"
-      ? thinking
-      : createPiThinkingState(options, thinking),
-  );
+    signal: abort.signal,
+    options: { cwd: "/tmp", ...options },
+    runtime: {
+      turnActive: false,
+      effortRetryActive: false,
+      lastRawProviderEventAt: null,
+      lastRawProviderEventSource: null,
+    },
+    terminalEvent: "agent_settled",
+    thinking:
+      typeof thinking === "object"
+        ? thinking
+        : createPiThinkingState(options, thinking),
+  });
   const yielded: SDKMessage[] = [];
   for await (const message of run) {
     yielded.push(message);
