@@ -94,4 +94,21 @@ describe("public share session transfer limits", () => {
       }),
     ).toBe(true);
   });
+
+  it("accepts a member list only with its current member", () => {
+    const members = [
+      { key: "root", kind: "root", title: "Boss" },
+      { key: "w-1", kind: "worker", parentKey: "root", title: "Worker" },
+    ];
+    const valid = (delegation: unknown) =>
+      isPublicSessionSharePublicMetadata({ ...validMetadata, delegation });
+    expect(valid({ members, currentKey: "w-1" })).toBe(true);
+    expect(valid({ members, currentKey: "w-2" })).toBe(false);
+    expect(
+      valid({
+        members: [{ ...members[0], state: "busy" }],
+        currentKey: "root",
+      }),
+    ).toBe(false);
+  });
 });

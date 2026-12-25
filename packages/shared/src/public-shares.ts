@@ -46,7 +46,64 @@ export interface CreatePublicSessionShareRequest {
   mode: PublicSessionShareMode;
   title?: string;
   initialPrompt?: string;
+  /** Also open the session's provider subagents, nested and future ones too. */
+  includeSubagents?: boolean;
+  /** Also open these sessions, which must be under the shared boss session. */
+  workerSessionIds?: string[];
 }
+
+/** Most sessions an owner can add to one share. */
+export const PUBLIC_SHARE_MAX_WORKERS = 32;
+/** Most subagents one share lists; a freeze of more is refused. */
+export const PUBLIC_SHARE_MAX_SUBAGENTS = 256;
+/** The shared session's own member key, used where a request names none. */
+export const PUBLIC_SHARE_ROOT_MEMBER_KEY = "root";
+
+export type PublicShareMemberState =
+  | "working"
+  | "idle"
+  | "waiting"
+  | "stopped"
+  | "unknown";
+
+/** One transcript a share opens. `key` selects it with `?member=<key>`. */
+export interface PublicShareDelegationMember {
+  key: string;
+  /** Absent where the provider does not say which agent launched this one. */
+  parentKey?: string;
+  kind: "root" | "worker" | "subagent";
+  title: string;
+  projectName?: string;
+  /** Absent from a frozen share. */
+  state?: PublicShareMemberState;
+  /** The call in the parent's transcript that launched a subagent. */
+  toolUseId?: string;
+  capturedAt?: string;
+  linkedFileMode?: PublicShareLinkedFileMode;
+}
+
+/** Absent from a share that opens one session. */
+export interface PublicShareDelegation {
+  members: PublicShareDelegationMember[];
+  currentKey: string;
+}
+
+export interface PublicShareHistory {
+  /** Pass as `beforeMessageId` for the page before this one. */
+  olderCursor?: string;
+  /** These messages replace the viewer's; its cursor is no longer known. */
+  replace?: boolean;
+  total?: number;
+}
+
+/** What a share response says beyond the session it shows. */
+export interface PublicShareViewFields {
+  delegation?: PublicShareDelegation;
+  history?: PublicShareHistory;
+}
+
+/** A shared session; a chunked transfer carries only this object. */
+export type PublicShareSession = AppSession & PublicShareViewFields;
 
 export interface CreatePublicSessionShareResponse {
   url: string;
@@ -90,6 +147,8 @@ export interface PublicSessionShareSessionStatusResponse {
   liveCount: number;
   activeViewerCount: number;
   viewers: PublicSessionShareViewerSummary[];
+  /** The server accepts `includeSubagents` and `workerSessionIds`. */
+  supportsDelegation?: boolean;
 }
 
 export interface RevokePublicSessionSharesResponse
@@ -119,7 +178,7 @@ export interface PublicSessionShareViewerSummary {
   frozen: boolean;
 }
 
-export interface PublicSessionShareMetadata {
+export interface PublicSessionShareMetadata extends PublicShareViewFields {
   mode: PublicSessionShareMode;
   title: string | null;
   createdAt: string;
@@ -135,7 +194,8 @@ export interface PublicSessionShareMetadata {
   };
 }
 
-export interface PublicSessionSharePublicMetadata {
+export interface PublicSessionSharePublicMetadata
+  extends PublicShareViewFields {
   mode: PublicSessionShareMode;
   title: string | null;
   initialPrompt: string | null;
@@ -189,7 +249,7 @@ export interface FreezePublicSharesResponse {
 
 export interface PublicSessionShareResponse {
   share: PublicSessionShareMetadata;
-  session: AppSession;
+  session: PublicShareSession;
 }
 
 function isUnknownRecord(value: unknown): value is Record<string, unknown> {
@@ -207,6 +267,68 @@ function isOptionalLinkedFileMode(
   value: unknown,
 ): value is PublicShareLinkedFileMode | undefined {
   return value === undefined || value === "cow" || value === "live";
+}
+
+const MEMBER_KINDS: ReadonlySet<unknown> = new Set<
+  PublicShareDelegationMember["kind"]
+>(["root", "worker", "subagent"]);
+const MEMBER_STATES: ReadonlySet<unknown> = new Set<PublicShareMemberState>([
+  "working",
+  "idle",
+  "waiting",
+  "stopped",
+  "unknown",
+]);
+
+function isPublicShareDelegationMember(
+  value: unknown,
+): value is PublicShareDelegationMember {
+  return (
+    isUnknownRecord(value) &&
+    typeof value.key === "string" &&
+    value.key.length > 0 &&
+    MEMBER_KINDS.has(value.kind) &&
+    typeof value.title === "string" &&
+    (value.state === undefined || MEMBER_STATES.has(value.state)) &&
+    isOptionalString(value, "parentKey") &&
+    isOptionalString(value, "projectName") &&
+    isOptionalString(value, "toolUseId") &&
+    isOptionalString(value, "capturedAt") &&
+    isOptionalLinkedFileMode(value.linkedFileMode)
+  );
+}
+
+export function isPublicShareDelegation(
+  value: unknown,
+): value is PublicShareDelegation {
+  return (
+    isUnknownRecord(value) &&
+    Array.isArray(value.members) &&
+    value.members.every(isPublicShareDelegationMember) &&
+    value.members.some(({ key }) => key === value.currentKey)
+  );
+}
+
+export function isPublicShareHistory(
+  value: unknown,
+): value is PublicShareHistory {
+  return (
+    isUnknownRecord(value) &&
+    isOptionalString(value, "olderCursor") &&
+    (value.replace === undefined || typeof value.replace === "boolean") &&
+    (value.total === undefined ||
+      (typeof value.total === "number" &&
+        Number.isSafeInteger(value.total) &&
+        value.total >= 0))
+  );
+}
+
+function hasValidViewFields(value: Record<string, unknown>): boolean {
+  return (
+    (value.delegation === undefined ||
+      isPublicShareDelegation(value.delegation)) &&
+    (value.history === undefined || isPublicShareHistory(value.history))
+  );
 }
 
 export function isPublicShareSessionTransferSizeWithinLimits(
@@ -258,6 +380,7 @@ export function isPublicSessionSharePublicMetadata(
     typeof value.updatedAt !== "string" ||
     !isOptionalString(value, "capturedAt") ||
     !isOptionalLinkedFileMode(value.linkedFileMode) ||
+    !hasValidViewFields(value) ||
     (value.capabilities !== undefined &&
       (!Array.isArray(value.capabilities) ||
         !value.capabilities.every((entry) => typeof entry === "string"))) ||
@@ -287,6 +410,7 @@ export function isPublicSessionShareMetadata(
         value.activeViewerCount >= 0)) &&
     isOptionalString(value, "capturedAt") &&
     isOptionalLinkedFileMode(value.linkedFileMode) &&
+    hasValidViewFields(value) &&
     typeof value.source.projectId === "string" &&
     isUrlProjectId(value.source.projectId) &&
     typeof value.source.sessionId === "string" &&
@@ -301,7 +425,8 @@ export function isPublicSessionShareResponse(
   if (
     !isUnknownRecord(value) ||
     !isPublicSessionShareMetadata(value.share) ||
-    !isAppSession(value.session)
+    !isAppSession(value.session) ||
+    !hasValidViewFields({ ...value.session })
   ) {
     return false;
   }
