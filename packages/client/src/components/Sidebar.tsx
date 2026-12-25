@@ -1,16 +1,7 @@
-import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { useIssuesEnabled } from "../hooks/useIssuesEnabled";
-import {
-  projectDisplayName,
-  DEVICE_BRIDGE_CAPABILITY,
-  DEVICE_BRIDGE_DOWNLOAD_CAPABILITY,
-  SERVER_CAPABILITIES,
-  type ProjectQueueItemSummary,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { projectDisplayName } from "@yep-anywhere/shared";
+import { useEffect, useMemo, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import { useNewSessionDraft } from "../hooks/useDrafts";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
@@ -28,41 +19,32 @@ import { useServerSettings } from "../hooks/useServerSettings";
 import { useSidebarDuplicateHiding } from "../hooks/useSidebarDuplicateHiding";
 import { useSidebarNestCreatedSessions } from "../hooks/useSidebarNestCreatedSessions";
 import { useSidebarSessionRecords } from "../hooks/useSidebarSessionRecords";
-import { useProjectBosses } from "../hooks/useProjectBosses";
+import { useSidebarBossRecords } from "../hooks/useSidebarBossRecords";
+import { useSidebarDisplayedSessions } from "../hooks/useSidebarDisplayedSessions";
+import { useSidebarPendingQueue } from "../hooks/useSidebarPendingQueue";
+import { useSidebarResizeDrag } from "../hooks/useSidebarResizeDrag";
+import { useSidebarSectionExpansion } from "../hooks/useSidebarSectionExpansion";
 import { useSidebarSessionOrder } from "../hooks/useSidebarSessionOrder";
+import { useSidebarSessionPaging } from "../hooks/useSidebarSessionPaging";
+import { useSidebarSwipeToClose } from "../hooks/useSidebarSwipeToClose";
+import { useSidebarSwitchHost } from "../hooks/useSidebarSwitchHost";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../hooks/useSidebarWidth";
 import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useVersion } from "../hooks/useVersion";
-import { SessionAsyncQuestionsButton } from "./SessionAsyncQuestionsButton";
 import { useI18n } from "../i18n";
-import { useToastContext } from "../contexts/ToastContext";
 import { bangHistoryViewEnabled } from "../lib/bangCommandAvailability";
-import { buildFrontendReloadUrl } from "../lib/frontendReload";
-import { getRelayBasePath } from "../lib/remoteRoutePaths";
-import { markSwitchHostReload } from "../lib/switchHostReload";
-import {
-  recentRelayHosts,
-  type SwitchableRelayHost,
-  SwitchHostMenu,
-} from "./SwitchHostMenu";
-import { isNearScrollEnd } from "../lib/predictiveScroll";
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 import {
   useDraftSessionIds,
   useInboxCounts,
   useInboxRowDetails,
-  useKnownProjectQueueItems,
   useProjectQueuedSessionIds,
   useProjectQueueSidebarCount,
 } from "../lib/clientSummaryStore";
 import {
   API_CLIENT_SECTION_PREFIX,
   isSidebarGroupExpanded,
-  loadSidebarSectionExpansion,
-  saveSidebarSectionExpansion,
-  type SidebarSectionKey,
 } from "./sidebarSectionExpansion";
-import { useSessionRecordsById } from "../lib/clientSummaryStore";
 import { sessionCollectionRecordToGlobalSessionItem } from "../lib/sessionCollectionRecords";
 import { getSessionDisplayTitle } from "../utils";
 import {
@@ -74,36 +56,22 @@ import {
   readProviderChildRouteFromPathname,
   type SidebarNestableSession,
 } from "./sidebarCreatedSessionNesting";
-import { groupSidebarDuplicateSessions } from "./sidebarDuplicateSessions";
 import { useMultiHostSidebar } from "../hooks/useMultiHostSidebar";
-import { MultiHostSidebarControl } from "./MultiHostSidebarControl";
 import { MultiHostSidebarRecent } from "./MultiHostSidebarRecent";
-import { AgentsNavItem } from "./AgentsNavItem";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { writeNewSessionProjectSnapshot } from "../lib/newSessionProjectSnapshot";
-import { CompactResumeButton } from "./CompactResumeButton";
 import { SessionListItem } from "./SessionListItem";
 import type { SessionNavigationIntent } from "./SessionListItem";
 import sidebarStyles from "./Sidebar.module.css";
-import { Button, ButtonBase, IconButton } from "./ui/Button";
-import { SidebarLauncher } from "./SidebarLauncher";
-import {
-  SidebarIcons,
-  SidebarNavButton,
-  SidebarNavItem,
-  SidebarNavSection,
-} from "./SidebarNavItem";
-import { YepAnywhereLogo } from "./YepAnywhereLogo";
+import { SidebarHeader } from "./SidebarHeader";
+import { SidebarNavigation } from "./SidebarNavigation";
+import { SidebarIcons, SidebarNavItem } from "./SidebarNavItem";
+import { sidebarNavVisibility } from "./sidebarNavVisibility";
+import { SidebarPendingQueueSection } from "./SidebarPendingQueueSection";
+import { SidebarSessionSection } from "./SidebarSessionSection";
 
 export { SidebarToggleIcon } from "./SidebarLauncher";
-
-const SWIPE_THRESHOLD = 50; // Minimum distance to trigger close
-const SWIPE_ENGAGE_THRESHOLD = 15; // Minimum horizontal distance before swipe engages
-
-type SidebarPendingProjectQueueItem = ProjectQueueItemSummary & {
-  target: Extract<ProjectQueueItemSummary["target"], { type: "new-session" }>;
-};
 
 const EMPTY_RECORDS: readonly SessionCollectionRecord[] = [];
 
@@ -121,15 +89,6 @@ function debugLogRepeatedSidebarSessionIds(
   if (repeatedIds.length > 0) {
     console.debug("[Sidebar] repeated session ids in recent list", repeatedIds);
   }
-}
-
-function isSidebarPendingProjectQueueItem(
-  item: ProjectQueueItemSummary,
-): item is SidebarPendingProjectQueueItem {
-  return (
-    item.target.type === "new-session" &&
-    (item.status === "queued" || item.status === "failed")
-  );
 }
 
 const CATEGORY_SECTION_PREFIX = "category:";
@@ -179,7 +138,6 @@ export function Sidebar({
   onResizeEnd,
 }: SidebarProps) {
   const { t } = useI18n();
-  const { showToast } = useToastContext();
   // Get base path for relay mode (e.g., "/remote/my-server")
   const basePath = useRemoteBasePath();
   const { sidebarDuplicateHidingEnabled } = useSidebarDuplicateHiding();
@@ -218,22 +176,7 @@ export function Sidebar({
     categorizedSessionRecords,
   } = useSidebarSessionRecords();
 
-  const { bosses, members: bossMembers } = useProjectBosses();
-  const bossOf = useMemo(() => {
-    const bossByProject = new Map(
-      bosses.map(({ projectId, sessionId }) => [projectId, sessionId]),
-    );
-    const result = new Map(
-      bosses.map(({ sessionId }) => [sessionId, sessionId]),
-    );
-    for (const { projectId, sessionId } of bossMembers) {
-      const boss = bossByProject.get(projectId);
-      if (boss) result.set(sessionId, boss);
-    }
-    return result;
-  }, [bosses, bossMembers]);
-
-  const bossRecords = useSessionRecordsById(bossOf);
+  const { bossOf, bossRecords } = useSidebarBossRecords();
 
   // A limited user sees only their own sessions; grouping them under their
   // own name would just rename Last 24 Hours.
@@ -273,21 +216,16 @@ export function Sidebar({
 
   const { routerDashboardSidebarEnabled } = useRouterDashboardSidebar();
   const mediaGalleryEnabled = useMediaGalleryEnabled();
-  const supportsRouterNav = serverHasCapability(
+  const navVisibility = sidebarNavVisibility({
+    isLimitedUser,
     versionInfo,
-    SERVER_CAPABILITIES.agentAuthRouter.name,
-  );
-  const isOnRoutersRoute =
-    location.pathname === "/routers" ||
-    location.pathname === `${basePath}/routers`;
-  const showRouterNav =
-    !isLimitedUser &&
-    supportsRouterNav &&
-    (routerDashboardSidebarEnabled || isOnRoutersRoute);
-
-  const supportsDeviceBridgeNav =
-    serverHasCapability(versionInfo, DEVICE_BRIDGE_CAPABILITY) ||
-    serverHasCapability(versionInfo, DEVICE_BRIDGE_DOWNLOAD_CAPABILITY);
+    pathname: location.pathname,
+    basePath,
+    mediaGalleryEnabled,
+    issuesEnabled,
+    bangHistoryVisible,
+    routerDashboardSidebarEnabled,
+  });
 
   // Global inbox count. Title badge updates are owned by the app shell.
   const { needsAttention: inboxCount } = useInboxCounts();
@@ -334,249 +272,50 @@ export function Sidebar({
   const newSessionHref = `${basePath}${newSessionPath}`;
 
   const sidebarRef = useRef<HTMLElement>(null);
-  const sidebarSessionsRef = useRef<HTMLDivElement | null>(null);
-  const touchStartX = useRef<number | null>(null);
-  const touchStartY = useRef<number | null>(null);
-  const swipeEngaged = useRef<boolean>(false);
-  const [swipeOffset, setSwipeOffset] = useState(0);
-  const [isResizing, setIsResizing] = useState(false);
-  const resizeStartX = useRef<number | null>(null);
-  const resizeStartWidth = useRef<number | null>(null);
-  const [sectionExpansion, setSectionExpansion] = useState(
-    loadSidebarSectionExpansion,
-  );
-  const projectQueueExpanded = sectionExpansion.projectQueue;
-  const starredExpanded = sectionExpansion.starred;
-  const recentDayExpanded = sectionExpansion.recentDay;
-  const olderExpanded = sectionExpansion.older;
-  const loadingMoreGlobalSessionsRef = useRef(false);
-  const loadingMoreStarredSessionsRef = useRef(false);
-  const loadingMoreCategorizedSessionsRef = useRef(false);
-
-  const setSidebarSectionExpanded = useCallback(
-    (
-      section: SidebarSectionKey,
-      update: boolean | ((current: boolean) => boolean),
-    ) => {
-      setSectionExpansion((current) => {
-        const nextValue =
-          typeof update === "function" ? update(current[section]) : update;
-        const next = { ...current, [section]: nextValue };
-        saveSidebarSectionExpansion(next);
-        return next;
-      });
-    },
-    [],
-  );
-
-  const toggleSidebarGroupExpanded = useCallback((groupKey: string) => {
-    setSectionExpansion((current) => {
-      const collapsed = new Set(current.collapsedGroups);
-      if (!collapsed.delete(groupKey)) collapsed.add(groupKey);
-      const next = { ...current, collapsedGroups: [...collapsed] };
-      saveSidebarSectionExpansion(next);
-      return next;
-    });
-  }, []);
-
-  const maybeLoadMoreGlobalSessions = useCallback(async () => {
-    if (!hasMoreGlobalSessions || loadingMoreGlobalSessionsRef.current) {
-      return;
-    }
-    loadingMoreGlobalSessionsRef.current = true;
-    try {
-      await loadMoreGlobalSessions();
-    } finally {
-      loadingMoreGlobalSessionsRef.current = false;
-    }
-  }, [hasMoreGlobalSessions, loadMoreGlobalSessions]);
-
-  const maybeLoadMoreStarredSessions = useCallback(async () => {
-    if (!hasMoreStarredSessions || loadingMoreStarredSessionsRef.current) {
-      return;
-    }
-    loadingMoreStarredSessionsRef.current = true;
-    try {
-      await loadMoreStarredSessions();
-    } finally {
-      loadingMoreStarredSessionsRef.current = false;
-    }
-  }, [hasMoreStarredSessions, loadMoreStarredSessions]);
-
-  const maybeLoadMoreCategorizedSessions = useCallback(async () => {
-    if (
-      !hasMoreCategorizedSessions ||
-      loadingMoreCategorizedSessionsRef.current
-    ) {
-      return;
-    }
-    loadingMoreCategorizedSessionsRef.current = true;
-    try {
-      await loadMoreCategorizedSessions();
-    } finally {
-      loadingMoreCategorizedSessionsRef.current = false;
-    }
-  }, [hasMoreCategorizedSessions, loadMoreCategorizedSessions]);
-
-  const maybeLoadMoreSidebarSessions = useCallback(() => {
-    const element = sidebarSessionsRef.current;
-    if (!element || !isNearScrollEnd(element)) {
-      return;
-    }
-    void maybeLoadMoreGlobalSessions();
-    void maybeLoadMoreStarredSessions();
-    void maybeLoadMoreCategorizedSessions();
-  }, [
-    maybeLoadMoreGlobalSessions,
-    maybeLoadMoreStarredSessions,
-    maybeLoadMoreCategorizedSessions,
-  ]);
+  const {
+    sectionExpansion,
+    setSidebarSectionExpanded,
+    toggleSidebarGroupExpanded,
+  } = useSidebarSectionExpansion();
   const sidebarLoadMoreKey = [
     starredSessionRecords.length,
     categorizedSessionRecords.length,
     sectionExpansion.collapsedGroups?.length ?? 0,
     orderedSessions.recent.length,
     orderedSessions.older.length,
-    projectQueueExpanded,
-    starredExpanded,
-    recentDayExpanded,
-    olderExpanded,
+    sectionExpansion.projectQueue,
+    sectionExpansion.starred,
+    sectionExpansion.recentDay,
+    sectionExpansion.older,
   ].join("\0");
-
-  useEffect(() => {
-    void sidebarLoadMoreKey;
-    maybeLoadMoreSidebarSessions();
-  }, [maybeLoadMoreSidebarSessions, sidebarLoadMoreKey]);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.touches[0]?.clientX ?? null;
-    touchStartY.current = e.touches[0]?.clientY ?? null;
-    swipeEngaged.current = false;
-    setSwipeOffset(0);
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (touchStartX.current === null || touchStartY.current === null) return;
-    const currentX = e.touches[0]?.clientX;
-    const currentY = e.touches[0]?.clientY;
-    if (currentX === undefined || currentY === undefined) return;
-
-    const diffX = currentX - touchStartX.current;
-    const diffY = currentY - touchStartY.current;
-
-    // If not yet engaged, check if we should engage the swipe
-    if (!swipeEngaged.current) {
-      const absDiffX = Math.abs(diffX);
-      const absDiffY = Math.abs(diffY);
-
-      // Engage swipe only if:
-      // 1. Horizontal movement exceeds threshold
-      // 2. Horizontal movement is greater than vertical (user is swiping, not scrolling)
-      // 3. Movement is to the left (closing gesture)
-      if (
-        absDiffX > SWIPE_ENGAGE_THRESHOLD &&
-        absDiffX > absDiffY &&
-        diffX < 0
-      ) {
-        swipeEngaged.current = true;
-      } else {
-        return; // Not engaged yet, don't track offset
-      }
-    }
-
-    // Only allow swiping left (negative offset)
-    if (diffX < 0) {
-      setSwipeOffset(diffX);
-    }
-  };
-
-  const handleTouchEnd = () => {
-    if (swipeEngaged.current && swipeOffset < -SWIPE_THRESHOLD) {
-      onClose();
-    }
-    touchStartX.current = null;
-    touchStartY.current = null;
-    swipeEngaged.current = false;
-    setSwipeOffset(0);
-  };
-
-  // Desktop sidebar resize handlers
-  const handleResizeMouseDown = (e: React.MouseEvent) => {
-    if (!isDesktop || isCollapsed || !sidebarWidth) return;
-    e.preventDefault();
-    resizeStartX.current = e.clientX;
-    resizeStartWidth.current = sidebarWidth;
-    setIsResizing(true);
-    onResizeStart?.();
-  };
-
-  useEffect(() => {
-    if (!isResizing) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (resizeStartX.current === null || resizeStartWidth.current === null)
-        return;
-      const diff = e.clientX - resizeStartX.current;
-      const newWidth = resizeStartWidth.current + diff;
-      onResize?.(newWidth);
-    };
-
-    const handleMouseUp = () => {
-      resizeStartX.current = null;
-      resizeStartWidth.current = null;
-      setIsResizing(false);
-      onResizeEnd?.();
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isResizing, onResize, onResizeEnd]);
-
-  // Disconnect, cache-bust this document, then open the host picker after
-  // reload. Reloading /login can leave a session-pinned installed window.
-  const handleReturnToSuperuser = async () => {
-    await api.logoutUser();
-    // Acting as a different principal changes every list in the app.
-    window.location.reload();
-  };
-
-  const handleSwitchHost = () => {
-    if (remoteConnection?.switchHost) {
-      remoteConnection.switchHost();
-      return;
-    }
-    remoteConnection?.disconnect();
-    markSwitchHostReload();
-    window.location.replace(
-      buildFrontendReloadUrl(window.location.href, String(Date.now())),
+  const { sidebarSessionsRef, maybeLoadMoreSidebarSessions } =
+    useSidebarSessionPaging(
+      {
+        hasMoreGlobalSessions,
+        loadMoreGlobalSessions,
+        hasMoreStarredSessions,
+        loadMoreStarredSessions,
+        hasMoreCategorizedSessions,
+        loadMoreCategorizedSessions,
+      },
+      sidebarLoadMoreKey,
     );
-  };
 
-  // Browser relay connections list recent hosts on right-click/hold; the
-  // native shell owns its own host list behind switchHost.
-  const [switchHostMenu, setSwitchHostMenu] = useState<{
-    anchor: HTMLElement;
-    hosts: SwitchableRelayHost[];
-  } | null>(null);
-  const currentRelayUsername = remoteConnection?.currentRelayUsername ?? null;
-  const handleOpenSwitchHostMenu =
-    currentRelayUsername && !remoteConnection?.switchHost
-      ? (anchor: HTMLElement) =>
-          setSwitchHostMenu({
-            anchor,
-            hosts: recentRelayHosts(currentRelayUsername),
-          })
-      : undefined;
-  const closeSwitchHostMenu = useCallback(() => setSwitchHostMenu(null), []);
-  const handlePickRecentHost = (host: SwitchableRelayHost) => {
-    onNavigate();
-    void navigate(`${getRelayBasePath(host.relayUsername)}/projects`);
-  };
+  const { swipeOffset, handleTouchStart, handleTouchMove, handleTouchEnd } =
+    useSidebarSwipeToClose(onClose);
+  const { isResizing, handleResizeMouseDown } = useSidebarResizeDrag({
+    isDesktop,
+    isCollapsed,
+    sidebarWidth,
+    onResizeStart,
+    onResize,
+    onResizeEnd,
+  });
+  const switchHost = useSidebarSwitchHost(
+    remoteConnection,
+    navigate,
+    onNavigate,
+  );
 
   const rawSections = useMemo(
     () =>
@@ -632,7 +371,6 @@ export function Sidebar({
     supportedSidebarProjectIds,
   );
   const projectQueuedSessionIds = rawProjectQueuedSessionIds;
-  const knownProjectQueueItems = useKnownProjectQueueItems();
   const projectNameById = useMemo(
     () =>
       new Map(
@@ -645,151 +383,26 @@ export function Sidebar({
       ),
     [projectCodeNamesEnabled, projects],
   );
-  const pendingProjectQueueItems = useMemo(
-    () => knownProjectQueueItems.filter(isSidebarPendingProjectQueueItem),
-    [knownProjectQueueItems],
-  );
-  const handlePendingProjectQueueClick = useCallback(
-    async (
-      event: React.MouseEvent<HTMLAnchorElement>,
-      item: SidebarPendingProjectQueueItem,
-    ) => {
-      const targetPath = `${basePath}/projects?queueItem=${encodeURIComponent(
-        item.id,
-      )}`;
-      const isPlainLeftClick =
-        event.button === 0 &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.shiftKey &&
-        !event.altKey;
-      if (!isPlainLeftClick || item.status !== "queued") {
-        onNavigate();
-        return;
-      }
-
-      event.preventDefault();
-      try {
-        const result = await projectQueues.promoteNow(item.projectId, item.id);
-        if (result.promoted && result.sessionId) {
-          void navigate(
-            `${basePath}/projects/${encodeURIComponent(
-              item.projectId,
-            )}/sessions/${encodeURIComponent(result.sessionId)}`,
-          );
-        } else {
-          void navigate(targetPath);
-        }
-      } catch {
-        void navigate(targetPath);
-      }
-      onNavigate();
-    },
-    [basePath, navigate, onNavigate, projectQueues.promoteNow],
-  );
-  const [resumingPendingQueueItemIds, setResumingPendingQueueItemIds] =
-    useState<Set<string>>(() => new Set());
-  const handleResumePendingQueueItem = useCallback(
-    async (item: SidebarPendingProjectQueueItem) => {
-      if (resumingPendingQueueItemIds.has(item.id)) return;
-      setResumingPendingQueueItemIds((current) =>
-        new Set(current).add(item.id),
-      );
-      try {
-        await projectQueues.moveItemToTop(item.projectId, item.id);
-      } catch (error) {
-        showToast(
-          t("sidebarPendingSessionResumeFailed", {
-            message: error instanceof Error ? error.message : String(error),
-          }),
-          "error",
-        );
-      } finally {
-        setResumingPendingQueueItemIds((current) => {
-          const next = new Set(current);
-          next.delete(item.id);
-          return next;
-        });
-      }
-    },
-    [projectQueues.moveItemToTop, resumingPendingQueueItemIds, showToast, t],
+  const pendingQueue = useSidebarPendingQueue(
+    projectQueues,
+    basePath,
+    navigate,
+    onNavigate,
   );
 
-  // Duplicate-title hiding is fail-open (see sidebarDuplicateSessions.ts).
-  const [showHiddenRecent, setShowHiddenRecent] = useState(false);
-  const [showHiddenOlder, setShowHiddenOlder] = useState(false);
-  const effectiveCurrentSessionId =
-    (currentSessionId
-      ? nestedSections.parentIdByChildId.get(currentSessionId)
-      : undefined) ?? currentSessionId;
-  const parentsWithProtectedChildren = useMemo(() => {
-    const ids = new Set<string>();
-    for (const [
-      parentId,
-      children,
-    ] of nestedSections.createdChildrenByParentId) {
-      if (
-        children.some(
-          (child) =>
-            Boolean(child.pendingInputType) ||
-            child.activity === "in-turn" ||
-            child.activity === "waiting-input" ||
-            child.ownership?.owner === "self" ||
-            projectQueuedSessionIds.has(child.id),
-        )
-      ) {
-        ids.add(parentId);
-      }
-    }
-    return ids;
-  }, [nestedSections.createdChildrenByParentId, projectQueuedSessionIds]);
-  const groupDuplicateSessions = useCallback(
-    (sessions: readonly SidebarNestableSession[]) =>
-      groupSidebarDuplicateSessions(
-        sessions,
-        effectiveCurrentSessionId,
-        projectQueuedSessionIds,
-        parentsWithProtectedChildren,
-      ),
-    [
-      effectiveCurrentSessionId,
-      parentsWithProtectedChildren,
-      projectQueuedSessionIds,
-    ],
-  );
-
-  const { visibleRecent, hiddenRecent } = useMemo(() => {
-    if (!sidebarDuplicateHidingEnabled) {
-      return { visibleRecent: nestedSections.recent, hiddenRecent: [] };
-    }
-    const { visible, hidden } = groupDuplicateSessions(nestedSections.recent);
-    return { visibleRecent: visible, hiddenRecent: hidden };
-  }, [
-    groupDuplicateSessions,
-    nestedSections.recent,
+  const {
+    effectiveCurrentSessionId,
+    displayed,
+    showHiddenRecent,
+    setShowHiddenRecent,
+    showHiddenOlder,
+    setShowHiddenOlder,
+  } = useSidebarDisplayedSessions({
+    nestedSections,
+    currentSessionId,
+    projectQueuedSessionIds,
     sidebarDuplicateHidingEnabled,
-  ]);
-
-  const { visibleOlder, hiddenOlder } = useMemo(() => {
-    if (!sidebarDuplicateHidingEnabled) {
-      return { visibleOlder: nestedSections.older, hiddenOlder: [] };
-    }
-    const { visible, hidden } = groupDuplicateSessions(nestedSections.older);
-    return { visibleOlder: visible, hiddenOlder: hidden };
-  }, [
-    groupDuplicateSessions,
-    nestedSections.older,
-    sidebarDuplicateHidingEnabled,
-  ]);
-
-  const displayed = {
-    ...nestedSections.groupSessionLists,
-    starred: nestedSections.starred,
-    recent: visibleRecent,
-    hiddenRecent,
-    older: visibleOlder,
-    hiddenOlder,
-  };
+  });
   const displayedByKey: Record<string, readonly SidebarNestableSession[]> =
     displayed;
   const displayedGroupKeys = (prefix: string) =>
@@ -797,40 +410,22 @@ export function Sidebar({
       (key) => key.startsWith(prefix) && (displayedByKey[key]?.length ?? 0) > 0,
     );
   const renderGroupSection = (key: string, name: string, isPerson: boolean) => {
-    const rows = displayedByKey[key] ?? [];
-    const expanded = isSidebarGroupExpanded(sectionExpansion, key);
-    const listId = `sidebar-group-${encodeURIComponent(key)}`;
     return (
-      <div
-        className={sidebarStyles.sidebarSection}
-        data-sidebar-section
+      <SidebarSessionSection
         key={key}
-      >
-        <SidebarSectionHeader
-          title={name}
-          expanded={expanded}
-          onToggle={() => toggleSidebarGroupExpanded(key)}
-          controlsId={listId}
-          expandLabel={t("sidebarSectionExpand")}
-          collapseLabel={t("sidebarSectionCollapse")}
-          count={rows.length}
-          countIsPartial={
-            sidebarCategoriesSupported
-              ? hasMoreCategorizedSessions
-              : hasMoreGlobalSessions
-          }
-          isPerson={isPerson}
-        />
-        {expanded && (
-          <ul
-            id={listId}
-            className={sidebarStyles.sidebarSessionList}
-            data-sidebar-session-list
-          >
-            {rows.map(renderCompactSession)}
-          </ul>
-        )}
-      </div>
+        title={name}
+        listId={`sidebar-group-${encodeURIComponent(key)}`}
+        expanded={isSidebarGroupExpanded(sectionExpansion, key)}
+        onToggle={() => toggleSidebarGroupExpanded(key)}
+        rows={displayedByKey[key] ?? []}
+        renderRow={renderCompactSession}
+        countIsPartial={
+          sidebarCategoriesSupported
+            ? hasMoreCategorizedSessions
+            : hasMoreGlobalSessions
+        }
+        isPerson={isPerson}
+      />
     );
   };
 
@@ -957,97 +552,15 @@ export function Sidebar({
             : undefined
         }
       >
-        <div className={sidebarStyles.sidebarHeader} data-sidebar-header>
-          {isDesktop && isCollapsed ? (
-            /* Desktop collapsed mode: expand from the main icon or minimize the rail. */
-            <>
-              {onToggleExpanded && (
-                <SidebarLauncher
-                  label={t("actionExpandSidebar")}
-                  newSessionLabel={t("sidebarNewSession")}
-                  onActivate={onToggleExpanded}
-                />
-              )}
-              {onMinimize && (
-                <ButtonBase
-                  className={sidebarStyles.sidebarMinimize}
-                  data-sidebar-minimize
-                  onClick={onMinimize}
-                  title={t("actionMinimizeSidebar")}
-                  aria-label={t("actionMinimizeSidebar")}
-                >
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 12 12"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    aria-hidden="true"
-                  >
-                    <line x1="2" y1="10" x2="10" y2="10" />
-                  </svg>
-                </ButtonBase>
-              )}
-            </>
-          ) : isDesktop ? (
-            /* Desktop expanded mode: brand at the left edge, collapse toggle
-               at the right edge so the control stays inside the sidebar. */
-            <>
-              <Link
-                to={newSessionHref}
-                className={`${sidebarStyles.sidebarBrand} ${sidebarStyles.sidebarBrandLink} ${sidebarStyles.brandLink}`}
-                data-sidebar-brand
-                data-sidebar-brand-link
-                title={t("sidebarNewSession")}
-              >
-                <YepAnywhereLogo />
-              </Link>
-              {onToggleExpanded && (
-                <SidebarLauncher
-                  className={sidebarStyles.headerToggle}
-                  label={t("actionToggleSidebar")}
-                  newSessionLabel={t("sidebarNewSession")}
-                  onActivate={onToggleExpanded}
-                />
-              )}
-            </>
-          ) : (
-            /* Mobile mode: brand text + close button */
-            <>
-              <Link
-                to={newSessionHref}
-                className={`${sidebarStyles.sidebarBrand} ${sidebarStyles.sidebarBrandLink} ${sidebarStyles.brandLink}`}
-                data-sidebar-brand
-                data-sidebar-brand-link
-                title={t("sidebarNewSession")}
-                onClick={onNavigate}
-              >
-                <YepAnywhereLogo />
-              </Link>
-              <IconButton
-                label={t("actionCloseSidebar")}
-                className={sidebarStyles.sidebarClose}
-                data-sidebar-close
-                onClick={onClose}
-              >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </IconButton>
-            </>
-          )}
-        </div>
+        <SidebarHeader
+          isDesktop={isDesktop}
+          isCollapsed={isCollapsed}
+          newSessionHref={newSessionHref}
+          onToggleExpanded={onToggleExpanded}
+          onMinimize={onMinimize}
+          onNavigate={onNavigate}
+          onClose={onClose}
+        />
 
         <div className={sidebarStyles.sidebarActions} data-sidebar-actions>
           {/* New Session: link to most recent project's new session page */}
@@ -1069,270 +582,27 @@ export function Sidebar({
           onScroll={maybeLoadMoreSidebarSessions}
         >
           {/* Navigation items that scroll with content */}
-          <SidebarNavSection>
-            <SidebarNavItem
-              to={multiHost.inboxTo}
-              icon={SidebarIcons.inbox}
-              label={t("sidebarInbox")}
-              badge={multiHost.inboxBadge}
-              accessory={
-                <SessionAsyncQuestionsButton
-                  basePath={basePath}
-                  onNavigate={onNavigate}
-                />
-              }
-              onClick={onNavigate}
-              basePath={multiHost.inboxBasePath}
-            />
-            <SidebarNavItem
-              to="/sessions"
-              icon={SidebarIcons.allSessions}
-              label={t("sidebarAllSessions")}
-              onClick={onNavigate}
-              basePath={basePath}
-            />
-            {mediaGalleryEnabled && (
-              <SidebarNavItem
-                to="/media"
-                icon={SidebarIcons.media}
-                label={t("mediaGalleryTitle")}
-                onClick={onNavigate}
-                basePath={basePath}
-              />
-            )}
-            {issuesEnabled && !isLimitedUser && (
-              <SidebarNavItem
-                to="/issues"
-                icon={SidebarIcons.issues}
-                label={t("issuesTitle")}
-                onClick={onNavigate}
-                basePath={basePath}
-              />
-            )}
-            {bangHistoryVisible && !isLimitedUser && (
-              <SidebarNavItem
-                to="/bang-commands"
-                icon={SidebarIcons.bang}
-                label={t("sidebarBangCommands")}
-                onClick={onNavigate}
-                basePath={basePath}
-              />
-            )}
-            <SidebarNavItem
-              to="/projects"
-              icon={SidebarIcons.projects}
-              label={t("sidebarProjects")}
-              badge={projectQueueSidebarCount}
-              badgeVariant="projectQueue"
-              badgeTitle={t("projectCardQueueCount", {
-                count: projectQueueSidebarCount,
-              })}
-              onClick={onNavigate}
-              basePath={basePath}
-            />
-            {
-              <SidebarNavItem
-                to={sourceControlPath}
-                icon={SidebarIcons.sourceControl}
-                label={t("sidebarSourceControl")}
-                onClick={onNavigate}
-                basePath={basePath}
-              />
-            }
-            {supportsDeviceBridgeNav && !isLimitedUser && (
-              <SidebarNavItem
-                to="/devices"
-                icon={SidebarIcons.emulator}
-                label={t("sidebarDevices")}
-                onClick={onNavigate}
-                basePath={basePath}
-              />
-            )}
-            {!isLimitedUser && (
-              <AgentsNavItem onClick={onNavigate} basePath={basePath} />
-            )}
-            {showRouterNav && (
-              <SidebarNavItem
-                to="/routers"
-                icon={SidebarIcons.router}
-                label={t("sidebarRouter")}
-                onClick={onNavigate}
-                basePath={basePath}
-              />
-            )}
-            <SidebarNavItem
-              to="/settings"
-              icon={SidebarIcons.settings}
-              label={t("sidebarSettings")}
-              onClick={onNavigate}
-              basePath={basePath}
-            />
-            {/* A switched superuser sees the limited user's app; this is the way
-                back that does not require finding Settings > Users. */}
-            {actingPrincipal.switched && actingPrincipal.username && (
-              <SidebarNavButton
-                onClick={() => void handleReturnToSuperuser()}
-                label={t("sidebarReturnToSuperuser", {
-                  username: actingPrincipal.username,
-                })}
-                icon={
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                    <polyline points="16 17 21 12 16 7" />
-                    <line x1="21" y1="12" x2="9" y2="12" />
-                  </svg>
-                }
-              />
-            )}
-            {/* Relay-connected Switch Host uses nav-item markup so the mini rail stays icon-only. */}
-            {multiHost.enabled && (
-              <MultiHostSidebarControl onNavigate={onNavigate} />
-            )}
-            {remoteConnection && !multiHost.enabled && (
-              <SidebarNavButton
-                data-sidebar-switch-host
-                onClick={handleSwitchHost}
-                onLongPress={handleOpenSwitchHostMenu}
-                label={t("sidebarSwitchHost")}
-                title={
-                  handleOpenSwitchHostMenu
-                    ? t("sidebarSwitchHostTitle")
-                    : undefined
-                }
-                icon={
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polyline points="17 1 21 5 17 9" />
-                    <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-                    <polyline points="7 23 3 19 7 15" />
-                    <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-                  </svg>
-                }
-              />
-            )}
-            {switchHostMenu && (
-              <SwitchHostMenu
-                anchor={switchHostMenu.anchor}
-                hosts={switchHostMenu.hosts}
-                onPick={handlePickRecentHost}
-                onShowAll={handleSwitchHost}
-                onClose={closeSwitchHostMenu}
-              />
-            )}
-          </SidebarNavSection>
+          <SidebarNavigation
+            basePath={basePath}
+            visibility={navVisibility}
+            multiHost={multiHost}
+            switchHost={switchHost}
+            actingPrincipal={actingPrincipal}
+            sourceControlPath={sourceControlPath}
+            projectQueueSidebarCount={projectQueueSidebarCount}
+            onNavigate={onNavigate}
+          />
 
-          {pendingProjectQueueItems.length > 0 && (
-            <div className={sidebarStyles.sidebarSection} data-sidebar-section>
-              <SidebarSectionHeader
-                title={t("sidebarSectionPendingSessions")}
-                expanded={projectQueueExpanded}
-                onToggle={() =>
-                  setSidebarSectionExpanded("projectQueue", (prev) => !prev)
-                }
-                controlsId="sidebar-project-queue-list"
-                expandLabel={t("sidebarSectionExpand")}
-                collapseLabel={t("sidebarSectionCollapse")}
-              />
-              {projectQueueExpanded && (
-                <ul
-                  id="sidebar-project-queue-list"
-                  className={sidebarStyles.sidebarProjectQueueList}
-                  data-sidebar-project-queue-list
-                >
-                  {pendingProjectQueueItems.map((item) => {
-                    const itemTitle =
-                      item.target.title ||
-                      item.messagePreview ||
-                      t("projectQueueTargetNewSession");
-                    const projectName =
-                      projectNameById.get(item.projectId) ??
-                      t("projectQueueUnknownProject");
-                    return (
-                      <li
-                        key={item.id}
-                        className={sidebarStyles.pendingQueueRow}
-                      >
-                        <Link
-                          to={`${basePath}/projects?queueItem=${encodeURIComponent(
-                            item.id,
-                          )}`}
-                          className={`${sidebarStyles.sidebarProjectQueueItem} ${item.status === "failed" ? sidebarStyles.sidebarProjectQueueItemFailed : ""} ${sidebarStyles.pendingQueueLink}`}
-                          data-sidebar-project-queue-item
-                          onClick={(event) =>
-                            void handlePendingProjectQueueClick(event, item)
-                          }
-                          title={itemTitle}
-                        >
-                          <span
-                            className={
-                              sidebarStyles.sidebarProjectQueueItemMain
-                            }
-                            data-sidebar-project-queue-item__main
-                          >
-                            <span
-                              className={
-                                sidebarStyles.sidebarProjectQueueItemTitle
-                              }
-                              data-sidebar-project-queue-item__title
-                            >
-                              {itemTitle}
-                            </span>
-                            <span
-                              className={
-                                sidebarStyles.sidebarProjectQueueItemProject
-                              }
-                              data-sidebar-project-queue-item__project
-                            >
-                              {projectName}
-                            </span>
-                          </span>
-                          <span
-                            className={
-                              sidebarStyles.sidebarProjectQueueItemStatus
-                            }
-                            data-sidebar-project-queue-item__status
-                          >
-                            {item.status === "failed"
-                              ? t("projectQueueStatusFailed")
-                              : t("projectQueueStatusQueued")}
-                          </span>
-                        </Link>
-                        {item.status === "queued" &&
-                          projectQueues.dispatchState.status === "paused" && (
-                            <CompactResumeButton
-                              label={t("sidebarSessionResume")}
-                              title={t("sidebarPendingSessionResumeTitle")}
-                              pending={resumingPendingQueueItemIds.has(item.id)}
-                              onResume={() =>
-                                handleResumePendingQueueItem(item)
-                              }
-                            />
-                          )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
+          {pendingQueue.pendingProjectQueueItems.length > 0 && (
+            <SidebarPendingQueueSection
+              pendingQueue={pendingQueue}
+              expanded={sectionExpansion.projectQueue}
+              onToggle={() =>
+                setSidebarSectionExpanded("projectQueue", (prev) => !prev)
+              }
+              basePath={basePath}
+              projectNameById={projectNameById}
+            />
           )}
 
           {displayedGroupKeys(BOSS_SECTION_KEY).map((key) =>
@@ -1341,29 +611,17 @@ export function Sidebar({
 
           {/* Global sessions list */}
           {displayed.starred.length > 0 && (
-            <div className={sidebarStyles.sidebarSection} data-sidebar-section>
-              <SidebarSectionHeader
-                title={t("sidebarSectionStarred")}
-                expanded={starredExpanded}
-                onToggle={() =>
-                  setSidebarSectionExpanded("starred", (prev) => !prev)
-                }
-                controlsId="sidebar-starred-list"
-                expandLabel={t("sidebarSectionExpand")}
-                collapseLabel={t("sidebarSectionCollapse")}
-                count={displayed.starred.length}
-                countIsPartial={hasMoreStarredSessions}
-              />
-              {starredExpanded && (
-                <ul
-                  id="sidebar-starred-list"
-                  className={sidebarStyles.sidebarSessionList}
-                  data-sidebar-session-list
-                >
-                  {displayed.starred.map(renderCompactSession)}
-                </ul>
-              )}
-            </div>
+            <SidebarSessionSection
+              title={t("sidebarSectionStarred")}
+              listId="sidebar-starred-list"
+              expanded={sectionExpansion.starred}
+              onToggle={() =>
+                setSidebarSectionExpanded("starred", (prev) => !prev)
+              }
+              rows={displayed.starred}
+              renderRow={renderCompactSession}
+              countIsPartial={hasMoreStarredSessions}
+            />
           )}
 
           {displayedGroupKeys(CATEGORY_SECTION_PREFIX).map((key) =>
@@ -1382,51 +640,21 @@ export function Sidebar({
             />
           )}
           {!multiHost.mergedRecent && displayed.recent.length > 0 && (
-            <div className={sidebarStyles.sidebarSection} data-sidebar-section>
-              <SidebarSectionHeader
-                title={t("sidebarSectionLast24Hours")}
-                expanded={recentDayExpanded}
-                onToggle={() =>
-                  setSidebarSectionExpanded("recentDay", (prev) => !prev)
-                }
-                controlsId="sidebar-last-24-hours-list"
-                expandLabel={t("sidebarSectionExpand")}
-                collapseLabel={t("sidebarSectionCollapse")}
-                count={displayed.recent.length + displayed.hiddenRecent.length}
-              />
-              {recentDayExpanded && (
-                <ul
-                  id="sidebar-last-24-hours-list"
-                  className={sidebarStyles.sidebarSessionList}
-                  data-sidebar-session-list
-                >
-                  {displayed.recent.map(renderCompactSession)}
-                  {displayed.hiddenRecent.length > 0 && (
-                    <li>
-                      <Button
-                        variant="ghost"
-                        size="small"
-                        onClick={() => setShowHiddenRecent((v) => !v)}
-                        aria-expanded={showHiddenRecent}
-                      >
-                        {showHiddenRecent ? "−" : "+"}{" "}
-                        {t("sidebarHiddenDuplicateSessions", {
-                          count: displayed.hiddenRecent.length,
-                        })}
-                      </Button>
-                      {showHiddenRecent && (
-                        <ul
-                          className={sidebarStyles.sidebarSessionList}
-                          data-sidebar-session-list
-                        >
-                          {displayed.hiddenRecent.map(renderCompactSession)}
-                        </ul>
-                      )}
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
+            <SidebarSessionSection
+              title={t("sidebarSectionLast24Hours")}
+              listId="sidebar-last-24-hours-list"
+              expanded={sectionExpansion.recentDay}
+              onToggle={() =>
+                setSidebarSectionExpanded("recentDay", (prev) => !prev)
+              }
+              rows={displayed.recent}
+              renderRow={renderCompactSession}
+              hidden={{
+                rows: displayed.hiddenRecent,
+                shown: showHiddenRecent,
+                onToggle: () => setShowHiddenRecent((v) => !v),
+              }}
+            />
           )}
 
           {displayedGroupKeys(CREATOR_SECTION_PREFIX).map((key) =>
@@ -1445,57 +673,27 @@ export function Sidebar({
           )}
 
           {displayed.older.length > 0 && (
-            <div className={sidebarStyles.sidebarSection} data-sidebar-section>
-              <SidebarSectionHeader
-                title={t("sidebarSectionOlder")}
-                expanded={olderExpanded}
-                onToggle={() =>
-                  setSidebarSectionExpanded("older", (prev) => !prev)
-                }
-                controlsId="sidebar-older-list"
-                expandLabel={t("sidebarSectionExpand")}
-                collapseLabel={t("sidebarSectionCollapse")}
-                count={displayed.older.length + displayed.hiddenOlder.length}
-                countIsPartial={hasMoreGlobalSessions}
-              />
-              {olderExpanded && (
-                <ul
-                  id="sidebar-older-list"
-                  className={sidebarStyles.sidebarSessionList}
-                  data-sidebar-session-list
-                >
-                  {displayed.older.map(renderCompactSession)}
-                  {displayed.hiddenOlder.length > 0 && (
-                    <li>
-                      <Button
-                        variant="ghost"
-                        size="small"
-                        onClick={() => setShowHiddenOlder((v) => !v)}
-                        aria-expanded={showHiddenOlder}
-                      >
-                        {showHiddenOlder ? "−" : "+"}{" "}
-                        {t("sidebarHiddenDuplicateSessions", {
-                          count: displayed.hiddenOlder.length,
-                        })}
-                      </Button>
-                      {showHiddenOlder && (
-                        <ul
-                          className={sidebarStyles.sidebarSessionList}
-                          data-sidebar-session-list
-                        >
-                          {displayed.hiddenOlder.map(renderCompactSession)}
-                        </ul>
-                      )}
-                    </li>
-                  )}
-                </ul>
-              )}
-            </div>
+            <SidebarSessionSection
+              title={t("sidebarSectionOlder")}
+              listId="sidebar-older-list"
+              expanded={sectionExpansion.older}
+              onToggle={() =>
+                setSidebarSectionExpanded("older", (prev) => !prev)
+              }
+              rows={displayed.older}
+              renderRow={renderCompactSession}
+              countIsPartial={hasMoreGlobalSessions}
+              hidden={{
+                rows: displayed.hiddenOlder,
+                shown: showHiddenOlder,
+                onToggle: () => setShowHiddenOlder((v) => !v),
+              }}
+            />
           )}
 
           {!multiHost.mergedRecent &&
             displayed.starred.length === 0 &&
-            pendingProjectQueueItems.length === 0 &&
+            pendingQueue.pendingProjectQueueItems.length === 0 &&
             displayed.recent.length === 0 &&
             displayed.older.length === 0 &&
             displayedGroupKeys(BOSS_SECTION_KEY).length === 0 &&
