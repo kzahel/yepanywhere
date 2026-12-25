@@ -1,0 +1,32 @@
+/* The pane, not its scroller, is what the search panel is placed against. */
+.pane {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--bg-surface);
+}
+
+.parked {
+  z-index: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.scroll {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.caution {
+  margin: var(--space-3) var(--space-4) 0;
+}
+
+.scroll :global([data-message-list]) {
+  min-height: 100%;
+  overflow: visible;
+  padding: var(--space-4);
+}
+
+.notice {
+  margin: var(--space-4) var(--space-4) 0;
+}

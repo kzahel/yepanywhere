@@ -13,6 +13,7 @@ import {
   type PublicShareSessionChunksMetadata,
   type RelayResponse,
 } from "@yep-anywhere/shared";
+import { setShareMemberParam } from "./publicShareDelegation";
 import {
   PUBLIC_SHARE_RELAY_CHUNK_FRAME_MAX_BYTES,
   PUBLIC_SHARE_RELAY_METADATA_FRAME_MAX_BYTES,
@@ -173,6 +174,7 @@ function isClosedRelayConnectionError(error: unknown): boolean {
 async function fetchRawPublicShareWithConnectionFallback(
   connection: PublicShareRelayConnection,
   options: {
+    memberKey?: string;
     relayUrl: string;
     relayUsername: string;
     secret: string;
@@ -181,6 +183,7 @@ async function fetchRawPublicShareWithConnectionFallback(
   },
 ): Promise<PublicSessionShareResponse> {
   const path = buildPublicShareSessionPath({
+    memberKey: options.memberKey,
     secret: options.secret,
     viewerId: options.viewerId,
     rawJson: true,
@@ -226,7 +229,12 @@ async function fetchRawPublicShareWithConnectionFallback(
  */
 async function fetchSessionChunks(
   connection: PublicShareRelayConnection,
-  options: { secret: string; signal?: AbortSignal; viewerId: string },
+  options: {
+    memberKey?: string;
+    secret: string;
+    signal?: AbortSignal;
+    viewerId: string;
+  },
   metadata: PublicSessionSharePublicMetadata,
   mode: "frozen" | "live",
 ): Promise<PublicSessionShareResponse> {
@@ -282,6 +290,7 @@ async function fetchSessionChunks(
         throw new Error("Share transfer chunk order or integrity is invalid");
       }
       const params = new URLSearchParams({ viewerId: options.viewerId });
+      setShareMemberParam(params, options.memberKey);
       if (cursor) params.set("cursor", cursor);
       const response = await transfer(() =>
         connection.request(
@@ -432,6 +441,7 @@ async function fetchSessionChunks(
 
 export async function fetchPublicShareV2ViaRelay(options: {
   connection?: PublicShareRelayConnection;
+  memberKey?: string;
   relayUrl: string;
   relayUsername: string;
   secret: string;
@@ -452,6 +462,7 @@ export async function fetchPublicShareV2ViaRelay(options: {
     );
   try {
     const metadataParams = new URLSearchParams({ viewerId: options.viewerId });
+    setShareMemberParam(metadataParams, options.memberKey);
     const metadata = parseNegotiatedPublicShareMetadata(
       await connection.request(
         `/public-api/shares/${encodeURIComponent(options.secret)}/metadata?${metadataParams}`,

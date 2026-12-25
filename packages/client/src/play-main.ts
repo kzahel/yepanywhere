@@ -64,6 +64,7 @@ async function main(): Promise<void> {
     relayUsername: target.relayUsername,
     secret: target.secret,
     projectId: target.projectId,
+    memberKey: target.memberKey,
     // Play is only ever for a live file share.
     standaloneFile: true,
   };

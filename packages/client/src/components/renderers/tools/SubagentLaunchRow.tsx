@@ -3,6 +3,8 @@ import { displayModelId } from "@yep-anywhere/shared";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
 import { type ReactNode, useCallback, useState } from "react";
 import { Link } from "react-router-dom";
+import { usePublicShareContext } from "../../../contexts/PublicShareContext";
+import { usePublicShareDelegation } from "../../../contexts/PublicShareDelegationContext";
 import { useRememberedDisclosureState } from "../../../contexts/RememberedDisclosureStateContext";
 import { useSessionMetadata } from "../../../contexts/SessionMetadataContext";
 import { useLaunchedChild } from "../../../contexts/SubagentLaunchContext";
@@ -78,6 +80,32 @@ function LaunchStatusBadge({ status }: { status: LaunchStatus }) {
   }
 }
 
+/** Opens the child's own transcript; in a public share, only when the owner
+ * included it. */
+function OpenChildLink({ childId, name }: { childId: string; name: string }) {
+  const { t } = useI18n();
+  const basePath = useRemoteBasePath();
+  const { projectId, sessionId } = useSessionMetadata();
+  const publicShare = usePublicShareContext();
+  const delegation = usePublicShareDelegation();
+  const to = publicShare
+    ? delegation?.memberLink(childId)
+    : providerChildSessionHref(basePath, projectId, sessionId, childId);
+  return to ? (
+    <Link
+      className={buttonClassName({
+        variant: "ghost",
+        size: "small",
+        className: styles.open,
+      })}
+      aria-label={t("providerChildOpenNamed", { name })}
+      to={to}
+    >
+      {t("providerChildOpen")}
+    </Link>
+  ) : null;
+}
+
 /**
  * One native subagent launch, for every provider. Name, type and status come
  * from the provider's record of the child as soon as there is one; until then,
@@ -95,8 +123,6 @@ export function SubagentLaunchRow({
   extra?: ReactNode;
 }) {
   const { t } = useI18n();
-  const basePath = useRemoteBasePath();
-  const { projectId, sessionId } = useSessionMetadata();
   const known = useLaunchedChild({ toolUseId, childId: call.childId });
   // Only a child's own record that names this call proves that it started.
   const launch =
@@ -179,24 +205,7 @@ export function SubagentLaunchRow({
         ) : (
           <div className={styles.header}>{header}</div>
         )}
-        {child && (
-          <Link
-            className={buttonClassName({
-              variant: "ghost",
-              size: "small",
-              className: styles.open,
-            })}
-            aria-label={t("providerChildOpenNamed", { name })}
-            to={providerChildSessionHref(
-              basePath,
-              projectId,
-              sessionId,
-              child.id,
-            )}
-          >
-            {t("providerChildOpen")}
-          </Link>
-        )}
+        {child && <OpenChildLink childId={child.id} name={name} />}
       </div>
       {refusal && (
         <pre className={styles.reason} data-subagent-refusal>

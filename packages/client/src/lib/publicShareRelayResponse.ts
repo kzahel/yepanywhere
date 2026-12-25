@@ -5,6 +5,7 @@ import {
   type PublicSessionShareResponse,
   type RelayResponse,
 } from "@yep-anywhere/shared";
+import { setShareMemberParam } from "./publicShareDelegation";
 
 export class PublicShareRelayError extends Error {
   constructor(
@@ -109,6 +110,9 @@ export function parsePublicShareResponse(
 
 export function buildPublicShareSessionPath(options: {
   afterMessageId?: string;
+  /** Reads the page before this history cursor instead of the window. */
+  beforeMessageId?: string;
+  memberKey?: string;
   rawJson?: boolean;
   secret: string;
   viewerId: string;
@@ -117,6 +121,10 @@ export function buildPublicShareSessionPath(options: {
   if (options.afterMessageId) {
     shareParams.set("afterMessageId", options.afterMessageId);
   }
+  if (options.beforeMessageId) {
+    shareParams.set("beforeMessageId", options.beforeMessageId);
+  }
+  setShareMemberParam(shareParams, options.memberKey);
   if (options.rawJson) {
     shareParams.set("wire", "raw-json");
   }

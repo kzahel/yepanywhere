@@ -354,7 +354,7 @@
       "count": 1,
       "reason": "Script text injected into a played share's frame to route its links; not a dismissal."
     },
-    "pages/PublicSharePage.tsx": {
+    "components/PublicShareTranscriptPane.tsx": {
       "count": 1,
       "reason": "Routes link activation inside a public share's rendered content; not a dismissal."
     }

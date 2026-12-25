@@ -159,6 +159,7 @@ function filePlayHref(
     secret: share.secret,
     projectId: share.projectId,
     path: filePath,
+    memberKey: share.memberKey,
   });
 }
 

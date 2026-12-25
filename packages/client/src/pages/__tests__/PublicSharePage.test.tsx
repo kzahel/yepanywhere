@@ -12,11 +12,15 @@ import {
   type AppSession,
   type PublicSessionSharePublicMetadata,
   type PublicSessionShareResponse,
+  type PublicShareDelegationMember,
+  type PublicShareHistory,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getPublicShareCautionKey } from "../../components/PublicShareTranscriptPane";
 import {
+  isPublicShareLocalAppHref,
   rewritePublicShareLocalAppHref,
   rewritePublicShareLocalAppLinks,
 } from "../../contexts/PublicShareContext";
@@ -25,12 +29,9 @@ import { buildPublicShareRawFileApiPath } from "../../lib/publicShareFiles";
 import {
   fetchPublicShareV2ViaRelay,
   fetchPublicShareViaRelay,
+  PublicShareRelayError,
 } from "../../lib/publicShareRelay";
-import {
-  getPublicShareCautionKey,
-  isPublicShareLocalAppHref,
-  PublicSharePage,
-} from "../PublicSharePage";
+import { PublicSharePage } from "../PublicSharePage";
 
 vi.mock("../../lib/publicShareRelay", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/publicShareRelay")>()),
@@ -302,6 +303,260 @@ describe("PublicSharePage", () => {
     });
     expect(await screen.findByText("Second share transcript row")).toBeTruthy();
     expect(screen.queryByText("First share transcript row")).toBeNull();
+  });
+});
+
+describe("a share that includes delegated work", () => {
+  const members: PublicShareDelegationMember[] = [
+    { key: "root", kind: "root", title: "Boss", state: "waiting" },
+    {
+      key: "worker-1",
+      kind: "worker",
+      parentKey: "root",
+      title: "First worker",
+      projectName: "one",
+      state: "working",
+    },
+    {
+      key: "worker-2",
+      kind: "worker",
+      parentKey: "root",
+      title: "Second worker",
+      projectName: "two",
+      state: "idle",
+    },
+  ];
+  const projects: Record<string, string> = {
+    root: "/boss",
+    "worker-1": "/one",
+    "worker-2": "/two",
+  };
+
+  /** A live reply whose text links the same relative file in each project. */
+  function reply(key: string, history?: PublicShareHistory) {
+    const { share, session } = publicShareResult(`${key} title`, {
+      mode: "live",
+      messageId: `${key}-row`,
+    }).share;
+    const projectId = toUrlProjectId(projects[key] ?? "/boss");
+    return {
+      share: {
+        ...share,
+        source: { projectId, sessionId: `session-${key}` },
+        delegation: { currentKey: key, members },
+        history,
+      },
+      session: { ...session, id: `session-${key}`, projectId },
+    } satisfies PublicSessionShareResponse;
+  }
+
+  function open(address = "/share/s?h=host") {
+    window.history.replaceState(null, "", address);
+    return render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[address]}>
+          <Routes>
+            <Route path="/share/:secret" element={<PublicSharePage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  const pane = (key: string) =>
+    document.querySelector<HTMLElement>(`[data-public-share-pane="${key}"]`);
+  const choose = async (name: RegExp) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Delegated work|worker/ }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+  };
+
+  it("opens a worker by its key and keeps the boss's transcript mounted", async () => {
+    fetchPublicShareViaRelayMock.mockImplementation(async ({ memberKey }) =>
+      reply(memberKey ?? "root"),
+    );
+    open();
+    const bossRow = await screen.findByText("root title transcript row");
+
+    await choose(/First worker/);
+    expect(
+      await screen.findByText("worker-1 title transcript row"),
+    ).toBeTruthy();
+    expect(fetchPublicShareViaRelayMock.mock.lastCall?.[0]).toMatchObject({
+      memberKey: "worker-1",
+      afterMessageId: undefined,
+    });
+    // The same DOM node: position, open rows and search were never torn down.
+    expect(bossRow.isConnected).toBe(true);
+    expect(pane("root")?.getAttribute("aria-hidden")).toBe("true");
+
+    fireEvent.click(screen.getByRole("link", { name: "Back to Boss" }));
+    await waitFor(() =>
+      expect(pane("root")?.hasAttribute("aria-hidden")).toBe(false),
+    );
+    expect(bossRow.isConnected).toBe(true);
+    // The boss continues after the row it holds; it is not read again whole.
+    await waitFor(() =>
+      expect(fetchPublicShareViaRelayMock.mock.lastCall?.[0]).toMatchObject({
+        memberKey: "root",
+        afterMessageId: "root-row",
+      }),
+    );
+  });
+
+  it("resolves the same relative file in each worker's own project", async () => {
+    fetchPublicShareViaRelayMock.mockImplementation(async ({ memberKey }) =>
+      reply(memberKey ?? "root"),
+    );
+    open("/share/s?h=host&member=worker-1");
+    await screen.findByText("worker-1 title transcript row");
+    const addLink = (key: string) => {
+      const link = document.createElement("a");
+      link.href = `/projects/${toUrlProjectId(projects[key]!)}/file?path=README.md`;
+      pane(key)?.append(link);
+      return link;
+    };
+    const first = addLink("worker-1");
+    await waitFor(() => expect(first.href).toContain("member=worker-1"));
+
+    await choose(/Second worker/);
+    await screen.findByText("worker-2 title transcript row");
+    const second = addLink("worker-2");
+    await waitFor(() => expect(second.href).toContain("member=worker-2"));
+    expect(second.href).toContain(toUrlProjectId("/two"));
+    expect(first.href).toContain("member=worker-1");
+    expect(first.href).toContain(toUrlProjectId("/one"));
+  });
+
+  it("refuses a reply for another session than the one asked for", async () => {
+    // A server that predates members answers any request with the root.
+    fetchPublicShareViaRelayMock.mockImplementation(
+      async () => publicShareResult("Boss", { mode: "live" }).share,
+    );
+    open("/share/s?h=host&member=worker-1");
+    expect(
+      await screen.findByText(/not part of the public share/),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Open the shared session" })
+        .getAttribute("href"),
+    ).toBe("/share/s?h=host");
+  });
+
+  it("links a launch to its transcript only when the share includes it", async () => {
+    const launch = (id: string, description: string) => ({
+      type: "assistant",
+      uuid: `launch-${id}`,
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id,
+            name: "Task",
+            input: { description, prompt: "Look", subagent_type: "Explore" },
+          },
+        ],
+      },
+    });
+    const boss = reply("root");
+    boss.share.delegation.members = [
+      ...members,
+      {
+        key: "child-1",
+        kind: "subagent",
+        parentKey: "root",
+        title: "Included child",
+        toolUseId: "call-1",
+        state: "working",
+      },
+    ];
+    fetchPublicShareViaRelayMock.mockResolvedValue({
+      ...boss,
+      session: {
+        ...boss.session,
+        messages: [
+          ...boss.session.messages,
+          launch("call-1", "Included child"),
+          launch("call-2", "Private child"),
+        ] as AppSession["messages"],
+      },
+    });
+    open();
+    await screen.findByText("root title transcript row");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show the full activity transcript" }),
+    );
+    const link = await screen.findByRole("link", {
+      name: "Open Included child",
+    });
+    expect(link.getAttribute("href")).toBe("/share/s?h=host&member=child-1");
+    expect(screen.getByText("Private child")).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: "Open Private child" }),
+    ).toBeNull();
+  });
+
+  it("says when what is shown stopped updating", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fetchPublicShareViaRelayMock
+        .mockResolvedValueOnce(reply("root"))
+        .mockRejectedValueOnce(new Error("Relay connection closed"))
+        .mockRejectedValueOnce(
+          new PublicShareRelayError("Share not found", 404, false),
+        );
+      open();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("Live")).toBeTruthy();
+      expect(screen.getByText("1 · Working")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText("Reconnecting…")).toBeTruthy();
+      expect(screen.getByText("1 · Last known: Working")).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText("Not updating")).toBeTruthy();
+      expect(
+        screen.getByText(/stopped updating: Share not found/),
+      ).toBeTruthy();
+      expect(screen.getByText("root title transcript row")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads older history through the share, and opens search by touch", async () => {
+    fetchPublicShareViaRelayMock.mockImplementation(
+      async ({ beforeMessageId }) => {
+        if (!beforeMessageId)
+          return reply("root", { olderCursor: "before-root-row", total: 2 });
+        const page = reply("root");
+        const [row] = publicShareResult("Earliest", {
+          mode: "live",
+          messageId: "earliest",
+        }).share.session.messages;
+        return { ...page, session: { ...page.session, messages: [row!] } };
+      },
+    );
+    open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Load older messages" }),
+    );
+    expect(await screen.findByText("Earliest transcript row")).toBeTruthy();
+    expect(
+      fetchPublicShareViaRelayMock.mock.calls.filter(
+        ([{ beforeMessageId }]) => beforeMessageId === "before-root-row",
+      ),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Load older messages" }),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search transcript" }));
+    expect(document.activeElement).toBe(
+      screen.getByPlaceholderText("reverse search"),
+    );
   });
 });
 

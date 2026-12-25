@@ -20,6 +20,7 @@ import {
   normalizeRelayUrl,
   resolveLinkedReference,
 } from "@yep-anywhere/shared";
+import { setShareMemberParam } from "./publicShareDelegation";
 
 const MAX_INLINED_BYTES = 48 * 1024 * 1024;
 
@@ -30,6 +31,7 @@ export interface PublicSharePlayTarget {
   secret: string;
   projectId: string;
   path: string;
+  memberKey?: string;
 }
 
 /** `play.html` beneath the hosted client's base, carrying the share grant. */
@@ -46,6 +48,7 @@ export function buildPublicSharePlayUrl(
     const relayUrl = normalizeRelayUrl(target.relayUrl);
     if (relayUrl !== DEFAULT_RELAY_URL) params.set("r", relayUrl);
   }
+  setShareMemberParam(params, target.memberKey);
   const hash = new URLSearchParams({ share: target.secret });
   return `${basePath}/play.html?${params}#${hash}`;
 }
@@ -66,12 +69,14 @@ export function parsePublicSharePlayUrl(
   const path = url.searchParams.get("path");
   if (!secret || !relayUsername || !projectId || !path) return null;
   const relayUrl = url.searchParams.get("r") ?? undefined;
+  const memberKey = url.searchParams.get("member") ?? undefined;
   return {
     secret,
     relayUsername,
     projectId,
     path,
     ...(relayUrl ? { relayUrl } : {}),
+    ...(memberKey ? { memberKey } : {}),
   };
 }
 
@@ -181,6 +186,7 @@ export function buildPublicShareFileUrl(
     const relayUrl = normalizeRelayUrl(target.relayUrl);
     if (relayUrl !== DEFAULT_RELAY_URL) params.set("r", relayUrl);
   }
+  setShareMemberParam(params, target.memberKey);
   return `${basePath}/share/${encodeURIComponent(target.secret)}/file?${params}#v=2&target=file`;
 }
 

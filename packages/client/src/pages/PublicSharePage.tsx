@@ -1,43 +1,39 @@
-import styles from "./PublicSharePage.module.css";
 import {
   DEFAULT_RELAY_URL,
-  sanitizeSessionTitle,
-  type PublicSessionSharePublicMetadata,
-  type PublicSessionShareMode,
-  type PublicSessionShareResponse,
   normalizeRelayUrl,
+  PUBLIC_SHARE_ROOT_MEMBER_KEY,
+  type PublicSessionShareMode,
+  sanitizeSessionTitle,
 } from "@yep-anywhere/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useParams, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Link,
+  type To,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { BrandWordmark } from "../components/BrandWordmark";
 import { ConversationViewIcon } from "../components/ConversationViewIcon";
-import { MessageList } from "../components/MessageList";
+import { PublicShareMemberBar } from "../components/PublicShareMemberBar";
+import { PublicShareTranscriptPane } from "../components/PublicShareTranscriptPane";
+import { TranscriptSearchIcon } from "../components/TranscriptSearchIcon";
 import { Badge } from "../components/ui/Badge";
 import { Banner } from "../components/ui/Banner";
 import { IconButton } from "../components/ui/Button";
 import { Spinner } from "../components/ui/Spinner";
 import { ViewerCountIndicator } from "../components/ViewerCountIndicator";
-import {
-  PublicShareProvider,
-  rewritePublicShareLocalAppHref,
-  rewritePublicShareLocalAppLinks,
-  type PublicShareContextValue,
-} from "../contexts/PublicShareContext";
+import type { PublicShareContextValue } from "../contexts/PublicShareContext";
 import { SchemaValidationProvider } from "../contexts/SchemaValidationContext";
-import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
 import { StreamingMarkdownProvider } from "../contexts/StreamingMarkdownContext";
 import { ToastProvider } from "../contexts/ToastContext";
+import { usePublicShareTranscripts } from "../hooks/usePublicShareTranscripts";
 import { useI18n } from "../i18n";
-import {
-  fetchPublicShareV2ViaRelay,
-  fetchPublicShareViaRelay,
-  PublicShareRelayConnection,
-  PublicShareRelayError,
-} from "../lib/publicShareRelay";
-import type { Message } from "../types";
+import { setShareMemberParam } from "../lib/publicShareDelegation";
+import { requestSessionIsearchOpen } from "../lib/sessionIsearchGuide";
+import type { SessionRouteScrollSnapshot } from "../lib/sessionRouteSnapshots";
+import styles from "./PublicSharePage.module.css";
 
-const LIVE_POLL_MS = 2000;
-const RETRY_POLL_MS = 2000;
 const PUBLIC_SHARE_VIEWER_ID_KEY = "yep-anywhere-public-share-viewer-id";
 const PUBLIC_SHARE_VIEWER_ID_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -108,137 +104,6 @@ function formatSnapshotDate(timestamp: string | null): string | null {
   });
 }
 
-function shouldRetryPublicShareError(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  if (error instanceof PublicShareRelayError) {
-    return error.retryable;
-  }
-  return (
-    error.message === "Relay connection closed" ||
-    error.message === "Relay connection failed" ||
-    error.message === "Share request timed out"
-  );
-}
-
-export function isPublicShareLocalAppHref(
-  href: string,
-  currentHref = window.location.href,
-): boolean {
-  let url: URL;
-  try {
-    url = new URL(href, currentHref);
-  } catch {
-    return false;
-  }
-
-  const currentUrl = new URL(currentHref);
-  if (url.origin !== currentUrl.origin) {
-    return false;
-  }
-
-  return (
-    url.pathname.startsWith("/projects/") ||
-    url.pathname === "/api/local-file" ||
-    url.pathname === "/api/local-image"
-  );
-}
-
-function getAnchorFromEventTarget(
-  target: EventTarget | null,
-): HTMLAnchorElement | null {
-  if (!(target instanceof Element)) {
-    return null;
-  }
-  return target.closest("a[href]");
-}
-
-function getPublicShareMessageId(
-  message: PublicSessionShareResponse["session"]["messages"][number],
-): string | null {
-  const value = (message as { id?: unknown; uuid?: unknown }).id;
-  if (typeof value === "string" && value) {
-    return value;
-  }
-  const uuid = (message as { uuid?: unknown }).uuid;
-  return typeof uuid === "string" && uuid ? uuid : null;
-}
-
-function getLastPublicShareMessageId(
-  messages: PublicSessionShareResponse["session"]["messages"],
-): string | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message) continue;
-    const id = getPublicShareMessageId(message);
-    if (id) {
-      return id;
-    }
-  }
-  return null;
-}
-
-function mergePublicShareResponse(
-  current: PublicSessionShareResponse | null,
-  next: PublicSessionShareResponse,
-  incremental: boolean,
-): PublicSessionShareResponse {
-  if (
-    !current ||
-    !incremental ||
-    current.share.mode !== "live" ||
-    next.share.mode !== "live"
-  ) {
-    return next;
-  }
-
-  const seenMessageIds = new Set<string>();
-  for (const message of current.session.messages) {
-    const id = getPublicShareMessageId(message);
-    if (id) {
-      seenMessageIds.add(id);
-    }
-  }
-
-  const mergedMessages = [...current.session.messages];
-  for (const message of next.session.messages) {
-    const id = getPublicShareMessageId(message);
-    if (id && seenMessageIds.has(id)) {
-      continue;
-    }
-    if (id) {
-      seenMessageIds.add(id);
-    }
-    mergedMessages.push(message);
-  }
-
-  return {
-    share: next.share,
-    session: {
-      ...next.session,
-      messageCount: Math.max(
-        current.session.messageCount,
-        next.session.messageCount,
-        mergedMessages.length,
-      ),
-      messages: mergedMessages,
-    },
-  };
-}
-
-export function getPublicShareCautionKey(
-  mode: PublicSessionShareMode | null,
-): "publicShareLiveSecretWarning" | "publicShareReadOnlySecretCaution" | null {
-  if (mode === "live") {
-    return "publicShareLiveSecretWarning";
-  }
-  if (mode === "frozen") {
-    return "publicShareReadOnlySecretCaution";
-  }
-  return null;
-}
-
 export function PublicSharePage() {
   const { secret } = useParams<{ secret: string }>();
   const [searchParams] = useSearchParams();
@@ -261,17 +126,26 @@ export function PublicSharePage() {
   );
 }
 
+/** Links that open an included session at this share's own address. */
+function useMemberLink(memberKeys: ReadonlySet<string>) {
+  const { pathname, search, hash } = useLocation();
+  return useCallback(
+    (key: string): To | null => {
+      if (key !== PUBLIC_SHARE_ROOT_MEMBER_KEY && !memberKeys.has(key))
+        return null;
+      const params = new URLSearchParams(search);
+      params.delete("member");
+      setShareMemberParam(params, key);
+      return { pathname, search: params.toString(), hash };
+    },
+    [hash, memberKeys, pathname, search],
+  );
+}
+
 function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
   const { t } = useI18n();
   const { secret } = useParams<{ secret: string }>();
   const [searchParams] = useSearchParams();
-  const [share, setShare] = useState<PublicSessionShareResponse | null>(null);
-  const [metadata, setMetadata] =
-    useState<PublicSessionSharePublicMetadata | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [retrying, setRetrying] = useState(false);
-  const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [viewerId] = useState(() => {
     const requestedViewerId = searchParams.get("viewerId");
     return requestedViewerId &&
@@ -282,9 +156,11 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
   const [conversationViewEnabled, setConversationViewEnabled] = useState(true);
   const [floatingControlsElement, setFloatingControlsElement] =
     useState<HTMLDivElement | null>(null);
-  const lastMessageIdRef = useRef<string | null>(null);
-  const shareRef = useRef<PublicSessionShareResponse | null>(null);
+  const [scrollSnapshots] = useState(
+    () => new Map<string, SessionRouteScrollSnapshot>(),
+  );
 
+  const memberKey = searchParams.get("member") || PUBLIC_SHARE_ROOT_MEMBER_KEY;
   const relayUsername = searchParams.get("h") ?? "";
   const relayConfig = useMemo((): { error: string | null; url: string } => {
     try {
@@ -300,280 +176,133 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
     }
   }, [searchParams]);
   const hints = useMemo(() => parseShareHints(locationHash), [locationHash]);
-  const publicShareContext = useMemo<PublicShareContextValue | null>(() => {
-    if (!secret || !relayUsername) {
-      return null;
-    }
-    return {
-      projectId: share?.share.source.projectId ?? null,
-      relayUrl: relayConfig.url,
-      relayUsername,
-      secret,
-      viewerId,
-    };
-  }, [
-    relayConfig.url,
-    relayUsername,
-    secret,
-    share?.share.source.projectId,
-    viewerId,
-  ]);
-
-  const title = useMemo(
+  const { states, members, loadOlder, readOlderSearchPage } =
+    usePublicShareTranscripts(
+      {
+        secret,
+        relayUsername,
+        relayUrl: relayConfig.url,
+        relayError: relayConfig.error,
+        viewerId,
+        chunked: hints.version === 2,
+      },
+      memberKey,
+    );
+  const shareGrant = useMemo<PublicShareContextValue | null>(
     () =>
-      share?.share.title ??
-      share?.session.customTitle ??
-      share?.session.title ??
-      metadata?.title ??
-      hints.title,
-    [share, metadata?.title, hints.title],
+      secret && relayUsername
+        ? {
+            projectId: null,
+            relayUrl: relayConfig.url,
+            relayUsername,
+            secret,
+            viewerId,
+          }
+        : null,
+    [relayConfig.url, relayUsername, secret, viewerId],
   );
+  const memberKeys = useMemo(
+    () => new Set(members?.map(({ key }) => key)),
+    [members],
+  );
+  const memberLink = useMemberLink(memberKeys);
+  const hasDelegation = members !== null && members.length > 1;
+
+  const current = states[memberKey];
+  const response = current?.transcript?.response;
+  const metadata = current?.metadata;
+  const share = response?.share;
+  const atRoot = memberKey === PUBLIC_SHARE_ROOT_MEMBER_KEY;
+  const member = members?.find(({ key }) => key === memberKey);
+  // What the link itself says describes the root alone.
+  const linkHints = atRoot ? hints : null;
+  const title =
+    share?.title ??
+    response?.session.customTitle ??
+    response?.session.title ??
+    member?.title ??
+    metadata?.title ??
+    linkHints?.title ??
+    null;
   const projectName =
-    share?.share.source.projectName ??
+    share?.source.projectName ??
     metadata?.projectName ??
-    hints.projectName;
-  const mode = share?.share.mode ?? metadata?.mode ?? hints.mode;
+    member?.projectName ??
+    linkHints?.projectName;
+  const mode = share?.mode ?? metadata?.mode ?? hints.mode;
   const capturedAt =
-    share?.share.capturedAt ?? metadata?.capturedAt ?? hints.capturedAt;
-  const linkedFileMode =
-    share?.share.linkedFileMode ?? metadata?.linkedFileMode;
-  const activeViewerCount = share?.share.activeViewerCount ?? null;
-  const badgeLabel = useMemo(() => {
+    share?.capturedAt ?? metadata?.capturedAt ?? linkHints?.capturedAt ?? null;
+  const activeViewerCount = share?.activeViewerCount ?? null;
+  const retrying = current?.retrying ?? false;
+  const error = current?.error ?? null;
+  // The transcript on screen is older than the connection's last good reply.
+  const stale = response !== undefined && (retrying || error !== null);
+  const badge = useMemo((): {
+    label: string;
+    tone: "accent" | "neutral" | "warning";
+  } | null => {
     if (mode === "live") {
-      return t("publicShareLiveBadge");
+      if (!stale) return { label: t("publicShareLiveBadge"), tone: "accent" };
+      return {
+        label: t(
+          retrying
+            ? "publicShareReconnectingBadge"
+            : "publicShareDisconnectedBadge",
+        ),
+        tone: "warning",
+      };
     }
     if (mode === "frozen") {
       const snapshotDate = formatSnapshotDate(capturedAt);
-      return snapshotDate
-        ? `${t("publicShareFrozenBadge")} ${snapshotDate}`
-        : t("publicShareFrozenBadge");
+      return {
+        label: snapshotDate
+          ? `${t("publicShareFrozenBadge")} ${snapshotDate}`
+          : t("publicShareFrozenBadge"),
+        tone: "neutral",
+      };
     }
     return null;
-  }, [capturedAt, mode, t]);
+  }, [capturedAt, mode, retrying, stale, t]);
   const loadStatusLabel = retrying
     ? t("publicShareRetrying")
     : t("publicShareLoading");
-  const isFetching = loading || retrying;
-  const cautionKey = getPublicShareCautionKey(mode);
-  const cautionLabel = cautionKey ? t(cautionKey) : null;
-  const initialPromptPreview = metadata?.initialPrompt ?? hints.initialPrompt;
-
-  const refresh = useCallback(
-    async (
-      afterMessageId?: string,
-      onMetadata?: (metadata: PublicSessionSharePublicMetadata) => void,
-      signal?: AbortSignal,
-      connection?: PublicShareRelayConnection,
-    ) => {
-      if (!secret || !relayUsername) {
-        throw new Error(t("publicShareMissingRelay"));
-      }
-      if (relayConfig.error) {
-        throw new Error(relayConfig.error);
-      }
-      if (hints.version === 2 && !afterMessageId) {
-        const result = await fetchPublicShareV2ViaRelay({
-          connection,
-          relayUrl: relayConfig.url,
-          relayUsername,
-          secret,
-          viewerId,
-          signal,
-          onMetadata,
-        });
-        return { metadata: result.metadata, share: result.share };
-      }
-      return {
-        share: await fetchPublicShareViaRelay({
-          afterMessageId,
-          connection,
-          relayUrl: relayConfig.url,
-          relayUsername,
-          secret,
-          viewerId,
-          rawJson: hints.version === 2,
-          signal,
-        }),
-      };
-    },
-    [
-      hints.version,
-      relayConfig.error,
-      relayConfig.url,
-      relayUsername,
-      secret,
-      t,
-      viewerId,
-    ],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const abortController = new AbortController();
-    let liveConnection: PublicShareRelayConnection | null = null;
-
-    const closeLiveConnection = () => {
-      liveConnection?.close();
-      liveConnection = null;
-    };
-
-    const ensureLiveConnection = (): PublicShareRelayConnection | undefined => {
-      if (!secret || !relayUsername || relayConfig.error) return undefined;
-      if (!liveConnection || liveConnection.isTerminal()) {
-        liveConnection?.close();
-        liveConnection = new PublicShareRelayConnection(
-          relayConfig.url,
-          relayUsername,
-          abortController.signal,
-        );
-      }
-      return liveConnection;
-    };
-
-    const run = async () => {
-      try {
-        const afterMessageId =
-          shareRef.current?.share.mode === "live"
-            ? (lastMessageIdRef.current ?? undefined)
-            : undefined;
-        const result = await refresh(
-          afterMessageId,
-          (nextMetadata) => {
-            if (!cancelled) setMetadata(nextMetadata);
-          },
-          abortController.signal,
-          ensureLiveConnection(),
-        );
-        if (cancelled) return;
-        const response = result.share;
-        const nextShare = mergePublicShareResponse(
-          shareRef.current,
-          response,
-          !!afterMessageId,
-        );
-        shareRef.current = nextShare;
-        lastMessageIdRef.current = getLastPublicShareMessageId(
-          nextShare.session.messages,
-        );
-        setShare(nextShare);
-        setError(null);
-        setLoading(false);
-        setRetrying(false);
-        if (response.share.mode === "live") {
-          timer = setTimeout(run, LIVE_POLL_MS);
-        } else {
-          closeLiveConnection();
-        }
-      } catch (err) {
-        if (cancelled) return;
-        setLoading(false);
-        if (liveConnection?.isTerminal()) {
-          closeLiveConnection();
-        }
-        if (shouldRetryPublicShareError(err)) {
-          setRetrying(true);
-          setError(null);
-          timer = setTimeout(run, RETRY_POLL_MS);
-          return;
-        }
-        closeLiveConnection();
-        setRetrying(false);
-        setError(
-          err instanceof Error ? err.message : t("publicShareUnavailable"),
-        );
-      }
-    };
-
-    void run();
-
-    return () => {
-      cancelled = true;
-      abortController.abort();
-      closeLiveConnection();
-      if (timer) {
-        clearTimeout(timer);
-      }
-    };
-  }, [refresh, relayConfig.error, relayConfig.url, relayUsername, secret, t]);
+  const initialPromptPreview =
+    metadata?.initialPrompt ?? linkHints?.initialPrompt;
 
   useEffect(() => {
     const safeTitle = title ? sanitizeSessionTitle(title) : "";
     document.title = safeTitle ? `${safeTitle} - Public Share` : "Public Share";
   }, [title]);
 
-  useEffect(() => {
-    if (!publicShareContext) {
-      return;
-    }
-
-    const rewriteLinks = () => {
-      rewritePublicShareLocalAppLinks(document.body, publicShareContext);
-    };
-    const handleActivation = (event: MouseEvent) => {
-      const anchor = getAnchorFromEventTarget(event.target);
-      if (!anchor) {
-        return;
-      }
-      if (anchor.getAttribute("data-ya-private-project-file-link") === "true") {
-        event.preventDefault();
-        event.stopPropagation();
-        setLinkNotice(t("publicShareLocalFileLinksUnavailable"));
-        return;
-      }
-      const href = anchor?.getAttribute("href");
-      if (!href) {
-        return;
-      }
-      const rewritten = rewritePublicShareLocalAppHref(
-        href,
-        publicShareContext,
-      );
-      if (rewritten) {
-        anchor.setAttribute("href", rewritten);
-        anchor.setAttribute("data-public-share-file-link", "true");
-        return;
-      }
-      if (!isPublicShareLocalAppHref(href)) {
-        return;
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
-      setLinkNotice(t("publicShareLocalFileLinksUnavailable"));
-    };
-
-    rewriteLinks();
-    const observer = new MutationObserver(rewriteLinks);
-    observer.observe(document.body, { childList: true, subtree: true });
-    document.addEventListener("click", handleActivation, true);
-    document.addEventListener("auxclick", handleActivation, true);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("click", handleActivation, true);
-      document.removeEventListener("auxclick", handleActivation, true);
-    };
-  }, [publicShareContext, t]);
-
-  const messageContent =
-    share && publicShareContext ? (
-      <PublicShareProvider value={publicShareContext}>
-        <SessionMetadataProvider
-          projectId={share.share.source.projectId}
-          projectPath={null}
-          sessionId={share.share.source.sessionId}
-        >
-          <MessageList
-            messages={share.session.messages as Message[]}
-            provider={share.session.provider}
-            conversationViewEnabledOverride={conversationViewEnabled}
-            conversationViewStateKey={`${relayUsername}:${secret ?? ""}`}
-            showFollowButton={mode === "live"}
-            followButtonPortalTarget={floatingControlsElement}
-          />
-        </SessionMetadataProvider>
-      </PublicShareProvider>
-    ) : null;
+  const placeholder = error ? (
+    <Banner tone="error" className={styles.errorInline}>
+      {error}
+      {!atRoot && (
+        <>
+          {" "}
+          <Link to={memberLink(PUBLIC_SHARE_ROOT_MEMBER_KEY) ?? "."}>
+            {t("publicShareMemberOpenRoot")}
+          </Link>
+        </>
+      )}
+    </Banner>
+  ) : initialPromptPreview ? (
+    <div className={styles.preview}>
+      <div className={styles.previewText}>{initialPromptPreview}</div>
+      <div className={styles.fetchStatus} role="status">
+        <Spinner size="small" />
+        {loadStatusLabel}
+      </div>
+    </div>
+  ) : (
+    <div className={styles.empty}>
+      <Spinner size="small" />
+      {loadStatusLabel}
+    </div>
+  );
+  const openKeys = states[memberKey]
+    ? Object.keys(states)
+    : [...Object.keys(states), memberKey];
 
   return (
     <main className={styles.page}>
@@ -601,62 +330,73 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
                 })}
               />
             )}
-            {badgeLabel && (
-              <Badge tone={mode === "live" ? "accent" : "neutral"}>
-                {badgeLabel}
+            {badge && (
+              <Badge role="status" tone={badge.tone}>
+                {badge.label}
               </Badge>
             )}
           </div>
         </div>
       </header>
-      <section className={styles.scroll} data-public-share-scroll>
-        {cautionLabel && (
-          <Banner tone="warning" role="note" className={styles.caution}>
-            {cautionLabel}
-          </Banner>
-        )}
-        {mode === "frozen" && linkedFileMode === "live" && (
-          <Banner tone="warning" role="note" className={styles.caution}>
-            {t("publicShareFrozenLinkedFilesLiveWarning")}
-          </Banner>
-        )}
-        <ToastProvider>
-          <SchemaValidationProvider>
-            <StreamingMarkdownProvider>
-              {linkNotice && (
-                <Banner className={styles.notice}>{linkNotice}</Banner>
-              )}
-              {error && !retrying && !share ? (
-                <Banner tone="error" className={styles.errorInline}>
-                  {error}
-                </Banner>
-              ) : messageContent ? (
-                messageContent
-              ) : initialPromptPreview ? (
-                <div className={styles.preview}>
-                  <div className={styles.previewText}>
-                    {initialPromptPreview}
-                  </div>
-                  <div className={styles.fetchStatus} role="status">
-                    <Spinner size="small" />
-                    {loadStatusLabel}
-                  </div>
-                </div>
-              ) : (
-                <div className={styles.empty}>
-                  {isFetching && <Spinner size="small" />}
-                  {loadStatusLabel}
-                </div>
-              )}
-            </StreamingMarkdownProvider>
-          </SchemaValidationProvider>
-        </ToastProvider>
-      </section>
-      {messageContent && (
+      {hasDelegation && (
+        <PublicShareMemberBar
+          members={members}
+          currentKey={memberKey}
+          memberLink={memberLink}
+          stale={stale}
+        />
+      )}
+      {stale && error && (
+        <Banner tone="warning" role="status" className={styles.stopped}>
+          {t("publicShareUpdatesStopped", { reason: error })}
+        </Banner>
+      )}
+      <ToastProvider>
+        <SchemaValidationProvider>
+          <StreamingMarkdownProvider>
+            <div className={styles.panes}>
+              {openKeys.map((key) => (
+                <PublicShareTranscriptPane
+                  key={key}
+                  memberKey={key}
+                  state={states[key]}
+                  active={key === memberKey}
+                  shareGrant={shareGrant}
+                  members={hasDelegation ? members : null}
+                  memberLink={memberLink}
+                  mode={mode}
+                  linkedFileMode={
+                    states[key]?.transcript?.response.share.linkedFileMode ??
+                    states[key]?.metadata?.linkedFileMode ??
+                    members?.find((other) => other.key === key)?.linkedFileMode
+                  }
+                  conversationViewEnabled={conversationViewEnabled}
+                  followButtonTarget={
+                    key === memberKey ? floatingControlsElement : null
+                  }
+                  scrollSnapshots={scrollSnapshots}
+                  onLoadOlder={loadOlder}
+                  onReadOlderSearchPage={readOlderSearchPage}
+                  placeholder={key === memberKey ? placeholder : null}
+                />
+              ))}
+            </div>
+          </StreamingMarkdownProvider>
+        </SchemaValidationProvider>
+      </ToastProvider>
+      {response && (
         <div
           className={styles.floatingControls}
           ref={setFloatingControlsElement}
         >
+          <IconButton
+            elevated
+            className={styles.conversationToggle}
+            onClick={requestSessionIsearchOpen}
+            label={t("toolbarTranscriptSearch")}
+          >
+            <TranscriptSearchIcon />
+          </IconButton>
           <IconButton
             elevated
             className={styles.conversationToggle}

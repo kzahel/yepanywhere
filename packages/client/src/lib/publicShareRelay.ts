@@ -68,6 +68,8 @@ export async function fetchPublicShareBlobViaRelay(
 
 export async function fetchPublicShareViaRelay(options: {
   afterMessageId?: string;
+  beforeMessageId?: string;
+  memberKey?: string;
   connection?: PublicShareRelayConnection;
   relayUrl: string;
   relayUsername: string;

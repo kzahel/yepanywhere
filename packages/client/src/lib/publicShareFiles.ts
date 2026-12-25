@@ -10,6 +10,7 @@ import {
   parseLineColumn,
 } from "@yep-anywhere/shared";
 import { getEmbeddedFileMediaBlob } from "./embeddedFileMedia";
+import { setShareMemberParam } from "./publicShareDelegation";
 import { fetchPublicShareBlobViaRelay } from "./publicShareRelay";
 import {
   getProjectRelativePath,
@@ -21,6 +22,8 @@ import {
 export interface PublicShareFileGrant {
   secret: string;
   viewerId?: string;
+  /** The included session whose project the paths belong to; else the root. */
+  memberKey?: string;
 }
 
 /** A grant plus the project its relative paths resolve against. */
@@ -149,6 +152,7 @@ export function buildPublicShareFileRoutePath(
 ): string {
   const params = new URLSearchParams({ path: sharePath });
   if (grant.viewerId) params.set("viewerId", grant.viewerId);
+  setShareMemberParam(params, grant.memberKey);
   for (const [name, value] of Object.entries(query)) params.set(name, value);
   const suffix = route === "raw" ? "/raw" : "";
   return `/public-api/shares/${encodeURIComponent(grant.secret)}/files${suffix}?${params}`;

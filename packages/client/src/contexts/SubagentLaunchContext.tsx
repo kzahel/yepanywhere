@@ -1,6 +1,7 @@
 import type {
   AgentActivity,
   ProviderChildSessionSummary,
+  PublicShareDelegationMember,
   SessionLivenessSnapshot,
 } from "@yep-anywhere/shared";
 import { type ReactNode, createContext, useContext, useMemo } from "react";
@@ -112,6 +113,51 @@ export function SubagentLaunchProvider({
       childIdByCall,
     }),
     [described, childIdByCall],
+  );
+  return (
+    <SubagentLaunchContext.Provider value={value}>
+      {children}
+    </SubagentLaunchContext.Provider>
+  );
+}
+
+/**
+ * The same for a share viewer, who has the server's list of included children
+ * and no process to watch. A child that stopped says only that it finished.
+ */
+export function SharedSubagentLaunchProvider({
+  members,
+  parentKey,
+  children,
+}: {
+  members: readonly PublicShareDelegationMember[];
+  /** The member whose transcript holds the launch calls. */
+  parentKey: string;
+  children: ReactNode;
+}) {
+  const value = useMemo<SubagentLaunches>(
+    () => ({
+      children: members
+        .filter(
+          (member) =>
+            member.kind === "subagent" &&
+            (!member.parentKey || member.parentKey === parentKey),
+        )
+        .map(({ key, title, toolUseId, state }) => ({
+          id: key,
+          title,
+          toolUseId,
+          status: state === "working" ? "running" : undefined,
+          reported:
+            state === "working"
+              ? "running"
+              : state === "stopped"
+                ? "settled"
+                : undefined,
+        })),
+      childIdByCall: NO_LAUNCHES.childIdByCall,
+    }),
+    [members, parentKey],
   );
   return (
     <SubagentLaunchContext.Provider value={value}>

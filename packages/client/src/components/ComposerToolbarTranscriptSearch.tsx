@@ -3,6 +3,7 @@ import type { SessionToolbarVisibility } from "../hooks/useSessionToolbarPresenc
 import type { useI18n } from "../i18n";
 import { requestSessionIsearchOpen } from "../lib/sessionIsearchGuide";
 import type { ToolbarShortcutsControl } from "./ComposerToolbarShortcutsHelp";
+import { TranscriptSearchIcon } from "./TranscriptSearchIcon";
 import type { ToolbarControlPlacement } from "./composerToolbarPlacement";
 
 type ToolbarTranslate = ReturnType<typeof useI18n>["t"];
@@ -40,19 +41,7 @@ export function ToolbarTranscriptSearchButton({
       title={t("toolbarTranscriptSearch")}
       role={menu ? "menuitem" : undefined}
     >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        aria-hidden="true"
-      >
-        <circle cx="11" cy="11" r="7" />
-        <path d="M20 20l-4-4" />
-      </svg>
+      <TranscriptSearchIcon />
     </button>
   );
 }
