@@ -8,7 +8,12 @@ import type {
 import type { VisibleMessageText } from "../../sessions/message-text.js";
 import type { Message } from "../../supervisor/types.js";
 import { visibleMessageTextWithSourceId } from "../../sessions/normalization.js";
-import type { AdmittedJob, IssueStore, IssueSource } from "./IssueStore.js";
+import type {
+  AdmittedJob,
+  IssueStore,
+  IssueSource,
+  QueuedJob,
+} from "./IssueStore.js";
 import { codeFences } from "./extract.js";
 
 import type { IssueSettings } from "@yep-anywhere/shared";
@@ -404,6 +409,66 @@ export class IssueIndexer {
         if (signal !== this.controller.signal) this.kick();
       });
   }
+  private isRecent(row: IssueCatalogRow): boolean {
+    return (
+      this.settings().scope === "recent" &&
+      Date.parse(row.updatedAt) >=
+        Date.now() - this.settings().recentDays * 86400_000
+    );
+  }
+  /**
+   * Read and capture one queued job's next batch: "refused" when nothing was
+   * read for it, "fenced" when an abort left the batch unfinished.
+   */
+  private async indexJob(
+    row: IssueCatalogRow,
+    job: QueuedJob,
+    signal: AbortSignal,
+  ): Promise<"attempted" | "refused" | "fenced"> {
+    if (!this.isRecent(row)) {
+      this.store.markJob(row.sessionId, "paused");
+      return "refused";
+    }
+    this.store.markJob(row.sessionId, "indexing");
+    try {
+      const batch = await this.deps.read(row, { cursor: job.cursor, signal });
+      if (signal.aborted) return "fenced";
+      if (!batch) {
+        this.store.markJob(
+          row.sessionId,
+          "unsupported",
+          "Background acquisition unavailable",
+        );
+        return "refused";
+      }
+      const source: IssueSource = {
+        sessionId: row.sessionId,
+        projectId:
+          this.deps.projectForSession?.(row.sessionId) ?? row.projectId,
+        sourceVersion: job.sourceVersion,
+      };
+      for (const message of batch.messages) {
+        if (signal.aborted) return "fenced";
+        await this.captureChunked(source, message, signal);
+        if (signal.aborted) return "fenced";
+      }
+      this.store.recordJobBatch(row.sessionId, job.sourceVersion, {
+        cursor: batch.cursor,
+        state: batch.done ? (batch.partial ? "partial" : "indexed") : "queued",
+        error: batch.partial
+          ? "Some source records could not be indexed"
+          : null,
+      });
+    } catch {
+      if (!signal.aborted)
+        this.store.failJob(
+          row.sessionId,
+          job.sourceVersion,
+          "Session source unavailable or changed",
+        );
+    }
+    return "attempted";
+  }
   private async drain(): Promise<void> {
     const signal = this.controller.signal;
     while (!signal.aborted && !this.closed) {
@@ -435,59 +500,9 @@ export class IssueIndexer {
           continue;
         }
         const row = { ...found, sessionId: job.sessionId };
-        const recent =
-          this.settings().scope === "recent" &&
-          Date.parse(row.updatedAt) >=
-            Date.now() - this.settings().recentDays * 86400_000;
-        if (!recent) {
-          this.store.markJob(row.sessionId, "paused");
-          continue;
-        }
-        this.store.markJob(row.sessionId, "indexing");
-        try {
-          const batch = await this.deps.read(row, {
-            cursor: job.cursor,
-            signal,
-          });
-          if (signal.aborted) return;
-          if (!batch) {
-            this.store.markJob(
-              row.sessionId,
-              "unsupported",
-              "Background acquisition unavailable",
-            );
-            continue;
-          }
-          const source: IssueSource = {
-            sessionId: row.sessionId,
-            projectId:
-              this.deps.projectForSession?.(row.sessionId) ?? row.projectId,
-            sourceVersion: job.sourceVersion,
-          };
-          for (const message of batch.messages) {
-            if (signal.aborted) return;
-            await this.captureChunked(source, message, signal);
-            if (signal.aborted) return;
-          }
-          this.store.recordJobBatch(row.sessionId, job.sourceVersion, {
-            cursor: batch.cursor,
-            state: batch.done
-              ? batch.partial
-                ? "partial"
-                : "indexed"
-              : "queued",
-            error: batch.partial
-              ? "Some source records could not be indexed"
-              : null,
-          });
-        } catch {
-          if (!signal.aborted)
-            this.store.failJob(
-              row.sessionId,
-              job.sourceVersion,
-              "Session source unavailable or changed",
-            );
-        }
+        const outcome = await this.indexJob(row, job, signal);
+        if (outcome === "fenced") return;
+        if (outcome === "refused") continue;
         await yieldTurn();
       }
       this.deps.confirm?.();

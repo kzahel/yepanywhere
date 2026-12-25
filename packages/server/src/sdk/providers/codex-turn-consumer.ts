@@ -45,6 +45,10 @@ import {
   readCodexTurnErrorDetail,
 } from "./codex-notification-guards.js";
 import type { CodexTurnRuntimeState } from "./codex-session-state.js";
+import {
+  adoptObservedTurnId,
+  StaleTurnNotifications,
+} from "./codex-stale-turn-notifications.js";
 import type { CodexThreadTurn } from "./codex-thread-params.js";
 import type { StartSessionOptions } from "./types.js";
 
@@ -191,23 +195,101 @@ function getCodexNotificationTurnId(
   return typeof params.turnId === "string" ? params.turnId : null;
 }
 
-function getCodexNotificationTurnStartedAt(
+/** Records what a turn's notification says before any message is built. */
+function recordTurnProgress(
   notification: JsonRpcNotification,
-): number | null {
-  if (
-    (notification.method !== "turn/started" &&
-      notification.method !== "turn/completed") ||
-    !notification.params ||
-    typeof notification.params !== "object"
-  ) {
-    return null;
+  context: CodexTurnContext,
+): void {
+  const { runtimeState, failureTrace, usageByTurnId } = context;
+  if (notification.method === "thread/tokenUsage/updated") {
+    const usage = extractTurnUsage(notification.params);
+    if (usage) {
+      usageByTurnId.set(usage.turnId, usage.snapshot);
+      runtimeState.latestTokenUsage = usage.total;
+    }
   }
-  const turn = (notification.params as Record<string, unknown>).turn;
-  if (!turn || typeof turn !== "object") return null;
-  const startedAt = (turn as Record<string, unknown>).startedAt;
-  return typeof startedAt === "number" && Number.isFinite(startedAt)
-    ? startedAt
-    : null;
+  updateBackgroundProcessTracking(notification, runtimeState);
+  recordCodexFailureTraceEvent(
+    failureTrace,
+    describeNotificationForFailureTrace(notification),
+  );
+}
+
+function withCodexFailureTrace(
+  message: SDKMessage,
+  failureTrace: CodexFailureTrace,
+): SDKMessage {
+  if (message.type !== "error") return message;
+  return {
+    ...message,
+    codexFailureTrace: snapshotCodexFailureTrace(failureTrace),
+    codexFailureSummary: formatCodexFailureTrace(failureTrace),
+  } as SDKMessage;
+}
+
+function completedTurn(
+  notification: JsonRpcNotification,
+): CodexThreadTurn | undefined {
+  if (notification.method !== "turn/completed") return undefined;
+  return asCodexTurnCompletedNotification(notification.params)?.turn;
+}
+
+/** The error row for a failed turn whose error arrived only on completion. */
+function settledTurnFailure(
+  settledTurn: CodexThreadTurn,
+  { sessionId, failureTrace }: CodexTurnContext,
+  cyberAccessRequested: boolean,
+): { kind: CodexRetryableTurnErrorKind | null; message: SDKMessage } | null {
+  const error = settledTurn.status === "failed" ? settledTurn.error : null;
+  if (!error?.message) return null;
+  return {
+    kind: classifyCodexTurnError(error, cyberAccessRequested),
+    message: {
+      type: "error",
+      uuid: `codex-error-${settledTurn.id}`,
+      session_id: sessionId,
+      error: error.message,
+      codexErrorInfo: error.codexErrorInfo ?? null,
+      codexAdditionalDetails: readCodexTurnErrorDetail(error),
+      codexWillRetry: false,
+      codexTurnId: settledTurn.id,
+      codexFailureTrace: snapshotCodexFailureTrace(failureTrace),
+      codexFailureSummary: formatCodexFailureTrace(failureTrace),
+      codexRequestId: extractOpenAIRequestId(
+        error,
+        error.additionalDetails,
+        error.message,
+      ),
+    } as SDKMessage,
+  };
+}
+
+/** Adds what only the consuming turn knows to a message it is about to yield. */
+function prepareEmittedMessage(
+  msg: SDKMessage,
+  observedThreadId: string | null,
+  { runtimeState, failureTrace }: CodexTurnContext,
+): void {
+  if (
+    observedThreadId === runtimeState.threadId &&
+    getCodexToolCorrelation(msg)?.origin === "command_execution"
+  ) {
+    // Private acquisition evidence, absent on older hosted workers.
+    // A current native thread match is stronger than presentation ids.
+    msg._codexOwnedCommand = true;
+  }
+  const request = runtimeState.interruptRequest;
+  if (
+    request &&
+    msg.subtype === "turn_aborted" &&
+    msg.codexTurnId === request.turnId
+  ) {
+    msg.interruptSource = request.source;
+    msg.content = interruptionText(msg.content, request.source);
+  }
+  // An input notice is internal; error rows publish this trace.
+  if (!isInputTakenNotice(msg))
+    failureTrace.lastEmittedMessage = describeSDKMessageForFailureTrace(msg);
 }
 
 export function logRawCodexNotification(
@@ -434,35 +516,13 @@ export async function* consumeCodexTurn(
   let emittedTurnError = false;
   let settledTurn = turn;
   let retryableError: CodexRetryableTurnError | null = null;
-  let suppressedPreTurnNotifications: {
-    count: number;
-    firstSequence: number;
-    lastSequence: number;
-    firstTurnId: string;
-    lastTurnId: string;
-    firstMethod: string;
-    lastMethod: string;
-    firstStartedAt: number | null;
-    lastStartedAt: number | null;
-    maxQueueAgeMs: number;
-    maxQueuedAhead: number;
-  } | null = null;
-
-  const logSuppressedPreTurnNotifications = (reason: string): void => {
-    if (!suppressedPreTurnNotifications) return;
-    log.warn(
-      {
-        sessionId,
-        expectedTurnId: runtimeState.activeTurnId ?? activeTurnId,
-        expectedTurnStartedAt: turn.startedAt,
-        notificationBarrierSequence,
-        ...suppressedPreTurnNotifications,
-        reason,
-      },
-      "Suppressed stale Codex notifications queued before turn start",
-    );
-    suppressedPreTurnNotifications = null;
+  const consumed = {
+    sessionId,
+    turn,
+    notificationBarrierSequence,
+    runtimeState,
   };
+  const staleNotifications = new StaleTurnNotifications(consumed);
 
   while (!turnComplete && !signal.aborted) {
     const notification = await reader.read();
@@ -486,56 +546,18 @@ export async function* consumeCodexTurn(
       notification,
       runtimeState.threadId,
     );
-    const queuedBeforeTurnStart =
-      notificationReceipt !== null &&
-      notificationReceipt.sequence <= notificationBarrierSequence;
     if (
-      observedTurnId &&
-      observedTurnId !== currentActiveTurnId &&
-      queuedBeforeTurnStart
+      staleNotifications.suppress(
+        notification,
+        notificationReceipt,
+        observedTurnId,
+        currentActiveTurnId,
+      )
     ) {
-      // thread/resume normally replays the last turn's usage. It is not
-      // stale live activity and needs no warning or active-id repair.
-      if (notification.method === "thread/tokenUsage/updated") continue;
-      const queueAgeMs = Math.max(
-        0,
-        Date.now() - notificationReceipt.receivedAtMs,
-      );
-      const startedAt = getCodexNotificationTurnStartedAt(notification);
-      if (suppressedPreTurnNotifications) {
-        suppressedPreTurnNotifications.count += 1;
-        suppressedPreTurnNotifications.lastSequence =
-          notificationReceipt.sequence;
-        suppressedPreTurnNotifications.lastTurnId = observedTurnId;
-        suppressedPreTurnNotifications.lastMethod = notification.method;
-        suppressedPreTurnNotifications.lastStartedAt = startedAt;
-        suppressedPreTurnNotifications.maxQueueAgeMs = Math.max(
-          suppressedPreTurnNotifications.maxQueueAgeMs,
-          queueAgeMs,
-        );
-        suppressedPreTurnNotifications.maxQueuedAhead = Math.max(
-          suppressedPreTurnNotifications.maxQueuedAhead,
-          notificationReceipt.queuedAhead,
-        );
-      } else {
-        suppressedPreTurnNotifications = {
-          count: 1,
-          firstSequence: notificationReceipt.sequence,
-          lastSequence: notificationReceipt.sequence,
-          firstTurnId: observedTurnId,
-          lastTurnId: observedTurnId,
-          firstMethod: notification.method,
-          lastMethod: notification.method,
-          firstStartedAt: startedAt,
-          lastStartedAt: startedAt,
-          maxQueueAgeMs: queueAgeMs,
-          maxQueuedAhead: notificationReceipt.queuedAhead,
-        };
-      }
       continue;
     }
     if (observedTurnId) {
-      logSuppressedPreTurnNotifications("turn-scoped notification reached");
+      staleNotifications.report("turn-scoped notification reached");
     }
 
     logRawNotification(notification);
@@ -546,47 +568,13 @@ export async function* consumeCodexTurn(
     }
     failureTrace.activeTurnId = currentActiveTurnId;
 
-    if (notification.method === "thread/tokenUsage/updated") {
-      const usage = extractTurnUsage(notification.params);
-      if (usage) {
-        usageByTurnId.set(usage.turnId, usage.snapshot);
-        runtimeState.latestTokenUsage = usage.total;
-      }
-    }
-    updateBackgroundProcessTracking(notification, runtimeState);
-    recordCodexFailureTraceEvent(
-      failureTrace,
-      describeNotificationForFailureTrace(notification),
+    recordTurnProgress(notification, context);
+    adoptObservedTurnId(
+      consumed,
+      notification,
+      notificationReceipt,
+      observedTurnId,
     );
-
-    // Resume replays token usage for the last persisted turn, possibly
-    // after turn/start's receipt barrier. Usage attribution is not an
-    // active-turn announcement; adopting its id retargets live controls.
-    if (
-      observedTurnId &&
-      observedTurnId !== runtimeState.activeTurnId &&
-      notification.method !== "thread/tokenUsage/updated"
-    ) {
-      log.warn(
-        {
-          sessionId,
-          expectedTurnId: runtimeState.activeTurnId,
-          actualTurnId: observedTurnId,
-          notificationMethod: notification.method,
-          notificationBarrierSequence,
-          notificationReceiptSequence: notificationReceipt?.sequence ?? null,
-          notificationQueueAgeMs: notificationReceipt
-            ? Math.max(0, Date.now() - notificationReceipt.receivedAtMs)
-            : null,
-          notificationQueuedAhead: notificationReceipt?.queuedAhead ?? null,
-          notificationSource: notificationReceipt?.source ?? null,
-          notificationTurnStartedAt:
-            getCodexNotificationTurnStartedAt(notification),
-        },
-        "Resynchronized Codex turn id from provider notification",
-      );
-      runtimeState.activeTurnId = observedTurnId;
-    }
     const effectiveActiveTurnId =
       runtimeState.activeTurnId ?? currentActiveTurnId;
 
@@ -610,14 +598,7 @@ export async function* consumeCodexTurn(
       notification.method === "turn/completed" &&
       isTurnTerminalNotification(notification, effectiveActiveTurnId);
     for (const rawMsg of messages) {
-      const msg =
-        rawMsg.type === "error"
-          ? ({
-              ...rawMsg,
-              codexFailureTrace: snapshotCodexFailureTrace(failureTrace),
-              codexFailureSummary: formatCodexFailureTrace(failureTrace),
-            } as SDKMessage)
-          : rawMsg;
+      const msg = withCodexFailureTrace(rawMsg, failureTrace);
       if (retryableKind && msg.type === "error") {
         retryableError = { kind: retryableKind, message: msg };
         continue;
@@ -625,27 +606,7 @@ export async function* consumeCodexTurn(
       if (suppressFailedRetryableCompletion) {
         continue;
       }
-      if (
-        observedThreadId === runtimeState.threadId &&
-        getCodexToolCorrelation(msg)?.origin === "command_execution"
-      ) {
-        // Private acquisition evidence, absent on older hosted workers.
-        // A current native thread match is stronger than presentation ids.
-        msg._codexOwnedCommand = true;
-      }
-      const request = runtimeState.interruptRequest;
-      if (
-        request &&
-        msg.subtype === "turn_aborted" &&
-        msg.codexTurnId === request.turnId
-      ) {
-        msg.interruptSource = request.source;
-        msg.content = interruptionText(msg.content, request.source);
-      }
-      // An input notice is internal; error rows publish this trace.
-      if (!isInputTakenNotice(msg))
-        failureTrace.lastEmittedMessage =
-          describeSDKMessageForFailureTrace(msg);
+      prepareEmittedMessage(msg, observedThreadId, context);
       yield msg;
     }
 
@@ -660,16 +621,13 @@ export async function* consumeCodexTurn(
     }
     if (isTurnTerminalNotification(notification, effectiveActiveTurnId)) {
       if (notification.method === "error") emittedTurnError = true;
-      if (notification.method === "turn/completed") {
-        settledTurn =
-          asCodexTurnCompletedNotification(notification.params)?.turn ?? turn;
-      }
+      settledTurn = completedTurn(notification) ?? settledTurn;
       // A turn error precedes its completion; do not release queued work
       // while the provider still owns the failed turn.
       turnComplete = notification.method !== "error" || appServer.isClosed;
     }
   }
-  logSuppressedPreTurnNotifications("turn consumption ended");
+  staleNotifications.report("turn consumption ended");
   runtimeState.activeTurnId = null;
   runtimeState.interruptRequest = undefined;
   failureTrace.activeTurnId = null;
@@ -678,31 +636,14 @@ export async function* consumeCodexTurn(
     return { retryableError: null };
   }
 
-  const error = settledTurn.status === "failed" ? settledTurn.error : null;
-  if (!emittedTurnError && !retryableError && error?.message) {
-    const fallbackError = {
-      type: "error",
-      uuid: `codex-error-${settledTurn.id}`,
-      session_id: sessionId,
-      error: error.message,
-      codexErrorInfo: error.codexErrorInfo ?? null,
-      codexAdditionalDetails: readCodexTurnErrorDetail(error),
-      codexWillRetry: false,
-      codexTurnId: settledTurn.id,
-      codexFailureTrace: snapshotCodexFailureTrace(failureTrace),
-      codexFailureSummary: formatCodexFailureTrace(failureTrace),
-      codexRequestId: extractOpenAIRequestId(
-        error,
-        error.additionalDetails,
-        error.message,
-      ),
-    } as SDKMessage;
-    const kind = classifyCodexTurnError(error, cyberAccessRequested);
-    if (kind) {
-      return { retryableError: { kind, message: fallbackError } };
-    }
-    yield fallbackError;
+  const failure =
+    emittedTurnError || retryableError
+      ? null
+      : settledTurnFailure(settledTurn, context, cyberAccessRequested);
+  if (failure?.kind) {
+    return { retryableError: { kind: failure.kind, message: failure.message } };
   }
+  if (failure) yield failure.message;
 
   if (retryableError) {
     return { retryableError };

@@ -189,11 +189,7 @@ export class HostedAgentSession {
           type: "attach",
           token: environment.token,
           generation: environment.generation,
-          protocolVersion: boundRuntimeIdentity(this.options)
-            ? BOUND_RUNTIME_PROTOCOL_VERSION
-            : this.options.creationRuntime
-              ? 2
-              : WORKER_PROTOCOL_VERSION,
+          protocolVersion: this.workerProtocolVersion(),
           ...(this.options.creationRuntime
             ? { creation: this.options.creationRuntime.identity }
             : {}),
@@ -225,40 +221,17 @@ export class HostedAgentSession {
             this.fail(new Error("Provider worker sent invalid JSON"));
             continue;
           }
-          if (!attached) {
-            if (message.type === "attached") {
-              if (
-                message.protocolVersion !==
-                (boundRuntimeIdentity(this.options)
-                  ? BOUND_RUNTIME_PROTOCOL_VERSION
-                  : this.options.creationRuntime
-                    ? 2
-                    : WORKER_PROTOCOL_VERSION)
-              ) {
-                clearTimeout(timeout);
-                reject(new Error("Provider worker protocol is incompatible"));
-                this.socket.destroy();
-                continue;
-              }
-              try {
-                this.applyAttachedState(message);
-              } catch (error) {
-                clearTimeout(timeout);
-                reject(error);
-                this.socket.destroy();
-                continue;
-              }
+          const reply = attached ? undefined : this.readAttachReply(message);
+          if (reply) {
+            clearTimeout(timeout);
+            if (reply.attached) {
               attached = true;
-              clearTimeout(timeout);
               resolve();
-              continue;
-            }
-            if (message.type === "error") {
-              clearTimeout(timeout);
-              reject(new Error(String(message.error)));
+            } else {
+              reject(reply.reason);
               this.socket.destroy();
-              continue;
             }
+            continue;
           }
           try {
             this.handleMessage(message);
@@ -284,6 +257,35 @@ export class HostedAgentSession {
         this.finishIterator();
       });
     });
+  }
+
+  private workerProtocolVersion(): number {
+    if (boundRuntimeIdentity(this.options))
+      return BOUND_RUNTIME_PROTOCOL_VERSION;
+    return this.options.creationRuntime ? 2 : WORKER_PROTOCOL_VERSION;
+  }
+
+  /**
+   * The worker's answer to `attach`, with its state applied when it accepted;
+   * undefined for any other frame that arrives before the answer.
+   */
+  private readAttachReply(
+    message: Record<string, unknown>,
+  ): { attached: true } | { attached: false; reason: unknown } | undefined {
+    if (message.type === "error")
+      return { attached: false, reason: new Error(String(message.error)) };
+    if (message.type !== "attached") return undefined;
+    if (message.protocolVersion !== this.workerProtocolVersion())
+      return {
+        attached: false,
+        reason: new Error("Provider worker protocol is incompatible"),
+      };
+    try {
+      this.applyAttachedState(message);
+    } catch (reason) {
+      return { attached: false, reason };
+    }
+    return { attached: true };
   }
 
   private workerLost(detail: string): void {

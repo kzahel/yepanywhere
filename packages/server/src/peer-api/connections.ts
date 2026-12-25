@@ -127,6 +127,22 @@ class PolicyFence {
     return result;
   }
 }
+type PeerSetupInput = z.infer<typeof setupSchema>;
+type PeerBootstrap = z.infer<typeof bootstrapSchema>;
+type ManualOutgoingPeer = ReturnType<
+  PeerAccessManager["store"]["read"]
+>["outgoing"][number];
+/** One authenticated owner setup, shared by the directions it configures. */
+interface PeerSetup {
+  readonly input: PeerSetupInput;
+  readonly remote: PeerBootstrap;
+  readonly client: PeerOwnerClient;
+  readonly fence: PolicyFence;
+  readonly signal: AbortSignal;
+  readonly operationId: string;
+  /** The other server's policy revision, advanced by each write made there. */
+  remoteRevision: number;
+}
 /** Owner setup orchestration. Only dedicated peer credentials survive this call. */
 export class PeerConnections {
   private active = 0;
@@ -364,6 +380,211 @@ export class PeerConnections {
       relay: this.bootstrap(input.identity.serverId).relay,
     };
   }
+  private assertExpectedTarget(
+    remote: PeerBootstrap,
+    expectedServerId: string | undefined,
+  ): void {
+    if (remote.authentication !== PEER_AUTHENTICATION)
+      throw new CoreApiError(
+        "peer_unsupported",
+        "Update the other server to connect with automatic sign-in",
+        501,
+      );
+    if (remote.environmentOverride === false)
+      throw new CoreApiError(
+        "forbidden",
+        "Server connections are disabled by the other server’s environment",
+        403,
+      );
+    const target = remote.identity.serverId;
+    if (
+      target === this.manager.serverId ||
+      (expectedServerId && target !== expectedServerId)
+    )
+      throw new CoreApiError(
+        "peer_identity_mismatch",
+        "The authenticated server identity does not match the selected server",
+        502,
+      );
+  }
+  /** Refuse a setup that would displace a connection nobody asked to replace. */
+  private assertDirectionsFree(
+    input: PeerSetupInput,
+    remote: PeerBootstrap,
+    existing: ManualOutgoingPeer | undefined,
+  ): void {
+    const reverseOnly = input.direction === "incoming";
+    if (!reverseOnly && (existing || remote.incoming) && !input.replace)
+      throw new CoreApiError(
+        "peer_record_conflict",
+        "This direction already exists; use Renew after inspecting the server",
+        409,
+      );
+    if (input.bidirectional && remote.selectedOrigin === "fleet")
+      throw new CoreApiError(
+        "peer_record_conflict",
+        "The other server has an identity service credential selected for this server; inspect that selection before adding reverse access",
+        409,
+      );
+    const state = this.manager.store.read();
+    const selected = state.selected[remote.identity.serverId];
+    if (
+      !reverseOnly &&
+      selected &&
+      selected !== existing?.invitation.credentialId
+    )
+      throw new CoreApiError(
+        "peer_record_conflict",
+        "An identity service credential is selected for this server; explicitly select or remove it before configuring trusted control",
+        409,
+      );
+    if (
+      input.bidirectional &&
+      input.route.kind !== "relay" &&
+      !input.returnRoute &&
+      !state.relay?.enabled
+    )
+      throw new CoreApiError(
+        "invalid_request",
+        "A two-way connection needs a reachable return address or an enabled peer relay on this server",
+        400,
+      );
+  }
+  /** Have the other server issue a credential for this one, and store it. */
+  private async connectOutgoing(
+    setup: PeerSetup,
+    existing: ManualOutgoingPeer | undefined,
+    automatic: boolean,
+  ): Promise<void> {
+    const { input, remote, client, fence, signal, operationId } = setup;
+    const target = remote.identity.serverId;
+    const issued = grantSchema.parse(
+      await client.request(
+        "/api/peers/connections/grant",
+        "POST",
+        {
+          identity: this.manager.identity(),
+          automaticSignIn: automatic,
+          expectedPolicyRevision: setup.remoteRevision,
+          operationId,
+          expectedCredential: remote.incoming
+            ? {
+                id: remote.incoming.id,
+                generation: remote.incoming.generation,
+              }
+            : null,
+          ...(input.route.kind === "relay"
+            ? { relayUrl: normalizeOwnerRoute(input.route).url }
+            : {}),
+        },
+        signal,
+      ),
+    );
+    setup.remoteRevision = issued.policyRevision;
+    if (
+      issued.identity.serverId !== target ||
+      issued.invitation.targetServerId !== target
+    )
+      throw new CoreApiError(
+        "peer_identity_mismatch",
+        "Issued credential names a different server",
+        502,
+      );
+    await fence.write((check) =>
+      this.manager.importOutgoing(
+        {
+          invitation: issued.invitation,
+          route: routeForPeer(input.route, issued.relay),
+          operations: existing?.operations ?? issued.operations,
+          allowAgentSessions: existing?.allowAgentSessions ?? true,
+          replace: input.replace,
+        },
+        signal,
+        check,
+        remote.identity,
+        input.label,
+        operationId,
+      ),
+    );
+  }
+  /** Issue a credential for the other server, and have it stored there. */
+  private async connectIncoming(
+    setup: PeerSetup,
+    assertOwner: () => void,
+  ): Promise<void> {
+    const { input, remote, client, fence, signal, operationId } = setup;
+    const target = remote.identity.serverId;
+    const reverseOnly = input.direction === "incoming";
+    if (reverseOnly && !remote.enabled) {
+      const prepared = z
+        .object({ policyRevision: z.number().int().nonnegative() })
+        .parse(
+          await client.request(
+            "/api/peers/connections/prepare",
+            "POST",
+            { expectedPolicyRevision: setup.remoteRevision },
+            signal,
+          ),
+        );
+      setup.remoteRevision = prepared.policyRevision;
+    }
+    const state = this.manager.store.read(),
+      prior = state.incoming.find(
+        (p) => p.sourceServerId === target && p.origin === "manual",
+      );
+    if (prior && !input.replace)
+      throw new CoreApiError(
+        "peer_record_conflict",
+        "The reverse direction already exists; inspect before renewal",
+        409,
+      );
+    fence.check();
+    const reverse = await this.grant(
+      {
+        identity: remote.identity,
+        automaticSignIn: reverseOnly
+          ? (input.automaticSignIn ?? (!prior || !!prior.authentication))
+          : prior
+            ? !!prior.authentication
+            : (input.automaticSignIn ?? true),
+        initiatingServerId: this.manager.serverId,
+        expectedPolicyRevision: fence.revision,
+        operationId,
+        expectedCredential: prior
+          ? { id: prior.id, generation: prior.generation }
+          : null,
+        ...(input.route.kind === "relay"
+          ? { relayUrl: normalizeOwnerRoute(input.route).url }
+          : {}),
+      },
+      assertOwner,
+      signal,
+    );
+    fence.revision = reverse.policyRevision;
+    fence.check();
+    const returnRoute =
+      input.returnRoute ??
+      peerRouteSchema.parse({
+        kind: "relay",
+        url: reverse.relay!.url,
+        username: reverse.relay!.username,
+      });
+    await client.request(
+      "/api/peers/connections/import",
+      "POST",
+      {
+        invitation: reverse.invitation,
+        expectedPolicyRevision: setup.remoteRevision,
+        route: returnRoute,
+        operations: controlOperations,
+        allowAgentSessions: true,
+        replace: input.replace,
+        identity: this.manager.identity(),
+        operationId,
+      },
+      signal,
+    );
+  }
   async connect(
     value: unknown,
     guard: () => void,
@@ -412,74 +633,20 @@ export class PeerConnections {
           signal,
         ),
       );
-      if (remote.authentication !== PEER_AUTHENTICATION)
-        throw new CoreApiError(
-          "peer_unsupported",
-          "Update the other server to connect with automatic sign-in",
-          501,
-        );
       target = remote.identity.serverId;
-      let remoteRevision = remote.policyRevision;
-      if (remote.environmentOverride === false)
-        throw new CoreApiError(
-          "forbidden",
-          "Server connections are disabled by the other server’s environment",
-          403,
-        );
-      if (
-        target === this.manager.serverId ||
-        (input.expectedServerId && target !== input.expectedServerId)
-      )
-        throw new CoreApiError(
-          "peer_identity_mismatch",
-          "The authenticated server identity does not match the selected server",
-          502,
-        );
+      this.assertExpectedTarget(remote, input.expectedServerId);
       const existing = this.manager.store
         .read()
         .outgoing.find(
           (p) =>
             p.invitation.targetServerId === target && p.origin === "manual",
         );
-      if (!reverseOnly && (existing || remote.incoming) && !input.replace)
-        throw new CoreApiError(
-          "peer_record_conflict",
-          "This direction already exists; use Renew after inspecting the server",
-          409,
-        );
-      if (input.bidirectional && remote.selectedOrigin === "fleet")
-        throw new CoreApiError(
-          "peer_record_conflict",
-          "The other server has an identity service credential selected for this server; inspect that selection before adding reverse access",
-          409,
-        );
+      this.assertDirectionsFree(input, remote, existing);
       const automatic =
         input.automaticSignIn ??
         ((!existing && !remote.incoming) ||
           !!existing?.invitation.authentication ||
           !!remote.incoming?.authentication);
-      const selected = this.manager.store.read().selected[target];
-      if (
-        !reverseOnly &&
-        selected &&
-        selected !== existing?.invitation.credentialId
-      )
-        throw new CoreApiError(
-          "peer_record_conflict",
-          "An identity service credential is selected for this server; explicitly select or remove it before configuring trusted control",
-          409,
-        );
-      if (
-        input.bidirectional &&
-        input.route.kind !== "relay" &&
-        !input.returnRoute &&
-        !this.manager.store.read().relay?.enabled
-      )
-        throw new CoreApiError(
-          "invalid_request",
-          "A two-way connection needs a reachable return address or an enabled peer relay on this server",
-          400,
-        );
       await fence.write((check) =>
         this.manager.store.mutate((next) => {
           check();
@@ -500,127 +667,21 @@ export class PeerConnections {
       if (!this.manager.isEnabled())
         await fence.write((check) => this.manager.setEnabled(true, check));
       dispatched = true;
+      const setup: PeerSetup = {
+        input,
+        remote,
+        client,
+        fence,
+        signal,
+        operationId,
+        remoteRevision: remote.policyRevision,
+      };
       if (!reverseOnly) {
-        const issued = grantSchema.parse(
-          await client.request(
-            "/api/peers/connections/grant",
-            "POST",
-            {
-              identity: this.manager.identity(),
-              automaticSignIn: automatic,
-              expectedPolicyRevision: remoteRevision,
-              operationId,
-              expectedCredential: remote.incoming
-                ? {
-                    id: remote.incoming.id,
-                    generation: remote.incoming.generation,
-                  }
-                : null,
-              ...(input.route.kind === "relay"
-                ? { relayUrl: normalizeOwnerRoute(input.route).url }
-                : {}),
-            },
-            signal,
-          ),
-        );
-        remoteRevision = issued.policyRevision;
-        if (
-          issued.identity.serverId !== target ||
-          issued.invitation.targetServerId !== target
-        )
-          throw new CoreApiError(
-            "peer_identity_mismatch",
-            "Issued credential names a different server",
-            502,
-          );
-        await fence.write((check) =>
-          this.manager.importOutgoing(
-            {
-              invitation: issued.invitation,
-              route: routeForPeer(input.route, issued.relay),
-              operations: existing?.operations ?? issued.operations,
-              allowAgentSessions: existing?.allowAgentSessions ?? true,
-              replace: input.replace,
-            },
-            signal,
-            check,
-            remote.identity,
-            input.label,
-            operationId,
-          ),
-        );
+        await this.connectOutgoing(setup, existing, automatic);
         outgoing = true;
       }
       if (input.bidirectional) {
-        if (reverseOnly && !remote.enabled) {
-          const prepared = z
-            .object({ policyRevision: z.number().int().nonnegative() })
-            .parse(
-              await client.request(
-                "/api/peers/connections/prepare",
-                "POST",
-                { expectedPolicyRevision: remoteRevision },
-                signal,
-              ),
-            );
-          remoteRevision = prepared.policyRevision;
-        }
-        const state = this.manager.store.read(),
-          prior = state.incoming.find(
-            (p) => p.sourceServerId === target && p.origin === "manual",
-          );
-        if (prior && !input.replace)
-          throw new CoreApiError(
-            "peer_record_conflict",
-            "The reverse direction already exists; inspect before renewal",
-            409,
-          );
-        fence.check();
-        const reverse = await this.grant(
-          {
-            identity: remote.identity,
-            automaticSignIn: reverseOnly
-              ? (input.automaticSignIn ?? (!prior || !!prior.authentication))
-              : prior
-                ? !!prior.authentication
-                : (input.automaticSignIn ?? true),
-            initiatingServerId: this.manager.serverId,
-            expectedPolicyRevision: fence.revision,
-            operationId,
-            expectedCredential: prior
-              ? { id: prior.id, generation: prior.generation }
-              : null,
-            ...(input.route.kind === "relay"
-              ? { relayUrl: normalizeOwnerRoute(input.route).url }
-              : {}),
-          },
-          assertOwner,
-          signal,
-        );
-        fence.revision = reverse.policyRevision;
-        fence.check();
-        const returnRoute =
-          input.returnRoute ??
-          peerRouteSchema.parse({
-            kind: "relay",
-            url: reverse.relay!.url,
-            username: reverse.relay!.username,
-          });
-        await client.request(
-          "/api/peers/connections/import",
-          "POST",
-          {
-            invitation: reverse.invitation,
-            expectedPolicyRevision: remoteRevision,
-            route: returnRoute,
-            operations: controlOperations,
-            allowAgentSessions: true,
-            replace: input.replace,
-            identity: this.manager.identity(),
-            operationId,
-          },
-          signal,
-        );
+        await this.connectIncoming(setup, assertOwner);
         incoming = true;
       }
     } catch (error) {

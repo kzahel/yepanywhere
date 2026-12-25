@@ -87,6 +87,42 @@ export async function readTrackerJson(
   return value as Record<string, unknown>;
 }
 
+/** When a rate-limited tracker may be asked again; undefined if not limited. */
+function rateLimitedUntil(response: Response, now: number): number | undefined {
+  if (
+    response.status !== 429 &&
+    (response.status !== 403 ||
+      response.headers.get("x-ratelimit-remaining") !== "0")
+  )
+    return undefined;
+  const retry = response.headers.get("retry-after");
+  const until =
+    retry && /^\d+$/.test(retry)
+      ? now + Number(retry) * 1000
+      : Date.parse(retry ?? "");
+  const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+  return Math.max(
+    now + RETRY + 1,
+    Number.isFinite(until) && until <= 8.64e15 ? until : 0,
+    Number.isFinite(reset) && reset <= 8.64e15 ? reset : 0,
+  );
+}
+
+function trackerContent(
+  provider: string,
+  data: Record<string, unknown>,
+): { title: string; body: string } {
+  const fields = data.fields as Record<string, unknown> | undefined;
+  if (provider === "jira" && (!fields || !("description" in fields)))
+    throw new Error("Jira omitted the requested description field");
+  const title = provider === "jira" ? fields?.summary : data.title;
+  const body =
+    provider === "jira" ? jiraDescription(fields?.description) : data.body;
+  if (typeof title !== "string" || (body !== null && typeof body !== "string"))
+    throw new Error("Missing tracker content");
+  return { title, body: body ?? "" };
+}
+
 /** Finite, explicit refresh. Durable per-item results make restart/rescan cheap. */
 export class IssueContentRefresher {
   private running?: Promise<void>;
@@ -221,6 +257,45 @@ export class IssueContentRefresher {
     }
   }
 
+  /** The tracker API request for one issue, or null when none is allowed. */
+  private async contentRequest(
+    row: { url: string; provider: string; key: string },
+    settings: IssueSettings,
+  ): Promise<{ url: string; headers: Record<string, string> } | null> {
+    const source = new URL(row.url);
+    if (source.protocol !== "https:" || source.username || source.password)
+      return null;
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "User-Agent": "yep-anywhere",
+    };
+    if (row.provider === "jira") {
+      const base =
+        source.origin +
+        source.pathname.slice(0, source.pathname.lastIndexOf("/browse/"));
+      const url = `${base}/rest/api/3/issue/${encodeURIComponent(row.key)}?fields=summary,description`;
+      // The configured key must never leave its exact Jira site/context path.
+      if (base === settings.confirmation?.jiraSite?.replace(/\/+$/, "")) {
+        const credential = await this.deps.credentials.resolve("jira");
+        if (credential)
+          headers.Authorization = `Basic ${Buffer.from(`${settings.confirmation?.jiraEmail ?? ""}:${credential.token}`).toString("base64")}`;
+      }
+      return { url, headers };
+    }
+    if (row.provider !== "github" || source.hostname !== "github.com")
+      return null;
+    const match = row.key.match(/^([^/]+)\/([^#]+)#(\d+)$/);
+    if (!match) return null;
+    const credential = await this.deps.credentials.resolve("github");
+    if (credential) headers.Authorization = `Bearer ${credential.token}`;
+    headers.Accept = "application/vnd.github+json";
+    headers["X-GitHub-Api-Version"] = "2022-11-28";
+    return {
+      url: `https://api.github.com/repos/${match[1]}/${match[2]}/issues/${match[3]}`,
+      headers,
+    };
+  }
+
   private async fetchContent(
     row: { url: string; provider: string; key: string },
     saved: IssueContent | null,
@@ -237,37 +312,9 @@ export class IssueContentRefresher {
       modified: saved?.modified ?? null,
     };
     try {
-      const source = new URL(row.url);
-      if (source.protocol !== "https:" || source.username || source.password)
-        return failed;
-      const headers: Record<string, string> = {
-        Accept: "application/json",
-        "User-Agent": "yep-anywhere",
-      };
-      let url: string;
-      if (row.provider === "jira") {
-        const base =
-          source.origin +
-          source.pathname.slice(0, source.pathname.lastIndexOf("/browse/"));
-        url = `${base}/rest/api/3/issue/${encodeURIComponent(row.key)}?fields=summary,description`;
-        // The configured key must never leave its exact Jira site/context path.
-        if (base === settings.confirmation?.jiraSite?.replace(/\/+$/, "")) {
-          const credential = await this.deps.credentials.resolve("jira");
-          if (credential)
-            headers.Authorization = `Basic ${Buffer.from(`${settings.confirmation?.jiraEmail ?? ""}:${credential.token}`).toString("base64")}`;
-        }
-      } else if (
-        row.provider === "github" &&
-        source.hostname === "github.com"
-      ) {
-        const match = row.key.match(/^([^/]+)\/([^#]+)#(\d+)$/);
-        if (!match) return failed;
-        url = `https://api.github.com/repos/${match[1]}/${match[2]}/issues/${match[3]}`;
-        const credential = await this.deps.credentials.resolve("github");
-        if (credential) headers.Authorization = `Bearer ${credential.token}`;
-        headers.Accept = "application/vnd.github+json";
-        headers["X-GitHub-Api-Version"] = "2022-11-28";
-      } else return failed;
+      const request = await this.contentRequest(row, settings);
+      if (!request) return failed;
+      const { url, headers } = request;
       if (saved?.body !== null && saved?.body !== undefined) {
         if (saved.etag) headers["If-None-Match"] = saved.etag;
         else if (saved.modified) headers["If-Modified-Since"] = saved.modified;
@@ -297,45 +344,21 @@ export class IssueContentRefresher {
         };
       }
       if (!response.ok) {
-        if (
-          response.status === 429 ||
-          (response.status === 403 &&
-            response.headers.get("x-ratelimit-remaining") === "0")
-        ) {
-          const retry = response.headers.get("retry-after");
-          const until =
-            retry && /^\d+$/.test(retry)
-              ? now + Number(retry) * 1000
-              : Date.parse(retry ?? "");
-          const reset =
-            Number(response.headers.get("x-ratelimit-reset")) * 1000;
-          failed.retryAfter = Math.max(
-            now + RETRY + 1,
-            Number.isFinite(until) && until <= 8.64e15 ? until : 0,
-            Number.isFinite(reset) && reset <= 8.64e15 ? reset : 0,
-          );
+        const limitedUntil = rateLimitedUntil(response, now);
+        if (limitedUntil !== undefined) {
+          failed.retryAfter = limitedUntil;
           this.store.contentBackoff(failed.retryAfter);
         }
         await response.body?.cancel();
         return failed;
       }
-      const data = await readTrackerJson(response);
-      const fields = data.fields as Record<string, unknown> | undefined;
-      if (row.provider === "jira" && (!fields || !("description" in fields)))
-        throw new Error("Jira omitted the requested description field");
-      const title = row.provider === "jira" ? fields?.summary : data.title;
-      const body =
-        row.provider === "jira"
-          ? jiraDescription(fields?.description)
-          : data.body;
-      if (
-        typeof title !== "string" ||
-        (body !== null && typeof body !== "string")
-      )
-        throw new Error("Missing tracker content");
+      const { title, body } = trackerContent(
+        row.provider,
+        await readTrackerJson(response),
+      );
       return {
         title,
-        body: body ?? "",
+        body,
         checkedAt: now,
         retryAfter: 0,
         state: "available",

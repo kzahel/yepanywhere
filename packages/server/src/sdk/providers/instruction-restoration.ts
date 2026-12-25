@@ -101,28 +101,43 @@ export class InstructionRestoration {
     this.configure({ settings: null });
   }
 
+  /** Records a message's id; true when it was observed before. */
+  private alreadySeen(message: SDKMessage): boolean {
+    if (!message.uuid) return false;
+    const id = `${message.type}:${message.uuid}`;
+    if (this.seen.has(id)) return true;
+    if (this.seen.size >= 20000)
+      this.seen.delete(this.seen.values().next().value!);
+    this.seen.add(id);
+    return false;
+  }
+
+  private beginEpoch(boundary: SDKMessage): void {
+    const signature = `${JSON.stringify(boundary)}:${this.activityVersion}`;
+    if (signature === this.boundarySignature) return;
+    this.boundarySignature = signature;
+    this.epoch++;
+    this.turns = 0;
+    this.compactTurn = true;
+    this.attempted = false;
+    this.satisfied.clear();
+    this.coverage.clear();
+    this.calls.clear();
+  }
+
+  private endTurn(): void {
+    if (this.epoch && !this.compactTurn && !this.restorationTurn) this.turns++;
+    this.compactTurn = false;
+    this.restorationTurn = false;
+  }
+
   async observe(message: SDKMessage): Promise<void> {
     const packets = this.packets;
     if (!packets || message._isStreaming || message.parent_tool_use_id) return;
     const generation = this.generation;
-    const id = message.uuid ? `${message.type}:${message.uuid}` : undefined;
-    if (id && this.seen.has(id)) return;
-    if (id) {
-      if (this.seen.size >= 20000)
-        this.seen.delete(this.seen.values().next().value!);
-      this.seen.add(id);
-    }
+    if (this.alreadySeen(message)) return;
     if (message.type === "system" && message.subtype === "compact_boundary") {
-      const signature = `${JSON.stringify(message)}:${this.activityVersion}`;
-      if (signature === this.boundarySignature) return;
-      this.boundarySignature = signature;
-      this.epoch++;
-      this.turns = 0;
-      this.compactTurn = true;
-      this.attempted = false;
-      this.satisfied.clear();
-      this.coverage.clear();
-      this.calls.clear();
+      this.beginEpoch(message);
       return;
     }
     const content = message.message?.content ?? message.content;
@@ -149,12 +164,7 @@ export class InstructionRestoration {
         }
       }
     }
-    if (message.type === "result") {
-      if (this.epoch && !this.compactTurn && !this.restorationTurn)
-        this.turns++;
-      this.compactTurn = false;
-      this.restorationTurn = false;
-    }
+    if (message.type === "result") this.endTurn();
     if (!Array.isArray(content)) return;
     for (const block of content as ContentBlock[]) {
       if (block.type === "tool_use" && block.id) {
@@ -177,14 +187,27 @@ export class InstructionRestoration {
         const files = this.calls.get(block.tool_use_id);
         this.calls.delete(block.tool_use_id);
         if (!files || block.is_error) continue;
-        const output = resultText(block.content);
-        for (const file of files) {
-          try {
-            await this.credit(file, output, packets, generation);
-          } catch (error) {
-            this.diagnostic(String(error));
-          }
-        }
+        await this.creditOutput(
+          files,
+          resultText(block.content),
+          packets,
+          generation,
+        );
+      }
+    }
+  }
+
+  private async creditOutput(
+    files: readonly InstructionFile[],
+    output: string,
+    packets: InstructionPackets,
+    generation: number,
+  ): Promise<void> {
+    for (const file of files) {
+      try {
+        await this.credit(file, output, packets, generation);
+      } catch (error) {
+        this.diagnostic(String(error));
       }
     }
   }

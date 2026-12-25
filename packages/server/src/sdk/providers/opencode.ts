@@ -26,6 +26,7 @@ import type {
   OpenCodeMessageUpdatedEvent,
   OpenCodePermissionAskedEvent,
   OpenCodeQuestionAskedEvent,
+  OpenCodeSSEEvent,
 } from "@yep-anywhere/shared";
 import {
   parseNativeSessionId,
@@ -107,6 +108,15 @@ export interface OpenCodeProviderConfig {
   opencodePath?: string;
   /** Base port to start from (auto-selects if not specified) */
   basePort?: number;
+}
+
+/** One turn's converted events, handed from the SSE drain to the generator. */
+interface OpenCodeTurnBuffer {
+  eventBuffer: SDKMessage[];
+  sseComplete: boolean;
+  postError: Error | null;
+  postSettled: boolean;
+  resolveWaiting: (() => void) | null;
 }
 
 function authorizationHeaders(authorization?: string): Record<string, string> {
@@ -745,6 +755,63 @@ export class OpenCodeProvider implements AgentProvider {
     }
   }
 
+  /** Apply one of this session's live events to the turn that is draining. */
+  private receiveStreamEvent(
+    event: OpenCodeSSEEvent,
+    turn: {
+      runtime: OpenCodeRuntimeState;
+      sessionId: string;
+      streamState: OpenCodeStreamState;
+      state: OpenCodeTurnBuffer;
+      onToolApproval: CanUseTool | undefined;
+      signal: AbortSignal;
+    },
+  ): void {
+    const { runtime, sessionId, streamState, state, onToolApproval, signal } =
+      turn;
+    updateOpenCodeRuntimeEvent(runtime, event);
+    if (event.type === "message.updated") {
+      const messageEvent = event as OpenCodeMessageUpdatedEvent;
+      streamState.messageRolesById.set(
+        messageEvent.properties.info.id,
+        messageEvent.properties.info.role,
+      );
+    }
+
+    // Interactive prompts: route to YA's approval/question UI and POST
+    // the reply back to opencode. Fire-and-forget so the SSE read loop
+    // keeps draining (the tool's own progress/result events follow the
+    // reply). The handlers never throw into the loop.
+    if (event.type === "permission.asked") {
+      void this.handlePermissionAsked(runtime, event, onToolApproval, signal);
+      return;
+    }
+    if (event.type === "question.asked") {
+      void this.handleQuestionAsked(runtime, event, onToolApproval, signal);
+      return;
+    }
+
+    // Convert to SDK messages (a single unified tool part can yield
+    // both a tool_use and a tool_result, so this is an array).
+    const sdkMessages = convertSSEEventToSDKMessage(
+      event,
+      sessionId,
+      streamState,
+    );
+
+    for (const sdkMessage of sdkMessages) {
+      if (sdkMessage.type === "assistant") {
+        if (streamState.usedPostBodyFallback) {
+          continue;
+        }
+        streamState.sawAssistantContent = true;
+      }
+      state.eventBuffer.push(sdkMessage);
+      // Wake up consumer if waiting
+      state.resolveWaiting?.();
+    }
+  }
+
   /**
    * Send a message to OpenCode and stream the response via SSE.
    */
@@ -792,12 +859,12 @@ export class OpenCodeProvider implements AgentProvider {
 
     // Event buffer and signaling for producer/consumer pattern
     // Using an object to avoid TypeScript control flow issues across async boundaries
-    const state = {
-      eventBuffer: [] as SDKMessage[],
+    const state: OpenCodeTurnBuffer = {
+      eventBuffer: [],
       sseComplete: false,
-      postError: null as Error | null,
+      postError: null,
       postSettled: false,
-      resolveWaiting: null as (() => void) | null,
+      resolveWaiting: null,
     };
 
     const eventStream = openOpenCodeEventStream(
@@ -850,57 +917,14 @@ export class OpenCodeProvider implements AgentProvider {
               continue;
             }
 
-            updateOpenCodeRuntimeEvent(runtime, event);
-            if (event.type === "message.updated") {
-              const messageEvent = event as OpenCodeMessageUpdatedEvent;
-              streamState.messageRolesById.set(
-                messageEvent.properties.info.id,
-                messageEvent.properties.info.role,
-              );
-            }
-
-            // Interactive prompts: route to YA's approval/question UI and POST
-            // the reply back to opencode. Fire-and-forget so the SSE read loop
-            // keeps draining (the tool's own progress/result events follow the
-            // reply). The handlers never throw into the loop.
-            if (event.type === "permission.asked") {
-              void this.handlePermissionAsked(
-                runtime,
-                event,
-                onToolApproval,
-                signal,
-              );
-              continue;
-            }
-            if (event.type === "question.asked") {
-              void this.handleQuestionAsked(
-                runtime,
-                event,
-                onToolApproval,
-                signal,
-              );
-              continue;
-            }
-
-            // Convert to SDK messages (a single unified tool part can yield
-            // both a tool_use and a tool_result, so this is an array).
-            const sdkMessages = convertSSEEventToSDKMessage(
-              event,
+            this.receiveStreamEvent(event, {
+              runtime,
               sessionId,
               streamState,
-            );
-
-            for (const sdkMessage of sdkMessages) {
-              if (sdkMessage.type === "assistant") {
-                if (streamState.usedPostBodyFallback) {
-                  continue;
-                }
-                streamState.sawAssistantContent = true;
-              }
-              state.eventBuffer.push(sdkMessage);
-              // Wake up consumer if waiting
-              state.resolveWaiting?.();
-            }
+              state,
+              onToolApproval,
+              signal,
+            });
 
             // Stop on session.idle
             if (event.type === "session.idle") {

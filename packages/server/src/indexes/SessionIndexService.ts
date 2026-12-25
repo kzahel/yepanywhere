@@ -33,6 +33,14 @@ import {
 } from "./cached-summary-projection.js";
 import { handleCodexFileChange } from "./codex-file-change-scope.js";
 import { applyIncrementalDirtyUpdates } from "./incremental-index-validation.js";
+import {
+  type FullValidationCounts,
+  isActive,
+  isCachedInactive,
+  listValidatedFiles,
+  statSessionFiles,
+  validateSharedSession,
+} from "./full-index-validation.js";
 import { removeLegacySummaryFiles } from "./legacy-summary-files.js";
 import {
   CURRENT_VERSION,
@@ -425,62 +433,28 @@ export class SessionIndexService implements ISessionIndexService {
     const summaries: SessionSummary[] = [];
     const seenSessionIds = new Set<string>();
     let indexChanged = false;
-    let statCalls = 0;
-    let parseCalls = 0;
-    let totalFiles = 0;
-    let cacheHits = 0;
-    let cacheMissBytes = 0;
+    // Reported even when validation fails part way.
+    const counts: FullValidationCounts = {
+      statCalls: 0,
+      parseCalls: 0,
+      totalFiles: 0,
+      cacheHits: 0,
+      cacheMissBytes: 0,
+    };
     let largestCacheMisses: SessionIndexLargestCacheMiss[] = [];
     let warmupJobKey: string | null = null;
 
     try {
-      // Enumerate session files — delegate to reader if it supports custom
-      // enumeration (e.g., a shared tree whose session IDs are not file names),
-      // otherwise use default JSONL filename-based discovery.
-      let sessionFiles: {
-        sessionId: string;
-        filePath: string;
-        sharedFilePath?: boolean;
-      }[];
-      if (reader.listSessionFiles) {
-        sessionFiles = await reader.listSessionFiles(sessionDir, options);
-      } else {
-        const files = await fs.readdir(sessionDir);
-        sessionFiles = files
-          .filter((f) => f.endsWith(".jsonl") && !f.startsWith("agent-"))
-          .map((f) => ({
-            sessionId: f.replace(".jsonl", ""),
-            filePath: path.join(sessionDir, f),
-          }));
-      }
-      totalFiles = sessionFiles.length;
+      const sessionFiles = await listValidatedFiles(
+        sessionDir,
+        reader,
+        options,
+      );
+      counts.totalFiles = sessionFiles.length;
 
-      const STAT_BATCH = 100;
-      const allStats: (Stats | null)[] = Array.from({
-        length: sessionFiles.length,
-      });
-      for (let b = 0; b < sessionFiles.length; b += STAT_BATCH) {
-        const end = Math.min(b + STAT_BATCH, sessionFiles.length);
-        const batch = await Promise.all(
-          sessionFiles.slice(b, end).map((f) => {
-            // A shared container file (e.g. a provider database) is not
-            // statted: its mtime/size cannot validate individual sessions.
-            if (f.sharedFilePath) return Promise.resolve(null);
-            statCalls += 1;
-            return fs.stat(f.filePath).catch(() => null);
-          }),
-        );
-        for (let j = 0; j < batch.length; j++) {
-          allStats[b + j] = batch[j] ?? null;
-        }
-      }
+      const allStats = await statSessionFiles(sessionFiles, counts);
 
-      const cacheMisses: {
-        sessionId: string;
-        filePath: string;
-        mtime: number;
-        size: number;
-      }[] = [];
+      const cacheMisses: SessionIndexLargestCacheMiss[] = [];
 
       for (let i = 0; i < sessionFiles.length; i++) {
         const entry = sessionFiles[i];
@@ -489,52 +463,16 @@ export class SessionIndexService implements ISessionIndexService {
         seenSessionIds.add(sessionId);
 
         if (entry.sharedFilePath) {
-          // Validate through the reader's own cheap change check (e.g. a DB
-          // row's updated-time + message count). Stat-based comparison can
-          // never hit for these entries — the container's mtime moves on any
-          // write while the cached mtime/size are row-derived — which made
-          // every full validation re-summarize every DB session.
-          const cachedShared = index.sessions[sessionId];
-          const changed = await reader.getSessionSummaryIfChanged(
+          const shared = await validateSharedSession(
+            index,
             sessionId,
             projectId,
-            cachedShared?.fileMtime ?? -1,
-            cachedShared?.indexedBytes ?? -1,
+            reader,
+            counts,
+            options,
           );
-          if (changed) {
-            parseCalls += 1;
-            index.sessions[sessionId] = toCachedSummary(
-              changed.summary,
-              changed.mtime,
-              changed.size,
-            );
-            indexChanged = true;
-            if (
-              options?.activeAfterMs === undefined ||
-              Date.parse(changed.summary.updatedAt) >= options.activeAfterMs
-            ) {
-              summaries.push(changed.summary);
-            }
-            continue;
-          }
-          if (cachedShared) {
-            cacheHits += 1;
-            if (cachedShared.isEmpty) continue;
-            if (
-              options?.activeAfterMs !== undefined &&
-              Date.parse(cachedShared.updatedAt) < options.activeAfterMs
-            ) {
-              continue;
-            }
-            summaries.push(
-              toSessionSummary(sessionId, cachedShared, projectId),
-            );
-            continue;
-          }
-          // Unknown session that yields no summary (e.g. still empty): cache
-          // the emptiness so later validations stay row-level cheap.
-          index.sessions[sessionId] = toEmptyCachedSummary(-1, -1);
-          indexChanged = true;
+          if (shared.changed) indexChanged = true;
+          if (shared.summary) summaries.push(shared.summary);
           continue;
         }
 
@@ -550,17 +488,11 @@ export class SessionIndexService implements ISessionIndexService {
           cached.fileMtime === mtime &&
           cached.indexedBytes === size
         ) {
-          cacheHits += 1;
-          if (cached.isEmpty) continue;
-          if (
-            options?.activeAfterMs !== undefined &&
-            Date.parse(cached.updatedAt) < options.activeAfterMs
-          ) {
-            continue;
-          }
+          counts.cacheHits += 1;
+          if (cached.isEmpty || isCachedInactive(cached, options)) continue;
           summaries.push(toSessionSummary(sessionId, cached, projectId));
         } else {
-          cacheMissBytes += size;
+          counts.cacheMissBytes += size;
           cacheMisses.push({
             sessionId,
             filePath: entry.filePath,
@@ -592,16 +524,16 @@ export class SessionIndexService implements ISessionIndexService {
         });
         warmupJobKey = job.key;
         this.warmup.updateWarmupJob(job.key, (current) => {
-          current.totalFiles = totalFiles;
-          current.completedFiles = cacheHits;
-          current.cacheHits = cacheHits;
+          current.totalFiles = counts.totalFiles;
+          current.completedFiles = counts.cacheHits;
+          current.cacheHits = counts.cacheHits;
           current.cacheMisses = cacheMisses.length;
-          current.cacheMissBytes = cacheMissBytes;
+          current.cacheMissBytes = counts.cacheMissBytes;
         });
       }
 
       for (const { sessionId, filePath, mtime, size } of cacheMisses) {
-        parseCalls += 1;
+        counts.parseCalls += 1;
         const summary = await this.warmup.enqueueSummaryParse({
           sessionDir,
           projectId,
@@ -615,12 +547,7 @@ export class SessionIndexService implements ISessionIndexService {
           mtime,
         });
         if (summary) {
-          if (
-            options?.activeAfterMs === undefined ||
-            Date.parse(summary.updatedAt) >= options.activeAfterMs
-          ) {
-            summaries.push(summary);
-          }
+          if (isActive(summary, options)) summaries.push(summary);
           index.sessions[sessionId] = toCachedSummary(summary, mtime, size);
           indexChanged = true;
         } else {
@@ -665,12 +592,8 @@ export class SessionIndexService implements ISessionIndexService {
 
       return {
         summaries,
-        statCalls,
-        parseCalls,
-        totalFiles,
-        cacheHits,
+        ...counts,
         cacheMisses: cacheMisses.length,
-        cacheMissBytes,
         largestCacheMisses,
       };
     } catch (error) {
@@ -679,12 +602,8 @@ export class SessionIndexService implements ISessionIndexService {
       }
       return {
         summaries: [],
-        statCalls,
-        parseCalls,
-        totalFiles,
-        cacheHits,
-        cacheMisses: parseCalls,
-        cacheMissBytes,
+        ...counts,
+        cacheMisses: counts.parseCalls,
         largestCacheMisses,
       };
     }

@@ -195,6 +195,60 @@ export function extractCacheMissBillingObservation(
   };
 }
 
+/** Only a human turn's first usage can have waited on an expiring cache. */
+function elapsedForHumanTurn(
+  humanTurnStartedAtMs: number | undefined,
+  lastWarmAtMs: number,
+  firstUsageForHumanTurn: boolean,
+): number | undefined {
+  if (humanTurnStartedAtMs === undefined || lastWarmAtMs <= 0) return undefined;
+  return firstUsageForHumanTurn
+    ? Math.max(0, humanTurnStartedAtMs - lastWarmAtMs)
+    : 0;
+}
+
+/**
+ * A continuing turn is expected to pay for whatever was appended since the
+ * cached prefix — the user's message plus the previous assistant turn and
+ * its tool results. Total prompt growth measures that directly, in the
+ * provider's own tokens, with no tokenizer of our own. A fork's first turn
+ * appends nothing, so its expectation is zero; session boot has no
+ * previous turn to measure, so it has no expectation at all and can never
+ * be flagged.
+ */
+function measureWaste(
+  usage: CacheMissBillingUsage,
+  previousTotalContextTokens: number | undefined,
+  forkExpected: boolean,
+): { expectedNewContentTokens?: number; wastedInputTokens: number } {
+  if (!forkExpected && previousTotalContextTokens === undefined)
+    return { wastedInputTokens: 0 };
+  const expectedNewContentTokens = forkExpected
+    ? 0
+    : Math.max(0, usage.totalContextTokens - (previousTotalContextTokens ?? 0));
+  return {
+    expectedNewContentTokens,
+    wastedInputTokens: Math.max(
+      0,
+      usage.uncachedInputTokens - expectedNewContentTokens,
+    ),
+  };
+}
+
+function cacheMissBillingReason(
+  outcome: CacheMissBillingOutcome,
+  forkExpected: boolean,
+): CacheMissBillingRecord["reason"] {
+  if (forkExpected)
+    return outcome === "expected-cache-hit"
+      ? "fork-prefix-cache-hit"
+      : "fork-prefix-cache-miss";
+  if (outcome === "expected-cache-hit") return "warm-session-cache-hit";
+  return outcome === "expected-cache-expiry"
+    ? "warm-session-cache-expiry"
+    : "warm-session-cache-miss";
+}
+
 export class CacheMissBillingMonitor {
   private readonly processStates = new Map<string, ProcessUsageState>();
 
@@ -314,12 +368,11 @@ export class CacheMissBillingMonitor {
       lastWarmAtMs > 0
         ? Math.max(0, cacheRequestStartedAtMs - lastWarmAtMs)
         : undefined;
-    const elapsedSinceExpectedCacheMs =
-      humanTurnStartedAtMs !== undefined && lastWarmAtMs > 0
-        ? firstUsageForHumanTurn
-          ? Math.max(0, humanTurnStartedAtMs - lastWarmAtMs)
-          : 0
-        : undefined;
+    const elapsedSinceExpectedCacheMs = elapsedForHumanTurn(
+      humanTurnStartedAtMs,
+      lastWarmAtMs,
+      firstUsageForHumanTurn,
+    );
     const warmExpected =
       elapsedSinceWarmObservationMs !== undefined &&
       elapsedSinceWarmObservationMs <= providerFreshWindowMinutes * 60_000;
@@ -341,30 +394,11 @@ export class CacheMissBillingMonitor {
     }
     const expectedCacheSource = forkExpected ? "fork" : "warm-session";
 
-    /**
-     * A continuing turn is expected to pay for whatever was appended since the
-     * cached prefix — the user's message plus the previous assistant turn and
-     * its tool results. Total prompt growth measures that directly, in the
-     * provider's own tokens, with no tokenizer of our own. A fork's first turn
-     * appends nothing, so its expectation is zero; session boot has no
-     * previous turn to measure, so it has no expectation at all and can never
-     * be flagged.
-     */
-    const expectedNewContentTokens = forkExpected
-      ? 0
-      : previousTotalContextTokens === undefined
-        ? undefined
-        : Math.max(
-            0,
-            observation.usage.totalContextTokens - previousTotalContextTokens,
-          );
-    const wastedInputTokens =
-      expectedNewContentTokens === undefined
-        ? 0
-        : Math.max(
-            0,
-            observation.usage.uncachedInputTokens - expectedNewContentTokens,
-          );
+    const { expectedNewContentTokens, wastedInputTokens } = measureWaste(
+      observation.usage,
+      previousTotalContextTokens,
+      forkExpected,
+    );
 
     const expectedInputCost: ExpectedInputCostState = {
       state: forkExpected ? "expected-free" : "expected-new-content",
@@ -412,15 +446,7 @@ export class CacheMissBillingMonitor {
       ...(metadata?.forkedFromSessionId
         ? { forkedFromSessionId: metadata.forkedFromSessionId }
         : {}),
-      reason: forkExpected
-        ? outcome === "expected-cache-hit"
-          ? "fork-prefix-cache-hit"
-          : "fork-prefix-cache-miss"
-        : outcome === "expected-cache-hit"
-          ? "warm-session-cache-hit"
-          : outcome === "expected-cache-expiry"
-            ? "warm-session-cache-expiry"
-            : "warm-session-cache-miss",
+      reason: cacheMissBillingReason(outcome, forkExpected),
       outcome,
       exception,
       ...(observation.messageId ? { messageId: observation.messageId } : {}),

@@ -26,6 +26,7 @@ import type {
 } from "./types.js";
 import { resolveProviderSessionOptions } from "./types.js";
 import type {
+  HostedProviderReattachSpec,
   HostedProviderRuntimeInfo,
   ProviderHostSessionTurnRequest,
   ProviderRuntimeSnapshot,
@@ -42,6 +43,7 @@ import {
 import {
   BOUND_RUNTIME_PROTOCOL_VERSION,
   sameBoundRuntimeIdentity,
+  type BoundRuntimeIdentity,
 } from "./bound-runtime-identity.mjs";
 import {
   getActiveProviderHostId,
@@ -463,6 +465,52 @@ export async function retainProviderRuntimeProcessGroup(
   await requestHost("retainProcessGroup", { processGroupId });
 }
 
+function holdsNativeBinding(
+  runtime: HostedProviderRuntimeInfo,
+  binding: BoundRuntimeIdentity,
+): boolean {
+  return (
+    runtime.workerProtocolVersion === BOUND_RUNTIME_PROTOCOL_VERSION &&
+    runtime.sessionId === binding.sessionId &&
+    runtime.providerSessionId === binding.native.id &&
+    sameBoundRuntimeIdentity(binding, runtime.binding)
+  );
+}
+
+function sameSandbox(
+  retained: HostedProviderReattachSpec,
+  requested: HostedProviderReattachSpec,
+): boolean {
+  if ((retained.sandboxLevel ?? "none") !== (requested.sandboxLevel ?? "none"))
+    return false;
+  return (
+    requested.sandboxLevel !== "project-write" ||
+    retained.sandboxNetworkFirewall === requested.sandboxNetworkFirewall
+  );
+}
+
+/** The launch's agent API as its host can serve it; throws when it cannot. */
+async function hostSupportedAgentApi(
+  agentApi: NonNullable<StartSessionOptions["agentApi"]>,
+  statusForLaunch: () => Promise<Record<string, unknown>>,
+): Promise<NonNullable<StartSessionOptions["agentApi"]>> {
+  const status = await statusForLaunch();
+  if (!providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiRevocation))
+    throw new Error(
+      "Restart the provider host before enabling agent API discovery for this launch",
+    );
+  if (
+    agentApi.management &&
+    !providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiManagement)
+  )
+    throw new Error(
+      "Restart the provider host before enabling agent API session commands for this launch",
+    );
+  return providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiPeers)
+    ? agentApi
+    : { ...agentApi, peerAccess: false, peerGrantId: undefined };
+}
+
 export async function startHostedProviderSession(
   providerName: ProviderName,
   options: StartSessionOptions,
@@ -518,29 +566,11 @@ export async function startHostedProviderSession(
   if (options.agentApi && !agentApiEligible(providerName, options))
     options = { ...options, agentApi: undefined, onAgentApiRead: undefined };
   if (options.agentApi) {
-    const status = await statusForLaunch();
-    if (
-      !providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiRevocation)
-    )
-      throw new Error(
-        "Restart the provider host before enabling agent API discovery for this launch",
-      );
-    if (!providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiPeers))
-      options = {
-        ...options,
-        agentApi: {
-          ...options.agentApi,
-          peerAccess: false,
-          peerGrantId: undefined,
-        },
-      };
-    if (
-      options.agentApi!.management &&
-      !providerHostHasFeature(status, PROVIDER_HOST_FEATURE.agentApiManagement)
-    )
-      throw new Error(
-        "Restart the provider host before enabling agent API session commands for this launch",
-      );
+    const agentApi = await hostSupportedAgentApi(
+      options.agentApi,
+      statusForLaunch,
+    );
+    if (agentApi !== options.agentApi) options = { ...options, agentApi };
   }
   await creation?.authorize();
   options.assertResumeAdmission?.();
@@ -558,14 +588,7 @@ export async function startHostedProviderSession(
     throw new Error(
       "Saved creation owner is unavailable; do not relaunch its initial input",
     );
-  if (
-    runtime &&
-    binding &&
-    (runtime.workerProtocolVersion !== BOUND_RUNTIME_PROTOCOL_VERSION ||
-      runtime.sessionId !== binding.sessionId ||
-      runtime.providerSessionId !== binding.native.id ||
-      !sameBoundRuntimeIdentity(binding, runtime.binding))
-  )
+  if (runtime && binding && !holdsNativeBinding(runtime, binding))
     throw new Error("Retained worker does not match the native binding");
   if (
     runtime &&
@@ -592,14 +615,7 @@ export async function startHostedProviderSession(
       "Retained runtime router binding does not match this session",
     );
   }
-  if (
-    runtime &&
-    ((runtime.reattach.sandboxLevel ?? "none") !==
-      (requestedReattach.sandboxLevel ?? "none") ||
-      (requestedReattach.sandboxLevel === "project-write" &&
-        runtime.reattach.sandboxNetworkFirewall !==
-          requestedReattach.sandboxNetworkFirewall))
-  ) {
+  if (runtime && !sameSandbox(runtime.reattach, requestedReattach)) {
     if (creation || binding || options.retainedRuntimeOnly)
       throw new Error(
         "Retained continuation cannot replace a worker with different sandbox settings",
@@ -624,13 +640,7 @@ export async function startHostedProviderSession(
       reattach: reattachSpec(options),
     });
   }
-  if (
-    binding &&
-    (runtime.workerProtocolVersion !== BOUND_RUNTIME_PROTOCOL_VERSION ||
-      runtime.sessionId !== binding.sessionId ||
-      runtime.providerSessionId !== binding.native.id ||
-      !sameBoundRuntimeIdentity(binding, runtime.binding))
-  )
+  if (binding && !holdsNativeBinding(runtime, binding))
     throw new Error("Provider host did not preserve the native binding");
   options.assertResumeAdmission?.();
   if (creation) {

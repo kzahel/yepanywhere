@@ -1,6 +1,4 @@
-import { PEER_ENVELOPE_VERSION } from "../core-api/http-contracts.js";
 import {
-  PEER_AUTHENTICATION,
   PEER_IDENTITY_PATH,
   PEER_REFRESH_PATH,
   peerRefreshReceipt,
@@ -21,7 +19,6 @@ import { CoreApiError } from "../core-api/errors.js";
 import {
   deriveSecretboxKey,
   deriveTransportKey,
-  decrypt,
 } from "../crypto/nacl-wrapper.js";
 import {
   invitationSchema,
@@ -39,15 +36,12 @@ import type { Operation } from "../core-api/contracts.js";
 import type { PeerAttestation } from "./directory.js";
 import {
   PEER_WIRE_BYTES,
-  PEER_HANDSHAKE_BYTES,
   PEER_CHANNEL_MS,
   PEER_PROTOCOL,
   PEER_REFRESH_PROTOCOL,
   peerChallenge,
   peerVerify,
-  peerServerInfo,
   peerWireRequest,
-  wireBytes,
   awaitPeerWork,
   type PeerChannelBudget,
 } from "./srp-protocol.js";
@@ -58,11 +52,13 @@ import {
   type PeerConnection,
 } from "./srp-client-channel.js";
 
-const routines = new SRPRoutines(new SRPParameters());
-const proofEnvelope = z
-  .object({ nonce: z.string().max(128), ciphertext: z.string().max(4096) })
-  .strict();
+import {
+  openServerInfo,
+  readHandshakeFrame,
+  type PeerHandshakeProtocol,
+} from "./srp-client-handshake.js";
 
+const routines = new SRPRoutines(new SRPParameters());
 /** Demand-driven authenticated channels; never replay a submitted request. */
 export class SrpPeerTransport implements PeerTransport {
   readonly serverId: string;
@@ -271,35 +267,11 @@ export class SrpPeerTransport implements PeerTransport {
           "Peer transport is closed",
           503,
         );
-      if (!privateRequest && this.fingerprint !== fingerprint) {
-        for (const old of this.channels) old.close();
-        this.channels.clear();
-        this.fingerprint = fingerprint;
-      }
-      for (const old of this.liveChannels)
-        if (old.closed) this.liveChannels.delete(old);
-      for (const old of this.channels)
-        if (old.closed) this.channels.delete(old);
-      let channel = privateRequest
-        ? undefined
-        : [...this.channels].find((candidate) => candidate.available);
-      if (!channel) {
-        if (!privateRequest && this.channels.size >= 4)
-          throw new CoreApiError(
-            "command_capacity",
-            "Peer channel pool capacity reached",
-            503,
-          );
-        channel = new PeerClientChannel(
-          this.budget,
-          (setupSignal) => this.connect(invitation, protocol, setupSignal),
-          !privateRequest && this.legacyFingerprint !== fingerprint,
-          this.serverId,
-          this.reuseFingerprint === fingerprint,
-        );
-        this.liveChannels.add(channel);
-        if (!privateRequest) this.channels.add(channel);
-      }
+      if (!privateRequest) this.closeOtherCredentials(fingerprint);
+      this.dropClosedChannels();
+      const channel = privateRequest
+        ? this.openChannel(invitation, protocol, false, false)
+        : this.pooledChannel(invitation, protocol, fingerprint);
       const wire = peerWireRequest.parse(request);
       const reply = await channel
         .request(wire, signal, assertIdentityServiceActive)
@@ -321,13 +293,7 @@ export class SrpPeerTransport implements PeerTransport {
           if (channel.reuseSupported === false)
             this.legacyFingerprint = fingerprint;
           // Only demonstrably unsent work can use a different connection.
-          const single = new PeerClientChannel(
-            this.budget,
-            (setupSignal) => this.connect(invitation, protocol, setupSignal),
-            false,
-            this.serverId,
-          );
-          this.liveChannels.add(single);
+          const single = this.openChannel(invitation, protocol, false, false);
           return single
             .request(wire, signal, assertIdentityServiceActive)
             .finally(() => {
@@ -369,9 +335,66 @@ export class SrpPeerTransport implements PeerTransport {
     }
   }
 
+  /** The pool holds channels of one credential at a time. */
+  private closeOtherCredentials(fingerprint: string): void {
+    if (this.fingerprint === fingerprint) return;
+    for (const old of this.channels) old.close();
+    this.channels.clear();
+    this.fingerprint = fingerprint;
+  }
+
+  private dropClosedChannels(): void {
+    for (const old of this.liveChannels)
+      if (old.closed) this.liveChannels.delete(old);
+    for (const old of this.channels) if (old.closed) this.channels.delete(old);
+  }
+
+  /** An available channel for this credential, or a new one in the pool. */
+  private pooledChannel(
+    invitation: PeerInvitation,
+    protocol: PeerHandshakeProtocol,
+    fingerprint: string,
+  ): PeerClientChannel {
+    const available = [...this.channels].find(
+      (candidate) => candidate.available,
+    );
+    if (available) return available;
+    if (this.channels.size >= 4)
+      throw new CoreApiError(
+        "command_capacity",
+        "Peer channel pool capacity reached",
+        503,
+      );
+    const channel = this.openChannel(
+      invitation,
+      protocol,
+      this.legacyFingerprint !== fingerprint,
+      this.reuseFingerprint === fingerprint,
+    );
+    this.channels.add(channel);
+    return channel;
+  }
+
+  private openChannel(
+    invitation: PeerInvitation,
+    protocol: PeerHandshakeProtocol,
+    negotiateReuse: boolean,
+    reuseKnown: boolean,
+  ): PeerClientChannel {
+    const channel = new PeerClientChannel(
+      this.budget,
+      (setupSignal) => this.connect(invitation, protocol, setupSignal),
+      negotiateReuse,
+      this.serverId,
+      reuseKnown,
+    );
+    this.liveChannels.add(channel);
+    return channel;
+  }
+
   private async connect(
     invitation: PeerInvitation,
-    protocol: typeof PEER_PROTOCOL | typeof PEER_REFRESH_PROTOCOL,
+    protocol: PeerHandshakeProtocol,
     signal: AbortSignal,
   ): Promise<PeerConnection> {
     let releaseHandshake = () => {};
@@ -485,27 +508,7 @@ export class SrpPeerTransport implements PeerTransport {
           }
           processing = true;
           void (async () => {
-            const bytes = wireBytes(data);
-            if (isBinary || bytes.length > PEER_HANDSHAKE_BYTES)
-              throw new CoreApiError(
-                "peer_unsupported",
-                "Invalid peer handshake frame",
-                501,
-              );
-            const value: unknown = JSON.parse(
-              new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-            );
-            if (
-              value &&
-              typeof value === "object" &&
-              "type" in value &&
-              value.type === "srp_error"
-            )
-              throw new CoreApiError(
-                "unauthorized",
-                "Peer authentication failed",
-                401,
-              );
+            const value = readHandshakeFrame(data, isBinary);
             if (phase === "relay") {
               if (isRelayClientError(value))
                 throw new CoreApiError(
@@ -550,46 +553,12 @@ export class SrpPeerTransport implements PeerTransport {
             const base = deriveSecretboxKey(
               new Uint8Array(bigIntToArrayBuffer(step2!.S)),
             );
-            const envelope = proofEnvelope.parse(
-              JSON.parse(verified.serverInfoProof),
-            );
-            const decoded = decrypt(envelope.nonce, envelope.ciphertext, base);
-            if (!decoded)
-              throw new CoreApiError(
-                "peer_identity_mismatch",
-                "Peer server metadata proof failed",
-                502,
-              );
-            const infoValue = JSON.parse(decoded);
-            if (infoValue.envelopeVersion !== PEER_ENVELOPE_VERSION)
-              throw new CoreApiError(
-                "peer_incompatible",
-                `Peer envelope ${infoValue.envelopeVersion ?? "unknown"}; this build requires ${PEER_ENVELOPE_VERSION}`,
-                501,
-              );
-            const info = peerServerInfo.parse(infoValue);
-            if (
-              info.serverId !== this.serverId ||
-              info.credentialId !== invitation.credentialId ||
-              info.generation !== invitation.generation ||
-              info.protocol !== protocol ||
-              (protocol === PEER_REFRESH_PROTOCOL &&
-                info.sourceServerId !== invitation.sourceServerId) ||
-              (protocol === PEER_PROTOCOL &&
-                info.expiresAt !== invitation.expiresAt) ||
-              (invitation.authentication &&
-                info.authentication !== PEER_AUTHENTICATION) ||
-              info.expiresAt <= Date.now() ||
-              (this.identityService
-                ? info.fleet !== 1
-                : info.fleet !== undefined) ||
-              info.transportNonce !== verified.transportNonce
-            )
-              throw new CoreApiError(
-                "peer_identity_mismatch",
-                "Authenticated peer identity does not match the invitation",
-                502,
-              );
+            const info = openServerInfo(verified, base, {
+              serverId: this.serverId,
+              invitation,
+              protocol,
+              fleet: this.identityService !== undefined,
+            });
             key = deriveTransportKey(base, info.transportNonce);
             finish(undefined, {
               ws,

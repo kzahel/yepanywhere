@@ -28,6 +28,92 @@ import { routerAccountSwitchResult } from "./router-account-switch-contracts.js"
 import { supportsAarRouting } from "./selection-contracts.js";
 import { routerTargetFailureCode } from "../services/router-target-resolution.js";
 
+type SessionStart = SessionCommandOwner["start"];
+type CreateRequest = Parameters<SessionStart>[1];
+type CreateReceipt = Parameters<SessionStart>[2];
+type LaunchRejection = Extract<
+  Awaited<ReturnType<SessionStart>>,
+  { rejected: true }
+>;
+type CallerLaunch = { routerBinding?: RouterBindingRef; model?: string };
+
+/**
+ * The model a launch runs and the router binding it takes from its caller,
+ * unless the request names its own router selection or asks for Direct.
+ */
+function callerRouting(
+  request: CreateRequest,
+  receipt: CreateReceipt,
+  explicitRouter: boolean,
+  callerLaunch: (sessionId: string) => CallerLaunch | undefined,
+): LaunchRejection | { routed?: RouterBindingRef; model?: string } {
+  const callerId =
+    receipt.creator.principal.kind === "peer"
+      ? undefined
+      : (receipt.creator.sessionId ?? undefined);
+  const caller =
+    callerId && supportsAarRouting(request.provider)
+      ? callerLaunch(callerId)
+      : undefined;
+  const routed =
+    explicitRouter || request.routing === "direct"
+      ? undefined
+      : caller?.routerBinding;
+  const requested = request.model === "default" ? undefined : request.model;
+  if (!routed) return { model: requested };
+  if (routed.provider !== request.provider) {
+    const binding = routed.poolName
+      ? `The caller uses the "${routed.poolName}" pool for ${routed.provider}.`
+      : `The caller has a ${routed.provider} router binding.`;
+    const routerOption = ` To use the router, specify a ${request.provider} pool (routerPoolId) or account (routerAccountId) and a model.`;
+    return {
+      rejected: true,
+      message: `${binding} To start ${request.provider}, set routing to "direct".${routerOption}`,
+    };
+  }
+  const model = requested ?? caller?.model;
+  if (!model)
+    return {
+      rejected: true,
+      message:
+        "Name a model: a session started from a router session needs one its router account offers.",
+    };
+  return { routed, model };
+}
+
+function launchRouterSelection(
+  request: CreateRequest,
+  explicitRouter: boolean,
+  routed: RouterBindingRef | undefined,
+) {
+  if (explicitRouter)
+    return {
+      routerId: request.routerId,
+      routerPoolId: request.routerPoolId,
+      routerAccountId: request.routerAccountId,
+      routerPolicy: request.routerPolicy,
+      routerClaudeAiConnectors: request.routerClaudeAiConnectors,
+      routerAllowCredits: request.routerAllowCredits,
+      routerSessionSize: request.routerSessionSize,
+    };
+  return routed ? routerSelectionFromBinding(routed) : {};
+}
+
+/**
+ * Typed, so a caller can retry with routerAllowCredits or a routerId without
+ * parsing prose.
+ */
+function routerRejection(error: RouterRefusedBeforeProvider): LaunchRejection {
+  const code =
+    routerTargetFailureCode(error) ??
+    (error.code === "credits-required" ? "credits_required" : undefined);
+  return {
+    rejected: true,
+    message: error.message,
+    ...(code ? { code } : {}),
+  };
+}
+
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
 export function nativeSessionCommandOwner(
   deps: Omit<
@@ -56,9 +142,7 @@ export function nativeSessionCommandOwner(
     approvalAuditEnabled?: () => boolean;
     globalInstructions: () => string | undefined;
     creations?: SessionCreationStore;
-    callerLaunch?: (
-      sessionId: string,
-    ) => { routerBinding?: RouterBindingRef; model?: string } | undefined;
+    callerLaunch?: (sessionId: string) => CallerLaunch | undefined;
     /**
      * Whether a catalog project's directory still exists. The catalog keeps a
      * project while its transcripts remain, after the directory is gone.
@@ -285,41 +369,17 @@ export function nativeSessionCommandOwner(
       const thinking = request.thinking
         ? thinkingOptionToConfig(request.thinking)
         : { thinking: undefined, effort: undefined };
-      const callerId =
-        receipt.creator.principal.kind === "peer"
-          ? undefined
-          : (receipt.creator.sessionId ?? undefined);
-      const caller =
-        callerId && supportsAarRouting(request.provider)
-          ? deps.callerLaunch?.(callerId)
-          : undefined;
       const explicitRouter = Boolean(
         request.routerPoolId || request.routerAccountId,
       );
-      const routed =
-        explicitRouter || request.routing === "direct"
-          ? undefined
-          : caller?.routerBinding;
-      let model = request.model === "default" ? undefined : request.model;
-      if (routed) {
-        if (routed.provider !== request.provider) {
-          const binding = routed.poolName
-            ? `The caller uses the "${routed.poolName}" pool for ${routed.provider}.`
-            : `The caller has a ${routed.provider} router binding.`;
-          const routerOption = ` To use the router, specify a ${request.provider} pool (routerPoolId) or account (routerAccountId) and a model.`;
-          return {
-            rejected: true,
-            message: `${binding} To start ${request.provider}, set routing to "direct".${routerOption}`,
-          };
-        }
-        model ??= caller?.model;
-        if (!model)
-          return {
-            rejected: true,
-            message:
-              "Name a model: a session started from a router session needs one its router account offers.",
-          };
-      }
+      const selection = callerRouting(
+        request,
+        receipt,
+        explicitRouter,
+        (sessionId) => deps.callerLaunch?.(sessionId),
+      );
+      if ("rejected" in selection) return selection;
+      const { routed, model } = selection;
       // A forwarded request must not name files on this server.
       if (
         request.bootInstructions &&
@@ -373,19 +433,7 @@ export function nativeSessionCommandOwner(
             model,
             requestedModel: request.model ?? model,
             ...thinking,
-            ...(explicitRouter
-              ? {
-                  routerId: request.routerId,
-                  routerPoolId: request.routerPoolId,
-                  routerAccountId: request.routerAccountId,
-                  routerPolicy: request.routerPolicy,
-                  routerClaudeAiConnectors: request.routerClaudeAiConnectors,
-                  routerAllowCredits: request.routerAllowCredits,
-                  routerSessionSize: request.routerSessionSize,
-                }
-              : routed
-                ? routerSelectionFromBinding(routed)
-                : {}),
+            ...launchRouterSelection(request, explicitRouter, routed),
             serviceTier: request.serviceTier,
             apiClient: request.apiClient,
             labels: request.labels,
@@ -426,20 +474,8 @@ export function nativeSessionCommandOwner(
       } catch (error) {
         // A router refusal precedes any provider start: a known rejection,
         // not an uncertain launch.
-        if (error instanceof RouterRefusedBeforeProvider) {
-          // Typed, so a caller can retry with routerAllowCredits or a
-          // routerId without parsing prose.
-          const code =
-            routerTargetFailureCode(error) ??
-            (error.code === "credits-required"
-              ? "credits_required"
-              : undefined);
-          return {
-            rejected: true,
-            message: error.message,
-            ...(code ? { code } : {}),
-          };
-        }
+        if (error instanceof RouterRefusedBeforeProvider)
+          return routerRejection(error);
         throw error;
       }
       if ("error" in result) return { rejected: true };

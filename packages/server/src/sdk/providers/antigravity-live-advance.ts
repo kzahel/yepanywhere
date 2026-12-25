@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import {
   ANTIGRAVITY_LOG_HEAD_BYTES,
   ANTIGRAVITY_LOG_RECORD_BYTES,
+  type AntigravityLogRecord,
   decodeAntigravityLogLine,
   parseAntigravityLogHead,
   parseAntigravityLogRecord,
@@ -229,6 +230,56 @@ export async function spanKnown(
   }
 }
 
+/**
+ * The record whose newline is the byte before `z`, each byte read once: chunks
+ * back from `z`, kept, until the newline before it (or the file's start).
+ * Undefined when no record ends there, it is over the window's record limit,
+ * or the owner closed.
+ */
+async function readRecordEndingAt(
+  source: LogSource,
+  z: number,
+  alive: () => boolean,
+): Promise<{ start: number; bytes: Buffer } | undefined> {
+  const pieces: Buffer[] = [];
+  let from = z;
+  let start: number | undefined;
+  // The longest line the window parses, its newline and the one before.
+  const limit = ANTIGRAVITY_LOG_RECORD_BYTES + 2;
+  for (let chunk = FIRST_CHUNK; start === undefined; ) {
+    if (z - from >= limit || !alive()) return undefined;
+    const length = Math.min(chunk, from, limit - (z - from));
+    const piece = await source.read(from - length, length);
+    if (!pieces.length && piece[length - 1] !== 10) return undefined;
+    pieces.unshift(piece);
+    from -= length;
+    const newline = piece.lastIndexOf(
+      10,
+      length - 1 - (pieces.length === 1 ? 1 : 0),
+    );
+    if (newline >= 0) start = from + newline + 1;
+    else if (from === 0) start = 0;
+    chunk = Math.min(chunk * 2, MAX_CHUNK);
+  }
+  if (z - 1 - start > ANTIGRAVITY_LOG_RECORD_BYTES) return undefined;
+  return {
+    start,
+    bytes: Buffer.concat(pieces).subarray(start - from, z - from - 1),
+  };
+}
+
+/** A planner with no calls left to run, or an `ERROR_MESSAGE`. */
+function endsTurn(
+  record: ReturnType<typeof parseAntigravityLogRecord>,
+): record is AntigravityLogRecord {
+  if (!("type" in record)) return false;
+  if (record.type === "ERROR_MESSAGE") return true;
+  return (
+    record.type === "PLANNER_RESPONSE" &&
+    (!record.calls.length || Boolean(record.canceled) || Boolean(record.error))
+  );
+}
+
 /** Checks candidates against one conversation's log. */
 export function antigravitySplitCheck(
   scope: string,
@@ -264,41 +315,17 @@ export function antigravitySplitCheck(
       );
       if (head?.type !== "USER_INPUT") return undefined;
       if (z === 0) return { step: -1, end: 0 };
-      // The record ending at Z, each byte read once: chunks back from Z,
-      // kept, until the newline before it (or the file's start).
-      const pieces: Buffer[] = [];
-      let from = z;
-      let start: number | undefined;
-      // The longest line the window parses, its newline and the one before.
-      const limit = ANTIGRAVITY_LOG_RECORD_BYTES + 2;
-      for (let chunk = FIRST_CHUNK; start === undefined; ) {
-        if (z - from >= limit || !alive()) return undefined;
-        const length = Math.min(chunk, from, limit - (z - from));
-        const piece = await source.read(from - length, length);
-        if (!pieces.length && piece[length - 1] !== 10) return undefined;
-        pieces.unshift(piece);
-        from -= length;
-        const newline = piece.lastIndexOf(
-          10,
-          length - 1 - (pieces.length === 1 ? 1 : 0),
-        );
-        if (newline >= 0) start = from + newline + 1;
-        else if (from === 0) start = 0;
-        chunk = Math.min(chunk * 2, MAX_CHUNK);
-      }
-      if (z - 1 - start > ANTIGRAVITY_LOG_RECORD_BYTES) return undefined;
-      const bytes = Buffer.concat(pieces).subarray(start - from, z - from - 1);
+      const ending = await readRecordEndingAt(source, z, alive);
+      if (!ending) return undefined;
+      const { start, bytes } = ending;
       const decoded = decodeAntigravityLogLine(bytes);
       if (decoded.invalidUtf8 || !decoded.text) return undefined;
       const record = parseAntigravityLogRecord(decoded.text);
-      const terminal =
-        "type" in record &&
-        ((record.type === "PLANNER_RESPONSE" &&
-          (!record.calls.length ||
-            Boolean(record.canceled) ||
-            Boolean(record.error))) ||
-          record.type === "ERROR_MESSAGE");
-      if (!terminal || record.step < boundary.step || head.step <= record.step)
+      if (
+        !endsTurn(record) ||
+        record.step < boundary.step ||
+        head.step <= record.step
+      )
         return undefined;
       next = {
         step: record.step,
