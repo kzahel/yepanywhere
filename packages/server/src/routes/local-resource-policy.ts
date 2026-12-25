@@ -4,7 +4,9 @@ import * as path from "node:path";
 import { normalizeWindowsDrivePathname } from "@yep-anywhere/shared";
 import type { ProjectScanner } from "../projects/scanner.js";
 
-type LocalResourceScanner = Pick<ProjectScanner, "listProjects">;
+/** Policies that only open files, and never discover links, need no retained read. */
+type LocalResourceScanner = Pick<ProjectScanner, "listProjects"> &
+  Partial<Pick<ProjectScanner, "readRetainedProjects">>;
 
 interface LocalResourcePolicyDeps {
   /**
@@ -37,6 +39,8 @@ type LocalResourceDirectoryResult =
   | (LocalResourceFileError & { ok: false });
 
 const MAX_KNOWN_ALLOWED_FILE_PATHS = 512;
+/** How long link discovery may reuse one resolution of the allow-set. */
+const LINK_DISCOVERY_ROOTS_TTL_MS = 5_000;
 
 export const LOCAL_FILE_CONTENT_TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
@@ -152,7 +156,11 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     return resolvedAllowedPaths;
   }
 
-  async function getProjectAllowedPaths(): Promise<string[]> {
+  async function getProjectAllowedPaths(
+    listProjects: (
+      scanner: LocalResourceScanner,
+    ) => Promise<readonly { path: string }[]>,
+  ): Promise<string[]> {
     if (!deps.scanner) {
       return [];
     }
@@ -160,7 +168,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       return [];
     }
 
-    const projects = await deps.scanner.listProjects();
+    const projects = await listProjects(deps.scanner);
     const projectPaths = await Promise.all(
       projects.map(async (project) => {
         try {
@@ -175,13 +183,63 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     );
   }
 
-  async function getAllowedPaths(): Promise<string[]> {
+  async function getAllowedPaths(
+    listProjects: Parameters<typeof getProjectAllowedPaths>[0] = (scanner) =>
+      scanner.listProjects(),
+  ): Promise<string[]> {
     return Array.from(
       new Set([
         ...(await getConfiguredAllowedPaths()),
-        ...(await getProjectAllowedPaths()),
+        ...(await getProjectAllowedPaths(listProjects)),
       ]),
     );
+  }
+
+  let linkDiscoveryRoots: {
+    key: string;
+    paths: Promise<string[]>;
+    /** Set once resolved, so a slow resolution is still shared. */
+    expiresAt: number;
+  } | null = null;
+
+  /**
+   * The allow-set for link discovery only: the projects already known, shared
+   * by the calls of a burst.
+   *
+   * Every session load asks once per text block and shows nothing until all are
+   * answered. `listProjects` waits for the session catalog to reconcile, which
+   * on a loaded host took four minutes after a restart, and each fresh answer
+   * costs a `realpath` per project. A project not known yet only leaves its
+   * paths unlinked. Opening a file must use `getAllowedPaths`' default.
+   */
+  function getLinkDiscoveryRoots(): Promise<string[]> {
+    const key = JSON.stringify([
+      deps.includeProjects?.() ?? true,
+      rawAllowedPaths(),
+    ]);
+    const cached = linkDiscoveryRoots;
+    if (cached?.key === key && Date.now() < cached.expiresAt) {
+      return cached.paths;
+    }
+    const entry = {
+      key,
+      paths: getAllowedPaths(
+        async (scanner) =>
+          (await scanner.readRetainedProjects?.())?.projects ??
+          scanner.listProjects(),
+      ),
+      expiresAt: Number.POSITIVE_INFINITY,
+    };
+    linkDiscoveryRoots = entry;
+    entry.paths.then(
+      () => {
+        entry.expiresAt = Date.now() + LINK_DISCOVERY_ROOTS_TTL_MS;
+      },
+      () => {
+        if (linkDiscoveryRoots === entry) linkDiscoveryRoots = null;
+      },
+    );
+    return entry.paths;
   }
 
   async function resolveAllowedFilePath(
@@ -283,7 +341,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
   async function findAllowedFilePaths(
     filePaths: readonly string[],
   ): Promise<ReadonlySet<string>> {
-    const allowedPaths = await getAllowedPaths();
+    const allowedPaths = await getLinkDiscoveryRoots();
     const results = await Promise.all(
       filePaths.map(async (filePath) => {
         try {

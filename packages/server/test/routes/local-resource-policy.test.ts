@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Project } from "../../src/supervisor/types.js";
 import {
   isPathInsideDirectory,
   isSupportedAbsoluteLocalPath,
@@ -76,5 +77,61 @@ describe("local resource path policy", () => {
         rm(outside, { recursive: true }),
       ]);
     }
+  });
+
+  it("links from the known projects without waiting for discovery", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ya-resource-burst-"));
+    try {
+      const file = path.join(root, "linked.md");
+      await writeFile(file, "linked\n");
+      let includeProjects = true;
+      const projects = [{ path: root } as Project];
+      const readRetainedProjects = vi.fn(async () => ({
+        projects,
+        complete: false,
+        refreshing: true,
+      }));
+      // The session catalog is still reconciling, as after a restart.
+      const discovery = Promise.withResolvers<Project[]>();
+      const listProjects = vi.fn(() => discovery.promise);
+      const policy = createLocalResourcePathPolicy({
+        allowedPaths: [],
+        includeProjects: () => includeProjects,
+        scanner: { listProjects, readRetainedProjects },
+      });
+
+      const burst = await Promise.all(
+        Array.from({ length: 200 }, () => policy.findAllowedFilePaths([file])),
+      );
+      expect(burst.every((found) => found.has(file))).toBe(true);
+      expect(readRetainedProjects).toHaveBeenCalledTimes(1);
+      expect(listProjects).not.toHaveBeenCalled();
+
+      // Opening a file still decides from complete discovery.
+      const opened = policy.resolveAllowedFilePath(file);
+      discovery.resolve([]);
+      expect(await opened).toMatchObject({ ok: false, status: 403 });
+
+      // Narrowing file access applies to the next lookup.
+      includeProjects = false;
+      expect(await policy.findAllowedFilePaths([file])).toEqual(new Set());
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
+  it("retries the known projects after a failed read", async () => {
+    const readRetainedProjects = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("read failed"))
+      .mockResolvedValue({ projects: [], complete: true, refreshing: false });
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      scanner: { listProjects: async () => [], readRetainedProjects },
+    });
+    await expect(policy.findAllowedFilePaths(["/x"])).rejects.toThrow(
+      "read failed",
+    );
+    expect(await policy.findAllowedFilePaths(["/x"])).toEqual(new Set());
   });
 });
