@@ -1,10 +1,11 @@
 import {
   type ProviderName,
   type ThinkingOption,
+  type UrlProjectId,
   isThinkingOption,
   isUrlProjectId,
 } from "@yep-anywhere/shared";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
 import type { SessionMetadataService } from "../metadata/index.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -29,6 +30,7 @@ import {
   type Supervisor,
   ForkSettingsPersistenceError,
 } from "../supervisor/Supervisor.js";
+import type { Message } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import {
   providerResolutionDeps,
@@ -67,6 +69,157 @@ export interface SessionForkRouteClosures {
   successorTarget: ReturnType<typeof createSuccessorProjectGuard>;
 }
 
+interface SessionForkRequest {
+  creationProvenance: unknown;
+  thinking: ThinkingOption | undefined;
+  /** The client named a fork kind or a source message, not a raw cut point. */
+  hasIntentFields: boolean;
+  forkKind: SessionForkKind | undefined;
+  sourceMessageId: string | undefined;
+  upToMessageId: string | undefined;
+}
+
+function isSessionForkKind(value: unknown): value is SessionForkKind {
+  return (
+    value === "clone-latest-complete" ||
+    value === "before-user-turn" ||
+    value === "after-user-turn"
+  );
+}
+
+function parseSessionForkRequest(body: {
+  forkKind?: unknown;
+  sourceMessageId?: unknown;
+  upToMessageId?: unknown;
+  thinking?: unknown;
+  creationProvenance?: unknown;
+}): SessionForkRequest | { error: string } {
+  if (body.thinking !== undefined && !isThinkingOption(body.thinking)) {
+    return { error: "thinking must be off, auto, or on:<effort level>" };
+  }
+  const hasIntentFields =
+    body.forkKind !== undefined || body.sourceMessageId !== undefined;
+  if (hasIntentFields && body.upToMessageId !== undefined) {
+    return {
+      error: "forkKind/sourceMessageId cannot be combined with upToMessageId",
+    };
+  }
+  const forkKind = isSessionForkKind(body.forkKind) ? body.forkKind : undefined;
+  if (hasIntentFields && !forkKind) {
+    return { error: "Invalid forkKind" };
+  }
+  const sourceMessageId =
+    typeof body.sourceMessageId === "string" && body.sourceMessageId.trim()
+      ? body.sourceMessageId.trim()
+      : undefined;
+  if (forkKind && forkKind !== "clone-latest-complete" && !sourceMessageId) {
+    return { error: "sourceMessageId is required" };
+  }
+  if (forkKind === "clone-latest-complete" && sourceMessageId) {
+    return { error: "clone-latest-complete does not accept sourceMessageId" };
+  }
+  return {
+    creationProvenance: body.creationProvenance,
+    thinking: body.thinking,
+    hasIntentFields,
+    forkKind,
+    sourceMessageId,
+    upToMessageId:
+      typeof body.upToMessageId === "string" && body.upToMessageId
+        ? body.upToMessageId
+        : undefined,
+  };
+}
+
+/** The provider cut point beside a named turn of the source session. */
+function resolveTurnForkBoundary(
+  messages: Message[],
+  forkKind: "before-user-turn" | "after-user-turn",
+  sourceMessageId: string,
+  sourceIsBusy: boolean,
+  providerName: ProviderName,
+):
+  | { providerBoundary: ProviderForkBoundary; retainedThroughMessageId: string }
+  | { error: string; status: 400 | 404 | 409 } {
+  const boundary =
+    forkKind === "before-user-turn"
+      ? resolveForkBeforeBoundary(messages, sourceMessageId, providerName)
+      : resolveForkAfterBoundary(
+          messages,
+          sourceMessageId,
+          sourceIsBusy,
+          providerName,
+        );
+  if ("error" in boundary) return boundary;
+  const { providerBoundary, retainedThroughMessageId } = boundary;
+  if (!providerBoundary) {
+    return {
+      error: "Completed turn provider boundary is unavailable",
+      status: 409,
+    };
+  }
+  return { providerBoundary, retainedThroughMessageId };
+}
+
+/** Numbers the fork within its lineage and titles it from its source. */
+async function claimForkTitle(
+  service: SessionMetadataService | undefined,
+  sessionId: string,
+  forkKind: SessionForkKind | undefined,
+  sourceTitles: readonly (string | null | undefined)[],
+) {
+  let baseTitle: string | undefined;
+  for (const title of sourceTitles) {
+    baseTitle ||= normalizeRestartTitleCandidate(title);
+  }
+  const claimed = baseTitle
+    ? await service?.nextForkOrdinal(sessionId)
+    : undefined;
+  return {
+    claimed,
+    forkLineageRootId:
+      claimed?.lineageRootId ??
+      service?.forkLineageRoot(sessionId) ??
+      sessionId,
+    forkTitle: baseTitle
+      ? forkTitleWithOrdinal(
+          baseTitle,
+          claimed?.ordinal ?? 1,
+          forkKind === "clone-latest-complete" ? "Clone" : "Fork",
+        )
+      : undefined,
+  };
+}
+
+function forkFailureResponse(
+  c: Context,
+  error: unknown,
+  projectId: UrlProjectId,
+  hasIntentFields: boolean,
+) {
+  if (error instanceof ForkSettingsPersistenceError)
+    return c.json(
+      { error: error.message, sessionId: error.sessionId, projectId },
+      error.status as 409 | 500,
+    );
+  // A copy of a pinned session that could not keep its account.
+  if (error instanceof RouterUnavailable) {
+    return c.json({ error: error.message }, 409);
+  }
+  const detail =
+    error instanceof Error ? error.message : "Transcript fork failed";
+  return c.json(
+    hasIntentFields
+      ? {
+          error:
+            "No new session was created. The source session is unchanged. Try again after the selected response completes.",
+          detail,
+        }
+      : { error: detail },
+    500,
+  );
+}
+
 /**
  * `POST .../sessions/:sessionId/fork`. Registered at the route's old position
  * in the sessions route factory so route order is unchanged.
@@ -101,13 +254,7 @@ export function registerSessionForkRoute(
       return c.json({ error: "Project not found or path does not exist" }, 404);
     }
 
-    let body: {
-      forkKind?: unknown;
-      sourceMessageId?: unknown;
-      upToMessageId?: unknown;
-      thinking?: unknown;
-      creationProvenance?: unknown;
-    } = {};
+    let body: Parameters<typeof parseSessionForkRequest>[0] = {};
     try {
       const parsed = await c.req.json<unknown>();
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -117,56 +264,11 @@ export function registerSessionForkRoute(
     } catch {
       // Body is optional; full-transcript fork.
     }
-    let forkThinking: ThinkingOption | undefined;
-    if (body.thinking !== undefined) {
-      if (!isThinkingOption(body.thinking)) {
-        return c.json(
-          { error: "thinking must be off, auto, or on:<effort level>" },
-          400,
-        );
-      }
-      forkThinking = body.thinking;
+    const request = parseSessionForkRequest(body);
+    if ("error" in request) {
+      return c.json({ error: request.error }, 400);
     }
-    const hasIntentFields =
-      body.forkKind !== undefined || body.sourceMessageId !== undefined;
-    if (hasIntentFields && body.upToMessageId !== undefined) {
-      return c.json(
-        {
-          error:
-            "forkKind/sourceMessageId cannot be combined with upToMessageId",
-        },
-        400,
-      );
-    }
-    const forkKind =
-      body.forkKind === "clone-latest-complete" ||
-      body.forkKind === "before-user-turn" ||
-      body.forkKind === "after-user-turn"
-        ? (body.forkKind as SessionForkKind)
-        : undefined;
-    if (hasIntentFields && !forkKind) {
-      return c.json({ error: "Invalid forkKind" }, 400);
-    }
-    const sourceMessageId =
-      typeof body.sourceMessageId === "string" && body.sourceMessageId.trim()
-        ? body.sourceMessageId.trim()
-        : undefined;
-    if (
-      (forkKind === "before-user-turn" || forkKind === "after-user-turn") &&
-      !sourceMessageId
-    ) {
-      return c.json({ error: "sourceMessageId is required" }, 400);
-    }
-    if (forkKind === "clone-latest-complete" && sourceMessageId) {
-      return c.json(
-        { error: "clone-latest-complete does not accept sourceMessageId" },
-        400,
-      );
-    }
-    const upToMessageId =
-      typeof body.upToMessageId === "string" && body.upToMessageId
-        ? body.upToMessageId
-        : undefined;
+    const { forkKind, sourceMessageId, upToMessageId } = request;
 
     const metadataProvider = deps.sessionMetadataService?.getProvider(
       sessionId,
@@ -179,7 +281,6 @@ export function registerSessionForkRoute(
       providerResolutionDeps(deps),
       sourceProcess?.provider ?? metadataProvider,
     );
-    const sessionSummary = sessionSummaryResult?.summary ?? null;
     const providerName =
       sourceProcess?.provider ??
       metadataProvider ??
@@ -197,8 +298,6 @@ export function registerSessionForkRoute(
         sourceProcess?.state.type === "in-turn" ||
         sourceProcess?.state.type === "waiting-input",
     );
-    let providerBoundary: ProviderForkBoundary | undefined;
-    let retainedThroughMessageId: string | undefined;
     if (forkKind === "clone-latest-complete" && sourceIsBusy) {
       return c.json(
         {
@@ -208,10 +307,9 @@ export function registerSessionForkRoute(
         409,
       );
     }
-    if (
-      (forkKind === "before-user-turn" || forkKind === "after-user-turn") &&
-      sourceMessageId
-    ) {
+    let providerBoundary: ProviderForkBoundary | undefined;
+    let retainedThroughMessageId: string | undefined;
+    if (forkKind && forkKind !== "clone-latest-complete" && sourceMessageId) {
       const sourceSession = await loadRestartSourceSession(
         project,
         sessionId,
@@ -222,30 +320,17 @@ export function registerSessionForkRoute(
       if (!sourceSession) {
         return c.json({ error: "Source session not found" }, 404);
       }
-      const boundary =
-        forkKind === "before-user-turn"
-          ? resolveForkBeforeBoundary(
-              sourceSession.messages,
-              sourceMessageId,
-              providerName,
-            )
-          : resolveForkAfterBoundary(
-              sourceSession.messages,
-              sourceMessageId,
-              sourceIsBusy,
-              providerName,
-            );
+      const boundary = resolveTurnForkBoundary(
+        sourceSession.messages,
+        forkKind,
+        sourceMessageId,
+        sourceIsBusy,
+        providerName,
+      );
       if ("error" in boundary) {
         return c.json({ error: boundary.error }, boundary.status);
       }
-      if (!boundary.providerBoundary) {
-        return c.json(
-          { error: "Completed turn provider boundary is unavailable" },
-          409,
-        );
-      }
-      providerBoundary = boundary.providerBoundary;
-      retainedThroughMessageId = boundary.retainedThroughMessageId;
+      ({ providerBoundary, retainedThroughMessageId } = boundary);
     }
 
     const originalMetadata =
@@ -254,28 +339,17 @@ export function registerSessionForkRoute(
       originalMetadata,
       project.path,
     );
-    let baseTitle = normalizeRestartTitleCandidate(
-      originalMetadata?.customTitle,
+    const { claimed, forkLineageRootId, forkTitle } = await claimForkTitle(
+      deps.sessionMetadataService,
+      sessionId,
+      forkKind,
+      [originalMetadata?.customTitle, sessionSummaryResult?.summary?.title],
     );
-    if (!baseTitle) {
-      baseTitle = normalizeRestartTitleCandidate(sessionSummary?.title);
-    }
-    const titlePrefix = forkKind === "clone-latest-complete" ? "Clone" : "Fork";
-    const claimed = baseTitle
-      ? await deps.sessionMetadataService?.nextForkOrdinal(sessionId)
-      : undefined;
-    const forkLineageRootId =
-      claimed?.lineageRootId ??
-      deps.sessionMetadataService?.forkLineageRoot(sessionId) ??
-      sessionId;
-    const forkTitle = baseTitle
-      ? forkTitleWithOrdinal(baseTitle, claimed?.ordinal ?? 1, titlePrefix)
-      : undefined;
 
     let fork: Awaited<ReturnType<Supervisor["forkSession"]>>;
     try {
       fork = await deps.supervisor.forkSession({
-        creation: creationForRequest(c, body.creationProvenance),
+        creation: creationForRequest(c, request.creationProvenance),
         sessionId,
         projectPath: forkProjectPath,
         workingProjectId: inheritedWorkingProject(originalMetadata, projectId),
@@ -283,8 +357,8 @@ export function registerSessionForkRoute(
         upToMessageId,
         boundary: providerBoundary,
         title: forkTitle,
-        ...(forkThinking !== undefined
-          ? { launchOverrides: { thinking: forkThinking } }
+        ...(request.thinking !== undefined
+          ? { launchOverrides: { thinking: request.thinking } }
           : {}),
         ...inheritedSandboxSettings(originalMetadata),
       });
@@ -308,33 +382,7 @@ export function registerSessionForkRoute(
         },
         "Transcript fork failed",
       );
-      if (error instanceof ForkSettingsPersistenceError)
-        return c.json(
-          { error: error.message, sessionId: error.sessionId, projectId },
-          error.status as 409 | 500,
-        );
-      // A copy of a pinned session that could not keep its account.
-      if (error instanceof RouterUnavailable) {
-        return c.json({ error: error.message }, 409);
-      }
-      return c.json(
-        hasIntentFields && !(error instanceof ForkSettingsPersistenceError)
-          ? {
-              error:
-                "No new session was created. The source session is unchanged. Try again after the selected response completes.",
-              detail:
-                error instanceof Error
-                  ? error.message
-                  : "Transcript fork failed",
-            }
-          : {
-              error:
-                error instanceof Error
-                  ? error.message
-                  : "Transcript fork failed",
-            },
-        500,
-      );
+      return forkFailureResponse(c, error, projectId, request.hasIntentFields);
     }
 
     void deps.userUsageService?.recordSession(actingUsername(c));

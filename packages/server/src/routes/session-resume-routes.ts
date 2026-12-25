@@ -1,13 +1,19 @@
 import {
   type PermissionRules,
+  type PromptSuggestionMode,
   type ProviderName,
+  type RecapMode,
+  type SessionSandboxLevel,
   isThinkingOption,
   isUrlProjectId,
   isYaSessionId,
 } from "@yep-anywhere/shared";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
-import type { SessionMetadataService } from "../metadata/index.js";
+import type {
+  SessionMetadata,
+  SessionMetadataService,
+} from "../metadata/index.js";
 import { memoryRefusalResponse } from "../middleware/error-handler.js";
 import { missingProjectFolder } from "../projects/launch-project.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -166,6 +172,203 @@ function parseOptionalReactivateSessionBody(
   }
 
   return { body: body as CreateSessionBody };
+}
+
+/** A reactivate body with every field that needs no session checked. */
+function parseReactivateRequest(rawBody: string):
+  | {
+      body: CreateSessionBody;
+      helperSettings: ReturnType<typeof parseHelperSettings>;
+    }
+  | { error: string } {
+  const parsedBody = parseOptionalReactivateSessionBody(rawBody);
+  if ("error" in parsedBody) return parsedBody;
+  const { body } = parsedBody;
+  const modeError = permissionModeError(body.mode);
+  if (modeError) return { error: modeError };
+  const executorError = retiredExecutorError(body.executor);
+  if (executorError) return { error: executorError };
+  const helperSettings = parseHelperSettings(body);
+  if (helperSettings.error) return { error: helperSettings.error };
+  return { body, helperSettings };
+}
+
+/**
+ * What a reactivate request resolves to: the fields it names, over the
+ * session's saved ones for a cold start.
+ */
+interface ReactivationChoices {
+  body: CreateSessionBody;
+  metadata: SessionMetadata | undefined;
+  providerName: ProviderName;
+  requestedModel: string | undefined;
+  /** "default" leaves the model to the provider. */
+  model: string | undefined;
+  /** Settled boundary: named by the request, else saved with the session. */
+  sandbox: {
+    named: boolean;
+    sandboxLevel: SessionSandboxLevel | undefined;
+    sandboxNetworkFirewall: boolean;
+  };
+  recapMode: RecapMode | undefined;
+  recapAfterSeconds: number | undefined;
+  promptSuggestionMode: PromptSuggestionMode | undefined;
+  helperSideModel: string | undefined;
+}
+
+function resolveReactivationChoices(
+  body: CreateSessionBody,
+  helperSettings: ReturnType<typeof parseHelperSettings>,
+  requestedSandbox: {
+    sandboxLevel: SessionSandboxLevel;
+    sandboxNetworkFirewall: boolean;
+  },
+  metadata: SessionMetadata | undefined,
+  providerName: ProviderName,
+): ReactivationChoices {
+  const requestedModel = Object.hasOwn(body, "model")
+    ? body.model
+    : metadata?.requestedModel;
+  const namesSandbox =
+    Object.hasOwn(body, "sandboxLevel") ||
+    Object.hasOwn(body, "sandboxNetworkFirewall");
+  return {
+    body,
+    metadata,
+    providerName,
+    requestedModel,
+    model:
+      requestedModel && requestedModel !== "default"
+        ? requestedModel
+        : undefined,
+    sandbox: namesSandbox
+      ? { named: true, ...requestedSandbox }
+      : {
+          named: false,
+          sandboxLevel: metadata?.sandboxLevel,
+          sandboxNetworkFirewall:
+            metadata?.sandboxLevel === "project-write" &&
+            metadata.sandboxNetworkFirewall !== false,
+        },
+    recapMode: Object.hasOwn(body, "recapMode")
+      ? helperSettings.recapMode
+      : metadata?.recapMode,
+    recapAfterSeconds: Object.hasOwn(body, "recapAfterSeconds")
+      ? helperSettings.recapAfterSeconds
+      : metadata?.recapAfterSeconds,
+    promptSuggestionMode: Object.hasOwn(body, "promptSuggestionMode")
+      ? helperSettings.promptSuggestionMode
+      : metadata?.promptSuggestionMode,
+    helperSideModel: helperSettings.helperSideModel,
+  };
+}
+
+/** Settings that only a request can name; nothing saved stands in for them. */
+function requestOnlySettings({
+  body,
+  helperSideModel,
+}: ReactivationChoices): ModelSettings {
+  return {
+    ...(Object.hasOwn(body, "serviceTier")
+      ? { serviceTier: normalizeOptionalServiceTier(body.serviceTier) }
+      : {}),
+    ...(Object.hasOwn(body, "thinking") ? buildThinkingOptions(body) : {}),
+    ...(Object.hasOwn(body, "permissions")
+      ? { permissions: body.permissions ?? undefined }
+      : {}),
+    ...(Object.hasOwn(body, "helperSideModel") ? { helperSideModel } : {}),
+  };
+}
+
+function reactivationSandboxSettings({
+  sandbox,
+  metadata,
+}: ReactivationChoices): ModelSettings {
+  return {
+    sandboxLevel: sandbox.sandboxLevel,
+    sandboxNetworkFirewall: sandbox.sandboxNetworkFirewall,
+    sandboxStateKey: metadata?.sandboxStateKey,
+  };
+}
+
+/** Every setting a stopped session's new process starts with. */
+function coldReactivationSettings(
+  choices: ReactivationChoices,
+  deps: CompactModelSettingsDeps,
+  globalInstructions: string | undefined,
+): ModelSettings {
+  const { metadata, providerName, requestedModel, sandbox } = choices;
+  return {
+    model: choices.model,
+    requestedModel,
+    ...requestOnlySettings(choices),
+    providerName,
+    executor: metadata?.executor,
+    ...(sandbox.named || sandbox.sandboxLevel === "project-write"
+      ? reactivationSandboxSettings(choices)
+      : {}),
+    globalInstructions,
+    recapAfterSeconds: choices.recapAfterSeconds,
+    recapMode: choices.recapMode,
+    promptSuggestionMode: choices.promptSuggestionMode,
+    ...resolveCompactModelSettings(deps, {
+      provider: providerName,
+      yaModelId: requestedModel,
+    }),
+  };
+}
+
+/** Only the settings the request named, for a process that is already live. */
+function namedReactivationSettings(
+  choices: ReactivationChoices,
+): ModelSettings {
+  const { body } = choices;
+  return {
+    ...(Object.hasOwn(body, "model")
+      ? { model: choices.model, requestedModel: body.model }
+      : {}),
+    ...requestOnlySettings(choices),
+    ...(Object.hasOwn(body, "provider") ? { providerName: body.provider } : {}),
+    ...(choices.sandbox.named ? reactivationSandboxSettings(choices) : {}),
+    ...(Object.hasOwn(body, "recapMode")
+      ? { recapMode: choices.recapMode }
+      : {}),
+    ...(Object.hasOwn(body, "recapAfterSeconds")
+      ? { recapAfterSeconds: choices.recapAfterSeconds }
+      : {}),
+    ...(Object.hasOwn(body, "promptSuggestionMode")
+      ? { promptSuggestionMode: choices.promptSuggestionMode }
+      : {}),
+  };
+}
+
+/** Copies what a limited user's lock replaced into the named overrides. */
+function carryLockedSettings(
+  overrides: ModelSettings,
+  locked: ModelSettings,
+): void {
+  for (const field of [
+    "model",
+    "requestedModel",
+    "thinking",
+    "effort",
+  ] as const) {
+    if (Object.hasOwn(overrides, field)) {
+      (overrides as Record<string, unknown>)[field] = locked[field];
+    }
+  }
+}
+
+function reactivationFailureResponse(c: Context, error: unknown) {
+  if (error instanceof ProviderMemoryCapacityError)
+    return memoryRefusalResponse(error, c);
+  return c.json(
+    {
+      error:
+        error instanceof Error ? error.message : "Failed to reactivate session",
+    },
+    error instanceof SessionConfigurationConflictError ? 409 : 503,
+  );
 }
 
 /** What the resume and reactivate routes read from the sessions route deps. */
@@ -592,23 +795,11 @@ export function registerSessionResumeRoutes(
         return c.json({ error: "Invalid project ID format" }, 400);
       }
 
-      const parsedBody = parseOptionalReactivateSessionBody(await c.req.text());
-      if ("error" in parsedBody) {
-        return c.json({ error: parsedBody.error }, 400);
+      const parsedRequest = parseReactivateRequest(await c.req.text());
+      if ("error" in parsedRequest) {
+        return c.json({ error: parsedRequest.error }, 400);
       }
-      const body = parsedBody.body;
-      const modeError = permissionModeError(body.mode);
-      if (modeError) {
-        return c.json({ error: modeError }, 400);
-      }
-      const executorError = retiredExecutorError(body.executor);
-      if (executorError) {
-        return c.json({ error: executorError }, 400);
-      }
-      const helperSettings = parseHelperSettings(body);
-      if (helperSettings.error) {
-        return c.json({ error: helperSettings.error }, 400);
-      }
+      const { body, helperSettings } = parsedRequest;
       const requestProject = await deps.scanner.getOrCreateProject(
         projectId,
         undefined,
@@ -631,34 +822,19 @@ export function registerSessionResumeRoutes(
       if ("error" in parsedSandbox) {
         return c.json({ error: parsedSandbox.error }, 400);
       }
-      const hasProvider = Object.hasOwn(body, "provider");
-      const hasModel = Object.hasOwn(body, "model");
-      const hasServiceTier = Object.hasOwn(body, "serviceTier");
-      const hasThinking = Object.hasOwn(body, "thinking");
-      const hasSandbox =
-        Object.hasOwn(body, "sandboxLevel") ||
-        Object.hasOwn(body, "sandboxNetworkFirewall");
-      const hasPermissions = Object.hasOwn(body, "permissions");
-      const hasRecapMode = Object.hasOwn(body, "recapMode");
-      const hasRecapAfterSeconds = Object.hasOwn(body, "recapAfterSeconds");
-      const hasPromptSuggestionMode = Object.hasOwn(
-        body,
-        "promptSuggestionMode",
-      );
-      const hasHelperSideModel = Object.hasOwn(body, "helperSideModel");
-
       if (savedProviderUnsupported(deps, sessionId))
         return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
       const existingProcess = deps.supervisor.getProcessForSession?.(sessionId);
+      const namedOrSavedProvider = Object.hasOwn(body, "provider")
+        ? body.provider
+        : (metadata?.provider as ProviderName | undefined);
       const identity = existingProcess
         ? null
         : await continueAfterDeletedClaudeWorktree(
             await resolveExistingSessionIdentity({
               sessionId,
               requestProjectId: projectId,
-              preferredProvider: hasProvider
-                ? body.provider
-                : (metadata?.provider as ProviderName | undefined),
+              preferredProvider: namedOrSavedProvider,
               metadata,
               folderOptional: true,
               scanner: deps.scanner,
@@ -668,103 +844,34 @@ export function registerSessionResumeRoutes(
       if (!existingProcess && !identity) {
         return c.json({ error: "Session not found" }, 404);
       }
-      let providerName = hasProvider
-        ? body.provider
-        : (metadata?.provider as ProviderName | undefined);
-      if (!providerName) {
-        providerName = existingProcess?.provider ?? identity?.provider;
-      }
+      const providerName =
+        namedOrSavedProvider ||
+        (existingProcess?.provider ?? identity?.provider);
       if (!providerName) {
         return c.json({ error: "Session provider not found" }, 404);
       }
-      const requestedModel = hasModel ? body.model : metadata?.requestedModel;
-      const model =
-        requestedModel && requestedModel !== "default"
-          ? requestedModel
-          : undefined;
-      const serviceTier = normalizeOptionalServiceTier(body.serviceTier);
-      const thinkingOptions = hasThinking
-        ? buildThinkingOptions(body)
-        : undefined;
-      const sandboxLevel = hasSandbox
-        ? parsedSandbox.sandboxLevel
-        : metadata?.sandboxLevel;
-      const sandboxNetworkFirewall = hasSandbox
-        ? parsedSandbox.sandboxNetworkFirewall
-        : metadata?.sandboxLevel === "project-write" &&
-          metadata.sandboxNetworkFirewall !== false;
-      const recapMode = hasRecapMode
-        ? helperSettings.recapMode
-        : metadata?.recapMode;
-      const recapAfterSeconds = hasRecapAfterSeconds
-        ? helperSettings.recapAfterSeconds
-        : metadata?.recapAfterSeconds;
-      const promptSuggestionMode = hasPromptSuggestionMode
-        ? helperSettings.promptSuggestionMode
-        : metadata?.promptSuggestionMode;
+      const choices = resolveReactivationChoices(
+        body,
+        helperSettings,
+        parsedSandbox,
+        metadata,
+        providerName,
+      );
+      const { sandboxLevel } = choices.sandbox;
       const sandboxSettingsError = getSessionSandboxSettingsError(
         sandboxLevel,
-        recapMode,
+        choices.recapMode,
       );
       if (sandboxSettingsError) {
         return c.json({ error: sandboxSettingsError }, 400);
       }
 
-      const coldSettings: ModelSettings = {
-        model,
-        requestedModel,
-        ...(hasServiceTier ? { serviceTier } : {}),
-        ...thinkingOptions,
-        providerName,
-        executor: metadata?.executor,
-        ...(hasPermissions
-          ? { permissions: body.permissions ?? undefined }
-          : {}),
-        ...(hasSandbox || sandboxLevel === "project-write"
-          ? {
-              sandboxLevel,
-              sandboxNetworkFirewall,
-              sandboxStateKey: metadata?.sandboxStateKey,
-            }
-          : {}),
-        globalInstructions: getGlobalInstructions(),
-        recapAfterSeconds,
-        recapMode,
-        promptSuggestionMode,
-        ...(hasHelperSideModel
-          ? { helperSideModel: helperSettings.helperSideModel }
-          : {}),
-        ...resolveCompactModelSettings(deps, {
-          provider: providerName,
-          yaModelId: requestedModel,
-        }),
-      };
-      const overrideModelSettings: ModelSettings = {
-        ...(hasModel ? { model, requestedModel: body.model } : {}),
-        ...(hasServiceTier ? { serviceTier } : {}),
-        ...thinkingOptions,
-        ...(hasProvider ? { providerName: body.provider } : {}),
-        ...(hasPermissions
-          ? { permissions: body.permissions ?? undefined }
-          : {}),
-        ...(hasSandbox
-          ? {
-              sandboxLevel: parsedSandbox.sandboxLevel,
-              sandboxNetworkFirewall: parsedSandbox.sandboxNetworkFirewall,
-              sandboxStateKey: metadata?.sandboxStateKey,
-            }
-          : {}),
-        ...(hasRecapMode ? { recapMode: helperSettings.recapMode } : {}),
-        ...(hasRecapAfterSeconds
-          ? { recapAfterSeconds: helperSettings.recapAfterSeconds }
-          : {}),
-        ...(hasPromptSuggestionMode
-          ? { promptSuggestionMode: helperSettings.promptSuggestionMode }
-          : {}),
-        ...(hasHelperSideModel
-          ? { helperSideModel: helperSettings.helperSideModel }
-          : {}),
-      };
+      const coldSettings = coldReactivationSettings(
+        choices,
+        deps,
+        getGlobalInstructions(),
+      );
+      const overrideModelSettings = namedReactivationSettings(choices);
       // A limited user reactivates only a sandboxed session, on this host,
       // inside their lock (topics/limited-users.md § Delivery v1). The cold
       // settings already carry every override the body named, so checking
@@ -774,17 +881,7 @@ export function registerSessionResumeRoutes(
         return c.json({ error: limitedReactivate.error }, 403);
       }
       if (limitedReactivate.kind === "applied") {
-        for (const field of [
-          "model",
-          "requestedModel",
-          "thinking",
-          "effort",
-        ] as const) {
-          if (Object.hasOwn(overrideModelSettings, field)) {
-            (overrideModelSettings as Record<string, unknown>)[field] =
-              coldSettings[field];
-          }
-        }
+        carryLockedSettings(overrideModelSettings, coldSettings);
       }
       const requestedOverrides: SessionReactivationOverrides = {
         ...(Object.hasOwn(body, "mode") && body.mode !== undefined
@@ -795,14 +892,12 @@ export function registerSessionResumeRoutes(
           : {}),
       };
       const reactivationProjectPath =
-        sandboxLevel === "project-write"
-          ? (metadata?.sandboxProjectPath ??
-            existingProcess?.projectPath ??
-            identity?.workingProject.path ??
-            requestProject.path)
-          : (existingProcess?.projectPath ??
-            identity?.workingProject.path ??
-            requestProject.path);
+        (sandboxLevel === "project-write"
+          ? metadata?.sandboxProjectPath
+          : undefined) ??
+        existingProcess?.projectPath ??
+        identity?.workingProject.path ??
+        requestProject.path;
       // Waking a stopped session starts a new process, which needs its folder.
       const missingFolder = existingProcess
         ? undefined
@@ -831,17 +926,7 @@ export function registerSessionResumeRoutes(
           },
         );
       } catch (error) {
-        if (error instanceof ProviderMemoryCapacityError)
-          return memoryRefusalResponse(error, c);
-        return c.json(
-          {
-            error:
-              error instanceof Error
-                ? error.message
-                : "Failed to reactivate session",
-          },
-          error instanceof SessionConfigurationConflictError ? 409 : 503,
-        );
+        return reactivationFailureResponse(c, error);
       } finally {
         release?.();
       }
