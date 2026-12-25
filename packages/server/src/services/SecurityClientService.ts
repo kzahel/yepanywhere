@@ -1,26 +1,13 @@
-import {
-  createHash,
-  createPublicKey,
-  randomUUID,
-  verify as verifySignature,
-  type KeyObject,
-} from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
-  AndroidSecurityClientDescriptorSchema,
-  DesktopSecurityClientDescriptorSchema,
-  IosSecurityClientDescriptorSchema,
   SECURITY_CLIENT_KEY_PROTOCOL,
   SECURITY_CLIENT_MAX_OBSERVATIONS,
   SECURITY_CLIENT_REGISTER_ROUTE,
   SECURITY_EVENT_ANCHOR_RETENTION_MS,
   SECURITY_EVENT_MAX_ENTRIES,
   SECURITY_EVENT_MAX_FAILURE_ENTRIES,
-  SecurityClientDescriptorSchema,
-  SecurityClientKindSchema,
-  WebSecurityClientDescriptorSchema,
-  buildSecurityClientProofTranscript,
   canonicalizeSecurityClientProofBody,
   securityClientCheckInProofBody,
   securityClientCheckInRoute,
@@ -31,14 +18,11 @@ import {
   type RegisterSecurityClientRequest,
   type SecurityClientAuditEvent,
   type SecurityClientDescriptor,
-  type SecurityClientKind,
-  type SecurityClientProofSummary,
   type SecurityClientResponse,
   type SecurityClientSummary,
   type SecurityEvent,
   type SecurityEventClientSnapshot,
   type PutNativePushSubscriptionRequest,
-  type SecurityClientPublicPushState,
 } from "@yep-anywhere/shared";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import type { AuthenticatedSrpTransportContext } from "../middleware/authenticated-transport.js";
@@ -49,125 +33,28 @@ import type {
 import type { PushService } from "../push/PushService.js";
 import type { BrowserProfileService } from "./BrowserProfileService.js";
 import type { ConnectedBrowsersService } from "./ConnectedBrowsersService.js";
+import {
+  importP256PublicKey,
+  sha256Base64Url,
+  verifyProof,
+} from "./securityClientContinuityProof.js";
+import { SecurityClientServiceError } from "./securityClientServiceError.js";
+import {
+  MAX_CLIENT_RECORDS,
+  descriptorMatchesKind,
+  emptyState,
+  parseState,
+  securityEventIsFailure,
+  type StoredNativePushSubscription,
+  type StoredSecurityClient,
+} from "./securityClientState.js";
 import { enforceOwnerReadWriteFilePermissions } from "../utils/filePermissions.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
-const CURRENT_VERSION = 1;
-const MAX_CLIENT_RECORDS = 200;
+export { SecurityClientServiceError, type StoredNativePushSubscription };
+
 const FAILURE_COALESCE_MS = 15 * 60 * 1000;
 const LEGACY_WEB_CLIENT_PREFIX = "legacy-web:";
-
-type SecurityClientServiceErrorCode =
-  | "security_client_unknown"
-  | "security_client_revoked"
-  | "security_client_request_conflict"
-  | "security_client_audit_capacity"
-  | "security_client_proof_invalid"
-  | "security_client_transport_required"
-  | "security_client_connection_bound";
-
-export class SecurityClientServiceError extends Error {
-  constructor(
-    readonly code: SecurityClientServiceErrorCode,
-    readonly status: 400 | 404 | 409 | 410,
-    message: string,
-  ) {
-    super(message);
-    this.name = "SecurityClientServiceError";
-  }
-}
-
-interface StoredContinuityProof extends SecurityClientProofSummary {
-  type: "continuity-key";
-  protocol: typeof SECURITY_CLIENT_KEY_PROTOCOL;
-  publicKeySpki: string;
-}
-
-interface StoredSecurityClient {
-  clientId: string;
-  username: string;
-  kind: SecurityClientKind;
-  reportedLabel: string;
-  ownerLabel?: string;
-  descriptorVersion: number;
-  descriptor: SecurityClientDescriptor;
-  descriptorDigest: string;
-  proofs: StoredContinuityProof[];
-  createdAt: string;
-  lastSeenAt: string;
-  descriptorUpdatedAt: string;
-  revokedAt?: string;
-  lastAuthenticationMethod?: "srp-full" | "srp-resume";
-  lastTransport?: "direct" | "relay";
-  lastPeerAddress?: string;
-  events: SecurityClientAuditEvent[];
-  nativePush?: StoredNativePushSubscription;
-}
-
-/** Private owner-only state; sendSecret must never enter a public projection. */
-export interface StoredNativePushSubscription
-  extends SecurityClientPublicPushState {
-  enabled: true;
-  brokerUrl: string;
-  subscriptionId: string;
-  sendSecret: string;
-  privacyMode: "generic";
-  updatedAt: string;
-  destinations?: { sessionId: string; projectId: string }[];
-}
-
-function isStoredNativePush(
-  value: unknown,
-): value is StoredNativePushSubscription {
-  if (!isRecord(value)) return false;
-  if (
-    value.enabled !== true ||
-    value.privacyMode !== "generic" ||
-    typeof value.brokerUrl !== "string" ||
-    !/^[A-Za-z0-9_-]{22}$/.test(String(value.subscriptionId)) ||
-    !/^[A-Za-z0-9_-]{43}$/.test(String(value.sendSecret)) ||
-    !isIsoTimestamp(value.updatedAt)
-  )
-    return false;
-  try {
-    const url = new URL(value.brokerUrl);
-    return (
-      url.protocol === "https:" &&
-      url.origin === value.brokerUrl &&
-      ["lastTestAt", "lastDeliveryAt", "lastFailureAt"].every(
-        (key) => value[key] === undefined || isIsoTimestamp(value[key]),
-      ) &&
-      (value.destinations === undefined ||
-        (Array.isArray(value.destinations) &&
-          value.destinations.length <= 64 &&
-          value.destinations.every(
-            (row) =>
-              isRecord(row) &&
-              typeof row.sessionId === "string" &&
-              typeof row.projectId === "string" &&
-              /^[A-Za-z0-9_-]{1,128}$/.test(row.sessionId) &&
-              /^[A-Za-z0-9_-]{1,2048}$/.test(row.projectId),
-          )))
-    );
-  } catch {
-    return false;
-  }
-}
-
-interface RegistrationIndexEntry {
-  clientId: string;
-  keyFingerprint: string;
-  bodyDigest: string;
-}
-
-interface PersistedSecurityClientState {
-  version: number;
-  clients: Record<string, StoredSecurityClient>;
-  registrationRequests: Record<string, RegistrationIndexEntry>;
-  legacyOwnerLabels: Record<string, string>;
-  revokedLegacyBrowserProfiles: Record<string, string>;
-  securityEvents: SecurityEvent[];
-}
 
 interface ActiveConnectionBinding {
   clientId: string;
@@ -200,276 +87,6 @@ export interface SrpAuditFacts {
   sessionId?: string;
   transport: "direct" | "relay";
   peerAddress?: string;
-}
-
-function emptyState(): PersistedSecurityClientState {
-  return {
-    version: CURRENT_VERSION,
-    clients: {},
-    registrationRequests: {},
-    legacyOwnerLabels: {},
-    revokedLegacyBrowserProfiles: {},
-    securityEvents: [],
-  };
-}
-
-function sha256Base64Url(value: string | Uint8Array): string {
-  return createHash("sha256").update(value).digest("base64url");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isIsoTimestamp(value: unknown): value is string {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
-}
-
-function isStoredProof(value: unknown): value is StoredContinuityProof {
-  if (!isRecord(value)) return false;
-  if (
-    typeof value.proofId !== "string" ||
-    value.type !== "continuity-key" ||
-    value.protocol !== SECURITY_CLIENT_KEY_PROTOCOL ||
-    !["active", "retired", "revoked"].includes(String(value.status)) ||
-    ![
-      "authenticated-session",
-      "client-key-verified",
-      "hardware-attested",
-      "platform-attested",
-    ].includes(String(value.assurance)) ||
-    typeof value.publicKeySpki !== "string" ||
-    !/^[A-Za-z0-9_-]{43}$/.test(String(value.keyFingerprint)) ||
-    !isIsoTimestamp(value.addedAt) ||
-    (value.lastVerifiedAt !== undefined &&
-      !isIsoTimestamp(value.lastVerifiedAt))
-  ) {
-    return false;
-  }
-  try {
-    return (
-      importP256PublicKey(value.publicKeySpki).fingerprint ===
-      value.keyFingerprint
-    );
-  } catch {
-    return false;
-  }
-}
-
-function isClientAuditEvent(value: unknown): value is SecurityClientAuditEvent {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.eventId === "string" &&
-    [
-      "registered",
-      "checked-in",
-      "descriptor-changed",
-      "owner-label-changed",
-      "continuity-proof-failed",
-      "push-enabled",
-      "push-disabled",
-      "push-tested",
-      "push-delivered",
-      "push-failed",
-      "resume-session-evicted",
-      "revoked",
-    ].includes(String(value.type)) &&
-    isIsoTimestamp(value.timestamp)
-  );
-}
-
-function isSecurityEvent(value: unknown): value is SecurityEvent {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.eventId === "string" &&
-    [
-      "client-registered",
-      "client-owner-label-changed",
-      "client-revoked",
-      "client-pruned",
-      "srp-full-succeeded",
-      "srp-full-failed",
-      "continuity-proof-failed",
-      "resume-session-evicted",
-    ].includes(String(value.type)) &&
-    isIsoTimestamp(value.timestamp)
-  );
-}
-
-function isStoredClient(value: unknown): value is StoredSecurityClient {
-  if (!isRecord(value)) return false;
-  const kind = SecurityClientKindSchema.safeParse(value.kind);
-  const descriptor = SecurityClientDescriptorSchema.safeParse(value.descriptor);
-  return (
-    typeof value.clientId === "string" &&
-    typeof value.username === "string" &&
-    kind.success &&
-    typeof value.reportedLabel === "string" &&
-    value.descriptorVersion === 1 &&
-    descriptor.success &&
-    descriptorMatchesKind(kind.data, descriptor.data) &&
-    typeof value.descriptorDigest === "string" &&
-    Array.isArray(value.proofs) &&
-    value.proofs.length > 0 &&
-    value.proofs.every(isStoredProof) &&
-    isIsoTimestamp(value.createdAt) &&
-    isIsoTimestamp(value.lastSeenAt) &&
-    isIsoTimestamp(value.descriptorUpdatedAt) &&
-    (value.revokedAt === undefined || isIsoTimestamp(value.revokedAt)) &&
-    Array.isArray(value.events) &&
-    value.events.length <= SECURITY_CLIENT_MAX_OBSERVATIONS &&
-    value.events.every(isClientAuditEvent) &&
-    (value.nativePush === undefined || isStoredNativePush(value.nativePush))
-  );
-}
-
-function isRegistrationIndexEntry(
-  value: unknown,
-): value is RegistrationIndexEntry {
-  return (
-    isRecord(value) &&
-    typeof value.clientId === "string" &&
-    /^[A-Za-z0-9_-]{43}$/.test(String(value.keyFingerprint)) &&
-    /^[A-Za-z0-9_-]{43}$/.test(String(value.bodyDigest))
-  );
-}
-
-function isString(value: unknown): value is string {
-  return typeof value === "string";
-}
-
-function isBoundedRecordOf<Entry>(
-  record: unknown,
-  isEntry: (value: unknown) => value is Entry,
-): record is Record<string, Entry> {
-  if (!isRecord(record)) return false;
-  const entries = Object.values(record);
-  return entries.length <= MAX_CLIENT_RECORDS && entries.every(isEntry);
-}
-
-function parseState(value: unknown): PersistedSecurityClientState | null {
-  if (!isRecord(value) || value.version !== CURRENT_VERSION) return null;
-  const {
-    clients,
-    registrationRequests,
-    legacyOwnerLabels,
-    revokedLegacyBrowserProfiles,
-    securityEvents,
-  } = value;
-  if (
-    !isBoundedRecordOf(clients, isStoredClient) ||
-    !isBoundedRecordOf(registrationRequests, isRegistrationIndexEntry) ||
-    !isBoundedRecordOf(legacyOwnerLabels, isString) ||
-    !isBoundedRecordOf(revokedLegacyBrowserProfiles, isIsoTimestamp) ||
-    !Array.isArray(securityEvents) ||
-    securityEvents.length > SECURITY_EVENT_MAX_ENTRIES ||
-    !securityEvents.every(isSecurityEvent) ||
-    securityEvents.filter(securityEventIsFailure).length >
-      SECURITY_EVENT_MAX_FAILURE_ENTRIES
-  ) {
-    return null;
-  }
-  for (const entry of Object.values(registrationRequests)) {
-    const client = clients[entry.clientId];
-    if (
-      !client?.proofs.some(
-        (proof) => proof.keyFingerprint === entry.keyFingerprint,
-      )
-    ) {
-      return null;
-    }
-  }
-  return {
-    ...value,
-    version: CURRENT_VERSION,
-    clients,
-    registrationRequests,
-    legacyOwnerLabels,
-    revokedLegacyBrowserProfiles,
-    securityEvents,
-  };
-}
-
-function descriptorMatchesKind(
-  kind: SecurityClientKind,
-  descriptor: SecurityClientDescriptor,
-): boolean {
-  switch (kind) {
-    case "android-native":
-      return AndroidSecurityClientDescriptorSchema.safeParse(descriptor)
-        .success;
-    case "web":
-      return WebSecurityClientDescriptorSchema.safeParse(descriptor).success;
-    case "desktop-macos":
-    case "desktop-windows":
-    case "desktop-linux":
-      return DesktopSecurityClientDescriptorSchema.safeParse(descriptor)
-        .success;
-    case "ios-native":
-      return IosSecurityClientDescriptorSchema.safeParse(descriptor).success;
-  }
-}
-
-function importP256PublicKey(publicKeySpki: string): {
-  key: KeyObject;
-  fingerprint: string;
-} {
-  try {
-    const der = Buffer.from(publicKeySpki, "base64url");
-    const key = createPublicKey({ key: der, format: "der", type: "spki" });
-    if (
-      key.asymmetricKeyType !== "ec" ||
-      key.asymmetricKeyDetails?.namedCurve !== "prime256v1"
-    ) {
-      throw new Error("Expected a P-256 public key");
-    }
-    const normalized = key.export({ format: "der", type: "spki" });
-    return {
-      key,
-      fingerprint: sha256Base64Url(normalized),
-    };
-  } catch {
-    throw new SecurityClientServiceError(
-      "security_client_proof_invalid",
-      400,
-      "Invalid P-256 public key",
-    );
-  }
-}
-
-function verifyProof(params: {
-  key: KeyObject;
-  signature: string;
-  operation: "register" | "check-in";
-  route: string;
-  subjectId: string;
-  bodyDigest: Uint8Array;
-  transport: AuthenticatedSrpTransportContext;
-}): boolean {
-  try {
-    const transcript = buildSecurityClientProofTranscript({
-      operation: params.operation,
-      route: params.route,
-      sessionId: params.transport.sessionId,
-      transportNonce: params.transport.transportNonce,
-      subjectId: params.subjectId,
-      bodyDigest: params.bodyDigest,
-    });
-    return verifySignature(
-      "sha256",
-      transcript,
-      { key: params.key, dsaEncoding: "der" },
-      Buffer.from(params.signature, "base64url"),
-    );
-  } catch {
-    return false;
-  }
-}
-
-function securityEventIsFailure(event: SecurityEvent): boolean {
-  return (
-    event.type === "srp-full-failed" || event.type === "continuity-proof-failed"
-  );
 }
 
 function securityEventIsProtectedAnchor(event: SecurityEvent): boolean {
