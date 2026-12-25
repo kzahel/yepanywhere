@@ -184,6 +184,27 @@ it("lists sessions the boss created, until the user takes one off", async () => 
   expect(send("boss", "hi")).toBe("hi");
 });
 
+it("records what a boss creates as members, saying nothing to it", async () => {
+  await bosses.makeBoss("boss");
+  send("boss", "hi");
+  created = { boss: ["worker"], other: ["unrelated"] };
+  settings = { enabled: false };
+  await bosses.recordCreated();
+  expect(metadata.getMetadata("worker")?.projectBoss).toBeUndefined();
+  settings = { enabled: true };
+  await bosses.recordCreated();
+  expect(metadata.getMetadata("worker")?.projectBoss).toEqual({
+    role: "member",
+    projectId: project,
+  });
+  expect(metadata.getMetadata("unrelated")?.projectBoss).toBeUndefined();
+  expect(send("boss", "hi")).toBe("hi");
+  // Taken off, it is not recorded again.
+  await bosses.end("worker");
+  await bosses.recordCreated();
+  expect((await bosses.roster()).members).toEqual([]);
+});
+
 it("turns a typed /boss into a boss session, for the superuser only", async () => {
   expect(send("a", "/boss tidy up", { metadata: { sentByUser: "x" } })).toBe(
     "/boss tidy up",

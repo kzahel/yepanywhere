@@ -1336,7 +1336,9 @@ function SessionListItemRow({
           createdChildren={outlinedChildren}
           activeNestedSessionId={activeNestedSessionId}
           activeProviderChildId={activeProviderChildId}
-          label={childrenSummary.listLabel}
+          label={
+            folder ? childrenSummary.nativeLabel : childrenSummary.listLabel
+          }
           onClearPreview={clearPreview}
           onNavigate={onNavigate}
           onSessionNavigate={onSessionNavigate}

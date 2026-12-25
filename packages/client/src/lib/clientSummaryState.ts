@@ -1084,7 +1084,9 @@ export function applySessionCollectionMetadataChanged(
       isStarred: event.starred,
       sidebarCategory: event.sidebarCategory,
       projectBossRole:
-        event.projectBoss?.role === "removed" ? null : event.projectBoss?.role,
+        event.projectBoss === null || event.projectBoss?.role === "removed"
+          ? null
+          : event.projectBoss?.role,
       ...sessionRelationMetadataFields(event),
       creationProvenance: event.creationProvenance,
       clearloop: event.clearloop,

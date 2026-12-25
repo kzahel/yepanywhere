@@ -124,5 +124,8 @@ export function createProjectBossService(
   deps.settings?.onSettingsChanged(({ projectBoss }) => {
     if (!projectBoss?.enabled) bosses.turnedOff();
   });
+  deps.eventBus?.subscribe((event) => {
+    if (event.type === "session-created") void bosses.recordCreated();
+  });
   return bosses;
 }

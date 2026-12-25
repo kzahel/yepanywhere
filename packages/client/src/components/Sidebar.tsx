@@ -62,6 +62,8 @@ import {
   saveSidebarSectionExpansion,
   type SidebarSectionKey,
 } from "./sidebarSectionExpansion";
+import { useSessionRecordsById } from "../lib/clientSummaryStore";
+import { sessionCollectionRecordToGlobalSessionItem } from "../lib/sessionCollectionRecords";
 import { getSessionDisplayTitle } from "../utils";
 import {
   BOSS_MEMBERS_PREFIX,
@@ -231,6 +233,8 @@ export function Sidebar({
     return result;
   }, [bosses, bossMembers]);
 
+  const bossRecords = useSessionRecordsById(bossOf);
+
   // A limited user sees only their own sessions; grouping them under their
   // own name would just rename Last 24 Hours.
   const orderedSessions = useSidebarSessionOrder(
@@ -239,10 +243,13 @@ export function Sidebar({
     sidebarCategoriesSupported ? categorizedSessionRecords : EMPTY_RECORDS,
     sidebarCategoriesSupported && !isLimitedUser,
     bossOf,
+    bossRecords,
   );
 
-  // A boss is listed however far back its row is.
-  const bossRowMissing = orderedSessions.bosses.length < bosses.length;
+  // A boss, and what is under it, is listed however far back its row is.
+  const bossRowMissing =
+    bossRecords.filter(sessionCollectionRecordToGlobalSessionItem).length <
+    bossOf.size;
   // biome-ignore lint/correctness/useExhaustiveDependencies: New records without the row ask for the page after them.
   useEffect(() => {
     if (bossRowMissing && hasMoreCategorizedSessions)

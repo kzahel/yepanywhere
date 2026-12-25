@@ -219,8 +219,8 @@ not close restart, all-consumer memory or transcript-rendering targets.
 `GET /api/sessions/sidebar` returns bounded recent, starred and categorized
 windows from the same retained SQL owner. The categorized window, like
 `GET /api/sessions?categorized=true`, holds every session a named sidebar
-section lists: one with a sidebar category, an `apiClient`, or a limited-user
-creator. It is how a section lists sessions older than the loaded recent page.
+section lists: a project's [boss](project-boss.md) or a session under one, or one
+with a sidebar category, an `apiClient`, or a limited-user creator. It is how a section lists sessions older than the loaded recent page.
 Servers before 2026-11-25 select only sessions with a category; a client
 against one shows creator sections from the recent pages alone. The retained
 query checkpoint carries the selection rule in its signature, so a checkpoint

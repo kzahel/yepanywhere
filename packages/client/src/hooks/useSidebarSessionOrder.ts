@@ -32,6 +32,8 @@ export function useSidebarSessionOrder(
   groupByCreator = false,
   /** Each boss, and each session under one, to that boss. */
   bossOf: ReadonlyMap<string, string> = NO_BOSSES,
+  /** The rows of the sessions in `bossOf`, whichever list they came from. */
+  bossRecords: readonly SessionCollectionRecord[] = [],
 ) {
   const sourceKey = useClientSummarySourceKey();
   const store = getSessionInteractionStore(sourceKey);
@@ -76,18 +78,23 @@ export function useSidebarSessionOrder(
     const isBoss = ({ id }: SessionCollectionRecord) => bossOf.get(id) === id;
     const members = new Map<string, SessionCollectionRecord[]>();
     const bosses = new Map(
-      [...merged.values(), ...starred]
+      bossRecords
         .filter((record) => isBoss(record) && !record.isArchived)
         .map((record) => [record.id, record]),
     );
+    // The roster says who is under a boss, not the lists that happen to load.
+    for (const record of bossRecords) {
+      const boss = bossOf.get(record.id);
+      if (isBoss(record) || !boss || !bosses.has(boss)) continue;
+      if (record.isStarred || record.isArchived) continue;
+      const held = members.get(boss);
+      if (held) held.push(record);
+      else members.set(boss, [record]);
+    }
     for (const record of merged.values()) {
       if (isBoss(record)) continue;
       if (record.isStarred || record.isArchived) continue;
-      const boss = bossOf.get(record.id);
-      if (boss && bosses.has(boss)) {
-        members.set(boss, [...(members.get(boss) ?? []), record]);
-        continue;
-      }
+      if (bosses.has(bossOf.get(record.id) ?? "")) continue;
       const group = record.sidebarCategory
         ? categories
         : record.apiClient
@@ -98,7 +105,9 @@ export function useSidebarSessionOrder(
       const key =
         record.sidebarCategory || record.apiClient || record.createdByUser;
       if (group && key) {
-        group.set(key, [...(group.get(key) ?? []), record]);
+        const filed = group.get(key);
+        if (filed) filed.push(record);
+        else group.set(key, [record]);
       } else if (paged.has(record.id)) {
         ordinary.push(record);
       }
@@ -117,5 +126,5 @@ export function useSidebarSessionOrder(
       creators: groups(creators),
       older: order(ordinary.filter((record) => time(record) < cutoff)),
     };
-  }, [raw, records, starred, categorized, groupByCreator, bossOf]);
+  }, [raw, records, starred, categorized, groupByCreator, bossOf, bossRecords]);
 }

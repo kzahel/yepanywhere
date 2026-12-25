@@ -603,7 +603,15 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       ...walked,
       generation: clientToken,
       sessions: withCreatedSessionParents(
-        withRowChildStatuses(walked.sessions, deps.supervisor),
+        withRowChildStatuses(
+          readsCreatedSessionParents(principalFor(c))
+            ? walked.sessions
+            : walked.sessions.map((row) => ({
+                ...row,
+                projectBossRole: undefined,
+              })),
+          deps.supervisor,
+        ),
         deps.providerChildRelationships,
         principalFor(c),
       ),

@@ -700,6 +700,33 @@ describe("clientSummaryState", () => {
     expect(item?.projectName).toBe("Readable Project");
   });
 
+  it("forgets a session's boss role when an event clears it", () => {
+    let state = applyGlobalSessionsCollectionSnapshot(
+      createEmptyClientSummaryState(),
+      {
+        query: { scope: "global-sessions", limit: 50 },
+        sessions: [{ ...globalSession("worker"), projectBossRole: "member" }],
+        hasMore: false,
+      },
+      100,
+    );
+    const roleAfter = (event: object, at: number) => {
+      state = applySessionCollectionMetadataChanged(
+        state,
+        {
+          type: "session-metadata-changed",
+          sessionId: "worker",
+          timestamp: "2026-06-27T11:01:00.000Z",
+          ...event,
+        },
+        at,
+      );
+      return selectSessionCollectionRecord(state, "worker")?.projectBossRole;
+    };
+    expect(roleAfter({ starred: true }, 200)).toBe("member");
+    expect(roleAfter({ projectBoss: null }, 300)).toBeUndefined();
+  });
+
   it("keeps relocated membership across later launch-project events", () => {
     const relocatedProjectId = "project-2" as UrlProjectId;
     let state = applyGlobalSessionsCollectionSnapshot(

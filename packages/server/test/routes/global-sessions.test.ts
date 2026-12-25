@@ -898,6 +898,20 @@ describe("Global Sessions Routes", () => {
       expect(page.sessions.map((s) => s.id)).toEqual(["older"]);
     });
 
+    it("keeps boss roles from limited users", async () => {
+      const rows = [createCatalogRow("worker", "proj1", minutesAgo(1))];
+      metadataMap.set("worker", {
+        projectBoss: { role: "member", projectId: "proj2" as UrlProjectId },
+      });
+      const query = "?summaryMode=retained";
+      const deps = { retainedCollections: await retainedCollections(rows) };
+      const own = await makeRequest(query, deps);
+      expect(own.sessions[0]?.projectBossRole).toBe("member");
+      const theirs = await makeLimitedRequest(query, deps);
+      expect(theirs.sessions.map(({ id }) => id)).toEqual(["worker"]);
+      expect(theirs.sessions[0]).not.toHaveProperty("projectBossRole");
+    });
+
     it("scopes limited-user retained rows before pagination and stats", async () => {
       const rows = [
         createCatalogRow("hidden", "proj2", minutesAgo(1), {

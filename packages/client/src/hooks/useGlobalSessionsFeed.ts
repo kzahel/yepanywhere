@@ -835,6 +835,8 @@ export function useGlobalSessionsFeed(
 
       if (
         searchQuery ||
+        // Under a boss now, and perhaps too old for any list loaded so far.
+        (categorized && event.projectBoss?.role === "member") ||
         (projectId &&
           event.projectId !== undefined &&
           event.projectId !== projectId)
@@ -842,7 +844,7 @@ export function useGlobalSessionsFeed(
         debouncedRefetch();
       }
     },
-    [debouncedRefetch, projectId, searchQuery, sourceSummary],
+    [categorized, debouncedRefetch, projectId, searchQuery, sourceSummary],
   );
 
   useFileActivity({

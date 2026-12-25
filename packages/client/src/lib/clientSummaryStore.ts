@@ -976,6 +976,18 @@ export function useStarredSessionRecords(
   );
 }
 
+/** What this client knows of the named sessions, from whichever list or event. */
+export function useSessionRecordsById(
+  ids: ReadonlyMap<string, unknown>,
+): SessionCollectionRecord[] {
+  const state = useClientSummaryState();
+  return useMemo(
+    () =>
+      [...ids.keys()].flatMap((id) => state.sessions.entities.get(id) ?? []),
+    [state, ids],
+  );
+}
+
 export function useCategorizedSessionRecords(
   query?: SessionCollectionQueryDescriptor,
 ): SessionCollectionRecord[] {

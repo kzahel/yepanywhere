@@ -778,7 +778,10 @@ export class RetainedSessionQuery {
     if (creator) item.createdBySessionId = creator;
     return forInbox && modelConfig ? { ...item, modelConfig } : item;
   }
-  /** `includeCreators` is the caller's principal decision; rows never store it. */
+  /**
+   * `includeCreators` is the caller's principal decision; rows never store it.
+   * It covers boss roles too, which are the superuser's.
+   */
   private hydrateRows(
     rows: readonly CollectionStoredRow[],
     relationships?: RetainedItemsDeps["providerChildRelationships"],
@@ -800,7 +803,11 @@ export class RetainedSessionQuery {
           : [],
       ),
     );
-    return rows.map((row) => this.hydrate(row, children, forInbox, creators));
+    return rows.map((row) => {
+      const item = this.hydrate(row, children, forInbox, creators);
+      if (!includeCreators) delete item.projectBossRole;
+      return item;
+    });
   }
   private async synchronizeSources(includeMetadata = false) {
     const state = await this.service.readState();

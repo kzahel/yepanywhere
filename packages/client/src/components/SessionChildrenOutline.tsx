@@ -46,6 +46,8 @@ export interface SessionChildrenSummary {
   expanded: boolean;
   outlineId: string;
   listLabel: string;
+  /** Names the native children alone. */
+  nativeLabel: string;
   disclosureLabel: string;
   tooltip: string;
   collapsedAriaLabel: string;
@@ -92,6 +94,9 @@ export function useSessionChildrenState({
   const [dismissedActiveKey, setDismissedActiveKey] = useState<string | null>(
     null,
   );
+  // Closed for this visit only; coming back to the child opens it again.
+  if (dismissedActiveKey !== null && dismissedActiveKey !== activeChildKey)
+    setDismissedActiveKey(null);
   const isAutoExpanded =
     activeChildKey !== null && activeChildKey !== dismissedActiveKey;
   const expanded = userExpanded || isAutoExpanded;
@@ -129,15 +134,16 @@ export function useSessionChildrenState({
   const aliveCount = aliveCreatedCount + aliveNativeCount;
 
   const providerOnly = createdChildren.length === 0;
+  const nativeLabel = t(
+    providerChildren.length === 1
+      ? "providerChildrenCountOne"
+      : "providerChildrenCountMany",
+    { count: providerChildren.length },
+  );
   const listLabel = folder
     ? t("sidebarFolderCount", { count: totalCount })
     : providerOnly
-      ? t(
-          providerChildren.length === 1
-            ? "providerChildrenCountOne"
-            : "providerChildrenCountMany",
-          { count: providerChildren.length },
-        )
+      ? nativeLabel
       : t(
           totalCount === 1
             ? "sidebarChildrenTotalOne"
@@ -194,6 +200,7 @@ export function useSessionChildrenState({
     expanded,
     outlineId,
     listLabel,
+    nativeLabel,
     disclosureLabel,
     tooltip,
     collapsedAriaLabel,

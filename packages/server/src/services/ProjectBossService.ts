@@ -152,6 +152,7 @@ export class ProjectBossService {
   }
 
   async roster(): Promise<ProjectBossRoster> {
+    if (this.enabled) await this.recordCreated();
     this.lastRead = Math.max(this.lastRead + 1, Date.now());
     const asOf = this.lastRead;
     if (!this.enabled) return { enabled: false, bosses: [], members: [], asOf };
@@ -223,6 +224,16 @@ export class ProjectBossService {
       );
   }
 
+  /** After a session starts, and on each read for one that was missed. */
+  async recordCreated(): Promise<void> {
+    if (!this.enabled) return;
+    await Promise.all(
+      [...this.relations().bosses].flatMap(([projectId, bossId]) =>
+        this.keepCreated(bossId, projectId),
+      ),
+    );
+  }
+
   private isBoss(sessionId: string): boolean {
     return (
       this.deps.metadata.getMetadata(sessionId)?.projectBoss?.role === "boss"
@@ -230,8 +241,8 @@ export class ProjectBossService {
   }
 
   /**
-   * Sessions a boss created are members only through it. Records them as the
-   * project's own before its part ends, for the next boss.
+   * Records the sessions a boss created as members, so that list rows carry
+   * it and the next boss keeps them.
    */
   private keepCreated(
     bossId: string,

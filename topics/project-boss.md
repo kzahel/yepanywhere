@@ -97,10 +97,10 @@ reported its commands; a session's first message goes out before that, so there
   this browser remembers which are open. Opening a session inside opens it.
   - A starred session stays in Starred.
   - A session that leaves the boss, or whose boss ends or is archived, returns to
-    its usual section.
-  - Sessions the user added are found however old they are. One that the boss
-    created shows in the folder once the sidebar has loaded its row; the rail
-    lists all of them.
+    its usual section, an old one once the list has loaded that far.
+  - What the folder holds is the roster, however old a session is. The server
+    records a session the boss creates as a member when it starts, and adds
+    members to the [categorized feed](session-collection-queries.md#sidebar-snapshots).
   - The all-hosts Recent list is not divided into sections, so it still shows
     every recent session.
 

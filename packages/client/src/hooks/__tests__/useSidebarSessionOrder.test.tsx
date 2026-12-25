@@ -10,6 +10,7 @@ import {
   reportGlobalSessionsCollectionSnapshot,
   setCurrentClientSummarySourceKey,
   useCategorizedSessionRecords,
+  useSessionRecordsById,
 } from "../../lib/clientSummaryStore";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import type { SessionCollectionRecord } from "../../lib/clientSummaryCollections";
@@ -239,7 +240,7 @@ describe("sidebar named sections", () => {
       { id: "left", sidebarCategory: "Work", observedAt: 0 },
     ];
     const starred = rows.filter(({ isStarred }) => isStarred);
-    // Added long ago, so only the categorized feed has it.
+    // Added long ago, and in none of the sidebar's own lists.
     const old: SessionCollectionRecord = {
       id: "old-member",
       projectBossRole: "member",
@@ -252,7 +253,7 @@ describe("sidebar named sections", () => {
       useSidebarSessionOrder(
         rows,
         starred,
-        [distant, archived, old],
+        [distant, archived],
         false,
         new Map([
           ["boss", "boss"],
@@ -263,6 +264,7 @@ describe("sidebar named sections", () => {
           ["old-member", "boss"],
           ["left", "gone"],
         ]),
+        [...rows, distant, archived, old],
       ),
     );
     expect(result.current.bosses.map((row) => row.id)).toEqual([
@@ -312,6 +314,7 @@ it("keeps a boss from the categorized feed, however old it is", () => {
       useCategorizedSessionRecords(query),
       true,
       bossIds,
+      useSessionRecordsById(bossIds),
     ),
   );
   expect(result.current.bosses.map(({ id }) => id)).toEqual(["old-boss"]);
