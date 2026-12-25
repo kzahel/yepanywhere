@@ -224,28 +224,101 @@ function isUnifiedFileHeaderStart(lines: string[], index: number): boolean {
   return next.startsWith("+++ ");
 }
 
+/** Lines taken from a patch, and the index of the first line after them. */
+interface PatchLineRun {
+  lines: string[];
+  next: number;
+}
+
+/** The content lines of an apply-patch `*** Add File:` section. */
+function readAddedFileLines(lines: string[], start: number): PatchLineRun {
+  const added: string[] = [];
+  let i = start;
+  for (; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (line === PATCH_END_MARKER || extractFileHeader(line)) break;
+    if (line.startsWith("+")) added.push(line);
+  }
+  return { lines: added, next: i };
+}
+
+function isHunkEnd(
+  lines: string[],
+  index: number,
+  requireApplyMarkers: boolean,
+): boolean {
+  const line = lines[index] ?? "";
+  if (line.startsWith("@@")) return true;
+  return requireApplyMarkers
+    ? line === PATCH_END_MARKER || !!extractFilePath(line)
+    : line.startsWith("diff --git ") || isUnifiedFileHeaderStart(lines, index);
+}
+
+/** The context, removed and added lines below a hunk header. */
+function readHunkLines(
+  lines: string[],
+  start: number,
+  requireApplyMarkers: boolean,
+): PatchLineRun {
+  const hunkLines: string[] = [];
+  let i = start;
+  for (; i < lines.length; i++) {
+    if (isHunkEnd(lines, i, requireApplyMarkers)) break;
+    const line = lines[i] ?? "";
+    const prefix = line[0];
+    if (prefix === " " || prefix === "-" || prefix === "+") {
+      hunkLines.push(line);
+    }
+  }
+  return { lines: hunkLines, next: i };
+}
+
+/** A hunk at its header's ranges, or at the running position without them. */
+function hunkFromHeader(
+  header: RegExpMatchArray,
+  lines: string[],
+  nextOldStart: number,
+  nextNewStart: number,
+): PatchHunk {
+  const [, oldStart, oldLines, newStart, newLines] = header;
+  if (oldStart !== undefined && newStart !== undefined) {
+    return {
+      oldStart: Number(oldStart),
+      oldLines: Number(oldLines ?? "1"),
+      newStart: Number(newStart),
+      newLines: Number(newLines ?? "1"),
+      lines,
+    };
+  }
+  return {
+    oldStart: nextOldStart,
+    oldLines: countOldLines(lines),
+    newStart: nextNewStart,
+    newLines: countNewLines(lines),
+    lines,
+  };
+}
+
 function parsePatchLines(
   lines: string[],
   requireApplyMarkers: boolean,
 ): { structuredPatch: PatchHunk[]; filePath?: string } {
   const structuredPatch: PatchHunk[] = [];
-
   let filePath: string | undefined;
-  let inPatch = !requireApplyMarkers;
   let nextOldStart = 1;
   let nextNewStart = 1;
 
-  let i = 0;
+  const startMarker = requireApplyMarkers
+    ? lines.indexOf(PATCH_START_MARKER)
+    : -1;
+  if (requireApplyMarkers && startMarker < 0) {
+    return { structuredPatch, filePath };
+  }
+
+  let i = startMarker + 1;
   while (i < lines.length) {
     const line = lines[i] ?? "";
-
-    if (!inPatch) {
-      if (line === PATCH_START_MARKER) {
-        inPatch = true;
-      }
-      i++;
-      continue;
-    }
+    i++;
 
     if (requireApplyMarkers && line === PATCH_END_MARKER) {
       break;
@@ -253,114 +326,48 @@ function parsePatchLines(
 
     const fileHeader = extractFileHeader(line);
     if (fileHeader) {
-      if (!filePath) {
-        filePath = fileHeader.filePath;
-      }
+      filePath ||= fileHeader.filePath;
       if (requireApplyMarkers && fileHeader.operation === "add") {
-        const hunkLines: string[] = [];
-        i++;
-        while (i < lines.length) {
-          const hunkLine = lines[i] ?? "";
-          if (
-            hunkLine === PATCH_END_MARKER ||
-            hunkLine.startsWith("*** Update File:") ||
-            hunkLine.startsWith("*** Add File:") ||
-            hunkLine.startsWith("*** Delete File:")
-          ) {
-            break;
-          }
-          if (hunkLine.startsWith("+")) {
-            hunkLines.push(hunkLine);
-          }
-          i++;
-        }
-        if (hunkLines.length > 0) {
+        const added = readAddedFileLines(lines, i);
+        i = added.next;
+        if (added.lines.length > 0) {
           structuredPatch.push({
             oldStart: nextOldStart,
             oldLines: 0,
             newStart: nextNewStart,
-            newLines: hunkLines.length,
-            lines: hunkLines,
+            newLines: added.lines.length,
+            lines: added.lines,
           });
-          nextNewStart += hunkLines.length;
+          nextNewStart += added.lines.length;
         }
-        continue;
       }
-      i++;
       continue;
     }
 
     if (!filePath) {
-      const unifiedFilePath = extractUnifiedFilePath(line);
-      if (unifiedFilePath) {
-        filePath = unifiedFilePath;
-      }
+      filePath = extractUnifiedFilePath(line) || filePath;
     }
 
     const headerMatch = line.match(HUNK_HEADER_REGEX);
     if (!headerMatch) {
-      i++;
       continue;
     }
 
-    const oldStartRaw = headerMatch[1];
-    const oldLinesRaw = headerMatch[2];
-    const newStartRaw = headerMatch[3];
-    const newLinesRaw = headerMatch[4];
-    const hasRanges = oldStartRaw !== undefined && newStartRaw !== undefined;
-
-    const hunkLines: string[] = [];
-    i++;
-
-    while (i < lines.length) {
-      const hunkLine = lines[i] ?? "";
-      const isBoundary = requireApplyMarkers
-        ? hunkLine === PATCH_END_MARKER ||
-          hunkLine.startsWith("@@") ||
-          !!extractFilePath(hunkLine)
-        : hunkLine.startsWith("@@") ||
-          hunkLine.startsWith("diff --git ") ||
-          isUnifiedFileHeaderStart(lines, i);
-      if (isBoundary) {
-        break;
-      }
-
-      if (hunkLine === "\\ No newline at end of file") {
-        i++;
-        continue;
-      }
-
-      const prefix = hunkLine[0];
-      if (prefix === " " || prefix === "-" || prefix === "+") {
-        hunkLines.push(hunkLine);
-      }
-
-      i++;
-    }
-
-    if (hunkLines.length === 0) {
+    const body = readHunkLines(lines, i, requireApplyMarkers);
+    i = body.next;
+    if (body.lines.length === 0) {
       continue;
     }
 
-    const oldStart = hasRanges ? Number(oldStartRaw) : nextOldStart;
-    const newStart = hasRanges ? Number(newStartRaw) : nextNewStart;
-    const oldLines = hasRanges
-      ? Number(oldLinesRaw ?? "1")
-      : countOldLines(hunkLines);
-    const newLines = hasRanges
-      ? Number(newLinesRaw ?? "1")
-      : countNewLines(hunkLines);
-
-    structuredPatch.push({
-      oldStart,
-      oldLines,
-      newStart,
-      newLines,
-      lines: hunkLines,
-    });
-
-    nextOldStart = oldStart + oldLines;
-    nextNewStart = newStart + newLines;
+    const hunk = hunkFromHeader(
+      headerMatch,
+      body.lines,
+      nextOldStart,
+      nextNewStart,
+    );
+    structuredPatch.push(hunk);
+    nextOldStart = hunk.oldStart + hunk.oldLines;
+    nextNewStart = hunk.newStart + hunk.newLines;
   }
 
   return { structuredPatch, filePath };

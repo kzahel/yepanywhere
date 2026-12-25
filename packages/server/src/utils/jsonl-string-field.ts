@@ -14,6 +14,88 @@ export interface JsonlRecordField {
   nextRecord: number | null;
 }
 
+/** Follows one record byte by byte until its `field` string is complete. */
+class RecordFieldScanner {
+  private depth = 0;
+  private inString = false;
+  private escaped = false;
+  // At depth 1: whether the next string is a key, and whether the value now
+  // expected belongs to `field`.
+  private expectKey = false;
+  private expectValue = false;
+  // Raw bytes of the depth-1 string being read, quotes included.
+  private captured: number[] | null = null;
+  private isObject: boolean | undefined;
+  private readonly key: string;
+
+  constructor(field: string) {
+    this.key = JSON.stringify(field);
+  }
+
+  /** Take the record's next byte; returns the value once it is complete. */
+  accept(byte: number): string | null {
+    if (this.isObject === false) return null;
+    if (this.inString) return this.acceptStringByte(byte);
+    this.acceptStructuralByte(byte);
+    return null;
+  }
+
+  private acceptStringByte(byte: number): string | null {
+    if (this.captured) {
+      this.captured.push(byte);
+      if (this.captured.length > MAX_VALUE_BYTES) this.captured = null;
+    }
+    if (this.escaped) this.escaped = false;
+    else if (byte === BACKSLASH) this.escaped = true;
+    else if (byte === QUOTE) {
+      this.inString = false;
+      if (this.depth === 1) return this.completeString();
+    }
+    return null;
+  }
+
+  private completeString(): string | null {
+    const text = this.captured && Buffer.from(this.captured).toString("utf8");
+    this.captured = null;
+    if (this.expectKey) {
+      this.expectKey = false;
+      this.expectValue = text === this.key;
+      return null;
+    }
+    // An empty string counts as no value.
+    return (this.expectValue && text && parseString(text)) || null;
+  }
+
+  private acceptStructuralByte(byte: number): void {
+    switch (byte) {
+      case QUOTE:
+        this.inString = true;
+        this.captured =
+          this.depth === 1 && (this.expectKey || this.expectValue)
+            ? [byte]
+            : null;
+        break;
+      case 0x7b: // {
+      case 0x5b: // [
+        if (this.depth === 0) this.isObject = this.expectKey = byte === 0x7b;
+        this.depth++;
+        break;
+      case 0x7d: // }
+      case 0x5d: // ]
+        this.depth--;
+        break;
+      case 0x2c: // ,
+        if (this.depth === 1) {
+          this.expectKey = true;
+          this.expectValue = false;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+}
+
 /**
  * Read one top-level string field of the JSONL record starting at `start`,
  * without holding the record. Text inside other strings and fields of nested
@@ -27,19 +109,8 @@ export async function readJsonlRecordStringField(
   end: number,
   field: string,
 ): Promise<JsonlRecordField> {
-  const key = JSON.stringify(field);
+  const scanner = new RecordFieldScanner(field);
   const chunk = Buffer.allocUnsafe(CHUNK_BYTES);
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  // At depth 1: whether the next string is a key, and whether the value now
-  // expected belongs to `field`.
-  let expectKey = false;
-  let expectValue = false;
-  // Raw bytes of the depth-1 string being read, quotes included.
-  let captured: number[] | null = null;
-  let isObject: boolean | undefined;
-
   let offset = start;
   while (offset < end) {
     const { bytesRead } = await file.read(
@@ -54,53 +125,8 @@ export async function readJsonlRecordStringField(
       if (byte === NEWLINE) {
         return { value: null, nextRecord: offset + index + 1 };
       }
-      if (isObject === false) continue;
-      if (inString) {
-        if (captured) {
-          captured.push(byte);
-          if (captured.length > MAX_VALUE_BYTES) captured = null;
-        }
-        if (escaped) escaped = false;
-        else if (byte === BACKSLASH) escaped = true;
-        else if (byte === QUOTE) {
-          inString = false;
-          if (depth !== 1) continue;
-          const text: string | null =
-            captured && Buffer.from(captured).toString("utf8");
-          captured = null;
-          if (expectKey) {
-            expectKey = false;
-            expectValue = text === key;
-          } else if (expectValue && text) {
-            const value = parseString(text);
-            if (value) return { value, nextRecord: null };
-          }
-        }
-        continue;
-      }
-      switch (byte) {
-        case QUOTE:
-          inString = true;
-          captured = depth === 1 && (expectKey || expectValue) ? [byte] : null;
-          break;
-        case 0x7b: // {
-        case 0x5b: // [
-          if (depth === 0) isObject = expectKey = byte === 0x7b;
-          depth++;
-          break;
-        case 0x7d: // }
-        case 0x5d: // ]
-          depth--;
-          break;
-        case 0x2c: // ,
-          if (depth === 1) {
-            expectKey = true;
-            expectValue = false;
-          }
-          break;
-        default:
-          break;
-      }
+      const value = scanner.accept(byte);
+      if (value !== null) return { value, nextRecord: null };
     }
     offset += bytesRead;
   }
