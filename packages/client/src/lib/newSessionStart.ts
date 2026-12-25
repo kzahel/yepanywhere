@@ -24,6 +24,7 @@ import {
   buildNewSessionStartOptions,
   buildProjectQueueNewSessionTarget,
   newSessionStartErrorMessage,
+  type NewSessionStartPlan,
   planNewSessionProjectQueue,
   planNewSessionStart,
   projectQueueRefusalBeforeDefer,
@@ -271,10 +272,446 @@ export type NewSessionStartHandler = (
   background?: boolean,
 ) => ReturnType<typeof startNewSession>;
 
+type DraftCapture = ReturnType<
+  NonNullable<NewSessionStartDeps["draftControls"]["captureSubmission"]>
+>;
+
+/** Who a start acts as, and on which server; both may resolve on submit. */
+interface StartAccount {
+  version: NewSessionStartDeps["versionInfo"];
+  username: string | null;
+  principalResolved: boolean;
+  launchLock: LaunchLock;
+  canCreateDetached: boolean;
+}
+
+/** The submitted draft, with the files and capture a creation carries. */
+interface StartSubmission {
+  text: string;
+  metadata: Extract<NewSessionStartPlan, { kind: "proceed" }>["metadata"];
+  hasCommand: boolean;
+  clientTimestamp: number;
+  files: ComposerAttachment[];
+  uploads: Promise<ComposerAttachment | null>[];
+  fileCount: number;
+  stagedRefs: ReturnType<typeof toPersistedStagedAttachmentRef>[];
+  captured: DraftCapture | undefined;
+  capturedAttachmentState: string;
+}
+
+function supportsRoutedLaunch(
+  version: NewSessionStartDeps["versionInfo"],
+  provider: NewSessionOptions["selectedProvider"],
+): boolean {
+  return (
+    serverHasCapability(version, SERVER_CAPABILITIES.agentAuthRouter.name) &&
+    (provider !== "antigravity" ||
+      serverHasCapability(
+        version,
+        SERVER_CAPABILITIES.agentAuthRouterAntigravity.name,
+      ))
+  );
+}
+
+function ownsSource(deps: NewSessionStartDeps): boolean {
+  const owner = deps.creationViewOwner.current;
+  return owner.active && owner.sourceKey === deps.clientSummarySourceKey;
+}
+
+function ownsForm(deps: NewSessionStartDeps, account: StartAccount): boolean {
+  const { accountKey } = deps.creationViewOwner.current;
+  return (
+    ownsSource(deps) &&
+    (accountKey === account.username ||
+      (!deps.principalResolved && accountKey === deps.principal.username))
+  );
+}
+
+function stagedRefsOf(files: readonly ComposerAttachment[]) {
+  return files
+    .filter(isComposerStagedAttachment)
+    .map(toPersistedStagedAttachmentRef);
+}
+
+function formHoldsFiles(
+  { attachmentsRef, pendingUploadsRef }: NewSessionAttachmentDeps,
+  files: readonly ComposerAttachment[],
+): boolean {
+  return (
+    pendingUploadsRef.current.size === 0 &&
+    sameAttachmentIds(attachmentsRef.current, files)
+  );
+}
+
+function attachmentStateOf(deps: NewSessionStartDeps): string {
+  return JSON.stringify(deps.draftControls.getAttachmentState());
+}
+
+/** Whether the server saves this start before anything runs. */
+function startsDurably(
+  deps: NewSessionStartDeps,
+  account: StartAccount,
+  submission: Pick<
+    StartSubmission,
+    "text" | "hasCommand" | "fileCount" | "stagedRefs"
+  >,
+): boolean {
+  return (
+    !deps.launch &&
+    account.principalResolved &&
+    supportsSessionCreation(account.version, {
+      provider: deps.selectedProvider,
+      limited: account.launchLock.limited,
+      sandbox: deps.effectiveSandboxLevel,
+      machineControl: deps.machineControlSelected,
+      command: submission.hasCommand,
+      fileCount: submission.fileCount,
+      stagedCount: submission.stagedRefs.length,
+    }) &&
+    (Boolean(submission.text.trim()) || submission.fileCount > 0)
+  );
+}
+
+/**
+ * If version or principal failed to load while the connection was down,
+ * resolve them on demand so a submit right after reconnect succeeds without
+ * falling through to the retired legacy creation adapter. Returns false when
+ * the form moved to another source meanwhile.
+ */
+async function resolveStartAccount(
+  deps: NewSessionStartDeps,
+  account: StartAccount,
+): Promise<boolean> {
+  const { sourceTransport } = deps;
+  const sourceKey = asClientSummarySourceKey(deps.clientSummarySourceKey);
+  if (!account.version) {
+    await ensureClientQuery<VersionInfo>({
+      sourceKey,
+      key: VERSION_QUERY_KEY,
+      fetcher: () => sourceTransport.fetch<VersionInfo>("/version"),
+      applySnapshot: applyVersionSnapshot,
+    });
+    if (!ownsSource(deps)) return false;
+    account.version = getVersionSnapshot(sourceKey).version;
+  }
+  if (!account.principalResolved) {
+    const resolvedPrincipal = await ensureActingPrincipal(
+      sourceKey,
+      sourceTransport,
+    );
+    if (!ownsSource(deps)) return false;
+    account.username = resolvedPrincipal.username;
+    account.principalResolved = true;
+    account.launchLock = launchLockFor(resolvedPrincipal);
+    account.canCreateDetached =
+      !account.launchLock.limited ||
+      (resolvedPrincipal.grants?.allowNoProjectSessions === true &&
+        serverHasCapability(
+          account.version,
+          SERVER_CAPABILITIES.limitedUserNoProjectSessions.name,
+        ));
+  }
+  return true;
+}
+
+/** Builds the session's launch options, and traces the submit with them. */
+function buildStartOptions(
+  deps: NewSessionStartDeps,
+  account: StartAccount,
+  submission: StartSubmission,
+  projectId: string | null,
+) {
+  const {
+    effectivePermissionMode,
+    effectiveSandboxLevel,
+    effectiveSandboxNetworkFirewall,
+    effectiveThinkingMode,
+    helperSideModel,
+    recapAfterSeconds,
+    selectedModel,
+    selectedProvider,
+    selectedProviderInfo,
+    supportsSessionSandboxing,
+  } = deps;
+  // Get model and thinking settings. Antigravity has no disabled thinking
+  // mode; "off" only means thinking controls are hidden for this model/server
+  // (e.g. saved legacy effort-suffixed ID or fixed-effort model), so omit it.
+  const thinking =
+    selectedProvider === "antigravity" && effectiveThinkingMode === "off"
+      ? undefined
+      : toThinkingOption(effectiveThinkingMode, deps.effectiveEffortLevel);
+  const recapMode = resolveRecapMode(
+    selectedProviderInfo,
+    deps.selectedRecapMode,
+  );
+  const promptSuggestionMode = resolvePromptSuggestionMode(
+    selectedProviderInfo,
+    deps.selectedPromptSuggestionMode,
+  );
+  // Display preference for thinking rows; sent for compatibility while the
+  // server requests provider summaries independently.
+  const showThinking = getShowThinkingSetting();
+  const sessionOptions = buildNewSessionStartOptions({
+    creationProvenance: getUiCreationProvenance(account.version),
+    supportsInstalledMachineControl: deps.supportsInstalledMachineControl,
+    machineControlSelected: deps.machineControlSelected,
+    machineControlEligible: deps.machineControlEligible,
+    mode: effectivePermissionMode,
+    routed: deps.routerSelection,
+    routedModel: deps.routedModel,
+    selectedModel,
+    routerCapable: supportsRoutedLaunch(account.version, selectedProvider),
+    routerAccountId: deps.routerAccountId,
+    routerPolicy: deps.routerPolicy,
+    routerClaudeAiConnectors: deps.routerClaudeAiConnectors,
+    routerThinking: deps.routerThinking,
+    thinking,
+    showThinking,
+    effectiveServiceTier: deps.effectiveServiceTier,
+    selectedProvider,
+    supportsSessionSandboxing,
+    effectiveSandboxLevel,
+    effectiveSandboxNetworkFirewall,
+    recapMode,
+    recapAfterSeconds,
+    promptSuggestionMode,
+    helperSideModel,
+    launchLock: account.launchLock,
+  });
+  logSessionUiTrace("new-session-submit", {
+    projectId,
+    detached: !projectId,
+    mode: effectivePermissionMode,
+    model: selectedModel ?? null,
+    thinking,
+    provider: selectedProvider ?? null,
+    sandboxLevel: supportsSessionSandboxing ? effectiveSandboxLevel : null,
+    sandboxNetworkFirewall: supportsSessionSandboxing
+      ? effectiveSandboxNetworkFirewall
+      : null,
+    recapMode,
+    recapAfterSeconds,
+    promptSuggestionMode,
+    helperSideModel,
+    textLength: submission.text.length,
+    pendingFileCount: submission.fileCount,
+    clientTimestamp: submission.clientTimestamp,
+    serverOffsetMs: getEstimatedServerOffsetMs(),
+  });
+  return sessionOptions;
+}
+
+/**
+ * Waits for files still uploading and adds them to the submission. Returns
+ * false when the form left meanwhile and the start should stop quietly.
+ */
+async function awaitSubmissionUploads(
+  deps: NewSessionStartDeps,
+  account: StartAccount,
+  submission: StartSubmission,
+): Promise<boolean> {
+  const { draftControls } = deps;
+  const uploaded = await Promise.all(submission.uploads);
+  if (uploaded.some((file) => !file)) {
+    // A source change cancels the form's uploads; that start stops
+    // quietly, as at the ownership check after this.
+    if (!ownsForm(deps, account)) return false;
+    throw new Error(deps.t("sessionDraftAttachmentsUnavailable"));
+  }
+  submission.files = [
+    ...submission.files,
+    ...(uploaded as ComposerAttachment[]),
+  ];
+  submission.stagedRefs = stagedRefsOf(submission.files);
+  if (
+    draftControls.getDraft() === submission.captured?.text &&
+    formHoldsFiles(deps, submission.files)
+  ) {
+    submission.captured = draftControls.captureSubmission?.();
+    submission.capturedAttachmentState = attachmentStateOf(deps);
+  }
+  return true;
+}
+
+/**
+ * Clears the form after the server saved the creation. Returns whether it
+ * did; a form that shows something newer keeps it.
+ */
+function settleAcceptedStart(
+  deps: NewSessionStartDeps,
+  submission: StartSubmission,
+  storageKey: string,
+  requestId: string,
+): boolean {
+  const { draftControls } = deps;
+  const { captured } = submission;
+  const unchangedFiles = formHoldsFiles(deps, submission.files);
+  const cleared = unchangedFiles ? (captured?.confirm() ?? false) : false;
+  if (cleared)
+    deps.setComposerAttachments([], {
+      persistDraft: false,
+      revokeRemovedPreviewUrls: true,
+    });
+  if (
+    cleared ||
+    !unchangedFiles ||
+    (captured &&
+      (draftControls.getDraft() !== captured.text ||
+        attachmentStateOf(deps) !== submission.capturedAttachmentState))
+  )
+    settleSessionCreation(storageKey, requestId);
+  return cleared;
+}
+
+/** Saves the creation on the server, then opens it or reports it accepted. */
+async function startThroughAdmission(
+  deps: NewSessionStartDeps,
+  account: StartAccount,
+  submission: StartSubmission,
+  sessionOptions: SessionOptions,
+  projectId: string | null,
+  background: boolean,
+): Promise<true | undefined> {
+  const { clientSummarySourceKey, selectedProvider } = deps;
+  const fullAdmission = serverHasCapability(
+    account.version,
+    SERVER_CAPABILITIES.sessionCreationAdmission.name,
+  );
+  if (
+    fullAdmission &&
+    submission.uploads.length > 0 &&
+    !(await awaitSubmissionUploads(deps, account, submission))
+  )
+    return undefined;
+  if (!ownsForm(deps, account)) return undefined;
+  const storageKey = `ya-text-creation:${clientSummarySourceKey}:${account.username}:${deps.newSessionDraftKey}`;
+  const receipt = await acceptSessionCreation(
+    deps.sourceTransport,
+    storageKey,
+    projectId ?? undefined,
+    submission.text,
+    sessionOptions,
+    submission.clientTimestamp,
+    submission.metadata,
+    submission.captured?.text,
+    submission.stagedRefs.length ? submission.stagedRefs : undefined,
+    submission.capturedAttachmentState,
+    submission.files.map((file) => file.id),
+  );
+  if (!ownsForm(deps, account)) return true;
+  const cleared = settleAcceptedStart(
+    deps,
+    submission,
+    storageKey,
+    receipt.requestId,
+  );
+  deps.setIsStarting(false);
+  deps.setAcceptingText(false);
+  if (background || !cleared) {
+    deps.setAcceptedCreation({
+      ...receipt,
+      sourceKey: clientSummarySourceKey,
+      accountKey: account.username,
+      background,
+    });
+    if (background) deps.textareaRef.current?.focus();
+    return true;
+  }
+  void deps.navigate(
+    `${deps.basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
+    {
+      state: createSessionNavigationState({
+        projectApp: deps.projectApp,
+        initialTitle: submission.text,
+        initialProvider: selectedProvider ?? undefined,
+      }),
+    },
+  );
+  return true;
+}
+
+/** Starts on a server without durable admission, then opens the session. */
+async function startThroughLegacyCreation(
+  deps: NewSessionStartDeps,
+  account: StartAccount,
+  submission: StartSubmission,
+  sessionOptions: SessionOptions,
+  projectId: string | null,
+): Promise<true> {
+  const started = await createLegacySession({
+    version: account.version,
+    api,
+    projectId: projectId ?? undefined,
+    message: submission.text,
+    options: sessionOptions,
+    clientTimestamp: submission.clientTimestamp,
+    metadata: submission.metadata,
+    materialize: submission.fileCount
+      ? deps.resolvePendingAttachmentsForSession
+      : undefined,
+  });
+  if (!started.projectId) {
+    throw new Error("Missing project ID for new session");
+  }
+
+  // Clean up preview URLs
+  deps.setComposerAttachments([], {
+    persistDraft: false,
+    revokeRemovedPreviewUrls: true,
+  });
+
+  deps.draftControls.clearDraft();
+  // Pass initial status so SessionPage can connect SSE immediately
+  // without waiting for getSession to complete
+  // Also pass initial message as optimistic title (session name = first message)
+  // Pass model/provider so ProviderBadge can render immediately
+  void deps.navigate(
+    `${deps.basePath}/projects/${started.projectId}/sessions/${started.sessionId}`,
+    {
+      state: createSessionNavigationState({
+        projectApp: deps.projectApp,
+        initialStatus: {
+          owner: "self",
+          processId: started.processId,
+          permissionMode: started.permissionMode,
+          appliedPermissionMode: started.appliedPermissionMode,
+          modeVersion: started.modeVersion,
+          recapAfterSeconds: deps.recapAfterSeconds,
+        },
+        initialTitle: submission.text,
+        initialModel: deps.routerSelection
+          ? deps.routedModel
+          : deps.selectedModel || undefined,
+        initialProvider: deps.selectedProvider ?? undefined,
+      }),
+    },
+  );
+  return true;
+}
+
+/** Hands the message to the launch the form performs instead of a start. */
+async function submitLaunch(
+  deps: NewSessionStartDeps,
+  launch: NewSessionLaunch,
+  submission: StartSubmission,
+  sessionOptions: SessionOptions,
+): Promise<void> {
+  if (submission.fileCount > 0) {
+    throw new Error("This session launch does not accept attachments");
+  }
+  await launch.submit({
+    message: submission.text,
+    options: sessionOptions,
+    clientTimestamp: submission.clientTimestamp,
+  });
+  deps.draftControls.clearDraft();
+  deps.setIsStarting(false);
+}
+
 /**
  * Starts a session from the New Session form: the body of the form's
- * `handleStartSession`, moved unchanged (plan 180 slice 5). Returns true when
- * a session was created or accepted, as the audio memo path expects.
+ * `handleStartSession`. Returns true when a session was created or accepted,
+ * as the audio memo path expects.
  */
 export async function startNewSession(
   deps: NewSessionStartDeps,
@@ -285,76 +722,24 @@ export async function startNewSession(
 ) {
   const {
     attachmentsRef,
-    basePath,
-    canCreateDetached,
-    canCreateInBackground,
-    clientSummarySourceKey,
-    composerMuted,
-    consumeSpeechAttribution,
-    creatingTemplateProject,
-    creationViewOwner,
-    deferSpeechDelivery,
-    displayDefaultsPending,
     draftControls,
-    effectiveEffortLevel,
-    effectivePermissionMode,
-    effectiveSandboxLevel,
-    effectiveSandboxNetworkFirewall,
-    effectiveServiceTier,
-    effectiveThinkingMode,
-    hasSelectedProviderModel,
-    helperSideModel,
     historyScope,
-    isRecentSpeechAttribution,
-    isStarting,
     launch,
-    launchLock,
-    machineControlEligible,
-    machineControlSelected,
-    navigate,
-    newSessionDraftKey,
     pendingUploadsRef,
-    principal,
-    principalResolved,
-    projectApp,
-    projectInput,
-    projectPending,
-    recapAfterSeconds,
-    resolvePendingAttachmentsForSession,
-    resolveProjectIdForSubmission,
-    routedModel,
-    routerAccountId,
-    routerClaudeAiConnectors,
-    routerPolicy,
     routerSelection,
-    routerThinking,
-    selectedModel,
-    selectedPromptSuggestionMode,
     selectedProvider,
-    selectedProviderInfo,
-    selectedRecapMode,
-    serverCapabilitiesPending,
-    setAcceptedCreation,
     setAcceptingText,
-    setInterimTranscript,
-    setComposerAttachments,
     setIsStarting,
     showToast,
-    sourceTransport,
-    speechMessagePrefix,
-    supportsInstalledMachineControl,
-    supportsSessionSandboxing,
     t,
-    templateProjectBusy,
-    textareaRef,
     versionInfo,
   } = deps;
   const override =
     typeof messageOverride === "string" ? messageOverride : undefined;
-  if (background && !canCreateInBackground) return;
+  if (background && !deps.canCreateInBackground) return;
   if (
     override === undefined &&
-    deferSpeechDelivery(background ? "background" : "start")
+    deps.deferSpeechDelivery(background ? "background" : "start")
   ) {
     return;
   }
@@ -363,58 +748,32 @@ export async function startNewSession(
 
   // Files still uploading count as files, so a start picks the path that
   // waits for them (docs/tactical/188, item 24).
-  let submissionFiles = attachmentsRef.current;
-  const submissionUploads = [...pendingUploadsRef.current.values()];
-  const submissionFileCount = submissionFiles.length + submissionUploads.length;
-  const sourceKey = asClientSummarySourceKey(clientSummarySourceKey);
-  const ownsSource = () =>
-    creationViewOwner.current.active &&
-    creationViewOwner.current.sourceKey === clientSummarySourceKey;
-  let effectiveVersionInfo = versionInfo;
-  let effectivePrincipalUsername = principal.username;
-  let effectivePrincipalResolved = principalResolved;
-  let effectiveLaunchLock = launchLock;
-  let effectiveCanCreateDetached = canCreateDetached;
-  const ownsForm = () =>
-    ownsSource() &&
-    (creationViewOwner.current.accountKey === effectivePrincipalUsername ||
-      (!principalResolved &&
-        creationViewOwner.current.accountKey === principal.username));
-  const unchangedSince = (files: readonly ComposerAttachment[]) =>
-    pendingUploadsRef.current.size === 0 &&
-    sameAttachmentIds(attachmentsRef.current, files);
+  const files = attachmentsRef.current;
+  const uploads = [...pendingUploadsRef.current.values()];
+  const fileCount = files.length + uploads.length;
   const plan = planNewSessionStart({
     finalMessage,
-    submissionFileCount,
+    submissionFileCount: fileCount,
     speechPrefix: resolveDeliverySpeechPrefix({
-      configuredPrefix: speechMessagePrefix,
+      configuredPrefix: deps.speechMessagePrefix,
       speechTriggered,
-      recentSpeech: isRecentSpeechAttribution(),
+      recentSpeech: deps.isRecentSpeechAttribution(),
     }),
     propagateFailure,
     routedSourceKey: routerSelection ? routerSelection.sourceKey : null,
-    sourceKey: clientSummarySourceKey,
-    routerCapable:
-      serverHasCapability(
-        versionInfo,
-        SERVER_CAPABILITIES.agentAuthRouter.name,
-      ) &&
-      (selectedProvider !== "antigravity" ||
-        serverHasCapability(
-          versionInfo,
-          SERVER_CAPABILITIES.agentAuthRouterAntigravity.name,
-        )),
-    launchLimited: launchLock.limited,
-    effectiveSandboxLevel,
+    sourceKey: deps.clientSummarySourceKey,
+    routerCapable: supportsRoutedLaunch(versionInfo, selectedProvider),
+    launchLimited: deps.launchLock.limited,
+    effectiveSandboxLevel: deps.effectiveSandboxLevel,
     hasLaunch: Boolean(launch),
-    composerMuted,
-    creatingTemplateProject,
-    templateProjectBusy,
-    isStarting,
-    displayDefaultsPending,
-    hasSelectedProviderModel,
-    projectPending,
-    serverCapabilitiesPending,
+    composerMuted: deps.composerMuted,
+    creatingTemplateProject: deps.creatingTemplateProject,
+    templateProjectBusy: deps.templateProjectBusy,
+    isStarting: deps.isStarting,
+    displayDefaultsPending: deps.displayDefaultsPending,
+    hasSelectedProviderModel: deps.hasSelectedProviderModel,
+    projectPending: deps.projectPending,
+    serverCapabilitiesPending: deps.serverCapabilitiesPending,
     selectedProvider,
   });
   if (plan.kind === "refuse") {
@@ -427,50 +786,32 @@ export async function startNewSession(
     }
     return;
   }
-  const trimmedMessage = plan.text;
-  const messageMetadata = plan.metadata;
-  const trimmedProjectInput = normalizeProjectInput(projectInput);
-  const actionAtMs = Date.now();
-  const clientTimestamp = getServerClockTimestamp(actionAtMs);
-
-  let stagedCreationRefs = submissionFiles
-    .filter(isComposerStagedAttachment)
-    .map(toPersistedStagedAttachmentRef);
-  const computeDurableText = (
-    version: VersionInfo | null,
-    resolvedPrincipal: boolean,
-    lock: LaunchLock,
-  ) =>
-    !launch &&
-    resolvedPrincipal &&
-    supportsSessionCreation(version, {
-      provider: selectedProvider,
-      limited: lock.limited,
-      sandbox: effectiveSandboxLevel,
-      machineControl: machineControlSelected,
-      command: plan.hasCommand,
-      fileCount: submissionFileCount,
-      stagedCount: stagedCreationRefs.length,
-    }) &&
-    (Boolean(trimmedMessage.trim()) || submissionFileCount > 0);
-  let fullAdmission = serverHasCapability(
-    effectiveVersionInfo,
-    SERVER_CAPABILITIES.sessionCreationAdmission.name,
-  );
-  let durableText = computeDurableText(
-    effectiveVersionInfo,
-    effectivePrincipalResolved,
-    effectiveLaunchLock,
-  );
-  let capturedAttachmentState = JSON.stringify(
-    draftControls.getAttachmentState(),
-  );
-  let capturedSubmission = durableText
-    ? draftControls.captureSubmission?.()
-    : undefined;
-  setAcceptingText(durableText);
-  setInterimTranscript("");
-  consumeSpeechAttribution();
+  const trimmedProjectInput = normalizeProjectInput(deps.projectInput);
+  const account: StartAccount = {
+    version: versionInfo,
+    username: deps.principal.username,
+    principalResolved: deps.principalResolved,
+    launchLock: deps.launchLock,
+    canCreateDetached: deps.canCreateDetached,
+  };
+  const submission: StartSubmission = {
+    text: plan.text,
+    metadata: plan.metadata,
+    hasCommand: plan.hasCommand,
+    clientTimestamp: getServerClockTimestamp(Date.now()),
+    files,
+    uploads,
+    fileCount,
+    stagedRefs: stagedRefsOf(files),
+    captured: undefined,
+    capturedAttachmentState: attachmentStateOf(deps),
+  };
+  const durableAtSubmit = startsDurably(deps, account, submission);
+  if (durableAtSubmit)
+    submission.captured = draftControls.captureSubmission?.();
+  setAcceptingText(durableAtSubmit);
+  deps.setInterimTranscript("");
+  deps.consumeSpeechAttribution();
   setIsStarting(true);
   if (historyScope)
     void rememberComposerPrompt(historyScope, finalMessage).catch((cause) =>
@@ -481,301 +822,57 @@ export async function startNewSession(
     );
 
   try {
-    // If version or principal failed to load while the connection was down,
-    // resolve them on demand so a submit right after reconnect succeeds without
-    // falling through to the retired legacy creation adapter.
-    if (!launch && !effectiveVersionInfo) {
-      await ensureClientQuery<VersionInfo>({
-        sourceKey,
-        key: VERSION_QUERY_KEY,
-        fetcher: () => sourceTransport.fetch<VersionInfo>("/version"),
-        applySnapshot: applyVersionSnapshot,
-      });
-      if (!ownsSource()) return;
-      effectiveVersionInfo = getVersionSnapshot(sourceKey).version;
-    }
-    if (!launch && !effectivePrincipalResolved) {
-      const resolvedPrincipal = await ensureActingPrincipal(
-        sourceKey,
-        sourceTransport,
-      );
-      if (!ownsSource()) return;
-      effectivePrincipalUsername = resolvedPrincipal.username;
-      effectivePrincipalResolved = true;
-      effectiveLaunchLock = launchLockFor(resolvedPrincipal);
-      effectiveCanCreateDetached =
-        !effectiveLaunchLock.limited ||
-        (resolvedPrincipal.grants?.allowNoProjectSessions === true &&
-          serverHasCapability(
-            effectiveVersionInfo,
-            SERVER_CAPABILITIES.limitedUserNoProjectSessions.name,
-          ));
-    }
-    fullAdmission = serverHasCapability(
-      effectiveVersionInfo,
-      SERVER_CAPABILITIES.sessionCreationAdmission.name,
-    );
-    durableText = computeDurableText(
-      effectiveVersionInfo,
-      effectivePrincipalResolved,
-      effectiveLaunchLock,
-    );
-    if (durableText) {
-      if (!capturedSubmission) {
-        capturedSubmission = draftControls.captureSubmission?.();
-        capturedAttachmentState = JSON.stringify(
-          draftControls.getAttachmentState(),
-        );
+    if (
+      !launch &&
+      (!account.version || !account.principalResolved) &&
+      !(await resolveStartAccount(deps, account))
+    )
+      return;
+    const durable = startsDurably(deps, account, submission);
+    if (durable) {
+      if (!submission.captured) {
+        submission.captured = draftControls.captureSubmission?.();
+        submission.capturedAttachmentState = attachmentStateOf(deps);
       }
       setAcceptingText(true);
     }
 
-    let resolvedProjectId =
-      await resolveProjectIdForSubmission(trimmedProjectInput);
-    if (!resolvedProjectId && !effectiveCanCreateDetached) {
+    const projectId =
+      await deps.resolveProjectIdForSubmission(trimmedProjectInput);
+    if (!projectId && !account.canCreateDetached) {
       throw new Error("Choose a project to start a session.");
     }
-
-    const sessionMode = effectivePermissionMode;
-
-    // Get model and thinking settings. Antigravity has no disabled thinking
-    // mode; "off" only means thinking controls are hidden for this model/server
-    // (e.g. saved legacy effort-suffixed ID or fixed-effort model), so omit it.
-    const thinking =
-      selectedProvider === "antigravity" && effectiveThinkingMode === "off"
-        ? undefined
-        : toThinkingOption(effectiveThinkingMode, effectiveEffortLevel);
-    const effectiveRecapMode = resolveRecapMode(
-      selectedProviderInfo,
-      selectedRecapMode,
+    const sessionOptions = buildStartOptions(
+      deps,
+      account,
+      submission,
+      projectId,
     );
-    const effectivePromptSuggestionMode = resolvePromptSuggestionMode(
-      selectedProviderInfo,
-      selectedPromptSuggestionMode,
-    );
-    // Display preference for thinking rows; sent for compatibility while the
-    // server requests provider summaries independently.
-    const showThinking = getShowThinkingSetting();
-    const creationProvenance = getUiCreationProvenance(effectiveVersionInfo);
-    const sessionOptions = buildNewSessionStartOptions({
-      creationProvenance,
-      supportsInstalledMachineControl,
-      machineControlSelected,
-      machineControlEligible,
-      mode: sessionMode,
-      routed: routerSelection,
-      routedModel,
-      selectedModel,
-      routerCapable:
-        serverHasCapability(
-          effectiveVersionInfo,
-          SERVER_CAPABILITIES.agentAuthRouter.name,
-        ) &&
-        (selectedProvider !== "antigravity" ||
-          serverHasCapability(
-            effectiveVersionInfo,
-            SERVER_CAPABILITIES.agentAuthRouterAntigravity.name,
-          )),
-      routerAccountId,
-      routerPolicy,
-      routerClaudeAiConnectors,
-      routerThinking,
-      thinking,
-      showThinking,
-      effectiveServiceTier,
-      selectedProvider,
-      supportsSessionSandboxing,
-      effectiveSandboxLevel,
-      effectiveSandboxNetworkFirewall,
-      recapMode: effectiveRecapMode,
-      recapAfterSeconds,
-      promptSuggestionMode: effectivePromptSuggestionMode,
-      helperSideModel,
-      launchLock: effectiveLaunchLock,
-    });
-    logSessionUiTrace("new-session-submit", {
-      projectId: resolvedProjectId ?? null,
-      detached: !resolvedProjectId,
-      mode: sessionMode,
-      model: selectedModel ?? null,
-      thinking,
-      provider: selectedProvider ?? null,
-      sandboxLevel: supportsSessionSandboxing ? effectiveSandboxLevel : null,
-      sandboxNetworkFirewall: supportsSessionSandboxing
-        ? effectiveSandboxNetworkFirewall
-        : null,
-      recapMode: effectiveRecapMode,
-      recapAfterSeconds,
-      promptSuggestionMode: effectivePromptSuggestionMode,
-      helperSideModel,
-      textLength: trimmedMessage.length,
-      pendingFileCount: submissionFileCount,
-      clientTimestamp,
-      serverOffsetMs: getEstimatedServerOffsetMs(),
-    });
 
     if (launch) {
-      if (submissionFileCount > 0) {
-        throw new Error("This session launch does not accept attachments");
-      }
-      await launch.submit({
-        message: trimmedMessage,
-        options: sessionOptions,
-        clientTimestamp,
-      });
-      draftControls.clearDraft();
-      setIsStarting(false);
+      await submitLaunch(deps, launch, submission, sessionOptions);
       return;
     }
-
-    if (durableText) {
-      if (fullAdmission && submissionUploads.length > 0) {
-        const uploaded = await Promise.all(submissionUploads);
-        if (uploaded.some((file) => !file)) {
-          // A source change cancels the form's uploads; that start stops
-          // quietly, as at the ownership check below.
-          if (!ownsForm()) return;
-          throw new Error(t("sessionDraftAttachmentsUnavailable"));
-        }
-        submissionFiles = [
-          ...submissionFiles,
-          ...(uploaded as ComposerAttachment[]),
-        ];
-        stagedCreationRefs = submissionFiles
-          .filter(isComposerStagedAttachment)
-          .map(toPersistedStagedAttachmentRef);
-        if (
-          draftControls.getDraft() === capturedSubmission?.text &&
-          unchangedSince(submissionFiles)
-        ) {
-          capturedSubmission = draftControls.captureSubmission?.();
-          capturedAttachmentState = JSON.stringify(
-            draftControls.getAttachmentState(),
-          );
-        }
-      }
-      if (!ownsForm()) return;
-      const receipt = await acceptSessionCreation(
-        sourceTransport,
-        `ya-text-creation:${clientSummarySourceKey}:${effectivePrincipalUsername}:${newSessionDraftKey}`,
-        resolvedProjectId ?? undefined,
-        trimmedMessage,
+    if (durable) {
+      return await startThroughAdmission(
+        deps,
+        account,
+        submission,
         sessionOptions,
-        clientTimestamp,
-        messageMetadata,
-        capturedSubmission?.text,
-        stagedCreationRefs.length ? stagedCreationRefs : undefined,
-        capturedAttachmentState,
-        submissionFiles.map((file) => file.id),
+        projectId,
+        background,
       );
-      if (!ownsForm()) return true;
-      const unchangedFiles = unchangedSince(submissionFiles);
-      const cleared = unchangedFiles
-        ? (capturedSubmission?.confirm() ?? false)
-        : false;
-      if (cleared)
-        setComposerAttachments([], {
-          persistDraft: false,
-          revokeRemovedPreviewUrls: true,
-        });
-      if (
-        cleared ||
-        !unchangedFiles ||
-        (capturedSubmission &&
-          (draftControls.getDraft() !== capturedSubmission.text ||
-            JSON.stringify(draftControls.getAttachmentState()) !==
-              capturedAttachmentState))
-      )
-        settleSessionCreation(
-          `ya-text-creation:${clientSummarySourceKey}:${effectivePrincipalUsername}:${newSessionDraftKey}`,
-          receipt.requestId,
-        );
-      setIsStarting(false);
-      setAcceptingText(false);
-      if (background || !cleared) {
-        setAcceptedCreation({
-          ...receipt,
-          sourceKey: clientSummarySourceKey,
-          accountKey: effectivePrincipalUsername,
-          background,
-        });
-        if (background) textareaRef.current?.focus();
-        return true;
-      }
-      void navigate(
-        `${basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
-        {
-          state: createSessionNavigationState({
-            projectApp,
-            initialTitle: trimmedMessage,
-            initialProvider: selectedProvider ?? undefined,
-          }),
-        },
-      );
-      return true;
     }
-
-    const started = await createLegacySession({
-      version: effectiveVersionInfo,
-      api,
-      projectId: resolvedProjectId ?? undefined,
-      message: trimmedMessage,
-      options: sessionOptions,
-      clientTimestamp,
-      metadata: messageMetadata,
-      materialize: submissionFileCount
-        ? resolvePendingAttachmentsForSession
-        : undefined,
-    });
-    const {
-      sessionId,
-      processId,
-      permissionMode: initialPermissionMode,
-      appliedPermissionMode: initialAppliedPermissionMode,
-      modeVersion: initialModeVersion,
-    } = started;
-    resolvedProjectId = started.projectId;
-
-    if (!resolvedProjectId) {
-      throw new Error("Missing project ID for new session");
-    }
-
-    // Clean up preview URLs
-    setComposerAttachments([], {
-      persistDraft: false,
-      revokeRemovedPreviewUrls: true,
-    });
-
-    draftControls.clearDraft();
-    // Pass initial status so SessionPage can connect SSE immediately
-    // without waiting for getSession to complete
-    // Also pass initial message as optimistic title (session name = first message)
-    // Pass model/provider so ProviderBadge can render immediately
-    void navigate(
-      `${basePath}/projects/${resolvedProjectId}/sessions/${sessionId}`,
-      {
-        state: createSessionNavigationState({
-          projectApp,
-          initialStatus: {
-            owner: "self",
-            processId,
-            permissionMode: initialPermissionMode,
-            appliedPermissionMode: initialAppliedPermissionMode,
-            modeVersion: initialModeVersion,
-            recapAfterSeconds,
-          },
-          initialTitle: trimmedMessage,
-          initialModel: routerSelection
-            ? routedModel
-            : selectedModel || undefined,
-          initialProvider: selectedProvider ?? undefined,
-        }),
-      },
+    return await startThroughLegacyCreation(
+      deps,
+      account,
+      submission,
+      sessionOptions,
+      projectId,
     );
-    return true;
   } catch (err) {
     console.error("Failed to start session:", err);
-    if (capturedSubmission) capturedSubmission.cancel();
+    if (submission.captured) submission.captured.cancel();
     else draftControls.restoreFromStorage();
     setIsStarting(false);
     setAcceptingText(false);
@@ -784,7 +881,7 @@ export async function startNewSession(
     const errorMessage = newSessionStartErrorMessage(
       err,
       selectedProvider,
-      selectedProviderInfo?.displayName,
+      deps.selectedProviderInfo?.displayName,
       t,
     );
     showToast(errorMessage, "error");
@@ -851,16 +948,7 @@ export async function queueNewSessionForProject(
   const refusal = projectQueueRefusalBeforeDefer({
     routedSourceKey: routerSelection ? routerSelection.sourceKey : null,
     sourceKey: clientSummarySourceKey,
-    routerCapable:
-      serverHasCapability(
-        versionInfo,
-        SERVER_CAPABILITIES.agentAuthRouter.name,
-      ) &&
-      (selectedProvider !== "antigravity" ||
-        serverHasCapability(
-          versionInfo,
-          SERVER_CAPABILITIES.agentAuthRouterAntigravity.name,
-        )),
+    routerCapable: supportsRoutedLaunch(versionInfo, selectedProvider),
     queueRouterCapable: serverHasCapability(
       versionInfo,
       SERVER_CAPABILITIES.projectQueueRouterSelection.name,
