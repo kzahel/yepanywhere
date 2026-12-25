@@ -207,11 +207,13 @@ describe("CodexSessionReader entry cache budget", () => {
         maxSourceBytes: session.size - 1,
       }),
     });
-    const internals = reader as unknown as {
-      refreshEntryCache(options: unknown): Promise<unknown>;
-      entryReadOwners: Map<string, { joinedCallers: number }>;
+    const { entryReader: internals } = reader as unknown as {
+      entryReader: {
+        refreshEntryCache(options: unknown): Promise<unknown>;
+        entryReadOwners: Map<string, { joinedCallers: number }>;
+      };
     };
-    const refresh = internals.refreshEntryCache.bind(reader);
+    const refresh = internals.refreshEntryCache.bind(internals);
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;

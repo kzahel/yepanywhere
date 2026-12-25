@@ -155,6 +155,10 @@ try {
   for (const name of [
     "routes/session-detail-routes.js",
     "sessions/codex-reader.js",
+    "sessions/codex-entry-reader.js",
+    "sessions/codex-session-enumeration.js",
+    "sessions/codex-agent-mapping-store.js",
+    "sessions/codex-child-source.js",
     "sessions/bound-session-reader.js",
     "sessions/codex-rollout-window.js",
     "sessions/claude-transcript-cache.js",

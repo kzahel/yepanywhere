@@ -2,17 +2,6 @@ import {
   type ConversationRowQuery,
   readConversationRows,
 } from "./conversation-rows.js";
-import {
-  type CodexEntryState,
-  isCodexEntrySnapshot,
-  codexEntrySourceState,
-  canAppendCodexSource,
-  validateCodexSourceOrdinals,
-  projectCodexLeafEntries,
-  appendCodexEntrySource,
-  nextCodexLeafOrdinal,
-  recoverCodexAppendMismatch,
-} from "./codex-entry-ingestion.js";
 import { readCodexIncrementalSnapshot } from "./codex-incremental-snapshot.js";
 import type {
   ProviderChildSource,
@@ -37,15 +26,14 @@ import {
  */
 
 import { randomUUID } from "node:crypto";
-import { open, readdir, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { open, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
 import {
   type CodexSessionEntry,
   type NativeSessionRef,
   type CodexSessionMetaEntry,
   type ProviderChildSessionSummary,
   type UrlProjectId,
-  parseCodexSessionEntry,
   nativeSessionRef,
   parseNativeSessionId,
 } from "@yep-anywhere/shared";
@@ -56,26 +44,14 @@ import {
 } from "./codex-child-transcript.js";
 import type { SessionDiscoveryIndex } from "../indexes/SessionDiscoveryIndex.js";
 import { locateCodexThread } from "./codex-thread-locator.js";
-import {
-  codexRootFileIndex,
-  type CodexRootFileIndex,
-  type CodexRootRead,
-} from "./codex-root-file-index.js";
-import {
-  openCodexSpawnIndex,
-  type CodexSpawnIndexLease,
-} from "./codex-spawn-index.js";
+import { codexRootFileIndex } from "./codex-root-file-index.js";
+import type { CodexSpawnIndexLease } from "./codex-spawn-index.js";
 import {
   type CodexEntryCacheStats,
-  type CodexEntryReadPurpose,
   CodexReadMetrics,
   type CodexSummaryStreamMetrics,
-  withoutCodexPaths,
 } from "./codex-read-metrics.js";
-import type {
-  CodexFullReadReason,
-  CodexWindowFallback,
-} from "./full-read-fallback.js";
+import type { CodexFullReadReason } from "./full-read-fallback.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { getLogger } from "../logging/logger.js";
 import {
@@ -84,48 +60,37 @@ import {
 } from "../projects/paths.js";
 import type { SessionSummary } from "../supervisor/types.js";
 import {
-  codexRolloutRepresentation,
-  findCodexRolloutRepresentation,
   getCodexRolloutActivityTimeMs,
   isCompressedCodexRolloutPath,
-  isCodexRolloutFileName,
-  plainCodexRolloutPath,
-  preferPlainCodexRollouts,
 } from "../utils/codexRolloutFiles.js";
-import { iterateJsonlLines, iterateJsonlLineRecords } from "../utils/jsonl.js";
 import {
   getCodexRolloutTreeEpoch,
   isCodexRolloutTreeEnumerationTrusted,
-  reconcileCodexRootObservation,
 } from "./codex-rollout-tree-observation.js";
 import {
   type CodexScanOptions,
   type CodexSessionFile,
-  type CodexSharedScanCacheEntry,
-  CodexSessionMap,
   codexSessionsInProject,
   codexSharedScanCache,
-  isNewerCodexSessionFile,
-  visibleCodexSessions,
 } from "./codex-shared-scan-cache.js";
 import {
-  agentMappingDigest,
-  type CodexAgentMapping,
-  type CodexAgentMappingCache,
-  CodexAgentMappingCollector,
   codexMappingAnchors,
   collectCodexAgentMappings,
-  validateContiguousCodexOrdinals,
-  verifyMappingCache,
 } from "./codex-agent-mappings.js";
 import {
-  materializeNativeChildren,
-  readNativeChildPoint,
-  snapshotNativeChildren,
-} from "./codex-child-sessions.js";
+  CodexAgentMappingStore,
+  type CodexAgentMappingCacheStats,
+} from "./codex-agent-mapping-store.js";
+import { createCodexChildSource } from "./codex-child-source.js";
+import { CodexEntryReader } from "./codex-entry-reader.js";
+import {
+  CODEX_SCAN_CACHE_TTL_MS,
+  CodexSessionEnumeration,
+  findCodexRolloutFiles,
+} from "./codex-session-enumeration.js";
+import { materializeNativeChildren } from "./codex-child-sessions.js";
 import {
   createCodexSessionDiscoveryIndex,
-  readCodexRolloutsInBatches,
   readCodexSessionFile,
 } from "./codex-discovery.js";
 import {
@@ -140,16 +105,10 @@ import {
   readCodexSummaryStream,
   refreshTailDerivedSummary,
 } from "./codex-session-summary.js";
-import {
-  cloneCodexSessionReaderScanMetrics,
-  type CodexSessionReaderScanMetrics,
-  createCodexSessionReaderScanMetrics,
-} from "./codex-scan-metrics.js";
-import { tagCodexEntriesNormalizationSource } from "./codex-entry-normalization.js";
+import type { CodexSessionReaderScanMetrics } from "./codex-scan-metrics.js";
 import { normalizeSession } from "./normalization.js";
 import {
   type CodexRolloutLineage,
-  readCodexRolloutLineageEntries,
   readCodexSessionMeta,
   resolveCodexRolloutLineage,
 } from "./codex-rollout-lineage.js";
@@ -157,7 +116,6 @@ import {
   type CodexCompactPageSnapshot,
   type CodexCompactTailSnapshot,
   type CodexCompactWindowSnapshot,
-  type CodexParsedEntrySnapshot,
   CodexRolloutWindowReader,
 } from "./codex-rollout-window.js";
 import { readCodexLatestAgentExcerpt } from "./latest-agent-excerpt.js";
@@ -207,35 +165,7 @@ export interface CodexSessionReaderOptions {
   entryCacheBudget?: CodexEntryCacheBudget;
 }
 
-const CODEX_SCAN_CACHE_TTL_MS = 5000;
 const DEFAULT_SLOW_LOG_THRESHOLD_MS = 250;
-
-type CodexEntryCache = CodexEntryState;
-
-type CodexReadEntrySnapshot = CodexParsedEntrySnapshot;
-
-interface CodexEntrySnapshot {
-  entries: CodexSessionEntry[];
-  transcriptSnapshotUpdatedAt: string;
-}
-
-interface CodexEntryReadOwner {
-  promise: Promise<CodexEntryCache | null>;
-  joinedCallers: number;
-}
-
-interface CodexReadEntriesOptions {
-  purpose: CodexEntryReadPurpose;
-  cache?: boolean;
-  startByte?: number;
-  /** Set when a window was asked for and this read replaces it. */
-  windowFallback?: CodexWindowFallback;
-}
-
-export interface CodexAgentMappingCacheStats {
-  sessions: number;
-  mappings: number;
-}
 
 /**
  * Codex-specific session reader for Codex CLI JSONL files.
@@ -252,20 +182,16 @@ export class CodexSessionReader implements ISessionReader {
   private slowLogThresholdMs: number;
   private summaryParserWorkerMode: SummaryParserWorkerMode;
   private summaryParserClient?: SummaryParserClient;
-  private lastScanMetrics: CodexSessionReaderScanMetrics | null = null;
   private lastSummaryStreamMetrics: CodexSummaryStreamMetrics | null = null;
 
-  private entryCache: Map<string, CodexEntryCache> = new Map();
-  private entryReadOwners: Map<string, CodexEntryReadOwner> = new Map();
-  private entryCacheRevision = 0;
   private retired = false;
   private readonly childIndexLeases = new Set<CodexSpawnIndexLease>();
   private readonly retirementListeners = new Set<() => void>();
-  private readonly entryCacheBudget: CodexEntryCacheBudget;
-  private agentMappingCache: Map<string, CodexAgentMappingCache> = new Map();
-  private readonly mappingListeners = new Set<(parentId: string) => void>();
   private readonly rolloutWindowReader: CodexRolloutWindowReader;
   private readonly readMetrics: CodexReadMetrics;
+  private readonly agentMappings: CodexAgentMappingStore;
+  private readonly entryReader: CodexEntryReader;
+  private readonly enumeration: CodexSessionEnumeration;
 
   constructor(options: CodexSessionReaderOptions) {
     this.sessionsDir = options.sessionsDir;
@@ -285,7 +211,6 @@ export class CodexSessionReader implements ISessionReader {
     );
     this.summaryParserWorkerMode = options.summaryParserWorkerMode ?? "off";
     this.summaryParserClient = options.summaryParserClient;
-    this.entryCacheBudget = options.entryCacheBudget ?? codexEntryCacheBudget;
     this.rolloutWindowReader = new CodexRolloutWindowReader(
       (filePath, start, length) => this.readFileRange(filePath, start, length),
     );
@@ -295,6 +220,28 @@ export class CodexSessionReader implements ISessionReader {
       slowLogThresholdMs: this.slowLogThresholdMs,
       entryCacheStats: () => this.getEntryCacheStats(),
     });
+    this.agentMappings = new CodexAgentMappingStore({
+      isRetired: () => this.retired,
+      readMetrics: this.readMetrics,
+    });
+    this.entryReader = new CodexEntryReader({
+      isRetired: () => this.retired,
+      entryCacheBudget: options.entryCacheBudget ?? codexEntryCacheBudget,
+      rolloutWindowReader: this.rolloutWindowReader,
+      agentMappings: this.agentMappings,
+      readMetrics: this.readMetrics,
+      resolveRolloutLineage: (sessionId, filePath) =>
+        this.resolveRolloutLineage(sessionId, filePath),
+    });
+    this.enumeration = new CodexSessionEnumeration({
+      sessionsDir: this.sessionsDir,
+      projectPath: this.projectPath,
+      discoveryIndex: this.discoveryIndex,
+      slowLogThresholdMs: this.slowLogThresholdMs,
+      findRolloutFiles: (dir, metrics) => this.findJsonlFiles(dir, metrics),
+      readSessionMeta: (filePath, scanOptions, metrics) =>
+        this.readSessionMeta(filePath, scanOptions, metrics),
+    });
   }
 
   async close(): Promise<void> {
@@ -303,61 +250,32 @@ export class CodexSessionReader implements ISessionReader {
     this.childIndexLeases.clear();
     for (const listener of [...this.retirementListeners]) listener();
     this.retirementListeners.clear();
-    this.mappingListeners.clear();
-    this.entryCacheRevision += 1;
-    for (const cached of this.entryCache.values()) {
-      this.entryCacheBudget.release(cached);
-    }
-    this.entryCache.clear();
+    this.agentMappings.clearListeners();
+    this.entryReader.clear();
     // Existing leases may finish reads from retained native metadata after
     // retirement. Background relationship sources release this reader above.
-    this.agentMappingCache.clear();
+    this.agentMappings.clear();
     const client = this.summaryParserClient;
     this.summaryParserClient = undefined;
     await client?.close();
   }
 
   invalidateCache(): void {
-    this.entryCacheRevision += 1;
-    for (const cached of this.entryCache.values()) {
-      this.entryCacheBudget.release(cached);
-    }
-    this.entryCache.clear();
-    this.agentMappingCache.clear();
+    this.entryReader.clear();
+    this.agentMappings.clear();
     codexSharedScanCache.delete(this.sessionsDir);
   }
 
   getLastScanMetrics(): CodexSessionReaderScanMetrics | null {
-    return this.lastScanMetrics
-      ? cloneCodexSessionReaderScanMetrics(this.lastScanMetrics)
-      : null;
+    return this.enumeration.getLastScanMetrics();
   }
 
   getEntryCacheStats(): CodexEntryCacheStats {
-    let entries = 0;
-    let sourceBytes = 0;
-    let partialLineBytes = 0;
-
-    for (const cached of this.entryCache.values()) {
-      entries += cached.entries.length;
-      sourceBytes += cached.sourceBytes;
-      partialLineBytes += cached.partialLine.length;
-    }
-
-    return {
-      sessions: this.entryCache.size,
-      entries,
-      sourceBytes,
-      partialLineBytes,
-    };
+    return this.entryReader.getEntryCacheStats();
   }
 
   getAgentMappingCacheStats(): CodexAgentMappingCacheStats {
-    let mappings = 0;
-    for (const cached of this.agentMappingCache.values()) {
-      mappings += cached.mappings.length;
-    }
-    return { sessions: this.agentMappingCache.size, mappings };
+    return this.agentMappings.getAgentMappingCacheStats();
   }
 
   getLastSummaryStreamMetrics(): CodexSummaryStreamMetrics | null {
@@ -642,7 +560,7 @@ export class CodexSessionReader implements ISessionReader {
                   requestedTailCompactions,
                 );
           if (compactWindow)
-            this.cacheAgentMappingsFromEntries({
+            this.agentMappings.cacheAgentMappingsFromEntries({
               sessionId,
               filePath: sessionFile.filePath,
               startByte: compactWindow.startByte,
@@ -658,7 +576,7 @@ export class CodexSessionReader implements ISessionReader {
 
       const transcriptSnapshot =
         compactWindow ??
-        (await this.readEntries(sessionId, sessionFile.filePath, {
+        (await this.entryReader.readEntries(sessionId, sessionFile.filePath, {
           purpose: "detail",
           cache: true,
           ...(requestedTailCompactions && requestedTailCompactions > 0
@@ -760,178 +678,6 @@ export class CodexSessionReader implements ISessionReader {
     }
   }
 
-  /** Caches the agent mappings a complete read of the session file describes. */
-  private cacheAgentMappingsFromEntries(options: {
-    sessionId: string;
-    filePath: string;
-    /** Byte the read began at; a windowed read describes only its own tail. */
-    startByte: number;
-    /** An oldest page starts at zero but still omits the file's newer tail. */
-    completeFile?: boolean;
-    stats: Awaited<ReturnType<typeof stat>>;
-    entries: readonly CodexSessionEntry[];
-  }): void {
-    const { sessionId, filePath, startByte, stats, entries } = options;
-    const mtimeMs = Number(stats.mtimeMs),
-      size = Number(stats.size),
-      ctimeMs = Number(stats.ctimeMs);
-    const fileIdentity = `${Number(stats.dev)}\0${Number(stats.ino)}`;
-    const complete = options.completeFile ?? startByte === 0;
-    if (this.retired) return;
-
-    const cached = this.agentMappingCache.get(sessionId);
-    if (
-      cached?.filePath === filePath &&
-      cached.mtimeMs === mtimeMs &&
-      cached.ctimeMs === ctimeMs &&
-      cached.fileIdentity === fileIdentity &&
-      cached.complete &&
-      cached.size === size
-    ) {
-      return;
-    }
-
-    const observed = collectCodexAgentMappings(entries);
-    // Windowed reads know only their own positive anchors. An empty tail must
-    // neither erase historical mappings nor claim complete-file coverage.
-    if (!complete && !observed.length) return;
-    const mappings =
-      !complete &&
-      cached?.fileIdentity === fileIdentity &&
-      cached.filePath === filePath
-        ? [
-            ...new Map(
-              [...cached.mappings, ...observed].map((m) => [m.toolUseId, m]),
-            ).values(),
-          ]
-        : observed;
-    const digest = agentMappingDigest(mappings);
-    this.agentMappingCache.set(sessionId, {
-      filePath,
-      fileIdentity,
-      ctimeMs,
-      verified: false,
-      complete,
-      digest,
-      mtimeMs,
-      size,
-      mappings,
-    });
-    if (cached?.fileIdentity !== fileIdentity || cached.digest !== digest)
-      for (const listener of this.mappingListeners) listener(sessionId);
-  }
-
-  private async readAgentMappings(
-    session: CodexSessionFile,
-  ): Promise<CodexAgentMapping[]> {
-    const startedAt = Date.now();
-    const memoryBefore = process.memoryUsage();
-    const stats = await stat(session.filePath);
-    const cached = this.agentMappingCache.get(session.id);
-    if (
-      cached?.filePath === session.filePath &&
-      cached.mtimeMs === stats.mtimeMs &&
-      cached.ctimeMs === stats.ctimeMs &&
-      cached.fileIdentity === `${Number(stats.dev)}\0${Number(stats.ino)}` &&
-      cached.complete &&
-      cached.size === stats.size
-    ) {
-      this.readMetrics.recordEntryRead({
-        startedAt,
-        memoryBefore,
-        sessionId: session.id,
-        filePath: session.filePath,
-        purpose: "agent-mapping",
-        cacheMode: "read-only",
-        cacheStatus: "hit",
-        stats,
-        parsedEntries: cached.mappings.length,
-        dedupedEntries: cached.mappings.length,
-      });
-      return cached.mappings.map((mapping) => ({ ...mapping }));
-    }
-
-    const collector = new CodexAgentMappingCollector();
-    const readStartedAt = Date.now();
-    let lineCount = 0;
-    let maxLineLength = 0;
-    let parsedEntries = 0;
-    let parseMs = 0;
-    for await (const { line, terminated } of iterateJsonlLineRecords(
-      session.filePath,
-    )) {
-      if (!terminated) break;
-      lineCount += 1;
-      maxLineLength = Math.max(maxLineLength, line.length);
-      if (!collector.acceptsLine(line)) {
-        continue;
-      }
-
-      const parseStartedAt = Date.now();
-      const entry = parseCodexSessionEntry(line);
-      parseMs += Date.now() - parseStartedAt;
-      if (!entry) {
-        continue;
-      }
-      parsedEntries += 1;
-      collector.add(entry);
-    }
-    const readLinesMs = Date.now() - readStartedAt;
-    const mappings = collector.result();
-    const after = await stat(session.filePath);
-    if (
-      after.dev !== stats.dev ||
-      after.ino !== stats.ino ||
-      after.size < stats.size
-    )
-      throw new Error("Codex launch mapping source replaced during read");
-    if (this.retired) return [];
-    const cacheStoreStartedAt = Date.now();
-    // Appending while this request streams is normal. Return the terminated
-    // prefix it observed, without certifying whole-file coverage or caching
-    // proof against a version that did not surround the read.
-    if (
-      after.size === stats.size &&
-      after.mtimeMs === stats.mtimeMs &&
-      after.ctimeMs === stats.ctimeMs
-    ) {
-      const digest = agentMappingDigest(mappings);
-      const fileIdentity = `${Number(stats.dev)}\0${Number(stats.ino)}`;
-      this.agentMappingCache.set(session.id, {
-        filePath: session.filePath,
-        fileIdentity,
-        ctimeMs: stats.ctimeMs,
-        verified: true,
-        complete: true,
-        digest,
-        mtimeMs: stats.mtimeMs,
-        size: stats.size,
-        mappings,
-      });
-      if (cached?.fileIdentity !== fileIdentity || cached.digest !== digest)
-        for (const listener of this.mappingListeners) listener(session.id);
-    }
-    const cacheStoreMs = Date.now() - cacheStoreStartedAt;
-    this.readMetrics.recordEntryRead({
-      startedAt,
-      memoryBefore,
-      sessionId: session.id,
-      filePath: session.filePath,
-      purpose: "agent-mapping",
-      cacheMode: "read-only",
-      cacheStatus: "miss",
-      stats,
-      readLinesMs,
-      parseMs,
-      cacheStoreMs,
-      lineCount,
-      parsedEntries,
-      dedupedEntries: mappings.length,
-      maxLineLength,
-    });
-    return mappings.map((mapping) => ({ ...mapping }));
-  }
-
   async getAgentMappings(
     parentSessionId?: string,
   ): Promise<{ toolUseId: string; agentId: string }[]> {
@@ -955,7 +701,9 @@ export class CodexSessionReader implements ISessionReader {
         continue;
       }
 
-      for (const mapping of await this.readAgentMappings(session)) {
+      for (const mapping of await this.agentMappings.readAgentMappings(
+        session,
+      )) {
         if (seenToolUseIds.has(mapping.toolUseId)) continue;
         mappings.push(mapping);
         seenToolUseIds.add(mapping.toolUseId);
@@ -974,7 +722,7 @@ export class CodexSessionReader implements ISessionReader {
       rolloutPath: (id) => this.findRolloutPathById(id),
       history: async ({ id, filePath }) =>
         (
-          await this.readEntries(id, filePath, {
+          await this.entryReader.readEntries(id, filePath, {
             purpose: "agent-mapping",
             cache: true,
           })
@@ -984,7 +732,7 @@ export class CodexSessionReader implements ISessionReader {
     if (!sessionFile) return null;
 
     const { entries: rollout, transcriptSnapshotUpdatedAt } =
-      await this.readEntries(agentId, sessionFile.filePath, {
+      await this.entryReader.readEntries(agentId, sessionFile.filePath, {
         purpose: "subagent",
         cache: true,
       });
@@ -1025,338 +773,30 @@ export class CodexSessionReader implements ISessionReader {
     parent: NativeSessionRef,
   ): ProviderChildSource | undefined {
     if (parent.family !== "codex") return undefined;
-    let lastVersion: string | undefined;
-    let lastEntry: CodexSharedScanCacheEntry | undefined;
-    let lastEpoch: number | null = null;
-    let lastCacheEntry: CodexAgentMappingCache | undefined;
-    let lastAnchors: CodexAgentMappingCache | undefined;
-    const historicalAnchors = new Map<string, string | undefined>();
-    let emittedAnchors = new Map<string, string | undefined>();
-    let anchors = new Map<string, string | null>();
-    const readAnchors = () => codexMappingAnchors(lastAnchors);
-    const snapshot = (entry: CodexSharedScanCacheEntry) =>
-      snapshotNativeChildren(parent, entry, anchors, historicalAnchors);
-    let indexLease: CodexSpawnIndexLease | undefined;
-    let pointCurrent: (() => Promise<boolean>) | undefined;
-    const releaseIndex = () => {
-      if (indexLease) {
-        indexLease.close();
-        this.childIndexLeases.delete(indexLease);
-        indexLease = undefined;
-      }
-      pointCurrent = undefined;
-    };
-    const finishObservation = async (
-      entry: CodexSharedScanCacheEntry,
-      previousMetadata: Parameters<ProviderChildSource["observe"]>[1],
-    ): Promise<ProviderChildObservation> => {
-      const candidate = this.agentMappingCache.get(parent.id);
-      lastCacheEntry = candidate;
-      const historical = lastAnchors;
-      lastAnchors = undefined;
-      if (
-        candidate &&
-        candidate.filePath === entry.sessions.get(parent.id)?.filePath
-      ) {
-        const current = await stat(candidate.filePath).catch(() => undefined);
-        if (current) {
-          const identity = `${Number(current.dev)}\0${Number(current.ino)}`;
-          if (
-            Number(current.size) >= candidate.size &&
-            candidate.fileIdentity === identity &&
-            (candidate.verified ||
-              (await verifyMappingCache(candidate).catch(() => false)))
-          ) {
-            candidate.verified = true;
-            lastAnchors = candidate;
-          } else if (
-            historical?.verified &&
-            historical.filePath === candidate.filePath &&
-            Number(current.size) >= historical.size &&
-            historical.fileIdentity === identity
-          )
-            lastAnchors = historical;
-        }
-      }
-      // Structure comes from each child's native parent proof. A long parent
-      // transcript is irrelevant to enumerating its children (including none).
-      // Use the current catalog, not the reader's historical best-file cache:
-      // that cache intentionally retains deleted/backdated native records.
-      anchors = readAnchors();
-      const present = new Set<string>();
-      for (const child of entry.sessions.values()) {
-        if (child.parentThreadId !== parent.id) continue;
-        present.add(child.id);
-        // Query SQL once for a newly seen child, or when transient native
-        // metadata disappeared after emitting an anchor SQL may now retain.
-        // isCurrent reuses this acquisition's snapshot, never repeating SQL.
-        if (
-          !anchors.get(child.id) &&
-          (!historicalAnchors.has(child.id) ||
-            historicalAnchors.get(child.id) !== emittedAnchors.get(child.id))
-        ) {
-          const native = nativeSessionRef(
-            "codex",
-            parent.storageScope,
-            parseNativeSessionId(child.id),
-          );
-          historicalAnchors.set(
-            child.id,
-            previousMetadata?.(native)?.toolUseId,
-          );
-        } else if (!historicalAnchors.has(child.id))
-          historicalAnchors.set(child.id, undefined);
-      }
-      for (const id of historicalAnchors.keys())
-        if (!present.has(id)) historicalAnchors.delete(id);
-      const observation = snapshot(entry);
-      emittedAnchors = new Map(
-        observation.children.map((c) => [c.native.id, c.summary.toolUseId]),
-      );
-      lastEntry = entry;
-      lastEpoch = getCodexRolloutTreeEpoch(this.sessionsDir);
-      lastVersion = observation.version;
-      return observation;
-    };
-    const readPoint = (path: string, id: string) =>
-      readNativeChildPoint(
-        {
-          parent,
-          sessionsDir: this.sessionsDir,
-          projectIdentityKey: this.projectIdentityKey,
-          readFreshSessionMeta: (filePath) =>
-            this.readSessionMeta(filePath, undefined, undefined, true),
-        },
-        path,
-        id,
-      );
-    return {
-      isRetired: () => this.retired,
+    return createCodexChildSource({
+      parent,
       owner: this,
-      ownsNativeScope: async () =>
-        (await realpath(this.sessionsDir).catch(() => undefined)) ===
-        parent.storageScope,
+      sessionsDir: this.sessionsDir,
+      projectIdentityKey: this.projectIdentityKey,
+      mappings: this.agentMappings,
+      isRetired: () => this.retired,
       onRetire: (listener) => {
         this.retirementListeners.add(listener);
         return () => this.retirementListeners.delete(listener);
       },
-      onMetadataAvailable: (listener) => {
-        const changed = (id: string) => {
-          if (id === parent.id) listener();
-        };
-        this.mappingListeners.add(changed);
-        return () => this.mappingListeners.delete(changed);
-      },
-      ownsFileChange: (event) =>
-        [this.sessionsDir, parent.storageScope].some((root) => {
-          const suffix = relative(root, event.path);
-          return (
-            suffix !== ".." &&
-            !suffix.startsWith(`..${sep}`) &&
-            !isAbsolute(suffix)
-          );
-        }),
-      parentsForChanges: async (ids, signal) => {
-        if (signal.aborted || this.retired)
-          throw new Error("Codex child observation retired");
-        await this.scanSessions();
-        // A cold/in-flight walk can finish with watcher reports still pending.
-        // Fold those through the shared cache before addressing new children.
-        if (
-          codexSharedScanCache
-            .get(this.sessionsDir)
-            ?.get(this.getSharedScanCacheKey())?.changedPaths.size
-        )
-          await this.scanSessions();
-        if (signal.aborted || this.retired)
-          throw new Error("Codex child observation retired");
-        const catalog = codexSharedScanCache
-          .get(this.sessionsDir)
-          ?.get(this.getSharedScanCacheKey());
-        return ids.flatMap((id) => {
-          const parentId = catalog?.sessions.get(id)?.parentThreadId;
-          return parentId ? [parentId] : [];
-        });
-      },
-      overlayActivity: (children) => {
-        const catalog = this.retired
-          ? undefined
-          : codexSharedScanCache
-              .get(this.sessionsDir)
-              ?.get(this.getSharedScanCacheKey());
-        return children
-          .map((child) => {
-            const native = catalog?.sessions.get(child.id);
-            return native?.parentThreadId === parent.id
-              ? { ...child, updatedAt: new Date(native.mtime).toISOString() }
-              : child;
-          })
-          .sort(
-            (a, b) =>
-              b.updatedAt.localeCompare(a.updatedAt) ||
-              a.id.localeCompare(b.id),
-          );
-      },
-      observe: async (signal, previousMetadata) => {
-        releaseIndex();
-        if (signal.aborted || this.retired)
-          throw new Error("Codex child observation retired");
-        if ((await realpath(this.sessionsDir)) !== parent.storageScope)
-          throw new Error("Codex child observation scope mismatch");
-        await reconcileCodexRootObservation(this.sessionsDir);
-        await this.scanSessions();
-        let entry = codexSharedScanCache
-          .get(this.sessionsDir)
-          ?.get(this.getSharedScanCacheKey());
-        if (
-          entry &&
-          entry.epoch !== getCodexRolloutTreeEpoch(this.sessionsDir)
-        ) {
-          // Enumeration from before watcher start/recovery cannot certify the
-          // new epoch. Rebuild once, rather than laundering its old empty set.
-          codexSharedScanCache
-            .get(this.sessionsDir)
-            ?.delete(this.getSharedScanCacheKey());
-          await this.scanSessions();
-          entry = codexSharedScanCache
-            .get(this.sessionsDir)
-            ?.get(this.getSharedScanCacheKey());
-        } else if (entry?.inFlight !== undefined) {
-          await this.scanSessions();
-          entry = codexSharedScanCache
-            .get(this.sessionsDir)
-            ?.get(this.getSharedScanCacheKey());
-        }
-        // The caller supplies the authorized native binding. Its original
-        // YA project need not equal a fork/worktree's native working directory.
-        if (signal.aborted || this.retired || !entry?.sessions.has(parent.id))
-          throw new Error("Codex parent metadata unavailable");
-        return finishObservation(entry, previousMetadata);
-      },
-      releaseObservation: releaseIndex,
-      refreshMetadata: async (signal, previousMetadata) => {
-        releaseIndex();
-        if (signal.aborted || this.retired)
-          throw new Error("Codex child observation retired");
-        const pointIndex = codexRootFileIndex(this.sessionsDir);
-        const pointRead = pointIndex.readVersion();
-        if ((await realpath(this.sessionsDir)) !== parent.storageScope)
-          throw new Error("Codex child observation scope mismatch");
-        const lease = await openCodexSpawnIndex(this.sessionsDir, parent.id);
-        if (!lease) return undefined;
-        if (signal.aborted || this.retired) {
-          lease.close();
-          return undefined;
-        }
-        indexLease = lease;
+      holdIndexLease: (lease) => {
         this.childIndexLeases.add(lease);
-        try {
-          const { rows } = lease;
-          const points = new Map<string, { path: string; proof: string }>();
-          const sessions = new CodexSessionMap();
-          const p = await readPoint(rows[0]!.parentPath, parent.id);
-          sessions.set(parent.id, p.session);
-          points.set(parent.id, { path: rows[0]!.parentPath, proof: p.proof });
-          for (const row of rows) {
-            if (signal.aborted || this.retired)
-              throw new Error("Codex child observation retired");
-            if (!row.childId || !row.childPath || row.childId === parent.id)
-              continue;
-            try {
-              const point = await readPoint(row.childPath, row.childId);
-              // Native ownership can change after attachment. Creation parentage
-              // still requires this child's own qualified thread-spawn header.
-              if (point.session.parentThreadId !== parent.id) continue;
-              sessions.set(row.childId, point.session);
-              points.set(row.childId, {
-                path: row.childPath,
-                proof: point.proof,
-              });
-            } catch {
-              /* Unavailable locators cannot erase accepted history. */
-            }
-          }
-          const entry: CodexSharedScanCacheEntry = {
-            sessions,
-            changedPaths: new Set(),
-            incomplete: true,
-          };
-          pointCurrent = async () => {
-            if (
-              this.retired ||
-              signal.aborted ||
-              !pointIndex.accepts(pointRead) ||
-              !(await lease.isCurrent()) ||
-              (await realpath(this.sessionsDir).catch(() => undefined)) !==
-                parent.storageScope
-            )
-              return false;
-            for (const [id, point] of points)
-              if ((await readPoint(point.path, id)).proof !== point.proof)
-                return false;
-            if (this.retired || signal.aborted) return false;
-            return pointIndex.observePoints([...sessions.values()], pointRead);
-          };
-          const observation = await finishObservation(entry, previousMetadata);
-          const observedAnchors = new Map<string, string | undefined>(
-            observation.children.map((c) => [c.native.id, c.summary.toolUseId]),
-          );
-          return {
-            ...observation,
-            needsFullMetadata:
-              lastAnchors?.mappings.some(
-                (m) => observedAnchors.get(m.agentId) !== m.toolUseId,
-              ) ?? false,
-          };
-        } catch (error) {
-          releaseIndex();
-          if (signal.aborted || this.retired) throw error;
-          // The native index is optional locator evidence. Busy recovery,
-          // archived paths and old rows must leave the full handoff available.
-          return undefined;
-        }
+        return () => {
+          lease.close();
+          this.childIndexLeases.delete(lease);
+        };
       },
-      isCurrent: async (version) => {
-        const current = codexSharedScanCache
-          .get(this.sessionsDir)
-          ?.get(this.getSharedScanCacheKey());
-        const anchorIdentityCurrent =
-          !lastAnchors ||
-          (await stat(lastAnchors.filePath).then(
-            (s) =>
-              Number(s.size) >= lastAnchors!.size &&
-              lastAnchors!.fileIdentity ===
-                `${Number(s.dev)}\0${Number(s.ino)}`,
-            () => false,
-          ));
-        const point = pointCurrent
-          ? await pointCurrent().catch(() => false)
-          : undefined;
-        return (
-          !this.retired &&
-          anchorIdentityCurrent &&
-          (!this.agentMappingCache.get(parent.id) ||
-            this.agentMappingCache.get(parent.id)?.digest ===
-              lastCacheEntry?.digest) &&
-          (point !== undefined
-            ? point &&
-              version === lastVersion &&
-              !!lastEntry &&
-              snapshot(lastEntry).version === version
-            : !!current &&
-              current === lastEntry &&
-              version === lastVersion &&
-              getCodexRolloutTreeEpoch(this.sessionsDir) === lastEpoch &&
-              (current.epoch ?? null) === lastEpoch &&
-              current.sessions.has(parent.id) &&
-              !current.needsEnumeration &&
-              !current.inFlight &&
-              !current.applyingChanges &&
-              !current.changedPaths.size &&
-              snapshot(current).version === version)
-        );
-      },
-    };
+      scanSessions: () => this.scanSessions(),
+      catalog: () => this.enumeration.current(),
+      discardCatalog: () => this.enumeration.discardCurrent(),
+      readFreshSessionMeta: (filePath) =>
+        this.readSessionMeta(filePath, undefined, undefined, true),
+    });
   }
 
   /** Explicit fresh native metadata, never a parent-body replay. */
@@ -1369,10 +809,7 @@ export class CodexSessionReader implements ISessionReader {
     );
     if (!native) return [];
     await this.scanSessions();
-    const parent = codexSharedScanCache
-      .get(this.sessionsDir)
-      ?.get(this.getSharedScanCacheKey())
-      ?.sessions.get(parentSessionId);
+    const parent = this.enumeration.current()?.sessions.get(parentSessionId);
     if (
       !parent ||
       (this.projectIdentityKey &&
@@ -1410,9 +847,7 @@ export class CodexSessionReader implements ISessionReader {
     parentSessionId: string,
   ): ProviderChildSessionSummary[] | undefined {
     if (this.retired) return undefined;
-    const entry = codexSharedScanCache
-      .get(this.sessionsDir)
-      ?.get(this.getSharedScanCacheKey());
+    const entry = this.enumeration.current();
     const parent = entry?.sessions.get(parentSessionId);
     if (
       !entry ||
@@ -1429,7 +864,7 @@ export class CodexSessionReader implements ISessionReader {
           Date.now() - entry.timestamp >= CODEX_SCAN_CACHE_TTL_MS))
     )
       return undefined;
-    const cache = this.agentMappingCache.get(parentSessionId);
+    const cache = this.agentMappings.get(parentSessionId);
     const children = materializeNativeChildren(
       parentSessionId,
       entry,
@@ -1448,235 +883,10 @@ export class CodexSessionReader implements ISessionReader {
   /**
    * Scan the sessions directory and find all session files.
    */
-  private async scanSessions(
+  private scanSessions(
     options?: CodexScanOptions,
   ): Promise<readonly CodexSessionFile[]> {
-    const cacheKey = this.getSharedScanCacheKey(options);
-    let rootCache = codexSharedScanCache.get(this.sessionsDir);
-    if (!rootCache) {
-      rootCache = new Map();
-      codexSharedScanCache.set(this.sessionsDir, rootCache);
-    }
-    const fileIndex = codexRootFileIndex(this.sessionsDir);
-    const lookupRead = fileIndex.readVersion();
-    const cached = rootCache.get(cacheKey);
-    const now = Date.now();
-
-    if (
-      cached &&
-      (cached.inFlight ||
-        (cached.timestamp !== undefined &&
-          (isCodexRolloutTreeEnumerationTrusted(
-            this.sessionsDir,
-            cached.epoch,
-          ) ||
-            now - cached.timestamp < CODEX_SCAN_CACHE_TTL_MS)))
-    ) {
-      const metrics = createCodexSessionReaderScanMetrics({
-        sessionsDir: this.sessionsDir,
-        projectPath: this.projectPath,
-        activeAfterMs: options?.activeAfterMs,
-        cacheKey,
-        sharedCacheStatus: cached.inFlight ? "in-flight" : "hit",
-      });
-      const startedAt = Date.now();
-      if (cached.inFlight) {
-        await cached.inFlight;
-        if (!fileIndex.isCurrent() || rootCache.get(cacheKey) !== cached)
-          return this.scanSessions(options);
-        fileIndex.observe(cached.sessions, lookupRead);
-        const visibleSessions = this.filterVisibleSessionsForScanMetrics(
-          cached.sessions,
-          metrics,
-        );
-        metrics.durationMs = Date.now() - startedAt;
-        this.recordScanMetrics(metrics);
-        return visibleSessions;
-      }
-      if (
-        !(await this.applyObservedRolloutChanges(
-          cached,
-          metrics,
-          fileIndex,
-          lookupRead,
-        ))
-      ) {
-        // A reported deletion may have hidden another file for the same
-        // session; only a fresh enumeration can say which one remains.
-        if (rootCache.get(cacheKey) === cached) rootCache.delete(cacheKey);
-        return this.scanSessions(options);
-      }
-      if (!fileIndex.isCurrent() || rootCache.get(cacheKey) !== cached)
-        return this.scanSessions(options);
-      fileIndex.observe(cached.sessions, lookupRead);
-      const visibleSessions = this.filterVisibleSessionsForScanMetrics(
-        cached.sessions,
-        metrics,
-      );
-      metrics.durationMs = Date.now() - startedAt;
-      this.recordScanMetrics(metrics);
-      return visibleSessions;
-    }
-
-    const metrics = createCodexSessionReaderScanMetrics({
-      sessionsDir: this.sessionsDir,
-      projectPath: this.projectPath,
-      activeAfterMs: options?.activeAfterMs,
-      cacheKey,
-      sharedCacheStatus: "miss",
-    });
-    const startedAt = Date.now();
-    const entry: CodexSharedScanCacheEntry = {
-      timestamp: now,
-      // Read before walking: the walk proves only what the watcher could
-      // have reported from its start.
-      epoch: getCodexRolloutTreeEpoch(this.sessionsDir),
-      sessions: new CodexSessionMap(),
-      activeAfterMs: options?.activeAfterMs,
-      changedPaths: new Set(),
-      failedPaths: new Set(),
-    };
-    const inFlight = this.scanSessionsUncached(
-      fileIndex,
-      lookupRead,
-      options,
-      metrics,
-      entry.failedPaths,
-    ).then((sessions) => {
-      entry.directoryReadErrors = metrics.directoryReadErrors > 0;
-      entry.incomplete =
-        metrics.failedFiles > 0 || metrics.directoryReadErrors > 0;
-      for (const session of sessions) {
-        const current = entry.sessions.get(session.id);
-        if (!current || isNewerCodexSessionFile(session, current))
-          entry.sessions.set(session.id, session);
-      }
-      return [...entry.sessions.values()];
-    });
-    entry.inFlight = inFlight;
-    rootCache.set(cacheKey, entry);
-
-    try {
-      await inFlight;
-      if (!fileIndex.isCurrent() || rootCache.get(cacheKey) !== entry)
-        return this.scanSessions(options);
-      // Keep the same map: an exact observation arriving during the scan must
-      // survive its older result. Observations never extend scan freshness.
-      entry.timestamp = Date.now();
-      entry.inFlight = undefined;
-      if (options?.activeAfterMs !== undefined)
-        this.retainLatestCutoff(cacheKey);
-      if (options?.activeAfterMs === undefined && !entry.incomplete)
-        fileIndex.completeEnumeration(entry.sessions, lookupRead);
-      else fileIndex.observe(entry.sessions, lookupRead, true);
-      const visibleSessions = this.filterVisibleSessionsForScanMetrics(
-        entry.sessions,
-        metrics,
-      );
-      metrics.durationMs = Date.now() - startedAt;
-      this.recordScanMetrics(metrics);
-      return visibleSessions;
-    } catch (error) {
-      metrics.durationMs = Date.now() - startedAt;
-      this.recordScanMetrics(metrics);
-      const entry = rootCache.get(cacheKey);
-      if (entry?.inFlight === inFlight) {
-        rootCache.delete(cacheKey);
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * The active-after cutoff advances over time, and each cutoff would
-   * otherwise keep its own copy of the directory's session list forever.
-   * Keep only `cacheKey` among this directory's settled cutoff scans.
-   */
-  private retainLatestCutoff(cacheKey: string): void {
-    const unfiltered = this.getSharedScanCacheKey();
-    const rootCache = codexSharedScanCache.get(this.sessionsDir);
-    for (const [key, entry] of rootCache ?? []) {
-      if (key !== cacheKey && key !== unfiltered && !entry.inFlight) {
-        rootCache?.delete(key);
-      }
-    }
-  }
-
-  /**
-   * Fold watcher-reported rollout changes into a settled enumeration by
-   * re-reading only those files. False when a reported deletion removed a
-   * session, which leaves the enumeration unable to stand in for a walk.
-   */
-  private async applyObservedRolloutChanges(
-    entry: CodexSharedScanCacheEntry,
-    metrics: CodexSessionReaderScanMetrics,
-    fileIndex: CodexRootFileIndex,
-    lookupRead: CodexRootRead,
-  ): Promise<boolean> {
-    while (entry.changedPaths.size > 0 || entry.applyingChanges !== undefined) {
-      if (entry.applyingChanges !== undefined) {
-        await entry.applyingChanges;
-        continue;
-      }
-      const changed = [...entry.changedPaths];
-      entry.changedPaths.clear();
-      const apply = (async () => {
-        for (const plainPath of changed) {
-          let removed = false;
-          for (const [id, session] of entry.sessions) {
-            if (plainCodexRolloutPath(session.filePath) !== plainPath) continue;
-            entry.sessions.delete(id);
-            removed = true;
-          }
-          const filePath = await findCodexRolloutRepresentation(plainPath);
-          if (!filePath) {
-            entry.failedPaths?.delete(plainPath);
-            entry.incomplete =
-              !!entry.failedPaths?.size || !!entry.directoryReadErrors;
-            if (removed) entry.needsEnumeration = true;
-            continue;
-          }
-          metrics.rolloutFilesFound += 1;
-          fileIndex.rememberPaths([filePath], lookupRead);
-          const session = await this.readSessionMeta(
-            filePath,
-            entry.activeAfterMs === undefined
-              ? undefined
-              : { activeAfterMs: entry.activeAfterMs },
-            metrics,
-          );
-          if (!session) {
-            metrics.failedFiles++;
-            entry.failedPaths ??= new Set();
-            entry.failedPaths.add(plainPath);
-            entry.incomplete = true;
-            continue;
-          }
-          entry.failedPaths?.delete(plainPath);
-          fileIndex.observePoints([session], lookupRead);
-          entry.incomplete =
-            !!entry.failedPaths?.size || !!entry.directoryReadErrors;
-          const current = entry.sessions.get(session.id);
-          if (!current || isNewerCodexSessionFile(session, current))
-            entry.sessions.set(session.id, session);
-        }
-        await this.discoveryIndex?.flush();
-      })();
-      entry.applyingChanges = apply;
-      try {
-        await apply;
-      } catch (error) {
-        for (const plainPath of changed) entry.changedPaths.add(plainPath);
-        throw error;
-      } finally {
-        if (entry.applyingChanges === apply) entry.applyingChanges = undefined;
-      }
-    }
-    return !entry.needsEnumeration;
-  }
-
-  private getSharedScanCacheKey(options?: CodexScanOptions): string {
-    return `${this.sessionsDir}::activeAfter=${options?.activeAfterMs ?? "all"}`;
+    return this.enumeration.scanSessions(options);
   }
 
   async observeNativeSessionFile(
@@ -1716,19 +926,7 @@ export class CodexSessionReader implements ISessionReader {
         getProjectIdentityKey(session.cwd) !== this.projectIdentityKey)
     )
       return false;
-    let rootCache = codexSharedScanCache.get(this.sessionsDir);
-    if (!rootCache) {
-      rootCache = new Map();
-      codexSharedScanCache.set(this.sessionsDir, rootCache);
-    }
-    const unfiltered = this.getSharedScanCacheKey();
-    if (!rootCache.has(unfiltered)) {
-      // Exact native point evidence is shared without certifying enumeration.
-      rootCache.set(unfiltered, {
-        sessions: new CodexSessionMap(),
-        changedPaths: new Set(),
-      });
-    }
+    this.enumeration.ensureCurrent();
     fileIndex.observePoints([session], lookupRead);
     return fileIndex.getSession(native.id)?.filePath === actual;
   }
@@ -1753,72 +951,6 @@ export class CodexSessionReader implements ISessionReader {
       leafFilePath: filePath,
       resolveRolloutPath: (rolloutId) => this.findRolloutPathById(rolloutId),
     });
-  }
-
-  private filterVisibleSessionsForScanMetrics(
-    sessions: readonly CodexSessionFile[] | CodexSessionMap,
-    metrics: CodexSessionReaderScanMetrics,
-  ): readonly CodexSessionFile[] {
-    const visible = visibleCodexSessions(sessions);
-    metrics.subagentSessionsSkipped += visible.subagents;
-    metrics.sessionsReturned = visible.sessions.length;
-    return visible.sessions;
-  }
-
-  private recordScanMetrics(metrics: CodexSessionReaderScanMetrics): void {
-    this.lastScanMetrics = cloneCodexSessionReaderScanMetrics(metrics);
-    const payload = {
-      event: "codex_reader_scan",
-      ...metrics,
-    };
-    if (metrics.durationMs >= this.slowLogThresholdMs) {
-      getLogger().warn(withoutCodexPaths(payload), "CODEX_READER: slow scan");
-    } else if (metrics.sharedCacheStatus === "miss") {
-      getLogger().debug(payload, "CODEX_READER: scan complete");
-    }
-  }
-
-  private async scanSessionsUncached(
-    fileIndex: CodexRootFileIndex,
-    lookupRead: CodexRootRead,
-    options?: CodexScanOptions,
-    metrics?: CodexSessionReaderScanMetrics,
-    failedPaths?: Set<string>,
-  ): Promise<CodexSessionFile[]> {
-    const sessionsById = new Map<string, CodexSessionFile>();
-    try {
-      await stat(this.sessionsDir);
-      if (metrics) metrics.sessionsDirExists = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      if (metrics) metrics.directoryReadErrors += 1;
-      throw error;
-    }
-
-    const files = await this.findJsonlFiles(this.sessionsDir, metrics);
-    fileIndex.rememberPaths(files, lookupRead);
-
-    const read = await readCodexRolloutsInBatches(
-      files,
-      (path, discovery) => this.readSessionMeta(path, options, { discovery }),
-      metrics?.discovery,
-    );
-    for (const { filePath, session, skippedByWindow } of read) {
-      if (session) {
-        const current = sessionsById.get(session.id);
-        if (!current || isNewerCodexSessionFile(session, current))
-          sessionsById.set(session.id, session);
-      } else if (metrics && !skippedByWindow) {
-        metrics.failedFiles += 1;
-        failedPaths?.add(plainCodexRolloutPath(filePath));
-      }
-    }
-    await this.discoveryIndex?.flush();
-    if (metrics) {
-      metrics.sessionsParsed = sessionsById.size;
-    }
-
-    return [...sessionsById.values()];
   }
 
   async getSessionFilePath(sessionId: string): Promise<string | null> {
@@ -1902,434 +1034,6 @@ export class CodexSessionReader implements ISessionReader {
     return codexRootFileIndex(this.sessionsDir).getSession(sessionId) ?? null;
   }
 
-  private async readEntries(
-    sessionId: string,
-    filePath: string,
-    options?: CodexReadEntriesOptions,
-  ): Promise<CodexEntrySnapshot> {
-    const purpose = options?.purpose ?? "detail";
-    const startByte = options?.startByte ?? 0;
-    const startedAt = Date.now();
-    const memoryBefore = process.memoryUsage();
-
-    for (;;) {
-      const shouldWriteCache = !this.retired && (options?.cache ?? true);
-      const stats = await stat(filePath);
-      const cached = this.entryCache.get(sessionId);
-
-      if (cached && isCodexEntrySnapshot(cached, filePath, startByte, stats)) {
-        this.entryCacheBudget.touch(cached);
-        this.cacheAgentMappingsFromEntries({
-          sessionId,
-          filePath,
-          startByte,
-          stats,
-          entries: cached.entries,
-        });
-        this.readMetrics.recordEntryRead({
-          startedAt,
-          memoryBefore,
-          sessionId,
-          filePath,
-          purpose,
-          cacheMode: shouldWriteCache ? "read-write" : "read-only",
-          cacheStatus: "hit",
-          stats,
-          parsedEntries: cached.entries.length,
-          dedupedEntries: cached.entries.length,
-        });
-        return this.copyEntrySnapshot(cached);
-      }
-
-      if (!shouldWriteCache) {
-        return this.readEntriesWithoutCache({
-          startedAt,
-          memoryBefore,
-          sessionId,
-          filePath,
-          purpose,
-          stats,
-          windowFallback: options?.windowFallback,
-        });
-      }
-
-      const existingOwner = this.entryReadOwners.get(sessionId);
-      if (existingOwner) {
-        existingOwner.joinedCallers += 1;
-        const joined = await existingOwner.promise;
-        if (
-          joined?.uncached &&
-          // It may have been read before the version this caller asked for.
-          isCodexEntrySnapshot(joined, filePath, startByte, stats)
-        ) {
-          return this.copyEntrySnapshot(joined);
-        }
-        continue;
-      }
-
-      const revision = this.entryCacheRevision;
-      let owner: CodexEntryReadOwner;
-      const promise = this.refreshEntryCache({
-        startedAt,
-        memoryBefore,
-        sessionId,
-        filePath,
-        purpose,
-        revision,
-        startByte,
-        windowFallback: options?.windowFallback,
-      })
-        .catch((error) =>
-          recoverCodexAppendMismatch(
-            error,
-            this.entryCache,
-            this.entryCacheBudget,
-            sessionId,
-            cached,
-          ),
-        )
-        .finally(() => {
-          if (this.entryReadOwners.get(sessionId) === owner) {
-            this.entryReadOwners.delete(sessionId);
-          }
-        });
-      owner = { promise, joinedCallers: 0 };
-      this.entryReadOwners.set(sessionId, owner);
-
-      const refreshed = await promise;
-      if (
-        refreshed &&
-        (refreshed.uncached || this.entryCache.get(sessionId) === refreshed)
-      ) {
-        return this.copyEntrySnapshot(refreshed);
-      }
-    }
-  }
-
-  /**
-   * Account a cached entry against the shared retention budget. An entry that
-   * alone exceeds the budget is dropped and served uncached; budget pressure
-   * from other entries evicts this one later through the release callback.
-   */
-  private retainEntry(sessionId: string, cached: CodexEntryCache): void {
-    const release = () => {
-      if (this.entryCache.get(sessionId) === cached) {
-        this.entryCache.delete(sessionId);
-      }
-      cached.uncached = true;
-    };
-    if (
-      this.retired ||
-      !this.entryCacheBudget.admit(cached, cached.sourceBytes, release)
-    ) {
-      release();
-    }
-  }
-
-  private copyEntrySnapshot(cached: CodexEntryCache): CodexEntrySnapshot {
-    return {
-      entries: tagCodexEntriesNormalizationSource(
-        cached.entries.slice(),
-        cached.normalizationSource,
-        cached.entries,
-      ),
-      transcriptSnapshotUpdatedAt: new Date(
-        getCodexRolloutActivityTimeMs(cached.filePath, cached),
-      ).toISOString(),
-    };
-  }
-
-  private async refreshEntryCache(options: {
-    startedAt: number;
-    memoryBefore: NodeJS.MemoryUsage;
-    sessionId: string;
-    filePath: string;
-    purpose: CodexEntryReadPurpose;
-    revision: number;
-    startByte: number;
-    windowFallback?: CodexWindowFallback;
-  }): Promise<CodexEntryCache | null> {
-    const {
-      startedAt,
-      memoryBefore,
-      sessionId,
-      filePath,
-      purpose,
-      revision,
-      startByte,
-    } = options;
-    const stats = await stat(filePath);
-    const cached = this.entryCache.get(sessionId);
-
-    if (cached && isCodexEntrySnapshot(cached, filePath, startByte, stats)) {
-      this.entryCacheBudget.touch(cached);
-      return cached;
-    }
-
-    if (cached && canAppendCodexSource(filePath, cached, stats, startByte)) {
-      const parsed = await this.rolloutWindowReader.readEntryRange(
-        filePath,
-        cached.size,
-        stats.size - cached.size,
-        Date.now(),
-        cached.partialLine,
-        cached.appendFence,
-      );
-      const nextLeafOrdinal = nextCodexLeafOrdinal(
-        cached,
-        parsed,
-        filePath,
-        validateContiguousCodexOrdinals,
-      );
-
-      if (
-        revision !== this.entryCacheRevision ||
-        this.entryCache.get(sessionId) !== cached
-      ) {
-        return null;
-      }
-
-      appendCodexEntrySource(cached, parsed, nextLeafOrdinal);
-      cached.size = stats.size;
-      cached.mtimeMs = stats.mtimeMs;
-      cached.ctimeMs = stats.ctimeMs;
-      this.retainEntry(sessionId, cached);
-      this.cacheAgentMappingsFromEntries({
-        sessionId,
-        filePath,
-        startByte,
-        stats,
-        entries: cached.entries,
-      });
-      this.readMetrics.recordEntryRead({
-        startedAt,
-        memoryBefore,
-        sessionId,
-        filePath,
-        purpose,
-        cacheMode: "read-write",
-        cacheStatus: "append",
-        stats,
-        readLinesMs: parsed.readLinesMs,
-        parseMs: parsed.parseMs,
-        lineCount: parsed.lineCount,
-        parsedEntries: parsed.entries.length,
-        dedupedEntries: cached.entries.length,
-        maxLineLength: parsed.maxLineLength,
-      });
-      return cached;
-    }
-
-    const parsed: CodexReadEntrySnapshot =
-      startByte === 0
-        ? await this.readEntrySnapshot(sessionId, filePath, stats)
-        : await this.rolloutWindowReader.readEntryRange(
-            filePath,
-            startByte,
-            stats.size - startByte,
-          );
-    // A stale entry the budget evicted during the parse was being replaced
-    // anyway; only invalidation or a concurrent replacement voids this parse.
-    if (
-      revision !== this.entryCacheRevision ||
-      this.entryCache.get(sessionId) !== (cached?.uncached ? undefined : cached)
-    ) {
-      return null;
-    }
-
-    const cacheStoreStartedAt = Date.now();
-    const refreshed: CodexEntryCache = {
-      filePath,
-      startByte,
-      mtimeMs: stats.mtimeMs,
-      ctimeMs: stats.ctimeMs,
-      size: stats.size,
-      ...codexEntrySourceState(parsed),
-      normalizationSource: {},
-    };
-    if (cached) {
-      this.entryCacheBudget.release(cached);
-    }
-    this.entryCache.set(sessionId, refreshed);
-    this.retainEntry(sessionId, refreshed);
-    const cacheStoreMs = Date.now() - cacheStoreStartedAt;
-    this.cacheAgentMappingsFromEntries({
-      sessionId,
-      filePath,
-      startByte,
-      stats,
-      entries: parsed.entries,
-    });
-    this.readMetrics.recordEntryRead({
-      startedAt,
-      memoryBefore,
-      sessionId,
-      filePath,
-      purpose,
-      cacheMode: "read-write",
-      cacheStatus: "miss",
-      windowFallback: options.windowFallback,
-      stats,
-      readLinesMs: parsed.readLinesMs,
-      parseMs: parsed.parseMs,
-      cacheStoreMs,
-      lineCount: parsed.lineCount,
-      parsedEntries: parsed.entries.length,
-      dedupedEntries: parsed.entries.length,
-      maxLineLength: parsed.maxLineLength,
-    });
-    return refreshed;
-  }
-
-  private async readEntriesWithoutCache(options: {
-    startedAt: number;
-    memoryBefore: NodeJS.MemoryUsage;
-    sessionId: string;
-    filePath: string;
-    purpose: CodexEntryReadPurpose;
-    stats: Awaited<ReturnType<typeof stat>>;
-    windowFallback?: CodexWindowFallback;
-  }): Promise<CodexEntrySnapshot> {
-    const { startedAt, memoryBefore, sessionId, filePath, purpose, stats } =
-      options;
-    const parsed = await this.readEntrySnapshot(sessionId, filePath, stats);
-    this.cacheAgentMappingsFromEntries({
-      sessionId,
-      filePath,
-      startByte: 0,
-      stats,
-      entries: parsed.entries,
-    });
-    this.readMetrics.recordEntryRead({
-      startedAt,
-      memoryBefore,
-      sessionId,
-      filePath,
-      purpose,
-      cacheMode: "read-only",
-      cacheStatus: "miss",
-      windowFallback: options.windowFallback,
-      stats,
-      readLinesMs: parsed.readLinesMs,
-      parseMs: parsed.parseMs,
-      lineCount: parsed.lineCount,
-      parsedEntries: parsed.entries.length,
-      dedupedEntries: parsed.entries.length,
-      maxLineLength: parsed.maxLineLength,
-    });
-    return {
-      entries: parsed.entries.slice(),
-      transcriptSnapshotUpdatedAt: new Date(
-        getCodexRolloutActivityTimeMs(filePath, stats),
-      ).toISOString(),
-    };
-  }
-
-  private async readEntrySnapshot(
-    sessionId: string,
-    filePath: string,
-    stats: Awaited<ReturnType<typeof stat>>,
-  ): Promise<CodexReadEntrySnapshot> {
-    const readStartedAt = Date.now();
-    const lineage = await this.resolveRolloutLineage(sessionId, filePath);
-    if (lineage.referenceBacked) {
-      if (!isCompressedCodexRolloutPath(filePath)) {
-        const leafSegment = lineage.segments.at(-1);
-        if (
-          !leafSegment ||
-          leafSegment.filePath !== filePath ||
-          leafSegment.end
-        ) {
-          throw new Error(`Invalid Codex leaf segment for ${sessionId}`);
-        }
-        const inherited = await readCodexRolloutLineageEntries({
-          ...lineage,
-          segments: lineage.segments.slice(0, -1),
-        });
-        const leaf = await this.rolloutWindowReader.readEntryRange(
-          filePath,
-          0,
-          Number(stats.size),
-          readStartedAt,
-        );
-        const leafMeta = leaf.entries[0];
-        if (
-          leafMeta?.type !== "session_meta" ||
-          leafMeta.payload.id !== sessionId
-        ) {
-          throw new Error(
-            `Codex rollout has no matching leaf metadata: ${filePath}`,
-          );
-        }
-        const nextLeafOrdinal = validateCodexSourceOrdinals(
-          leaf,
-          filePath,
-          validateContiguousCodexOrdinals,
-        );
-        const local = projectCodexLeafEntries(leaf, leafSegment.startOrdinal);
-        const parseMs = inherited.parseMs + leaf.parseMs;
-        return {
-          entries: [...inherited.entries, ...local.entries],
-          committedEntries: inherited.entries.length + local.committedEntries,
-          leafStartOrdinal: leafSegment.startOrdinal,
-          appendFence: leaf.appendFence,
-          partialLine: leaf.partialLine,
-          nextLeafOrdinal,
-          readLinesMs: Math.max(0, Date.now() - readStartedAt - parseMs),
-          parseMs,
-          lineCount: inherited.lineCount + leaf.lineCount,
-          maxLineLength: Math.max(inherited.maxLineLength, leaf.maxLineLength),
-          sourceBytes: inherited.bytesRead + leaf.sourceBytes,
-        };
-      }
-      const parsed = await readCodexRolloutLineageEntries(lineage);
-      return {
-        entries: parsed.entries,
-        partialLine: Buffer.alloc(0),
-        readLinesMs: Math.max(0, Date.now() - readStartedAt - parsed.parseMs),
-        parseMs: parsed.parseMs,
-        lineCount: parsed.lineCount,
-        maxLineLength: parsed.maxLineLength,
-        sourceBytes: parsed.bytesRead,
-      };
-    }
-    if (isCompressedCodexRolloutPath(filePath)) {
-      // Line by line: one decompressed string can exceed V8's string limit.
-      // Each line is trimmed as the plain reader trims it, so both agree.
-      const entries: CodexSessionEntry[] = [];
-      let lineCount = 0;
-      let maxLineLength = 0;
-      let sourceBytes = 0;
-      let parseMs = 0;
-      for await (const line of iterateJsonlLines(filePath)) {
-        lineCount += 1;
-        maxLineLength = Math.max(maxLineLength, line.length);
-        sourceBytes += Buffer.byteLength(line) + 1;
-        const parseStartedAt = Date.now();
-        const entry = parseCodexSessionEntry(line.trim());
-        parseMs += Date.now() - parseStartedAt;
-        if (entry) entries.push(entry);
-      }
-      const readLinesMs = Math.max(0, Date.now() - readStartedAt - parseMs);
-      return {
-        entries,
-        partialLine: Buffer.alloc(0),
-        readLinesMs,
-        parseMs,
-        lineCount,
-        maxLineLength,
-        sourceBytes,
-      };
-    }
-
-    return this.rolloutWindowReader.readEntryRange(
-      filePath,
-      0,
-      Number(stats.size),
-      readStartedAt,
-    );
-  }
-
   private async readIncrementalSnapshot(
     sessionId: string,
     filePath: string,
@@ -2340,8 +1044,8 @@ export class CodexSessionReader implements ISessionReader {
   ): Promise<CodexCompactTailSnapshot | null> {
     return readCodexIncrementalSnapshot(
       {
-        cached: this.entryCache.get(sessionId),
-        readEntries: (...args) => this.readEntries(...args),
+        cached: this.entryReader.getCached(sessionId),
+        readEntries: (...args) => this.entryReader.readEntries(...args),
         windowReader: this.rolloutWindowReader,
       },
       sessionId,
@@ -2518,46 +1222,7 @@ export class CodexSessionReader implements ISessionReader {
     dir: string,
     metrics?: CodexSessionReaderScanMetrics,
   ): Promise<string[]> {
-    const files: string[] = [];
-    await this.collectJsonlFiles(dir, files, metrics);
-    const preferredFiles = preferPlainCodexRollouts(files);
-    if (metrics) {
-      metrics.rolloutFilesAfterPrecedence = preferredFiles.length;
-      metrics.precedenceSkippedCompressed =
-        files.length - preferredFiles.length;
-    }
-    return preferredFiles;
-  }
-
-  private async collectJsonlFiles(
-    dir: string,
-    files: string[],
-    metrics?: CodexSessionReaderScanMetrics,
-  ): Promise<void> {
-    try {
-      if (metrics) metrics.directoriesVisited += 1;
-      const entries = await readdir(dir, { withFileTypes: true });
-
-      for (const entry of entries) {
-        const fullPath = join(dir, entry.name);
-        if (entry.isDirectory()) {
-          await this.collectJsonlFiles(fullPath, files, metrics);
-        } else if (entry.isFile() && isCodexRolloutFileName(entry.name)) {
-          files.push(fullPath);
-          if (metrics) {
-            metrics.rolloutFilesFound += 1;
-            if (codexRolloutRepresentation(fullPath) === "zstd") {
-              metrics.compressedRolloutFiles += 1;
-            } else {
-              metrics.plainRolloutFiles += 1;
-            }
-          }
-        }
-      }
-    } catch {
-      if (metrics) metrics.directoryReadErrors += 1;
-      // Ignore errors (permission denied, etc.)
-    }
+    return findCodexRolloutFiles(dir, metrics);
   }
 
   /**

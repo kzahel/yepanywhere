@@ -113,6 +113,16 @@ function locatorSlots(owner: object) {
   }, 0);
 }
 
+/** A reader and the collaborators that hold state on its behalf. */
+function stateOwners(value: CodexSessionReader): object[] {
+  return [
+    value,
+    ...Object.values(value).filter(
+      (member: unknown) => typeof member === "object" && member !== null,
+    ),
+  ];
+}
+
 it("retains one store's locators as project readers return only their own rows", async () => {
   const projects = Array.from({ length: 6 }, (_, i) => join(root, `p${i}`));
   const files = await Promise.all(projects.map((project) => rollout(project)));
@@ -125,7 +135,11 @@ it("retains one store's locators as project readers return only their own rows",
   );
   // This is the regression: a reader-count ceiling cannot bound the bytes of
   // complete store mirrors in each reader. Parsed transcripts stay unopened.
-  expect(scoped.reduce((n, value) => n + locatorSlots(value), 0)).toBe(0);
+  expect(
+    scoped
+      .flatMap(stateOwners)
+      .reduce((n, value) => n + locatorSlots(value), 0),
+  ).toBe(0);
   expect(locatorSlots(codexRootFileIndex(root))).toBe(files.length * 2);
 });
 

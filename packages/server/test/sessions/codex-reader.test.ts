@@ -59,7 +59,7 @@ const itIfNoNativeZstd = hasNativeZstd ? it.skip : it;
 const itIfWindows = process.platform === "win32" ? it : it.skip;
 
 interface CodexEntryReadInternals {
-  entryReadOwners: Map<string, { joinedCallers: number }>;
+  entryReader: { entryReadOwners: Map<string, { joinedCallers: number }> };
   readCompactTailSnapshot(...args: unknown[]): Promise<unknown>;
   buildSessionSummaryFromEntries(
     sessionId: string,
@@ -3700,7 +3700,7 @@ describe("CodexSessionReader", () => {
     );
     await vi.waitFor(() => {
       expect(
-        internals.entryReadOwners.get(sessionId)?.joinedCallers,
+        internals.entryReader.entryReadOwners.get(sessionId)?.joinedCallers,
       ).toBeGreaterThanOrEqual(1);
     });
     releaseRange();
