@@ -52,6 +52,31 @@ class RecentSet {
   }
 }
 
+/** The child id a successful `invoke_subagent` result names, if any. */
+function findCreatedSubagentId(
+  emitted: readonly SDKMessage[],
+  toolCallId: string,
+): string | undefined {
+  let childId: string | undefined;
+  for (const msg of emitted) {
+    const blocks = Array.isArray(msg.message?.content)
+      ? msg.message.content
+      : [];
+    for (const block of blocks) {
+      if (
+        block &&
+        typeof block === "object" &&
+        block.type === "tool_result" &&
+        block.tool_use_id === toolCallId &&
+        !block.is_error
+      ) {
+        childId = extractCreatedSubagentId(block.content);
+      }
+    }
+  }
+  return childId;
+}
+
 interface ReconcileOptions {
   silent?: boolean;
   inTurn?: boolean;
@@ -660,39 +685,12 @@ export class AntigravitySubagentTracker {
       ) {
         return;
       }
-      let childId: string | undefined;
-      for (const msg of emitted) {
-        const blocks = Array.isArray(msg.message?.content)
-          ? msg.message.content
-          : [];
-        for (const block of blocks) {
-          if (
-            block &&
-            typeof block === "object" &&
-            block.type === "tool_result" &&
-            block.tool_use_id === toolCallId &&
-            !block.is_error
-          ) {
-            childId = extractCreatedSubagentId(block.content);
-          }
-        }
-      }
       const reader = this.getSummariesReader();
-      const isAllowedLiveChild = async (
-        candidateId: string,
-        pairedWithInvokeSubagent: boolean,
-      ) => {
-        if (this.claimedSubagentIds.has(candidateId)) return false;
-        const row = await reader.readRow(candidateId);
-        if (row) return row.parentConversationId === this.opts.sessionId;
-        // agy flushes conversation_summaries.db asynchronously after spawning
-        // a subagent, so accept a freshly paired invoke_subagent result while
-        // the summary row is still pending.
-        return pairedWithInvokeSubagent;
-      };
-      if (childId && !(await isAllowedLiveChild(childId, true))) {
-        childId = undefined;
-      }
+      const reportedId = findCreatedSubagentId(emitted, toolCallId);
+      let childId: string | null | undefined =
+        reportedId && (await this.isAllowedReportedChild(reader, reportedId))
+          ? reportedId
+          : undefined;
       if (this.stopped || epoch !== this.anchorEpoch) return;
       if (
         !childId &&
@@ -700,69 +698,15 @@ export class AntigravitySubagentTracker {
         turnScope !== undefined &&
         this.isScopeCurrent(turnScope, epoch)
       ) {
-        // Only inspect paired launches strictly inside this prompt's
-        // verified `(turnUserStep, nextUserStep)` interval so neither a
-        // late-flushing earlier turn nor a subsequent steer can bleed in.
-        const turnResult = await readAntigravityTurnSubagentLaunches(
-          this.opts.storageScope,
-          this.opts.sessionId,
+        childId = await this.correlateTurnChild(
+          reader,
+          targetTranscript,
+          toolCallId,
           turnScope,
+          epoch,
+          scopeCallIds,
         );
-        if (this.stopped) return;
-        if (!this.isScopeCurrent(turnScope, epoch)) {
-          await this.reconcile({ inTurn });
-          return;
-        }
-        if (turnResult.replaced) {
-          this.invalidateTranscriptAnchors();
-          await this.reconcile({ inTurn });
-          return;
-        }
-        if (turnResult.verifiedUserStep !== undefined) {
-          this.advanceVerifiedAnchor(
-            turnScope,
-            turnResult.verifiedUserStep,
-            turnResult.verifiedDev,
-            turnResult.verifiedIno,
-            turnResult.verifiedSize,
-          );
-        }
-        const launches = turnResult.launches;
-        const allowedUnclaimed = new Set<string>();
-        for (const launch of launches) {
-          if (!launch.pairedWithInvokeSubagent) continue;
-          const row = await reader.readRow(launch.childId);
-          if (this.stopped || !this.isScopeCurrent(turnScope, epoch)) return;
-          if (row && row.parentConversationId !== this.opts.sessionId) continue;
-          // Track every verified/provisional child launched in this prompt
-          // for background retention even if identical calls remain unlinked.
-          this.opts.background.trackSubagent(
-            launch.childId,
-            launch.role ?? launch.typeName ?? "Subagent",
-            launch.typeName,
-            inTurn,
-            { seenInSummaries: row !== undefined },
-          );
-          if (!this.claimedSubagentIds.has(launch.childId)) {
-            allowedUnclaimed.add(launch.childId);
-          }
-        }
-        // Include every unresolved non-failed call belonging to this prompt
-        // scope so parallel identical launches stay ambiguous and unlinked.
-        const unresolvedCalls = targetTranscript
-          .listSubagentCalls()
-          .filter(
-            (entry) =>
-              !entry.failed &&
-              !this.resolvedSubagentToolCalls.has(entry.toolUseId) &&
-              (!scopeCallIds || scopeCallIds.has(entry.toolUseId)),
-          );
-        const correlated = correlateAntigravitySubagentCalls(
-          unresolvedCalls,
-          launches,
-          allowedUnclaimed,
-        );
-        childId = correlated.get(toolCallId)?.childId;
+        if (childId === null) return;
       }
       if (!childId || this.stopped || this.claimedSubagentIds.has(childId)) {
         await this.reconcile({ inTurn });
@@ -797,6 +741,92 @@ export class AntigravitySubagentTracker {
       );
       await this.reconcile({ inTurn });
     });
+  }
+
+  /** Whether a child id read from a call's own result may be linked to it. */
+  private async isAllowedReportedChild(
+    reader: AntigravitySummariesReader,
+    childId: string,
+  ): Promise<boolean> {
+    if (this.claimedSubagentIds.has(childId)) return false;
+    const row = await reader.readRow(childId);
+    // agy flushes conversation_summaries.db asynchronously after spawning
+    // a subagent, so accept a freshly paired invoke_subagent result while
+    // the summary row is still pending.
+    return !row || row.parentConversationId === this.opts.sessionId;
+  }
+
+  /**
+   * Find the call's child among its prompt's launches, tracking every launch
+   * seen. Undefined leaves the call unlinked; null means the tracker stopped
+   * or the scope expired between launches, so the lookup is abandoned.
+   */
+  private async correlateTurnChild(
+    reader: AntigravitySummariesReader,
+    targetTranscript: AntigravityTranscript,
+    toolCallId: string,
+    turnScope: AntigravityTurnScope,
+    epoch: number,
+    scopeCallIds: ReadonlySet<string> | undefined,
+  ): Promise<string | null | undefined> {
+    // Only inspect paired launches strictly inside this prompt's
+    // verified `(turnUserStep, nextUserStep)` interval so neither a
+    // late-flushing earlier turn nor a subsequent steer can bleed in.
+    const turnResult = await readAntigravityTurnSubagentLaunches(
+      this.opts.storageScope,
+      this.opts.sessionId,
+      turnScope,
+    );
+    if (this.stopped) return null;
+    if (!this.isScopeCurrent(turnScope, epoch)) return undefined;
+    if (turnResult.replaced) {
+      this.invalidateTranscriptAnchors();
+      return undefined;
+    }
+    if (turnResult.verifiedUserStep !== undefined) {
+      this.advanceVerifiedAnchor(
+        turnScope,
+        turnResult.verifiedUserStep,
+        turnResult.verifiedDev,
+        turnResult.verifiedIno,
+        turnResult.verifiedSize,
+      );
+    }
+    const { launches } = turnResult;
+    const allowedUnclaimed = new Set<string>();
+    for (const launch of launches) {
+      if (!launch.pairedWithInvokeSubagent) continue;
+      const row = await reader.readRow(launch.childId);
+      if (this.stopped || !this.isScopeCurrent(turnScope, epoch)) return null;
+      if (row && row.parentConversationId !== this.opts.sessionId) continue;
+      // Track every verified/provisional child launched in this prompt
+      // for background retention even if identical calls remain unlinked.
+      this.opts.background.trackSubagent(
+        launch.childId,
+        launch.role ?? launch.typeName ?? "Subagent",
+        launch.typeName,
+        true,
+        { seenInSummaries: row !== undefined },
+      );
+      if (!this.claimedSubagentIds.has(launch.childId)) {
+        allowedUnclaimed.add(launch.childId);
+      }
+    }
+    // Include every unresolved non-failed call belonging to this prompt
+    // scope so parallel identical launches stay ambiguous and unlinked.
+    const unresolvedCalls = targetTranscript
+      .listSubagentCalls()
+      .filter(
+        (entry) =>
+          !entry.failed &&
+          !this.resolvedSubagentToolCalls.has(entry.toolUseId) &&
+          (!scopeCallIds || scopeCallIds.has(entry.toolUseId)),
+      );
+    return correlateAntigravitySubagentCalls(
+      unresolvedCalls,
+      launches,
+      allowedUnclaimed,
+    ).get(toolCallId)?.childId;
   }
 
   async drainPending(): Promise<void> {
