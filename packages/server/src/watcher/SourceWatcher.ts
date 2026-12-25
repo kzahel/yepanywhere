@@ -5,12 +5,19 @@ import {
   getDevDependencyDrift,
   getDevReloadSourceRoot,
   initializeDevDependencyDrift,
-  isDevReloadPreflightSkipped,
 } from "../dev-reload-dependencies.js";
-import { watchDevDependencies } from "./DevDependencyWatcher.js";
+import {
+  DevDependencyBaseline,
+  watchDevDependencies,
+} from "./DevDependencyWatcher.js";
 import { watchDevManualRestart } from "./DevManualRestartWatcher.js";
 import type { EventBus, SourceChangeEvent } from "./EventBus.js";
+import { rescanUntilSettled } from "./SettlingRescan.js";
 import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
+import {
+  isBackendSourceFile,
+  SourceTreeBaseline,
+} from "./SourceTreeBaseline.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -19,6 +26,8 @@ export interface SourceWatcherOptions {
   eventBus: EventBus;
   /** Debounce delay in ms (default: 500) */
   debounceMs?: number;
+  /** Backend source root (default: this server's own) */
+  sourceDir?: string;
 }
 
 /**
@@ -35,12 +44,18 @@ export class SourceWatcher {
   private stopWatchingDependencies?: () => void;
   private dependencyInputsChanged = false;
   private stopWatchingRuntime?: () => void;
+  private sources?: SourceTreeBaseline;
+  private dependencies?: DevDependencyBaseline;
+  private backend?: AbortController;
+  /** Settles once `backend` has attached its watches or was stopped. */
+  private startup?: Promise<void>;
+  /** Baseline reads run one at a time. */
+  private reads: Promise<unknown> = Promise.resolve();
 
   constructor(options: SourceWatcherOptions) {
     this.eventBus = options.eventBus;
     this.debounceMs = options.debounceMs ?? 500;
-    // Watch the src directory relative to this file's location
-    this.watchDir = path.resolve(__dirname, "..");
+    this.watchDir = options.sourceDir ?? path.resolve(__dirname, "..");
   }
 
   static async startManual(
@@ -50,11 +65,12 @@ export class SourceWatcher {
     if (!backend && process.env.NO_FRONTEND_RELOAD !== "true") return;
     await initializeDevDependencyDrift();
     const watcher = new SourceWatcher(options);
-    watcher.start(backend);
+    await watcher.start(backend);
     return watcher;
   }
 
-  start(watchBackend = true): void {
+  /** Resolves once the backend watches cover every later write. */
+  async start(watchBackend = true): Promise<void> {
     const root = getDevReloadSourceRoot();
     if (root && !this.stopWatchingRuntime) {
       this.stopWatchingRuntime = watchDevManualRestart(
@@ -64,32 +80,52 @@ export class SourceWatcher {
       );
     }
     if (!watchBackend) return;
-    if (root && !this.stopWatchingDependencies) {
-      let skipPreflight = isDevReloadPreflightSkipped(root);
-      this.stopWatchingDependencies = watchDevDependencies(root, (file) => {
-        if (file === ".env") {
-          const nextSkip = isDevReloadPreflightSkipped(root);
-          if (nextSkip === skipPreflight) return;
-          skipPreflight = nextSkip;
-        }
-        this.dependencyInputsChanged = true;
-        this.handleFileEvent(file);
-      });
+    this.startup ??= this.startBackend(root);
+    await this.startup;
+  }
+
+  private async startBackend(root: string | undefined): Promise<void> {
+    this.backend = new AbortController();
+    const { signal } = this.backend;
+    const sources = new SourceTreeBaseline(this.watchDir, signal);
+    const dependencies = root
+      ? new DevDependencyBaseline(root, signal)
+      : undefined;
+    // Baselines precede their watches, so no write falls between the two.
+    await Promise.all([sources.scan(), dependencies?.takeChanges()]);
+    if (signal.aborted) return;
+    this.sources = sources;
+    this.dependencies = dependencies;
+    const onGap = rescanUntilSettled(
+      () => this.inOrder(() => this.reportMissedChanges(signal)),
+      this.debounceMs,
+      signal,
+    );
+    if (root) {
+      this.stopWatchingDependencies = watchDevDependencies(
+        root,
+        (file) => {
+          if (dependencies?.isAffectedBy(file))
+            this.handleDependencyEvent(file);
+        },
+        onGap,
+      );
     }
-    if (this.watcher) return;
 
     try {
-      this.watcher = watchSharedDirectory(
+      const watcher = watchSharedDirectory(
         this.watchDir,
         { recursive: true },
         (_eventType, filename) => {
-          if (filename && this.isSourceFile(filename)) {
+          if (this.watcher !== watcher) return;
+          if (!filename) onGap();
+          else if (isBackendSourceFile(filename))
             this.handleFileEvent(filename);
-          }
         },
       );
-
-      this.watcher.on("error", (error) => {
+      this.watcher = watcher;
+      watcher.on("observation-gap", onGap);
+      watcher.on("error", (error) => {
         console.error("[SourceWatcher] Error:", error);
       });
 
@@ -105,15 +141,20 @@ export class SourceWatcher {
    * Stop watching for file changes.
    */
   stop(): void {
+    // Closing one watch reports a gap on the others, so retire the scans first.
+    this.backend?.abort();
+    this.backend = undefined;
+    this.startup = undefined;
+    this.sources = undefined;
+    this.dependencies = undefined;
+    this.stopWatchingRuntime?.();
+    this.stopWatchingRuntime = undefined;
     this.stopWatchingDependencies?.();
     this.stopWatchingDependencies = undefined;
     this.dependencyInputsChanged = false;
-    this.stopWatchingRuntime?.();
-    this.stopWatchingRuntime = undefined;
-    if (this.watcher) {
-      this.watcher.close();
-      this.watcher = null;
-    }
+    const { watcher } = this;
+    this.watcher = null;
+    watcher?.close();
 
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -131,16 +172,29 @@ export class SourceWatcher {
     return this.watcher !== null;
   }
 
-  private isSourceFile(filename: string): boolean {
-    // Watch TypeScript files but ignore node_modules and dist
-    return (
-      (filename.endsWith(".ts") || filename.endsWith(".tsx")) &&
-      !filename.includes("node_modules") &&
-      !filename.includes("dist")
-    );
+  private inOrder(read: () => Promise<void>): Promise<void> {
+    const result = this.reads.then(read);
+    this.reads = result.catch(() => {});
+    return result;
+  }
+
+  private async reportMissedChanges(signal: AbortSignal): Promise<void> {
+    const { sources, dependencies } = this;
+    if (signal.aborted) return;
+    await sources?.scan((file) => this.handleFileEvent(file));
+    if (signal.aborted) return;
+    const inputs = await dependencies?.takeChanges();
+    if (signal.aborted) return;
+    for (const file of inputs ?? []) this.handleDependencyEvent(file);
+  }
+
+  private handleDependencyEvent(file: string): void {
+    this.dependencyInputsChanged = true;
+    this.handleFileEvent(file);
   }
 
   private handleFileEvent(filename: string): void {
+    if (!this.backend || this.backend.signal.aborted) return;
     this.pendingFiles.add(filename);
     this.scheduleEvent();
   }
@@ -152,29 +206,44 @@ export class SourceWatcher {
     }
 
     this.debounceTimer = setTimeout(() => {
-      this.emitEvent();
+      this.debounceTimer = null;
+      this.inOrder(() => this.emitEvent()).catch((error) => {
+        console.error("[SourceWatcher] Failed to report changes:", error);
+      });
     }, this.debounceMs);
   }
 
-  private emitEvent(): void {
-    this.debounceTimer = null;
-    if (this.pendingFiles.size === 0) return;
+  private async emitEvent(): Promise<void> {
+    const { sources, dependencies } = this;
+    const signal = this.backend?.signal;
+    if (!signal || this.pendingFiles.size === 0) return;
 
-    const files = Array.from(this.pendingFiles);
+    const files = new Set(this.pendingFiles);
     this.pendingFiles.clear();
+    const dependenciesChanged = this.dependencyInputsChanged;
+    this.dependencyInputsChanged = false;
+
+    // Later scans must not repeat what this event reports.
+    for (const file of files)
+      if (isBackendSourceFile(file)) await sources?.adopt(file);
+    if (signal.aborted) return;
+    if (dependenciesChanged) {
+      for (const file of (await dependencies?.takeChanges()) ?? [])
+        files.add(file);
+    }
+    if (signal.aborted) return;
 
     const event: SourceChangeEvent = {
       type: "source-change",
       target: "backend",
-      files,
-      ...(this.dependencyInputsChanged
+      files: [...files],
+      ...(dependenciesChanged
         ? { dependencyDrift: getDevDependencyDrift() ?? null }
         : {}),
       timestamp: new Date().toISOString(),
     };
 
-    this.dependencyInputsChanged = false;
-    console.log(`[SourceWatcher] Source changed: ${files.join(", ")}`);
+    console.log(`[SourceWatcher] Source changed: ${event.files.join(", ")}`);
     this.eventBus.emit(event);
   }
 }
