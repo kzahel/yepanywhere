@@ -40,7 +40,7 @@ vi.mock("../../hooks/useModelSettings", () => ({
   }),
 }));
 
-vi.mock("../../lib/speechProviders/YaServerProvider", () => ({
+vi.mock("../../lib/speechProviders/yaServerSpeechTransport", () => ({
   prewarmYaServerSpeechBackend,
 }));
 

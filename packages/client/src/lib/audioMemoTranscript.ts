@@ -1,9 +1,7 @@
 import { DirectXaiStreamingSpeechProvider } from "./speechProviders/DirectXaiStreamingSpeechProvider";
 import { postDirectXaiStt } from "./speechProviders/DirectXaiSpeechProvider";
-import {
-  YaServerProvider,
-  transcribeSpeechAudio,
-} from "./speechProviders/YaServerProvider";
+import { YaServerProvider } from "./speechProviders/YaServerProvider";
+import { transcribeSpeechAudio } from "./speechProviders/yaServerSpeechTransport";
 import type {
   SpeechProvider,
   SpeechProviderOptions,

@@ -33,7 +33,7 @@ import {
   requestedParakeetModel,
 } from "../lib/speechProviders/parakeetModels";
 import type { SpeechSmartTurnSettings } from "../lib/speechProviders/SpeechProvider";
-import { prewarmYaServerSpeechBackend } from "../lib/speechProviders/YaServerProvider";
+import { prewarmYaServerSpeechBackend } from "../lib/speechProviders/yaServerSpeechTransport";
 
 interface DataAttributes {
   "data-session-toolbar-control"?: string;

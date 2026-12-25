@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useI18n } from "../i18n";
-import { prewarmYaServerSpeechBackend } from "../lib/speechProviders/YaServerProvider";
+import { prewarmYaServerSpeechBackend } from "../lib/speechProviders/yaServerSpeechTransport";
 import { englishModelWer } from "../lib/speechProviders/englishModelWer";
 import styles from "./WhisperModelControls.module.css";
 import { Select, TextInput } from "./ui/Field";

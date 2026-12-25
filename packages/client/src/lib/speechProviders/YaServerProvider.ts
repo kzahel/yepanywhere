@@ -1,11 +1,8 @@
-import { fetchJSON } from "../../api/client";
-import type { ConnectionSpeechSocket } from "../connection/types";
 import { debugLog } from "../diagnostics/debugLog";
 import { appendSpeechTranscript } from "../speechRecognition";
 import {
   INITIAL_SPEECH_STATE,
   type SpeechProvider,
-  type SpeechTurnCommand,
   type SpeechTranscriptionContext,
   type SpeechTranscriptionResultMetadata,
   type SpeechProviderOptions,
@@ -40,94 +37,34 @@ import {
 } from "./pcm16Chunker";
 import {
   decideBatchSpeechCommand,
-  getTrailingTranscriptCommand,
-  getWordText,
-  normalizeSpeechCommandWord,
   stripTrailingCommandWord,
 } from "./speechCommands";
-
-function preferredMimeType(): string {
-  const candidates = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/ogg;codecs=opus",
-  ];
-  for (const mime of candidates) {
-    if (
-      typeof MediaRecorder !== "undefined" &&
-      MediaRecorder.isTypeSupported(mime)
-    ) {
-      return mime;
-    }
-  }
-  return "audio/webm";
-}
-
-function releaseSpeechStream(stream: MediaStream | null): void {
-  if (stream && !isSharedSpeechMicStream(stream)) {
-    stopSpeechStreamTracks(stream);
-  }
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const chunk = bytes.subarray(offset, offset + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-}
-
-async function blobToBase64(blob: Blob): Promise<string> {
-  const buffer = await blob.arrayBuffer();
-  return bytesToBase64(new Uint8Array(buffer));
-}
-
-interface TranscribeResponse {
-  text: string;
-  transcriptionId?: string;
-}
-
-/** Transcribe a complete recording without interpreting dictation commands. */
-export async function transcribeSpeechAudio(
-  audio: Blob,
-  backendId: string,
-  options: SpeechProviderOptions = {},
-): Promise<TranscribeResponse> {
-  const { textBeforeCursor, ...context } =
-    options.getTranscriptionContext?.() ?? {};
-  return fetchJSON<TranscribeResponse>("/speech/transcribe", {
-    method: "POST",
-    body: JSON.stringify({
-      backendId,
-      mimeType: audio.type,
-      model: browserSelectedSpeechModel(backendId, options),
-      audioBase64: await blobToBase64(audio),
-      context,
-      prompt:
-        backendId === "ya-whisper" ? textBeforeCursor?.slice(-8000) : undefined,
-    }),
-  });
-}
-
-interface PrewarmResponse {
-  ok: boolean;
-}
-
-interface SpeechWsMessage {
-  type?: "ready" | "interim" | "final" | "error";
-  text?: string;
-  message?: string;
-  transcriptionId?: string;
-  isFinal?: boolean;
-  speechFinal?: boolean;
-  start?: number;
-  duration?: number;
-  words?: SpeechWordTimestamp[];
-}
-
-type SpeechStreamingSocket = WebSocket | ConnectionSpeechSocket;
+import {
+  decideSmartTurn,
+  type PendingSmartTurnCommand,
+} from "./yaServerSmartTurn";
+import {
+  describeAudioTrackSettings,
+  getAudioContextConstructor,
+  preferredMimeType,
+  releaseSpeechStream,
+} from "./yaServerSpeechCapture";
+import {
+  browserSelectedSpeechModel,
+  prewarmYaServerSpeechBackend,
+  type SpeechStreamingSocket,
+  speechWsUrl,
+  type SpeechWsMessage,
+  transcribeSpeechAudio,
+  withSpeechContextMetadata,
+} from "./yaServerSpeechTransport";
+import {
+  getStreamingMessageGroupStart,
+  getStreamingMessageSpan,
+  getTranscriptAfterAudioTime,
+  STREAMING_AUDIO_SPAN_EPSILON_SECONDS,
+  type StreamingTranscriptSpan,
+} from "./yaServerTranscriptSpans";
 
 const STREAM_SAMPLE_RATE = SPEECH_CAPTURE_SAMPLE_RATE;
 const CAPTURE_BATCH_SAMPLES = 1024;
@@ -136,53 +73,6 @@ const STREAM_MIME_TYPE = `audio/pcm;rate=${STREAM_SAMPLE_RATE};encoding=s16le`;
 // pipeline is dead (e.g. a mobile AudioContext that refused to resume). Surface
 // a real error instead of ending silently with no transcript.
 const AUDIO_FLOW_TIMEOUT_MS = 3500;
-const SMART_TURN_COMMAND_PAUSE_SECONDS = 0.3;
-const STREAMING_AUDIO_SPAN_EPSILON_SECONDS = 0.02;
-interface SmartTurnDecision {
-  command: SpeechTurnCommand;
-  transcript: string;
-  recognizedCommand: boolean;
-}
-
-/**
- * Model id this browser sends with a speech prewarm or transcribe request.
- * Only the backends whose model the browser can choose answer one; `ya-granite`
- * and the cloud backends answer undefined, so their server-side model setting
- * decides. See `topics/pluggable-speech-recognition.md`.
- */
-export function browserSelectedSpeechModel(
-  backendId: string,
-  options: Pick<SpeechProviderOptions, "parakeetModel" | "whisperModel">,
-): string | undefined {
-  if (backendId === "ya-parakeet" || backendId === "ya-nemo") {
-    return options.parakeetModel;
-  }
-  if (backendId === "ya-whisper") return options.whisperModel;
-  return undefined;
-}
-
-export async function prewarmYaServerSpeechBackend(
-  backendId: string,
-  model?: string,
-): Promise<void> {
-  await fetchJSON<PrewarmResponse>("/speech/prewarm", {
-    method: "POST",
-    body: JSON.stringify({
-      backendId,
-      ...(model ? { model } : {}),
-    }),
-  });
-}
-
-interface PendingSmartTurnCommand {
-  command: SpeechTurnCommand;
-  recognizedCommand: boolean;
-}
-
-interface StreamingTranscriptSpan {
-  start: number;
-  end: number;
-}
 
 interface PendingStreamingFinalPartial {
   transcript: string;
@@ -212,202 +102,6 @@ interface StreamingCommitOptions {
   groupStart?: number | null;
   replaceGroup?: boolean;
   words?: SpeechWordTimestamp[];
-}
-
-function withSpeechContextMetadata(
-  metadata: SpeechTranscriptionResultMetadata | undefined,
-  context: SpeechTranscriptionContext | undefined,
-): SpeechTranscriptionResultMetadata | undefined {
-  if (!context?.speechTargetId) return metadata;
-  return { ...metadata, speechTargetId: context.speechTargetId };
-}
-
-function getAudioContextConstructor(): typeof AudioContext | null {
-  if (typeof window === "undefined") return null;
-  return (
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext ??
-    null
-  );
-}
-
-function speechWsUrl(basePath: string): string {
-  const normalizedBase = basePath.replace(/\/$/, "");
-  const url = new URL(`${normalizedBase}/api/speech/ws`, window.location.href);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  return url.toString();
-}
-
-function getWordStart(word: SpeechWordTimestamp | undefined): number | null {
-  return typeof word?.start === "number" && Number.isFinite(word.start)
-    ? word.start
-    : null;
-}
-
-function getWordEnd(word: SpeechWordTimestamp | undefined): number | null {
-  if (!word) return null;
-  if (typeof word.end === "number" && Number.isFinite(word.end)) {
-    return word.end;
-  }
-  if (
-    typeof word.start === "number" &&
-    Number.isFinite(word.start) &&
-    typeof word.duration === "number" &&
-    Number.isFinite(word.duration)
-  ) {
-    return word.start + word.duration;
-  }
-  return null;
-}
-
-function getPauseBeforeFinalWordSeconds(
-  words: SpeechWordTimestamp[],
-): number | null {
-  if (words.length <= 1) return Number.POSITIVE_INFINITY;
-  const last = words.at(-1);
-  const previous = words.at(-2);
-  const lastStart = getWordStart(last);
-  const previousEnd = getWordEnd(previous);
-  if (lastStart === null || previousEnd === null) return null;
-  return lastStart - previousEnd;
-}
-
-export function decideSmartTurn(
-  transcript: string,
-  words: SpeechWordTimestamp[] | undefined,
-): SmartTurnDecision {
-  const trimmed = transcript.trim();
-  const finalWord = words?.at(-1);
-  const wordCommand = normalizeSpeechCommandWord(getWordText(finalWord));
-  const transcriptCommand = getTrailingTranscriptCommand(trimmed);
-  const command = wordCommand ?? transcriptCommand;
-  const pauseSeconds =
-    wordCommand && words ? getPauseBeforeFinalWordSeconds(words) : null;
-  // `wait` holds the send eagerly: it skips the pause gate that distinguishes a
-  // spoken `send`/`cancel` command from dictation, because a missed `wait`
-  // prematurely submits the turn (the disruptive failure) while a missed
-  // `send`/`cancel` only fails to act. The cost is that a sentence legitimately
-  // ending in "wait" also holds — which is why `wait` stays in the draft (it is
-  // not stripped below), making that case a one-click manual send with nothing
-  // lost.
-  const commandIsAllowed =
-    command !== null &&
-    (command === "wait" ||
-      pauseSeconds === null ||
-      pauseSeconds > SMART_TURN_COMMAND_PAUSE_SECONDS);
-
-  if (command && commandIsAllowed) {
-    return {
-      command,
-      recognizedCommand: true,
-      // `cancel` clears the owned chunk; `send` is stripped (the turn submits
-      // without it); `wait` is left in the draft for a low-friction manual send.
-      transcript:
-        command === "cancel"
-          ? ""
-          : command === "send"
-            ? stripTrailingCommandWord(trimmed, command)
-            : trimmed,
-    };
-  }
-  return { command: "send", transcript: trimmed, recognizedCommand: false };
-}
-
-function getMessageWindowSpan(
-  message: SpeechWsMessage,
-): StreamingTranscriptSpan | null {
-  if (
-    typeof message.start === "number" &&
-    Number.isFinite(message.start) &&
-    typeof message.duration === "number" &&
-    Number.isFinite(message.duration) &&
-    message.duration >= 0
-  ) {
-    return {
-      start: message.start,
-      end: message.start + message.duration,
-    };
-  }
-
-  return null;
-}
-
-function getWordTimestampSpan(
-  words: readonly SpeechWordTimestamp[],
-): StreamingTranscriptSpan | null {
-  const firstStart = getWordStart(words[0]);
-  const lastEnd = getWordEnd(words.at(-1));
-  if (firstStart === null || lastEnd === null || lastEnd < firstStart) {
-    return null;
-  }
-  return { start: firstStart, end: lastEnd };
-}
-
-function getStreamingMessageSpan(
-  message: SpeechWsMessage,
-): StreamingTranscriptSpan | null {
-  return (
-    getWordTimestampSpan(message.words ?? []) ?? getMessageWindowSpan(message)
-  );
-}
-
-function getStreamingMessageGroupStart(
-  message: SpeechWsMessage,
-): number | null {
-  if (typeof message.start === "number" && Number.isFinite(message.start)) {
-    return message.start;
-  }
-  return getWordTimestampSpan(message.words ?? [])?.start ?? null;
-}
-
-function getTranscriptFromWords(words: readonly SpeechWordTimestamp[]): string {
-  return words.reduce(
-    (transcript, word) => appendSpeechTranscript(transcript, getWordText(word)),
-    "",
-  );
-}
-
-function getTranscriptAfterAudioTime(
-  words: readonly SpeechWordTimestamp[] | undefined,
-  audioTimeSeconds: number,
-): string | null {
-  if (!words?.length) return null;
-  const tailWords = words.filter((word) => {
-    const start = getWordStart(word);
-    if (start !== null) {
-      return start >= audioTimeSeconds - STREAMING_AUDIO_SPAN_EPSILON_SECONDS;
-    }
-    const end = getWordEnd(word);
-    return (
-      end !== null &&
-      end > audioTimeSeconds + STREAMING_AUDIO_SPAN_EPSILON_SECONDS
-    );
-  });
-  return getTranscriptFromWords(tailWords);
-}
-
-function describeAudioTrackSettings(stream: MediaStream): string | null {
-  const track =
-    typeof stream.getAudioTracks === "function"
-      ? stream.getAudioTracks()[0]
-      : undefined;
-  const settings = track?.getSettings?.();
-  if (!settings) return null;
-  const latency = (settings as MediaTrackSettings & { latency?: number })
-    .latency;
-  const part = (label: string, value: unknown): string =>
-    `${label}=${value ?? "?"}`;
-  return [
-    "track settings",
-    part("rate", settings.sampleRate),
-    part("channels", settings.channelCount),
-    part("sampleSize", settings.sampleSize),
-    part("latency", latency),
-    part("ec", settings.echoCancellation),
-    part("ns", settings.noiseSuppression),
-    part("agc", settings.autoGainControl),
-  ].join(" ");
 }
 
 /**

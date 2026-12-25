@@ -125,7 +125,7 @@ vi.mock("../../../i18n", () => ({
   }),
 }));
 
-vi.mock("../../../lib/speechProviders/YaServerProvider", () => ({
+vi.mock("../../../lib/speechProviders/yaServerSpeechTransport", () => ({
   prewarmYaServerSpeechBackend,
 }));
 

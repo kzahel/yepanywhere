@@ -3,12 +3,12 @@ import { BrowserNativeProvider } from "../speechProviders/BrowserNativeProvider"
 import { DirectXaiStreamingSpeechProvider } from "../speechProviders/DirectXaiStreamingSpeechProvider";
 import { DirectXaiSpeechProvider } from "../speechProviders/DirectXaiSpeechProvider";
 import { UnavailableSpeechProvider } from "../speechProviders/UnavailableSpeechProvider";
+import { YaServerProvider } from "../speechProviders/YaServerProvider";
+import { decideSmartTurn } from "../speechProviders/yaServerSmartTurn";
 import {
-  YaServerProvider,
   browserSelectedSpeechModel,
-  decideSmartTurn,
   prewarmYaServerSpeechBackend,
-} from "../speechProviders/YaServerProvider";
+} from "../speechProviders/yaServerSpeechTransport";
 import type {
   SpeechProvider,
   SpeechProviderStatus,

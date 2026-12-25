@@ -51,7 +51,7 @@ import {
   resolveParakeetModelBackend,
   requestedParakeetModel,
 } from "../../lib/speechProviders/parakeetModels";
-import { prewarmYaServerSpeechBackend } from "../../lib/speechProviders/YaServerProvider";
+import { prewarmYaServerSpeechBackend } from "../../lib/speechProviders/yaServerSpeechTransport";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
 import { SettingsSection } from "./SettingsSection";
