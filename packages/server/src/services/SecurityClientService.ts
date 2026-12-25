@@ -53,8 +53,6 @@ import {
 import { enforceOwnerReadWriteFilePermissions } from "../utils/filePermissions.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
-export { SecurityClientServiceError, type StoredNativePushSubscription };
-
 interface ActiveConnectionBinding {
   clientId: string;
   operation: "register" | "check-in";

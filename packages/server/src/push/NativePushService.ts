@@ -1,9 +1,7 @@
 import type { NativePushVersionInfo } from "@yep-anywhere/shared";
 import { createHash } from "node:crypto";
-import type {
-  SecurityClientService,
-  StoredNativePushSubscription,
-} from "../services/SecurityClientService.js";
+import type { SecurityClientService } from "../services/SecurityClientService.js";
+import type { StoredNativePushSubscription } from "../services/securityClientState.js";
 import type { PushPayload, SendResult } from "./types.js";
 
 export function normalizeNativePushBroker(value: string): string {

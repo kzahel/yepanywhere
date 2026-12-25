@@ -2,10 +2,8 @@ import { PutNativePushSubscriptionRequestSchema } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { getAuthenticatedSrpTransport } from "../middleware/authenticated-transport.js";
 import type { NativePushService } from "../push/NativePushService.js";
-import {
-  SecurityClientServiceError,
-  type SecurityClientService,
-} from "../services/SecurityClientService.js";
+import type { SecurityClientService } from "../services/SecurityClientService.js";
+import { SecurityClientServiceError } from "../services/securityClientServiceError.js";
 
 export function createNativePushRoutes(
   clients: SecurityClientService,

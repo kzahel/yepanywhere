@@ -6,10 +6,8 @@ import {
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { getAuthenticatedSrpTransport } from "../middleware/authenticated-transport.js";
-import {
-  type SecurityClientService,
-  SecurityClientServiceError,
-} from "../services/SecurityClientService.js";
+import type { SecurityClientService } from "../services/SecurityClientService.js";
+import { SecurityClientServiceError } from "../services/securityClientServiceError.js";
 
 async function readBoundedJson(c: {
   req: { text(): Promise<string> };

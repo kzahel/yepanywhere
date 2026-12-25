@@ -34,10 +34,8 @@ import {
 import { createNativePushRoutes } from "../../src/routes/native-push.js";
 import { BrowserProfileService } from "../../src/services/BrowserProfileService.js";
 import { ConnectedBrowsersService } from "../../src/services/ConnectedBrowsersService.js";
-import {
-  SecurityClientService,
-  SecurityClientServiceError,
-} from "../../src/services/SecurityClientService.js";
+import { SecurityClientService } from "../../src/services/SecurityClientService.js";
+import { SecurityClientServiceError } from "../../src/services/securityClientServiceError.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 
 interface TestKey {
