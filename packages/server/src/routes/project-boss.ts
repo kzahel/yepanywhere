@@ -1,5 +1,6 @@
 import { isUrlProjectId } from "@yep-anywhere/shared";
 import { type Context, Hono } from "hono";
+import { CoreApiError } from "../core-api/errors.js";
 import {
   ProjectBossError,
   type ProjectBossService,
@@ -13,6 +14,9 @@ export function createProjectBossRoutes(bosses: ProjectBossService): Hono {
   const routes = new Hono();
   const refused = (c: Context, error: unknown) => {
     if (error instanceof ProjectBossError)
+      return c.json({ error: error.message }, error.status);
+    // For example, sessions are still being read after a server start.
+    if (error instanceof CoreApiError)
       return c.json({ error: error.message }, error.status);
     throw error;
   };

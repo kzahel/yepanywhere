@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "./process.test-support.js";
 import type { SDKMessage, UrlProjectId } from "./process.test-support.js";
+import type { UserMessage } from "../src/sdk/types.js";
 
 describe("MessageQueue", () => {
   it("reports whether the provider read a note put on its input", async () => {
@@ -25,7 +26,7 @@ describe("MessageQueue", () => {
       queue,
       prepareInputFn: (_id, message) => ({
         ...message,
-        heldNote: `note ${message.text}`,
+        heldNote: { id: `note ${message.text}`, block: "" },
       }),
       noteSettledFn: (_id, note, read) =>
         settled.push(`${note} ${read ? "read" : "lost"}`),
@@ -69,6 +70,46 @@ describe("MessageQueue", () => {
       expect(settled).toEqual(["note e lost"]);
     } finally {
       release();
+      controlled.finish();
+      await process.abort();
+    }
+  });
+
+  it("owes a note again when input behind it was read first", async () => {
+    const controlled = createControllableIterator();
+    let yielded!: (messages: UserMessage[]) => void;
+    const pushed: UserMessage[] = [];
+    const settled: string[] = [];
+    const process = new Process(controlled.iterator, {
+      projectPath: "/test",
+      projectId: "proj-1" as UrlProjectId,
+      sessionId: "receiver",
+      provider: "claude",
+      queue: {
+        depth: 0,
+        push: (message: UserMessage) => pushed.push(message),
+        subscribeYielded(listener: typeof yielded) {
+          yielded = listener;
+          return () => {};
+        },
+        drain: () => [],
+        removeByTempId: () => [],
+      } as never,
+      prepareInputFn: (_id, message) =>
+        message.text === "refused"
+          ? { ...message, heldNote: { id: "note", block: "" } }
+          : message,
+      noteSettledFn: (_id, note, read) =>
+        settled.push(`${note} ${read ? "read" : "lost"}`),
+    });
+    try {
+      for (const text of ["before", "refused", "after"])
+        process.queueMessage({ text });
+      yielded([pushed[0]!]);
+      expect(settled).toEqual([]);
+      yielded([pushed[2]!]);
+      expect(settled).toEqual(["note lost"]);
+    } finally {
       controlled.finish();
       await process.abort();
     }

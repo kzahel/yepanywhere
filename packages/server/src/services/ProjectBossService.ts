@@ -10,7 +10,6 @@ import {
   type ProjectBossRoster,
   type ProjectBossSettings,
   type SlashCommand,
-  splitProjectBossNote,
   type UrlProjectId,
   wrapProjectBossNote,
 } from "@yep-anywhere/shared";
@@ -327,6 +326,13 @@ export class ProjectBossService {
     ]);
   }
 
+  /** Takes back the starts that still wait; what is owed waits as well. */
+  turnedOff(): void {
+    for (const [sessionId, start] of this.starts)
+      this.deps.cancel(sessionId, start);
+    this.starts.clear();
+  }
+
   /** The boss lost its instructions; send them again with its next message. */
   compacted(sessionId: string): void {
     if (!this.isBoss(sessionId)) return;
@@ -387,16 +393,16 @@ export class ProjectBossService {
     input: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
   ): UserMessage {
-    const held = this.held.get(sessionId);
-    // Taken back unread by an interrupt, and sent again as it was.
-    if (input.heldNote && input.heldNote === held) return input;
-    // Moved here from a process that ended; its note is owed again.
-    const message = input.heldNote
-      ? {
-          ...input,
-          text: splitProjectBossNote(input.text).text,
-          heldNote: undefined,
-        }
+    const { heldNote: carried, ...rest } = input;
+    if (carried && carried.id === this.held.get(sessionId)) {
+      // Taken back unread by an interrupt, and sent again as it was.
+      if (this.enabled) return input;
+      this.noteSettled(sessionId, carried.id, false);
+    }
+    const held = this.held.has(sessionId);
+    // Otherwise from a process that ended; its note is owed again.
+    const message = carried
+      ? { ...rest, text: input.text.replace(carried.block, () => "") }
       : input;
     if (
       !this.enabled ||
@@ -417,9 +423,12 @@ export class ProjectBossService {
     const note = this.compose(sessionId, projectId, owed);
     if (!note) return plain;
     void this.writePending(sessionId, { sent: owed });
-    const heldNote = randomUUID();
-    this.held.set(sessionId, heldNote);
-    return { ...message, text: wrapProjectBossNote(note, text), heldNote };
+    const heldNote = {
+      id: randomUUID(),
+      block: wrapProjectBossNote(note, ""),
+    };
+    this.held.set(sessionId, heldNote.id);
+    return { ...message, text: heldNote.block + text, heldNote };
   }
 
   /** The message text, with `/boss` applied when this one starts a boss. */

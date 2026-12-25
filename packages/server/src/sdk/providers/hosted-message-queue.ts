@@ -69,9 +69,11 @@ export class HostedMessageQueue implements AgentMessageQueue {
   }
 
   async drainAsync(): Promise<UserMessage[]> {
+    // One sent while the worker answers reaches it after the drain.
+    const drained = new Set(this.pending);
     const remote = await this.rpc<UserMessage[]>("drainQueue");
-    this.pending = [];
-    this.remoteDepth = 0;
+    this.pending = this.pending.filter((message) => !drained.has(message));
+    this.remoteDepth = this.pending.length;
     return remote;
   }
 

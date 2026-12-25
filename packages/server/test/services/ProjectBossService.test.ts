@@ -61,7 +61,8 @@ function send(
   extra: Partial<UserMessage> = {},
 ) {
   const message = prepare(sessionId, text, extra);
-  if (message.heldNote) bosses.noteSettled(sessionId, message.heldNote, true);
+  if (message.heldNote)
+    bosses.noteSettled(sessionId, message.heldNote.id, true);
   return message.text;
 }
 
@@ -79,7 +80,7 @@ function prepare(
 }
 
 const lose = (sessionId: string, { heldNote }: UserMessage) =>
-  bosses.noteSettled(sessionId, heldNote!, false);
+  bosses.noteSettled(sessionId, heldNote!.id, false);
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "project-boss-"));
@@ -277,7 +278,7 @@ it("owes an unread note again after the server restarts", async () => {
   const again = prepare("boss", unread.text, { heldNote: unread.heldNote });
   expect(again.text.match(/<ya-boss>/g)).toHaveLength(1);
   expect(splitProjectBossNote(again.text).text).toBe("hello");
-  bosses.noteSettled("boss", again.heldNote!, true);
+  bosses.noteSettled("boss", again.heldNote!.id, true);
   expect(send("boss", "next")).toBe("next");
 });
 
@@ -287,6 +288,21 @@ it("keeps a note on a message an interrupt sends again", async () => {
   expect(prepare("boss", unread.text, { heldNote: unread.heldNote })).toEqual(
     unread,
   );
+});
+
+it("takes only its own note out of a message it moves or turned off", async () => {
+  await bosses.makeBoss("boss");
+  const typed = "\n\n<ya-boss>\nmine\n</ya-boss>\n\nkeep";
+  const unread = prepare("boss", typed);
+  const joined = `<ya-boss>\nmine too\n</ya-boss>\n--------\n${unread.text}`;
+  settings = { enabled: false };
+  const { heldNote } = unread;
+  expect(prepare("boss", joined, { heldNote })).toEqual({
+    text: `<ya-boss>\nmine too\n</ya-boss>\n--------\n${typed}`,
+  });
+  settings = { enabled: true };
+  // What it took out is owed again.
+  expect(send("boss", "hello")).toContain("boss session for the project");
 });
 
 it("starts a boss once, and takes back a start it has not read", async () => {

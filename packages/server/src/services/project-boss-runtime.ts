@@ -83,13 +83,16 @@ export function createProjectBossService(
     if (!wanted()) return refused("No longer wanted");
     const resumed = await deps
       .supervisor()
-      .resumeSession(sessionId, path, message);
+      // Queued, it would take the place of what the user sends meanwhile.
+      .resumeSession(sessionId, path, message, undefined, undefined, {
+        neverQueue: true,
+      });
     return "error" in resumed
       ? refused("Session queue is full")
       : { accepted: true };
   };
 
-  return new ProjectBossService({
+  const bosses = new ProjectBossService({
     metadata: deps.metadata,
     settings: () => deps.settings?.getSetting("projectBoss"),
     eventBus: deps.eventBus,
@@ -118,4 +121,8 @@ export function createProjectBossService(
         ?.cancelDeferredMessage(tempId);
     },
   });
+  deps.settings?.onSettingsChanged(({ projectBoss }) => {
+    if (!projectBoss?.enabled) bosses.turnedOff();
+  });
+  return bosses;
 }

@@ -4804,6 +4804,16 @@ describe("Supervisor", () => {
         { model: "gateway-model", providerName: "claude-gateway" },
       );
       expect(direct).toEqual({ error: "queue_full", maxQueueSize: 1 });
+      await expect(
+        gatewaySupervisor.resumeSession(
+          "stopped",
+          "/tmp/test",
+          { text: "only if it can start now" },
+          undefined,
+          { model: "gateway-model", providerName: "claude-gateway" },
+          { neverQueue: true },
+        ),
+      ).rejects.toThrow("Every worker is busy");
       expect(gatewaySupervisor.getQueueInfo()).toEqual([]);
 
       const onFailed = vi.fn();

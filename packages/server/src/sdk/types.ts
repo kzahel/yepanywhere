@@ -115,6 +115,12 @@ export type TimestampedSDKMessage<T extends SDKMessage = SDKMessage> = T & {
   timestamp: string;
 };
 
+export interface HeldNote {
+  id: string;
+  /** Exactly what was put into the text, to take that and nothing else out. */
+  block: string;
+}
+
 export interface UserMessage {
   /** Server-owned queue control; never accepted from client message JSON. */
   queuedCompact?: { command: "compact"; argument: string };
@@ -139,7 +145,7 @@ export interface UserMessage {
    */
   tempIds?: string[];
   /** YA-internal: the project boss note this text carries, until it is read. */
-  heldNote?: string;
+  heldNote?: HeldNote;
   /** YA-internal submission timing and delivery-intent metadata. */
   metadata?: UserMessageMetadata;
   /**

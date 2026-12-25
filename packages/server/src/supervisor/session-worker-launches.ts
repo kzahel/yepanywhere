@@ -162,6 +162,9 @@ export async function resumeColdWorker(
 ): Promise<Process | QueuedResponse | QueueFullError> {
   // Check if there's already a queued request for this session
   const existingQueued = deps.queue.findBySessionId(sessionId);
+  const mustWait = () => deps.isAtCapacity() && !deps.findPreemptableWorker();
+  if (launchOptions?.neverQueue && (existingQueued || mustWait()))
+    throw new Error("Every worker is busy");
   if (existingQueued) {
     if (launchOptions?.authorizeResume) throw new ResumeSessionConflictError();
     const position = deps.queue.getPosition(existingQueued.id);
@@ -189,7 +192,7 @@ export async function resumeColdWorker(
     );
   }
 
-  if (deps.isAtCapacity() && !deps.findPreemptableWorker()) {
+  if (mustWait()) {
     const result = deps.queue.enqueue({
       type: "resume-session",
       ...request,

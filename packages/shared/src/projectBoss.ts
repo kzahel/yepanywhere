@@ -112,7 +112,7 @@ const CLOSE = "</ya-boss>";
  * another, behind any time marker. The same tags elsewhere are typed text.
  */
 const NOTE =
-  /(^|\n-{8}\n\n)((?:\([^\n]*\)\n\n|\[sent [^\]\n]+\]\n\n)*)<ya-boss>\n([\s\S]*?)\n<\/ya-boss>\n*/;
+  /(^|\n-{8}\n\n)((?:\([^\n]*\)\n\n|\[sent [^\]\n]+\]\n\n)*)<ya-boss>\n([\s\S]*?)\n<\/ya-boss>(?:\n\n)?/;
 
 /** Text YA adds ahead of a message, marked so it is never shown as typed. */
 export function wrapProjectBossNote(note: string, text: string): string {

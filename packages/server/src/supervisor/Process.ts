@@ -96,6 +96,7 @@ import type {
 import { coalesceStreamingSnapshots } from "../sdk/providers/streaming-snapshot-coalescing.js";
 import { expandSlashCommandEmulation } from "../sdk/slashCommandEmulation.js";
 import type {
+  HeldNote,
   PermissionMode,
   ProviderActivitySnapshot,
   ProviderCommandResult,
@@ -697,7 +698,9 @@ export class Process {
   private prepareInputFn: ProcessConstructorOptions["prepareInputFn"];
   private noteSettledFn: ProcessConstructorOptions["noteSettledFn"];
   /** Carried by an input the provider has not read. */
-  private heldNote: string | undefined;
+  private heldNote: HeldNote | undefined;
+  /** Input behind `heldNote`'s message, while that is in the provider queue. */
+  private behindNote: Set<string> | undefined;
   private appendConversationContextFn: ProcessConstructorOptions["appendConversationContextFn"];
   private readonly mcpAppRequestFn: ProcessConstructorOptions["mcpAppRequestFn"];
 
@@ -983,6 +986,9 @@ export class Process {
     this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
       (messages) => {
         for (const message of messages) this.settleNote(message, true);
+        // A queue is read in order, so the message with the note was refused.
+        if (messages.some(({ uuid }) => uuid && this.behindNote?.has(uuid)))
+          this.settleNote({ text: "", heldNote: this.heldNote }, false);
         const compact = this.queuedCompaction;
         if (
           compact?.fallback &&
@@ -1821,6 +1827,7 @@ export class Process {
     // as a single concatenated batch with the interrupt preamble so the agent
     // knows to treat prior work as resumable.
     if (interrupted !== false) {
+      this.behindNote = undefined;
       const directDrained = this.messageQueue.drainAsync
         ? await this.messageQueue.drainAsync()
         : this.messageQueue.drain();
@@ -3214,10 +3221,19 @@ export class Process {
     return prepared;
   }
 
+  private pushInput(message: UserMessage): number {
+    if (message.heldNote) this.behindNote = new Set();
+    else if (message.uuid) this.behindNote?.add(message.uuid);
+    return this.messageQueue.push(message);
+  }
+
   private settleNote({ heldNote }: UserMessage, read: boolean): void {
     if (!heldNote) return;
-    if (this.heldNote === heldNote) this.heldNote = undefined;
-    this.noteSettledFn?.(this._sessionId, heldNote, read);
+    if (this.heldNote?.id === heldNote.id) {
+      this.heldNote = undefined;
+      this.behindNote = undefined;
+    }
+    this.noteSettledFn?.(this._sessionId, heldNote.id, read);
   }
 
   /**
@@ -3452,7 +3468,7 @@ export class Process {
       void steerFn(steerMessage)
         .then((steered) => {
           if (!steered) {
-            this.messageQueue.push(messageWithUuid);
+            this.pushInput(messageWithUuid);
           } else if (!this.steerUsesMessageQueue) {
             this.settleNote(messageWithUuid, true);
             this.emitNonHumanUserTurn(messageWithUuid, uuid);
@@ -3470,7 +3486,7 @@ export class Process {
             },
             "Steer failed; falling back to queued message",
           );
-          this.messageQueue.push(messageWithUuid);
+          this.pushInput(messageWithUuid);
         });
       return { success: true, position: 0 };
     }
@@ -3480,7 +3496,7 @@ export class Process {
       this.transitionToInTurnForWake("user-message");
     }
     // Pass message with UUID so SDK uses the same UUID we emitted via SSE
-    const position = this.messageQueue.push(messageWithUuid);
+    const position = this.pushInput(messageWithUuid);
     // A queue that cannot say when it is read counts as read.
     if (!this.messageQueue.subscribeYielded)
       this.settleNote(messageWithUuid, true);

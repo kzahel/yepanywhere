@@ -40,6 +40,8 @@ export interface WorkerLaunchOptions {
   retryProviderStartupFailure?: boolean;
   /** Wait for the provider's canonical id before accepting this launch. */
   requireProviderSessionId?: boolean;
+  /** Refuse this resume when it cannot start now, instead of queueing it. */
+  neverQueue?: boolean;
   /** A stopped-only resume rechecks its authority when a worker is available. */
   authorizeResume?: () => void | Promise<void>;
 }

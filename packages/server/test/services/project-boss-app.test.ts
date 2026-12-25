@@ -205,20 +205,28 @@ it("is refused to limited users, and while turned off", async () => {
   expect((await send(limited, "DELETE", path)).status).toBe(403);
 });
 
-it("takes a queued start back when the session stops being boss", async () => {
-  await enable();
-  let release!: () => void;
-  turnGate = new Promise<void>((done) => {
-    release = done;
-  });
-  const session = await start("working");
-  const path = `/sessions/${session}/project-boss`;
-  expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
-    200,
-  );
-  expect((await send(superuser, "DELETE", path)).status).toBe(200);
-  const process = instance.supervisor.getProcessForSession(session)!;
-  expect(process.queueDepth).toBe(0);
-  expect(process.getDeferredQueueSummary()).toEqual([]);
-  release();
-});
+it.each(["the session stops being boss", "the feature is turned off"])(
+  "takes a queued start back when %s",
+  async (cause) => {
+    await enable();
+    let release!: () => void;
+    turnGate = new Promise<void>((done) => {
+      release = done;
+    });
+    const session = await start("working");
+    const path = `/sessions/${session}/project-boss`;
+    expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
+      200,
+    );
+    const ended = cause.includes("feature")
+      ? await send(superuser, "PUT", "/settings", {
+          projectBoss: { enabled: false },
+        })
+      : await send(superuser, "DELETE", path);
+    expect(ended.status).toBe(200);
+    const process = instance.supervisor.getProcessForSession(session)!;
+    expect(process.queueDepth).toBe(0);
+    expect(process.getDeferredQueueSummary()).toEqual([]);
+    release();
+  },
+);

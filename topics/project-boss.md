@@ -53,13 +53,15 @@ open and type in, through the [HTTP API](http-api-v0.md).
   Opposite changes made before then cancel out.
 - Making a session boss from its menu is the exception: it sends that session a
   short message right away, queued if it is working, so the prompt goes too. If
-  that message cannot be delivered the prompt stays owed. Stopping the boss
-  takes that message back while it still waits in YA's queue.
+  that message cannot be delivered, or no worker is free to resume the session,
+  the prompt stays owed. Stopping the boss, or turning the feature off, takes
+  that message back while it still waits in YA's queue.
 - **A note stays owed until the provider reads the message that carries it.** If
   that message is cancelled, refused or lost with its process or the server, the
   note goes with a later one. Each session has at most one unread note, so notes
-  are read in order. After a server restart a note can arrive twice, never zero
-  times.
+  are read in order. After a server restart, or when a message is cancelled just
+  as it is read, a note can arrive twice. The remaining way to lose one is in
+  [the gap](../gaps/project-boss-note-stop-races.md).
 - After a compaction the boss prompt and the current roster are owed again.
 - The block is not added to hidden or automatic messages, to messages sent
   through the API (whose receipts promise exact text), or to a message that
