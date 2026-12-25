@@ -6,10 +6,14 @@ import {
   type ProviderName,
 } from "@yep-anywhere/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionMetadataService } from "../src/metadata/index.js";
+import type {
+  SessionMetadata,
+  SessionMetadataService,
+} from "../src/metadata/index.js";
 import { encodeProjectId } from "../src/projects/paths.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
 import type { PrepareSessionSandboxOptions } from "../src/session-sandbox.js";
+import { sessionLaunchPlace } from "../src/supervisor/session-launch-folder.js";
 import { Supervisor } from "../src/supervisor/Supervisor.js";
 
 // Every launch reaches prepareSessionSandbox with the level it will run
@@ -263,5 +267,46 @@ describe("Supervisor settled launch folder", () => {
       }).resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
     ).rejects.toThrow("sandboxed-launch");
     expect(sandboxRequests[0]?.projectPath).toBe("/srv/sandboxed-project");
+  });
+
+  // Its events, access checks and project's idle state go by this project.
+  it("counts a session under the project it is filed in, wherever it runs", async () => {
+    const filed = encodeProjectId(FILED_UNDER);
+    const startedIn = encodeProjectId(STARTED_IN);
+    const place = (metadata: object) =>
+      sessionLaunchPlace(
+        { getMetadata: () => metadata as SessionMetadata },
+        "moved-session",
+        FILED_UNDER,
+      );
+    // Saved before sessions had a stored identity.
+    const moved = { workingProjectId: filed, transcriptProjectId: startedIn };
+    expect(place({ ...moved, provider: "grok" })).toEqual({
+      folder: STARTED_IN,
+      projectId: filed,
+    });
+    expect(place({ ...moved, provider: "claude" })).toEqual({
+      folder: FILED_UNDER,
+      projectId: filed,
+    });
+
+    const launches: string[] = [];
+    const supervisor = movedSession("antigravity");
+    vi.spyOn(
+      supervisor as unknown as {
+        startProviderSession: (path: string, project: string) => unknown;
+      },
+      "startProviderSession",
+    ).mockImplementation((path, project) => {
+      launches.push(path, project);
+      throw new Error("launched");
+    });
+    await expect(
+      supervisor.reactivateSession(FILED_UNDER, "moved-session"),
+    ).rejects.toThrow("launched");
+    await expect(
+      supervisor.resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
+    ).rejects.toThrow("launched");
+    expect(launches).toEqual([STARTED_IN, filed, STARTED_IN, filed]);
   });
 });

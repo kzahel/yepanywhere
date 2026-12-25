@@ -211,7 +211,7 @@ import {
   SessionMaintenanceScheduler,
   earliestDueAt,
 } from "./sessionMaintenanceSchedule.js";
-import { sessionLaunchFolder } from "./session-launch-folder.js";
+import { sessionLaunchPlace } from "./session-launch-folder.js";
 import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
 import {
   inheritSuccessorLaunchSettings,
@@ -944,7 +944,12 @@ export class Supervisor {
     sessionId: string,
     requestedProjectPath: string,
     modelSettings: ModelSettings | undefined,
-  ): { projectPath: string; modelSettings: ModelSettings | undefined } {
+  ): {
+    projectPath: string;
+    /** The project the session is filed under, wherever it runs. */
+    projectId: UrlProjectId;
+    modelSettings: ModelSettings | undefined;
+  } {
     const settled = this.sessionMetadataService?.getMetadata(sessionId);
     assertProviderSupported(settled?.provider, modelSettings?.providerName);
     if (settled?.executor || modelSettings?.executor) {
@@ -952,13 +957,13 @@ export class Supervisor {
         "SSH executors have been removed; this session cannot run locally",
       );
     }
-    const projectPath = sessionLaunchFolder(
+    const { folder: projectPath, projectId } = sessionLaunchPlace(
       this.sessionMetadataService,
       sessionId,
       requestedProjectPath,
     );
     if (settled?.sandboxLevel !== "project-write") {
-      return { projectPath, modelSettings };
+      return { projectPath, projectId, modelSettings };
     }
     const settledFirewall = settled.sandboxNetworkFirewall !== false;
     if (
@@ -971,6 +976,7 @@ export class Supervisor {
     }
     return {
       projectPath,
+      projectId,
       modelSettings: {
         ...modelSettings,
         sandboxLevel: "project-write",
@@ -1768,7 +1774,7 @@ export class Supervisor {
               !startup.request?.intent))))
     )
       throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
-    const { projectPath, modelSettings } = this.withSettledLaunch(
+    const { projectPath, projectId, modelSettings } = this.withSettledLaunch(
       resumeSessionId,
       requestedProjectPath,
       requestedModelSettings,
@@ -1794,7 +1800,6 @@ export class Supervisor {
           ...(modelSettings ? { modelSettings } : {}),
         };
 
-    const projectId = encodeProjectId(projectPath);
     return this.activationCoordinator.reactivate({
       projectPath,
       projectId,
@@ -3099,7 +3104,7 @@ export class Supervisor {
     ) {
       throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
     }
-    const { projectPath, modelSettings } = this.withSettledLaunch(
+    const { projectPath, projectId, modelSettings } = this.withSettledLaunch(
       sessionId,
       requestedProjectPath,
       requestedModelSettings,
@@ -3299,7 +3304,7 @@ export class Supervisor {
       message,
       permissionMode,
       modelSettings,
-      launchOptions,
+      { ...launchOptions, projectId: launchOptions?.projectId ?? projectId },
       {
         queue: this.workerQueue,
         activation: this.activationCoordinator,

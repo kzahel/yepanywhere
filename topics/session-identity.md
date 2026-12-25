@@ -738,7 +738,8 @@ keep their own folder whatever project they are filed under:
 
 Every resume, wake and reactivation follows this rule, in the app and in HTTP
 API v0. The saved project does not change, so the session stays listed where
-the user put it. If the folder it needs is gone, the resume is refused; the app
+the user put it, and its events, access checks and queue state go by that
+project too. If the folder it needs is gone, the resume is refused; the app
 names that folder with `project-folder-missing`.
 `packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
 

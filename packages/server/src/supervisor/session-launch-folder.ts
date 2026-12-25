@@ -1,6 +1,11 @@
-import { isYaSessionId, type NativeSessionFamily } from "@yep-anywhere/shared";
+import {
+  isYaSessionId,
+  type NativeSessionFamily,
+  nativeSessionFamily,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import { decodeProjectId } from "../projects/paths.js";
+import { decodeProjectId, encodeProjectId } from "../projects/paths.js";
 
 /**
  * Families whose native conversation belongs to the folder it started in:
@@ -22,22 +27,35 @@ export type SessionLaunchFolderSource = Pick<
 };
 
 /**
- * The folder a stopped session's next process runs in. Usually the requested
- * one, its working project's; a sandbox or a folder-bound conversation keeps
- * its own, however the session has since been filed.
+ * Where a stopped session's next process runs, and the project it counts
+ * under. Usually both are the requested, working project's; a sandbox or a
+ * folder-bound conversation keeps its own folder, however the session has since
+ * been filed.
  */
-export function sessionLaunchFolder(
+export function sessionLaunchPlace(
   saved: SessionLaunchFolderSource | undefined,
   sessionId: string,
   requestedFolder: string,
-): string {
+): { folder: string; projectId: UrlProjectId } {
   const metadata = saved?.getMetadata(sessionId);
-  if (metadata?.sandboxLevel === "project-write")
-    return metadata.sandboxProjectPath ?? requestedFolder;
+  if (metadata?.sandboxLevel === "project-write") {
+    const folder = metadata.sandboxProjectPath ?? requestedFolder;
+    return { folder, projectId: encodeProjectId(folder) };
+  }
   const identity = isYaSessionId(sessionId)
     ? saved?.identities?.resolveYa(sessionId)
     : undefined;
-  return identity?.native && FOLDER_BOUND_FAMILIES.has(identity.native.family)
-    ? decodeProjectId(identity.projectId)
-    : requestedFolder;
+  // A session older than stored identities has its first project only if moved.
+  const startedIn = identity?.native
+    ? identity.projectId
+    : metadata?.transcriptProjectId;
+  const provider = identity?.provider ?? metadata?.provider;
+  return startedIn &&
+    provider &&
+    FOLDER_BOUND_FAMILIES.has(nativeSessionFamily(provider))
+    ? {
+        folder: decodeProjectId(startedIn),
+        projectId: metadata?.workingProjectId ?? startedIn,
+      }
+    : { folder: requestedFolder, projectId: encodeProjectId(requestedFolder) };
 }

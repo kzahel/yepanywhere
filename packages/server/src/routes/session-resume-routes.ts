@@ -48,7 +48,7 @@ import {
 } from "../sdk/providers/unsupported-provider.js";
 import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
-import { sessionLaunchFolder } from "../supervisor/session-launch-folder.js";
+import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
 import type {
   SessionReactivationOverrides,
   Supervisor,
@@ -664,11 +664,11 @@ export function registerSessionResumeRoutes(
     const missingFolder = previousProcess
       ? undefined
       : await missingProjectFolder(
-          sessionLaunchFolder(
+          sessionLaunchPlace(
             deps.sessionMetadataService,
             sessionId,
             resumeProjectPath,
-          ),
+          ).folder,
         );
     if (missingFolder) return c.json(missingFolder, 409);
 
@@ -909,11 +909,11 @@ export function registerSessionResumeRoutes(
       const missingFolder = existingProcess
         ? undefined
         : await missingProjectFolder(
-            sessionLaunchFolder(
+            sessionLaunchPlace(
               deps.sessionMetadataService,
               sessionId,
               reactivationProjectPath,
-            ),
+            ).folder,
           );
       if (missingFolder) return c.json(missingFolder, 409);
       const reservationProjectId =

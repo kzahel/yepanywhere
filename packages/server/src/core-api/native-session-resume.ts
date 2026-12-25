@@ -25,7 +25,7 @@ import {
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
 import {
-  sessionLaunchFolder,
+  sessionLaunchPlace,
   type SessionLaunchFolderSource,
 } from "../supervisor/session-launch-folder.js";
 import { CoreApiError } from "./errors.js";
@@ -194,7 +194,7 @@ export function nativeSessionResume(
           throw new ResumeAdmissionError(
             "The session's saved provider is not configured on this server.",
           );
-        const launchFolder = sessionLaunchFolder(
+        const { folder: launchFolder } = sessionLaunchPlace(
           deps.sessionMetadataService,
           session.id,
           project.path,
@@ -202,12 +202,7 @@ export function nativeSessionResume(
         const directoryExists = deps.projectDirectoryExists;
         const authorizeResume = async () => {
           authorize();
-          if (
-            directoryExists &&
-            (!(await directoryExists(project.path)) ||
-              (launchFolder !== project.path &&
-                !(await directoryExists(launchFolder))))
-          )
+          if (directoryExists && !(await directoryExists(launchFolder)))
             throw new ResumeAdmissionError(
               "The session's project directory no longer exists on this server.",
             );
