@@ -590,15 +590,30 @@ async function sessionShareAuthorizes(
     );
     return presentation?.authorizedPaths.includes(relativePath) ?? false;
   }
-  const shareResponse = await loadLivePublicShareResponse(deps, record);
-  if (!shareResponse) return false;
-  return await liveTranscriptShowsFile(
-    shareResponse.session,
-    relativePath,
-    projectRoot,
-    record.source.projectId,
-    deps.dataDir,
-  );
+  // A link can move out of the initial window while its reader is still
+  // looking at it. Follow only this member's server-issued page boundaries.
+  // Bound the work even for a requested path that never appeared.
+  const seen = new Set<string>();
+  let page = await loadLivePublicShareResponse(deps, record);
+  while (page) {
+    if (
+      await liveTranscriptShowsFile(
+        page.session,
+        relativePath,
+        projectRoot,
+        record.source.projectId,
+        deps.dataDir,
+      )
+    )
+      return true;
+    const cursor = page.share.history?.olderCursor;
+    if (!cursor || seen.has(cursor) || seen.size >= 16) return false;
+    seen.add(cursor);
+    page = await loadLivePublicShareResponse(deps, record, {
+      beforeMessageId: cursor,
+    });
+  }
+  return false;
 }
 
 /** The read a viewer's query asks for, before any root is chosen. */

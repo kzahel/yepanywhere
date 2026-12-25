@@ -243,7 +243,8 @@ function isHiddenRow(row: Fields, content: unknown): boolean {
 }
 
 function publicRow(message: AppMessage): AppMessage | null {
-  const row = message as unknown as Fields;
+  if (!isFields(message)) return null;
+  const row: Fields = message;
   const nested = isFields(row.message) ? row.message : undefined;
   const content = nested?.content ?? row.content;
   if (isHiddenRow(row, content)) return null;

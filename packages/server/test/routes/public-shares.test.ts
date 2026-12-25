@@ -283,7 +283,7 @@ describe("public share public routes", () => {
 
     expect(response.status).toBe(200);
     expect(textBlock._html).toContain(
-      `href="/projects/${projectId}/file?path=gaps%2Fthresholds.md"`,
+      `href="/api/local-file?path=${encodeURIComponent(path.join(projectRoot, "gaps", "thresholds.md"))}"`,
     );
     // The share client unwraps this marker back into plain code, so a link the
     // share can actually serve must not carry it.
@@ -1195,6 +1195,45 @@ describe("public share public routes", () => {
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("checks older visible links and stops on a repeated history cursor", async () => {
+    await fs.writeFile(path.join(testDir, "project", "notes.md"), "notes");
+    const { secret } = await service.createShare({
+      mode: "live",
+      title: "Earlier work",
+      source: { projectId, sessionId: "session-1" },
+    });
+    const reads: (string | undefined)[] = [];
+    const app = createPublicSharePublicRoutes({
+      publicShareService: service,
+      async loadSession(_, id, options) {
+        expect(id).toBe("session-1");
+        reads.push(options?.beforeMessageId);
+        return {
+          ...makeSession({
+            messages: [
+              makeAssistantMessage(
+                options?.beforeMessageId ? "See `notes.md`" : "Latest",
+              ),
+            ],
+          }),
+          history: { olderCursor: "first" },
+        };
+      },
+      getPublicSharesEnabled: () => true,
+      fetchProjectFile: async () => new Response("notes"),
+    });
+    const earlier = await app.request(`/${secret}?beforeMessageId=first`);
+    expect(await earlier.text()).toContain("data-ya-path");
+    reads.length = 0;
+    expect(
+      (await app.request(`/${secret}/files/raw?path=notes.md`)).status,
+    ).toBe(200);
+    expect(
+      (await app.request(`/${secret}/files/raw?path=other.md`)).status,
+    ).toBe(404);
+    expect(reads).toEqual([undefined, "first", undefined, "first"]);
   });
 
   it("matches live share file authorization by exact relative path", async () => {

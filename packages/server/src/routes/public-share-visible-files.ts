@@ -179,7 +179,8 @@ class VisibleFiles {
   }
 
   addMessage(message: AppMessage, fileToolIds: ReadonlySet<string>): void {
-    const row = message as unknown as Fields;
+    if (!isFields(message)) return;
+    const row: Fields = message;
     const nested = isFields(row.message) ? row.message : undefined;
     const content = nested?.content ?? row.content;
     this.addRendered(row);
@@ -224,7 +225,8 @@ class VisibleFiles {
 function fileToolIds(session: AppSession): Set<string> {
   const ids = new Set<string>();
   for (const message of session.messages) {
-    const row = message as unknown as Fields;
+    if (!isFields(message)) continue;
+    const row: Fields = message;
     const content = isFields(row.message) ? row.message.content : row.content;
     if (!Array.isArray(content)) continue;
     for (const block of content as AppContentBlock[]) {
