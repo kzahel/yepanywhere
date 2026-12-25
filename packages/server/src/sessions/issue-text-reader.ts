@@ -22,23 +22,12 @@ export interface IssueReadOptions {
   cursor?: string;
   signal: AbortSignal;
   maxRecords?: number;
-  /**
-   * Read for what the session was asked instead of for search: with what the
-   * user typed while Claude was working (an attachment row, with no display ID
-   * here) and the latest compaction, without Claude's side chains or
-   * diagnostics.
-   */
-  scope?: boolean;
 }
 export interface IssueTextBatch {
   messages: VisibleMessageText[];
   cursor: string;
   done: boolean;
   partial: boolean;
-  /** The last record is still being written; it is read again later. */
-  unfinished?: boolean;
-  /** With `scope`: the last compaction read, and its summary if readable. */
-  compaction?: { id: string; timestamp?: string; summary?: string };
   bytesRead: number;
   /** Cumulative malformed/oversized records, excluding an unfinished live tail. */
   recordErrors?: boolean;
@@ -50,27 +39,6 @@ function decodeClaude(value: unknown): ClaudeSessionEntry {
   if (value === null || typeof value !== "object")
     throw new TypeError("Record is not a JSON object");
   return value as ClaudeSessionEntry;
-}
-/** A message Claude took in mid-turn, as the user row it would have been. */
-function midTurnUserEntry(value: unknown): ClaudeSessionEntry | undefined {
-  const { type, uuid, timestamp, attachment } = value as {
-    type?: unknown;
-    uuid?: unknown;
-    timestamp?: unknown;
-    attachment?: Record<string, unknown>;
-  };
-  if (
-    type !== "attachment" ||
-    attachment?.type !== "queued_command" ||
-    attachment.commandMode !== "prompt"
-  )
-    return undefined;
-  return {
-    type: "user",
-    uuid: attachment.source_uuid ?? uuid,
-    timestamp,
-    message: { role: "user", content: attachment.prompt },
-  } as ClaudeSessionEntry;
 }
 const decodeCodex = (value: unknown) =>
   (value !== null &&
@@ -128,7 +96,6 @@ export async function readIssueTextBatch(
     lastMessageId = undefined;
     codexUserEvents = false;
   }
-  let compaction: IssueTextBatch["compaction"];
   // `kept[i]` is how many of the first `i` records the projection reads.
   const entries: Array<ClaudeSessionEntry | CodexSessionEntry> = [];
   const kept = [0];
@@ -136,12 +103,6 @@ export async function readIssueTextBatch(
     if (provider === "codex") {
       const entry = record.entry as CodexSessionEntry;
       codexUserEvents ||= isCodexUserMessageEventEntry(entry);
-      if (options.scope && entry.type === "compacted")
-        compaction = {
-          id: `codex-compacted-${record.offset}`,
-          timestamp: entry.timestamp,
-          summary: entry.payload.message?.trim() || undefined,
-        };
       entries.push(
         tagCodexEntrySourceByteOffset(
           entry,
@@ -152,19 +113,14 @@ export async function readIssueTextBatch(
       );
     } else {
       const entry = record.entry as ClaudeSessionEntry;
-      if (entry.type === "user" || entry.type === "assistant") {
-        if (!options.scope || !entry.isSidechain) entries.push(entry);
-      } else if (options.scope) {
-        const typed = midTurnUserEntry(entry);
-        if (typed) entries.push(typed);
-      }
+      if (entry.type === "user" || entry.type === "assistant")
+        entries.push(entry);
     }
     kept.push(entries.length);
   }
   const messages = normalizeIssueEntries(provider, entries, codexUserEvents);
   const anchors = new Map<number, string | undefined>();
-  const skipped = options.scope ? [] : batch.diagnostics;
-  const diagnostics = skipped.map((diagnostic) => {
+  const diagnostics = batch.diagnostics.map((diagnostic) => {
     const path = segments[diagnostic.segment]?.path ?? "";
     // A held-back record may have been counted and then left for later.
     const count = kept[Math.min(diagnostic.recordIndex, kept.length - 1)] ?? 0;
@@ -194,11 +150,9 @@ export async function readIssueTextBatch(
     ]),
     done: batch.done,
     partial: batch.recordErrors || batch.incomplete,
-    unfinished: batch.incomplete,
     recordErrors: batch.recordErrors,
     bytesRead: batch.bytesRead,
     diagnostics,
-    compaction,
     ...(batch.reset ? { restarted: true } : {}),
   };
 }

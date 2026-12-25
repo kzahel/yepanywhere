@@ -275,6 +275,11 @@ export type CurrentBranchWalk =
  * For example, ClaudeSessionReader has getAgentSession() for subagent support.
  */
 export interface ISessionReader {
+  /** The whole conversation read forward, for the readable file. */
+  readConversationRows?(
+    sessionId: string,
+    options: import("./conversation-rows.js").ConversationRowQuery,
+  ): Promise<import("./conversation-rows.js").ConversationRowBatch>;
   readIssueTextBatch?(
     sessionId: string,
     options: import("./issue-text-reader.js").IssueReadOptions,

@@ -20,6 +20,8 @@ export interface TranscriptAppendFence {
 export interface TranscriptLineInfo {
   committed: boolean;
   byteLength: number;
+  /** Which line of the range this is, from 1, dropped and blank ones counted. */
+  line?: number;
 }
 export interface TranscriptRange<T> {
   entries: T[];
@@ -99,6 +101,7 @@ export async function readTranscriptRange<T>(
         const entry = parse(line.trim(), lineOffset, {
           committed,
           byteLength: bytes.length,
+          line: lineCount,
         });
         if (entry !== null) entries.push(entry);
         else if (committed) malformedLines++;

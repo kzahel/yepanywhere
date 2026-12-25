@@ -1,3 +1,4 @@
+import type { ConversationFiles } from "../conversation/conversation-files.js";
 import type { SessionApiPageQuery } from "../services/session-api-collection.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
 import type { ApiBackingStore } from "./backing-store.js";
@@ -23,7 +24,6 @@ import type {
   SelectionQuery,
 } from "./selection-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
-import type { SessionScopeQuery, SessionScopeText } from "./session-scope.js";
 import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
 
 /** What a server supplies to the v0 dispatcher; absent members are unavailable. */
@@ -81,13 +81,7 @@ export interface CoreApiSources {
   ): Promise<ApiConversation>;
   /** Saved choices for a launch from this session, or from no session. */
   launchDefaults?(callerSessionId: string | undefined): LaunchDefaults;
-  /** Sessions that sent a message in the user's place, by message id. */
-  messageSenders?(sessionId: string): ReadonlyMap<string, string>;
-  sessionScope?(
-    sessionId: string,
-    query: SessionScopeQuery,
-    signal?: AbortSignal,
-  ): Promise<SessionScopeText>;
+  conversationFiles?: Pick<ConversationFiles, "refresh">;
   followConversation?(
     sessionId: string,
     query: ConversationFollowQuery,

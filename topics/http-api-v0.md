@@ -366,29 +366,50 @@ including reuse of the implemented Claude durable index and Codex windows.
 
 ### Session scope
 
-`GET /v0/servers/{serverId}/sessions/{sessionId}/scope` answers what a session
-was asked to do, for a reader who did not brief it: a [project
-boss](project-boss.md#what-the-boss-is-told), a peer or a script. A
-conversation window shows the latest messages of a long session and misses the
-request that started it.
+`GET /v0/servers/{serverId}/sessions/{sessionId}/scope` is for a reader that did
+not brief the session: a [project boss](project-boss.md#what-the-boss-is-told),
+an agent or a script on the same host. YA keeps a readable copy of the
+conversation in a text file. This call brings it up to date and says where it
+is, so the reader opens or searches the parts it wants, and nothing long is sent.
 
-- It returns every message the user wrote in order, each with its id and time
-  and the sending session when one sent it through the API; the latest
-  compaction summary; the latest agent message; and the native transcript's
-  descriptor. It is composed from saved text, with no model.
-- `maxChars` limits the text, 20,000 by default and 2,000 to 100,000 applied.
-  Messages are shortened before any is left out, then middle ones go first,
-  because the first and latest say most. `truncated` and `omittedUserMessages`
-  say what happened. A message that is only an image has no text to list.
+- `conversationFile` has the `path`, `bytes`, `updatedAt` and two flags.
+  `complete: false` means the copy is still being written, or the transcript ends
+  in an unfinished record; asking again continues. `skippedRecords` means a
+  damaged record or one over 1 MiB was left out, nearly always tool output;
+  asking again does not bring it back.
+- `firstUserMessage` and `latestUserMessage` are excerpts, enough to recognize
+  the session. `transcript` is the native [descriptor](#native-backing-store-descriptors).
+- The file has everything the user and the agent said, in full and in order.
+  Tool calls between messages are one line with their counts by name.
+  Compactions are marked, with the summary when the harness saved a readable one:
+  Claude and Pi do, newer Codex versions save it encrypted.
+- Every item starts a line that can be searched, with its time and its line in
+  the transcript, so detail is one `sed -n 120p` away:
+
+  ```text
+  === User 2026-12-25T00:00:00Z L118 ===
+  === Agent 2026-12-25T00:00:04Z L120 ===
+  === Session <id> <time> L140 ===       a message sent through the API
+  === Compacted <time> L300 ===
+  --- tools L121-L139: 7 Bash, 3 Edit
+  >>> lines of <path>                    a fork's parent, then its own file
+  ```
+
 - What the harness or YA wrote is left out: context rows, notices, notes to a
   boss, queue stamps and Claude's side chains. A message the user rewound can
-  still appear, and so can the reply to it.
-- Claude, Codex and Pi transcripts are read forward in bounded batches. A read
-  stops after 3.5 seconds with `complete: false`; asking again continues where it
-  stopped. `skippedRecords` reports a damaged record or one over 1 MiB, which asking
-  again does not bring back; nearly all of those are tool output. The last 32 sessions are kept in memory, so a repeated read covers only
-  what was appended. Other harnesses use the largest conversation window, and
-  `complete` says whether that reached the start.
+  still appear, and so can the reply to it. A message that is only an image has
+  no text.
+- Claude, Codex and Pi sessions have a file. For another harness, or on a host
+  whose disk the caller cannot read, use `/conversation`. `conversationFile` is
+  null there, and also while a first copy waits its turn behind others.
+- A call waits at most 3.5 seconds for a long first copy and then answers with
+  what is written; the writing goes on. Later calls add what the transcript
+  gained. The copy is made again after a server restart, a rewritten transcript,
+  or a change to the copy itself.
+- Files are at `{dataDir}/conversations/{session id}.md`, readable only by the
+  account that runs YA. They are copies and can be deleted. YA removes one when its
+  transcript is gone and when nobody has asked for it in 30 days; it checks when
+  the server starts and at most hourly after that, when a file is asked for.
 - Access is that of the conversation read. An older server answers 404; use
   `/conversation` there.
 

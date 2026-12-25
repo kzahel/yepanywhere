@@ -30,6 +30,8 @@ interface AppendSourceRecord<T> {
   /** Byte offset of the record's line in its segment. */
   offset: number;
   byteLength: number;
+  /** Line number in the segment, from 1; unknown after an older cursor. */
+  line?: number;
   entry: T;
 }
 /** A record that was skipped: malformed, refused by `decode`, or too long. */
@@ -101,6 +103,8 @@ interface Cursor {
   layout: string;
   segment: number;
   offset: number;
+  /** Newlines before `offset`; a cursor from before this was kept has none. */
+  line?: number;
   /** `offset` is inside a record that is being skipped as too long. */
   dropping: boolean;
   /** A record has been skipped since the last reset. */
@@ -150,6 +154,7 @@ export async function readAppendSourceBatch<T>(
     layout,
     segment: 0,
     offset: 0,
+    line: 0,
     dropping: false,
     errors: false,
   });
@@ -257,7 +262,17 @@ export async function readAppendSourceBatch<T>(
       const decode = (line: string): T | undefined =>
         options.decode(JSON.parse(line));
       // The range's last line, when no newline follows it yet.
-      const tail: { line?: string; offset: number; byteLength: number } = {
+      const before = cursor.line;
+      const numbered = (line: number | undefined) =>
+        before === undefined || line === undefined
+          ? undefined
+          : { line: before + line };
+      const tail: {
+        line?: string;
+        offset: number;
+        byteLength: number;
+        number?: number;
+      } = {
         offset: 0,
         byteLength: 0,
       };
@@ -278,6 +293,7 @@ export async function readAppendSourceBatch<T>(
                 line,
                 offset,
                 byteLength: info.byteLength,
+                number: info.line,
               });
               return null;
             }
@@ -288,6 +304,7 @@ export async function readAppendSourceBatch<T>(
                   segment: index,
                   offset,
                   byteLength: info.byteLength,
+                  ...numbered(info.line),
                   entry,
                 });
             } catch (error) {
@@ -322,7 +339,9 @@ export async function readAppendSourceBatch<T>(
       }
       const unterminated = range.partialLine.length;
       // The range counts its unterminated line; the budget counts newlines.
-      lines += range.lineCount - (unterminated ? 1 : 0);
+      const terminated = range.lineCount - (unterminated ? 1 : 0);
+      lines += terminated;
+      let newlines = numbered(terminated)?.line;
       examined += range.sourceBytes;
       let offset = cursor.offset + range.sourceBytes;
       let dropping = range.dropping;
@@ -338,6 +357,7 @@ export async function readAppendSourceBatch<T>(
                 segment: index,
                 offset: tail.offset,
                 byteLength: tail.byteLength,
+                ...numbered(tail.number),
                 entry,
               });
           } catch {
@@ -357,6 +377,7 @@ export async function readAppendSourceBatch<T>(
       ) {
         records.pop();
         offset = last.offset;
+        newlines = last.line === undefined ? undefined : last.line - 1;
         dropping = false;
       }
       const after = await file.stat();
@@ -377,6 +398,7 @@ export async function readAppendSourceBatch<T>(
           ...start(),
           segment: index,
           offset,
+          line: newlines,
           dropping,
           errors,
           fence: digestTranscriptFence(

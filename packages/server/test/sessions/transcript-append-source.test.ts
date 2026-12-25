@@ -227,3 +227,36 @@ it("leaves a record that needs its successor for the batch that has it", async (
   await appendFile(path, `${row("tail", { hold: true })}\n`);
   expect(ids(await read(second.cursor))).toEqual(["tail"]);
 });
+
+it("numbers lines as the file does, over batches and held records", async () => {
+  const path = join(await directory(), "session.jsonl");
+  await writeFile(
+    path,
+    `${row("a")}\n\n{broken\n${row("d")}\n${row("e", { hold: true })}\n`,
+  );
+  const lines: Array<[string, number | undefined]> = [];
+  const read = reader([{ path }], { records: 2 });
+  let cursor: string | undefined;
+  const readOn = async () => {
+    for (;;) {
+      const batch = await read(cursor);
+      for (const { entry, line } of batch.records) lines.push([entry.id, line]);
+      cursor = batch.cursor;
+      if (batch.done) return;
+    }
+  };
+  await readOn();
+  const held = lines.length;
+  await appendFile(path, `${row("f")}\n${row("g")}`);
+  await readOn();
+  expect(held).toBeGreaterThan(1);
+  expect(new Map(lines)).toEqual(
+    new Map([
+      ["a", 1],
+      ["d", 4],
+      ["e", 5],
+      ["f", 6],
+      ["g", 7],
+    ]),
+  );
+});

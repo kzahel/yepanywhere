@@ -412,7 +412,7 @@ test("usage reports every provider's limits and flags windows that already reset
   }
 });
 
-test("scope reads a session's purpose, and new can leave the provider to the model name", async () => {
+test("scope names a session's conversation file, and new can leave the provider to the model name", async () => {
   const requests = [];
   const server = createMockServer(({ req, res, url, body }) => {
     requests.push([`${req.method} ${url.pathname}${url.search}`, body]);
@@ -436,18 +436,19 @@ test("scope reads a session's purpose, and new can leave the provider to the mod
               title: "Fix it",
               provider: "codex",
               state: "idle",
-              userMessages: [
-                {
-                  id: "m",
-                  createdAt: "2026-12-25T00:00:00Z",
-                  text: "Fix the login",
-                  truncated: true,
-                },
-              ],
-              omittedUserMessages: 0,
-              compactionSummary: null,
-              latestAgentMessage: { text: "Fixed.", truncated: false },
-              complete: true,
+              conversationFile: {
+                path: "/data/conversations/s.md",
+                bytes: 1200,
+                updatedAt: "2026-12-25T00:00:00Z",
+                complete: true,
+                skippedRecords: false,
+              },
+              firstUserMessage: {
+                createdAt: "2026-12-25T00:00:00Z",
+                text: "Fix the login",
+                truncated: true,
+              },
+              latestUserMessage: null,
             },
       ),
     );
@@ -455,14 +456,11 @@ test("scope reads a session's purpose, and new can leave the provider to the mod
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const url = `http://127.0.0.1:${server.address().port}`;
-    const scope = await runCliProc(
-      ["--url", url, "--text", "scope", "s", "--max-chars", "4000"],
-      {},
-    );
+    const scope = await runCliProc(["--url", url, "--text", "scope", "s"], {});
     assert.equal(scope.status, EXIT_SUCCESS, scope.stderr);
     assert.match(
       scope.stdout,
-      /\] Fix the login \[…\]\n\[latest reply\] Fixed\./,
+      /\nconversation: \/data\/conversations\/s\.md \(1200 bytes\)\n\[first user message \S+\] Fix the login \[…\]\n/,
     );
     const created = await runCliProc(
       ["--url", url, "new", "--project", "p", "--model", "opus", "--detach"],
@@ -471,7 +469,7 @@ test("scope reads a session's purpose, and new can leave the provider to the mod
     assert.equal(created.status, EXIT_SUCCESS, created.stderr);
     assert.equal(parseJsonl(created.stdout).at(-1).provider, "claude");
     assert.deepEqual(requests, [
-      ["GET /v0/servers/self/sessions/s/scope?maxChars=4000", null],
+      ["GET /v0/servers/self/sessions/s/scope", null],
       [
         "POST /v0/servers/self/sessions",
         { projectId: "p", prompt: "Look at X", model: "opus" },

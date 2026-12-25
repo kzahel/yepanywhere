@@ -1,3 +1,7 @@
+import {
+  type ConversationFiles,
+  hasConversationFile,
+} from "../conversation/conversation-files.js";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { SUPERUSER } from "../auth/principal.js";
 import type { ApiBackingStore } from "../core-api/backing-store.js";
@@ -26,6 +30,7 @@ interface ProjectBossRuntimeDeps {
   /** Both are built after the service, which only calls them on a request. */
   supervisor(): Supervisor;
   core(): Pick<CoreApi, "read">;
+  conversationFiles(): Pick<ConversationFiles, "pathOf" | "refreshSoon">;
   relationships: CreatedSessionParentSource & {
     createdSessionCandidates(
       creatorIds: readonly string[],
@@ -71,6 +76,12 @@ export function createProjectBossService(
         provider: session.provider ?? undefined,
         title: session.title ?? undefined,
         transcript: session.backingStore?.path ?? undefined,
+        conversation: hasConversationFile(
+          session.provider ?? undefined,
+          session.backingStore?.path,
+        )
+          ? deps.conversationFiles().pathOf(sessionId)
+          : undefined,
       };
     } catch (error) {
       if (error instanceof CoreApiError && error.status === 404)
@@ -129,6 +140,7 @@ export function createProjectBossService(
       return children.filter((id) => parents.get(id) === sessionId);
     },
     describe,
+    refreshConversations: (ids) => deps.conversationFiles().refreshSoon(ids),
     liveState(sessionId) {
       const process = deps.supervisor().getProcessForSession(sessionId);
       return process && !process.isTerminated

@@ -41,7 +41,7 @@ import {
   followQuery,
   followSchema,
 } from "./conversation.js";
-import { scopeQuery, sessionScopeSchema } from "./session-scope.js";
+import { sessionScopeSchema } from "./session-scope.js";
 import {
   sessionLabel,
   updateSessionMetadataBody,
@@ -747,9 +747,9 @@ export const operationDocumentation: Record<
       "/v0/servers/{serverId}/sessions/{sessionId}/conversation/follow?waitMs=4000",
   },
   sessionScope: {
-    summary: "Read what a session was asked to do",
+    summary: "Find where to read a whole session",
     description:
-      "One small answer about a session you did not start: its first prompt, the user's own messages from the whole session, the harness's latest compaction summary, the latest agent message, and the path of the saved transcript. Tool work and text added by the harness are left out. About 20000 characters by default (maxChars 2000–100000); messages are shortened before any are left out, and omittedUserMessages counts those. Claude, Codex and Pi read the whole transcript. Other harnesses with a /conversation use its end only. complete=false means part of the history is missing: ask again to continue a long first read. Use /conversation for recent detail.",
+      "For a session you did not start. Brings a readable copy of its conversation up to date and returns that file's path and size, the user's first and latest messages, and the path of the native transcript. The file has everything the user and the agent said, usually 20-200 KB, with one line for the tools between and each item's line number in the transcript, so open or search it on the owning host instead of the transcript. Claude, Codex and Pi have one; otherwise conversationFile is null. complete=false means ask again. From another host, or without file access there, use /conversation.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/scope",
   },
   conversation: {
@@ -839,7 +839,7 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
       const doc = operationDocumentation[id as Operation];
       return [`GET ${doc.example}`, doc.description, ""];
     }),
-    "Use projectId and sessionId from the target's collections. sessionScope says what a session was asked to do.",
+    "Use projectId and sessionId from the target's collections. sessionScope gives a file with a session's whole conversation.",
     "",
     "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor with the same filters and limit. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
     "",
@@ -1028,14 +1028,11 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                     ]
                   : []),
                 ...(operation.id === "conversation" ||
-                operation.id === "followConversation" ||
-                operation.id === "sessionScope"
+                operation.id === "followConversation"
                   ? Object.entries(
                       operation.id === "followConversation"
                         ? followQuery.shape
-                        : operation.id === "sessionScope"
-                          ? scopeQuery.shape
-                          : conversationQuery.shape,
+                        : conversationQuery.shape,
                     ).map(([name, schema]) => ({
                       name,
                       in: "query",

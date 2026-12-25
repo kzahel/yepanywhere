@@ -1,4 +1,8 @@
 import {
+  type ConversationRowQuery,
+  readConversationRows,
+} from "./conversation-rows.js";
+import {
   type CodexEntryState,
   isCodexEntrySnapshot,
   codexEntrySourceState,
@@ -17,6 +21,7 @@ import type {
 import {
   readIssueTextBatch,
   type IssueReadOptions,
+  type IssueReadSegment,
 } from "./issue-text-reader.js";
 /**
  * CodexSessionReader - Reads Codex sessions from disk.
@@ -527,7 +532,27 @@ export class CodexSessionReader implements ISessionReader {
   }
 
   async readIssueTextBatch(sessionId: string, options: IssueReadOptions) {
-    options.signal.throwIfAborted();
+    return readIssueTextBatch(
+      "codex",
+      await this.appendSegments(sessionId, options.signal),
+      options,
+    );
+  }
+
+  async readConversationRows(sessionId: string, options: ConversationRowQuery) {
+    return readConversationRows(
+      "codex",
+      await this.appendSegments(sessionId, options.signal),
+      options,
+    );
+  }
+
+  /** The rollout, after those it continues, for a bounded forward read. */
+  private async appendSegments(
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<IssueReadSegment[]> {
+    signal.throwIfAborted();
     const file = await this.findSessionFile(sessionId);
     if (!file) throw new Error("Session source unavailable");
     if (file.filePath.endsWith(".gz"))
@@ -537,16 +562,15 @@ export class CodexSessionReader implements ISessionReader {
       leafFilePath: file.filePath,
       resolveRolloutPath: (id) => this.findRolloutPathById(id),
       maxSegments: 32,
-      signal: options.signal,
+      signal,
     });
-    const segments = lineage.referenceBacked
+    return lineage.referenceBacked
       ? lineage.segments.map((segment) => ({
           path: segment.filePath,
           end: segment.end?.end_byte_offset,
           ordinal: true,
         }))
       : [{ path: file.filePath }];
-    return readIssueTextBatch("codex", segments, options);
   }
 
   async getSession(

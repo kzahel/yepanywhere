@@ -13,9 +13,8 @@ import {
   catalogConversationRows,
   createCatalogConversationSubscriptions,
 } from "./conversation/catalog-conversation-subscriptions.js";
-import { createConversationTextReader } from "./conversation/provider-conversation-source.js";
-import { createConversationRead } from "./core-api/conversation.js";
-import { createSessionScopeRead } from "./core-api/session-scope.js";
+import { ConversationFiles } from "./conversation/conversation-files.js";
+import { createConversationRowReader } from "./conversation/provider-conversation-source.js";
 import { createLocalAgentApi } from "./core-api/local-agent-api.js";
 import { AuthorizedRelationshipSource } from "./sessions/authorized-relationship-source.js";
 import { CreationAttachments } from "./sessions/creation-attachments.js";
@@ -35,6 +34,7 @@ import { createV0Routes } from "./routes/v0/index.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
 import { DraftStore } from "./drafts/DraftStore.js";
+import { deliveredUserTurns } from "./metadata/non-human-user-turn.js";
 import { createDraftRoutes } from "./routes/drafts.js";
 import type { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import { retireLegacyComputerControl } from "./machine-control/legacy-retirement.js";
@@ -1446,6 +1446,7 @@ export function createApp(options: AppOptions): AppResult {
         eventBus: options.eventBus,
         supervisor: () => supervisor,
         core: () => localAgentApi.localCore,
+        conversationFiles: () => conversationFiles,
         relationships: providerChildRelationships,
         projectPath: async (id) => (await scanner.getProject(id))?.path,
         projectName: (id) => projectDisplayName(decodeProjectId(id)),
@@ -2073,6 +2074,22 @@ export function createApp(options: AppOptions): AppResult {
       eventBus: options.eventBus,
     }),
   );
+  const conversationFiles = new ConversationFiles({
+    dataDir: effectiveDataDir,
+    reader: createConversationRowReader({
+      resolve: catalogConversationRows(options, {
+        retainedCollections,
+        sessionReadLifetime,
+      }),
+      readerFactory,
+    }),
+    senders: (id) =>
+      new Map(
+        deliveredUserTurns(options.sessionMetadataService?.getMetadata(id)).map(
+          (turn) => [turn.messageId, turn.sourceSessionId],
+        ),
+      ),
+  });
   const localAgentApi = createLocalAgentApi(options, {
     discoverySqlite,
     publicServerId,
@@ -2094,16 +2111,7 @@ export function createApp(options: AppOptions): AppResult {
         settings: options.serverSettingsService,
         bosses: projectBosses,
       }),
-      sessionScope: createSessionScopeRead({
-        textReader: createConversationTextReader({
-          resolve: catalogConversationRows(options, {
-            retainedCollections,
-            sessionReadLifetime,
-          }),
-          readerFactory,
-        }),
-        conversation: createConversationRead(conversationSubscriptions),
-      }),
+      conversationFiles,
     },
   });
   const { scheduleRuntime } = localAgentApi;

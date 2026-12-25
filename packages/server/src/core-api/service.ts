@@ -21,7 +21,11 @@ import type { SessionCommands } from "./session-commands.js";
 import { isScheduleOperation } from "./schedule-handlers.js";
 import type { ScheduleOperation } from "./schedule-contracts.js";
 import { conversationQuery, followQuery } from "./conversation.js";
-import { scopeQuery, sessionScopeSchema } from "./session-scope.js";
+import {
+  SCOPE_WAIT_MS,
+  scopeOfFile,
+  sessionScopeSchema,
+} from "./session-scope.js";
 import {
   assertPeerOperation,
   callerSignal,
@@ -895,31 +899,20 @@ export class CoreApi {
     caller: ApiPrincipal,
     input: NonNullable<Parameters<CoreApi["read"]>[2]>,
   ) {
-    const parsed = scopeQuery.safeParse(input.query ?? {});
-    if (!parsed.success)
-      throw new CoreApiError("invalid_request", "Invalid maxChars", 400);
-    const session = await this.readReadySession(caller, input);
-    if (!this.sources.sessionScope)
+    if (Object.keys(input.query ?? {}).length)
       throw new CoreApiError(
-        "conversation_unavailable",
-        "Session scope is not configured",
-        503,
+        "invalid_request",
+        "This operation takes no parameters",
+        400,
       );
-    const text = await this.sources.sessionScope(
+    const session = await this.readReadySession(caller, input);
+    const state = await this.sources.conversationFiles?.refresh(
       session.id,
-      parsed.data,
+      SCOPE_WAIT_MS,
       input.signal,
     );
-    const senders =
-      caller.kind === "superuser"
-        ? this.sources.messageSenders?.(session.id)
-        : undefined;
     return sessionScopeSchema.parse({
-      ...text,
-      userMessages: text.userMessages.map((message) => ({
-        ...message,
-        sentBySessionId: senders?.get(message.id),
-      })),
+      ...scopeOfFile(state === "pending" ? undefined : state),
       sessionId: session.id,
       title: session.title,
       provider: session.provider,

@@ -4,7 +4,7 @@
 checks the file it has open after reading it. If another file is renamed over
 the path meanwhile, the old one still looks unchanged and the batch reports
 itself done. The next read notices and starts over, so issue indexing, content
-search and the v0 scope read are wrong only until then. Harnesses append to
+search and the conversation file are wrong only until then. Harnesses append to
 their transcripts, so this needs an outside tool.
 
 Fix: compare the path's device and inode with the open file's after the batch.

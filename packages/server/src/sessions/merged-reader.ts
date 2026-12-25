@@ -137,6 +137,18 @@ export class MergedSessionReader implements ISessionReader {
     throw new Error("Bounded issue acquisition unavailable for this session");
   }
 
+  async readConversationRows(
+    sessionId: string,
+    options: import("./conversation-rows.js").ConversationRowQuery,
+  ) {
+    for (const reader of this.readers) {
+      const path = await reader.getSessionFilePath?.(sessionId);
+      if (path && reader.readConversationRows)
+        return reader.readConversationRows(sessionId, options);
+    }
+    throw new Error("Session source unavailable");
+  }
+
   async close(): Promise<void> {
     await Promise.all(this.readers.map(async (reader) => reader.close?.()));
   }

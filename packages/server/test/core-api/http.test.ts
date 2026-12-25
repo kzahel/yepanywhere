@@ -20,7 +20,6 @@ import {
 } from "../../src/core-api/conversation.js";
 import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
-import { createSessionScopeRead } from "../../src/core-api/session-scope.js";
 import { describeBackingStore } from "../../src/core-api/backing-store.js";
 
 const alice: Principal = {
@@ -99,10 +98,7 @@ function fixture(
     ],
     hiddenProjects: async () => new Set(["hidden"]),
     conversation: createConversationRead(subscriptions),
-    sessionScope: createSessionScopeRead({
-      textReader: async () => undefined,
-      conversation: createConversationRead(subscriptions),
-    }),
+    conversationFiles: { refresh: async () => undefined },
     followConversation: createConversationFollow(subscriptions, id),
   };
   const api = new CoreApi(id, sources);

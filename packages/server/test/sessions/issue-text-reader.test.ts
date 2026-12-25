@@ -79,3 +79,31 @@ it("returns a valid replacement cursor and new turns after a native rewrite", as
   ]);
   expect(next.partial).toBe(false);
 });
+
+it("keeps Codex context rows out of search when they are appended later", async () => {
+  const record = (type: string, payload: unknown) =>
+    `${JSON.stringify({ timestamp: "2026-12-25T00:00:00.000Z", type, payload })}\n`;
+  const said = (text: string) =>
+    record("response_item", {
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text }],
+    });
+  const { path } = await fixture(
+    said("Fix the relay") +
+      record("event_msg", { type: "user_message", message: "Fix the relay" }),
+  );
+  const read = (cursor?: string) =>
+    readIssueTextBatch("codex", [{ path }], {
+      cursor,
+      signal: new AbortController().signal,
+    });
+  const first = await read();
+  expect(first.messages.map(({ text }) => text)).toEqual(["Fix the relay"]);
+  await appendFile(
+    path,
+    said("A context note the harness wrote") +
+      record("event_msg", { type: "token_count" }),
+  );
+  expect((await read(first.cursor)).messages).toEqual([]);
+});

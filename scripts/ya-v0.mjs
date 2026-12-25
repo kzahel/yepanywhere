@@ -295,20 +295,22 @@ function formatConversationText(conv) {
 }
 
 function formatScopeText(scope) {
-  const cut = (excerpt) => `${excerpt.text}${excerpt.truncated ? " […]" : ""}`;
+  const file = scope.conversationFile;
+  const said = (label, excerpt) =>
+    excerpt
+      ? [
+          `[${label} ${excerpt.createdAt ?? "-"}] ${excerpt.text}${excerpt.truncated ? " […]" : ""}`,
+        ]
+      : [];
   return [
-    `session=${scope.sessionId} provider=${scope.provider} state=${scope.state} complete=${scope.complete} omitted=${scope.omittedUserMessages}`,
+    `session=${scope.sessionId} provider=${scope.provider} state=${scope.state}`,
     `title: ${scope.title ?? "-"}`,
+    file
+      ? `conversation: ${file.path} (${file.bytes} bytes${file.complete ? "" : ", still being written"})`
+      : "conversation: no file; use read",
     ...(scope.transcript?.path ? [`transcript: ${scope.transcript.path}`] : []),
-    ...scope.userMessages.map(
-      (message) => `[user ${message.createdAt ?? "-"}] ${cut(message)}`,
-    ),
-    ...(scope.compactionSummary
-      ? [`[compaction summary] ${cut(scope.compactionSummary)}`]
-      : []),
-    ...(scope.latestAgentMessage
-      ? [`[latest reply] ${cut(scope.latestAgentMessage)}`]
-      : []),
+    ...said("first user message", scope.firstUserMessage),
+    ...said("latest user message", scope.latestUserMessage),
   ].join("\n");
 }
 
@@ -690,7 +692,6 @@ export function parseArgs(argv) {
     "timeout",
     "after",
     "tail-compactions",
-    "max-chars",
     "instructions",
   ]);
   const boolFlags = new Set([
@@ -820,9 +821,9 @@ Commands:
       Follow conversation updates until idle, blocked (exit 14), or timeout (exit 13).
   read <sessionId> [--limit N] [--tail-compactions N]
       Read current compact conversation snapshot.
-  scope <sessionId> [--max-chars N]
-      What a session was asked to do: all its user messages, latest compaction
-      summary, latest reply and transcript path.
+  scope <sessionId>
+      Bring a session's readable conversation file up to date and print its
+      path, with the user's first and latest messages and the transcript path.
   receipt <receiptId> [--follow] [--timeout <s>]
       Read or follow an operation receipt.
   requests <sessionId>
@@ -1249,11 +1250,6 @@ export async function runCli(argv, env = process.env) {
       }
       const scope = await apiJson(conn, {
         pathname: `${base}/sessions/${encode(sessionId)}/scope`,
-        query: {
-          maxChars: flags["max-chars"]
-            ? parseNumber(flags["max-chars"], "--max-chars", { min: 1 })
-            : undefined,
-        },
       });
       emit(scope, formatScopeText(scope));
       return EXIT_SUCCESS;

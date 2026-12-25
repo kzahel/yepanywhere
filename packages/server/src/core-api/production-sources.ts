@@ -11,7 +11,6 @@ import { CoreApiError } from "./errors.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { isDetachedProjectPath } from "../projects/paths.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
-import { deliveredUserTurns } from "../metadata/non-human-user-turn.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { projectCatalogIdentityResult } from "../sessions/catalog-identity.js";
 import {
@@ -249,13 +248,6 @@ export function productionApiSources(deps: {
     },
     sessionInspection: (id) =>
       inspectApiSession(id, deps.metadata, deps.supervisor),
-    messageSenders: (id) =>
-      new Map(
-        deliveredUserTurns(deps.metadata?.getMetadata(id)).map((turn) => [
-          turn.messageId,
-          turn.sourceSessionId,
-        ]),
-      ),
     providerUsage: (provider) => readProviderUsage(deps.providers(), provider),
     async selection(query, signal) {
       signal?.throwIfAborted();

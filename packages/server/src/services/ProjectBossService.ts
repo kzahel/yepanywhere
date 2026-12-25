@@ -36,6 +36,8 @@ export interface BossSessionFacts {
   title?: string;
   /** Where the harness saves the session, on this server. */
   transcript?: string;
+  /** YA's readable copy of the conversation, where the harness allows one. */
+  conversation?: string;
 }
 
 export interface ProjectBossServiceDeps {
@@ -49,6 +51,8 @@ export interface ProjectBossServiceDeps {
   /** Sessions this one created through the API on this server. */
   createdSessions(sessionId: string): string[];
   describe(sessionId: string): Promise<BossSessionFacts | undefined>;
+  /** Brings the listed conversation copies up to date, in the background. */
+  refreshConversations(sessionIds: readonly string[]): void;
   /** Live state in words, or undefined while the session has no process. */
   liveState(sessionId: string): string | undefined;
   deliver(
@@ -517,13 +521,13 @@ export class ProjectBossService {
     const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     const project = relation?.projectId ?? projectId;
     if (pending.start) {
-      const { members } = this.relations();
-      return this.prompt(
-        "start",
-        project,
-        [...members].filter(([, id]) => id === project).map(([id]) => id),
+      const listed = [...this.relations().members].flatMap(([id, of]) =>
+        of === project ? [id] : [],
       );
+      this.refreshCopies(listed);
+      return this.prompt("start", project, listed);
     }
+    this.refreshCopies(pending.joined ?? []);
     return [
       pending.ended && this.prompt("ended", project),
       pending.joined?.length && this.prompt("joined", project, pending.joined),
@@ -531,6 +535,14 @@ export class ProjectBossService {
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
+
+  /** The boss opens them next, so they are read while it starts. */
+  private refreshCopies(sessionIds: readonly string[]): void {
+    const copied = sessionIds
+      .slice(0, MAX_LISTED_SESSIONS)
+      .filter((id) => this.facts.get(id)?.conversation);
+    if (copied.length) this.deps.refreshConversations(copied);
   }
 
   private prompt(
@@ -581,6 +593,9 @@ export class ProjectBossService {
           : []),
         ...(known && known.projectId !== projectId
           ? [`  works in: ${fromUrlProjectId(known.projectId)}`]
+          : []),
+        ...(known?.conversation
+          ? [`  conversation: ${known.conversation}`]
           : []),
         ...(known?.transcript ? [`  transcript: ${known.transcript}`] : []),
       ].join("\n");

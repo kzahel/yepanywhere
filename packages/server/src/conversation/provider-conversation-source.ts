@@ -4,10 +4,13 @@ import {
   parseNativeSessionId,
   type ProviderName,
 } from "@yep-anywhere/shared";
-import type { ReadSessionText } from "../core-api/session-scope.js";
 import type { SessionIndexService } from "../indexes/SessionIndexService.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
+import type {
+  ConversationRowBatch,
+  ConversationRowQuery,
+} from "../sessions/conversation-rows.js";
 import { codexSavedCopies } from "../sessions/codex-saved-copies.js";
 import { normalizeSession } from "../sessions/normalization.js";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
@@ -56,20 +59,24 @@ function rowReader(
   return { reader, nativeId, scope };
 }
 
-/** Forward text reads of one saved session, where its harness has them. */
-export function createConversationTextReader(deps: {
+/** Reads one saved session forward, where its harness can. */
+export function createConversationRowReader(deps: {
   resolve: ConversationSourceDependencies["resolve"];
   readerFactory: SessionReaderFactory;
 }) {
   return async (
     sessionId: string,
     signal: AbortSignal,
-  ): Promise<ReadSessionText | undefined> => {
+  ): Promise<
+    ((query: ConversationRowQuery) => Promise<ConversationRowBatch>) | undefined
+  > => {
     const row = await deps.resolve(sessionId, signal);
-    if (row?.location.kind !== "file") return undefined;
+    // A compressed rollout, for one, has no bounded forward reader.
+    if (row?.location.kind !== "file" || !row.location.path.endsWith(".jsonl"))
+      return undefined;
     const { reader, nativeId } = rowReader(deps.readerFactory, row);
-    const read = reader.readIssueTextBatch?.bind(reader);
-    return read && ((options) => read(nativeId, options));
+    const read = reader.readConversationRows?.bind(reader);
+    return read && ((query) => read(nativeId, query));
   };
 }
 

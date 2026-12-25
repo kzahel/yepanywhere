@@ -1,3 +1,7 @@
+import {
+  type ConversationRowQuery,
+  readConversationRows,
+} from "./conversation-rows.js";
 import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import { ClaudeOllamaProvider } from "../sdk/providers/claude-ollama.js";
 import { DurableClaudeSourceIndex } from "./claude-durable-index.js";
@@ -342,6 +346,12 @@ export class ClaudeSessionReader implements ISessionReader {
     const path = await this.getSessionFilePath(sessionId);
     if (!path) throw new Error("Session source unavailable");
     return readIssueTextBatch("claude", [{ path }], options);
+  }
+
+  async readConversationRows(sessionId: string, options: ConversationRowQuery) {
+    const path = await this.getSessionFilePath(sessionId);
+    if (!path) throw new Error("Session source unavailable");
+    return readConversationRows("claude", [{ path }], options);
   }
 
   async getSessionFilePath(sessionId: string): Promise<string | null> {

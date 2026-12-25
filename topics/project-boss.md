@@ -51,14 +51,19 @@ how to start a session the user can open and type in, both through the
 
 **Each listed session** has its title, id, provider and live state, the start of
 its first prompt when the title does not already say it, its project when that is
-another one, and the path of its native transcript. That is enough to tell
-sessions apart, not to know their scope. For that the prompts send the boss to
-the [scope read](http-api-v0.md#session-scope): all the user asked of the
-session, its latest compaction summary and its latest reply, in a few pages. The
-conversation read gives recent detail, and the transcript is for searching exact
-commands and output. The boss then says in a line what it takes each scope to be,
+another one, and two file paths: YA's readable copy of the conversation (Claude,
+Codex and Pi) and the native transcript. The title and prompt tell sessions
+apart; the conversation file tells the boss their scope. It has
+[everything both sides said](http-api-v0.md#session-scope), with one line for
+the tools between and each item's line number in the transcript, where exact
+commands and output are. YA brings the listed files up to date as it sends the
+note. Later the boss does so with the scope read, and without a file it uses the
+conversation read. The boss then says in a line what it takes each scope to be,
 so the user can correct it before it sends anything. The latest reply is not in
 the note itself, because a note can wait long enough for it to be out of date.
+
+The prompts do not promise a compaction summary: many Codex sessions save theirs
+encrypted, so the file shows one only where the harness left it readable.
 
 **What a session the boss starts runs on.** The boss turns the user's words into
 the launch call's own arguments: "have opus high look at X" is
@@ -138,8 +143,9 @@ reported its commands; a session's first message goes out before that, so there
   `Process` reports when the provider reads or loses a message's `heldNote`.
 - Shared types, default prompts and the block format:
   `packages/shared/src/projectBoss.ts`.
-- Scope read and launch defaults: `core-api/session-scope.ts` and
-  `core-api/launch-resolution.ts`.
+- Conversation file: `conversation/conversation-files.ts` writes it from the rows
+  of `sessions/conversation-rows.ts`; `core-api/session-scope.ts` is its v0 read.
+- Launch defaults: `core-api/launch-resolution.ts`.
 - API: `GET /api/project-bosses`; `PUT` and `DELETE
   /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The
   client asks nothing of a server without it.

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -295,12 +295,17 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
         const scope = await fetch(
           `${origin}/v0/servers/self/sessions/${ids[LOGIN]}/scope`,
         );
-        return scope.json();
+        const { conversationFile: file, ...rest } = await scope.json();
+        return {
+          ...rest,
+          complete: file?.complete,
+          conversation: file ? await readFile(file.path, "utf8") : "",
+        };
       })
       .toMatchObject({
-        userMessages: [{ text: LOGIN }],
-        latestAgentMessage: { text: "On it." },
+        firstUserMessage: { text: LOGIN },
         complete: true,
+        conversation: expect.stringMatching(/=== Agent .* ===\nOn it\.\n/),
       });
 
     await page.goto(sessionUrl(ids[LOGIN]!));

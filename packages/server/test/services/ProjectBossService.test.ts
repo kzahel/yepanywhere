@@ -33,6 +33,8 @@ let bosses: ProjectBossService;
 const projectOf = (sessionId: string) =>
   sessionId.startsWith("lib-") ? other : project;
 
+const refreshed: string[] = [];
+
 function connect(): ProjectBossService {
   return new ProjectBossService({
     metadata,
@@ -47,7 +49,9 @@ function connect(): ProjectBossService {
             provider: "claude",
             title: `T-${id}`,
             transcript: `/native/${id}.jsonl`,
+            conversation: `/data/${id}.md`,
           },
+    refreshConversations: (ids) => refreshed.push(...ids),
     liveState: (id) => (id === "live" ? "working" : undefined),
     deliver: async (sessionId, message, wanted) => {
       delivered.push({ sessionId, message, wanted });
@@ -145,12 +149,15 @@ it("says where each session is saved, how it began and where else it runs", asyn
   );
   await bosses.addMember("lib-a", project);
   await bosses.makeBoss("boss");
+  refreshed.length = 0;
   const { note } = splitProjectBossNote(send("boss", "go"));
+  expect(refreshed).toEqual(["lib-a"]);
   expect(note).toContain(
     [
       "- T-lib-a (session lib-a, claude, not running)",
       `  first prompt: Port the parser ${"x".repeat(224)}…`,
       "  works in: /work/lib",
+      "  conversation: /data/lib-a.md",
       "  transcript: /native/lib-a.jsonl",
     ].join("\n"),
   );
