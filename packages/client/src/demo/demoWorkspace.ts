@@ -6,6 +6,7 @@
  * session/activity stream events a YA server emits. All state lives in this
  * object; nothing is sent over the network.
  */
+import type { SessionRelationshipPage } from "@yep-anywhere/shared";
 import type { StreamHandlers, Subscription } from "../lib/transport/types";
 import { generateUUID } from "../lib/uuid";
 import { DemoHttpError } from "./demoHttpError";
@@ -350,12 +351,13 @@ export class DemoWorkspace {
       const project = this.fixture.projectDetails[projectId];
       if (!rest.length) return project?.project;
       if (rest[0] === "app" && rest.length === 1) return project?.app;
-      if (rest[0] === "sessions" && rest[1])
-        return rest[2] === "metadata"
-          ? this.sessionMetadata(rest[1])
-          : rest.length === 2
-            ? this.sessionDetail(rest[1], query)
-            : undefined;
+      if (rest[0] === "sessions" && rest[1]) {
+        if (rest.length === 2) return this.sessionDetail(rest[1], query);
+        if (rest[2] === "metadata") return this.sessionMetadata(rest[1]);
+        if (rest[2] === "relationships" && rest.length === 3)
+          return this.sessionRelationships(projectId, rest[1]);
+        return undefined;
+      }
       const sourceControl = this.sourceControl.read(projectId, rest, query);
       if (sourceControl !== undefined) return sourceControl;
       if (rest[0] === "queue")
@@ -514,6 +516,16 @@ export class DemoWorkspace {
       processState: session.state,
       pendingInputRequest: session.pending,
     };
+  }
+
+  /** No demo session creates or spawns another, so every page is empty. */
+  private sessionRelationships(
+    projectId: string,
+    sessionId: string,
+  ): SessionRelationshipPage {
+    if (this.require(sessionId).projectId !== projectId)
+      throw new DemoHttpError(404, "Session not found");
+    return { relationships: [], nextCursor: null };
   }
 
   private processInfo(sessionId: string): Json {
