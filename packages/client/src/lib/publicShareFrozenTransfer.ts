@@ -414,6 +414,7 @@ async function fetchSessionChunks(
     share: {
       mode,
       title: metadata.title,
+      ...(metadata.delegation ? { delegation: metadata.delegation } : {}),
       createdAt: metadata.createdAt,
       updatedAt: live ? session.updatedAt : metadata.updatedAt,
       ...(live

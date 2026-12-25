@@ -274,6 +274,13 @@ describe("publicShareRelay bounded frozen transport", () => {
     );
     const metadata = metadataFor(compressed.byteLength, chunkedSession);
     metadata.mode = "live";
+    metadata.delegation = {
+      currentKey: "root",
+      members: [
+        { key: "root", kind: "root", title: "Lead" },
+        { key: "w-1", kind: "worker", title: "Review" },
+      ],
+    };
 
     FakeWebSocket.onRequest = (socket, request) => {
       if (request.path.includes("/metadata?")) {
@@ -320,6 +327,7 @@ describe("publicShareRelay bounded frozen transport", () => {
     expect(result.share.session).toEqual(chunkedSession);
     expect(result.share.share).toMatchObject({
       mode: "frozen",
+      delegation: metadata.delegation,
       capturedAt: metadata.sessionChunks?.capturedAt,
       source: { projectId: session.projectId, sessionId: session.id },
     });
