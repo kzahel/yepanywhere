@@ -506,6 +506,15 @@ it("writes a command that Windows shells read", () => {
   ).toContain("In PowerShell put `& ` in front");
 });
 
+it("tells an Antigravity boss how to get past its command sandbox", async () => {
+  await bosses.makeBoss("boss");
+  expect(send("boss", "go")).not.toContain("BypassSandbox");
+  await metadata.setProvider("boss", "antigravity");
+  const told = send("boss", "go on");
+  expect(told).toContain("has changed. This replaces");
+  expect(told).toContain("BypassSandbox");
+});
+
 it("does nothing while turned off", async () => {
   await bosses.makeBoss("boss");
   settings = { enabled: false };

@@ -63,6 +63,8 @@ it says works (graehl, 2026-12-25):
 - With a connection it names the bundled `ya-v0` command in full, run by YA's
   own runtime from its installed path, quoted for the platform. A bare name on
   PATH is not enough, because shell profiles rebuild PATH.
+  Antigravity is also told what to do when its command sandbox hides that path
+  ([gap](../gaps/antigravity-sandbox-hides-host-processes.md)).
 - With Agent session commands off, it has only the parts that read. What counts
   is the credential the session was launched with, which a session kept over a
   server restart reports itself, not the setting now.

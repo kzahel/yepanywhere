@@ -938,7 +938,10 @@ export class ProjectBossService {
     const project = relation?.projectId ?? projectId;
     const boss = relation?.role === "boss";
     const api = boss
-      ? bossApiInstructions(apiReach(), project, this.deps.settings())
+      ? bossApiInstructions(apiReach(), project, {
+          ...this.deps.settings(),
+          provider: this.providerOf(sessionId),
+        })
       : "";
     const apiDigest = api && digest(api);
     const parts: string[] = [];
@@ -1043,14 +1046,20 @@ export class ProjectBossService {
     );
   }
 
+  private providerOf(sessionId: string): string | undefined {
+    return (
+      this.deps.metadata.getMetadata(sessionId)?.provider ??
+      this.facts.get(sessionId)?.provider
+    );
+  }
+
   private heading(sessionId: string): string {
     const title = (this.title(sessionId) ?? "Untitled")
       .replace(/\s+/g, " ")
       .slice(0, MAX_LISTED_TITLE);
     const facts = [
       `session ${sessionId}`,
-      this.deps.metadata.getMetadata(sessionId)?.provider ??
-        this.facts.get(sessionId)?.provider,
+      this.providerOf(sessionId),
       this.deps.liveState(sessionId) ?? "not running",
     ];
     return `- ${title} (${facts.filter(Boolean).join(", ")})`;

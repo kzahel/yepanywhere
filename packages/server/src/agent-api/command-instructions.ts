@@ -72,7 +72,8 @@ export function bossApiInstructions(
     messagePrefix = DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
     askAfterMinutes = DEFAULT_PROJECT_BOSS_ASK_MINUTES,
     newsAfterMinutes = DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
-  }: Partial<ProjectBossSettings> = {},
+    provider,
+  }: Partial<ProjectBossSettings> & { provider?: string } = {},
   platform: NodeJS.Platform = process.platform,
   command = yaV0Command(platform),
 ): string {
@@ -83,6 +84,12 @@ export function bossApiInstructions(
     "- `ya-v0 roster` lists the sessions under you, from every project, with their state now. In state `waiting-input` a session has stopped for an approval or an answer: `ya-v0 requests ID` shows what it asks.",
     `- \`ya-v0 sessions --project ${projectId}\` lists the project's sessions, under you or not. \`ya-v0 scope ID\` brings a session's conversation file up to date and says where it is: call it when a file is not there yet or \`complete\` was false, and before you read a session again. Where there is no file, use \`ya-v0 read ID\`.`,
   ];
+  // Outside Bypass permissions agy hides home directories, where YA's runtime
+  // often is, from commands; the socket and curl stay usable.
+  if (provider === "antigravity" && platform !== "win32")
+    lines.push(
+      '- If your sandbox answers that `ya-v0` is not found (exit code 127), either run it with `BypassSandbox`, or stay inside and make the same requests with `curl -sS --unix-socket "$AGENT_YA_V0_SOCKET" -H "Authorization: $AGENT_YA_V0_AUTHORIZATION" "$AGENT_YA_V0_URL/v0/help"`, whose answer lists them.',
+    );
   if (reach === "read-only")
     lines.push(
       `- You cannot start sessions or send them anything. When that is needed, tell the user to turn on Agent session commands in ${SETTINGS} if it is off, ${RELAUNCH}.`,

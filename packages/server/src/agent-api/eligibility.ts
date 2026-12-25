@@ -16,8 +16,9 @@ export function agentApiEligible(
   // In its other modes, Codex runs commands in a sandbox without network.
   if (provider === "codex")
     return options.permissionMode === "bypassPermissions";
-  // Local agy and pi, like Claude, run commands unsandboxed in every mode; a
-  // command the mode does not allow is put to the user.
+  // Local pi, like Claude, runs commands unsandboxed in every mode; a command
+  // the mode does not allow is put to the user. Outside Bypass permissions agy
+  // sandboxes them, but YA's socket stays reachable from inside.
   return (
     provider === "antigravity" ||
     provider === "claude" ||
