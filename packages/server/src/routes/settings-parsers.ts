@@ -14,6 +14,7 @@ import {
   type NewSessionDefaults,
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
   DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+  DEFAULT_PROJECT_BOSS_DONE_MINUTES,
   DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
   DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   DEFAULT_PROJECT_BOSS_PROMPTS,
@@ -468,6 +469,7 @@ export function parseProjectBossSettings(
 
   for (const [key, usual] of [
     ["askAfterMinutes", DEFAULT_PROJECT_BOSS_ASK_MINUTES],
+    ["doneAfterMinutes", DEFAULT_PROJECT_BOSS_DONE_MINUTES],
     ["newsAfterMinutes", DEFAULT_PROJECT_BOSS_NEWS_MINUTES],
   ] as const) {
     const minutes = input[key];

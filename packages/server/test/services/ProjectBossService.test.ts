@@ -1243,3 +1243,148 @@ it("wakes the boss on async asks after newsAfterMinutes without resetting the de
   expect(note).toContain("First optional question?");
   expect(note).toContain("Second optional question?");
 });
+
+it("wakes the boss at 5s on [YA-DONE scope=all] with inline summary, while scope=step waits for newsAfterMinutes", async () => {
+  await bossOfTwo();
+  // scope=step stays on the 30-minute news wait.
+  turn("a");
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "step",
+        summary: "Phase 1 parser ready.",
+        messageId: "m-step",
+        age: 0,
+      },
+    },
+    timestamp: "",
+  });
+  await quiet(5_000);
+  expect(delivered).toHaveLength(0);
+
+  // scope=all wakes after SETTLE_MS (5s) and brings both updates inline.
+  turn("b");
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "b",
+    projectId: project,
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "all",
+        summary: "Migration verified and committed.",
+        messageId: "m-all",
+        age: 0,
+      },
+    },
+    timestamp: "",
+  });
+  await quiet(4_999);
+  expect(delivered).toHaveLength(0);
+  await quiet(1);
+  expect(delivered).toHaveLength(1);
+  const { note } = readWake();
+  expect(note).toContain(
+    "done (all) just now — Migration verified and committed.",
+  );
+  expect(note).toContain("done (step)");
+  expect(note).toContain("Phase 1 parser ready.");
+});
+
+it("cancels a pending [YA-DONE scope=all] wake if the member resumes working or doneAfterMinutes is null", async () => {
+  await bossOfTwo();
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "all",
+        summary: "Initial pass complete.",
+        messageId: "m-1",
+        age: 0,
+      },
+    },
+    timestamp: "",
+  });
+  // Member resumes before 5s settle expires -> cancels the wake.
+  activity("a", "in-turn");
+  // Even a stale unchanged preview arriving mid-turn must not resurrect it.
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "all",
+        summary: "Initial pass complete.",
+        messageId: "m-1",
+        age: 0,
+      },
+    },
+    timestamp: "",
+  });
+  activity("a", "idle");
+  await quiet(5_000);
+  expect(delivered).toHaveLength(0);
+
+  // Mid-turn [YA-DONE scope=all] does not wake until the turn actually ends.
+  activity("a", "in-turn");
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "all",
+        summary: "Finished after tool cleanup.",
+        messageId: "m-mid",
+        age: 0,
+      },
+    },
+    timestamp: "",
+  });
+  await quiet(10_000);
+  expect(delivered).toHaveLength(0);
+  activity("a", "idle");
+  await quiet(4_999);
+  expect(delivered).toHaveLength(0);
+  await quiet(1);
+  expect(delivered).toHaveLength(1);
+  expect(readWake().note).toContain("Finished after tool cleanup.");
+
+  // doneAfterMinutes: null suppresses automatic wake for scope=all even when newsAfterMinutes is enabled.
+  settings = { enabled: true, doneAfterMinutes: null, newsAfterMinutes: 30 };
+  turn("b");
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "b",
+    projectId: project,
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "all",
+        summary: "Done quietly.",
+        messageId: "m-2",
+        age: 0,
+      },
+    },
+    timestamp: "",
+  });
+  await quiet(35 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  expect(send("boss", "status?")).toContain("Done quietly.");
+});

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+  DEFAULT_PROJECT_BOSS_DONE_MINUTES,
   DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   DEFAULT_PROJECT_BOSS_PROMPTS,
   fromUrlProjectId,
@@ -36,6 +37,7 @@ import { isAutomaticSessionResumeAllowed } from "../sessions/resume-exemption.js
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
 import {
   type PendingAsk,
+  type PendingDone,
   SessionTurns,
   type TurnOutcome,
 } from "./project-boss-asks.js";
@@ -527,13 +529,27 @@ export class ProjectBossService {
     ) {
       const {
         askAfterMinutes = DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+        doneAfterMinutes = DEFAULT_PROJECT_BOSS_DONE_MINUTES,
         newsAfterMinutes = DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
       } = this.deps.settings() ?? {};
+      const untoldDones = this.untoldDones(bossId);
+      const doneAllSessions = new Set(
+        untoldDones
+          .filter((done) => done.scope === "all")
+          .map(({ sessionId }) => sessionId),
+      );
       due.push(
         ...asksDue(this.untoldAsks(bossId), askAfterMinutes),
         ...asksDue(this.untoldAsks(bossId, "asyncAsk"), newsAfterMinutes),
-        ...(reports ?? []).flatMap(({ sessionId, since }) =>
-          this.bossOf(sessionId) === bossId
+        ...untoldDones.flatMap((done) =>
+          dueAfter(
+            done.since,
+            done.scope === "all" ? doneAfterMinutes : newsAfterMinutes,
+          ),
+        ),
+        ...(reports ?? []).flatMap(({ sessionId, since, outcome }) =>
+          this.bossOf(sessionId) === bossId &&
+          !(outcome === "ended" && doneAllSessions.has(sessionId))
             ? dueAfter(since, newsAfterMinutes)
             : [],
         ),
@@ -559,7 +575,8 @@ export class ProjectBossService {
       !left?.length &&
       !reports?.length &&
       !this.untoldAsks(bossId).length &&
-      !this.untoldAsks(bossId, "asyncAsk").length
+      !this.untoldAsks(bossId, "asyncAsk").length &&
+      !this.untoldDones(bossId).length
       ? PROJECT_BOSS_JOINED_TEXT
       : PROJECT_BOSS_NEWS_TEXT;
   }
@@ -585,6 +602,16 @@ export class ProjectBossService {
     return this.membersOf(projectId).flatMap((id) => {
       const ask = this.turns[kind](id);
       return ask && this.toldOf.get(ask) !== bossId ? [ask] : [];
+    });
+  }
+
+  private untoldDones(bossId: string): PendingDone[] {
+    const projectId =
+      this.deps.metadata.getMetadata(bossId)?.projectBoss?.projectId;
+    if (!projectId) return [];
+    return this.membersOf(projectId).flatMap((id) => {
+      const done = this.turns.done(id);
+      return done && this.toldOf.get(done) !== bossId ? [done] : [];
     });
   }
 
@@ -700,6 +727,7 @@ export class ProjectBossService {
     for (const ask of [
       this.turns.ask(sessionId),
       this.turns.asyncAsk(sessionId),
+      this.turns.done(sessionId),
     ])
       if (ask) this.toldOf.set(ask, callerId);
     this.dropReport(callerId, sessionId);
@@ -1005,14 +1033,20 @@ export class ProjectBossService {
     const tellsAsks = boss && pending.start !== "first";
     const asks = tellsAsks ? this.untoldAsks(sessionId) : [];
     const asyncAsks = tellsAsks ? this.untoldAsks(sessionId, "asyncAsk") : [];
+    const dones = tellsAsks ? this.untoldDones(sessionId) : [];
     const news = this.news(
       project,
       asks,
       asyncAsks,
+      dones,
       pending.start === "first" ? [] : pending.reports,
     );
     if (boss && news) parts.push(this.prompt("news", project, news));
-    return { note: parts.join("\n\n"), told, asks: [...asks, ...asyncAsks] };
+    return {
+      note: parts.join("\n\n"),
+      told,
+      asks: [...asks, ...asyncAsks, ...dones],
+    };
   }
 
   /** What the boss's instructions now say that it was last told otherwise. */
@@ -1055,6 +1089,7 @@ export class ProjectBossService {
     projectId: UrlProjectId,
     asks: readonly PendingAsk[],
     asyncAsks: readonly PendingAsk[],
+    dones: readonly PendingDone[],
     reports: readonly ProjectBossReport[] = [],
   ): string {
     const members = new Set(this.membersOf(projectId));
@@ -1062,6 +1097,9 @@ export class ProjectBossService {
     const asking = new Map(
       asyncAsks.map(({ sessionId, text }) => [sessionId, text]),
     );
+    const doneBySession = new Map(dones.map((done) => [done.sessionId, done]));
+    const formatDone = (done: PendingDone) =>
+      `done (${done.scope}) ${ago(done.since)} — ${done.summary}`;
     const entries: Array<{ sessionId: string; event?: string }> = [
       ...asks.map(({ sessionId, text, since }) => ({
         sessionId,
@@ -1069,12 +1107,24 @@ export class ProjectBossService {
       })),
       ...reports
         .filter(({ sessionId: id }) => members.has(id) && !waiting.has(id))
-        .map(({ sessionId, at, outcome, detail }) => ({
-          sessionId,
-          event: `${OUTCOMES[outcome]} ${ago(at)}${detail ? `: ${detail}` : ""}`,
-        })),
+        .map(({ sessionId, at, outcome, detail }) => {
+          const done = doneBySession.get(sessionId);
+          return {
+            sessionId,
+            event:
+              done && outcome === "ended"
+                ? formatDone(done)
+                : `${OUTCOMES[outcome]} ${ago(at)}${detail ? `: ${detail}` : ""}`,
+          };
+        }),
     ];
     const listed = new Set(entries.map(({ sessionId }) => sessionId));
+    for (const done of dones) {
+      if (!listed.has(done.sessionId)) {
+        entries.push({ sessionId: done.sessionId, event: formatDone(done) });
+        listed.add(done.sessionId);
+      }
+    }
     for (const sessionId of asking.keys())
       if (!listed.has(sessionId)) entries.push({ sessionId });
     this.refreshCopies(entries.map(({ sessionId }) => sessionId));
@@ -1082,8 +1132,12 @@ export class ProjectBossService {
       .map(({ sessionId, event }) => {
         const conversation = this.facts.get(sessionId)?.conversation;
         const asyncAsk = asking.get(sessionId);
+        const waitingDone = waiting.has(sessionId)
+          ? doneBySession.get(sessionId)
+          : undefined;
         return [
           `${this.heading(sessionId)}${event ? `: ${event}` : ""}`,
+          ...(waitingDone ? [`  ${waitingDone.text}`] : []),
           ...(asyncAsk ? [`  ${asyncAsk}`] : []),
           ...(conversation ? [`  conversation: ${conversation}`] : []),
         ].join("\n");

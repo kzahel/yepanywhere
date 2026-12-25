@@ -110,6 +110,8 @@ export class SessionTurns {
   private readonly asyncAsks = new Map<string, TextAsk>();
   /** Formal `[YA-DONE]` completion signals from the session's latest turn. */
   private readonly dones = new Map<string, PendingDone>();
+  /** Completion keys invalidated by a resumed turn until a newer block arrives. */
+  private readonly invalidatedDones = new Map<string, string>();
 
   constructor(private readonly deps: SessionTurnsDeps) {}
 
@@ -126,9 +128,11 @@ export class SessionTurns {
     return this.asyncAsks.get(sessionId);
   }
 
-  /** Formal `[YA-DONE]` signal from the latest turn, if not yet resumed. */
+  /** Formal `[YA-DONE]` signal from the latest ended turn. */
   done(sessionId: string): PendingDone | undefined {
-    return this.resumed.has(sessionId) ? undefined : this.dones.get(sessionId);
+    return this.active.has(sessionId) || this.resumed.has(sessionId)
+      ? undefined
+      : this.dones.get(sessionId);
   }
 
   observe(event: BusEvent): void {
@@ -200,12 +204,18 @@ export class SessionTurns {
     latest: ReturnType<typeof latestOpenDone>,
   ): boolean {
     const known = this.dones.get(sessionId);
-    if (!latest) return this.dones.delete(sessionId);
+    if (!latest) {
+      this.invalidatedDones.delete(sessionId);
+      return this.dones.delete(sessionId);
+    }
     const requestId = yaDoneKey(latest);
+    if (this.invalidatedDones.get(sessionId) === requestId) return false;
+    this.invalidatedDones.delete(sessionId);
     const summary = oneLine(latest.summary);
     const text = `done (${latest.scope}) — ${summary}`;
     if (known && known.requestId === requestId && known.summary === summary)
       return false;
+    this.dones.delete(sessionId);
     this.dones.set(sessionId, {
       sessionId,
       requestId,
@@ -214,7 +224,11 @@ export class SessionTurns {
       since: known?.requestId === requestId ? known.since : Date.now(),
       text,
     });
-    return true;
+    if (this.dones.size > 500) {
+      const oldest = this.dones.keys().next().value;
+      if (oldest !== undefined) this.dones.delete(oldest);
+    }
+    return !this.active.has(sessionId);
   }
 
   private remember(
@@ -239,7 +253,17 @@ export class SessionTurns {
       this.active.add(sessionId);
       this.outcomes.delete(sessionId);
       this.deps.turnStarted(sessionId);
-      if (this.textAsks.has(sessionId) || this.dones.has(sessionId)) {
+      const prevDone = this.dones.get(sessionId);
+      if (prevDone?.requestId) {
+        this.invalidatedDones.delete(sessionId);
+        this.invalidatedDones.set(sessionId, prevDone.requestId);
+        if (this.invalidatedDones.size > 500) {
+          const oldest = this.invalidatedDones.keys().next().value;
+          if (oldest !== undefined) this.invalidatedDones.delete(oldest);
+        }
+        this.dones.delete(sessionId);
+      }
+      if (this.textAsks.has(sessionId) || prevDone) {
         this.resumed.add(sessionId);
         this.deps.askChanged(sessionId);
       }
@@ -269,6 +293,18 @@ export class SessionTurns {
     if (!this.active.delete(sessionId)) return;
     const outcome = this.outcomes.get(sessionId) ?? { outcome: "ended" };
     this.outcomes.delete(sessionId);
+    const done = this.dones.get(sessionId);
+    if (done) {
+      if (outcome.outcome === "ended") {
+        // Start the settle clock once the turn actually finishes.
+        done.since = Date.now();
+        this.resumed.delete(sessionId);
+        this.deps.askChanged(sessionId);
+      } else {
+        this.dones.delete(sessionId);
+        this.deps.askChanged(sessionId);
+      }
+    }
     this.deps.turnEnded(sessionId, outcome);
   }
 }

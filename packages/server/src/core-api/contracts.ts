@@ -265,6 +265,18 @@ export const sessionDetailSchema = sessionSchema.extend({
       omitted: z
         .boolean()
         .describe("Older questions may exist beyond what was read."),
+      latestDone: z
+        .object({
+          scope: z.enum(["all", "step"]),
+          summary: z.string(),
+          messageId: z.string(),
+          age: z.number().int().describe("User turns since the done block."),
+          doneAt: z.string().optional(),
+        })
+        .optional()
+        .describe(
+          "Latest formal [YA-DONE] completion block near the end of the session.",
+        ),
     })
     .optional()
     .describe(

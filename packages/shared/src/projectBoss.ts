@@ -86,11 +86,18 @@ export interface ProjectBossSettings {
    * Absent uses the default.
    */
   askAfterMinutes?: number | null;
-  /** The same for turns that ended and sessions taken away. */
+  /**
+   * Minutes a formal `[YA-DONE scope=all]` completion under the boss may wait
+   * before the boss is told; 0 at once, null only with the user's next message.
+   * Absent uses the default.
+   */
+  doneAfterMinutes?: number | null;
+  /** The same for turns that ended, `[YA-DONE scope=step]`, and sessions taken away. */
   newsAfterMinutes?: number | null;
 }
 
 export const DEFAULT_PROJECT_BOSS_ASK_MINUTES = 5;
+export const DEFAULT_PROJECT_BOSS_DONE_MINUTES = 0;
 export const DEFAULT_PROJECT_BOSS_NEWS_MINUTES = 30;
 export const MAX_PROJECT_BOSS_WAIT_MINUTES = 24 * 60;
 
@@ -128,6 +135,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Where you can rename sessions, give one whose title is only the start of its first prompt a short title that says what it is about, and mention that briefly. Where \`hasCustomTitle\` is true, the user, Yep Anywhere or the harness chose the title: never replace it. Only when its scope or status needs saying, add or update \` - <current scope/status>\` after it.
 - Send a follow-up to the session that already has the context. Look at the project's sessions before you create another.
 - Brief each session with the goal, what is ruled out, the paths it owns, and the check that proves it done. Sessions working at the same time own separate paths or worktrees.
+- When you delegate work you expect to follow up on, ask the session to close with \`[YA-DONE scope=all]\` (or \`scope=step\` for an intermediate milestone) and \`Summary: <one-line outcome>\` / \`[/YA-DONE]\`, rather than telling it to message you directly (keep worker-to-boss updates to one-way \`[YA-ASK]\` and \`[YA-DONE]\` signals; \`scope=all\` follows your completion wake timing above).
 - Say in one line which session took a request. After that, report only results, decisions and blockers.
 - Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.

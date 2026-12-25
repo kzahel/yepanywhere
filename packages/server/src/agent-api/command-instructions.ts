@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+  DEFAULT_PROJECT_BOSS_DONE_MINUTES,
   DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
   DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   type ProjectBossSettings,
@@ -50,13 +51,20 @@ const FIXES = {
 } as const;
 
 /** When YA starts a turn of the boss's to tell it something. */
-function unaskedNews(ask: number | null, news: number | null): string {
+function unaskedNews(
+  ask: number | null,
+  done: number | null,
+  news: number | null,
+): string {
   const after = (minutes: number) =>
     minutes === 0 ? "at once" : `after ${minutes} minutes`;
   const kinds = [
     ...(ask === null
       ? []
       : [`of an approval or question nobody answered, ${after(ask)}`]),
+    ...(done === null
+      ? []
+      : [`of a formal \`[YA-DONE scope=all]\` completion, ${after(done)}`]),
     ...(news === null ? [] : [`of the rest, ${after(news)}`]),
   ];
   return kinds.length
@@ -71,6 +79,7 @@ export function bossApiInstructions(
   {
     messagePrefix = DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
     askAfterMinutes = DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+    doneAfterMinutes = DEFAULT_PROJECT_BOSS_DONE_MINUTES,
     newsAfterMinutes = DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
     provider,
   }: Partial<ProjectBossSettings> & { provider?: string } = {},
@@ -108,7 +117,7 @@ export function bossApiInstructions(
       "- `ya-v0 respond ID REQUEST --allow` or `--deny` answers an approval. Do it only where what the user told you already settles it, and say that you did. Questions cannot be answered this way.",
     );
   lines.push(
-    `- With the user's next message Yep Anywhere tells you what happened under you: turns that ended, and approvals or questions that wait. ${unaskedNews(askAfterMinutes, newsAfterMinutes)} When you need to know sooner, run \`ya-v0 follow ID\` as a background command: it ends when that session's turn does, or when it needs the user.`,
+    `- With the user's next message Yep Anywhere tells you what happened under you: turns that ended, and approvals or questions that wait. ${unaskedNews(askAfterMinutes, doneAfterMinutes, newsAfterMinutes)} When you need to know sooner, run \`ya-v0 follow ID\` as a background command: it ends when that session's turn does, or when it needs the user.`,
   );
   return lines.join("\n");
 }

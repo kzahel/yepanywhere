@@ -1,5 +1,21 @@
 # Formal `[YA-DONE]` completion blocks and near-0s boss wakes
 
+Status: **core shipped** (`c64db04a9` + follow-on wiring commit) — shared
+`yaDoneBlocks.ts` parser, cross-provider transcript tail extraction
+(`asyncQuestions.latestDone`), `doneAfterMinutes` (default `0` → 5 s
+`SETTLE_MS` wake on `scope=all`, `scope=step` on `newsAfterMinutes`), inline
+`Summary:` in `<ya-boss>` news, `/v0` session detail schema, and the boss
+delegation prompt bullet are all implemented.
+
+Remaining optional follow-ons (if needed):
+- Per-member `ya-v0 watch <id> --on all|step` subscription for milestone wakes.
+- Subtle `Done` badge / tooltip in `ComposerSubagentsBar.tsx` for idle workers
+  whose latest turn ended with `scope=all`.
+- Persisting pending `latestDone` metadata across server restarts (currently
+  in-memory in `SessionTurns`, matching `PendingAsk`).
+
+---
+
 Sketch for subscribing Project Boss sessions (and optionally the UI) to formal
 task-completion signals emitted by workers, complementing `[YA-ASK]`
 (`468c2b33e`).
