@@ -33,9 +33,7 @@ export function repliesForMember(
 }
 
 /** The request parameter that selects a member; none for the root. */
-export function shareMemberParam(
-  memberKey: string | undefined,
-): string | undefined {
+function shareMemberParam(memberKey: string | undefined): string | undefined {
   return memberKey && memberKey !== PUBLIC_SHARE_ROOT_MEMBER_KEY
     ? memberKey
     : undefined;

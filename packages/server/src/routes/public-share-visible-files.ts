@@ -60,7 +60,7 @@ export function unescapeHtmlAttribute(value: string): string {
 }
 
 /** The local file an application URL opens, or null for any other URL. */
-export function localAppUrlFilePath(
+function localAppUrlFilePath(
   href: string,
   projectId: UrlProjectId,
 ): string | null {
