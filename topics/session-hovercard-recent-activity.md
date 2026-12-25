@@ -59,7 +59,7 @@ prior text block or a short tool label (see Content below).
   **Consequence that drives the layout below:** the card already sizes to its
   widest child's longest line, i.e. the opening request sets the width; any
   second block wraps within that same width for free.
-- **Body source** — `SessionListItem.tsx`:
+- **Body source** — `lib/sessionRowTitle.ts`:
   `hoverPrompt = (initialPrompt || fullTitle || displayTitle || "").trim()`
   (the *first* user turn). No agent-turn text reaches the client today.
 - **Firing surface** — every provider-backed `SessionListItem` in Themed mode:

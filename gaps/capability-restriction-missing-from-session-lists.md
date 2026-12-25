@@ -22,7 +22,7 @@ the one `asyncQuestions` takes:
 - the client collection record (`lib/clientSummaryCollections.ts`,
   `lib/sessionCollectionRecords.ts`, `lib/clientSummaryState.ts`,
   `hooks/useGlobalSessionsFeed.ts`), then `CapabilityRestrictionBadge` with
-  `compact` in `components/SessionListItem.tsx` beside the provider badge.
+  `compact` in `components/SessionListItemContent.tsx` beside the provider badge.
 
 The catalog takes a Claude row's facts from the summary cache, whose
 persisted entries copy a fixed list of fields
