@@ -123,6 +123,15 @@ timestamp, attaches its diagnostics, records every target miss and uses the
 500 ms shared-CI ceiling (3.1 times the observed miss). The controlled-host
 gate stays at 100 ms.
 
+On December 25 dictation typing in the New Session box retained all 13
+prefixes but recorded 112.9 ms in
+[51755899789](https://github.com/kzahel/yepanywhere/actions/runs/51755899789/job/159999467113).
+The trace places it on the ninth key, whose Playwright round trip took 109 ms
+against 7-25 ms for the others. The case recorded no phase attribution, so the
+cause remains open. Both boxes now attach the shared diagnostics, check focus
+on each key, record every target miss and use the 500 ms shared-CI ceiling
+(4.4 times the observed miss). The controlled-host gate stays at 100 ms.
+
 On December 24 the local 100 ms gate failed three times in
 `searchTyping.browser.test.ts` on a 16-core Linux host, each time while
 unrelated work loaded it: twice in the full client suite (load 11 and above)

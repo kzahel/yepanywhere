@@ -3,6 +3,10 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
@@ -474,13 +478,14 @@ function seedTypingSession(page: Page) {
 // through the edit) and with an interim showing, the caret moves to the
 // start of a long draft and the user types there while the recognizer
 // revises the interim and, in a session, the transcript updates. Each key
-// must show within 100 ms, and the fragment in flight stays at its first
-// target in both boxes (plan 178 D10).
+// must show within 100 ms (shared CI gates on the ceiling documented in
+// topics/ui-testing.md and records the misses), and the fragment in flight
+// stays at its first target in both boxes (plan 178 D10).
 for (const box of ["in-session", "new-session"] as const) {
   test(`shows each key typed during dictation within 100 ms (${box})`, async ({
     page,
     baseURL,
-  }) => {
+  }, testInfo) => {
     const updateTranscript =
       box === "in-session" ? seedTypingSession(page) : async () => {};
     const longDraft = Array.from(
@@ -524,9 +529,10 @@ for (const box of ["in-session", "new-session"] as const) {
     });
     await textarea.click({ position: { x: 12, y: 10 } });
     await expect(textarea).toHaveJSProperty("selectionStart", 0);
+    const recordTyping = await startTypingDiagnostics(textarea);
     await textarea.evaluate((element) => {
       const field = element as HTMLTextAreaElement & {
-        acks: { value: string; latency: number }[];
+        acks: { value: string; focused: boolean; latency: number }[];
       };
       field.acks = [];
       field.addEventListener("keydown", (event) =>
@@ -534,6 +540,7 @@ for (const box of ["in-session", "new-session"] as const) {
           requestAnimationFrame(() =>
             field.acks.push({
               value: field.value,
+              focused: field.isConnected && document.activeElement === field,
               latency: performance.now() - event.timeStamp,
             }),
           ),
@@ -548,7 +555,7 @@ for (const box of ["in-session", "new-session"] as const) {
         );
         return (
           element as HTMLTextAreaElement & {
-            acks: { value: string; latency: number }[];
+            acks: { value: string; focused: boolean; latency: number }[];
           }
         ).acks;
       });
@@ -566,10 +573,13 @@ for (const box of ["in-session", "new-session"] as const) {
       await expect.poll(async () => (await acksOf()).length).toBe(index + 1);
     }
     const acks = await acksOf();
+    const slowest = Math.max(...acks.map((ack) => ack.latency));
+    await recordTyping(testInfo, `dictation-${box}`, acks, slowest);
     expect(acks.map((ack) => ack.value)).toEqual(
       [...keys].map((_, index) => keys.slice(0, index + 1) + dictated),
     );
-    expect(Math.max(...acks.map((ack) => ack.latency))).toBeLessThan(100);
+    expect(acks.every((ack) => ack.focused)).toBe(true);
+    expect(slowest, JSON.stringify(acks)).toBeLessThan(typingAckLimitMs);
 
     await emitInterim("spoken words final", true);
     await expect(textarea).toHaveValue(`${keys}${dictated} spoken words final`);

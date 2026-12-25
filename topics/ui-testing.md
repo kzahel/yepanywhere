@@ -119,6 +119,7 @@ The observations come from changing revisions.
 | Web citations and Codex directives during concurrent transcript updates (`web-citations.spec.ts`) | [December 17 CI run](https://github.com/kzahel/yepanywhere/actions/runs/50054213118/job/154308121520) | 105.4 ms |
 | CLI installation path, desktop/phone (`cli-installations.spec.ts`) | 87 per viewport, through [December 22](https://github.com/kzahel/yepanywhere/actions/runs/50995885960/job/157437145088) | 60.6 / 143.0 ms |
 | Settings search during a held Agent API reply (`agent-api-settings.spec.ts`) | 63 on `main`, December 12–22, with one miss on [December 22](https://github.com/kzahel/yepanywhere/actions/runs/51108201044/job/157821169680) | 160.0 ms (first frame) |
+| Dictation typing in the in-session and New Session boxes (`speech-caret-insertion.spec.ts`) | [December 25 CI run](https://github.com/kzahel/yepanywhere/actions/runs/51755899789/job/159999467113), New Session box | 112.9 ms |
 | All Sessions search while turn matches stream in (`searchTyping.browser.test.ts`, client Vitest suite) | None yet (added December 24); three local runs | 44.8 ms (local) |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
