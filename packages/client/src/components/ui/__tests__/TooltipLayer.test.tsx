@@ -12,6 +12,7 @@ import {
   beginTooltipSuppression,
   clearTooltipWarmth,
   DEFAULT_TOOLTIP_DELAY_MS,
+  subscribeTooltipSuppression,
   TOOLTIP_CLOSE_DELAY_MULTIPLIER,
 } from "../../../hooks/useTooltipAppearance";
 import { UI_KEYS } from "../../../lib/storageKeys";
@@ -225,6 +226,33 @@ describe("TooltipLayer", () => {
     });
     act(() => vi.advanceTimersByTime(DEFAULT_TOOLTIP_DELAY_MS));
     expect(screen.getByRole("tooltip").textContent).toBe("Accidental hint");
+  });
+
+  // React flushes the dismissal's state in the microtask before the next
+  // listener, which jsdom cannot show: before the composer's own handler, that
+  // flush resets the field to its old value and the typed character is lost.
+  it("lets the composer take an edit before dismissing tooltips", () => {
+    const order: string[] = [];
+    const unsubscribe = subscribeTooltipSuppression(() => {
+      order.push("dismiss");
+    });
+    render(
+      <>
+        <TooltipLayer />
+        <textarea
+          data-composer-input
+          aria-label="Composer"
+          value=""
+          onChange={() => order.push("change")}
+        />
+      </>,
+    );
+
+    fireEvent.input(screen.getByRole("textbox", { name: "Composer" }), {
+      target: { value: "a" },
+    });
+    unsubscribe();
+    expect(order).toEqual(["change", "dismiss"]);
   });
 
   it("keeps a passive tooltip open across its visible rectangle", () => {

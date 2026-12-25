@@ -110,8 +110,9 @@ persistent selected-path box is file identity, not a hover tooltip. It may grow
 left over the revision pane but never right over the source diff. Every composer edit
 dismisses visible YA-rendered text, rich, and session-preview tooltips, cancels
 their pending reveals, clears tooltip warmth, and suppresses new pointer/focus
-activation for 100 ms after the latest edit. Suppression never schedules an
-automatic reopen; fresh pointer or focus intent after the window is required.
+activation for 100 ms after the latest edit. Dismissal follows the composer's own
+handling of the edit, so it never costs a typed character. Suppression never
+schedules an automatic reopen; fresh pointer or focus intent after the window is required.
 Browser-native `title` presentation remains browser-owned. Scroll—including
 transcript follow-scroll—otherwise does not dismiss a tooltip the user may be
 reading. Browser re-hit-testing can emit pointer boundary events when scrolling

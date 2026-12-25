@@ -652,11 +652,15 @@ export function TooltipLayer() {
       suppressTooltipsFor(COMPOSER_TYPING_TOOLTIP_SUPPRESSION_MS);
     };
 
-    document.addEventListener("beforeinput", onComposerInput, true);
-    document.addEventListener("input", onComposerInput, true);
+    // Bubble, so the composer's own onChange runs first. Dismissal sets state,
+    // and React flushes that in the microtask before the next listener. From
+    // the capture phase the flush would commit any pending render with the
+    // composer's old value, erasing the character before onChange saw it.
+    document.addEventListener("beforeinput", onComposerInput);
+    document.addEventListener("input", onComposerInput);
     return () => {
-      document.removeEventListener("beforeinput", onComposerInput, true);
-      document.removeEventListener("input", onComposerInput, true);
+      document.removeEventListener("beforeinput", onComposerInput);
+      document.removeEventListener("input", onComposerInput);
     };
   }, []);
 
