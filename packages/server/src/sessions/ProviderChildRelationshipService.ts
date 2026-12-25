@@ -121,6 +121,8 @@ interface ParentProjection {
   children: ProviderChildSessionSummary[];
   filtered: boolean;
   after: string | undefined;
+  /** Told each accepted child's native address, which summaries leave out. */
+  onChild?: (parentSessionId: string, child: NativeSessionRef) => void;
 }
 
 const SNAPSHOT_PRODUCER = "provider-child-snapshot-v1";
@@ -214,6 +216,7 @@ export class ProviderChildRelationshipService {
   /** One bounded projection of selected parents; no provider I/O or retained row cache. */
   acceptedMany(
     parents: readonly { native: NativeSessionRef; sessionId: string }[],
+    onChild?: ParentProjection["onChild"],
   ) {
     const result = new Map<string, ProviderChildSessionSummary[] | undefined>();
     if (this.retired || !parents.length) return result;
@@ -228,6 +231,7 @@ export class ProviderChildRelationshipService {
           children: [],
           filtered: false,
           after: undefined,
+          onChild,
         }));
       let pending = selected;
       while (pending.length) {
@@ -1036,8 +1040,10 @@ function projectOutgoingPage(
     },
   )!;
   parent.filtered ||= projected.withheld;
-  for (const edge of projected.relationships)
+  for (const edge of projected.relationships) {
     parent.children.push(childSummary(edge, parent.sessionId));
+    parent.onChild?.(parent.sessionId, edge.target);
+  }
   parent.after = projected.scanAfter ?? undefined;
 }
 

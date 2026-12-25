@@ -3,6 +3,7 @@ import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { isLimitedRequest } from "../auth/principal.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import {
+  PUBLIC_SHARE_MAX_SUBAGENTS,
   type ProviderName,
   type SessionMetadataResponse,
   type SessionOwnership,
@@ -16,7 +17,10 @@ import {
 } from "../metadata/SessionMetadataService.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import { detachSessionMessageProjection } from "../sessions/normalization.js";
-import { augmentPersistedSessionMessages } from "../sessions/persisted-augments.js";
+import {
+  augmentEditToolUses,
+  augmentPersistedSessionMessages,
+} from "../sessions/persisted-augments.js";
 import {
   confirmCreationFromHistory,
   creationAwaitsHistory,
@@ -24,10 +28,15 @@ import {
 import { normalizeSession } from "../sessions/normalization.js";
 import {
   mergeProviderChildAgentMappings,
+  type ProviderChildLookupMode,
   projectProviderChildren,
   resolveProviderChildSessions,
 } from "../sessions/provider-child-sessions.js";
-import { providerChildPageStatus } from "../sessions/provider-child-status.js";
+import {
+  overlayProviderChildStatuses,
+  providerChildPageStatus,
+} from "../sessions/provider-child-status.js";
+import { listVerifiedSubagents } from "../sessions/verified-subagents.js";
 import { findSessionSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import {
   applyRecapOverlayToSummary,
@@ -188,6 +197,20 @@ async function readMetadataChildren(
   );
 }
 
+function sharedSubagents(
+  deps: SessionDetailRouteDeps,
+  source: NonNullable<Awaited<ReturnType<typeof resolveSessionReader>>>,
+  sessionId: string,
+  mode: ProviderChildLookupMode,
+) {
+  return listVerifiedSubagents(source, {
+    service: deps.providerChildRelationships,
+    publicSessionId: sessionId,
+    mode,
+    limit: PUBLIC_SHARE_MAX_SUBAGENTS,
+  });
+}
+
 /**
  * The agent-mapping, agent-content and metadata reads under
  * `/projects/:projectId/sessions/:sessionId`. Registered at their old
@@ -243,6 +266,23 @@ export function registerSessionDetailSubresourceRoutes(
       projectId: routing.transcriptProjectId,
     });
     if (!source) return c.json({ error: "Session not found" }, 404);
+    if (c.req.query("publicShare") === "1") {
+      // A share opens these by relation, so it needs every depth and no call
+      // that only names one.
+      const listed = await sharedSubagents(
+        deps,
+        source,
+        c.req.param("sessionId"),
+        c.req.query("fresh") === "1" ? "fresh" : "accepted-or-cheap",
+      );
+      return c.json({
+        ...listed,
+        subagents: overlayProviderChildStatuses(
+          listed.subagents,
+          deps.supervisor.getProcessForSession(c.req.param("sessionId")),
+        ),
+      });
+    }
     const accepted = source.native
       ? deps.providerChildRelationships?.accepted(
           source.native,
@@ -303,10 +343,24 @@ export function registerSessionDetailSubresourceRoutes(
         projectId: routing.transcriptProjectId,
       });
       if (!source) return c.json({ error: "Session not found" }, 404);
-      const agentSession = await source.reader.getAgentSession(
-        agentId,
-        source.nativeSessionId,
-      );
+      const publicShare = c.req.query("publicShare") === "1";
+      const shared = publicShare
+        ? (
+            await sharedSubagents(
+              deps,
+              source,
+              c.req.param("sessionId"),
+              "accepted-or-cheap",
+            )
+          ).subagents.find(({ id }) => id === agentId)
+        : undefined;
+      const agentSession =
+        publicShare && !shared
+          ? null
+          : await source.reader.getAgentSession(
+              agentId,
+              shared?.parentSessionId ?? source.nativeSessionId,
+            );
 
       if (!agentSession) {
         return c.json({ error: "Agent session not found" }, 404);
@@ -328,6 +382,11 @@ export function registerSessionDetailSubresourceRoutes(
       // the links this reader may see, so it goes on a copy, not on the messages
       // a reader may keep and serve to the next one.
       const messages = detachSessionMessageProjection(agentSession.messages);
+      if (publicShare) {
+        // The share renders its own links, which reach less than the owner's.
+        await augmentEditToolUses(messages);
+        return c.json({ ...child, messages, status });
+      }
       const pathIndex = await tryClaimProjectPathIndex(
         routing.workingProject.path,
       );
