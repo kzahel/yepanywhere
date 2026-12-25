@@ -621,9 +621,14 @@ test("viewer icon modes toggle locally and open through Shift and middle clicks"
   ).toHaveAttribute("sandbox", "allow-same-origin");
 });
 
+// The full app at /file-view is unbundled here, so each load fetches every
+// module through Vite: 3 s alone, several times that on a busy host.
+const appLoadTimeoutMs = 30_000;
+
 test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const htmlPath = join(directory, "bundle", "findable.html");
   await writeFile(
     htmlPath,
@@ -636,7 +641,7 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   );
   const findBox = page.getByRole("searchbox", { name: "Find in this view" });
   // The agent announced itself, and a desktop header has room for the field.
-  await expect(findBox).toBeVisible();
+  await expect(findBox).toBeVisible({ timeout: appLoadTimeoutMs });
   const frame = page.frameLocator('iframe[title="findable.html"]');
   await frame.getByText("alpha beta").click();
   await page.keyboard.press("Control+f");
@@ -679,6 +684,7 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
 test("hands a framed PDF to a new tab through the viewer, never a popup", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const htmlPath = join(directory, "bundle", "handoff.html");
   await writeFile(
     htmlPath,
@@ -693,6 +699,7 @@ test("hands a framed PDF to a new tab through the viewer, never a popup", async 
   await expect(element).toHaveAttribute(
     "sandbox",
     "allow-scripts allow-same-origin allow-downloads",
+    { timeout: appLoadTimeoutMs },
   );
   const frame = page.frameLocator('iframe[title="handoff.html"]');
   await frame.getByRole("link", { name: "Paper" }).click();
@@ -729,6 +736,7 @@ test("hands a framed PDF to a new tab through the viewer, never a popup", async 
 test("saves a file the framed artifact builds in the page", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const htmlPath = join(directory, "bundle", "blob-download.html");
   await writeFile(
     htmlPath,
@@ -751,8 +759,10 @@ document.getElementById("save").addEventListener("click", () => {
     `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
   );
   const frame = page.frameLocator('iframe[title="blob-download.html"]');
+  const save = frame.getByRole("button", { name: "Download" });
+  await expect(save).toBeVisible({ timeout: appLoadTimeoutMs });
   const downloaded = page.waitForEvent("download");
-  await frame.getByRole("button", { name: "Download" }).click();
+  await save.click();
   const download = await downloaded;
   expect(download.suggestedFilename()).toBe("notes.txt");
   const path = await download.path();
@@ -877,10 +887,6 @@ test("sanitized preview relative links open the neighboring file in the viewer",
     page.frames().some((frame) => frame.url().startsWith("about:srcdoc")),
   ).toBe(true);
 });
-
-// The full app at /file-view is unbundled here, so each load fetches every
-// module through Vite: 3 s alone, several times that on a busy host.
-const appLoadTimeoutMs = 30_000;
 
 test("artifact Edit links open an authenticated editor tab and preserve the original view", async ({
   page,
@@ -1284,6 +1290,7 @@ test("omits expiry controls and writes when older metadata lacks the field", asy
 test("edits OAuth email rows without losing sequential input during updates", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   await instance.artifactServer.configure({
     ...instance.artifactServer.config,
     publicOrigin: "https://files.example.net",
