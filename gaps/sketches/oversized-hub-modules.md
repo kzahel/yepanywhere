@@ -1,14 +1,17 @@
 # Oversized hub modules keep absorbing features without a split
 
-Four client/server hubs keep growing because nearby features continue to land
+Four client/server hubs kept growing because nearby features continued to land
 inside them: `Process.ts` (4,650+ lines), `MessageInput.tsx` (3,000+),
 `clientSummaryState.ts` (2,000+), and `SessionPage.tsx` (sizes observed
 2026-07-25). The issue is mixed ownership, not a line-count threshold.
 
 By 2026-11-06 they had grown to 6,582, 4,781, 2,302 and 7,773 lines. The
 [growth guard](../../topics/typescript-module-boundary-refactor.md#growth-guard)
-now freezes each at that size, so further growth fails `pnpm lint`; this gap
-still records the existing ownership debt the guard does not remove.
+now constrains oversized source totals so further growth fails `pnpm lint`;
+this gap still records the remaining ownership debt (`Process.ts`,
+`MessageInput.tsx`, and `SessionPage.tsx`). `clientSummaryState.ts` was split
+below 1,500 lines on 2026-12-25 (`cb3da06a8`, `d91da271e`, 1,884 → 1,170
+lines).
 
 Each new feature pass (harsh-review 1c157030..4ae53adf and its fix pass)
 added to all four without attempting a split; none of those diffs opened a

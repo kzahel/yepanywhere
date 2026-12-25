@@ -358,6 +358,7 @@ and props stable.
 | 2.59 | Done 2026-12-24 | `FileViewer.tsx` types, content helpers and comment components | Move everything above the `FileViewer` function except its props to modules of its own, and take the viewer out of the type-only import cycles. | Move-only: `lib/fileViewerTypes.ts`, `lib/fileViewerContent.ts`, `SessionFileCommentEditor.tsx` and `projectFileViewerSource.ts`. The function itself is byte-identical. `FileViewer.tsx` 2,404 -> 2,055 lines; client files in cycles 70 -> 65. |
 | 2.60 | Done 2026-12-24 | `FileViewer.tsx` feature hooks | Move four runs of consecutive hooks out of the component: link following, comment mode, reload and the standalone address. | Move-only: each run is contiguous, so the component calls the same hooks in the same order. `FileViewer.tsx` 2,055 -> 1,779 lines. |
 | 2.61 | Done 2026-12-24 | `FileViewer.tsx` render regions | Split the component's markup into its header, action row, source text, image, binary card, context menu and nested viewers. | Move-only: seven `FileViewer*.tsx` components; every hook stays where it was. `FileViewer.tsx` 1,779 -> 1,329 lines, which retires it from the oversized-file list; its functions over the complexity limit go from 137 and 79 to one at 84. |
+| 2.62 | Done 2026-12-25 | `AppearanceSettings.tsx` quote/selection and typography sections | Move the quote/selection action rows (`QuoteSelectionActionSettings.tsx`) and typography card (`TypographySettings.tsx`) out of the pane while keeping every hook and header-Undo draft-sync effect in place. | Move-only (`a9ecaeca6`, `848db9952`): `AppearanceSettings.tsx` 1,731 -> 1,122 lines (retired). Verified byte-identical rendered HTML and `localStorage`, CSS module load order, full client unit suite, and 14 Appearance Playwright specs. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -369,6 +370,7 @@ of their planned slices.
 |---|---|---|---|---|
 | 3.1 | Done 2026-07-06 | `useSessionMessages.ts` adapter cutdown | Continue the existing session-detail data-layer migration by shaving reveal/progress/pagination bookkeeping into tested helpers. | Moved returned-detail reveal gating, store-backed return selection, empty transcript fallbacks, returned tool-use map construction, and exported agent-content types into `sessionDetail/returnedDetail.ts` / `sessionDetail/types.ts`; hook still owns async load/reveal timing and stream/scroll side effects. |
 | 3.2 | Done 2026-07-06 | `clientSummaryState.ts` source-store helpers | Split pure collection/reducer/query helpers only when touching summary-state behavior. | Moved shared summary collection model/defaults into `clientSummaryCollections.ts` and read-only query/selector helpers into `clientSummaryQueries.ts`; reducer/update paths stay in `clientSummaryState.ts`. |
+| 3.2b | Done 2026-12-25 | `clientSummaryState.ts` Project Queue and record-field slices | Move Project Queue summary reducers (`clientSummaryProjectQueues.ts`) and per-record field merge helpers (`clientSummaryRecordFields.ts`) out of the hub. | Move-only (`cb3da06a8`, `d91da271e`): `clientSummaryState.ts` 1,884 -> 1,170 lines (retired). All exported `apply*` facades, `putProviderRuntimeStatus`, and `snapshotRecord` stay in the hub. |
 | 3.3 | Not started | `SecureConnection.ts` internals | Extract only when aligned with source-transport boundary work or clear pure helpers. | Owned by `topics/source-transport.md` / doc 057; preserve parity rows and full transport tests. |
 | 3.4 | Done 2026-07-06 | `api/client.ts` Git domain client | Extract the first domain-specific API module once source transport shims are stable. | Moved Git endpoint wrappers into `gitClient.ts` and the current-source JSON fetch helper into `sourceApiFetch.ts`; kept the exported `api` facade and `fetchJSON` export stable. |
 | 3.5 | Done 2026-07-06 | `api/client.ts` Auth domain client | Continue with standalone endpoint clusters only when they stay behind the stable facade. | Moved auth status/setup/login/logout/password/localhost-access wrappers into `authClient.ts`; kept the exported `api` facade and `AuthStatus` type export stable. |
@@ -382,6 +384,9 @@ of their planned slices.
 | 3.12a | Done 2026-12-24 | `api/client.ts` response and request types | Break the client's largest import-cycle group by declaring plain API shapes outside the facade. | Session shapes moved to `sessionApiTypes.ts` and global-session shapes to `globalSessions.ts`; `inbox.ts` became types-only, its request now in `inboxClient.ts`. Importers read the types directly. The largest group fell from 43 files to 8. |
 | 3.12b | Done 2026-12-24 | `api/client.ts` settings, public-share and project clients | Extract the three largest non-session endpoint groups behind the stable facade. | Settings calls and `ServerSettings` moved to `serverSettingsClient.ts`, public-share calls and their status type to `publicSharesClient.ts`, and project add, read, naming and removal to `projectsClient.ts`. `updateServerSettings` keeps its explicit-clear JSON replacer. |
 | 3.13 | Done 2026-12-14 | Codex Markdown directive seam | Move the existing Visualize renderer out of safe Markdown ahead of additional directive support. | Preserve the inline rule order and record the lower source budget. |
+| 3.14 | Done 2026-12-25 | `YaServerProvider.ts` speech helpers and streaming transcript state | Move stateless transport/capture/span/Smart-Turn helpers (`yaServerSpeechTransport.ts`, `yaServerSpeechCapture.ts`, `yaServerTranscriptSpans.ts`, `yaServerSmartTurn.ts`) and committed streaming transcript state (`yaServerStreamingTranscript.ts`) out of the provider. | Move-only (`709211a18`, `d114ccb0d`): `YaServerProvider.ts` 1,883 -> 1,192 lines (retired); `handleStreamingMessage` complexity 57 -> <50. Provider keeps capture, WebSocket, timers, and turn lifecycle. |
+| 3.15 | Done 2026-12-25 | `safe-markdown.ts` local links, sanitization, and heading slugs | Move local/project/Windows-drive link resolution (`markdown-local-links.ts`, `markdown-project-file-links.ts`, `markdown-local-destinations.ts`, `markdown-windows-drive-paths.ts`, option types) and sanitization/heading slugs (`markdown-sanitization.ts`, `markdown-heading-slugs.ts`) out of the renderer. | Move-only (`0ab752448`, `e952ea7b8`): `safe-markdown.ts` 1,773 -> 743 lines (retired); broke the 3-file `augments/` server cycle (`30 -> 27`). Updated `sync-io-ownership.json`, `css-runtime-families.json`, and 4 gap pointers. |
+| 3.16 | Done 2026-12-25 | `SessionIndexService.ts` stateless helpers and state owners | Move stateless format/legacy-file/key/projection/event helpers and the warmup, dirty-state, call-stats, and incremental-validation modules out of the service. | Move-only (`eebd91252`, `89ede9006`): `SessionIndexService.ts` 2,380 -> 1,263 lines (retired); broke the 2-file `SqliteSessionSummaryIndex` cycle (`32 -> 30`); moved warmup timer entry in `scripts/timer-ownership.json`. |
 
 Phase 3 scope note:
 - Further `useSessionMessages` / `SessionDetailCoordinator` orchestration is
@@ -409,10 +414,10 @@ owning behavior:
   slices 2.42 and 2.43 (plan 184). The bang keyboard handling and menu
   rendering stay in the composer with the slash menu's; no other named
   candidate remains.
-- `clientSummaryState.ts`: session-id aliasing, record merge, and projection
-  rewrites around `mergeRemappedSessionRecords` form a candidate remap module.
-  It extends slice 3.2 only if the reducer update stays behavior-identical and
-  the full remap fixture matrix moves with it.
+- `clientSummaryState.ts`: retired below 1,500 lines on 2026-12-25 (slice 3.2b:
+  `clientSummaryProjectQueues.ts` and `clientSummaryRecordFields.ts`, 1,884 ->
+  1,170 lines). Session-id aliasing around `mergeRemappedSessionRecords` stays
+  cohesive in the hub.
 - `SessionPage.tsx`: recall wiring and navigation-state consumption moved
   in slice 2.35 (plan 181), and the header, title markup included, the
   composer footer and the pop-ups, with the header's actions and project move
@@ -453,6 +458,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.18 | Done 2026-12-24 | Codex child-session records | Move the child-record projection, its versioned snapshot and the single-child header read from `sessions/codex-reader.ts` into `sessions/codex-child-sessions.ts`. | 164 lines, stateless. `getProviderChildSource` itself stays under the shared-mutable-state stop condition; the landing note says what a later slice needs. `codex-reader.ts` 2,688 -> 2,562. Move-only, Codex provider row of the tripwire matrix. |
 | 4.19 | Done 2026-12-24 | Codex durable entry normalization | Move the Codex half of `sessions/normalization.ts` out in three layers: the entry loop, projection cache, append handling and tool lifecycle to `codex-entry-normalization.ts`; the stateless entry-to-message conversion to `codex-entry-conversion.ts`; and source offsets, cursors and fork turn ids to `codex-message-identity.ts`. | 785, 879 and 141 lines. Three modules because one would exceed 1,500 lines; imports run only downward in that order. No helper was shared with the Claude path. `normalization.ts` 2,093 -> 333. Move-only, Codex provider row of the tripwire matrix. |
 | 4.20 | Done 2026-12-24 | OpenCode entry normalization | Move the OpenCode entry, part and tool-result conversion from `sessions/normalization.ts` into `sessions/opencode-entry-normalization.ts`. | 169 lines, stateless. `normalization.ts` 333 -> 168 (2,093 before slice 4.19); it keeps the provider switch, the Claude projection cache and the consumers that serve several providers. Move-only. |
+| 4.21 | Done 2026-12-25 | OpenCode reader file storage and export conversion | Move legacy JSON file storage (`opencode-file-storage.ts`), CLI export/session-list conversion (`opencode-export-conversion.ts`), and shared summary fields (`opencode-summary-fields.ts`) out of `sessions/opencode-reader.ts`. | Move-only (`e034705c0`): `opencode-reader.ts` 1,848 -> 1,185 lines (retired); reader keeps caches, `closed` checks, DB summaries, and CLI subprocess ownership. Updated `topics/opencode-backend.md`. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -517,6 +523,49 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Batch 3 Hub Retirements — Slices 2.62, 3.2b, 3.14, 3.15, 3.16, 4.21 (Landed 2026-12-25)
+
+Six oversized hubs retired cleanly below 1,500 lines (`source-file-size` dropped
+from `28,171` across 29 files to `25,677` across 23 files, `-2,494` lines over
+1,500), lowering the `source-file-size` ceiling in `scripts/quality-ceilings.json`
+from `34,000` to `28,900` (15% step, leaving 3,223 lines / 11.2% headroom):
+
+- **Slice 3.14** (`709211a18`, `d114ccb0d`): `YaServerProvider.ts` 1,883 ->
+  1,192 lines (`yaServerSpeechTransport.ts`, `yaServerSpeechCapture.ts`,
+  `yaServerTranscriptSpans.ts`, `yaServerSmartTurn.ts`,
+  `yaServerStreamingTranscript.ts`); `handleStreamingMessage` complexity 57 ->
+  <50.
+- **Slice 3.2b** (`cb3da06a8`, `d91da271e`): `clientSummaryState.ts` 1,884 ->
+  1,170 lines (`clientSummaryProjectQueues.ts`, `clientSummaryRecordFields.ts`).
+- **Slice 4.21** (`e034705c0`): `sessions/opencode-reader.ts` 1,848 -> 1,185
+  lines (`opencode-file-storage.ts`, `opencode-export-conversion.ts`,
+  `opencode-summary-fields.ts`); `topics/opencode-backend.md` updated.
+- **Slice 3.16** (`eebd91252`, `89ede9006`): `SessionIndexService.ts` 2,380 ->
+  1,263 lines (`session-index-types.ts`, `persisted-summary-format.ts`,
+  `legacy-summary-files.ts`, `session-index-keys.ts`,
+  `cached-summary-projection.ts`, `codex-file-change-scope.ts`,
+  `background-index-events.ts`, `session-index-warmup.ts`,
+  `session-index-dirty-state.ts`, `session-index-call-stats.ts`,
+  `incremental-index-validation.ts`); broke `SqliteSessionSummaryIndex` cycle
+  (`server` cycles `32 -> 30`); moved warmup timer entry in
+  `scripts/timer-ownership.json`.
+- **Slice 3.15** (`0ab752448`, `e952ea7b8`): `augments/safe-markdown.ts` 1,773
+  -> 743 lines (`markdown-local-links.ts`, `markdown-project-file-links.ts`,
+  `markdown-local-destinations.ts`, `markdown-windows-drive-paths.ts`,
+  `project-file-link-options.ts`, `safe-markdown-options.ts`,
+  `markdown-sanitization.ts`, `markdown-heading-slugs.ts`); broke 3-file
+  `augments/` cycle (`server` cycles `30 -> 27`); updated
+  `scripts/sync-io-ownership.json`, `scripts/css-runtime-families.json`, and 4
+  gap pointers.
+- **Slice 2.62** (`a9ecaeca6`, `848db9952`): `AppearanceSettings.tsx` 1,731 ->
+  1,122 lines (`QuoteSelectionActionSettings.tsx`, `TypographySettings.tsx`).
+
+Behavior changes:
+- None. Every slice was reviewed independently by `gemini-4-neon` (all 6
+  approved) and verified with `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+  `pnpm cycles:report`, unit suites, `pnpm test:e2e:sdk` (84/84 on each server
+  slice), and full client Playwright E2E.
 
 ### Slice 2.61 — File Viewer Render Regions (Landed 2026-12-24, this commit)
 
