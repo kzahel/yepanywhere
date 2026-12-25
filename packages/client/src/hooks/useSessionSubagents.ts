@@ -51,10 +51,9 @@ export interface SessionSubagentsOptions {
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
   processId: ChildProcessId;
-  /** For a boss session, its roster and what the user took from it. */
+  /** For a boss session, its current roster. */
   underBoss?: {
     members: readonly ProjectBossMember[];
-    elsewhere: ReadonlySet<string>;
   };
   /** The session stream is open. */
   streamConnected: boolean;
@@ -328,11 +327,12 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       };
     }
     const recordsById = new Map(records.map((record) => [record.id, record]));
-    const ids = new Set([...recordsById.keys(), ...relationshipIds]);
-    // The boss created these, but the user gave them another part or none.
-    for (const id of underBoss?.elsewhere ?? []) ids.delete(id);
+    // Creator records outlive roster membership, including after archive.
+    const ids = underBoss
+      ? new Set(members.keys())
+      : new Set([...recordsById.keys(), ...relationshipIds]);
     return { recordsById, ids };
-  }, [isLimited, records, relationshipIds, underBoss]);
+  }, [isLimited, records, relationshipIds, underBoss, members]);
 
   // Follow provider-phase transitions only for this session's created children,
   // avoiding a full /processes refetch and sidebar snapshot churn.

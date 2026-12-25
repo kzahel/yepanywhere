@@ -271,8 +271,8 @@ describe("useSessionSubagents", () => {
     const underBoss = {
       members: [
         { projectId: PROJECT, sessionId: "added", sessionProjectId: OTHER },
+        { projectId: PROJECT, sessionId: "created", sessionProjectId: OTHER },
       ],
-      elsewhere: new Set(["taken-off"]),
     };
     const { result } = renderHook(() =>
       useSessionSubagents({ ...props, underBoss }),
@@ -292,6 +292,35 @@ describe("useSessionSubagents", () => {
     );
   });
 
+  it("drops an archived Done worker even while its creator record remains", async () => {
+    publish(row("worker"));
+    const { result, rerender } = renderHook(useSessionSubagents, {
+      initialProps: {
+        ...props,
+        underBoss: {
+          members: [
+            {
+              projectId: PROJECT,
+              sessionId: "worker",
+              sessionProjectId: OTHER,
+              done: true as const,
+            },
+          ],
+        },
+      },
+    });
+    await settle();
+    expect(result.current.groups.done).toHaveLength(1);
+    act(() => publish(row("worker", { isArchived: true })));
+    rerender({ ...props, underBoss: { members: [] } });
+    await settle();
+    expect(result.current.groups).toMatchObject({
+      active: [],
+      inactive: [],
+      done: [],
+    });
+  });
+
   it("uses explicit Done until the roster reopens a worker and keeps native children separate", async () => {
     provideProcesses(proc("added", { state: "waiting-input" }));
     const member = {
@@ -301,7 +330,7 @@ describe("useSessionSubagents", () => {
     };
     const input = (done?: true): SessionSubagentsOptions => ({
       ...props,
-      underBoss: { members: [{ ...member, done }], elsewhere: new Set() },
+      underBoss: { members: [{ ...member, done }] },
       providerChildrenFromSession: [
         { ...native("survey", -3000), status: "failed" },
       ],
@@ -496,7 +525,6 @@ describe("useSessionSubagents", () => {
             hasTitleOverride: true,
           },
         ],
-        elsewhere: new Set(),
       },
     });
     expect(result.current.groups.inactive[0]).toMatchObject({

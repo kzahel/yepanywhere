@@ -53,22 +53,16 @@ export function ComposerRails(props: ComposerRailsProps) {
 
 function SessionRails(props: ComposerRailsProps) {
   const { basePath, processId, processState, projectId } = props;
-  const { bosses, members, removed } = useProjectBosses();
+  const { bosses, members } = useProjectBosses();
   const isBoss = bosses.some(({ sessionId }) => sessionId === props.sessionId);
   const underBoss = useMemo(
     () =>
       isBoss
         ? {
             members: members.filter((member) => member.projectId === projectId),
-            elsewhere: new Set([
-              ...(removed ?? []),
-              ...[...members, ...bosses]
-                .filter((entry) => entry.projectId !== projectId)
-                .map(({ sessionId }) => sessionId),
-            ]),
           }
         : undefined,
-    [bosses, isBoss, members, projectId, removed],
+    [isBoss, members, projectId],
   );
   const { groups, nativeGroups, runningChildren } = useSessionSubagents({
     underBoss,

@@ -27,7 +27,10 @@ import {
   bossApiInstructions,
 } from "../agent-api/command-instructions.js";
 import { getLogger } from "../logging/logger.js";
-import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import {
+  sessionMarkedDone,
+  type SessionMetadataService,
+} from "../metadata/SessionMetadataService.js";
 import {
   normalizeSlashCommandName,
   parseSlashCommandSubmission,
@@ -170,6 +173,7 @@ export class ProjectBossService {
       (id, done) => {
         if (!this.enabled) return;
         if (this.leads(id)) this.wakes.schedule(id);
+        if (done === undefined) return;
         const bossId = this.bossOf(id);
         if (!bossId) return;
         this.announce(id, deps.metadata.getMetadata(id)?.projectBoss ?? null);
@@ -192,10 +196,7 @@ export class ProjectBossService {
   }
 
   private isDone(sessionId: string): boolean {
-    return (
-      this.deps.metadata.getMetadata(sessionId)
-        ?.automationPausedUntilUserTurn === true
-    );
+    return sessionMarkedDone(this.deps.metadata.getMetadata(sessionId));
   }
 
   private get enabled(): boolean {

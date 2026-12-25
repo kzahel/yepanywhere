@@ -753,6 +753,33 @@ const readWake = (index = 0) => {
   return splitProjectBossNote(send("boss", message.text, message));
 };
 
+it("keeps a restored archive out of Done until explicitly stopped", async () => {
+  await bossOfTwo();
+  await metadata.recordSyntheticDone(
+    "a",
+    {
+      uuid: "archive",
+      id: "archive",
+      type: "user",
+      message: { role: "user", content: "/archive" },
+      isSynthetic: true,
+      yaSyntheticSource: "done",
+      timestamp: new Date().toISOString(),
+      content: "/archive",
+    },
+    { archived: true },
+  );
+  await metadata.updateMetadata("a", { archived: false });
+  const worker = async () =>
+    (await bosses.roster()).members.find((row) => row.sessionId === "a");
+  expect(await worker()).toBeDefined();
+  expect((await worker())?.done).toBeUndefined();
+  expect(send("boss", "next")).toBe("next");
+  await disableSessionAutoResume({ sessionMetadataService: metadata }, "a");
+  expect((await worker())?.done).toBe(true);
+  expect(send("boss", "next")).toContain("Session marked Done");
+});
+
 it("reports explicit Terminate and /done independently of process and turn endings", async () => {
   await bossOfTwo();
   const doneIds = async () =>

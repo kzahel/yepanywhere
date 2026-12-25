@@ -56,6 +56,7 @@ const SAVED_FIELDS: Record<keyof SessionMetadata, IsSaved> = {
   recapMode: whenSet,
   recapPausedUntilUserTurn: whenSet,
   automationPausedUntilUserTurn: whenSet,
+  sessionDoneUntilUserTurn: whenDefined,
   sandboxLevel: whenSet,
   sandboxEverConfined: (value) => typeof value === "boolean",
   sandboxNetworkFirewall: whenDefined,

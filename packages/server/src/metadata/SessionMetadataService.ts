@@ -103,14 +103,23 @@ export function goalCommandOf(
   return metadata?.goalCommand ?? metadata?.codexGoalCommand;
 }
 
+export function sessionMarkedDone(metadata?: SessionMetadata): boolean {
+  if (!metadata?.automationPausedUntilUserTurn) return false;
+  // Before the explicit flag, the boundary itself recorded the intent.
+  const boundary =
+    metadata.pendingSyntheticDone?.message ??
+    metadata.syntheticDoneMessages?.at(-1);
+  return metadata.sessionDoneUntilUserTurn ?? boundary?.content !== "/archive";
+}
+
 export class SessionMetadataService {
   private readonly pauseListeners = new Set<
-    (sessionId: string, paused: boolean) => void
+    (sessionId: string, done: boolean | undefined) => void
   >();
 
   /** Includes both queued and immediately recorded synthetic boundaries. */
   onAutomationPauseChanged(
-    listener: (sessionId: string, paused: boolean) => void,
+    listener: (sessionId: string, done: boolean | undefined) => void,
   ): () => void {
     this.pauseListeners.add(listener);
     return () => this.pauseListeners.delete(listener);
@@ -608,6 +617,7 @@ export class SessionMetadataService {
             ? undefined
             : metadata.pendingSyntheticDone,
         automationPausedUntilUserTurn: true,
+        sessionDoneUntilUserTurn: message.content !== "/archive",
         ...(options?.archived ? { isArchived: true } : {}),
       };
     });
@@ -1054,12 +1064,15 @@ export class SessionMetadataService {
       Object.keys(saved).length === 0 ? undefined : saved,
     );
     this.rows.pendingChanged(resolvedSessionId);
+    const done = sessionMarkedDone(saved);
+    const changed = sessionMarkedDone(existing) !== done;
     if (
+      changed ||
       !!existing.automationPausedUntilUserTurn !==
-      !!saved.automationPausedUntilUserTurn
+        !!saved.automationPausedUntilUserTurn
     )
       for (const listener of this.pauseListeners)
-        listener(sessionId, !!saved.automationPausedUntilUserTurn);
+        listener(sessionId, changed ? done : undefined);
   }
 
   /**

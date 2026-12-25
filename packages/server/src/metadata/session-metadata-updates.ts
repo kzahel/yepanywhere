@@ -135,6 +135,9 @@ function applyAutomationUpdates(
   if (updates.automationPausedUntilUserTurn !== undefined) {
     result.automationPausedUntilUserTurn =
       updates.automationPausedUntilUserTurn || undefined;
+    result.sessionDoneUntilUserTurn = updates.automationPausedUntilUserTurn
+      ? updates.pendingSyntheticDone?.message.content !== "/archive"
+      : undefined;
   }
   if (updates.pendingSyntheticDone !== undefined) {
     result.pendingSyntheticDone = updates.pendingSyntheticDone ?? undefined;

@@ -146,6 +146,8 @@ export interface SessionMetadata {
   recapPausedUntilUserTurn?: boolean;
   /** YA `/done` suppresses all automatic session turns until a real user turn. */
   automationPausedUntilUserTurn?: boolean;
+  /** Archive also pauses automation, without marking a worker Done. */
+  sessionDoneUntilUserTurn?: boolean;
   /** Settled YA host filesystem confinement for every launch of this session. */
   sandboxLevel?: SessionSandboxLevel;
   /** Private monotonic provenance; absent means earlier confinement is unknown. */
