@@ -105,7 +105,9 @@ translate more provider-specific concepts itself:
 
 - live SSE events from `packages/server/src/sdk/providers/opencode.ts`;
 - durable file or `opencode export` reads in
-  `packages/server/src/sessions/opencode-reader.ts`;
+  `packages/server/src/sessions/opencode-reader.ts`, with the JSON file tree
+  read by `opencode-file-storage.ts` and CLI output converted by
+  `opencode-export-conversion.ts` beside it;
 - normalized session content in
   `packages/server/src/sessions/opencode-entry-normalization.ts`;
 - generic YA content block rendering in
