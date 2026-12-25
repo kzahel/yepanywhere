@@ -1,6 +1,8 @@
+import type { MarkdownAugment } from "@yep-anywhere/shared";
 import type { PaginationInfo } from "../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../types";
-import type { MarkdownAugmentMap } from "./sessionDetail/types";
+
+export type MarkdownAugmentMap = Record<string, MarkdownAugment>;
 
 /**
  * Serializable transcript-window DTOs for warm route reveals; runtime

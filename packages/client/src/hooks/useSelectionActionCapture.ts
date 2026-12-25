@@ -14,8 +14,8 @@ import {
   extractMarkdownSnippetsFromSelection,
   getQuoteSelectionRoot,
   getQuoteSelectionRootForTarget,
-  type MarkdownSelectionSnippet,
 } from "../lib/markdownSelectionCopy";
+import type { MarkdownSelectionSnippet } from "../lib/markdownSelectionSnippet";
 import { createCommentAnchor, type CommentAnchor } from "../lib/commentAnchors";
 import { getSelectionPlainText } from "../lib/selectionClipboard";
 import { getSemanticHtmlClipboardPayload } from "../lib/semanticHtmlClipboard";

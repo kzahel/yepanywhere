@@ -28,7 +28,7 @@ import type {
   GetSessionResult,
   SourceSummaryRuntime,
   YaSourceRuntime,
-} from "../../sourceRuntime";
+} from "../../sourceRuntimeTypes";
 import { FakeSourceTransport } from "../../transport";
 
 function message(

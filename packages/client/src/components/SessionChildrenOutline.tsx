@@ -26,7 +26,7 @@ import {
   SpokenProviderChildStatus,
 } from "./ProviderChildStatus";
 import styles from "./SessionChildrenOutline.module.css";
-import type { SessionNavigationIntent } from "./SessionListItem";
+import type { SessionNavigationIntent } from "./sessionListItemTypes";
 import { SessionProviderCue } from "./SessionProviderCue";
 import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import {

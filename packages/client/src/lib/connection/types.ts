@@ -236,6 +236,30 @@ export interface UploadOptions {
 }
 
 /**
+ * Transport callbacks injected by the owning connection class.
+ * These abstract the difference between plain WS and encrypted WS.
+ */
+export interface RelayTransport {
+  sendMessage(msg: RemoteClientMessage): void;
+  sendUploadChunk(
+    uploadId: string,
+    offset: number,
+    chunk: Uint8Array,
+  ): void | Promise<void>;
+  ensureConnected(): Promise<void>;
+  isConnected(): boolean;
+  /** Release an abandoned request through the native bridge. */
+  cancelRequest?(id: string): void;
+  /** A local native bridge can retire intent even while its server socket is down. */
+  cancelSubscription?(id: string): void;
+  /**
+   * Whether this transport delivers streamed response chunks to
+   * `handleResponseChunk`. Only then does a request ask to be streamed.
+   */
+  readonly supportsStreamedResponses?: boolean;
+}
+
+/**
  * Connection abstraction for client-server communication.
  *
  * Implementations:

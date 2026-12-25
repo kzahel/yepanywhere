@@ -66,12 +66,13 @@ import {
   type SessionDetailEntryKeyInput,
 } from "../lib/sessionDetail/sessionDetailStore";
 import type { OnSessionRead } from "../lib/sessionDetail/reportedReads";
-import type { GetSessionInput, GetSessionResult } from "../lib/sourceRuntime";
+import type {
+  GetSessionInput,
+  GetSessionResult,
+} from "../lib/sourceRuntimeTypes";
+import type { SessionDetailAction } from "../lib/sessionDetail/types";
 import type {
   MarkdownAugmentMap,
-  SessionDetailAction,
-} from "../lib/sessionDetail/types";
-import type {
   SessionRouteScrollSnapshot,
   SessionRouteSnapshot,
 } from "../lib/sessionRouteSnapshots";

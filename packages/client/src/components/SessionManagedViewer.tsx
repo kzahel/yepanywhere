@@ -34,10 +34,10 @@ import {
   presentSessionViewer,
   restoreSessionViewer,
   sessionViewerFreezesTranscript,
-  type SessionViewerRenderState,
   useSessionViewerRenderState,
   useSessionViewerController,
 } from "../lib/sessionViewerController";
+import type { SessionViewerRenderState } from "../lib/sessionViewerTypes";
 import { Modal, ModalChrome, useModalLayer } from "./ui/Modal";
 import { SessionAppLinkContext } from "./SessionAppLinks";
 import {

@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../lib/transport";
 import { AttachmentChip, HOVER_PREVIEW_LINGER_MS } from "../AttachmentChip";

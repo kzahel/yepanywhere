@@ -3,7 +3,7 @@ import { toUrlProjectId } from "@yep-anywhere/shared";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { FakeSourceTransport } from "../../lib/transport";
 
 const mocks = vi.hoisted(() => ({

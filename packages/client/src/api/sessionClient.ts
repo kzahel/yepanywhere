@@ -27,8 +27,8 @@ import type {
   PaginationInfo,
   SessionOptions,
 } from "./sessionApiTypes";
-import type { fetchJSON as FetchJson } from "./sourceApiFetch";
 import { noteReceived } from "../lib/receivedAt";
+import type { SourceTransport } from "../lib/transport/types";
 
 /** Dates the child list of a session read, to compare with the process list. */
 async function datingChildren<
@@ -40,7 +40,7 @@ async function datingChildren<
   return data;
 }
 
-export function createSessionApi(fetchJSON: typeof FetchJson) {
+export function createSessionApi(fetchJSON: SourceTransport["fetch"]) {
   return {
     markSessionSeen: (
       sessionId: string,

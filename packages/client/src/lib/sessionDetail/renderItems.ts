@@ -7,7 +7,8 @@ import type { ActiveToolApproval } from "@yep-anywhere/shared/transcript/types";
 import { getCachedWebTranscriptProjection } from "../webTranscriptProjection";
 import type { Message } from "../../types";
 import type { WorkflowSchemaFiles } from "@yep-anywhere/shared/transcript/workflowTags";
-import type { MarkdownAugmentMap, SessionDetailState } from "./types";
+import type { SessionDetailState } from "./types";
+import type { MarkdownAugmentMap } from "../sessionRouteSnapshots";
 
 export interface SessionDetailRenderItemInput {
   messages: Message[];

@@ -22,11 +22,8 @@ import {
 } from "../mergeMessages";
 import { getProvider } from "../../providers/registry";
 import type { Message } from "../../types";
-import type {
-  MarkdownAugmentMap,
-  SessionDetailAction,
-  SessionDetailState,
-} from "./types";
+import type { SessionDetailAction, SessionDetailState } from "./types";
+import type { MarkdownAugmentMap } from "../sessionRouteSnapshots";
 import { hydrateTrimmedMessages, keepLoadedBodies } from "./trimmedBodyMerge";
 import { trimSessionDetailLoadedWindow } from "./trimLoadedWindow";
 

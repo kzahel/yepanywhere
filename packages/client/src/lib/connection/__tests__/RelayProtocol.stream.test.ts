@@ -5,7 +5,8 @@ import {
   type RemoteClientMessage,
 } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
-import { RelayProtocol, type RelayTransport } from "../RelayProtocol";
+import { RelayProtocol } from "../RelayProtocol";
+import type { RelayTransport } from "../types";
 
 function harness(supportsStreamedResponses = true) {
   const sent: RemoteClientMessage[] = [];

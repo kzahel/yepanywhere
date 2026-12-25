@@ -5,12 +5,11 @@ import type {
 } from "../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../types";
 import type {
+  MarkdownAugmentMap,
   SessionRouteScrollSnapshot,
   SessionRouteSnapshot,
 } from "../sessionRouteSnapshots";
 import type { ActiveWindowStructuralKind } from "./activeWindowTrimPolicy";
-
-export type MarkdownAugmentMap = Record<string, MarkdownAugment>;
 
 export interface SessionDetailState {
   messages: Message[];

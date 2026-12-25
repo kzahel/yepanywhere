@@ -1,4 +1,4 @@
-import type { MarkdownSelectionSnippet } from "./markdownSelectionCopy";
+import type { MarkdownSelectionSnippet } from "./markdownSelectionSnippet";
 import {
   closestFormula,
   getTexSource,

@@ -205,7 +205,6 @@ export const toolRegistry = {
     ).renderInline(context);
   },
 };
-export type ToolRegistry = typeof toolRegistry;
 
 contentRegistry.register(createToolUseRenderer(toolRegistry));
 contentRegistry.register(createToolResultRenderer(toolRegistry));

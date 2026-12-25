@@ -20,7 +20,7 @@ import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../lib/clientSummaryStore";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import { extractMarkdownSnippetsFromSelection } from "../../lib/markdownSelectionCopy";
 import { getNewSessionPrefill } from "../../lib/newSessionPrefill";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { FakeSourceTransport } from "../../lib/transport";

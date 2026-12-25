@@ -6,7 +6,7 @@ import {
 } from "@yep-anywhere/shared";
 import { API_REQUEST_DEADLINE_MS } from "../../api/requestDeadline";
 import { generateUUID } from "../uuid";
-import type { RelayTransport } from "./RelayProtocol";
+import type { RelayTransport } from "./types";
 
 /** Preserve the caller's abort reason, including deadline errors. */
 export function relayAbortError(signal: AbortSignal): Error {

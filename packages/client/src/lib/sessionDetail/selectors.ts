@@ -1,11 +1,14 @@
 import type { PaginationInfo } from "../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../types";
-import type { SessionRouteScrollSnapshot } from "../sessionRouteSnapshots";
+import type {
+  MarkdownAugmentMap,
+  SessionRouteScrollSnapshot,
+} from "../sessionRouteSnapshots";
 import type {
   ActiveToolApproval,
   TranscriptProjectionAugments,
 } from "@yep-anywhere/shared/transcript/types";
-import type { MarkdownAugmentMap, SessionDetailState } from "./types";
+import type { SessionDetailState } from "./types";
 
 export interface SessionDetailRuntimeSnapshot {
   messages: readonly Message[];

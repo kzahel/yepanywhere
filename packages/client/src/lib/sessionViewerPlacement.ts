@@ -2,7 +2,7 @@ import { createLocalStorageBoolean } from "./localStorageValue";
 import type {
   SessionViewerControllerState,
   SessionViewerRegistration,
-} from "./sessionViewerController";
+} from "./sessionViewerTypes";
 import { UI_KEYS } from "./storageKeys";
 
 export const sessionRightPaneSetting = createLocalStorageBoolean(

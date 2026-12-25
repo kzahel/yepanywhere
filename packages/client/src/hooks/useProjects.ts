@@ -30,10 +30,8 @@ import {
   useProjectCollectionCatalog,
   LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
 } from "../lib/clientSummaryStore";
-import {
-  getSourceRuntimeRegistry,
-  type YaSourceRuntime,
-} from "../lib/sourceRuntime";
+import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import { isRemoteClient } from "../lib/connection";
 import type { ClientQueryBootstrapTier } from "../lib/clientQueryBootstrap";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";

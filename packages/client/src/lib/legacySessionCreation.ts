@@ -8,8 +8,9 @@ import {
   type ProviderName,
   type PermissionMode,
   type SessionSandboxEnforcement,
+  type ShowThinking,
+  type ThinkingOption,
 } from "@yep-anywhere/shared";
-import type { api as apiShape } from "../api/client";
 import type { SessionOptions } from "../api/sessionApiTypes";
 
 /** Partial pre-admission servers keep their exact narrow contract. */
@@ -235,8 +236,26 @@ export function legacySessionCreationApi(
       }),
   };
 }
+
+/** The existing-session route that sends the first message once files land. */
+interface FirstMessageQueue {
+  queueMessage: (
+    sessionId: string,
+    message: string,
+    mode?: PermissionMode,
+    attachments?: UploadedFile[],
+    tempId?: string,
+    thinking?: ThinkingOption,
+    deferred?: boolean,
+    clientTimestamp?: number,
+    messageMetadata?: UserMessageMetadata,
+    serviceTier?: string,
+    showThinking?: ShowThinking,
+  ) => Promise<unknown>;
+}
+
 type LegacyApi = ReturnType<typeof legacySessionCreationApi> &
-  Pick<typeof apiShape, "queueMessage">;
+  FirstMessageQueue;
 
 /** The only client creation engine for supported older servers. No new-route probe. */
 export async function createLegacySession({

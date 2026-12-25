@@ -8,10 +8,8 @@ import {
 } from "@yep-anywhere/shared/collection-updates";
 import { useCollectionUpdates } from "../useCollectionUpdates";
 import { FakeSourceTransport } from "../../lib/transport/FakeSourceTransport";
-import {
-  createSourceRuntimeRegistry,
-  type YaSourceRuntime,
-} from "../../lib/sourceRuntime";
+import { createSourceRuntimeRegistry } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import {
   collectionQueryIsLive,
   collectionQueryCoverage,

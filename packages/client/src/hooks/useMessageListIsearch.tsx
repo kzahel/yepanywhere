@@ -45,7 +45,7 @@ import {
   type SessionHistorySearchWorkerResponse,
 } from "../lib/sessionHistorySearch";
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
-import type { GetSessionResult } from "../lib/sourceRuntime";
+import type { GetSessionResult } from "../lib/sourceRuntimeTypes";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import type { UserTurnNavSearchState } from "../components/UserTurnNavigator";
 import type { UserTurnNavAnchor } from "../components/userTurnRailLayout";

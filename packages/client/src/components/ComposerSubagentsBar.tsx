@@ -1,10 +1,10 @@
 import { memo, type ReactNode, useId, useState } from "react";
 import { Link, useHref } from "react-router-dom";
 import { useMinuteNow } from "../hooks/useRelativeNow";
-import type { SessionSubagent } from "../hooks/useSessionSubagents";
 import { useI18n } from "../i18n";
 import { formatBriefAge } from "../lib/sessionAge";
 import {
+  type SessionSubagent,
   type SessionSubagentGroups,
   settledSubagentCounts,
   type SubagentCount,

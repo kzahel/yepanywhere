@@ -19,7 +19,7 @@ import {
 } from "react";
 import type { VersionInfo } from "../api/client";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import {
   subscribeTransportConnectionGeneration,
   transportConnectionGeneration,

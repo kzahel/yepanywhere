@@ -21,10 +21,10 @@ import {
   clearSessionViewer,
   presentSessionViewer,
   restoreSessionViewer,
-  type SessionViewerControllerState,
   useSessionViewerController,
   setSessionViewerCloseAction,
 } from "../lib/sessionViewerController";
+import type { SessionViewerControllerState } from "../lib/sessionViewerTypes";
 
 /** The pane shows one content viewer: a file, or a tool-detail panel. */
 type PaneViewerState = Extract<

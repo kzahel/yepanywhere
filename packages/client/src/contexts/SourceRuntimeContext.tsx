@@ -1,9 +1,7 @@
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { useSourceRuntimeContextValue } from "../lib/sourceRuntimeReact";
-import {
-  getSourceRuntimeRegistry,
-  type YaSourceRuntime,
-} from "../lib/sourceRuntime";
+import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 
 export { SourceRuntimeProvider } from "../lib/sourceRuntimeReact";
 

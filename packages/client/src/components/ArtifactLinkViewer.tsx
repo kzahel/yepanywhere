@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
-import type { SessionViewerControllerState } from "../lib/sessionViewerController";
+import type { SessionViewerControllerState } from "../lib/sessionViewerTypes";
 import {
   useModalBackGesture,
   useModalBackspace,

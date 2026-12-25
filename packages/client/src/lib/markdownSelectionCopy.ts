@@ -9,6 +9,10 @@ import {
 } from "./mathSelectionSource";
 import { getVisibleSelectionText } from "./selectionClipboard";
 import { QUOTE_SELECTION_ROOT_ATTR } from "./quoteSelectionRootAttribute";
+import type {
+  MarkdownSelectionSnippet,
+  SelectionSourceLocation,
+} from "./markdownSelectionSnippet";
 
 const MARKDOWN_COPY_SOURCE_ATTR = "data-markdown-copy-source";
 
@@ -38,25 +42,6 @@ interface RangeTextWithinElement {
   preferExactSource: boolean;
   range: Range;
   sourceRange: SourceOffsetRange | null;
-}
-
-export interface MarkdownSelectionSnippet {
-  markdown: string;
-  selectedText: string;
-  sourceElement: HTMLElement;
-  range: Range;
-  /** Literal displays already expose source syntax; no Markdown alternative. */
-  isLiteral?: boolean;
-  sourceStart?: number;
-  sourceEnd?: number;
-  sourceLocation?: SelectionSourceLocation;
-}
-
-interface SelectionSourceLocation {
-  projectId: string;
-  filePath: string;
-  lineStart: number;
-  lineEnd: number;
 }
 
 export interface MarkdownCopySourceContext {

@@ -70,7 +70,7 @@ import {
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import { selectionIntersectsElement } from "../lib/domSelection";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
-import type { GetSessionResult } from "../lib/sourceRuntime";
+import type { GetSessionResult } from "../lib/sourceRuntimeTypes";
 import {
   createTranscriptPositionStore,
   type TranscriptPositionStore,

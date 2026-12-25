@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
-import type { GetSessionMetadataResult } from "../lib/sourceRuntime";
+import type { GetSessionMetadataResult } from "../lib/sourceRuntimeTypes";
 
 /**
  * Reads a session's metadata from the source its view shows, whichever source

@@ -8,7 +8,8 @@ import {
 } from "@yep-anywhere/shared";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { API_REQUEST_DEADLINE_MS } from "../../../api/requestDeadline";
-import { RelayProtocol, type RelayTransport } from "../RelayProtocol";
+import { RelayProtocol } from "../RelayProtocol";
+import type { RelayTransport } from "../types";
 
 function harness(supportsStreamedResponses = true) {
   const sent: RemoteClientMessage[] = [];

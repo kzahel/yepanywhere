@@ -18,7 +18,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectWorktreePauseContext } from "../hooks/useProjectWorktree";
 import { asClientSummarySourceKey } from "../lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../lib/transport";
 

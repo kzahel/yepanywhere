@@ -10,7 +10,7 @@ import type {
   GetSessionResult,
   SourceApiClient,
   YaSourceRuntime,
-} from "../sourceRuntime";
+} from "../sourceRuntimeTypes";
 import { type OnSessionRead, withReportedReads } from "./reportedReads";
 import type { ProviderRuntimeStatusSnapshot } from "../clientSummaryCollections";
 import {

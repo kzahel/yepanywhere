@@ -13,7 +13,7 @@ import type {
   GetSessionInput,
   GetSessionResult,
   YaSourceRuntime,
-} from "../../lib/sourceRuntime";
+} from "../../lib/sourceRuntimeTypes";
 import type { Message } from "../../types";
 import {
   buildBtwAsideFollowupPrompt,

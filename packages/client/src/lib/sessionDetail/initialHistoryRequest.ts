@@ -1,4 +1,4 @@
-import type { GetSessionInput } from "../sourceRuntime";
+import type { GetSessionInput } from "../sourceRuntimeTypes";
 
 const INITIAL_HISTORY_FULL_REASON = "browser initial history preference";
 

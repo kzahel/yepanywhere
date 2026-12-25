@@ -9,7 +9,7 @@ import {
 import { useLocalMediaInlinePreviews } from "../../src/components/localMediaInlinePreviews";
 import { I18nProvider } from "../../src/i18n";
 import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../src/lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../../src/lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../src/lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../src/lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../src/lib/transport";
 import "../../src/styles/purposeGlobals";

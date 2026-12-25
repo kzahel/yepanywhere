@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import { useRetainedVersionInfo } from "./useVersion";
 import { retainCollectionUpdates } from "../lib/collectionUpdates";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import {
   ensureClientQuery,
   invalidateClientQuery,

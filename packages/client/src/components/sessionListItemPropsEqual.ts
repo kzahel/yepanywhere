@@ -1,4 +1,4 @@
-import type { SessionListItemProps } from "./SessionListItem";
+import type { SessionListItemProps } from "./sessionListItemTypes";
 
 // These props are server/browser DTOs. React nodes and callbacks deliberately
 // retain reference equality, so new handlers and rendered content stay live.

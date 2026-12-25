@@ -18,7 +18,7 @@ import type {
   MultiHostWorkspaceHostStatus,
 } from "./multiHostWorkspace";
 import { getRelayBasePath } from "./remoteRoutePaths";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 
 /** Section display order, matching the single-host Inbox page. */
 const MULTI_HOST_INBOX_SECTIONS: readonly InboxSection[] = [

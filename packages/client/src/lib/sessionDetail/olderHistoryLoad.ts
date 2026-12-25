@@ -1,4 +1,4 @@
-import type { GetSessionInput, GetSessionResult } from "../sourceRuntime";
+import type { GetSessionInput, GetSessionResult } from "../sourceRuntimeTypes";
 import { isActiveWindowRealUserTurn } from "./activeWindowTrimPolicy";
 import { OVERTAKEN_LIMIT } from "./messageHydration";
 import type { SessionDetailCoordinator } from "./sessionDetailCoordinator";

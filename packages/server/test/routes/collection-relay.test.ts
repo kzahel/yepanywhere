@@ -24,7 +24,7 @@ import {
   handleResponseStreamCancel,
 } from "../../src/routes/ws-relay-response-stream.js";
 import { RelayProtocol } from "../../../client/src/lib/connection/RelayProtocol.js";
-import type { YaSourceRuntime } from "../../../client/src/lib/sourceRuntime.js";
+import type { YaSourceRuntime } from "../../../client/src/lib/sourceRuntimeTypes.js";
 import {
   retainCollectionUpdates,
   pauseCollectionUpdates,

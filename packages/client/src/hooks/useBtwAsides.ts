@@ -17,7 +17,7 @@ import {
   joinBtwTranscriptPage,
   truncateBtwPreview,
 } from "../lib/btwAsideTranscript";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import { getServerClockTimestamp } from "../lib/serverClock";
 import { generateUUID } from "../lib/uuid";
 import type { PermissionMode } from "../types";

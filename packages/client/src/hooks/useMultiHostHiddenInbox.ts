@@ -11,7 +11,7 @@ import type { VersionInfo } from "../api/client";
 import { isMultiHostSourceLive } from "../lib/multiHostInbox";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
 import { retainMultiHostHiddenInbox } from "../lib/multiHostWorkspaceInbox";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import { transportConnectionGeneration } from "../lib/transportConnectionGeneration";
 
 interface HiddenInboxHold {

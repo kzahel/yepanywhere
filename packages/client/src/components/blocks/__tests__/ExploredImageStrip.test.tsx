@@ -14,7 +14,7 @@ import { setInlineMediaExpandedPreference } from "../../../hooks/useInlineMedia"
 import { I18nProvider } from "../../../i18n";
 import { asClientSummarySourceKey } from "../../../lib/clientSummaryStore";
 import type { ExplorationParent } from "../../../lib/sessionDetail/explorationProjection";
-import type { YaSourceRuntime } from "../../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../../lib/transport";
 import {

@@ -14,10 +14,8 @@ import type { MultiHostWorkspacePreferences } from "../multiHostWorkspacePrefere
 import { MultiHostSignInRequiredError } from "../savedHostConnection";
 import { resetServerSettingsForTests } from "../serverSettingsQuery";
 import { resolveSourceKeyForSavedHost } from "../sourceIdentity";
-import {
-  createSourceRuntimeRegistry,
-  type YaSourceRuntime,
-} from "../sourceRuntime";
+import { createSourceRuntimeRegistry } from "../sourceRuntime";
+import type { YaSourceRuntime } from "../sourceRuntimeTypes";
 import { FakeSourceTransport } from "../transport";
 
 let run = 0;

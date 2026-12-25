@@ -10,10 +10,8 @@ import {
   WebSocketConnection,
   type WebSocketConnectionSocket,
 } from "../connection/WebSocketConnection";
-import {
-  createSourceRuntimeRegistry,
-  type YaSourceRuntime,
-} from "../sourceRuntime";
+import { createSourceRuntimeRegistry } from "../sourceRuntime";
+import type { YaSourceRuntime } from "../sourceRuntimeTypes";
 import {
   LocalhostSourceTransport,
   type SourceTransport,

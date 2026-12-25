@@ -11,7 +11,7 @@ import { type ReactNode, useRef } from "react";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../lib/transport";
 import { useFetchedImage, useRemoteImage } from "../useRemoteImage";

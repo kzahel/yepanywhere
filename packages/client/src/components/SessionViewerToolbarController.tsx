@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
-import type { SessionViewerControllerState } from "../lib/sessionViewerController";
+import type { SessionViewerControllerState } from "../lib/sessionViewerTypes";
 import styles from "./SessionViewerToolbarController.module.css";
 import { ButtonBase } from "./ui/Button";
 

@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 
 const SourceRuntimeContext = createContext<YaSourceRuntime | null>(null);
 

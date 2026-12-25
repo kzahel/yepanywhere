@@ -2,7 +2,7 @@ import {
   ACLI_COMMENTARY_MAX_BODY_BYTES,
   ACLI_COMMENTARY_MAX_TEXTS,
 } from "@yep-anywhere/shared";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 
 export async function renderCommentary(
   runtime: YaSourceRuntime,

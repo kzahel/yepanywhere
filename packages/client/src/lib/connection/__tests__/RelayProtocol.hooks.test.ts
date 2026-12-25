@@ -4,8 +4,8 @@ import type {
   UploadedFile,
 } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RelayProtocol, type RelayTransport } from "../RelayProtocol";
-import { ConnectionReconnectingError } from "../types";
+import { RelayProtocol } from "../RelayProtocol";
+import { type RelayTransport, ConnectionReconnectingError } from "../types";
 
 function testFile(name: string, body: string, type: string): File {
   const bytes = new TextEncoder().encode(body);

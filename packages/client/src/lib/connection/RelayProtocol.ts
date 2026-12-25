@@ -23,7 +23,6 @@ import type {
   RelayUploadError,
   RelayUploadProgress,
   RelayUploadStart,
-  RemoteClientMessage,
   StagedAttachmentRef,
   UploadedFile,
   YepMessage,
@@ -43,6 +42,7 @@ import {
   toFetchResponse,
 } from "./relayApiResponse";
 import type {
+  RelayTransport,
   SessionSubscriptionOptions,
   StreamHandlers,
   Subscription,
@@ -51,30 +51,6 @@ import type {
 import { isConnectionReconnectingError, SubscriptionError } from "./types";
 
 export type BeginCriticalOperation = (label?: string) => () => void;
-
-/**
- * Transport callbacks injected by the owning connection class.
- * These abstract the difference between plain WS and encrypted WS.
- */
-export interface RelayTransport {
-  sendMessage(msg: RemoteClientMessage): void;
-  sendUploadChunk(
-    uploadId: string,
-    offset: number,
-    chunk: Uint8Array,
-  ): void | Promise<void>;
-  ensureConnected(): Promise<void>;
-  isConnected(): boolean;
-  /** Release an abandoned request through the native bridge. */
-  cancelRequest?(id: string): void;
-  /** A local native bridge can retire intent even while its server socket is down. */
-  cancelSubscription?(id: string): void;
-  /**
-   * Whether this transport delivers streamed response chunks to
-   * `handleResponseChunk`. Only then does a request ask to be streamed.
-   */
-  readonly supportsStreamedResponses?: boolean;
-}
 
 /**
  * Streamed body bytes consumed before the client reports them. Less than the

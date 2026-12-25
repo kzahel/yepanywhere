@@ -81,7 +81,7 @@ import {
   getRelayBasePath,
   MULTI_HOST_INBOX_HOST_PARAM,
 } from "../lib/remoteRoutePaths";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 
 const HOST_FILTER_PARAM = MULTI_HOST_INBOX_HOST_PARAM;
 /** Merged-Inbox view filters are remembered apart from any one host's. */

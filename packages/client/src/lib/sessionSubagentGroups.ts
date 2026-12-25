@@ -1,4 +1,40 @@
-import type { SessionSubagent } from "../hooks/useSessionSubagents";
+import type { PendingInputType, ProviderName } from "@yep-anywhere/shared";
+import type { ProviderChildDisplayStatus } from "./providerChildStatus";
+
+export type CreatedSessionStatus =
+  | "generating"
+  | "waiting"
+  | "waiting-input"
+  | "background"
+  | "finished";
+
+interface SubagentDetails {
+  id: string;
+  href: string;
+  title?: string;
+  updatedAt?: string;
+}
+
+export type SessionSubagent = SubagentDetails &
+  (
+    | {
+        kind: "created_session";
+        status: CreatedSessionStatus;
+        provider?: ProviderName;
+        model?: string;
+        pendingInputType?: PendingInputType;
+        unread: boolean;
+        /** Under this boss, which has not read about it yet. */
+        bossPending?: boolean;
+      }
+    | {
+        kind: "provider_child";
+        status: ProviderChildDisplayStatus;
+        agentType?: string;
+        pendingInputType?: undefined;
+        unread?: undefined;
+      }
+  );
 
 /** The composer rail's rows, split and counted for its header. */
 export interface SessionSubagentGroups {

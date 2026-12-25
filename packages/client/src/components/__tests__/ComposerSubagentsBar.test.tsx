@@ -7,9 +7,11 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionSubagent } from "../../hooks/useSessionSubagents";
 import { I18nProvider } from "../../i18n";
-import { groupSessionSubagents } from "../../lib/sessionSubagentGroups";
+import {
+  type SessionSubagent,
+  groupSessionSubagents,
+} from "../../lib/sessionSubagentGroups";
 import { ComposerSubagentsBar } from "../ComposerSubagentsBar";
 
 const v0: SessionSubagent = {

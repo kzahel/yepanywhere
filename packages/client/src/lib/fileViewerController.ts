@@ -1,7 +1,5 @@
-import {
-  type SessionViewerControllerState,
-  useSessionViewerController,
-} from "./sessionViewerController";
+import { useSessionViewerController } from "./sessionViewerController";
+import type { SessionViewerControllerState } from "./sessionViewerTypes";
 
 export type FileViewerControllerState = Extract<
   SessionViewerControllerState,

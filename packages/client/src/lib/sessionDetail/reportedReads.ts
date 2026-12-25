@@ -1,7 +1,7 @@
 import type { SessionMetadata, SessionStatus } from "../../types";
 import { isMissingSession } from "../liveProviderChildren";
 import { nextInstant } from "../receivedAt";
-import type { SourceApiClient } from "../sourceRuntime";
+import type { SourceApiClient } from "../sourceRuntimeTypes";
 
 /** What any read of a session says about its process. */
 interface SessionRead {

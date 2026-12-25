@@ -54,7 +54,10 @@ import {
 import { recordSessionInteraction } from "./sessionInteractionOrder";
 import { createSessionNavigationState } from "./sessionNavigationState";
 import type { sessionResumeOverrides } from "./sessionResumeSettings";
-import type { SourceSummaryRuntime, YaSourceRuntime } from "./sourceRuntime";
+import type {
+  SourceSummaryRuntime,
+  YaSourceRuntime,
+} from "./sourceRuntimeTypes";
 import type { SourceTransport } from "./transport/types";
 
 type SessionState = ReturnType<typeof useSession>;

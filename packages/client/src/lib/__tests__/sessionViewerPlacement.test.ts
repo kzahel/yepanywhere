@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import type { SessionViewerControllerState } from "../sessionViewerController";
+import type { SessionViewerControllerState } from "../sessionViewerTypes";
 import { sessionViewerShowsBottomController } from "../sessionViewerPlacement";
 
 function viewer(

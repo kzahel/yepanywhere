@@ -1,7 +1,7 @@
 import toolStyles from "./ToolUseRenderer.module.css";
 import toolLabelStyles from "../../ToolLabel.module.css";
 import { Badge } from "../../ui/Badge";
-import type { ToolRegistry } from "../tools";
+import type { ToolRegistry } from "../tools/toolRegistryTypes";
 import type { ContentBlock, ContentRenderer, RenderContext } from "../types";
 
 interface ToolResultBlock extends ContentBlock {

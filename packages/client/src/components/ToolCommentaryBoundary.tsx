@@ -22,7 +22,7 @@ import {
   type AcliOutputProjection,
 } from "../lib/acliToolOutput";
 import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import { renderCommentary } from "../lib/renderCommentary";
 import { readToolCommentaryOutput as readOutput } from "@yep-anywhere/shared/transcript/toolCommentarySource";
 import {

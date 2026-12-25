@@ -20,7 +20,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import type { SessionNavigationIntent } from "../components/SessionListItem";
+import type { SessionNavigationIntent } from "../components/sessionListItemTypes";
 import { useSessionPerformanceSettings } from "../hooks/useSessionPerformanceSettings";
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";

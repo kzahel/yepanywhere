@@ -39,7 +39,7 @@ import {
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
 } from "./inboxQuery";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 import { transportConnectionGeneration } from "./transportConnectionGeneration";
 
 const BACKGROUND_INBOX_DEBOUNCE_MS = 500;

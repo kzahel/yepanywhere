@@ -21,7 +21,7 @@ import {
   type BackgroundInboxOptions,
   retainWhileBackground,
 } from "./multiHostWorkspaceInbox";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 
 const MULTI_HOST_RECENT_FEED_LIMIT = 30;
 const MULTI_HOST_RECENT_DEBOUNCE_MS = 1000;

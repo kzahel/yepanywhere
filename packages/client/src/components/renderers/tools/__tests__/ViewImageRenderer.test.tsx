@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../../i18n";
 import { asClientSummarySourceKey } from "../../../../lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../../../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../../../lib/transport";
 import { recordFromLegacyArgs } from "../prepareDisplay";

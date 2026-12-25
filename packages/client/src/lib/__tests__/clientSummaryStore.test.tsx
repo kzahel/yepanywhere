@@ -90,11 +90,8 @@ import {
 import { setCurrentClientSummarySourceKey as setSourceIdentity } from "../clientSummarySourceKey";
 import { saveSessionDraft } from "../sessionDraftStorage";
 import { createSessionDetailMemoryCache } from "../sessionDetail/sessionDetailStore";
-import {
-  createSourceRuntimeRegistry,
-  type SourceApiClient,
-  type YaSourceRuntime,
-} from "../sourceRuntime";
+import { createSourceRuntimeRegistry } from "../sourceRuntime";
+import type { SourceApiClient, YaSourceRuntime } from "../sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../sourceRuntimeReact";
 
 const PROJECT_ID = "project-1" as UrlProjectId;

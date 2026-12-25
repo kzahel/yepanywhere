@@ -50,10 +50,8 @@ import {
   sessionViewerShowsBottomController,
   sessionViewerUsesRightPane,
 } from "../lib/sessionViewerPlacement";
-import {
-  type SessionViewerControllerState,
-  useSessionViewerController,
-} from "../lib/sessionViewerController";
+import { useSessionViewerController } from "../lib/sessionViewerController";
+import type { SessionViewerControllerState } from "../lib/sessionViewerTypes";
 import { getPermissionModeOptions } from "../lib/permissionModes";
 
 import {

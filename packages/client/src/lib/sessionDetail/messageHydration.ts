@@ -1,6 +1,6 @@
 import type { Message } from "../../types";
 import { requestDeadlineSignal } from "../../api/requestDeadline";
-import type { HydrateSessionMessagesResult } from "../sourceRuntime";
+import type { HydrateSessionMessagesResult } from "../sourceRuntimeTypes";
 import { trimmedMessageIds } from "./trimmedBodyMerge";
 
 /** The server's limit for one hydration request. */

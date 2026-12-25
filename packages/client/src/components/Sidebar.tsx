@@ -62,7 +62,7 @@ import { useActingPrincipal } from "../hooks/useActingPrincipal";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import { writeNewSessionProjectSnapshot } from "../lib/newSessionProjectSnapshot";
 import { SessionListItem } from "./SessionListItem";
-import type { SessionNavigationIntent } from "./SessionListItem";
+import type { SessionNavigationIntent } from "./sessionListItemTypes";
 import sidebarStyles from "./Sidebar.module.css";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarNavigation } from "./SidebarNavigation";

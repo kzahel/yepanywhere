@@ -3,7 +3,7 @@ import {
   type SessionViewViewer,
 } from "@yep-anywhere/shared";
 import type { ProjectAppTarget } from "../api/projectApp";
-import type { SessionViewerControllerState } from "./sessionViewerController";
+import type { SessionViewerControllerState } from "./sessionViewerTypes";
 import { sessionViewerUsesRightPane } from "./sessionViewerPlacement";
 
 export interface ProjectAppView {

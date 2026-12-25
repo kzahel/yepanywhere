@@ -10,7 +10,7 @@ import type {
   HydrateSessionMessagesResult,
   SourceApiClient,
   YaSourceRuntime,
-} from "../../sourceRuntime";
+} from "../../sourceRuntimeTypes";
 import { createSourceRuntimeRegistry } from "../../sourceRuntime";
 import { FakeSourceTransport } from "../../transport";
 import { createSessionDetailMemoryCache } from "../sessionDetailStore";

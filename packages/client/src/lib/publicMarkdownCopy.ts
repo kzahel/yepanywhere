@@ -10,7 +10,7 @@ import {
   projectFileLink,
   type ProjectFileLinks,
 } from "@yep-anywhere/shared/project-service";
-import type { MarkdownSelectionSnippet } from "./markdownSelectionCopy";
+import type { MarkdownSelectionSnippet } from "./markdownSelectionSnippet";
 import {
   getProjectRelativePath,
   isAbsoluteLikePath,

@@ -18,7 +18,7 @@ import { SourceRuntimeProvider } from "../../contexts/SourceRuntimeContext";
 import { ToastProvider } from "../../contexts/ToastContext";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
 import { buildCorrectionText } from "../../lib/correctionText";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { FakeSourceTransport } from "../../lib/transport";
 import { createTranscriptPositionStore } from "../../lib/transcriptPositionStore";

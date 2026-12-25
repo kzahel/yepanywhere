@@ -1,6 +1,5 @@
 import type {
   AgentActivity,
-  PendingInputType,
   ProjectBossMember,
   ProviderChildSessionSummary,
   ProviderName,
@@ -25,12 +24,15 @@ import {
   nextLiveProviderChildren,
 } from "../lib/liveProviderChildren";
 import {
-  type ProviderChildDisplayStatus,
   type ProviderChildTurn,
   providerChildTurn,
 } from "../lib/providerChildStatus";
 import { receivedAt } from "../lib/receivedAt";
-import { groupSessionSubagents } from "../lib/sessionSubagentGroups";
+import {
+  type SessionSubagent,
+  type CreatedSessionStatus,
+  groupSessionSubagents,
+} from "../lib/sessionSubagentGroups";
 import { useActingPrincipal } from "./useActingPrincipal";
 import { type ProcessInfo, useSelectedProcesses } from "./useProcesses";
 import {
@@ -58,41 +60,6 @@ export interface SessionSubagentsOptions {
   streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
 }
-
-type CreatedSessionStatus =
-  | "generating"
-  | "waiting"
-  | "waiting-input"
-  | "background"
-  | "finished";
-
-interface SubagentDetails {
-  id: string;
-  href: string;
-  title?: string;
-  updatedAt?: string;
-}
-
-export type SessionSubagent = SubagentDetails &
-  (
-    | {
-        kind: "created_session";
-        status: CreatedSessionStatus;
-        provider?: ProviderName;
-        model?: string;
-        pendingInputType?: PendingInputType;
-        unread: boolean;
-        /** Under this boss, which has not read about it yet. */
-        bossPending?: boolean;
-      }
-    | {
-        kind: "provider_child";
-        status: ProviderChildDisplayStatus;
-        agentType?: string;
-        pendingInputType?: undefined;
-        unread?: undefined;
-      }
-  );
 
 function sessionHref(basePath: string, projectId: string, sessionId: string) {
   return `${basePath.replace(/\/$/, "")}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`;

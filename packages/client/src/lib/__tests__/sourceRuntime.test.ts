@@ -26,8 +26,8 @@ import {
   createSourceRuntimeRegistry,
   getOrCreateCurrentSourceRuntime,
   getSourceRuntimeRegistry,
-  type SourceApiClient,
 } from "../sourceRuntime";
+import type { SourceApiClient } from "../sourceRuntimeTypes";
 import {
   FakeSourceTransport,
   LocalhostSourceTransport,

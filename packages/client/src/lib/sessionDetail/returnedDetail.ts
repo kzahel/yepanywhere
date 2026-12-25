@@ -1,6 +1,7 @@
 import type { PaginationInfo } from "../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../types";
-import type { MarkdownAugmentMap, SessionDetailState } from "./types";
+import type { SessionDetailState } from "./types";
+import type { MarkdownAugmentMap } from "../sessionRouteSnapshots";
 
 const EMPTY_RETURNED_MESSAGES: Message[] = [];
 const EMPTY_RETURNED_MARKDOWN_AUGMENTS: MarkdownAugmentMap = {};

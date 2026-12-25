@@ -3,7 +3,7 @@ import type { NavigateFunction } from "react-router-dom";
 import { createSessionApi } from "../api/sessionClient";
 import { useToastContext } from "../contexts/ToastContext";
 import type { SessionModelConfig } from "../lib/sessionModelConfig";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import { useQuestionAside } from "./useQuestionAside";
 import { useQuestionAsideSetting } from "./useQuestionAsideSetting";
 import type { useSession } from "./useSession";

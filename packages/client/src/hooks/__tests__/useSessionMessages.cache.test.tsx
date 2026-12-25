@@ -39,7 +39,7 @@ import type {
   GetSessionResult,
   SourceSummaryRuntime,
   YaSourceRuntime,
-} from "../../lib/sourceRuntime";
+} from "../../lib/sourceRuntimeTypes";
 import { FakeSourceTransport } from "../../lib/transport";
 import { UI_KEYS } from "../../lib/storageKeys";
 import type { SessionRouteScrollSnapshot } from "../../lib/sessionRouteSnapshots";

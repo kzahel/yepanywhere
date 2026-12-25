@@ -8,11 +8,8 @@ import {
   isActiveWindowCompactBoundary,
   isActiveWindowRealUserTurn,
 } from "./activeWindowTrimPolicy";
-import type {
-  MarkdownAugmentMap,
-  SessionDetailAction,
-  SessionDetailState,
-} from "./types";
+import type { SessionDetailAction, SessionDetailState } from "./types";
+import type { MarkdownAugmentMap } from "../sessionRouteSnapshots";
 
 type TrimLoadedWindowAction = Extract<
   SessionDetailAction,

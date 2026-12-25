@@ -22,8 +22,8 @@ import { resolveSourceKeyForSavedHost } from "./sourceIdentity";
 import {
   getSourceRuntimeRegistry,
   type SourceRuntimeRegistry,
-  type YaSourceRuntime,
 } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 import { SecureSourceTransport } from "./transport";
 import type { SourceTransportState } from "./transport/types";
 

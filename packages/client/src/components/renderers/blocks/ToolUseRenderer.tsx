@@ -1,6 +1,6 @@
 import styles from "./ToolUseRenderer.module.css";
 import toolLabelStyles from "../../ToolLabel.module.css";
-import type { ToolRegistry } from "../tools";
+import type { ToolRegistry } from "../tools/toolRegistryTypes";
 import type { ContentBlock, ContentRenderer, RenderContext } from "../types";
 
 interface ToolUseBlock extends ContentBlock {

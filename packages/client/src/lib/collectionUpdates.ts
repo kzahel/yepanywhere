@@ -5,7 +5,7 @@ import {
   type CollectionUpdate,
   type CollectionView,
 } from "@yep-anywhere/shared/collection-updates";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 import {
   createManagedStream,
   type ManagedStream,
