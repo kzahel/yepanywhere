@@ -14,6 +14,7 @@ import {
   type PermissionMode,
   type PermissionRules,
   type ProjectQueueItem,
+  type ProjectQueueItemSummary,
   type ProjectQueueProjectStatus,
   type ProjectQueuePromoteNowResult,
   type ProjectQueueTarget,
@@ -23,7 +24,6 @@ import {
   type UploadedFile,
   type UrlProjectId,
   thinkingOptionToConfig,
-  fromUrlProjectId,
   projectQueueSessionBlocker,
 } from "@yep-anywhere/shared";
 import {
@@ -47,10 +47,12 @@ import {
   projectQueueCreationRequestId,
   queueItemAttachmentStore,
 } from "./ProjectQueueService.js";
+import type { ProjectQueueReadinessCommand } from "./ProjectQueueReadinessCheck.js";
 import {
-  ProjectQueueReadinessCheck,
-  type ProjectQueueReadinessCommand,
-} from "./ProjectQueueReadinessCheck.js";
+  MIN_READINESS_POLL_MS,
+  ProjectQueueReadinessGate,
+  readinessCommandKey,
+} from "./ProjectQueueReadinessGate.js";
 import type {
   PersistedSessionQueuedMessage,
   SessionQueuePersistenceService,
@@ -66,14 +68,6 @@ import type { ModelSettings } from "../supervisor/model-settings.js";
 
 const DEFAULT_IDLE_GRACE_MS = DEFAULT_PROJECT_QUEUE_QUIET_SECONDS * 1000;
 const BLOCKED_RETRY_MS = 30_000;
-const MIN_READINESS_POLL_MS = 10_000;
-
-interface ReadinessSnapshot {
-  commandKey: string;
-  checkedAtMs: number;
-  blocker: string | null;
-  quietSinceMs?: number;
-}
 
 type ProjectQueueTimerReason = "quiet" | "blocked-retry";
 
@@ -172,6 +166,18 @@ type RunProjectResult =
       promoted: false;
     };
 
+type RunRefusal = Extract<RunProjectResult, { promoted: false }>;
+
+/** One promotion attempt, from claiming the project to releasing it. */
+interface ProjectRun {
+  readonly projectId: UrlProjectId;
+  readonly options: PromoteNowOptions;
+  /** The item claimed for dispatch, once there is one. */
+  item: ProjectQueueItem | null;
+  /** The attempt to schedule when this one ends without a promotion. */
+  retry?: "blocked" | { delayMs: number; reason: ProjectQueueTimerReason };
+}
+
 interface PromoteNowOptions {
   itemId?: string;
   force?: boolean;
@@ -242,6 +248,23 @@ function isYaCommandResult(
   return "yaCommand" in result && result.yaCommand === true;
 }
 
+function refuseRun(reason: RunRefusal["reason"], itemId?: string): RunRefusal {
+  return { promoted: false, reason, ...(itemId ? { itemId } : {}) };
+}
+
+/** The session a dispatched item runs in, when dispatch already knows it. */
+function dispatchedSessionId(
+  item: ProjectQueueItem,
+  result: ProjectQueueDispatchOutcome,
+): string | undefined {
+  if (item.target.type === "existing-session") return item.target.sessionId;
+  return isQueuedLaunch(result) ||
+    isQueueFullLaunch(result) ||
+    isYaCommandResult(result)
+    ? undefined
+    : result.sessionId;
+}
+
 function isRecoveredPatientQueueItem(
   item: PersistedSessionQueuedMessage,
 ): boolean {
@@ -262,12 +285,9 @@ export class ProjectQueueScheduler {
   >();
   private readonly inFlight = new Set<UrlProjectId>();
   private readonly inFlightRuns = new Set<Promise<RunProjectResult>>();
-  private readonly readinessCheck = new ProjectQueueReadinessCheck();
-  private readonly readiness = new Map<UrlProjectId, ReadinessSnapshot>();
-  private readonly readinessControllers = new Map<
-    UrlProjectId,
-    AbortController
-  >();
+  private readonly readiness = new ProjectQueueReadinessGate(() =>
+    this.options.getReadinessCommand?.(),
+  );
   private readonly unsubscribe: () => void;
   private yaCommandRunner: ProjectQueueYaCommandRunner | null = null;
   private disposed = false;
@@ -297,9 +317,7 @@ export class ProjectQueueScheduler {
     }
     this.timers.clear();
     this.userSessionStartReservations.clear();
-    for (const controller of this.readinessControllers.values())
-      controller.abort();
-    await this.readinessCheck.dispose();
+    await this.readiness.stop();
     await Promise.allSettled(this.inFlightRuns);
     this.inFlight.clear();
     this.readiness.clear();
@@ -348,11 +366,7 @@ export class ProjectQueueScheduler {
     const status = await this.getProjectWorkStatus(projectId);
     const command = this.options.getReadinessCommand?.();
     if (command) {
-      const snapshot = this.readiness.get(projectId);
-      const blocker =
-        snapshot?.commandKey === JSON.stringify(command)
-          ? snapshot.blocker
-          : "Waiting for readiness check";
+      const blocker = this.readiness.blocker(projectId, command);
       if (blocker) status.blockers.unshift(`readiness:${blocker}`);
     }
     return { idle: status.blockers.length === 0, blockers: status.blockers };
@@ -428,14 +442,8 @@ export class ProjectQueueScheduler {
       return null;
     }
     const command = this.options.getReadinessCommand?.();
-    if (command) {
-      const snapshot = this.readiness.get(projectId);
-      if (
-        snapshot?.commandKey !== JSON.stringify(command) ||
-        snapshot.blocker !== null
-      ) {
-        return null;
-      }
+    if (command && this.readiness.blocker(projectId, command) !== null) {
+      return null;
     }
     return "project-queue:item-waiting";
   }
@@ -552,12 +560,7 @@ export class ProjectQueueScheduler {
   }
 
   readinessSettingsChanged(): void {
-    for (const controller of this.readinessControllers.values())
-      controller.abort();
-    for (const snapshot of this.readiness.values()) {
-      snapshot.commandKey = "";
-      snapshot.quietSinceMs = undefined;
-    }
+    this.readiness.commandChanged();
     this.scheduleAllDispatchableProjects();
     for (const projectId of this.projectQueueService.getProjectIdsWithDispatchableItems()) {
       this.publishReadinessStatus(projectId);
@@ -583,7 +586,7 @@ export class ProjectQueueScheduler {
       case "project-queue-changed":
         if (event.reason === "readiness") break;
         if (event.reason === "paused") {
-          this.readinessControllers.get(event.projectId)?.abort();
+          this.readiness.abort(event.projectId);
           this.clearProjectTimer(event.projectId);
           break;
         }
@@ -664,17 +667,14 @@ export class ProjectQueueScheduler {
       return;
     }
     if (!this.projectQueueService.hasDispatchableItem(projectId)) {
-      this.readinessControllers.get(projectId)?.abort();
+      this.readiness.abort(projectId);
       this.clearProjectTimer(projectId);
-      this.readiness.delete(projectId);
+      this.readiness.forget(projectId);
       return;
     }
     if (this.options.getReadinessCommand?.()) {
-      const snapshot = this.readiness.get(projectId);
-      if (snapshot) snapshot.quietSinceMs = undefined;
-      const delay = snapshot
-        ? Math.max(0, snapshot.checkedAtMs + MIN_READINESS_POLL_MS - Date.now())
-        : 0;
+      this.readiness.restartQuietWindow(projectId);
+      const delay = this.readiness.nextPollDelayMs(projectId);
       this.scheduleProject(projectId, delay, "blocked-retry");
       return;
     }
@@ -762,258 +762,228 @@ export class ProjectQueueScheduler {
     projectId: UrlProjectId,
     options: PromoteNowOptions = {},
   ): Promise<RunProjectResult> {
-    if (this.disposed) return { promoted: false, reason: "paused" };
-    if (this.inFlight.has(projectId)) {
-      return { promoted: false, reason: "in-flight" };
+    const selected = this.selectQueuedItem(projectId, options);
+    if (selected.promoted === false) return selected;
+
+    this.inFlight.add(projectId);
+    const run: ProjectRun = { projectId, options, item: null };
+    try {
+      return await this.promoteItem(run, selected.nextItem);
+    } catch (error) {
+      return await this.settleFailedRun(run, error);
+    } finally {
+      this.finishRun(run);
     }
+  }
+
+  /** The item this run would promote, or why the run must not start. */
+  private selectQueuedItem(
+    projectId: UrlProjectId,
+    { itemId, automatic }: PromoteNowOptions,
+  ): RunRefusal | { promoted?: undefined; nextItem?: ProjectQueueItemSummary } {
+    if (this.disposed) return refuseRun("paused");
+    if (this.inFlight.has(projectId)) return refuseRun("in-flight");
     if (this.projectQueueService.getDispatchState().status === "paused") {
       this.clearProjectTimer(projectId);
-      return { promoted: false, reason: "paused" };
+      return refuseRun("paused");
     }
     const projectItems = this.projectQueueService.listProject(projectId).items;
-    if (
-      options.itemId &&
-      !projectItems.some((item) => item.id === options.itemId)
-    ) {
-      return { promoted: false, reason: "not-found", itemId: options.itemId };
+    if (itemId && !projectItems.some((item) => item.id === itemId)) {
+      return refuseRun("not-found", itemId);
     }
-    if (!this.hasRunnableQueuedItem(projectId, options.itemId)) {
-      return {
-        promoted: false,
-        reason: projectItems.length === 0 ? "empty" : "not-queued",
-        ...(options.itemId ? { itemId: options.itemId } : {}),
-      };
+    if (!this.hasRunnableQueuedItem(projectId, itemId)) {
+      return refuseRun(
+        projectItems.length === 0 ? "empty" : "not-queued",
+        itemId,
+      );
     }
 
-    const nextItem = options.itemId
-      ? projectItems.find((item) => item.id === options.itemId)
+    const nextItem = itemId
+      ? projectItems.find((item) => item.id === itemId)
       : projectItems.find((item) => item.status === "queued");
     if (
-      options.automatic === true &&
+      automatic === true &&
       nextItem?.target.type === "existing-session" &&
       this.options.isSessionAutomationPaused?.(nextItem.target.sessionId)
     ) {
-      return {
-        promoted: false,
-        reason: "blocked",
-        itemId: nextItem.id,
-      };
+      return refuseRun("blocked", nextItem.id);
+    }
+    return { nextItem };
+  }
+
+  private async promoteItem(
+    run: ProjectRun,
+    nextItem: ProjectQueueItemSummary | undefined,
+  ): Promise<RunProjectResult> {
+    const { projectId, options } = run;
+    if (!options.force) {
+      const idle = await this.getProjectWorkStatus(projectId);
+      if (!idle.idle) {
+        this.readiness.restartQuietWindow(projectId);
+        run.retry = "blocked";
+        return refuseRun("blocked", options.itemId);
+      }
     }
 
-    this.inFlight.add(projectId);
-    let item: ProjectQueueItem | null = null;
-    let retryBlockedProject = false;
-    let readinessRetry:
-      | { delayMs: number; reason: ProjectQueueTimerReason }
-      | undefined;
+    const command = this.options.getReadinessCommand?.();
+    const commandKey = readinessCommandKey(command);
+    if (!options.force && command && nextItem) {
+      const held = await this.holdForReadiness(run, command);
+      if (held) return held;
+    }
 
-    try {
-      if (!options.force) {
-        const idle = await this.getProjectWorkStatus(projectId);
-        if (!idle.idle) {
-          const snapshot = this.readiness.get(projectId);
-          if (snapshot) snapshot.quietSinceMs = undefined;
-          retryBlockedProject = true;
-          return {
-            promoted: false,
-            reason: "blocked",
-            ...(options.itemId ? { itemId: options.itemId } : {}),
-          };
-        }
-      }
+    const item = await this.projectQueueService.claimDispatchableItem(
+      projectId,
+      options.itemId,
+    );
+    run.item = item;
+    if (!item) return refuseRun("empty");
 
-      const command = this.options.getReadinessCommand?.();
-      const commandKey = JSON.stringify(command ?? null);
-      if (!options.force && command && nextItem) {
-        const previous = this.readiness.get(projectId);
-        const nextPollAt = previous
-          ? previous.checkedAtMs + MIN_READINESS_POLL_MS
-          : 0;
-        if (options.automatic && Date.now() < nextPollAt) {
-          readinessRetry = {
-            delayMs: nextPollAt - Date.now(),
-            reason: "blocked-retry",
-          };
-          return { promoted: false, reason: "blocked" };
-        }
-        const controller = new AbortController();
-        this.readinessControllers.set(projectId, controller);
-        const checkedAtMs = Date.now();
-        this.readiness.set(projectId, {
-          commandKey,
-          checkedAtMs,
-          blocker: previous?.blocker ?? "Waiting for readiness check",
-          quietSinceMs: previous?.quietSinceMs,
-        });
-        const blocker = await this.readinessCheck.run(
-          command,
-          fromUrlProjectId(projectId),
-          controller.signal,
+    if (!options.force) {
+      const stillIdle = await this.getProjectIdleStatus(projectId);
+      if (
+        !stillIdle.idle ||
+        this.isStopped() ||
+        commandKey !== readinessCommandKey(this.options.getReadinessCommand?.())
+      ) {
+        await this.projectQueueService.releaseDispatchingItem(
+          projectId,
+          item.id,
         );
-        if (this.disposed || this.projectQueueService.isDispatchPaused()) {
-          return { promoted: false, reason: "paused" };
-        }
-        if (
-          controller.signal.aborted ||
-          commandKey !==
-            JSON.stringify(this.options.getReadinessCommand?.() ?? null)
-        ) {
-          retryBlockedProject = true;
-          return { promoted: false, reason: "blocked" };
-        }
-        const quietSinceMs =
-          blocker === null
-            ? previous?.commandKey === commandKey && previous.blocker === null
-              ? (this.readiness.get(projectId)?.quietSinceMs ?? Date.now())
-              : Date.now()
-            : undefined;
-        this.readiness.set(projectId, {
-          commandKey,
-          checkedAtMs,
-          blocker,
-          quietSinceMs,
-        });
-        if (blocker !== null) {
-          retryBlockedProject = true;
-          return { promoted: false, reason: "blocked" };
-        }
-        const quietRemaining =
-          (quietSinceMs ?? Date.now()) + this.getIdleGraceMs() - Date.now();
-        if (options.automatic && quietRemaining > 0) {
-          readinessRetry = {
-            delayMs: Math.max(MIN_READINESS_POLL_MS, quietRemaining),
-            reason: "quiet",
-          };
-          return { promoted: false, reason: "blocked" };
-        }
+        run.retry = "blocked";
+        return refuseRun("blocked", item.id);
       }
+    }
 
-      item = await this.projectQueueService.claimDispatchableItem(
-        projectId,
-        options.itemId,
-      );
-      if (!item) return { promoted: false, reason: "empty" };
+    const result = await this.dispatchItem(item, options);
+    if (!isQueuedLaunch(result) || item.target.type === "existing-session") {
+      await this.projectQueueService.completeDispatch(projectId, item.id);
+    }
+    const sessionId = dispatchedSessionId(item, result);
+    return {
+      promoted: true,
+      reason: "promoted",
+      itemId: item.id,
+      ...(sessionId ? { sessionId } : {}),
+    };
+  }
 
-      if (!options.force) {
-        const stillIdle = await this.getProjectIdleStatus(projectId);
-        if (
-          !stillIdle.idle ||
-          this.disposed ||
-          this.projectQueueService.isDispatchPaused() ||
-          commandKey !==
-            JSON.stringify(this.options.getReadinessCommand?.() ?? null)
-        ) {
-          await this.projectQueueService.releaseDispatchingItem(
-            projectId,
-            item.id,
-          );
-          retryBlockedProject = true;
-          return { promoted: false, reason: "blocked", itemId: item.id };
-        }
-      }
-
-      const result = await this.dispatchItem(item, options);
-      if (!isQueuedLaunch(result) || item.target.type === "existing-session") {
-        await this.projectQueueService.completeDispatch(projectId, item.id);
-      }
-      const sessionId =
-        item.target.type === "existing-session"
-          ? item.target.sessionId
-          : isQueuedLaunch(result) ||
-              isQueueFullLaunch(result) ||
-              isYaCommandResult(result)
-            ? undefined
-            : result.sessionId;
-      return {
-        promoted: true,
-        reason: "promoted",
-        itemId: item.id,
-        ...(sessionId ? { sessionId } : {}),
+  /**
+   * Run the readiness check, and refuse the run unless it passed and, for an
+   * automatic run, the project has stayed quiet since it first passed.
+   */
+  private async holdForReadiness(
+    run: ProjectRun,
+    command: ProjectQueueReadinessCommand,
+  ): Promise<RunProjectResult | null> {
+    const { projectId, options } = run;
+    const pollDelayMs = options.automatic
+      ? this.readiness.nextPollDelayMs(projectId)
+      : 0;
+    if (pollDelayMs > 0) {
+      run.retry = { delayMs: pollDelayMs, reason: "blocked-retry" };
+      return refuseRun("blocked");
+    }
+    const outcome = await this.readiness.run(projectId, command, () =>
+      this.isStopped(),
+    );
+    if (outcome.state === "stopped") {
+      return refuseRun("paused");
+    }
+    if (outcome.state !== "clear") {
+      run.retry = "blocked";
+      return refuseRun("blocked");
+    }
+    const quietRemaining =
+      outcome.quietSinceMs + this.getIdleGraceMs() - Date.now();
+    if (options.automatic && quietRemaining > 0) {
+      run.retry = {
+        delayMs: Math.max(MIN_READINESS_POLL_MS, quietRemaining),
+        reason: "quiet",
       };
-    } catch (error) {
-      const message = errorMessage(error);
-      // A router refusal (no usable pool account, login required, revoked
-      // grant, router offline) fails the creation before any provider
-      // starts, so the item retries and then pauses like a startup failure.
-      // It never re-dispatches without its router selection.
-      const routerRefused =
-        error instanceof RouterRefusedBeforeProvider &&
-        item?.target.type === "new-session";
-      const retryable =
-        routerRefused ||
-        (error instanceof RetryableSessionLaunchError &&
-          item?.target.type === "existing-session");
-      let retryScheduled = false;
-      if (item && retryable) {
-        const updated =
-          await this.projectQueueService.recordRetryableStartupFailure(
-            projectId,
-            item.id,
-            message,
-            { renewCreationRetry: routerRefused },
-          );
-        retryScheduled = updated?.status === "queued";
-        retryBlockedProject = retryScheduled;
-      } else if (item) {
-        await this.projectQueueService.failDispatch(
+      return refuseRun("blocked");
+    }
+    return null;
+  }
+
+  private async settleFailedRun(
+    run: ProjectRun,
+    error: unknown,
+  ): Promise<RunProjectResult> {
+    const { projectId, item } = run;
+    const message = errorMessage(error);
+    // A router refusal (no usable pool account, login required, revoked
+    // grant, router offline) fails the creation before any provider
+    // starts, so the item retries and then pauses like a startup failure.
+    // It never re-dispatches without its router selection.
+    const routerRefused =
+      error instanceof RouterRefusedBeforeProvider &&
+      item?.target.type === "new-session";
+    const retryable =
+      routerRefused ||
+      (error instanceof RetryableSessionLaunchError &&
+        item?.target.type === "existing-session");
+    let retryScheduled = false;
+    if (item && retryable) {
+      const updated =
+        await this.projectQueueService.recordRetryableStartupFailure(
           projectId,
           item.id,
           message,
+          { renewCreationRetry: routerRefused },
         );
-      }
-      if (retryScheduled) {
-        getLogger().info(
-          { event: "project_queue_dispatch_retry", projectId, error: message },
-          "Project queue provider startup will retry",
-        );
-      } else if (retryable) {
-        getLogger().warn(
-          {
-            event: "project_queue_dispatch_retry_exhausted",
-            projectId,
-            error: message,
-          },
-          "Project queue item paused after repeated provider startup failures",
-        );
-      } else {
-        getLogger().warn(
-          { event: "project_queue_dispatch_failed", projectId, error: message },
-          "Project queue dispatch failed",
-        );
-      }
-      return {
-        promoted: false,
-        reason: retryScheduled ? "blocked" : "failed",
-        ...(item ? { itemId: item.id } : {}),
-        error: message,
-      };
-    } finally {
-      this.inFlight.delete(projectId);
-      this.readinessControllers.delete(projectId);
-      if (
-        readinessRetry &&
-        !this.disposed &&
-        !this.projectQueueService.isDispatchPaused() &&
-        this.projectQueueService.hasDispatchableItem(projectId)
-      ) {
-        this.scheduleProject(
+      retryScheduled = updated?.status === "queued";
+      if (retryScheduled) run.retry = "blocked";
+    } else if (item) {
+      await this.projectQueueService.failDispatch(projectId, item.id, message);
+    }
+    if (retryScheduled) {
+      getLogger().info(
+        { event: "project_queue_dispatch_retry", projectId, error: message },
+        "Project queue provider startup will retry",
+      );
+    } else if (retryable) {
+      getLogger().warn(
+        {
+          event: "project_queue_dispatch_retry_exhausted",
           projectId,
-          readinessRetry.delayMs,
-          readinessRetry.reason,
-        );
-      } else if (
-        retryBlockedProject &&
-        !this.disposed &&
-        !this.projectQueueService.isDispatchPaused()
-      ) {
+          error: message,
+        },
+        "Project queue item paused after repeated provider startup failures",
+      );
+    } else {
+      getLogger().warn(
+        { event: "project_queue_dispatch_failed", projectId, error: message },
+        "Project queue dispatch failed",
+      );
+    }
+    return {
+      promoted: false,
+      reason: retryScheduled ? "blocked" : "failed",
+      ...(item ? { itemId: item.id } : {}),
+      error: message,
+    };
+  }
+
+  /** Release the project and schedule the retry its run asked for. */
+  private finishRun({ projectId, retry }: ProjectRun): void {
+    this.inFlight.delete(projectId);
+    if (retry && !this.isStopped()) {
+      if (retry === "blocked") {
         this.scheduleBlockedProjectRetry(projectId);
-      }
-      if (this.options.getReadinessCommand?.() && !this.disposed) {
-        this.publishReadinessStatus(projectId);
-        if (this.projectQueueService.listProject(projectId).items.length === 0)
-          this.readiness.delete(projectId);
+      } else if (this.projectQueueService.hasDispatchableItem(projectId)) {
+        this.scheduleProject(projectId, retry.delayMs, retry.reason);
       }
     }
+    if (this.options.getReadinessCommand?.() && !this.disposed) {
+      this.publishReadinessStatus(projectId);
+      if (this.projectQueueService.listProject(projectId).items.length === 0)
+        this.readiness.forget(projectId);
+    }
+  }
+
+  private isStopped(): boolean {
+    return this.disposed || this.projectQueueService.isDispatchPaused();
   }
 
   private async dispatchItem(
