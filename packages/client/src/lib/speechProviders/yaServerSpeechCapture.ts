@@ -28,12 +28,7 @@ export function releaseSpeechStream(stream: MediaStream | null): void {
 
 export function getAudioContextConstructor(): typeof AudioContext | null {
   if (typeof window === "undefined") return null;
-  return (
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext ??
-    null
-  );
+  return window.AudioContext ?? window.webkitAudioContext ?? null;
 }
 
 export function describeAudioTrackSettings(stream: MediaStream): string | null {

@@ -116,11 +116,7 @@ const DIRECT_XAI_STREAMING_CAPABILITIES: SpeechMethodCapabilities = {
 
 function browserNativeAvailable(): boolean {
   if (typeof window === "undefined") return false;
-  return Boolean(
-    (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ??
-      (window as unknown as { webkitSpeechRecognition?: unknown })
-        .webkitSpeechRecognition,
-  );
+  return Boolean(window.SpeechRecognition ?? window.webkitSpeechRecognition);
 }
 
 function describeBrowserNative(userAgent?: string): SpeechMethodDescriptor {

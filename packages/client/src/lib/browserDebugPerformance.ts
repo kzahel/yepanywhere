@@ -3,6 +3,14 @@ import {
   getDevelopmentPerformanceSnapshot,
 } from "./developmentPerformance";
 
+declare global {
+  interface Window {
+    /** Unknown because the page may have defined these before a recorder. */
+    __YA_BROWSER_DEBUG__?: unknown;
+    __YA_BROWSER_DEBUG_EMIT__?: unknown;
+  }
+}
+
 export interface BrowserDebugPerformanceObservation {
   category?: string;
   count?: number;
@@ -310,9 +318,8 @@ class BrowserDebugPerformanceRecorder {
     private readonly sessionId: string,
     private readonly emit: BrowserDebugPerformanceEmit,
   ) {
-    const debugGlobal = window as unknown as Record<string, unknown>;
-    this.priorDebugApi = debugGlobal.__YA_BROWSER_DEBUG__;
-    this.priorLegacyEmit = debugGlobal.__YA_BROWSER_DEBUG_EMIT__;
+    this.priorDebugApi = window.__YA_BROWSER_DEBUG__;
+    this.priorLegacyEmit = window.__YA_BROWSER_DEBUG_EMIT__;
     const mark = (name: string, data?: unknown) => {
       this.record("app.annotation", {
         category: metricName(String(name), CATEGORY_NAME_LIMIT),
@@ -322,7 +329,7 @@ class BrowserDebugPerformanceRecorder {
         data,
       );
     };
-    debugGlobal.__YA_BROWSER_DEBUG__ = Object.freeze({
+    window.__YA_BROWSER_DEBUG__ = Object.freeze({
       version: 1,
       performance: Object.freeze({
         snapshot: () => this.snapshot(),
@@ -330,7 +337,7 @@ class BrowserDebugPerformanceRecorder {
         mark,
       }),
     });
-    debugGlobal.__YA_BROWSER_DEBUG_EMIT__ = mark;
+    window.__YA_BROWSER_DEBUG_EMIT__ = mark;
 
     window.addEventListener("keydown", this.onKeyDown, true);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
@@ -423,14 +430,12 @@ class BrowserDebugPerformanceRecorder {
     if (this.sampleInterval) clearInterval(this.sampleInterval);
     this.sampleInterval = null;
 
-    const debugGlobal = window as unknown as Record<string, unknown>;
-    if (this.priorDebugApi === undefined)
-      delete debugGlobal.__YA_BROWSER_DEBUG__;
-    else debugGlobal.__YA_BROWSER_DEBUG__ = this.priorDebugApi;
+    if (this.priorDebugApi === undefined) delete window.__YA_BROWSER_DEBUG__;
+    else window.__YA_BROWSER_DEBUG__ = this.priorDebugApi;
     if (this.priorLegacyEmit === undefined) {
-      delete debugGlobal.__YA_BROWSER_DEBUG_EMIT__;
+      delete window.__YA_BROWSER_DEBUG_EMIT__;
     } else {
-      debugGlobal.__YA_BROWSER_DEBUG_EMIT__ = this.priorLegacyEmit;
+      window.__YA_BROWSER_DEBUG_EMIT__ = this.priorLegacyEmit;
     }
   }
 

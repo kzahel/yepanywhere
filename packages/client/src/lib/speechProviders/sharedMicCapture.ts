@@ -2,6 +2,13 @@ import { UI_KEYS } from "../storageKeys";
 import { setSpeechCaptureActivity } from "../speechCaptureActivity";
 import { connectMicSampleTap, type MicSampleTap } from "./micSampleTap";
 
+declare global {
+  interface Window {
+    /** Older WebKit's name for `AudioContext`. */
+    webkitAudioContext?: typeof AudioContext;
+  }
+}
+
 export const SPEECH_CAPTURE_SAMPLE_RATE = 16_000;
 export const SHARED_SPEECH_MIC_LEASE_STORAGE_KEY =
   "yep-anywhere-speech-warm-mic-lease";
@@ -550,10 +557,7 @@ export function startSpeechWaveformMonitor(
   onAudioSamples: ((samples: Float32Array) => void) | undefined,
 ): () => void {
   if (!onAudioSamples || typeof window === "undefined") return () => {};
-  const AudioContextCtor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+  const AudioContextCtor = window.AudioContext ?? window.webkitAudioContext;
   if (!AudioContextCtor) return () => {};
 
   let context: AudioContext;

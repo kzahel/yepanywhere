@@ -41,7 +41,7 @@ interface FetchEventLike {
   request: Request;
   respondWith(response: Promise<Response>): void;
 }
-const worker = globalThis as unknown as {
+declare const self: {
   location: Location;
   registration: ServiceWorkerRegistration;
   addEventListener(
@@ -92,12 +92,12 @@ if (__EXTENSION_DEV_WORKER_HASH__) {
     })().catch(() => {});
   // Deep-link app tabs need this worker's navigation fetch handler. Opening
   // them during installation races activation and produces ERR_FILE_NOT_FOUND.
-  if (worker.registration.active?.state === "activated") restore();
+  if (self.registration.active?.state === "activated") restore();
   else
-    worker.addEventListener(
+    self.addEventListener(
       "activate",
       () => {
-        const active = worker.registration.active;
+        const active = self.registration.active;
         if (active?.state === "activated") restore();
         else {
           const activated = () => {
@@ -127,11 +127,11 @@ subscribeExtensionSettings((next) => {
 // The client routes by path (/-/relay/<user>/projects/...), but the extension
 // holds only packaged files. Answer navigations to any other path with the app
 // shell, as a web host's SPA fallback would, so reloads and deep links work.
-worker.addEventListener("fetch", (event) => {
+self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.mode !== "navigate") return;
   const url = new URL(request.url);
-  if (url.origin !== worker.location.origin) return;
+  if (url.origin !== self.location.origin) return;
   if (/\.[a-z0-9]+$/i.test(url.pathname)) return;
   event.respondWith(fetch(APP_ENTRY));
 });

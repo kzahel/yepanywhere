@@ -5,6 +5,16 @@ interface BrowserDebugScriptBridge {
 }
 
 const BRIDGE_PREFIX = "__YA_BROWSER_DEBUG_EVAL__";
+
+declare global {
+  interface Window {
+    /** Reaches the injected script, which can only see globals. */
+    [bridgeKey: `__YA_BROWSER_DEBUG_EVAL__${string}`]:
+      | BrowserDebugScriptBridge
+      | undefined;
+  }
+}
+
 export const BROWSER_DEBUG_EVAL_LOCAL_TIMEOUT_MS = 50_000;
 let bridgeSequence = 0;
 
@@ -40,8 +50,8 @@ export function executeBrowserDebugCode(
   timeoutMs = BROWSER_DEBUG_EVAL_LOCAL_TIMEOUT_MS,
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const bridgeKey = `${BRIDGE_PREFIX}${Date.now()}_${bridgeSequence++}`;
-    const debugGlobal = globalThis as unknown as Record<string, unknown>;
+    const bridgeKey =
+      `${BRIDGE_PREFIX}${Date.now()}_${bridgeSequence++}` as const;
     let scriptError: unknown = null;
     let settled = false;
     let deadline: ReturnType<typeof setTimeout> | null = null;
@@ -61,7 +71,7 @@ export function executeBrowserDebugCode(
       deadline = null;
       releaseScript();
       window.removeEventListener("error", onScriptError);
-      delete debugGlobal[bridgeKey];
+      delete window[bridgeKey];
     };
     const settle = (outcome: "resolve" | "reject", value: unknown) => {
       if (settled) return;
@@ -114,7 +124,7 @@ export function executeBrowserDebugCode(
       document.documentElement.append(script);
     };
 
-    debugGlobal[bridgeKey] = bridge;
+    window[bridgeKey] = bridge;
     window.addEventListener("error", onScriptError);
     deadline = setTimeout(
       () =>

@@ -6,13 +6,11 @@
  * session with no diagrams never downloads it.
  */
 
+import type { Mermaid } from "mermaid";
 import { getResolvedTheme } from "../../hooks/useTheme";
 import type { CodeFenceRenderer } from "./registry";
 
-type MermaidApi = {
-  initialize: (config: Record<string, unknown>) => void;
-  render: (id: string, source: string) => Promise<{ svg: string }>;
-};
+type MermaidApi = Pick<Mermaid, "initialize" | "render">;
 
 /**
  * Mermaid's own theme names for YA's resolved light/dark appearance, which
@@ -29,9 +27,7 @@ let idCounter = 0;
 
 async function loadMermaid(): Promise<MermaidApi> {
   if (!loadPromise) {
-    loadPromise = import("mermaid").then(
-      (module) => module.default as unknown as MermaidApi,
-    );
+    loadPromise = import("mermaid").then((module) => module.default);
   }
   return loadPromise;
 }
