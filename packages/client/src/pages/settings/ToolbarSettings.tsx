@@ -724,7 +724,15 @@ export function ToolbarSettings() {
           description={
             questionReminderTurns === 0
               ? t("asyncQuestionReminderHidden")
-              : t("asyncQuestionReminderDescription", { ...questionLimits })
+              : t("asyncQuestionReminderDescription", {
+                  ...questionLimits,
+                  countTurns:
+                    questionLimits.countTurns === 1
+                      ? t("asyncQuestionReminderOneTurn")
+                      : t("asyncQuestionReminderUserTurns", {
+                          count: questionLimits.countTurns,
+                        }),
+                })
           }
           keywords={[
             "questions",

@@ -444,7 +444,7 @@ test("async questions preserve context, drafts, scroll and ordinary delivery", a
     await slider.press("ArrowRight");
     await expect(slider).toHaveValue("1");
     await expect(
-      page.getByText(/Fade the count after 1 later turns or 53 composer edits/),
+      page.getByText(/Fade the count after 1 user turn or 53 composer edits/),
     ).toBeVisible();
     await page.goto(`${origin}/projects/${projectId}/sessions/${sessionId}`);
     const toolbar = page.locator("[data-message-input-actions]");

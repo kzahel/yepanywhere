@@ -1,13 +1,11 @@
-import {
-  type AppSessionSummary,
-  isAutomaticBossMessage,
-} from "@yep-anywhere/shared";
+import type { AppSessionSummary } from "@yep-anywhere/shared";
 import {
   collectQuoteReplies,
   quoteReplyKey,
 } from "@yep-anywhere/shared/transcript/quoteReplies";
 import {
   QUESTION_PREVIEW_TITLE_LIMIT,
+  questionTurnText,
   type YaAskMode,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type { YaDoneBlock } from "@yep-anywhere/shared/transcript/yaDoneBlocks";
@@ -58,8 +56,9 @@ export class OpenQuestionScan {
   }
 
   userTurn(text: string): void {
-    if (isAutomaticBossMessage(text)) return;
-    for (const key of collectQuoteReplies(text).keys()) this.replies.add(key);
+    const prompt = questionTurnText(text);
+    if (prompt === undefined) return;
+    for (const key of collectQuoteReplies(prompt).keys()) this.replies.add(key);
     this.age += 1;
   }
 

@@ -97,6 +97,7 @@ export function createSessionWakeService(
             {
               text,
               automaticSource: "wake",
+              metadata: { origin: "automation" },
             },
           );
           if ("error" in resumed) {

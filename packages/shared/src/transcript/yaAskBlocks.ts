@@ -1,4 +1,25 @@
 import type { PendingInputType } from "../app-types.js";
+import { stripAgentApiBootstrapPrefix } from "../agent-api-bootstrap.js";
+import { stripMachineControlPrompt } from "../machine-control-instructions.js";
+import {
+  isAutomaticBossMessage,
+  splitProjectBossNote,
+} from "../projectBoss.js";
+import { stripQueuedTurnMarkers } from "./queuedTurnMarkers.js";
+
+/** A wake neither ages questions nor answers a blocking one. Keep the
+ * user's own reply when YA attached a note or batched a wake with it. */
+export function questionTurnText(text: string): string | undefined {
+  const prompt = stripMachineControlPrompt(stripAgentApiBootstrapPrefix(text));
+  if (!prompt && text) return;
+  if (!prompt.includes("<ya-boss>")) return prompt;
+  const parts = prompt.split("\n--------\n\n").flatMap((part) => {
+    const body = stripQueuedTurnMarkers(part);
+    if (isAutomaticBossMessage(body)) return [];
+    return [splitProjectBossNote(body).text];
+  });
+  return parts.length ? parts.join("\n--------\n\n") : undefined;
+}
 
 /**
  * `[YA-ASK]` blocks: how an agent whose harness has no fitting question tool

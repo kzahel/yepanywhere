@@ -1,4 +1,4 @@
-import { isAutomaticBossMessage } from "@yep-anywhere/shared";
+import { getDeliveredBySession } from "./deliveredBySession";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import {
   getMessageId,
@@ -11,6 +11,7 @@ import {
 import { contentBlocksText } from "@yep-anywhere/shared/transcript/slashCommandBodies";
 import {
   parseYaAskBlocks,
+  questionTurnText,
   askFingerprint,
   QUESTION_PREVIEW_TITLE_LIMIT,
   type YaAskBlock,
@@ -202,8 +203,19 @@ export function collectAsyncQuestions(
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     if (item.type === "user_prompt") {
-      const promptText = contentBlocksText(item.content);
-      if (isAutomaticBossMessage(promptText)) continue;
+      if (item.isSubagent || getDeliveredBySession(item.sourceMessages))
+        continue;
+      const meta = item.sourceMessages[0]?.messageMetadata;
+      if (
+        meta &&
+        typeof meta === "object" &&
+        (("origin" in meta &&
+          (meta.origin === "automation" || meta.origin === "coordination")) ||
+          ("hidden" in meta && meta.hidden === true))
+      )
+        continue;
+      const promptText = questionTurnText(contentBlocksText(item.content));
+      if (promptText === undefined) continue;
       turns.add(item.id);
       nextTurn = promptText;
       if (turns.size < 32)

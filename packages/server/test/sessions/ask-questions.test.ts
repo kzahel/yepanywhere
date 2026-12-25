@@ -145,6 +145,12 @@ it.each(Object.entries(providers))(
     await say("user", "Start");
     await say("assistant", ask("async", "Rename it?"));
     await say("assistant", ask("blocking", "Drop the column?"));
+    const wake =
+      "<ya-boss>\nWorker finished\n</ya-boss>\n\nNews of the sessions under you.";
+    await say(
+      "user",
+      `(5s ago)\n\n${wake}\n--------\n\n${wake}\n\n[sent 2026-12-25T22:20:34Z]`,
+    );
     expect(await provider.read(root)).toEqual({
       questions: [
         {
@@ -173,7 +179,7 @@ it.each(Object.entries(providers))(
       omitted: false,
     });
     // Any turn answers a blocking question; the other one stays.
-    await say("user", "Yes, drop it");
+    await say("user", `${wake}\n--------\n\nYes, drop it`);
     expect(await open()).toEqual([["Rename it?", "async", 1]]);
     await say("user", "> Rename it?\n\nNo");
     expect(await open()).toEqual([]);

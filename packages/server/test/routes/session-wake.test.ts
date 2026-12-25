@@ -194,6 +194,7 @@ describe("session wake route", () => {
       expect(accepted.status).toBe(202);
       expect(resumeSession).toHaveBeenCalledWith("cold-session", homedir(), {
         automaticSource: "wake",
+        metadata: { origin: "automation" },
         text: "cold job finished",
       });
       expect(startSession).toHaveBeenCalledWith(

@@ -17,6 +17,63 @@ import {
 } from "./asyncQuestions";
 
 describe("async question reminders", () => {
+  it("counts a manual answer alongside a boss note but ignores automation and peer input", () => {
+    const messages = [
+      {
+        type: "assistant",
+        uuid: "ask",
+        content:
+          "[YA-ASK mode=async]\nQ: Color?\n[/YA-ASK]\n[YA-ASK mode=blocking]\nQ: Size?\n[/YA-ASK]",
+      },
+      {
+        type: "assistant",
+        uuid: "done",
+        content: "[YA-DONE scope=all]\nSummary: Complete.\n[/YA-DONE]",
+      },
+      {
+        type: "user",
+        uuid: "wake",
+        content: "Job completed",
+        messageMetadata: { origin: "automation" },
+      },
+      {
+        type: "user",
+        uuid: "peer",
+        content: "Progress",
+        deliveredBySession: { sessionId: "worker" },
+      },
+      {
+        type: "user",
+        uuid: "boss",
+        content:
+          "(5s ago)\n\n<ya-boss>\nReport\n</ya-boss>\n\nNews of the sessions under you.",
+      },
+    ];
+    const before = collectAsyncQuestions(
+      buildSessionDetailRenderItems({ messages }),
+    );
+    expect(before.map((q) => [q.age, q.answer])).toEqual([
+      [0, undefined],
+      [0, undefined],
+    ]);
+    const after = collectAsyncQuestions(
+      buildSessionDetailRenderItems({
+        messages: [
+          ...messages,
+          {
+            type: "user",
+            uuid: "reply",
+            content: "<ya-boss>\nNews\n</ya-boss>\n\n> Size?\n\nLarge",
+          },
+        ],
+      }),
+    );
+    expect(after.map((q) => [q.age, q.answer])).toEqual([
+      [1, undefined],
+      [1, "Large"],
+    ]);
+  });
+
   it.each(["async", "blocking"])(
     "opens a %s Antigravity log preview on the live reply",
     (mode) => {
