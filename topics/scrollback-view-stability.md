@@ -118,7 +118,7 @@ Consequences:
 
 ## What the implementation does today
 
-- **Item-granular anchor** — `getFirstVisibleRenderAnchor` (MessageList.tsx)
+- **Item-granular anchor** — `getFirstVisibleRenderAnchor` (`lib/scrollAnchors.ts`)
   records the first render row intersecting the viewport and a **signed**
   `topOffset = rowRect.top - scrollRect.top`. A negative offset (scrolled into a
   tall block) is preserved, so it *does* hold a mid-block scroll position — but
@@ -136,7 +136,7 @@ Consequences:
   the mounted transcript and are cancelled on unmount; restoration also
   requires the current transcript and its parent. A detached view must never
   restart follow timers after its scroll cleanup has run.
-- **`ResizeObserver`** (MessageList.tsx) re-pins to bottom on every height
+- **`ResizeObserver`** (`hooks/useTranscriptResizeFollow.ts`) re-pins to bottom on every height
   increase while `shouldAutoScrollRef` is true. During streaming this fires at
   the flush cadence (~200ms). During initial parked restoration, it instead
   reapplies the pending retained anchor through asynchronous content growth;

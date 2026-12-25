@@ -304,7 +304,7 @@ and props stable.
 | 2.2 | Done 2026-07-06 | `SessionPage.tsx` `/btw` aside orchestration | Extract aside prompt parsing, polling, split-pane focus state, and minimal aside composer helpers into a feature module/hook. | Moved `/btw` provider support, prompt/transcript parsing, poll/hydrate/run/stop state, split-pane routing, and shortcut handling into `useBtwAsides.ts`; page keeps generic composer transfer, custom command dispatch, and JSX wiring. |
 | 2.3 | Done 2026-07-06 | `SessionPage.tsx` composer submission/attachments | Extract staged/uploaded attachment preparation and draft transfer helpers. | Preserved object URL cleanup and staged attachment batch invariants. Added focused helper tests; client console budget unchanged. Tier 3 substitute with focused client E2E. |
 | 2.4 | Done 2026-07-06 | `MessageList.tsx` selection and quote behavior | Extract selected-text shielding, quote button placement, copy handling, and selection helpers. | Moved DOM-local selection/quote behavior into `useMessageListSelectionQuote.tsx`; `MessageList.tsx` still owns transcript rendering, scroll/follow state, search, and row actions. Tier 3 substitute with focused client E2E. |
-| 2.5 | Not started | `MessageList.tsx` scroll/follow snapshots | Extract scroll-follow, catch-up, and retained scroll snapshot hooks. | High risk. Tripwire matrix: rendering row (`RENDERING_PERFORMANCE.md`, scrollback stability). Tier 3 plus manual browser pass. |
+| 2.5 | Done 2026-12-25 | `MessageList.tsx` scroll/follow snapshots | Extract scroll-follow, catch-up, and retained scroll snapshot hooks. | Eleven hook modules around `useTranscriptFollow.ts`, which owns follow intent and its timers. 4,005 -> 2,596 lines. High risk, tripwire matrix rendering row: Tier 3 on the series with focused browser specs; a differential test stands in for the manual pass. |
 | 2.6 | Done 2026-07-06 | `MessageList.tsx` isearch UI state | Extract reverse search state/projections that are still DOM-local. | Moved React state, match projections, visible-group filtering, panel rendering, guide dispatch, and repeat timers into `useMessageListIsearch.tsx`; pure search selectors stay in `lib/sessionDetail/search.ts`. Tier 3 substitute with focused client E2E. |
 | 2.7 | Done 2026-07-06 | `MessageInputToolbar.tsx` view/control split | Separate toolbar measurement/overflow logic from presentational controls. | Moved bottom-row overflow measurement helpers, layout signature, measured tier hook, and layout refs into `useMessageInputToolbarLayout.ts`; compact status/liveness display behavior remains in the toolbar. Tier 3 with client E2E. |
 | 2.8 | Done 2026-07-06 | `MessageInput.tsx` textarea mechanics | Move undoable textarea edits, resize/collapsed cursor scrolling, slash suggestion matching, and speech target id helpers. | Browser undo/focus call sites stayed in `MessageInput.tsx`; focused helper/MessageInput tests and client E2E preserve behavior. |
@@ -536,6 +536,44 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.5 — Message List Scroll And Follow (Landed 2026-12-25, this commit)
+
+Moved from `packages/client/src/components/MessageList.tsx`, each to its own
+file in `packages/client/src/hooks/`:
+- Follow intent, `scrollToBottom`, the stop and catch-up callbacks and the
+  turn-end follow -> `useTranscriptFollow`. It owns the refs that the other
+  scroll hooks read, and they take its whole result as `follow`.
+- Reading, restoring and publishing a retained position ->
+  `useTranscriptScrollSnapshots`; first-load placement ->
+  `useInitialTranscriptScroll`.
+- Scroll, wheel, touch, press, selection and key release ->
+  `useTranscriptScrollIntent`; content and window resizes ->
+  `useTranscriptResizeFollow`; height-change anchoring ->
+  `useTranscriptHeightPreservation`.
+- `scrollToRenderId` and its motion cue -> `useTranscriptRenderTargets`;
+  question jumps -> `useAsyncQuestionNavigation`; send, resume and
+  go-to-turn scrolls -> `useTranscriptScrollRequests`; margin stepping ->
+  `useTranscriptMarginSteps`.
+- The composer's "at N ago" position and hover -> `useTranscriptPosition`.
+- `highResolutionNowMs` -> `lib/highResolutionNow.ts`, since hooks in several
+  files use it.
+Signature conversions (closure -> parameter):
+- Closure captures become hook options. Refs and state setters that became
+  parameters are now listed as dependencies; their identities never change.
+Behavior changes:
+- None. Each hook is a contiguous run of the old hooks, called where that run
+  stood, so every effect, memo and callback runs in its old order. `useRef`
+  and `useState` slots moved beside the code that owns them.
+- No timer was added. The moved timers keep their handles and cleanups, and
+  `scripts/timer-ownership.json` is unchanged.
+Verification:
+- Client `tsc --noEmit`, Biome on the changed files and the `MessageList`
+  tests for this commit. The rest ran on the series: see slice 2.71.
+Follow-ups recorded:
+- Biome's automatic fix for missing dependencies writes `someRef.current` when
+  a ref arrives as a parameter. That re-runs the effect when the ref's value
+  changes. List the ref itself.
 
 ### Slice 2.70 — Message List Render Regions (Landed 2026-12-25, this commit)
 

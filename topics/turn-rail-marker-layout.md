@@ -52,7 +52,7 @@ again. Outline levels are the top level and each rewound group
 ([session-rewind](session-rewind.md)), so inside an expanded group the steps
 stay within that group. A click with Alt, Ctrl, Meta or Shift held, or one that
 ends a text selection, is left to the browser. The owner is
-`navigateFromMargin` in `components/MessageList.tsx`; the preference is
+`navigateFromMargin` in `hooks/useTranscriptMarginSteps.ts`; the preference is
 `hooks/useTranscriptMarginNavigation.ts`.
 
 ## The bug (root cause)
