@@ -349,7 +349,8 @@ export function preparedNativeRecord(item: ToolCallItem) {
 }
 
 import { OpenCodeProvider } from "../../src/sdk/providers/opencode.js";
-import { GrokACPProvider } from "../../src/sdk/providers/grok-acp.js";
+import { getLogger } from "../../src/logging/logger.js";
+import { convertUpdateToSDKMessage } from "../../src/sdk/providers/grok-acp-event-conversion.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 
 const renamedCases = [
@@ -524,9 +525,7 @@ async function runOpenCodePair(fixture: NativeDisplayCase) {
 }
 async function runGrokPair(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
-  const provider = new GrokACPProvider();
-  const states: Parameters<GrokACPProvider["convertUpdateToSDKMessage"]>[2] =
-    new Map();
+  const states: Parameters<typeof convertUpdateToSDKMessage>[2] = new Map();
   const updates = [
     {
       sessionUpdate: "tool_call" as const,
@@ -543,9 +542,14 @@ async function runGrokPair(fixture: NativeDisplayCase) {
   ];
   const messages = updates
     .map((update) =>
-      provider["convertUpdateToSDKMessage"](update, "display-corpus", states, {
-        commands: [],
-      }),
+      convertUpdateToSDKMessage(
+        update,
+        "display-corpus",
+        states,
+        { commands: [] },
+        undefined,
+        getLogger(),
+      ),
     )
     .filter((message) => message !== null);
   const reader = new GrokSessionReader();

@@ -28,9 +28,10 @@ missing integration, independent of any future restriction on sandbox reads.
   absolute `rawInput.target_file`. The corresponding update also supplies
   `locations[].path` and `_meta["x.ai/tool"].input.path`.
   `grok-tool-normalization.ts` preserves this as canonical `Read.file_path`
-  for live and replay. Separately, `grok-acp.ts` already carries advertised
-  command `_meta.scope/path` as `providerDetails.grok`; provider tests cover
-  that inventory path. No step reads visualization metadata from these files.
+  for live and replay. Separately, `grok-acp-slash-commands.ts` already carries
+  advertised command `_meta.scope/path` as `providerDetails.grok`; provider
+  tests cover that inventory path. No step reads visualization metadata from
+  these files.
 - Codex already discovers paths through `skills/list` and sends structured
   skill input on recognized invocations. Observed skill-file reads provide
   another entry point. Neither path currently activates workflow metadata.

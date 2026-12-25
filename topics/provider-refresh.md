@@ -2545,7 +2545,8 @@ Primary sources:
 - first-party `xai-org/grok-build` source, including its package version and
   root `SOURCE_REV`;
 - root `package.json` `yepAnywhere.grokCli.compatibleThroughVersion`;
-- `packages/server/src/sdk/providers/grok-acp.ts`;
+- `packages/server/src/sdk/providers/grok-acp.ts` and its `grok-acp-*.ts`
+  siblings (models, slash commands, approvals, extension requests, events);
 - `packages/server/src/sdk/providers/grok-tool-normalization.ts`;
 - `packages/server/src/sessions/grok-reader.ts`;
 - ACP SDK dependency `@agentclientprotocol/sdk`;
