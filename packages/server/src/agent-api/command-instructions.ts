@@ -60,7 +60,7 @@ export function bossApiInstructions(
   ];
   if (reach === "read-only")
     lines.push(
-      `- You cannot start sessions or send them anything. When that is needed, tell the user to turn on Agent session commands in ${SETTINGS}, ${RELAUNCH}.`,
+      `- You cannot start sessions or send them anything. When that is needed, tell the user to turn on Agent session commands in ${SETTINGS} if it is off, ${RELAUNCH}.`,
     );
   else
     lines.push(

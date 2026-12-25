@@ -393,6 +393,59 @@ describe("Supervisor", () => {
       await instance.stopBackgroundTasks();
     });
 
+    it("says a session may only read when it was launched that way", async () => {
+      const core = new CoreApi("reach-profile", {
+        projects: async () => ({ items: [] }),
+        sessions: async () => ({ items: [] }),
+        providers: async () => [],
+      });
+      let management = false;
+      const reached: string[] = [];
+      const provider = testProvider(async () => {
+        const native = createControllableIterator();
+        return {
+          queue: new MessageQueue(),
+          iterator: {
+            ...native.iterator,
+            [Symbol.asyncIterator]() {
+              return this;
+            },
+          },
+          abort: () => native.finish(),
+          initializedSessionId: "reach-session",
+          revokeAgentApiAccess: vi.fn(),
+        };
+      });
+      const instance = new Supervisor({
+        provider,
+        getAgentApiAccess: () => ({
+          serverId: core.serverId,
+          management,
+          read: core.read.bind(core),
+        }),
+        sessionInput: {
+          prepareInput: (_session, _project, message, _commands, reach) => {
+            reached.push(reach());
+            return message;
+          },
+          noteSettled: vi.fn(),
+          compacted: vi.fn(),
+        },
+      });
+      for (const turnedOn of [false, true]) {
+        management = turnedOn;
+        const process = await instance.reactivateSession(
+          "/tmp/test",
+          "reach-session",
+        );
+        management = true;
+        process.queueMessage({ text: "hello" });
+        await instance.abortProcess(process.id);
+      }
+      expect(reached).toEqual(["read-only", "commands"]);
+      await instance.stopBackgroundTasks();
+    });
+
     it("hands an unsandboxed launch its own API token and revokes it at exit", async () => {
       const tokens = new AgentServerTokens(() => true);
       const launched: Array<Record<string, string> | undefined> = [];

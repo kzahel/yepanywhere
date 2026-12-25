@@ -2775,6 +2775,7 @@ export class Supervisor {
       const sandboxed =
         Boolean(sessionSandbox) ||
         modelSettings?.sandboxLevel === "project-write";
+      const agentApi = this.agentApiForLaunch(sandboxed);
       const peerApiEpoch = this.peerApiEpoch;
       const instructions = await instructionLaunchOptions(
         this.instructionOptions,
@@ -2835,7 +2836,7 @@ export class Supervisor {
         remoteEnv: modelSettings?.remoteEnv,
         getSessionChildEnv: this.getSessionChildEnv,
         agentServerEnvironment: agentServerEnvironment(agentServerAccess),
-        ...this.agentApiForLaunch(sandboxed),
+        ...agentApi,
         sessionSandbox,
         sessionSandboxOptions,
         shouldEmitLiveDeltas: () =>
@@ -2953,7 +2954,10 @@ export class Supervisor {
                   effectiveMode !== "bypassPermissions"
                   ? "permission-mode"
                   : "launched-before";
-              return access.management ? "commands" : "read-only";
+              // The launch fixed what this session's credential allows.
+              return access.management && agentApi.agentApi?.management
+                ? "commands"
+                : "read-only";
             },
           ) ?? message,
         noteSettledFn: (sessionId, note, read) =>

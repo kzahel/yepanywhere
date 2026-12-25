@@ -195,6 +195,17 @@ it("tells the boss of several additions in one message of its own", async () => 
   expect(delivered).toHaveLength(2);
 });
 
+it("tells the boss itself of additions a stopped server lost unread", async () => {
+  await tellableBoss();
+  await bosses.addMember("a", project);
+  prepare("boss", "never read");
+  bosses = connect();
+  expect(await untold()).toEqual(["a"]);
+  await quiet();
+  expect(delivered).toHaveLength(1);
+  expect(send("boss", delivered[0]!.message.text)).toContain("session a");
+});
+
 it("sends no message of its own once there is nothing left to tell", async () => {
   await tellableBoss();
   await bosses.addMember("a", project);

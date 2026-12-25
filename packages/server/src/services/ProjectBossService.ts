@@ -462,9 +462,12 @@ export class ProjectBossService {
   private resumeJoinNews(bossIds: Iterable<string>): void {
     if (this.joinNewsResumed) return;
     this.joinNewsResumed = true;
-    for (const id of bossIds)
-      if (this.pending(id).joined?.length && !this.joinNews.has(id))
+    for (const id of bossIds) {
+      const { joined, sent } = this.pending(id);
+      // `sent` was on a message that the stop may have lost unread.
+      if ((joined?.length || sent?.joined?.length) && !this.joinNews.has(id))
         this.tellJoinedSoon(id);
+    }
   }
 
   /** The boss has not yet read a note that names this session. */
