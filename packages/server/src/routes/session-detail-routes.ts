@@ -4,7 +4,11 @@ import { createdSessionParentField } from "../sessions/created-session-parent-re
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
 import {
+  type InputRequest,
+  type NativeSessionRef,
+  type ProviderChildSessionSummary,
   type ProviderName,
+  type ProviderRuntimeStatus,
   type SessionEffectiveModelSettings,
   type UrlProjectId,
   isUrlProjectId,
@@ -56,10 +60,11 @@ import type {
   SessionIdentity,
   SessionIdentityLookup,
 } from "../sessions/SessionIdentityStore.js";
+import type { LoadedSession } from "../sessions/types.js";
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
-import type { Message, Project } from "../supervisor/types.js";
+import type { Message, Project, Session } from "../supervisor/types.js";
 import { messageId } from "./session-message-id.js";
 import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
@@ -79,16 +84,22 @@ import {
   withTaskListSnapshots,
 } from "./session-detail-source.js";
 import {
-  DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
   type DurableSessionOverlayMessage,
   selectSessionDetailWindow,
 } from "./session-detail-window.js";
-import { sessionDetailReadMode } from "./session-detail-read-mode.js";
+import {
+  parseSessionDetailQuery,
+  type SessionDetailQuery,
+  sessionDetailWindowReadOptions,
+} from "./session-detail-query.js";
+import {
+  type SessionDetailPhaseMarks,
+  sessionDetailServerTiming,
+  sessionDetailTimings,
+  warnAboutCostlySessionDetail,
+} from "./session-detail-timing.js";
 import { registerSessionHydrationRoute } from "./session-hydration-routes.js";
 import { extractContextUsageFromSDKMessages } from "./session-sdk-history.js";
-
-const SESSION_DETAIL_SLOW_LOG_MS = 250;
-const LARGE_FULL_HISTORY_MESSAGE_THRESHOLD = 1000;
 
 export function effectiveModelSettingsFromMetadata(
   metadata: SessionMetadata | undefined,
@@ -141,10 +152,6 @@ export async function getSessionSlashCommands(
   // A stopped session has no provider to ask, so the last observed goal stands
   // in for live state.
   return withKnownGoal(commands, goalCommandOf(metadata));
-}
-
-function roundedMs(value: number): number {
-  return Math.round(value * 10) / 10;
 }
 
 function findDurableOverlayCursor(
@@ -239,19 +246,21 @@ function completedPublicShareMessageCount(options: {
   return 0;
 }
 
+interface ResolvedSessionProjects {
+  transcriptProject: Project;
+  transcriptProjectId: UrlProjectId;
+  workingProject: Project;
+  workingProjectId: UrlProjectId;
+  identityLookup: SessionIdentityLookup;
+}
+
 /** The project routing a session-detail read resolved for its request. */
 type SessionProjectRouting =
   | { error: string; status: 404 }
   | {
       redirectProjectId: UrlProjectId;
     }
-  | {
-      transcriptProject: Project;
-      transcriptProjectId: UrlProjectId;
-      workingProject: Project;
-      workingProjectId: UrlProjectId;
-      identityLookup: SessionIdentityLookup;
-    };
+  | ResolvedSessionProjects;
 
 /**
  * Route-factory closures the session-detail reads share with routes that stay
@@ -307,6 +316,594 @@ export interface SessionDetailRouteDeps extends SessionProviderResolutionDeps {
   ) => Promise<ReadonlySet<string>>;
 }
 
+type SessionDetailContext = Context<
+  Record<string, never>,
+  "/projects/:projectId/sessions/:sessionId"
+>;
+
+type LoadedProviderSession = Awaited<
+  ReturnType<ReturnType<typeof createProviderSessionLoader>>
+>;
+
+/** What both the live and the transcript-backed answers are built from. */
+interface SessionDetailRead {
+  c: SessionDetailContext;
+  deps: SessionDetailRouteDeps;
+  routing: SessionDetailRouting;
+  query: SessionDetailQuery;
+  sessionId: string;
+  projects: ResolvedSessionProjects;
+  process: Process | undefined;
+  overlays: SessionOverlayRows;
+  ownership: ReturnType<typeof sessionOwnershipFromProcess>;
+  /** Response fields every answer carries unchanged. */
+  liveState: {
+    providerRuntimeStatus: ProviderRuntimeStatus;
+    pendingInputRequest: InputRequest | null;
+    slashCommands: Awaited<ReturnType<typeof getSessionSlashCommands>>;
+  };
+  deferredMessages: ReturnType<typeof sessionQueueSummaries>;
+  relationshipFields: {
+    providerChildren?: ProviderChildSessionSummary[];
+    createdBySessionId?: string;
+  };
+  projectionContext: (provider: ProviderName) => SessionDetailProjectionContext;
+}
+
+function readRecapOverlays(
+  service: SessionMetadataService | undefined,
+  sessionId: string,
+) {
+  return {
+    recapMessages: service?.getRecapMessages?.(sessionId) ?? [],
+    syntheticDoneMessages: service?.getSyntheticDoneMessages?.(sessionId) ?? [],
+  };
+}
+
+function readSessionOverlays(
+  service: SessionMetadataService | undefined,
+  sessionId: string,
+) {
+  return {
+    ...readRecapOverlays(service, sessionId),
+    localCommandMessages: service?.getLocalCommandMessages?.(sessionId) ?? [],
+  };
+}
+
+type SessionOverlayRows = ReturnType<typeof readSessionOverlays>;
+
+/** The saved creation of a session whose provider has no transcript to read. */
+function savedCreationResponse(
+  c: SessionDetailContext,
+  deps: SessionDetailRouteDeps,
+  projects: ResolvedSessionProjects,
+  trimmedView: SessionDetailQuery["trimmedView"],
+  missingNativeTranscript = false,
+): Response | undefined {
+  if (projects.identityLookup.kind !== "stored") return undefined;
+  const saved = savedCreationView(
+    deps.sessionMetadataService,
+    projects.identityLookup.identity,
+    projects.workingProjectId,
+    deps.signal,
+    missingNativeTranscript,
+  );
+  if (!saved) return undefined;
+  return c.json({
+    ...saved,
+    messages: [],
+    transcriptSnapshotUpdatedAt: "",
+    ...(trimmedView ? { view: trimmedView } : {}),
+  });
+}
+
+/** Lets the harness index learn relationships from a complete Claude read. */
+function observeHarnessTranscript(
+  service: SessionDetailRouteDeps["harnessRelationships"],
+  { session: loaded, identity }: LoadedProviderSession,
+  projectPath: string,
+): void {
+  if (
+    !loaded ||
+    !identity ||
+    loaded.committedEntries === undefined ||
+    loaded.transcriptSourceVersion === undefined
+  )
+    return;
+  const indexedHistoryRows =
+    loaded.harnessHistorySource ?? loaded.harnessHistoryRows?.deref();
+  if (!indexedHistoryRows && (loaded.readWindow || loaded.projectedMessages))
+    return;
+  if (
+    loaded.data.provider !== "claude" &&
+    loaded.data.provider !== "claude-gateway" &&
+    loaded.data.provider !== "claude-ollama"
+  )
+    return;
+  service?.observeTranscript(
+    {
+      sessionId: identity.sessionId,
+      provider: identity.provider,
+      projectPath,
+    },
+    indexedHistoryRows ?? loaded.data.session.messages,
+    loaded.committedEntries,
+    loaded.transcriptSourceVersion,
+  );
+}
+
+/**
+ * A live process's status, else the terminal status the provider's own files
+ * keep once its process stops.
+ */
+async function readProviderRuntimeStatus(
+  supervisor: Supervisor,
+  sessionId: string,
+  process: Process | undefined,
+  /** Absent for a public share, which reads no stored status. */
+  native: NativeSessionRef | undefined,
+  provider: ProviderName | undefined,
+): Promise<ProviderRuntimeStatus> {
+  const live =
+    supervisor.getProviderRuntimeStatusForSession?.(sessionId) ??
+    process?.getProviderRuntimeStatus();
+  if (live) return live;
+  if (!native || (process && process.state.type !== "idle")) return null;
+  if (provider === "codex") return readCodexHardwareKeyStatus(native);
+  if (provider === "antigravity")
+    return readAntigravityLatestTerminalStatus(native);
+  return null;
+}
+
+/** The session's provider children, and the session that created it. */
+async function readRelationshipFields(
+  c: SessionDetailContext,
+  deps: SessionDetailRouteDeps,
+  sessionId: string,
+  process: Process | undefined,
+  source: LoadedProviderSession["nativeSource"],
+  publicShare: boolean,
+): Promise<SessionDetailRead["relationshipFields"]> {
+  const providerChildren = projectProviderChildren(
+    await resolveProviderChildSessions(
+      source?.reader,
+      source?.nativeSessionId ?? sessionId,
+      "fresh",
+      deps.providerChildRelationships && source?.native
+        ? {
+            service: deps.providerChildRelationships,
+            native: source.native,
+            publicSessionId: sessionId,
+          }
+        : undefined,
+    ),
+    sessionId,
+    publicShare ? undefined : process,
+  );
+  return {
+    ...(providerChildren ? { providerChildren } : {}),
+    ...(publicShare
+      ? {}
+      : createdSessionParentField(
+          deps.providerChildRelationships,
+          principalFor(c),
+          sessionId,
+        )),
+  };
+}
+
+/** Session fields YA stores itself, over what the transcript recorded. */
+function storedSessionFields(
+  { deps, routing, sessionId }: SessionDetailRead,
+  metadata: SessionMetadata | undefined,
+  transcript?: Session,
+) {
+  return {
+    customTitle: metadata?.customTitle,
+    isArchived: metadata?.isArchived,
+    isStarred: metadata?.isStarred,
+    clearloop: deps.clearloopService?.getBadge(sessionId),
+    rewindRecordIds: routing.rewindRecordIdsFor(sessionId),
+    parentSessionId: metadata?.parentSessionId ?? transcript?.parentSessionId,
+    parentSessionKind:
+      metadata?.parentSessionKind ?? transcript?.parentSessionKind,
+    forkedFromSessionId:
+      metadata?.forkedFromSessionId ?? transcript?.forkedFromSessionId,
+    creationProvenance: metadata?.creationProvenance,
+    labels: metadata?.labels,
+    inboxVisibility: metadata?.inboxVisibility,
+    creation: creationStatusForSession(
+      deps.sessionMetadataService,
+      sessionId,
+      deps.signal,
+    ),
+    routerBinding: metadata?.routerBinding,
+    sandboxLevel: metadata?.sandboxLevel,
+    sandboxNetworkFirewall: metadata?.sandboxNetworkFirewall,
+    initialPrompt: metadata?.initialPrompt ?? transcript?.fullTitle,
+    ...nativeViewerFields(routing.storedIdentityFor(sessionId)?.native),
+    wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
+    promptSuggestionMode: metadata?.promptSuggestionMode,
+    recapAfterSeconds: metadata?.recapAfterSeconds,
+    workingProjectId: metadata?.workingProjectId,
+    transcriptProjectId: metadata?.transcriptProjectId,
+    transcriptDisplayObjects: metadata?.transcriptDisplayObjects,
+  };
+}
+
+/** How much of a share's full history is safe to capture, when asked. */
+function publicShareCaptureField(
+  query: SessionDetailQuery,
+  options: Parameters<typeof completedPublicShareMessageCount>[0],
+) {
+  if (!query.publicShare || !query.fullHistory) return {};
+  return {
+    publicShareCapture: {
+      completedMessageCount: completedPublicShareMessageCount(options),
+    },
+  };
+}
+
+function liveContextUsage(
+  { deps, routing, sessionId }: SessionDetailRead,
+  process: Process,
+  sdkMessages: ReturnType<Process["getMessageHistory"]>,
+) {
+  // Use process.contextWindow (captured from result messages) as primary source
+  const modelInfo = deps.modelInfoService;
+  const sdkContextWindow = process.contextWindow;
+  const storedNative = routing.storedIdentityFor(sessionId)?.native;
+  const liveAntigravityUsage =
+    process.provider === "antigravity" && storedNative
+      ? antigravityOwnerContextUsage(storedNative.storageScope, storedNative.id)
+      : undefined;
+  let contextWindowFor:
+    | Parameters<typeof extractContextUsageFromSDKMessages>[3]
+    | undefined;
+  if (sdkContextWindow) {
+    contextWindowFor = () => sdkContextWindow;
+  } else if (modelInfo) {
+    contextWindowFor = (model, provider) =>
+      modelInfo.getContextWindow(model, provider);
+  }
+  // (Durable recording happens at the observation point in Process via
+  // onContextWindowObserved, not as a side effect of this GET.)
+  return (
+    extractContextUsageFromSDKMessages(
+      sdkMessages,
+      process.resolvedModel,
+      process.provider,
+      contextWindowFor,
+    ) ?? liveAntigravityUsage
+  );
+}
+
+/** Answers from an owned process whose transcript does not exist yet. */
+async function liveSessionResponse(
+  read: SessionDetailRead,
+  process: Process,
+): Promise<Response> {
+  const { c, deps, query, sessionId, ownership, deferredMessages } = read;
+  const sdkMessages = process.getMessageHistory();
+  const transcriptSnapshotUpdatedAt =
+    process.lastProviderContentTime?.toISOString() ??
+    process.startedAt.toISOString();
+  const { messages: processMessages } = await projectLiveSessionMessages(
+    sdkMessages,
+    read.projectionContext(process.provider),
+    query.trimmedView ?? "full",
+  );
+  const contextUsage = liveContextUsage(read, process, sdkMessages);
+  // Get metadata even for new sessions (in case it was set before file was written)
+  const metadata = deps.sessionMetadataService?.getMetadata(sessionId);
+  // Read again: a recap may have landed while the messages were projected.
+  const { recapMessages, syntheticDoneMessages } = readRecapOverlays(
+    deps.sessionMetadataService,
+    sessionId,
+  );
+  const messages = mergeSessionOverlayMessages(
+    processMessages,
+    recapMessages,
+    syntheticDoneMessages,
+    read.overlays.localCommandMessages,
+  );
+  const lastSeenEntry = deps.notificationService?.getLastSeen(sessionId);
+  const updatedAt =
+    latestRecapMessage(recapMessages)?.timestamp ?? new Date().toISOString();
+  const shareCapture = publicShareCaptureField(query, {
+    messages,
+    process,
+    sourceIsExternal: false,
+    sourceUpdatedAt: updatedAt,
+    hasDurableHistory: false,
+  });
+  const hasUnread = deps.notificationService?.hasUnread(sessionId, updatedAt);
+  return c.json({
+    session: {
+      id: sessionId,
+      projectId: read.projects.workingProjectId,
+      title: null,
+      createdAt: new Date().toISOString(),
+      updatedAt,
+      messageCount: processMessages.length,
+      ownership,
+      nonHumanUserTurn: nonHumanUserTurnField(
+        deps.sessionMetadataService,
+        sessionId,
+      ),
+      ...storedSessionFields(read, metadata),
+      lastSeenAt: lastSeenEntry?.timestamp,
+      hasUnread,
+      provider: process.provider,
+      model: process.resolvedModel,
+      effectiveModelSettings: effectiveModelSettingsFromMetadata(metadata),
+      effectiveLaunchSettings: metadata?.effectiveLaunchSettings,
+      contextUsage,
+      ...read.relationshipFields,
+    },
+    ...(query.trimmedView ? { view: query.trimmedView } : {}),
+    messages,
+    transcriptSnapshotUpdatedAt,
+    ownership,
+    ...read.liveState,
+    ...shareCapture,
+    ...(deferredMessages.length > 0 ? { deferredMessages } : {}),
+  });
+}
+
+/** Answers for a session with neither a transcript nor an owned process. */
+async function missingSessionResponse(
+  read: SessionDetailRead,
+  requestProjectId: UrlProjectId,
+  resolvedIdentity: SessionIdentity | undefined,
+): Promise<Response> {
+  const { c, deps, routing, query, sessionId, projects } = read;
+  const saved = savedCreationResponse(
+    c,
+    deps,
+    projects,
+    query.trimmedView,
+    true,
+  );
+  if (saved) return saved;
+  const canonicalProjectId = resolvedIdentity
+    ? null
+    : await routing.getGrokNativeProjectId(sessionId, requestProjectId);
+  if (canonicalProjectId) {
+    return c.redirect(
+      routing.buildGrokNativeRedirectPath(
+        canonicalProjectId,
+        sessionId,
+        "",
+        c.req.url,
+      ),
+      307,
+    );
+  }
+  return c.json({ error: "Session not found" }, 404);
+}
+
+/** Adds YA's own rows, then re-cuts a catch-up anchored on one of them. */
+function overlaySessionRows(
+  session: Session,
+  { recapMessages, syntheticDoneMessages }: SessionOverlayRows,
+  query: SessionDetailQuery,
+  overlayAnchor: DurableSessionOverlayMessage | undefined,
+): { session: Session; anchorFound?: boolean } {
+  if (query.beforeMessageId)
+    return { session: applyRecapOverlayToSummary(session, recapMessages) };
+  const overlaid = applySessionOverlaysToSession(
+    session,
+    recapMessages,
+    syntheticDoneMessages,
+  );
+  if (!overlayAnchor || !query.afterMessageId) return { session: overlaid };
+  const sliced = sliceAfterDurableOverlayCursor({
+    messages: overlaid.messages,
+    overlay: overlayAnchor,
+    cursorId: query.afterMessageId,
+  });
+  return {
+    session: { ...overlaid, messages: sliced.messages },
+    anchorFound: sliced.found,
+  };
+}
+
+/**
+ * Override context usage with SDK-reported context window from live process.
+ * The reader uses hardcoded defaults; the process captures the real value at
+ * runtime. A live Antigravity owner already pairs each ACP `used` reading with
+ * its exact `size`. Durable recording happens at the observation point in
+ * Process via onContextWindowObserved; this only overrides the displayed value.
+ */
+function displayedContextUsage(
+  contextUsage: Session["contextUsage"],
+  process: Process | undefined,
+  native: NativeSessionRef | undefined,
+): Session["contextUsage"] {
+  const contextWindow = process?.contextWindow;
+  if (!contextWindow || !contextUsage) return contextUsage;
+  if (
+    process.provider === "antigravity" &&
+    native !== undefined &&
+    antigravityOwnerContextUsage(native.storageScope, native.id) !== undefined
+  )
+    return contextUsage;
+  return {
+    ...contextUsage,
+    percentage: Math.round((contextUsage.inputTokens / contextWindow) * 100),
+    contextWindow,
+  };
+}
+
+/** The transcript-backed read's inputs, with when each phase of it ended. */
+interface DurableSessionRead {
+  session: Session;
+  loadedSession: LoadedSession;
+  native: NativeSessionRef | undefined;
+  overlayCursor: DurableSessionOverlayMessage | undefined;
+  providerAfterMessageId: string | undefined;
+  incrementalAnchorFound: boolean;
+  normalizedMessageCount: number;
+  isExternal: boolean;
+  marks: Omit<
+    SessionDetailPhaseMarks,
+    "sliceEnd" | "augmentEnd" | "responseReady"
+  >;
+}
+
+async function durableSessionResponse(
+  read: SessionDetailRead,
+  durable: DurableSessionRead,
+): Promise<Response> {
+  const { c, deps, query, sessionId, process, overlays, ownership } = read;
+  const { loadedSession, overlayCursor } = durable;
+  const { afterMessageId, beforeMessageId, trimmedView } = query;
+  const projectId = read.projects.workingProjectId;
+
+  const metadata = deps.sessionMetadataService?.getMetadata(sessionId);
+  const lastSeenAt =
+    deps.notificationService?.getLastSeen(sessionId)?.timestamp;
+
+  const {
+    session: windowed,
+    paginationInfo,
+    overlayAnchor,
+  } = selectSessionDetailWindow({
+    session: durable.session,
+    loadedSession,
+    afterMessageId,
+    beforeMessageId,
+    effectiveTailCompactions: query.effectiveTailCompactions,
+    tailFrom: query.tailFrom,
+    requestedTailTurns: query.requestedTailTurns,
+    overlayCursor,
+    providerAfterMessageId: durable.providerAfterMessageId,
+    incrementalAnchorFound: durable.incrementalAnchorFound,
+  });
+  const sliceEnd = performance.now();
+
+  if (!query.publicShare) {
+    deps.onIssueWindow?.(
+      { sessionId: process?.sessionId ?? windowed.id, projectId },
+      windowed.messages,
+    );
+  }
+
+  const { messages, augmentDiagnostics, trim } =
+    await projectDurableSessionMessages(
+      windowed.messages,
+      read.projectionContext(windowed.provider),
+      trimmedView ?? "full",
+    );
+  // The overlay may advance `updatedAt`; hasUnreadProviderContent needs the
+  // pre-overlay timestamp.
+  const preRecapUpdatedAt = getEffectiveProviderUpdatedAt(
+    windowed.updatedAt,
+    process,
+  );
+  const { session, anchorFound } = overlaySessionRows(
+    {
+      ...windowed,
+      updatedAt: preRecapUpdatedAt,
+      messages: mergeSessionDetailRecords(messages, {
+        localCommandMessages: overlays.localCommandMessages,
+        interruptSources: metadata?.interruptSources,
+        hasOlderMessages: Boolean(
+          (afterMessageId && !overlayCursor) ||
+            paginationInfo?.hasOlderMessages ||
+            loadedSession.readWindow?.omittedPrefix,
+        ),
+        hasNewerMessages: Boolean(beforeMessageId),
+      }),
+    },
+    overlays,
+    query,
+    overlayAnchor,
+  );
+  const augmentEnd = performance.now();
+
+  const hasUnread = hasUnreadProviderContent(
+    deps.notificationService,
+    sessionId,
+    preRecapUpdatedAt,
+  );
+  const contextUsage = displayedContextUsage(
+    session.contextUsage,
+    process,
+    durable.native,
+  );
+
+  const marks = {
+    ...durable.marks,
+    sliceEnd,
+    augmentEnd,
+    responseReady: performance.now(),
+  };
+  const timings = sessionDetailTimings(marks, trim);
+  c.header(
+    "Server-Timing",
+    sessionDetailServerTiming(timings, augmentDiagnostics, trim),
+  );
+  warnAboutCostlySessionDetail({
+    query,
+    sessionId,
+    projectId,
+    transcriptProjectId: read.projects.transcriptProjectId,
+    process,
+    loadedSession,
+    session,
+    normalizedMessageCount: durable.normalizedMessageCount,
+    incrementalAnchorFound: anchorFound ?? durable.incrementalAnchorFound,
+    augmentDiagnostics,
+    trim,
+    timings,
+    totalMs: marks.responseReady - marks.requestStart,
+  });
+
+  const shareCapture = publicShareCaptureField(query, {
+    messages: session.messages,
+    process,
+    sourceIsExternal: durable.isExternal,
+    sourceUpdatedAt: session.updatedAt,
+    hasDurableHistory: true,
+  });
+  const { messages: _messages, ...sessionMetadata } = session;
+  return c.json({
+    session: {
+      ...sessionMetadata,
+      projectId,
+      nonHumanUserTurn: nonHumanUserTurnField(
+        deps.sessionMetadataService,
+        sessionId,
+      ),
+      ownership,
+      contextUsage,
+      ...storedSessionFields(read, metadata, session),
+      // Model comes from the session reader (extracted from JSONL)
+      model: session.model,
+      effectiveModelSettings: effectiveModelSettingsFromMetadata(metadata),
+      effectiveLaunchSettings: metadata?.effectiveLaunchSettings,
+      lastSeenAt,
+      hasUnread,
+      ...read.relationshipFields,
+    },
+    ...(trimmedView ? { view: trimmedView } : {}),
+    messages: session.messages,
+    ...(loadedSession.transcriptComplete === false
+      ? { transcriptComplete: false }
+      : {}),
+    transcriptSnapshotUpdatedAt: loadedSession.transcriptSnapshotUpdatedAt,
+    ownership,
+    ...read.liveState,
+    ...shareCapture,
+    ...(paginationInfo && { pagination: paginationInfo }),
+    ...(read.deferredMessages.length > 0
+      ? { deferredMessages: read.deferredMessages }
+      : {}),
+  });
+}
+
 /**
  * `GET /projects/:projectId/sessions/:sessionId`, the session-detail read,
  * with the provider-session loader only it uses. Registered at the route's
@@ -320,9 +917,6 @@ export function registerSessionDetailRoute(
   const {
     resolveSessionProjectRouting,
     buildSessionProjectRedirectPath,
-    getGrokNativeProjectId,
-    buildGrokNativeRedirectPath,
-    rewindRecordIdsFor,
     storedIdentityFor,
   } = routing;
   const loadProviderSession = createProviderSessionLoader(
@@ -340,72 +934,30 @@ export function registerSessionDetailRoute(
   //   ?fullHistory=1 - explicitly authorize selectors to inspect full history
   //   ?view=conversation - leave out what Conversation View hides
   const readSessionDetail = async (
-    c: Context<
-      Record<string, never>,
-      "/projects/:projectId/sessions/:sessionId"
-    >,
+    c: SessionDetailContext,
   ): Promise<Response> => {
-    const requestStartMs = performance.now();
+    const requestStart = performance.now();
     const projectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
-    const afterMessageId = c.req.query("afterMessageId");
-    const publicShare = c.req.query("publicShare") === "1";
+    const query = parseSessionDetailQuery(c);
+    const { afterMessageId, publicShare } = query;
     const resolveAbsoluteFilePaths = isLimitedRequest(c)
       ? undefined
       : deps.resolveAbsoluteFilePaths;
-    const fullHistory = c.req.query("fullHistory") === "1";
-    const fullHistoryReason = c.req.query("fullHistoryReason");
-    const tailCompactionsParam = c.req.query("tailCompactions");
-    const beforeMessageId = c.req.query("beforeMessageId");
-    const tailTurnsParam = c.req.query("tailTurns");
-    const tailFrom = c.req.query("tailFrom");
-    // A share has no server to fetch omitted bodies from, and a catch-up may
-    // replace messages the client already holds complete.
-    const trimmedView =
-      c.req.query("view") === "conversation" && !publicShare && !afterMessageId
-        ? ("conversation" as const)
-        : undefined;
-    const tailCompactions =
-      tailCompactionsParam !== undefined
-        ? Number.parseInt(tailCompactionsParam, 10)
-        : undefined;
-    const tailTurns =
-      tailTurnsParam !== undefined
-        ? Number.parseInt(tailTurnsParam, 10)
-        : undefined;
-    const requestedTailCompactions =
-      tailCompactions !== undefined &&
-      !Number.isNaN(tailCompactions) &&
-      tailCompactions > 0
-        ? tailCompactions
-        : undefined;
-    const requestedTailTurns =
-      tailTurns !== undefined && !Number.isNaN(tailTurns) && tailTurns > 0
-        ? tailTurns
-        : undefined;
-    const defaultedToCompactTail =
-      !fullHistory && !afterMessageId && requestedTailCompactions === undefined;
-    const unboundedRequestDefaultedToCompactTail =
-      defaultedToCompactTail && !tailFrom && requestedTailTurns === undefined;
-    const effectiveTailCompactions =
-      requestedTailCompactions ??
-      (defaultedToCompactTail
-        ? DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS
-        : undefined);
 
     // Validate projectId format at API boundary
     if (!isUrlProjectId(projectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const routing = await resolveSessionProjectRouting(
+    const projects = await resolveSessionProjectRouting(
       projectId as UrlProjectId,
       sessionId,
     );
-    if ("redirectProjectId" in routing) {
+    if ("redirectProjectId" in projects) {
       return c.redirect(
         buildSessionProjectRedirectPath(
-          routing.redirectProjectId,
+          projects.redirectProjectId,
           sessionId,
           "",
           c.req.url,
@@ -413,32 +965,15 @@ export function registerSessionDetailRoute(
         307,
       );
     }
-    if ("error" in routing) {
-      return c.json({ error: routing.error }, routing.status);
+    if ("error" in projects) {
+      return c.json({ error: projects.error }, projects.status);
     }
-    if (
-      routing.identityLookup.kind === "stored" &&
-      !routing.identityLookup.identity.native
-    ) {
-      const saved = savedCreationView(
-        deps.sessionMetadataService,
-        routing.identityLookup.identity,
-        routing.workingProjectId,
-        deps.signal,
-      );
-      if (saved)
-        return c.json({
-          ...saved,
-          messages: [],
-          transcriptSnapshotUpdatedAt: "",
-          ...(trimmedView ? { view: trimmedView } : {}),
-        });
+    const { identityLookup, workingProject } = projects;
+    if (identityLookup.kind === "stored" && !identityLookup.identity.native) {
+      const saved = savedCreationResponse(c, deps, projects, query.trimmedView);
+      if (saved) return saved;
     }
-    const project = routing.workingProject;
-    const effectiveProjectId = routing.workingProjectId;
-    const transcriptProject = routing.transcriptProject;
-    const transcriptProjectId = routing.transcriptProjectId;
-    const projectResolvedMs = performance.now();
+    const projectResolved = performance.now();
 
     // Check if session is actively owned by a process
     const process = deps.supervisor.getProcessForSession(sessionId);
@@ -452,30 +987,25 @@ export function registerSessionDetailRoute(
     const metadataProvider = savedSessionProvider(
       deps.sessionMetadataService,
       sessionId,
-      routing.identityLookup,
+      identityLookup,
     );
-    const recapMessages =
-      deps.sessionMetadataService?.getRecapMessages?.(sessionId) ?? [];
-    const syntheticDoneMessages =
-      deps.sessionMetadataService?.getSyntheticDoneMessages?.(sessionId) ?? [];
-    const localCommandMessages =
-      deps.sessionMetadataService?.getLocalCommandMessages?.(sessionId) ?? [];
+    const preferredProvider = metadataProvider ?? process?.provider;
+    const overlays = readSessionOverlays(
+      deps.sessionMetadataService,
+      sessionId,
+    );
     const overlayCursor = findDurableOverlayCursor(afterMessageId, [
-      ...recapMessages,
-      ...syntheticDoneMessages,
-      ...localCommandMessages,
+      ...overlays.recapMessages,
+      ...overlays.syntheticDoneMessages,
+      ...overlays.localCommandMessages,
     ]);
     const providerAfterMessageId = overlayCursor ? undefined : afterMessageId;
 
-    const {
-      session: loadedSession,
-      identity: resolvedIdentity,
-      nativeSource,
-    } = await loadProviderSession(
-      transcriptProject,
+    const loaded = await loadProviderSession(
+      projects.transcriptProject,
       sessionId,
-      transcriptProjectId,
-      metadataProvider ?? process?.provider,
+      projects.transcriptProjectId,
+      preferredProvider,
       providerAfterMessageId,
       {
         ...sessionStateReadOptions(
@@ -484,59 +1014,22 @@ export function registerSessionDetailRoute(
           wasEverOwned,
           deps.sessionMetadataService,
         ),
-        // A catch-up from a durable overlay's ID: a provider that pages its
-        // own log reads its newest window; others read as before.
-        ...(!fullHistory && overlayCursor
-          ? {
-              boundedCatchUp:
-                effectiveTailCompactions ??
-                DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
-            }
-          : {}),
-        ...(!fullHistory &&
-        ((!afterMessageId && effectiveTailCompactions !== undefined) ||
-          providerAfterMessageId)
-          ? {
-              tailCompactions:
-                effectiveTailCompactions ??
-                DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
-              ...(requestedTailTurns !== undefined && !tailFrom
-                ? { tailTurns: requestedTailTurns }
-                : {}),
-              ...(!afterMessageId && beforeMessageId
-                ? { beforeMessageId }
-                : {}),
-            }
-          : {}),
+        ...sessionDetailWindowReadOptions(
+          query,
+          overlayCursor,
+          providerAfterMessageId,
+        ),
       },
-      routing.identityLookup,
+      identityLookup,
     );
+    const { session: loadedSession, nativeSource } = loaded;
 
-    const readEndMs = performance.now();
-    const indexedHistoryRows =
-      loadedSession?.harnessHistorySource ??
-      loadedSession?.harnessHistoryRows?.deref();
-    if (
-      !publicShare &&
-      loadedSession &&
-      loadedSession.committedEntries !== undefined &&
-      loadedSession.transcriptSourceVersion !== undefined &&
-      (indexedHistoryRows ||
-        (!loadedSession.readWindow && !loadedSession.projectedMessages)) &&
-      resolvedIdentity &&
-      (loadedSession.data.provider === "claude" ||
-        loadedSession.data.provider === "claude-gateway" ||
-        loadedSession.data.provider === "claude-ollama")
-    )
-      deps.harnessRelationships?.observeTranscript(
-        {
-          sessionId: resolvedIdentity.sessionId,
-          provider: resolvedIdentity.provider,
-          projectPath: transcriptProject.path,
-        },
-        indexedHistoryRows ?? loadedSession.data.session.messages,
-        loadedSession.committedEntries,
-        loadedSession.transcriptSourceVersion,
+    const readEnd = performance.now();
+    if (!publicShare)
+      observeHarnessTranscript(
+        deps.harnessRelationships,
+        loaded,
+        projects.transcriptProject.path,
       );
 
     let session = loadedSession
@@ -544,17 +1037,17 @@ export function registerSessionDetailRoute(
           loadedSession,
           sessionId,
           deps.sessionMetadataService,
-          metadataProvider ?? process?.provider,
+          preferredProvider,
         )
       : null;
     if (session && !publicShare)
       confirmCreationFromHistory(
         deps.sessionMetadataService,
-        resolvedIdentity,
+        loaded.identity,
         session.messages,
       );
     const normalizedMessageCount = session?.messages.length ?? 0;
-    const normalizeEndMs = performance.now();
+    const normalizeEnd = performance.now();
     if (session && loadedSession)
       session = withTaskListSnapshots(session, loadedSession);
     let incrementalAnchorFound = loadedSession?.afterAnchor === "found";
@@ -582,49 +1075,36 @@ export function registerSessionDetailRoute(
     // This ensures clients get pending requests immediately without waiting for SSE
     const pendingInputRequest =
       process?.state.type === "waiting-input" ? process.state.request : null;
-    const providerRuntimeStatus =
-      deps.supervisor.getProviderRuntimeStatusForSession?.(sessionId) ??
-      process?.getProviderRuntimeStatus() ??
-      (!publicShare &&
-      nativeSource?.native &&
-      (!process || process.state.type === "idle")
-        ? session?.provider === "codex"
-          ? await readCodexHardwareKeyStatus(nativeSource.native)
-          : session?.provider === "antigravity"
-            ? await readAntigravityLatestTerminalStatus(nativeSource.native)
-            : null
-        : null);
+    const providerRuntimeStatus = await readProviderRuntimeStatus(
+      deps.supervisor,
+      sessionId,
+      process,
+      publicShare ? undefined : nativeSource?.native,
+      session?.provider,
+    );
 
     // Get available slash commands (for "/" button and typed slash menu)
     // The init message that normally carries these gets discarded from the SSE buffer
     // after ~30s, so we attach them to the REST response. Providers with known
     // native built-ins, such as Codex, can expose those while stopped.
-    const metadataStartMs = performance.now();
+    const metadataStart = performance.now();
     const slashCommands = await getSessionSlashCommands(
       process,
       process?.provider ??
         session?.provider ??
         metadataProvider ??
-        project.provider,
+        workingProject.provider,
       deps.sessionMetadataService?.getMetadata(sessionId),
       "recent",
     );
     const deferredMessages = sessionQueueSummaries(deps, sessionId, process);
-    const providerChildren = projectProviderChildren(
-      await resolveProviderChildSessions(
-        nativeSource?.reader,
-        nativeSource?.nativeSessionId ?? sessionId,
-        "fresh",
-        deps.providerChildRelationships && nativeSource?.native
-          ? {
-              service: deps.providerChildRelationships,
-              native: nativeSource.native,
-              publicSessionId: sessionId,
-            }
-          : undefined,
-      ),
+    const relationshipFields = await readRelationshipFields(
+      c,
+      deps,
       sessionId,
-      publicShare ? undefined : process,
+      process,
+      nativeSource,
+      publicShare,
     );
     const turnSenders = {
       sessionId,
@@ -632,495 +1112,59 @@ export function registerSessionDetailRoute(
       principal: principalFor(c),
       publicShare,
     };
-    const createdBy = publicShare
-      ? {}
-      : createdSessionParentField(
-          deps.providerChildRelationships,
-          principalFor(c),
-          sessionId,
-        );
+    const metadataMs = performance.now() - metadataStart;
 
-    const metadataMs = performance.now() - metadataStartMs;
-    const projectionContext = (
-      provider: ProviderName,
-    ): SessionDetailProjectionContext => ({
-      provider,
+    const read: SessionDetailRead = {
+      c,
+      deps,
+      routing,
+      query,
       sessionId,
-      projectId: effectiveProjectId,
-      projectPath: project.path,
-      publicShare,
-      turnSenders,
-      toolResultMediaStore: deps.toolResultMediaStore,
-      resolveAbsoluteFilePaths,
-      augmentDelayMs: deps.persistedAugmentDelayMs,
-    });
+      projects,
+      process,
+      overlays,
+      ownership,
+      liveState: { providerRuntimeStatus, pendingInputRequest, slashCommands },
+      deferredMessages,
+      relationshipFields,
+      projectionContext: (provider) => ({
+        provider,
+        sessionId,
+        projectId: projects.workingProjectId,
+        projectPath: workingProject.path,
+        publicShare,
+        turnSenders,
+        toolResultMediaStore: deps.toolResultMediaStore,
+        resolveAbsoluteFilePaths,
+        augmentDelayMs: deps.persistedAugmentDelayMs,
+      }),
+    };
 
     if (!session) {
       // Session file doesn't exist yet - only valid if we own the process
-      if (process) {
-        const sdkMessages = process.getMessageHistory();
-        const transcriptSnapshotUpdatedAt =
-          process.lastProviderContentTime?.toISOString() ??
-          process.startedAt.toISOString();
-        const { messages: processMessages } = await projectLiveSessionMessages(
-          sdkMessages,
-          projectionContext(process.provider),
-          trimmedView ? "conversation" : "full",
-        );
-        // Extract context usage from raw SDK messages (has usage field)
-        // Use process.contextWindow (captured from result messages) as primary source
-        const mis = deps.modelInfoService;
-        const sdkContextWindow = process.contextWindow;
-        const storedNative = storedIdentityFor(sessionId)?.native;
-        const liveAntigravityUsage =
-          process.provider === "antigravity" && storedNative
-            ? antigravityOwnerContextUsage(
-                storedNative.storageScope,
-                storedNative.id,
-              )
-            : undefined;
-        const contextUsage =
-          extractContextUsageFromSDKMessages(
-            sdkMessages,
-            process.resolvedModel,
-            process.provider,
-            sdkContextWindow
-              ? () => sdkContextWindow
-              : mis
-                ? (m, p) => mis.getContextWindow(m, p)
-                : undefined,
-          ) ?? liveAntigravityUsage;
-        // (Durable recording happens at the observation point in Process via
-        // onContextWindowObserved, not as a side effect of this GET.)
-        // Get metadata even for new sessions (in case it was set before file was written)
-        const metadata = deps.sessionMetadataService?.getMetadata(sessionId);
-        const recapMessages =
-          deps.sessionMetadataService?.getRecapMessages?.(sessionId) ?? [];
-        const syntheticDoneMessages =
-          deps.sessionMetadataService?.getSyntheticDoneMessages?.(sessionId) ??
-          [];
-        const visibleProcessMessages = mergeSessionOverlayMessages(
-          processMessages,
-          recapMessages,
-          syntheticDoneMessages,
-          localCommandMessages,
-        );
-        // Get notification data for new sessions too
-        const lastSeenEntry = deps.notificationService?.getLastSeen(sessionId);
-        const latestRecap = latestRecapMessage(recapMessages);
-        const newSessionUpdatedAt =
-          latestRecap?.timestamp ?? new Date().toISOString();
-        const publicShareCompletedMessageCount =
-          publicShare && fullHistory
-            ? completedPublicShareMessageCount({
-                messages: visibleProcessMessages,
-                process,
-                sourceIsExternal: false,
-                sourceUpdatedAt: newSessionUpdatedAt,
-                hasDurableHistory: false,
-              })
-            : undefined;
-        const hasUnread = deps.notificationService
-          ? deps.notificationService.hasUnread(sessionId, newSessionUpdatedAt)
-          : undefined;
-        return c.json({
-          session: {
-            id: sessionId,
-            projectId: effectiveProjectId,
-            title: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: newSessionUpdatedAt,
-            messageCount: processMessages.length,
-            ownership,
-            nonHumanUserTurn: nonHumanUserTurnField(
-              deps.sessionMetadataService,
-              sessionId,
-            ),
-            customTitle: metadata?.customTitle,
-            isArchived: metadata?.isArchived,
-            isStarred: metadata?.isStarred,
-            clearloop: deps.clearloopService?.getBadge(sessionId),
-            rewindRecordIds: rewindRecordIdsFor(sessionId),
-            parentSessionId: metadata?.parentSessionId,
-            parentSessionKind: metadata?.parentSessionKind,
-            forkedFromSessionId: metadata?.forkedFromSessionId,
-            creationProvenance: metadata?.creationProvenance,
-            labels: metadata?.labels,
-            inboxVisibility: metadata?.inboxVisibility,
-            creation: creationStatusForSession(
-              deps.sessionMetadataService,
-              sessionId,
-              deps.signal,
-            ),
-            routerBinding: metadata?.routerBinding,
-            sandboxLevel: metadata?.sandboxLevel,
-            sandboxNetworkFirewall: metadata?.sandboxNetworkFirewall,
-            initialPrompt: metadata?.initialPrompt,
-            ...nativeViewerFields(storedIdentityFor(sessionId)?.native),
-            wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
-            promptSuggestionMode: metadata?.promptSuggestionMode,
-            recapAfterSeconds: metadata?.recapAfterSeconds,
-            workingProjectId: metadata?.workingProjectId,
-            transcriptProjectId: metadata?.transcriptProjectId,
-            transcriptDisplayObjects: metadata?.transcriptDisplayObjects,
-            lastSeenAt: lastSeenEntry?.timestamp,
-            hasUnread,
-            provider: process.provider,
-            model: process.resolvedModel,
-            effectiveModelSettings:
-              effectiveModelSettingsFromMetadata(metadata),
-            effectiveLaunchSettings: metadata?.effectiveLaunchSettings,
-            contextUsage,
-            ...(providerChildren ? { providerChildren } : {}),
-            ...createdBy,
-          },
-          ...(trimmedView ? { view: trimmedView } : {}),
-          messages: visibleProcessMessages,
-          transcriptSnapshotUpdatedAt,
-          ownership,
-          providerRuntimeStatus,
-          pendingInputRequest,
-          slashCommands,
-          ...(publicShareCompletedMessageCount !== undefined
-            ? {
-                publicShareCapture: {
-                  completedMessageCount: publicShareCompletedMessageCount,
-                },
-              }
-            : {}),
-          ...(deferredMessages.length > 0 ? { deferredMessages } : {}),
-        });
-      }
-      if (routing.identityLookup.kind === "stored") {
-        const saved = savedCreationView(
-          deps.sessionMetadataService,
-          routing.identityLookup.identity,
-          routing.workingProjectId,
-          deps.signal,
-          true,
-        );
-        if (saved)
-          return c.json({
-            ...saved,
-            messages: [],
-            transcriptSnapshotUpdatedAt: "",
-            ...(trimmedView ? { view: trimmedView } : {}),
-          });
-      }
-      const canonicalProjectId = resolvedIdentity
-        ? null
-        : await getGrokNativeProjectId(sessionId, projectId as UrlProjectId);
-      if (canonicalProjectId) {
-        return c.redirect(
-          buildGrokNativeRedirectPath(
-            canonicalProjectId,
-            sessionId,
-            "",
-            c.req.url,
-          ),
-          307,
-        );
-      }
-      return c.json({ error: "Session not found" }, 404);
+      return process
+        ? liveSessionResponse(read, process)
+        : missingSessionResponse(read, projectId, loaded.identity);
     }
     if (!loadedSession) {
       throw new Error("Normalized session is missing its reader snapshot");
     }
-
-    // Get session metadata (custom title, archived, starred)
-    const metadata = deps.sessionMetadataService?.getMetadata(sessionId);
-
-    // Get notification data (lastSeenAt, hasUnread)
-    const lastSeenEntry = deps.notificationService?.getLastSeen(sessionId);
-    const lastSeenAt = lastSeenEntry?.timestamp;
-
-    const selectedWindow = selectSessionDetailWindow({
+    return durableSessionResponse(read, {
       session,
       loadedSession,
-      afterMessageId,
-      beforeMessageId,
-      effectiveTailCompactions,
-      tailFrom,
-      requestedTailTurns,
+      native: nativeSource?.native,
       overlayCursor,
       providerAfterMessageId,
       incrementalAnchorFound,
-    });
-    session = selectedWindow.session;
-    const { paginationInfo, overlayAnchor } = selectedWindow;
-    const sliceEndMs = performance.now();
-
-    if (!publicShare) {
-      deps.onIssueWindow?.(
-        {
-          sessionId: process?.sessionId ?? session.id,
-          projectId: effectiveProjectId,
-        },
-        session.messages,
-      );
-    }
-
-    const { messages, augmentDiagnostics, trim } =
-      await projectDurableSessionMessages(
-        session.messages,
-        projectionContext(session.provider),
-        trimmedView ? "conversation" : "full",
-      );
-    // The overlay reassigns `session` below; hasUnreadProviderContent needs
-    // the pre-overlay timestamp.
-    const preRecapUpdatedAt = getEffectiveProviderUpdatedAt(
-      session.updatedAt,
-      process,
-    );
-    session = {
-      ...session,
-      updatedAt: preRecapUpdatedAt,
-      messages: mergeSessionDetailRecords(messages, {
-        localCommandMessages,
-        interruptSources: metadata?.interruptSources,
-        hasOlderMessages: Boolean(
-          (afterMessageId && !overlayCursor) ||
-            paginationInfo?.hasOlderMessages ||
-            loadedSession.readWindow?.omittedPrefix,
-        ),
-        hasNewerMessages: Boolean(beforeMessageId),
-      }),
-    };
-    if (!beforeMessageId) {
-      session = applySessionOverlaysToSession(
-        session,
-        recapMessages,
-        syntheticDoneMessages,
-      );
-      if (overlayAnchor && afterMessageId) {
-        const sliced = sliceAfterDurableOverlayCursor({
-          messages: session.messages,
-          overlay: overlayAnchor,
-          cursorId: afterMessageId,
-        });
-        session = { ...session, messages: sliced.messages };
-        incrementalAnchorFound = sliced.found;
-      }
-    } else {
-      session = applyRecapOverlayToSummary(session, recapMessages);
-    }
-    const augmentEndMs = performance.now();
-
-    const hasUnread = hasUnreadProviderContent(
-      deps.notificationService,
-      sessionId,
-      preRecapUpdatedAt,
-    );
-
-    // Override context usage with SDK-reported context window from live process
-    // The reader uses hardcoded defaults; the process captures the real value at runtime.
-    // A live Antigravity owner already pairs each ACP `used` reading with its exact `size`.
-    let { contextUsage } = session;
-    const hasLiveAntigravityUsage =
-      process?.provider === "antigravity" &&
-      nativeSource?.native !== undefined &&
-      antigravityOwnerContextUsage(
-        nativeSource.native.storageScope,
-        nativeSource.native.id,
-      ) !== undefined;
-    if (process?.contextWindow && contextUsage && !hasLiveAntigravityUsage) {
-      const cw = process.contextWindow;
-      contextUsage = {
-        ...contextUsage,
-        percentage: Math.round((contextUsage.inputTokens / cw) * 100),
-        contextWindow: cw,
-      };
-      // Durable recording happens at the observation point in Process via
-      // onContextWindowObserved; this block only overrides the displayed value.
-    }
-
-    const { messages: _messages, ...sessionMetadata } = session;
-    const totalMs = performance.now() - requestStartMs;
-    const trimMs = trim?.durationMs ?? 0;
-    const detailTimings = {
-      augment: roundedMs(augmentEndMs - sliceEndMs - trimMs),
-      metadata: roundedMs(metadataMs),
-      normalize: roundedMs(normalizeEndMs - readEndMs),
-      project: roundedMs(projectResolvedMs - requestStartMs),
-      read: roundedMs(readEndMs - projectResolvedMs),
-      route: roundedMs(sliceEndMs - normalizeEndMs - metadataMs),
-      total: roundedMs(totalMs),
-      ...(trim ? { trim: roundedMs(trimMs) } : {}),
-    };
-    const loggedTimings = Object.fromEntries(
-      Object.entries(detailTimings).map(([name, duration]) => [
-        `${name}Ms`,
-        duration,
-      ]),
-    );
-    c.header(
-      "Server-Timing",
-      Object.entries(detailTimings)
-        .map(([name, duration]) => {
-          const description =
-            name === "augment" && augmentDiagnostics
-              ? `;desc="messages=${augmentDiagnostics.inputMessages} changed=${augmentDiagnostics.changedMessages} cache-hit=${augmentDiagnostics.cacheHits} cache-join=${augmentDiagnostics.cacheJoins} cache-miss=${augmentDiagnostics.cacheMisses}"`
-              : name === "trim" && trim
-                ? `;desc="trimmed=${trim.trimmedMessages}"`
-                : "";
-          return `ya-${name};dur=${duration}${description}`;
-        })
-        .join(", "),
-    );
-    if (
-      unboundedRequestDefaultedToCompactTail &&
-      normalizedMessageCount >= LARGE_FULL_HISTORY_MESSAGE_THRESHOLD
-    ) {
-      getLogger().warn(
-        {
-          beforeMessageId: beforeMessageId ?? null,
-          defaultTailCompactions: DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
-          event: "session_detail_unbounded_defaulted_to_tail",
-          normalizedMessageCount,
-          projectId: effectiveProjectId,
-          transcriptProjectId,
-          provider: session.provider,
-          publicShare,
-          returnedMessageCount: session.messages.length,
-          sessionId,
-          timings: loggedTimings,
-          totalMessageCount: session.messageCount,
-        },
-        "SESSION_DETAIL: defaulted unbounded request to compact tail",
-      );
-    }
-    if (
-      fullHistory &&
-      session.messages.length >= LARGE_FULL_HISTORY_MESSAGE_THRESHOLD
-    ) {
-      getLogger().warn(
-        {
-          event: "session_detail_full_history_large",
-          fullHistoryReason: fullHistoryReason ?? null,
-          normalizedMessageCount,
-          projectId: effectiveProjectId,
-          transcriptProjectId,
-          provider: session.provider,
-          publicShare,
-          returnedMessageCount: session.messages.length,
-          sessionId,
-          timings: loggedTimings,
-          totalMessageCount: session.messageCount,
-        },
-        "SESSION_DETAIL: large explicit full-history request",
-      );
-    }
-    if (totalMs >= SESSION_DETAIL_SLOW_LOG_MS) {
-      getLogger().warn(
-        {
-          afterMessageId: afterMessageId ?? null,
-          beforeMessageId: beforeMessageId ?? null,
-          event: "session_detail_slow",
-          defaultedToCompactTail,
-          fullHistory,
-          fullHistoryReason: fullHistoryReason ?? null,
-          incrementalAnchorFound: afterMessageId
-            ? incrementalAnchorFound
-            : null,
-          normalizedMessageCount,
-          owned: Boolean(process),
-          processState: process?.state.type ?? null,
-          projectId: effectiveProjectId,
-          transcriptProjectId,
-          provider: session.provider,
-          publicShare,
-          readMode: sessionDetailReadMode(loadedSession),
-          augmentDiagnostics: augmentDiagnostics ?? null,
-          returnedMessageCount: session.messages.length,
-          sessionId,
-          tailCompactions: effectiveTailCompactions ?? null,
-          tailTurns: requestedTailTurns ?? null,
-          ...(trim ? { trimmedMessageCount: trim.trimmedMessages } : {}),
-          timings: loggedTimings,
-          totalMessageCount: session.messageCount,
-        },
-        "SESSION_DETAIL: slow request",
-      );
-    }
-
-    const publicShareCompletedMessageCount =
-      publicShare && fullHistory
-        ? completedPublicShareMessageCount({
-            messages: session.messages,
-            process,
-            sourceIsExternal: isExternal,
-            sourceUpdatedAt: session.updatedAt,
-            hasDurableHistory: true,
-          })
-        : undefined;
-
-    return c.json({
-      session: {
-        ...sessionMetadata,
-        projectId: effectiveProjectId,
-        nonHumanUserTurn: nonHumanUserTurnField(
-          deps.sessionMetadataService,
-          sessionId,
-        ),
-        ownership,
-        contextUsage,
-        customTitle: metadata?.customTitle,
-        isArchived: metadata?.isArchived,
-        isStarred: metadata?.isStarred,
-        clearloop: deps.clearloopService?.getBadge(sessionId),
-        rewindRecordIds: rewindRecordIdsFor(sessionId),
-        parentSessionId: metadata?.parentSessionId ?? session.parentSessionId,
-        parentSessionKind:
-          metadata?.parentSessionKind ?? session.parentSessionKind,
-        forkedFromSessionId:
-          metadata?.forkedFromSessionId ?? session.forkedFromSessionId,
-        creationProvenance: metadata?.creationProvenance,
-        labels: metadata?.labels,
-        inboxVisibility: metadata?.inboxVisibility,
-        creation: creationStatusForSession(
-          deps.sessionMetadataService,
-          sessionId,
-          deps.signal,
-        ),
-        routerBinding: metadata?.routerBinding,
-        sandboxLevel: metadata?.sandboxLevel,
-        sandboxNetworkFirewall: metadata?.sandboxNetworkFirewall,
-        initialPrompt: metadata?.initialPrompt ?? session.fullTitle,
-        ...nativeViewerFields(storedIdentityFor(sessionId)?.native),
-        wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
-        promptSuggestionMode: metadata?.promptSuggestionMode,
-        recapAfterSeconds: metadata?.recapAfterSeconds,
-        workingProjectId: metadata?.workingProjectId,
-        transcriptProjectId: metadata?.transcriptProjectId,
-        transcriptDisplayObjects: metadata?.transcriptDisplayObjects,
-        // Model comes from the session reader (extracted from JSONL)
-        model: session.model,
-        effectiveModelSettings: effectiveModelSettingsFromMetadata(metadata),
-        effectiveLaunchSettings: metadata?.effectiveLaunchSettings,
-        lastSeenAt,
-        hasUnread,
-        ...(providerChildren ? { providerChildren } : {}),
-        ...createdBy,
+      normalizedMessageCount,
+      isExternal,
+      marks: {
+        requestStart,
+        projectResolved,
+        readEnd,
+        normalizeEnd,
+        metadataMs,
       },
-      ...(trimmedView ? { view: trimmedView } : {}),
-      messages: session.messages,
-      ...(loadedSession.transcriptComplete === false
-        ? { transcriptComplete: false }
-        : {}),
-      transcriptSnapshotUpdatedAt: loadedSession.transcriptSnapshotUpdatedAt,
-      ownership,
-      providerRuntimeStatus,
-      pendingInputRequest,
-      slashCommands,
-      ...(publicShareCompletedMessageCount !== undefined
-        ? {
-            publicShareCapture: {
-              completedMessageCount: publicShareCompletedMessageCount,
-            },
-          }
-        : {}),
-      ...(paginationInfo && { pagination: paginationInfo }),
-      ...(deferredMessages.length > 0 ? { deferredMessages } : {}),
     });
   };
   routes.get(
