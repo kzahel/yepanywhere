@@ -16,11 +16,9 @@ import {
   type FileAccessInfo,
   type FileAccessSettings,
 } from "../../api/fileAccess";
-import { FilterDropdown } from "../../components/FilterDropdown";
-import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
-import { Textarea, TextInput } from "../../components/ui/Field";
+import { TextInput } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { isConnectionImpactDeclined } from "../../api/connectionImpact";
 import { useOptionalAuth } from "../../contexts/AuthContext";
@@ -37,88 +35,103 @@ import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
 import { HideInSettingsSearch } from "./SettingsSearchContext";
 import { SettingsSection } from "./SettingsSection";
 import { useSettingsUndo } from "./SettingsUndoContext";
+import { FileAccessSettingsItem } from "./FileAccessSettingsItem";
+import {
+  cloneFileAccessSettings,
+  customFoldersDiffer,
+  fileAccessEquals,
+  type FileAccessForm,
+  fileAccessFormToSettings,
+  settingsToFileAccessForm,
+} from "./fileAccessForm";
+import { LocalAccessListenerFields } from "./LocalAccessListenerFields";
+import {
+  LocalAccessPasswordBlock,
+  type StagedPasswordAction,
+} from "./LocalAccessPasswordBlock";
+import { LocalAccessStatus } from "./LocalAccessStatus";
+import { LOCAL_PASSWORD_MIN_LENGTH } from "./localPasswordFeedback";
 import styles from "./LocalAccessSettings.module.css";
 
-/** File-access form state — `custom` is edited as newline-separated text. */
-interface FileAccessForm {
-  projects: boolean;
-  uploads: boolean;
-  temp: boolean;
-  home: boolean;
-  customText: string;
-}
+type ListenerBinding = NonNullable<
+  ReturnType<typeof useNetworkBinding>["binding"]
+>;
 
-function settingsToFileAccessForm(fa: FileAccessSettings): FileAccessForm {
+/** Which listener fields differ from the server, skipping command-line ones. */
+function listenerDraftChanges(
+  binding: ListenerBinding,
+  draft: {
+    localhostPort: string;
+    networkEnabled: boolean;
+    effectiveInterface: string;
+  },
+) {
+  const { localhost, network } = binding;
   return {
-    projects: fa.projects,
-    uploads: fa.uploads,
-    temp: fa.temp,
-    home: fa.home,
-    customText: fa.custom.join("\n"),
+    port:
+      !localhost.overriddenByCli &&
+      Number(draft.localhostPort) !== localhost.port,
+    network:
+      !network.overriddenByCli && draft.networkEnabled !== network.enabled,
+    interface:
+      !network.overriddenByCli &&
+      draft.networkEnabled &&
+      draft.effectiveInterface !== (network.host ?? ""),
   };
 }
 
-function fileAccessFormToSettings(form: FileAccessForm): FileAccessSettings {
-  return {
-    projects: form.projects,
-    uploads: form.uploads,
-    temp: form.temp,
-    home: form.home,
-    custom: form.customText
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean),
-  };
+function stagedPasswordAction(
+  authEnabled: boolean,
+  requirePassword: boolean,
+  password: string,
+): StagedPasswordAction {
+  if (!authEnabled) return requirePassword ? "enable" : null;
+  if (!requirePassword) return "disable";
+  return password.length > 0 ? "change" : null;
 }
 
-function fileAccessEquals(
-  a: FileAccessSettings,
-  b: FileAccessSettings,
-): boolean {
+/** The session's own logout: a cookie login or this Remote Access link. */
+function LocalAccessLogout({
+  auth,
+  remoteConnection,
+}: {
+  auth: ReturnType<typeof useOptionalAuth>;
+  remoteConnection: ReturnType<typeof useOptionalRemoteConnection>;
+}) {
+  const { t } = useI18n();
   return (
-    a.projects === b.projects &&
-    a.uploads === b.uploads &&
-    a.temp === b.temp &&
-    a.home === b.home &&
-    a.custom.length === b.custom.length &&
-    a.custom.every((value, index) => value === b.custom[index])
+    <>
+      {auth?.authEnabled && auth.isAuthenticated && (
+        <div className={rowsStyles.group} data-settings-group>
+          <SettingsItem
+            id="local-access-logout"
+            label={t("remoteAccessLogoutTitle")}
+            description={t("localAccessLogoutDescription")}
+          >
+            <Button variant="danger" onClick={auth.logout}>
+              {t("remoteAccessLogout")}
+            </Button>
+          </SettingsItem>
+        </div>
+      )}
+      {remoteConnection && (
+        <div className={rowsStyles.group} data-settings-group>
+          <SettingsItem
+            id="local-access-remote-logout"
+            label={t("remoteAccessLogoutTitle")}
+            description={t("localAccessRemoteLogoutDescription")}
+          >
+            <Button
+              variant="danger"
+              onClick={() => remoteConnection.disconnect()}
+            >
+              {t("remoteAccessLogout")}
+            </Button>
+          </SettingsItem>
+        </div>
+      )}
+    </>
   );
-}
-
-function cloneFileAccessSettings(
-  settings: FileAccessSettings,
-): FileAccessSettings {
-  return { ...settings, custom: [...settings.custom] };
-}
-
-/** Matches the server's `/api/auth/enable` and `/change-password` minimum. */
-const LOCAL_PASSWORD_MIN_LENGTH = 6;
-
-type PasswordFeedback =
-  | { kind: "short"; length: number }
-  | { kind: "mismatch" }
-  | { kind: "match" }
-  | null;
-
-/** Live feedback while a new password and its confirmation are typed. */
-function passwordFeedback(password: string, confirm: string): PasswordFeedback {
-  if (!password) return null;
-  if (password.length < LOCAL_PASSWORD_MIN_LENGTH) {
-    return { kind: "short", length: password.length };
-  }
-  if (!confirm) return null;
-  if (confirm === password) return { kind: "match" };
-  // A confirmation still being typed toward the password is not a mismatch yet.
-  if (confirm.length < password.length && password.startsWith(confirm)) {
-    return null;
-  }
-  return { kind: "mismatch" };
-}
-
-/** A custom line that grants whole-disk read, so the UI can flag it. */
-function isWholeDiskPath(line: string): boolean {
-  const trimmed = line.trim();
-  return trimmed === "/" || /^[A-Za-z]:[\\/]?$/.test(trimmed);
 }
 
 export function LocalAccessSettings() {
@@ -207,6 +220,8 @@ export function LocalAccessSettings() {
   const [passwordApplying, setPasswordApplying] = useState(false);
   const [localhostSaving, setLocalhostSaving] = useState(false);
   const [localhostError, setLocalhostError] = useState<string | null>(null);
+
+  const connectionApplying = isApplying || applying;
 
   // Fetch read-only file-access info (env-pin state + resolved hint paths).
   // Supported by both direct/cookie clients and relayed SecureConnection fetches.
@@ -329,29 +344,21 @@ export function LocalAccessSettings() {
   // Hidden or command-line-owned listener fields cannot create phantom edits.
   const effectiveInterface =
     selectedInterface === "custom" ? customIp.trim() : selectedInterface;
-  const portChanged =
-    !!binding &&
-    canChangeListeners &&
-    !binding.localhost.overriddenByCli &&
-    Number(localhostPort) !== binding.localhost.port;
-  const networkChanged =
-    !!binding &&
-    canChangeListeners &&
-    !binding.network.overriddenByCli &&
-    networkEnabled !== binding.network.enabled;
-  const interfaceChanged =
-    !!binding &&
-    canChangeListeners &&
-    !binding.network.overriddenByCli &&
-    networkEnabled &&
-    effectiveInterface !== (binding.network.host ?? "");
+  const listenerChanges =
+    binding && canChangeListeners
+      ? listenerDraftChanges(binding, {
+          localhostPort,
+          networkEnabled,
+          effectiveInterface,
+        })
+      : null;
   const allowedHostsChanged =
     !!serverSettings &&
     allowedHostsValue !== (serverSettings.allowedHosts ?? "");
   const connectionChanges = [
-    portChanged && t("localAccessListeningPortTitle"),
-    networkChanged && t("localAccessNetworkTitle"),
-    interfaceChanged && t("localAccessInterfaceTitle"),
+    listenerChanges?.port && t("localAccessListeningPortTitle"),
+    listenerChanges?.network && t("localAccessNetworkTitle"),
+    listenerChanges?.interface && t("localAccessInterfaceTitle"),
     allowedHostsChanged && t("localAccessAllowedHostsTitle"),
   ]
     .filter(Boolean)
@@ -426,10 +433,7 @@ export function LocalAccessSettings() {
     !fileAccessEquals(serverFileAccess, baselineFileAccess);
   const customFoldersChanged =
     serverFileAccess !== null &&
-    (draftFileAccess.custom.length !== serverFileAccess.custom.length ||
-      draftFileAccess.custom.some(
-        (value, index) => value !== serverFileAccess.custom[index],
-      ));
+    customFoldersDiffer(draftFileAccess, serverFileAccess);
 
   // Discard only this form's unapplied connection edits. Never reverse a
   // successful rebind or touch independently saved settings/password drafts.
@@ -488,195 +492,12 @@ export function LocalAccessSettings() {
     undoLocalAccessChanges,
   );
 
-  const renderFileAccessSettings = () => {
-    const hasWholeDiskCustomPath = fileAccess.customText
-      .split("\n")
-      .some((line) => isWholeDiskPath(line));
-
-    return (
-      <SettingsItem
-        shared
-        label={t("fileAccessTitle")}
-        description={t("fileAccessDescription")}
-        keywords={[
-          t("fileAccessAllowedFoldersTitle"),
-          t("fileAccessProjects"),
-          t("fileAccessProjectsDescription"),
-          t("fileAccessUploads"),
-          t("fileAccessTemp"),
-          t("fileAccessHome"),
-          t("fileAccessHomeDescription"),
-          t("fileAccessCustomTitle"),
-          t("fileAccessCustomDescription"),
-        ]}
-        layout="custom"
-        className={styles.panel}
-        containerProps={{
-          role: "group",
-          "aria-labelledby": "file-access-settings-title",
-          "aria-describedby": "file-access-settings-description",
-        }}
-      >
-        <div className={styles.header}>
-          <strong id="file-access-settings-title">
-            {t("fileAccessTitle")}
-          </strong>
-          <p id="file-access-settings-description">
-            {t("fileAccessDescription")}
-          </p>
-        </div>
-
-        {fileAccessInfo?.envPinned ? (
-          <div className={styles.list}>
-            <div
-              className={`${styles.fileAccessSettingRow} ${styles.fileAccessSettingRowReadonly}`}
-            >
-              <div className={rowsStyles.itemInfo} data-settings-info>
-                <strong>{t("fileAccessAllowedFoldersTitle")}</strong>
-                <p>{t("fileAccessEnvPinnedHint")}</p>
-              </div>
-              <span>
-                {fileAccessInfo.envPaths.length > 0
-                  ? fileAccessInfo.envPaths.join(", ")
-                  : t("fileAccessNone")}{" "}
-                <span className={rowsStyles.hint}>
-                  {t("fileAccessSetViaEnv")}
-                </span>
-              </span>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className={styles.list}>
-              <div className={styles.fileAccessSettingRow}>
-                <div className={rowsStyles.itemInfo} data-settings-info>
-                  <strong>{t("fileAccessProjects")}</strong>
-                  <p>{t("fileAccessProjectsDescription")}</p>
-                </div>
-                <Switch
-                  aria-label={t("fileAccessProjects")}
-                  checked={fileAccess.projects}
-                  onCheckedChange={(checked) =>
-                    patchAndSaveFileAccess({ projects: checked })
-                  }
-                />
-              </div>
-              <div className={styles.fileAccessSettingRow}>
-                <div className={rowsStyles.itemInfo} data-settings-info>
-                  <strong>{t("fileAccessUploads")}</strong>
-                </div>
-                <Switch
-                  aria-label={t("fileAccessUploads")}
-                  checked={fileAccess.uploads}
-                  onCheckedChange={(checked) =>
-                    patchAndSaveFileAccess({ uploads: checked })
-                  }
-                />
-              </div>
-              <div className={styles.fileAccessSettingRow}>
-                <div className={rowsStyles.itemInfo} data-settings-info>
-                  <strong>{t("fileAccessTemp")}</strong>
-                  {fileAccessInfo && fileAccessInfo.tempPaths.length > 0 && (
-                    <p className={rowsStyles.hint}>
-                      {fileAccessInfo.tempPaths.join(", ")}
-                    </p>
-                  )}
-                </div>
-                <Switch
-                  aria-label={t("fileAccessTemp")}
-                  checked={fileAccess.temp}
-                  onCheckedChange={(checked) =>
-                    patchAndSaveFileAccess({ temp: checked })
-                  }
-                />
-              </div>
-              <div className={styles.fileAccessSettingRow}>
-                <div className={rowsStyles.itemInfo} data-settings-info>
-                  <strong>{t("fileAccessHome")}</strong>
-                  <p>{t("fileAccessHomeDescription")}</p>
-                </div>
-                {fileAccess.home && (
-                  <Badge tone="warning">{t("fileAccessHomeCaution")}</Badge>
-                )}
-                <Switch
-                  aria-label={t("fileAccessHome")}
-                  checked={fileAccess.home}
-                  onCheckedChange={(checked) =>
-                    patchAndSaveFileAccess({ home: checked })
-                  }
-                />
-              </div>
-              <div
-                className={`${styles.fileAccessSettingRow} ${styles.fileAccessSettingRowField}`}
-              >
-                <div className={rowsStyles.itemInfo} data-settings-info>
-                  <strong>{t("fileAccessCustomTitle")}</strong>
-                  <p>{t("fileAccessCustomDescription")}</p>
-                </div>
-                <div className={styles.customFoldersControls}>
-                  <Textarea
-                    className={styles.customFoldersInput}
-                    rows={3}
-                    aria-label={t("fileAccessCustomTitle")}
-                    aria-describedby={
-                      hasWholeDiskCustomPath ? wholeDiskWarningId : undefined
-                    }
-                    value={fileAccess.customText}
-                    placeholder={t("fileAccessCustomPlaceholder")}
-                    onChange={(e) =>
-                      setFileAccess((previous) => ({
-                        ...previous,
-                        customText: e.target.value,
-                      }))
-                    }
-                    onBlur={() => {
-                      if (customFoldersChanged) void saveFileAccess(fileAccess);
-                    }}
-                  />
-                  <Button
-                    variant="primary"
-                    className={styles.customFoldersButton}
-                    disabled={!customFoldersChanged || fileAccessSaving}
-                    onClick={() => void saveFileAccess(fileAccess)}
-                  >
-                    {fileAccessSaving && customFoldersChanged
-                      ? t("fileAccessCustomSaving")
-                      : customFoldersChanged
-                        ? t("fileAccessCustomSave")
-                        : t("fileAccessCustomSaved")}
-                  </Button>
-                </div>
-              </div>
-            </div>
-            {fileAccessError && <Banner tone="error">{fileAccessError}</Banner>}
-            {hasWholeDiskCustomPath && (
-              <Banner
-                id={wholeDiskWarningId}
-                tone="warning"
-                role="none"
-                compact
-              >
-                {t("fileAccessWholeDiskWarning")}
-              </Banner>
-            )}
-          </>
-        )}
-      </SettingsItem>
-    );
-  };
-
   // Only the password form may apply the staged password choice.
-  const enablingAuth =
-    localAuth.canManage && requirePassword && !localAuth.authEnabled;
-  const changingPassword =
-    localAuth.canManage &&
-    requirePassword &&
-    localAuth.authEnabled &&
-    authPassword.length > 0;
-  const disablingAuth =
-    localAuth.canManage && !requirePassword && localAuth.authEnabled;
+  const passwordAction = localAuth.canManage
+    ? stagedPasswordAction(localAuth.authEnabled, requirePassword, authPassword)
+    : null;
   const passwordChoiceError = (): string | null => {
-    if (!enablingAuth && !changingPassword) return null;
+    if (passwordAction !== "enable" && passwordAction !== "change") return null;
     if (authPassword.length < LOCAL_PASSWORD_MIN_LENGTH) {
       return t("localAccessErrorPasswordLength");
     }
@@ -695,9 +516,10 @@ export function LocalAccessSettings() {
     if (passwordApplying || isApplying || applying || !passwordChanged) return;
     setPasswordApplying(true);
     try {
-      if (enablingAuth) await localAuth.enableAuth(authPassword);
-      else if (changingPassword) await localAuth.changePassword(authPassword);
-      else if (disablingAuth) await localAuth.disableAuth();
+      if (passwordAction === "enable") await localAuth.enableAuth(authPassword);
+      else if (passwordAction === "change")
+        await localAuth.changePassword(authPassword);
+      else if (passwordAction === "disable") await localAuth.disableAuth();
       setAuthPassword("");
       setAuthPasswordConfirm("");
     } catch (err) {
@@ -807,91 +629,15 @@ export function LocalAccessSettings() {
     );
   }
 
-  const feedback = passwordFeedback(authPassword, authPasswordConfirm);
-  // Password and confirmation are one edit; neither field works on its own.
-  const passwordSearchTerms = [
-    t("localAccessRequirePasswordTitle"),
-    t("localAccessRequirePasswordDescription"),
-    t(
-      localAuth.authEnabled
-        ? "localAccessPasswordNewTitle"
-        : "localAccessPasswordTitle",
-    ),
-    t(
-      localAuth.authEnabled
-        ? "localAccessPasswordKeepCurrent"
-        : "localAccessPasswordMinLength",
-    ),
-    t("localAccessConfirmPasswordTitle"),
-  ];
-
   return (
     <SettingsSection description={t("localAccessDescription")}>
       {/* Current status */}
       <HideInSettingsSearch>
-        <div className={rowsStyles.group} data-settings-group>
-          <div className={rowsStyles.item}>
-            <div className={rowsStyles.itemInfo} data-settings-info>
-              <strong>{t("localAccessStatusTitle")}</strong>
-              <p>
-                {serverInfo
-                  ? (() => {
-                      const networkHost = binding?.network.host;
-                      const networkPort =
-                        binding?.network.port ?? serverInfo.port;
-                      const isAllInterfaces =
-                        networkHost === "0.0.0.0" || networkHost === "::";
-                      const samePort = networkPort === serverInfo.port;
-
-                      // If bound to all interfaces on same port, just show that
-                      if (
-                        binding?.network.enabled &&
-                        isAllInterfaces &&
-                        samePort
-                      ) {
-                        return (
-                          <>
-                            {t("localAccessListeningOn")}{" "}
-                            <code>
-                              {networkHost}:{networkPort}
-                            </code>
-                          </>
-                        );
-                      }
-
-                      // Otherwise show localhost, and optionally network
-                      return (
-                        <>
-                          {t("localAccessListeningOn")}{" "}
-                          <code>
-                            {serverInfo.host}:{serverInfo.port}
-                          </code>
-                          {binding?.network.enabled && networkHost && (
-                            <>
-                              {" "}
-                              {t("localAccessListeningAnd")}{" "}
-                              <code>
-                                {networkHost}:{networkPort}
-                              </code>
-                            </>
-                          )}
-                        </>
-                      );
-                    })()
-                  : t("localAccessUnableToFetch")}
-              </p>
-            </div>
-            {serverInfo?.localhostOnly && !binding?.network.enabled && (
-              <Badge tone="success">{t("localAccessBadgeLocalOnly")}</Badge>
-            )}
-            {(serverInfo?.boundToAllInterfaces || binding?.network.enabled) &&
-              !localAuth.authEnabled && (
-                <Badge tone="warning">
-                  {t("localAccessBadgeNetworkExposed")}
-                </Badge>
-              )}
-          </div>
-        </div>
+        <LocalAccessStatus
+          serverInfo={serverInfo}
+          binding={binding}
+          authEnabled={localAuth.authEnabled}
+        />
       </HideInSettingsSearch>
 
       <SettingsSection
@@ -915,131 +661,27 @@ export function LocalAccessSettings() {
       >
         <fieldset
           className={`${rowsStyles.group} ${styles.connectionFields}`}
-          disabled={isApplying || applying}
+          disabled={connectionApplying}
         >
           {binding && (
-            <>
-              <SettingsItem
-                label={t("localAccessListeningPortTitle")}
-                description={
-                  canChangeListeners
-                    ? t("localAccessListeningPortDescription")
-                    : t("localAccessListenersRemoteUpdateRequired")
-                }
-                after={
-                  portError && (
-                    <Banner id="local-access-port-error" tone="error">
-                      {t("localAccessErrorPortRange")}
-                    </Banner>
-                  )
-                }
-              >
-                {binding?.localhost.overriddenByCli ? (
-                  <span>
-                    {binding.localhost.port}{" "}
-                    <span className={rowsStyles.hint}>
-                      {t("localAccessSetViaPort")}
-                    </span>
-                  </span>
-                ) : (
-                  <TextInput
-                    type="number"
-                    className={styles.port}
-                    disabled={!canChangeListeners || isApplying || applying}
-                    invalid={portError}
-                    aria-describedby={
-                      portError ? "local-access-port-error" : undefined
-                    }
-                    value={localhostPort}
-                    onChange={(e) => {
-                      setLocalhostPort(e.target.value);
-                      setPortError(false);
-                    }}
-                    min={1}
-                    max={65535}
-                    autoComplete="off"
-                    aria-label={t("localAccessListeningPortTitle")}
-                  />
-                )}
-              </SettingsItem>
-
-              <SettingsItem
-                label={t("localAccessNetworkTitle")}
-                description={t("localAccessNetworkDescription")}
-              >
-                {binding?.network.overriddenByCli ? (
-                  <span>
-                    {binding.network.host}:{binding.network.port}{" "}
-                    <span className={rowsStyles.hint}>
-                      {t("localAccessSetViaHost")}
-                    </span>
-                  </span>
-                ) : (
-                  <Switch
-                    aria-label={t("localAccessNetworkTitle")}
-                    checked={networkEnabled}
-                    disabled={!canChangeListeners || isApplying || applying}
-                    onCheckedChange={(checked) => {
-                      setNetworkEnabled(checked);
-                    }}
-                  />
-                )}
-              </SettingsItem>
-            </>
+            <LocalAccessListenerFields
+              binding={binding}
+              canChange={canChangeListeners}
+              applying={connectionApplying}
+              localhostPort={localhostPort}
+              portError={portError}
+              networkEnabled={networkEnabled}
+              selectedInterface={selectedInterface}
+              customIp={customIp}
+              onPortChange={(port) => {
+                setLocalhostPort(port);
+                setPortError(false);
+              }}
+              onNetworkEnabledChange={setNetworkEnabled}
+              onInterfaceChange={setSelectedInterface}
+              onCustomIpChange={setCustomIp}
+            />
           )}
-
-          {networkEnabled &&
-            canChangeListeners &&
-            !binding?.network.overriddenByCli &&
-            binding && (
-              <SettingsItem
-                label={t("localAccessInterfaceTitle")}
-                description={t("localAccessInterfaceDescription")}
-              >
-                <FilterDropdown
-                  label={t("localAccessInterfaceTitle")}
-                  placeholder={t("localAccessInterfacePlaceholder")}
-                  multiSelect={false}
-                  align="right"
-                  options={[
-                    ...binding.interfaces.map((iface) => ({
-                      value: iface.address,
-                      label: iface.displayName,
-                    })),
-                    {
-                      value: "0.0.0.0",
-                      label: t("localAccessInterfaceAll"),
-                    },
-                    { value: "custom", label: t("localAccessInterfaceCustom") },
-                  ]}
-                  selected={selectedInterface ? [selectedInterface] : []}
-                  onChange={(values) => {
-                    const newInterface = values[0] ?? "";
-                    setSelectedInterface(newInterface);
-                  }}
-                />
-              </SettingsItem>
-            )}
-
-          {networkEnabled &&
-            canChangeListeners &&
-            !binding?.network.overriddenByCli &&
-            selectedInterface === "custom" && (
-              <SettingsItem
-                label={t("localAccessCustomIpTitle")}
-                description={t("localAccessCustomIpDescription")}
-                className={rowsStyles.itemInlineField}
-              >
-                <TextInput
-                  className={styles.inlineField}
-                  placeholder="192.168.1.100"
-                  aria-label={t("localAccessCustomIpTitle")}
-                  value={customIp}
-                  disabled={isApplying || applying}
-                  onChange={(e) => setCustomIp(e.target.value)}
-                />
-              </SettingsItem>
-            )}
 
           {/* Allowed Hosts — applies even on localhost (reverse proxy may use different hostname) */}
           <SettingsItem
@@ -1049,7 +691,7 @@ export function LocalAccessSettings() {
             <Switch
               aria-label={t("localAccessAllowAllHostsTitle")}
               checked={allowAllHostsToggle}
-              disabled={isApplying || applying}
+              disabled={connectionApplying}
               onCheckedChange={(checked) => {
                 setAllowAllHostsToggle(checked);
               }}
@@ -1066,7 +708,7 @@ export function LocalAccessSettings() {
                 placeholder={t("localAccessAllowedHostsPlaceholder")}
                 aria-label={t("localAccessAllowedHostsTitle")}
                 value={allowedHostsText}
-                disabled={isApplying || applying}
+                disabled={connectionApplying}
                 onChange={(e) => {
                   setAllowedHostsText(e.target.value);
                 }}
@@ -1077,7 +719,7 @@ export function LocalAccessSettings() {
             <p>{t("localAccessAllowedHostsHint")}</p>
           </HideInSettingsSearch>
         </fieldset>
-        {(connectionChanged || isApplying || applying) && (
+        {(connectionChanged || connectionApplying) && (
           <div className={styles.connectionActions}>
             <p role="status">
               {t("localAccessConnectionPending", {
@@ -1087,7 +729,7 @@ export function LocalAccessSettings() {
             {formError && <Banner tone="error">{formError}</Banner>}
             <div className={styles.actionButtons}>
               <Button
-                disabled={isApplying || applying}
+                disabled={connectionApplying}
                 onClick={resetConnectionFromServer}
               >
                 {t("localAccessDiscard")}
@@ -1095,10 +737,10 @@ export function LocalAccessSettings() {
               <Button
                 variant="primary"
                 type="submit"
-                busy={isApplying || applying}
+                busy={connectionApplying}
                 disabled={passwordApplying}
               >
-                {isApplying || applying
+                {connectionApplying
                   ? t("localAccessApplying")
                   : t("localAccessConnectionApply")}
               </Button>
@@ -1150,167 +792,30 @@ export function LocalAccessSettings() {
           {localAuth.canManage &&
             !localAuth.authDisabledByEnv &&
             (requirePassword || localAuth.authEnabled) && (
-              <div
-                className={`${rowsStyles.subsection} ${styles.passwordBlock}`}
-                data-local-access-password-block="true"
-              >
-                <Banner
-                  tone={
-                    requirePassword && localAuth.authEnabled
-                      ? "success"
-                      : "warning"
-                  }
-                  compact
-                  className={styles.passwordState}
-                >
-                  {!requirePassword
-                    ? t("localAccessPasswordDisableWarning")
-                    : localAuth.authEnabled
-                      ? t("localAccessPasswordActive")
-                      : t("localAccessPasswordPending")}
-                </Banner>
-                {requirePassword && (
-                  <>
-                    {/* Hidden username field to prevent Chrome from using port as username */}
-                    <HideInSettingsSearch>
-                      <TextInput
-                        name="username"
-                        autoComplete="username"
-                        style={{
-                          position: "absolute",
-                          visibility: "hidden",
-                          pointerEvents: "none",
-                        }}
-                        tabIndex={-1}
-                      />
-                    </HideInSettingsSearch>
-                    <SettingsItem
-                      keywords={passwordSearchTerms}
-                      label={
-                        localAuth.authEnabled
-                          ? t("localAccessPasswordNewTitle")
-                          : t("localAccessPasswordTitle")
-                      }
-                      description={
-                        localAuth.authEnabled
-                          ? t("localAccessPasswordKeepCurrent")
-                          : t("localAccessPasswordMinLength")
-                      }
-                      className={rowsStyles.itemInlineField}
-                    >
-                      <TextInput
-                        type="password"
-                        className={styles.inlineField}
-                        aria-label={
-                          localAuth.authEnabled
-                            ? t("localAccessPasswordNewTitle")
-                            : t("localAccessPasswordTitle")
-                        }
-                        value={authPassword}
-                        disabled={passwordApplying}
-                        onChange={(e) => {
-                          setAuthPassword(e.target.value);
-                          setPasswordError(null);
-                        }}
-                        autoComplete="new-password"
-                        placeholder={
-                          localAuth.authEnabled
-                            ? t("localAccessPasswordNewPlaceholder")
-                            : t("localAccessPasswordPlaceholder")
-                        }
-                      />
-                    </SettingsItem>
-                    {(enablingAuth || changingPassword) && (
-                      <SettingsItem
-                        keywords={passwordSearchTerms}
-                        label={t("localAccessConfirmPasswordTitle")}
-                        className={rowsStyles.itemInlineField}
-                      >
-                        <TextInput
-                          type="password"
-                          className={styles.inlineField}
-                          invalid={feedback?.kind === "mismatch"}
-                          aria-label={t("localAccessConfirmPasswordTitle")}
-                          aria-describedby="local-access-password-feedback"
-                          value={authPasswordConfirm}
-                          disabled={passwordApplying}
-                          onChange={(e) => {
-                            setAuthPasswordConfirm(e.target.value);
-                            setPasswordError(null);
-                          }}
-                          autoComplete="new-password"
-                          placeholder={t(
-                            "localAccessConfirmPasswordPlaceholder",
-                          )}
-                        />
-                      </SettingsItem>
-                    )}
-                  </>
-                )}
-                <div className={styles.passwordActions}>
-                  <p
-                    id="local-access-password-feedback"
-                    className={`${styles.passwordFeedback} ${
-                      passwordError || feedback?.kind === "mismatch"
-                        ? styles.passwordFeedbackBad
-                        : feedback?.kind === "match"
-                          ? styles.passwordFeedbackGood
-                          : ""
-                    }`}
-                    aria-live="polite"
-                    data-local-access-password-feedback={
-                      passwordError ? "error" : (feedback?.kind ?? "none")
-                    }
-                  >
-                    {passwordError ??
-                      (feedback?.kind === "short"
-                        ? t("localAccessPasswordTooShortCount", {
-                            count: feedback.length,
-                            min: LOCAL_PASSWORD_MIN_LENGTH,
-                          })
-                        : feedback?.kind === "mismatch"
-                          ? t("localAccessErrorPasswordMismatch")
-                          : feedback?.kind === "match"
-                            ? t("localAccessPasswordMatch")
-                            : "")}
-                  </p>
-                  {passwordChanged && (
-                    <Button
-                      disabled={passwordApplying}
-                      onClick={resetPasswordFromServer}
-                    >
-                      {t("localAccessDiscard")}
-                    </Button>
-                  )}
-                  {(enablingAuth || changingPassword || disablingAuth) && (
-                    <Button
-                      type="submit"
-                      busy={passwordApplying}
-                      variant={disablingAuth ? "danger" : "primary"}
-                      className={
-                        disablingAuth ? undefined : styles.passwordApply
-                      }
-                      disabled={
-                        passwordApplying ||
-                        isApplying ||
-                        applying ||
-                        (!disablingAuth && passwordChoiceError() !== null)
-                      }
-                    >
-                      {disablingAuth
-                        ? t("localAccessPasswordDisableAction")
-                        : enablingAuth
-                          ? t("localAccessPasswordEnableAction")
-                          : t("localAccessPasswordChangeAction")}
-                    </Button>
-                  )}
-                </div>
-                {!localAuth.authEnabled && requirePassword && (
-                  <p className={styles.passwordHint}>
-                    {t("localAccessPasswordResetHint")}
-                  </p>
-                )}
-              </div>
+              <LocalAccessPasswordBlock
+                authEnabled={localAuth.authEnabled}
+                required={requirePassword}
+                password={authPassword}
+                confirm={authPasswordConfirm}
+                action={passwordAction}
+                changed={passwordChanged}
+                applying={passwordApplying}
+                submitBlocked={
+                  connectionApplying ||
+                  (passwordAction !== "disable" &&
+                    passwordChoiceError() !== null)
+                }
+                error={passwordError}
+                onPasswordChange={(password) => {
+                  setAuthPassword(password);
+                  setPasswordError(null);
+                }}
+                onConfirmChange={(confirm) => {
+                  setAuthPasswordConfirm(confirm);
+                  setPasswordError(null);
+                }}
+                onDiscard={resetPasswordFromServer}
+              />
             )}
 
           {/* Allow Localhost Access - shown in desktop mode when password auth is off */}
@@ -1361,7 +866,19 @@ export function LocalAccessSettings() {
       </SettingsSection>
 
       <div className={rowsStyles.group} data-settings-group>
-        {renderFileAccessSettings()}
+        <FileAccessSettingsItem
+          form={fileAccess}
+          info={fileAccessInfo}
+          customChanged={customFoldersChanged}
+          saving={fileAccessSaving}
+          error={fileAccessError}
+          wholeDiskWarningId={wholeDiskWarningId}
+          onPatch={patchAndSaveFileAccess}
+          onCustomTextChange={(customText) =>
+            setFileAccess((previous) => ({ ...previous, customText }))
+          }
+          onSaveCustom={() => void saveFileAccess(fileAccess)}
+        />
       </div>
 
       {(supportsAgentApi ||
@@ -1402,36 +919,7 @@ export function LocalAccessSettings() {
         />
       </div>
 
-      {/* The session's own logout: a cookie login or this Remote Access link. */}
-      {auth?.authEnabled && auth.isAuthenticated && (
-        <div className={rowsStyles.group} data-settings-group>
-          <SettingsItem
-            id="local-access-logout"
-            label={t("remoteAccessLogoutTitle")}
-            description={t("localAccessLogoutDescription")}
-          >
-            <Button variant="danger" onClick={auth.logout}>
-              {t("remoteAccessLogout")}
-            </Button>
-          </SettingsItem>
-        </div>
-      )}
-      {remoteConnection && (
-        <div className={rowsStyles.group} data-settings-group>
-          <SettingsItem
-            id="local-access-remote-logout"
-            label={t("remoteAccessLogoutTitle")}
-            description={t("localAccessRemoteLogoutDescription")}
-          >
-            <Button
-              variant="danger"
-              onClick={() => remoteConnection.disconnect()}
-            >
-              {t("remoteAccessLogout")}
-            </Button>
-          </SettingsItem>
-        </div>
-      )}
+      <LocalAccessLogout auth={auth} remoteConnection={remoteConnection} />
     </SettingsSection>
   );
 }
