@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -10,8 +11,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { prepareBuiltClient } from "../../../../scripts/dev-built-client.mjs";
+
+const execFileAsync = promisify(execFile);
 
 let root;
 let builds;
@@ -107,20 +111,116 @@ it("rebuilds missing or altered output without trying to carry damaged assets", 
   );
 });
 
-it("rejects a source edit during build and leaves the incumbent reusable after retry", async () => {
+it("does not fail when an unrelated commit moves git describe during build", async () => {
+  const gitEnv = {
+    ...env,
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  await execFileAsync("git", ["init"], { cwd: root, env: gitEnv });
+  await mkdir(join(root, "gaps"), { recursive: true });
+  await writeFile(join(root, "gaps/note.md"), "first\n");
+  await execFileAsync("git", ["add", "gaps/note.md"], {
+    cwd: root,
+    env: gitEnv,
+  });
+  await execFileAsync("git", ["commit", "-m", "initial"], {
+    cwd: root,
+    env: gitEnv,
+  });
+
+  const beforeDescribe = (
+    await execFileAsync("git", ["describe", "--tags", "--always"], {
+      cwd: root,
+      env: gitEnv,
+    })
+  ).stdout.trim();
+
+  const built = await prepareBuiltClient(
+    root,
+    async (directory) => {
+      await build(directory);
+      await writeFile(join(root, "gaps/note.md"), "second\n");
+      await execFileAsync("git", ["add", "gaps/note.md"], {
+        cwd: root,
+        env: gitEnv,
+      });
+      await execFileAsync("git", ["commit", "-m", "unrelated gap update"], {
+        cwd: root,
+        env: gitEnv,
+      });
+    },
+    undefined,
+    gitEnv,
+  );
+
+  const afterDescribe = (
+    await execFileAsync("git", ["describe", "--tags", "--always"], {
+      cwd: root,
+      env: gitEnv,
+    })
+  ).stdout.trim();
+  expect(afterDescribe).not.toBe(beforeDescribe);
+  expect(builds).toBe(1);
+  expect(await readFile(join(built.directory, "index.html"), "utf8")).toBe(
+    "build 1",
+  );
+  expect(
+    await readdir(join(root, "node_modules/.cache/ya-client")),
+  ).toHaveLength(1);
+});
+
+it("retries once when a client input changes mid-build and succeeds if stable on retry", async () => {
   const first = await prepareBuiltClient(root, build, undefined, env);
   await writeFile(join(root, "packages/client/src/app.js"), "second");
+  let mutated = false;
+  const second = await prepareBuiltClient(
+    root,
+    async (directory) => {
+      await build(directory);
+      if (!mutated) {
+        mutated = true;
+        await writeFile(join(root, "packages/client/src/app.js"), "third");
+      }
+    },
+    first,
+    env,
+  );
+
+  expect(builds).toBe(3);
+  expect(await readFile(join(second.directory, "index.html"), "utf8")).toBe(
+    "build 3",
+  );
+  expect(
+    await readdir(join(root, "node_modules/.cache/ya-client")),
+  ).toHaveLength(2);
+  expect(await prepareBuiltClient(root, build, second, env)).toBe(second);
+});
+
+it("fails with changed paths on persistent mid-build edits and leaves the incumbent reusable", async () => {
+  const first = await prepareBuiltClient(root, build, undefined, env);
+  await writeFile(join(root, "packages/client/src/app.js"), "second");
+  let editCount = 0;
   await expect(
     prepareBuiltClient(
       root,
       async (directory) => {
         await build(directory);
-        await writeFile(join(root, "packages/client/src/app.js"), "third");
+        editCount += 1;
+        await writeFile(
+          join(root, "packages/client/src/app.js"),
+          `edit-${editCount}`,
+        );
       },
       first,
       env,
     ),
-  ).rejects.toThrow("inputs changed during build");
+  ).rejects.toThrow(
+    "Client build inputs changed during build (packages/client/src/app.js); retry reload",
+  );
+  expect(editCount).toBe(2);
   expect(
     await readdir(join(root, "node_modules/.cache/ya-client")),
   ).toHaveLength(1);
