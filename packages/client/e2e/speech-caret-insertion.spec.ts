@@ -579,7 +579,7 @@ for (const box of ["in-session", "new-session"] as const) {
       [...keys].map((_, index) => keys.slice(0, index + 1) + dictated),
     );
     expect(acks.every((ack) => ack.focused)).toBe(true);
-    expect(slowest, JSON.stringify(acks)).toBeLessThan(typingAckLimitMs);
+    expect(slowest, JSON.stringify(acks)).toBeLessThan(typingAckLimitMs());
 
     await emitInterim("spoken words final", true);
     await expect(textarea).toHaveValue(`${keys}${dictated} spoken words final`);
