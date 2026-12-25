@@ -5,8 +5,14 @@ import {
   type CodexSessionEntry,
   type SessionContentDiagnostic,
 } from "@yep-anywhere/shared";
-import { isCodexUserMessageEventEntry } from "./codex-user-turn-provenance.js";
-import { tagCodexEntrySourceByteOffset } from "./codex-message-identity.js";
+import {
+  isCodexUserMessageEventEntry,
+  isCodexUserResponseEntry,
+} from "./codex-user-turn-provenance.js";
+import {
+  codexRecordPosition,
+  tagCodexEntrySourceByteOffset,
+} from "./codex-message-identity.js";
 import { normalizeIssueEntries } from "./normalization.js";
 import type { VisibleMessageText } from "./message-text.js";
 import {
@@ -45,11 +51,6 @@ const decodeCodex = (value: unknown) =>
     typeof value === "object" &&
     parseCodexSessionEntry(value)) ||
   undefined;
-/** A Codex user message is identified together with the records after it. */
-const isCodexUserMessage = (entry: CodexSessionEntry) =>
-  entry.type === "response_item" &&
-  entry.payload.type === "message" &&
-  entry.payload.role === "user";
 
 /**
  * The visible-text projection over the append source, for issue references
@@ -86,7 +87,8 @@ export async function readIssueTextBatch(
       ? await readAppendSourceBatch<CodexSessionEntry>(segments, {
           ...source,
           decode: decodeCodex,
-          holdBack: isCodexUserMessage,
+          // A user message is identified together with the record after it.
+          holdBack: isCodexUserResponseEntry,
         })
       : await readAppendSourceBatch<ClaudeSessionEntry>(segments, {
           ...source,
@@ -106,9 +108,7 @@ export async function readIssueTextBatch(
       entries.push(
         tagCodexEntrySourceByteOffset(
           entry,
-          segments[record.segment]?.ordinal && "ordinal" in entry
-            ? Number(entry.ordinal)
-            : record.offset,
+          codexRecordPosition(entry, record.offset, segments[record.segment]),
         ),
       );
     } else {

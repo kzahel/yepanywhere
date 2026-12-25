@@ -912,7 +912,7 @@ export class CoreApi {
       input.signal,
     );
     return sessionScopeSchema.parse({
-      ...scopeOfFile(state === "pending" ? undefined : state),
+      ...scopeOfFile(state),
       sessionId: session.id,
       title: session.title,
       provider: session.provider,

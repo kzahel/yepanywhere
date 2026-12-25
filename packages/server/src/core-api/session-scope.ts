@@ -8,7 +8,7 @@ import { backingStoreSchema } from "./backing-store.js";
  * Contract: topics/http-api-v0.md#session-scope.
  */
 
-/** How long a call waits for a long first copy. */
+/** How long a call waits for the copy to be up to date. */
 export const SCOPE_WAIT_MS = 3_500;
 
 const userExcerptSchema = z.object({
@@ -26,11 +26,14 @@ export const sessionScopeSchema = z.object({
     .object({
       path: z.string(),
       bytes: z.number().int().min(0),
-      updatedAt: z.string(),
+      updatedAt: z
+        .string()
+        .nullable()
+        .describe("When it was last brought up to date. Null: not there yet."),
       complete: z
         .boolean()
         .describe(
-          "False while the copy is still being written or the transcript ends in an unfinished record. Ask again: it continues where it stopped.",
+          "False while the file is not there yet or is behind the transcript. Ask again: the writing goes on.",
         ),
       skippedRecords: z
         .boolean()
@@ -40,7 +43,7 @@ export const sessionScopeSchema = z.object({
     })
     .nullable()
     .describe(
-      "Text file on the owning server: everything the user and the agent said, in order, with one line for the tools between and each item's line number in the transcript. Null when this harness has none, or while a first copy waits its turn; use /conversation.",
+      "Text file on the owning server: everything the user and the agent said, in order, with one line for the tools between and each item's line number in the transcript. Null when this harness has none or it could not be written; use /conversation.",
     ),
   firstUserMessage: userExcerptSchema.nullable(),
   latestUserMessage: userExcerptSchema.nullable(),

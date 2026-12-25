@@ -1,7 +1,8 @@
-import type {
-  PiContentBlock,
-  PiMessage,
-  PiSessionEntry,
+import {
+  normalizePiTimestamp,
+  type PiContentBlock,
+  type PiMessage,
+  type PiSessionEntry,
 } from "@yep-anywhere/shared/pi-schema";
 import {
   piToolResultUuid,
@@ -18,6 +19,7 @@ import {
   formatAgentExcerpt,
   toolExcerpt,
 } from "./agent-excerpt.js";
+import { type VisibleMessageText, visibleMessageText } from "./message-text.js";
 
 export type PiTranscriptNode = Extract<
   PiSessionEntry,
@@ -205,6 +207,28 @@ export function piAssistantExtraText(message: PiAssistant) {
     return { type: "text", text: message.errorMessage } as const;
   }
   return undefined;
+}
+
+/** What a message entry says, under the ID its message has in YA. */
+export function piVisibleText(
+  entry: Extract<PiSessionEntry, { type: "message" }>,
+): VisibleMessageText | null {
+  const { message } = entry;
+  if (message?.role !== "user" && message?.role !== "assistant") return null;
+  const extra =
+    message.role === "assistant" ? piAssistantExtraText(message) : undefined;
+  const content = extra
+    ? [...(Array.isArray(message.content) ? message.content : []), extra]
+    : message.content;
+  return visibleMessageText({
+    type: message.role,
+    uuid: piMessageId(entry.id, message),
+    timestamp: normalizePiTimestamp(entry.timestamp, message.timestamp),
+    content:
+      message.role === "assistant" && !Array.isArray(content)
+        ? undefined
+        : content,
+  });
 }
 
 export function piAssistantExcerpt(

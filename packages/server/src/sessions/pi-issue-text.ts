@@ -1,8 +1,7 @@
 import { basename } from "node:path";
-import { normalizePiTimestamp } from "@yep-anywhere/shared/pi-schema";
 import type { IssueReadOptions, IssueTextBatch } from "./issue-text-reader.js";
-import { visibleMessageText, type VisibleMessageText } from "./message-text.js";
-import { piAssistantExtraText, piEntry, piMessageId } from "./pi-transcript.js";
+import type { VisibleMessageText } from "./message-text.js";
+import { piEntry, piVisibleText } from "./pi-transcript.js";
 import { readAppendSourceBatch } from "./transcript-append-source.js";
 
 /** Search physical native turns, preserving the display IDs of Pi's active branch. */
@@ -39,32 +38,15 @@ export async function readPiIssueTextBatch(
   const messages: VisibleMessageText[] = [];
   const anchors = [lastMessageId];
   for (const { entry } of batch.records) {
-    const message = entry.message;
-    if (message?.role === "user" || message?.role === "assistant") {
-      const extra =
-        message.role === "assistant"
-          ? piAssistantExtraText(message)
-          : undefined;
-      const content = extra
-        ? [...(Array.isArray(message.content) ? message.content : []), extra]
-        : message.content;
-      const visible = visibleMessageText({
-        type: message.role,
-        uuid: piMessageId(entry.id, message),
-        timestamp: normalizePiTimestamp(entry.timestamp, message.timestamp),
-        content:
-          message.role === "assistant" && !Array.isArray(content)
-            ? undefined
-            : content,
-      });
-      if (visible) {
-        // An effort retry saves the prompt again under the same YA UUID, and
-        // no other user message comes between the two copies.
-        const resent = message.role === "user" && visible.id === lastUserId;
-        messages.push(resent ? { ...visible, resent } : visible);
-        lastMessageId = visible.id;
-        if (message.role === "user") lastUserId = visible.id;
-      }
+    const visible = piVisibleText(entry);
+    if (visible) {
+      // An effort retry saves the prompt again under the same YA UUID, and
+      // no other user message comes between the two copies.
+      const typed = visible.role === "user";
+      const resent = typed && visible.id === lastUserId;
+      messages.push(resent ? { ...visible, resent } : visible);
+      lastMessageId = visible.id;
+      if (typed) lastUserId = visible.id;
     }
     anchors.push(lastMessageId);
   }

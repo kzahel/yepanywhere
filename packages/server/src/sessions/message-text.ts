@@ -45,9 +45,10 @@ export function visibleMessageText(message: {
         : "";
   if (
     !text ||
-    /^(?:# AGENTS\.md instructions|<environment_context>|<INSTRUCTIONS>)/.test(
-      text.trim(),
-    )
+    (message.type === "user" &&
+      /^(?:# AGENTS\.md instructions|<environment_context>|<INSTRUCTIONS>)/.test(
+        text.trim(),
+      ))
   )
     return null;
   return {

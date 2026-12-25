@@ -56,9 +56,9 @@ Codex and Pi) and the native transcript. The title and prompt tell sessions
 apart; the conversation file tells the boss their scope. It has
 [everything both sides said](http-api-v0.md#session-scope), with one line for
 the tools between and each item's line number in the transcript, where exact
-commands and output are. YA brings the listed files up to date as it sends the
-note. Later the boss does so with the scope read, and without a file it uses the
-conversation read. The boss then says in a line what it takes each scope to be,
+commands and output are. YA starts bringing the listed files up to date as it
+sends the note. For one that is not there yet, and later on, the boss calls the
+scope read; without a file it uses the conversation read. The boss then says in a line what it takes each scope to be,
 so the user can correct it before it sends anything. The latest reply is not in
 the note itself, because a note can wait long enough for it to be out of date.
 

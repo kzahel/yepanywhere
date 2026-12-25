@@ -68,7 +68,7 @@ const filesOf = (
   });
 async function refreshed(files: ConversationFiles) {
   const state = await files.refresh("s", 10_000);
-  if (!state || state === "pending") throw new Error("No file");
+  if (!state) throw new Error("No file");
   return state;
 }
 /** The file after its header. */
@@ -193,8 +193,11 @@ it("starts over when the transcript or the copy was changed", async () => {
   expect(await body(other)).toBe(`=== User ${time} L1 ===\nOther\n`);
   expect(other.firstUserMessage?.text).toBe("Other");
 
-  await appendFile(other.path, "someone's note");
-  expect(await body(await refreshed(files))).not.toContain("someone's note");
+  await writeFile(
+    other.path,
+    (await readFile(other.path, "utf8")).replace("Other", "Hello"),
+  );
+  expect(await body(await refreshed(files))).toContain("Other");
   await rm(other.path);
   expect(await body(await refreshed(files))).toContain("Other");
 });
@@ -207,7 +210,7 @@ it("leaves out what Yep Anywhere or a side chain said", async () => {
       row("user", '(42s ago, had seen: "Done (mostly)")\n\nShip it'),
       row(
         "user",
-        "[sent 2026-12-25T00:00:00Z]\n\nOne\n--------\n\n(12s later)\n\nTwo",
+        "[sent 2026-12-25T00:00:00Z]\n\nOne\n--------\n\n(12s later)\n\nTwo\n\n[sent 2026-12-25T00:00:12Z]",
       ),
       row("user", "(3 files) look wrong\n\nFix them"),
       row("user", "Explore the code", { isSidechain: true }),
@@ -215,6 +218,22 @@ it("leaves out what Yep Anywhere or a side chain said", async () => {
         isSidechain: true,
       }),
       row("user", "Status?", { uuid: "sent" }),
+      row("user", "<bash-input>git status</bash-input>"),
+      row(
+        "user",
+        "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>",
+      ),
+      json({
+        type: "attachment",
+        uuid: "side",
+        isSidechain: true,
+        attachment: {
+          type: "queued_command",
+          commandMode: "prompt",
+          prompt: "Side-chain prompt",
+        },
+      }),
+      prose("# AGENTS.md instructions\n\nA draft"),
     ].join(""),
   );
   const state = await refreshed(
@@ -236,8 +255,16 @@ Fix them
 
 === Session boss-1 ${time} L7 ===
 Status?
+
+=== User ${time} L8 ===
+! git status
+
+=== Agent ${time} L11 ===
+# AGENTS.md instructions
+
+A draft
 `);
-  expect(state.latestUserMessage?.text).toContain("Fix them");
+  expect(state.latestUserMessage?.text).toBe("! git status");
 });
 
 it("says when a record was skipped or is still being written", async () => {
@@ -377,7 +404,11 @@ it("lets a caller go while the writing continues for the next", async () => {
   const cancelled = files.refresh("s", 10_000, caller.signal);
   caller.abort(new Error("gone"));
   await expect(cancelled).rejects.toThrow("gone");
-  expect(await files.refresh("s", 1)).toBe("pending");
+  expect(await files.refresh("s", 1)).toMatchObject({
+    path: files.pathOf("s"),
+    updatedAt: null,
+    complete: false,
+  });
   const waiting = refreshed(files);
   open();
   expect(await body(await waiting)).toContain("First");
@@ -395,9 +426,123 @@ it("removes copies whose transcript is gone or that nobody asks for", async () =
   await expect(stat(copy)).rejects.toThrow("ENOENT");
 
   await refreshed(files);
+  // Asking again keeps a copy that has nothing new in it.
+  await utimes(copy, old, old);
+  await refreshed(files);
+  const note = join(dir, "conversations", "notes.md");
+  await writeFile(note, "Someone's own note\n");
+  await writeFile(`${copy}.part`, "left by a server that stopped");
+  await files.sweep();
+  await stat(copy);
+  await stat(note);
+  await expect(stat(`${copy}.part`)).rejects.toThrow("ENOENT");
   await rm(path);
   await files.sweep();
   await expect(stat(copy)).rejects.toThrow("ENOENT");
+});
+
+it("leaves the earlier copy whole until the new one is", async () => {
+  await writeFile(path, row("user", "First"));
+  const earlier = await refreshed(filesOf());
+  const before = await readFile(earlier.path, "utf8");
+  // A later server makes the copy again, and is slow to.
+  const claude = readerOf("claude");
+  let open!: () => void;
+  const held = new Promise<void>((done) => {
+    open = done;
+  });
+  let reads = 0;
+  const files = filesOf(async (query) => {
+    if (reads++) await held;
+    const batch = await claude(query);
+    return reads === 1 ? { ...batch, done: false } : batch;
+  });
+  await appendFile(path, row("user", "Second"));
+  const early = await files.refresh("s", 200);
+  expect(early).toMatchObject({ complete: false, path: earlier.path });
+  expect(early?.updatedAt).not.toBeNull();
+  expect(await readFile(earlier.path, "utf8")).toBe(before);
+  open();
+  const state = await refreshed(files);
+  expect(state.complete).toBe(true);
+  expect(await body(state)).toContain("Second");
+});
+
+it("says a copy is behind while its turn has not come", async () => {
+  await writeFile(path, row("user", "First"));
+  const claude = readerOf("claude");
+  let open!: () => void;
+  const held = new Promise<void>((done) => {
+    open = done;
+  });
+  const files = new ConversationFiles({
+    dataDir: dir,
+    reader: async (id) => {
+      if (id !== "s") await held;
+      return claude;
+    },
+  });
+  await refreshed(files);
+  await appendFile(path, row("user", "Second"));
+  files.refreshSoon(["a", "b"]);
+  expect(await files.refresh("s", 20)).toMatchObject({
+    complete: false,
+    latestUserMessage: { text: "First" },
+  });
+  open();
+  expect(await refreshed(files)).toMatchObject({
+    complete: true,
+    latestUserMessage: { text: "Second" },
+  });
+});
+
+it("starts over after a failure, with nothing lost", async () => {
+  await writeFile(path, row("user", "First"));
+  const claude = readerOf("claude");
+  let fail = false;
+  const files = filesOf(async (query) => {
+    const batch = await claude(query);
+    if (!fail) return batch;
+    fail = false;
+    // The rows are taken in, and then the next read fails.
+    return {
+      ...batch,
+      get done(): boolean {
+        throw new Error("disk full");
+      },
+    };
+  });
+  await refreshed(files);
+  await appendFile(path, row("user", "Second"));
+  fail = true;
+  expect(await files.refresh("s", 10_000)).toBeUndefined();
+  const text = await body(await refreshed(files));
+  expect(text.match(/=== User/g)).toHaveLength(2);
+  expect(text).toContain("Second");
+});
+
+it("shows a new Codex session's first message once, however it is read", async () => {
+  const codexRow = (type: string, payload: unknown) =>
+    json({ timestamp: at, type, payload });
+  const said = (text: string) =>
+    codexRow("response_item", {
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text }],
+    });
+  const files = filesOf(readerOf("codex"));
+  await writeFile(path, said("A context note") + said("Fix the relay"));
+  await refreshed(files);
+  const event = codexRow("event_msg", {
+    type: "user_message",
+    message: "Fix the relay",
+  });
+  await appendFile(path, event.slice(0, 30));
+  await refreshed(files);
+  await appendFile(path, event.slice(30));
+  const state = await refreshed(files);
+  expect(await body(state)).toBe(`=== User ${time} L2 ===\nFix the relay\n`);
+  expect(state.firstUserMessage?.text).toBe("Fix the relay");
 });
 
 it("has no file for a harness without a forward reader", async () => {

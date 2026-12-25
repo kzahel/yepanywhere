@@ -34,6 +34,17 @@ export function tagCodexEntrySourceByteOffset(
   return entry;
 }
 
+/** Where a record read forward stands: its ordinal in a fork, or its offset. */
+export function codexRecordPosition(
+  entry: CodexSessionEntry,
+  offset: number,
+  segment: { ordinal?: boolean } | undefined,
+): number {
+  return segment?.ordinal && "ordinal" in entry
+    ? Number(entry.ordinal)
+    : offset;
+}
+
 function tagCodexMessageSourceId(message: Message, sourceId: string): void {
   Object.defineProperty(message, CODEX_MESSAGE_SOURCE_ID, {
     configurable: false,

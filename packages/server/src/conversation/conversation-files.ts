@@ -3,6 +3,7 @@ import {
   mkdir,
   open,
   readdir,
+  rename,
   rm,
   stat,
 } from "node:fs/promises";
@@ -41,6 +42,7 @@ import { providerCatalogFamily } from "../sessions/provider-catalog-family.js";
 /** What YA puts before a queued message: its age, or when it was sent. */
 const SENT_STAMP =
   /(^|\n-{8}\n\n)(?:\((?:\d+s (?:ago|later)|had seen: ")[^\n]*\)\n\n|\[sent [^\]\n]+\]\n\n)+/g;
+const SENT_STAMP_AFTER = /\n\n\[sent [^\]\n]+\](?=\s*(?:\n-{8}\n|$))/g;
 
 /** The user's own words, or undefined for a row the harness or YA wrote. */
 function authoredText(text: string): string | undefined {
@@ -51,6 +53,7 @@ function authoredText(text: string): string | undefined {
     !isRealUserTurn(message) ||
     isTaskNotificationMessage(message) ||
     parseLocalCommandStdout(text) !== null ||
+    /^<bash-std(?:out|err)>/.test(text) ||
     /^\[Request interrupted by user[^\]]*\]$/.test(text.trim())
   )
     return undefined;
@@ -59,6 +62,8 @@ function authoredText(text: string): string | undefined {
   )
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
     .replace(SENT_STAMP, "$1")
+    .replace(SENT_STAMP_AFTER, "")
+    .replace(/^<bash-input>([\s\S]*)<\/bash-input>$/, "! $1")
     .trim();
   return typed && typed !== PROJECT_BOSS_START_TEXT ? typed : undefined;
 }
@@ -73,7 +78,8 @@ const EXCERPT_CHARS = 2_000;
 export interface ConversationFileState {
   path: string;
   bytes: number;
-  updatedAt: string;
+  /** When it was last brought up to date; null before the first time. */
+  updatedAt: string | null;
   firstUserMessage: UserExcerpt | null;
   latestUserMessage: UserExcerpt | null;
   /** All finished records are in the file, and none is being written. */
@@ -81,15 +87,13 @@ export interface ConversationFileState {
   skippedRecords: boolean;
 }
 
-type Tools = { segment: number; from: number; to: number; names: string[] };
+type Tools = { from: number; to: number; counts: Map<string, number> };
 type Senders = ReadonlyMap<string, string> | undefined;
 
 const when = (timestamp?: string) =>
   timestamp ? ` ${timestamp.replace(/\.\d+Z$/, "Z")}` : "";
 
-function toolLine({ from, to, names }: Tools): string {
-  const counts = new Map<string, number>();
-  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+function toolLine({ from, to, counts }: Tools): string {
   const listed = [...counts]
     .sort(([, a], [, b]) => b - a)
     .map(([name, count]) => `${count} ${name}`)
@@ -102,7 +106,9 @@ const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
 /** One session's file, continued from what the transcript has gained. */
 class ConversationFile {
   private cursor: string | undefined;
-  private updatedAt = new Date().toISOString();
+  /** False while a new copy is made; the reader still has the one before. */
+  private whole = false;
+  private modifiedMs = 0;
   /** Bytes that will not change; the tools still running follow them. */
   private settled = 0;
   private bytes = 0;
@@ -122,20 +128,16 @@ class ConversationFile {
 
   /** Someone else changed or removed the file. */
   async isStale(): Promise<boolean> {
-    if (this.cursor === undefined) return false;
-    const size = await stat(this.path).then(
-      (stats) => stats.size,
-      () => -1,
-    );
-    return size !== this.bytes;
+    const stats = await stat(this.path).catch(() => undefined);
+    return stats?.size !== this.bytes || stats.mtimeMs !== this.modifiedMs;
   }
 
   state(): ConversationFileState | undefined {
-    if (this.cursor === undefined) return undefined;
+    if (!this.whole) return undefined;
     return {
       path: this.path,
       bytes: this.bytes,
-      updatedAt: this.updatedAt,
+      updatedAt: new Date(this.modifiedMs).toISOString(),
       firstUserMessage: this.first,
       latestUserMessage: this.latest,
       complete: this.complete,
@@ -143,31 +145,44 @@ class ConversationFile {
     };
   }
 
-  /** Reads on to the transcript's end. */
+  /**
+   * Reads on to the transcript's end. A new copy is made beside the old one and
+   * then takes its place, so a reader never meets half of one. After an error
+   * this object no longer matches the file.
+   */
   async advance(
     read: (query: ConversationRowQuery) => Promise<ConversationRowBatch>,
     senders: Senders,
     signal: AbortSignal,
   ): Promise<void> {
+    const part = `${this.path}${PART}`;
     let file: FileHandle | undefined;
+    let batch: ConversationRowBatch;
     this.complete = false;
     try {
-      for (;;) {
-        const batch = await read({ cursor: this.cursor, signal });
-        if (!file || batch.restarted) {
-          const fresh = this.cursor === undefined || batch.restarted;
+      do {
+        batch = await read({ cursor: this.cursor, signal });
+        if (this.cursor === undefined || batch.restarted) {
           await file?.close();
           file = undefined;
-          file = await open(this.path, fresh ? "w" : "r+", 0o600);
-          if (fresh) this.reset();
+          this.whole = false;
+          await rm(part, { force: true });
+          file = await open(part, "wx", 0o600);
+          this.reset();
         }
+        file ??= await open(this.path, "r+");
         await this.write(file, batch, senders);
-        this.complete = batch.done && !batch.unfinished;
-        if (batch.done) return;
-      }
+      } while (!batch.done);
+      // The time says when it was last asked for, which keeps it.
+      const now = new Date();
+      await file.utimes(now, now);
+      this.modifiedMs = (await file.stat()).mtimeMs;
     } finally {
       await file?.close();
     }
+    if (!this.whole) await rename(part, this.path);
+    this.whole = true;
+    this.complete = !batch.unfinished;
   }
 
   private reset() {
@@ -188,11 +203,11 @@ class ConversationFile {
     const text = this.tools
       ? Buffer.concat([settled, Buffer.from(toolLine(this.tools))])
       : settled;
-    await file.write(text, 0, text.length, this.settled);
+    for (let at = 0; at < text.length; )
+      at += (await file.write(text, at, text.length - at, this.settled + at))
+        .bytesWritten;
     const bytes = this.settled + text.length;
     if (bytes < this.bytes) await file.truncate(bytes);
-    if (batch.rows.length || !this.settled)
-      this.updatedAt = new Date().toISOString();
     this.settled += settled.length;
     this.bytes = bytes;
     this.cursor = batch.cursor;
@@ -215,14 +230,10 @@ ${paths.length > 1 ? `\n>>> lines of ${paths[0]}, which this session continues\n
   ): string {
     if (row.kind === "tool" && row.segment === this.segment) {
       this.last = row.kind;
-      this.tools ??= {
-        segment: row.segment,
-        from: row.line,
-        to: row.line,
-        names: [],
-      };
+      this.tools ??= { from: row.line, to: row.line, counts: new Map() };
+      const { counts } = this.tools;
       this.tools.to = row.line;
-      this.tools.names.push(row.name);
+      counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
       return "";
     }
     const text = this.item(row, senders);
@@ -270,6 +281,7 @@ ${paths.length > 1 ? `\n>>> lines of ${paths[0]}, which this session continues\n
 }
 
 const TRANSCRIPT_LABEL = "transcript: ";
+const PART = ".part";
 /** A copy nobody has asked for in this long is made again when one does. */
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY_MS = 60 * 60 * 1000;
@@ -293,7 +305,7 @@ export class ConversationFiles {
   private readonly files = new Map<string, ConversationFile>();
   private readonly active = new Map<
     string,
-    Promise<ConversationFile | undefined>
+    Promise<ConversationFileState | undefined>
   >();
   private readonly reads = new BoundedAdmission({
     running: 2,
@@ -328,24 +340,19 @@ export class ConversationFiles {
 
   /** Brings files up to date in the background, for a reader told of them. */
   refreshSoon(sessionIds: readonly string[]): void {
-    for (const id of sessionIds)
-      void this.start(id).catch((error: unknown) =>
-        getLogger().warn(
-          { event: "conversation_file_failed", sessionId: id, error },
-          "CONVERSATION_FILE: could not be brought up to date",
-        ),
-      );
+    for (const id of sessionIds) void this.start(id);
   }
 
   /**
-   * Brings the file up to date. After `waitMs` it answers with what is written
-   * so far while the reading goes on. Undefined: this session has no file.
+   * Brings the file up to date. After `waitMs` it answers `complete: false`
+   * with the copy there is, if any, while the reading goes on. Undefined: this
+   * session has no file, or it could not be written.
    */
   async refresh(
     sessionId: string,
     waitMs: number,
     signal?: AbortSignal,
-  ): Promise<ConversationFileState | "pending" | undefined> {
+  ): Promise<ConversationFileState | undefined> {
     signal?.throwIfAborted();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stop: (() => void) | undefined;
@@ -356,21 +363,42 @@ export class ConversationFiles {
     });
     try {
       const done = await Promise.race([this.start(sessionId), waited]);
-      return done === "waited"
-        ? (this.files.get(sessionId)?.state() ?? "pending")
-        : done?.state();
+      return done === "waited" ? await this.behind(sessionId) : done;
     } finally {
       clearTimeout(timer);
       if (stop) signal?.removeEventListener("abort", stop);
     }
   }
 
-  private start(sessionId: string): Promise<ConversationFile | undefined> {
+  /** What there is while the file waits its turn or is being written. */
+  private async behind(sessionId: string): Promise<ConversationFileState> {
+    const held = this.files.get(sessionId)?.state();
+    if (held) return { ...held, complete: false };
+    const path = this.pathOf(sessionId);
+    const stats = await stat(path).catch(() => undefined);
+    return {
+      path,
+      bytes: stats?.size ?? 0,
+      updatedAt: stats?.mtime.toISOString() ?? null,
+      firstUserMessage: null,
+      latestUserMessage: null,
+      complete: false,
+      skippedRecords: false,
+    };
+  }
+
+  private start(sessionId: string): Promise<ConversationFileState | undefined> {
     let running = this.active.get(sessionId);
     if (!running) {
-      running = this.advance(sessionId).finally(() =>
-        this.active.delete(sessionId),
-      );
+      running = this.advance(sessionId)
+        .catch((error: unknown) => {
+          getLogger().warn(
+            { event: "conversation_file_failed", sessionId, error },
+            "CONVERSATION_FILE: could not be brought up to date",
+          );
+          return undefined;
+        })
+        .finally(() => this.active.delete(sessionId));
       this.active.set(sessionId, running);
     }
     return running;
@@ -378,36 +406,30 @@ export class ConversationFiles {
 
   private async advance(
     sessionId: string,
-  ): Promise<ConversationFile | undefined> {
+  ): Promise<ConversationFileState | undefined> {
     this.sweepWhenDue();
-    const signal = AbortSignal.timeout(REFRESH_LIMIT_MS);
-    const release = await this.reads.acquire("file", signal);
+    const release = await this.reads.acquire("file");
     if (typeof release === "string")
-      throw new Error("Too many conversation files are being written");
+      throw new Error("Too many conversation files are waiting");
     try {
+      const signal = AbortSignal.timeout(REFRESH_LIMIT_MS);
       const read = await this.deps.reader(sessionId, signal);
       const path = this.pathOf(sessionId);
+      let file = this.files.get(sessionId);
+      this.files.delete(sessionId);
       if (!read) {
-        this.files.delete(sessionId);
         await rm(path, { force: true });
         return undefined;
       }
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
-      let file = this.files.get(sessionId);
       if (!file || (await file.isStale()))
         file = new ConversationFile(path, `Session ${sessionId}`);
-      this.files.delete(sessionId);
+      // Held again only once it is written: after an error it starts over.
+      await file.advance(read, this.deps.senders?.(sessionId), signal);
       this.files.set(sessionId, file);
       if (this.files.size > RETAINED)
         this.files.delete(this.files.keys().next().value!);
-      try {
-        await file.advance(read, this.deps.senders?.(sessionId), signal);
-      } catch (error) {
-        // What was read stays readable; an incomplete write is not continued.
-        if (!signal.aborted) this.files.delete(sessionId);
-        throw error;
-      }
-      return file;
+      return file.state();
     } finally {
       release();
     }
@@ -428,9 +450,15 @@ export class ConversationFiles {
   async sweep(): Promise<void> {
     const names = await readdir(this.dir).catch(() => [] as string[]);
     for (const name of names) {
-      if (!name.endsWith(".md")) continue;
       const path = join(this.dir, name);
-      if (!(await isWanted(path))) await rm(path, { force: true });
+      const copy = name.endsWith(PART) ? path.slice(0, -PART.length) : path;
+      if (!copy.endsWith(".md")) continue;
+      // A part nobody is writing was left by a server that stopped.
+      if (copy === path && (await isWanted(path))) continue;
+      const writing = [...this.active.keys()].some(
+        (id) => this.pathOf(id) === copy,
+      );
+      if (!writing) await rm(path, { force: true });
     }
   }
 }
@@ -439,19 +467,16 @@ async function isWanted(path: string): Promise<boolean> {
   const file = await open(path, "r").catch(() => undefined);
   if (!file) return true;
   try {
-    if (Date.now() - (await file.stat()).mtimeMs > KEEP_MS) return false;
     const { buffer, bytesRead } = await file.read(Buffer.alloc(8192), 0, 8192);
-    const transcript = buffer
-      .subarray(0, bytesRead)
-      .toString("utf8")
-      .split("\n")
-      .find((line) => line.startsWith(TRANSCRIPT_LABEL))
-      ?.slice(TRANSCRIPT_LABEL.length);
-    if (!transcript) return false;
-    return await stat(transcript).then(
+    const label = buffer.toString("utf8", 0, bytesRead).split("\n")[1];
+    // Not a copy YA made, so not one to remove.
+    if (!label?.startsWith(TRANSCRIPT_LABEL)) return true;
+    const kept = await stat(label.slice(TRANSCRIPT_LABEL.length)).then(
       () => true,
       (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
     );
+    // Last and by path, so that a copy just made or updated shows its time.
+    return kept && Date.now() - (await stat(path)).mtimeMs <= KEEP_MS;
   } finally {
     await file.close();
   }

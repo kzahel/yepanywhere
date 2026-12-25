@@ -373,8 +373,8 @@ conversation in a text file. This call brings it up to date and says where it
 is, so the reader opens or searches the parts it wants, and nothing long is sent.
 
 - `conversationFile` has the `path`, `bytes`, `updatedAt` and two flags.
-  `complete: false` means the copy is still being written, or the transcript ends
-  in an unfinished record; asking again continues. `skippedRecords` means a
+  `complete: false` means the file is behind the transcript or not there yet, or
+  the transcript ends in an unfinished record; ask again. `skippedRecords` means a
   damaged record or one over 1 MiB was left out, nearly always tool output;
   asking again does not bring it back.
 - `firstUserMessage` and `latestUserMessage` are excerpts, enough to recognize
@@ -395,17 +395,20 @@ is, so the reader opens or searches the parts it wants, and nothing long is sent
   >>> lines of <path>                    a fork's parent, then its own file
   ```
 
-- What the harness or YA wrote is left out: context rows, notices, notes to a
+- What the harness or YA wrote in the user's place is left out: context rows, notices, notes to a
   boss, queue stamps and Claude's side chains. A message the user rewound can
-  still appear, and so can the reply to it. A message that is only an image has
-  no text.
+  still appear, and so can the reply to it. An error the harness reports as a
+  reply stays, because it says why a session stopped. A message that is only an
+  image has no text.
 - Claude, Codex and Pi sessions have a file. For another harness, or on a host
   whose disk the caller cannot read, use `/conversation`. `conversationFile` is
-  null there, and also while a first copy waits its turn behind others.
-- A call waits at most 3.5 seconds for a long first copy and then answers with
-  what is written; the writing goes on. Later calls add what the transcript
-  gained. The copy is made again after a server restart, a rewritten transcript,
-  or a change to the copy itself.
+  null there, and also when the file could not be written, which the server logs.
+- A call waits at most 3.5 seconds and then answers `complete: false` with the
+  copy there is; the writing goes on. Two files are written at a time and others
+  wait. Later calls add what the transcript gained. The copy is made again after
+  a server restart, a rewritten transcript, or a change to the copy itself. A new
+  copy takes the old one's place only when it is whole, so a reader never opens
+  half of one.
 - Files are at `{dataDir}/conversations/{session id}.md`, readable only by the
   account that runs YA. They are copies and can be deleted. YA removes one when its
   transcript is gone and when nobody has asked for it in 30 days; it checks when

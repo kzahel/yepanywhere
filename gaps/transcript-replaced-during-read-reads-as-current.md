@@ -9,4 +9,7 @@ their transcripts, so this needs an outside tool.
 
 Fix: compare the path's device and inode with the open file's after the batch.
 
+The same holds for the parent file of a fork: only the file the cursor stands in
+is checked, so a parent rewritten later is not noticed.
+
 Found 2026-12-25 by an independent review of the scope read.

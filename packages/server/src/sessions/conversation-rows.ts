@@ -13,18 +13,17 @@ import { convertClaudeMessage } from "./claude-message-conversion.js";
 import { convertCodexEntries } from "./codex-entry-normalization.js";
 import {
   CODEX_MESSAGE_SOURCE_BYTE_OFFSET,
+  codexRecordPosition,
   type MessageWithCodexSourceByteOffset,
   tagCodexEntrySourceByteOffset,
 } from "./codex-message-identity.js";
-import { isCodexUserMessageEventEntry } from "./codex-user-turn-provenance.js";
-import type { IssueReadSegment } from "./issue-text-reader.js";
-import { visibleMessageText } from "./message-text.js";
 import {
-  isPiCompaction,
-  piAssistantExtraText,
-  piEntry,
-  piMessageId,
-} from "./pi-transcript.js";
+  isCodexUserMessageEventEntry,
+  isCodexUserResponseEntry,
+} from "./codex-user-turn-provenance.js";
+import type { IssueReadSegment } from "./issue-text-reader.js";
+import { type VisibleMessageText, visibleMessageText } from "./message-text.js";
+import { isPiCompaction, piEntry, piVisibleText } from "./pi-transcript.js";
 import {
   type AppendSourceBatch,
   readAppendSourceBatch,
@@ -81,10 +80,11 @@ function decodeObject<T>(value: unknown): T {
 
 /** A message Claude took in mid-turn, as the user row it would have been. */
 function midTurnUserEntry(value: unknown): ClaudeSessionEntry | undefined {
-  const { type, uuid, timestamp, attachment } = value as {
+  const { type, uuid, timestamp, isSidechain, attachment } = value as {
     type?: unknown;
     uuid?: unknown;
     timestamp?: unknown;
+    isSidechain?: unknown;
     attachment?: Record<string, unknown>;
   };
   if (
@@ -97,23 +97,23 @@ function midTurnUserEntry(value: unknown): ClaudeSessionEntry | undefined {
     type: "user",
     uuid: attachment.source_uuid ?? uuid,
     timestamp,
+    isSidechain,
     message: { role: "user", content: attachment.prompt },
   } as ClaudeSessionEntry;
 }
 
+function textRows(
+  visible: VisibleMessageText | null,
+  place: Place,
+): ConversationRow[] {
+  if (!visible?.role || !visible.text.trim()) return [];
+  const { role, id, timestamp, text } = visible;
+  return [{ ...place, kind: "message", role, id, timestamp, text }];
+}
+
 /** The text of a normalized message, then the tools it calls. */
 function messageRows(message: Message, place: Place): ConversationRow[] {
-  const rows: ConversationRow[] = [];
-  const visible = visibleMessageText(message);
-  if (visible?.role && visible.text.trim())
-    rows.push({
-      ...place,
-      kind: "message",
-      role: visible.role,
-      id: visible.id,
-      timestamp: visible.timestamp,
-      text: visible.text,
-    });
+  const rows = textRows(visibleMessageText(message), place);
   const content = message.message?.content ?? message.content;
   if (Array.isArray(content))
     for (const block of content)
@@ -151,10 +151,7 @@ function codexRows(
   const places = new Map<number, Place & { entry: CodexSessionEntry }>();
   const entries = batch.records.map(({ entry, segment, offset, line }) => {
     // The identities these messages have wherever YA shows them.
-    const position =
-      segments[segment]?.ordinal && "ordinal" in entry
-        ? Number(entry.ordinal)
-        : offset;
+    const position = codexRecordPosition(entry, offset, segments[segment]);
     places.set(position, { segment, line: line ?? 0, entry });
     return tagCodexEntrySourceByteOffset(entry, position);
   });
@@ -193,23 +190,12 @@ function piRows(entry: PiSessionEntry, place: Place): ConversationRow[] {
       },
     ];
   if (entry.type !== "message") return [];
+  const rows = textRows(piVisibleText(entry), place);
   const { message } = entry;
-  if (message?.role !== "user" && message?.role !== "assistant") return [];
-  const extra =
-    message.role === "assistant" ? piAssistantExtraText(message) : undefined;
-  const blocks = Array.isArray(message.content) ? message.content : [];
-  const rows = messageRows(
-    {
-      type: message.role,
-      uuid: piMessageId(entry.id, message),
-      timestamp: normalizePiTimestamp(entry.timestamp, message.timestamp),
-      content: extra ? [...blocks, extra] : message.content,
-    } as Message,
-    place,
-  );
-  for (const block of blocks)
-    if (block?.type === "toolCall")
-      rows.push({ ...place, kind: "tool", name: block.name });
+  if (message?.role === "assistant" && Array.isArray(message.content))
+    for (const block of message.content)
+      if (block?.type === "toolCall")
+        rows.push({ ...place, kind: "tool", name: block.name });
   return rows;
 }
 
@@ -221,7 +207,7 @@ export async function readConversationRows(
   // Whether Codex has said which user rows are the user's own, then the source.
   const known = options.cursor?.startsWith("+") ?? false;
   const source = {
-    cursor: options.cursor?.slice(1),
+    cursor: options.cursor?.slice(1) || undefined,
     signal: options.signal,
   };
   const finish = (
@@ -243,14 +229,19 @@ export async function readConversationRows(
       decode: (value) =>
         parseCodexSessionEntry(decodeObject(value)) ?? undefined,
       // A user row is told from harness context by the record after it.
-      holdBack: (entry) =>
-        entry.type === "response_item" &&
-        entry.payload.type === "message" &&
-        entry.payload.role === "user",
+      holdBack: isCodexUserResponseEntry,
     });
     const userEvents =
       (known && !batch.reset) ||
       batch.records.some(({ entry }) => isCodexUserMessageEventEntry(entry));
+    // Rows returned before the first of these were taken for the user's.
+    if (userEvents && !known && source.cursor && !batch.reset) {
+      const again = await readConversationRows(provider, segments, {
+        ...options,
+        cursor: "+",
+      });
+      return { ...again, restarted: true };
+    }
     return finish(batch, codexRows(batch, segments, userEvents), userEvents);
   }
   const rowsOf =
