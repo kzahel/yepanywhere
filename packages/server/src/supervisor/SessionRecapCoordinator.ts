@@ -12,18 +12,16 @@ import {
   messageTimestampMs,
 } from "../sessions/recap-overlays.js";
 import type { SessionUpdatedEvent } from "../watcher/EventBus.js";
-import {
-  NATIVE_RECAP_FALLBACK_GRACE_MS,
-  type Process,
-  type RecapRequestResult,
-} from "./Process.js";
+import type { Process } from "./Process.js";
 import { forkSummarySource } from "./fork-summary-source.js";
 import type { ModelSettings } from "./model-settings.js";
 import type {
   SessionCopyOptions,
   SessionCopyResult,
 } from "./session-copy-types.js";
+import { NATIVE_RECAP_FALLBACK_GRACE_MS } from "./process-recaps.js";
 import type { SupervisorOptions } from "./supervisor-options.js";
+import type { RecapRequestResult } from "./types.js";
 import type { ProviderName } from "@yep-anywhere/shared";
 import { archiveHelperFork } from "./helper-fork-archive.js";
 

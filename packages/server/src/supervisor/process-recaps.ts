@@ -19,12 +19,10 @@ import type {
 } from "./process-lifecycle-state.js";
 import type { ProcessLiveTranscript } from "./process-live-transcript.js";
 import { recapSideModelOptions } from "./recap-side-model.js";
-import type { ProcessEvent } from "./types.js";
+import type { RecapRequestResult } from "./types.js";
 
-type RecapRequestResult = Extract<
-  ProcessEvent,
-  { type: "recap-result" }
->["result"];
+/** How long a provider's own recap may still win over a generated one. */
+export const NATIVE_RECAP_FALLBACK_GRACE_MS = 2_000;
 
 type RecentAssistantRecapEntry = {
   completedAtMs: number;
@@ -99,8 +97,6 @@ export class ProcessRecaps {
     private readonly session: RecapSession,
     private readonly lifecycle: ProcessLifecycleState,
     private readonly transcript: ProcessLiveTranscript,
-    /** How long a provider's own recap may still win over a generated one. */
-    private readonly nativeFallbackGraceMs: number,
     options: ProcessRecapOptions,
   ) {
     this._recapMode =
@@ -413,7 +409,7 @@ export class ProcessRecaps {
 
     const nativeRecap = await this.waitForNativeRecapSince(
       sinceMs,
-      provider.supportsNativeRecaps ? this.nativeFallbackGraceMs : 0,
+      provider.supportsNativeRecaps ? NATIVE_RECAP_FALLBACK_GRACE_MS : 0,
     );
     if (this.recapPausedUntilUserTurn) {
       return {

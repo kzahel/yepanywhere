@@ -104,18 +104,8 @@ import type {
   ProcessInfo,
   ProcessOptions,
   ProcessState,
+  RecapRequestResult,
 } from "./types.js";
-export const NATIVE_RECAP_FALLBACK_GRACE_MS = 2_000;
-
-export interface RecapRequestResult {
-  supported: boolean;
-  emitted: boolean;
-  reason?: string;
-  /** The recap text, when one was emitted or a native recap won. */
-  text?: string;
-  /** YA-owned message row to persist as a viewer-only overlay. */
-  syntheticMessage?: DurableRecapMessage;
-}
 
 /** Synchronous control-plane boundary; unconfirmed deltas do no store work. */
 export interface ManagedProcessIdentity {
@@ -322,7 +312,6 @@ export class Process {
       this,
       this.lifecycle,
       this.transcript,
-      NATIVE_RECAP_FALLBACK_GRACE_MS,
       options,
     );
     this.provider = options.provider;

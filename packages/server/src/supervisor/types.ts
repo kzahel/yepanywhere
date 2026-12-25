@@ -328,6 +328,16 @@ export interface ProcessAbortResult {
   verification: "pid" | "provider" | "iterator";
 }
 
+export interface RecapRequestResult {
+  supported: boolean;
+  emitted: boolean;
+  reason?: string;
+  /** The recap text, when one was emitted or a native recap won. */
+  text?: string;
+  /** YA-owned message row to persist as a viewer-only overlay. */
+  syntheticMessage?: DurableRecapMessage;
+}
+
 // Process events for subscribers
 export type ProcessEvent =
   | { type: "non-human-user-turn"; turn: NonHumanUserTurn }
@@ -396,13 +406,7 @@ export type ProcessEvent =
     }
   | {
       type: "recap-result";
-      result: {
-        supported: boolean;
-        emitted: boolean;
-        reason?: string;
-        text?: string;
-        syntheticMessage?: DurableRecapMessage;
-      };
+      result: RecapRequestResult;
     };
 
 // Process options
