@@ -48,6 +48,10 @@ test("narrow diff panes keep wrapping identity and controls separate", async ({
   const splitter = page
     .locator("[data-source-splitter=files] [data-source-splitter-edge=top]")
     .first();
+  // The pane shows a toolbar with no diff controls while it loads the diff, and
+  // replaces it when the diff arrives. Measure the one that stays.
+  await expect(page.locator("[data-diff-line]").first()).toBeVisible();
+  await expect(toolbar.locator("[data-diff-context-buttons]")).toBeVisible();
   await expect(toolbar).toBeVisible();
   await expect(title).toHaveText(fileName);
   await expect(splitter).toBeVisible();
