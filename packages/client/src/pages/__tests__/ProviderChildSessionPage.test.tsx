@@ -130,8 +130,15 @@ function renderPage({
   return { ...navigation, rerender: () => view.rerender(page()) };
 }
 
-function emitChildFileChange(path = "/native/sess-1/subagents/child-1.jsonl") {
-  act(() => {
+/**
+ * Emits a change and settles the read it causes, through the passive effects
+ * of the resulting commit. `findBy` alone resolves on the commit, when the page
+ * may not yet have dropped the subscriptions a settled child no longer needs.
+ */
+async function emitChildFileChange(
+  path = "/native/sess-1/subagents/child-1.jsonl",
+) {
+  await act(async () => {
     activityBus.emitLocal("file-change", {
       type: "file-change",
       provider: "claude",
@@ -290,17 +297,17 @@ describe("ProviderChildSessionPage", () => {
     expect(getAgentSession).toHaveBeenCalledTimes(1);
 
     // Another child's file does not concern this page.
-    emitChildFileChange("/native/sess-1/subagents/child-2.jsonl");
+    await emitChildFileChange("/native/sess-1/subagents/child-2.jsonl");
     expect(getAgentSession).toHaveBeenCalledTimes(1);
 
     const second = deferred<AgentSession>();
     getAgentSession.mockReturnValueOnce(second.promise);
-    emitChildFileChange();
+    await emitChildFileChange();
     await waitFor(() => expect(getAgentSession).toHaveBeenCalledTimes(2));
 
     // A burst while that read is in flight becomes exactly one follow-up.
-    emitChildFileChange();
-    emitChildFileChange();
+    await emitChildFileChange();
+    await emitChildFileChange();
     act(() => {
       activityBus.emitLocal("process-state-changed", {
         type: "process-state-changed",
@@ -328,7 +335,7 @@ describe("ProviderChildSessionPage", () => {
     expect(screen.queryByText("Running")).toBeNull();
 
     // Settled children stop listening.
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(getAgentSession).toHaveBeenCalledTimes(3);
   });
 
@@ -384,7 +391,7 @@ describe("ProviderChildSessionPage", () => {
     const first = deferred<AgentSession>();
     getAgentSession.mockReturnValueOnce(first.promise);
     renderPage();
-    emitChildFileChange();
+    await emitChildFileChange();
     getAgentSession.mockResolvedValueOnce(childSession());
     await act(async () => {
       first.resolve(childSession({ status: "running", messages: [] }));
@@ -423,10 +430,10 @@ describe("ProviderChildSessionPage", () => {
 
     // Ordinary watching is back until the new run ends.
     getAgentSession.mockResolvedValue(childSession({ status: "failed" }));
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(await screen.findByText("Failed")).toBeTruthy();
     expect(reads()).toBe(3);
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(reads()).toBe(3);
 
     // Without a live report, newer activity is what shows the next run.
@@ -458,13 +465,13 @@ describe("ProviderChildSessionPage", () => {
     getAgentSession.mockResolvedValue(
       childSession({ status: "running", messages: [] }),
     );
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(await screen.findByText("Running")).toBeTruthy();
     getAgentSession.mockResolvedValue(childSession({ status: "failed" }));
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(await screen.findByText("Failed")).toBeTruthy();
     expect(reads()).toBe(4);
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(reads()).toBe(4);
   });
 

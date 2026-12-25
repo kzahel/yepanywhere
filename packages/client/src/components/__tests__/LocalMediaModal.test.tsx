@@ -324,7 +324,8 @@ describe("LocalMediaModal loading transitions", () => {
     original.reject(new Error("Access denied"));
     expect(await screen.findByText("Access denied")).toBeTruthy();
     expect(dialog.querySelector("img")).toBeNull();
-    expect(live.size).toBe(0);
+    // Effect cleanup revokes the URL after the commit that drops the image.
+    await waitFor(() => expect(live.size).toBe(0));
   });
 
   it("releases a Markdown image once its last preview is removed", async () => {
