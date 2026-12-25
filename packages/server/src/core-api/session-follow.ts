@@ -5,6 +5,7 @@ import type { ProcessEvent } from "../supervisor/types.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
 import { CoreApiError } from "./errors.js";
 import type { SessionFollowQuery } from "./session-follow-contracts.js";
+import type { CoreApiSources } from "./sources.js";
 
 /** Matches conversation/follow's initial acquisition limit (<= 8s total request). */
 export const SESSION_FOLLOW_INITIAL_DEADLINE_MS = 4000;
@@ -124,6 +125,39 @@ export function createSessionStateSubscriber(deps: {
 
     return cleanup;
   };
+}
+
+/** Observe a session's state together with any launch or resume receipt it has. */
+export function subscribeSessionChanges(
+  sources: Pick<CoreApiSources, "commands" | "subscribeSession">,
+  sessionId: string,
+  onChange: () => void,
+): () => void {
+  const cleanups: Array<() => void> = [];
+  const releaseAll = () => {
+    for (const release of cleanups) {
+      try {
+        release();
+      } catch {
+        // Keep cleaning up remaining listeners.
+      }
+    }
+  };
+  try {
+    const unsubSession = sources.subscribeSession?.(sessionId, onChange);
+    if (unsubSession) cleanups.push(unsubSession);
+    const store = sources.commands?.store;
+    const launch = store?.launchingSession(sessionId);
+    if (store && launch)
+      cleanups.push(store.subscribe(launch.receipt.id, () => onChange()));
+    const resuming = store?.resumingSession(sessionId);
+    if (store && resuming)
+      cleanups.push(store.subscribe(resuming.id, () => onChange()));
+  } catch (error) {
+    releaseAll();
+    throw error;
+  }
+  return releaseAll;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { levelFor } from "../auth/limitedUserPolicy.js";
 import type { Principal } from "../auth/principal.js";
 import type { ApiCreator } from "./command-contracts.js";
 import type { Operation } from "./contracts.js";
@@ -48,4 +49,25 @@ export function peerCreator(caller: PeerPrincipal): ApiCreator {
       sessionAttribution: "source-attested",
     },
   };
+}
+
+/** The creator a peer's credential proves; other callers are named by launch. */
+export function authenticatedCreator(
+  caller: ApiPrincipal,
+): ApiCreator | undefined {
+  return caller.kind === "peer" ? peerCreator(caller) : undefined;
+}
+
+export function projectVisible(caller: ApiPrincipal, projectId: string) {
+  if (caller.kind === "superuser") return true;
+  return caller.kind === "peer"
+    ? peerProject(caller, projectId)
+    : levelFor(caller.grants, projectId) !== "none";
+}
+
+/** Ends a peer's wait when its credential does, not only its request. */
+export function callerSignal(caller: ApiPrincipal, signal?: AbortSignal) {
+  return caller.kind === "peer"
+    ? AbortSignal.any([caller.signal, ...(signal ? [signal] : [])])
+    : signal;
 }
