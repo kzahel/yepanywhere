@@ -21,7 +21,11 @@ import type {
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import type {
   RenderItem,
+  SystemItem,
+  TaskNotificationItem,
+  TextItem,
   ToolCallItem,
+  UserPromptItem,
 } from "@yep-anywhere/shared/transcript/items";
 import { getCommandResultMeta } from "@yep-anywhere/shared/transcript/shellToolOutput";
 
@@ -231,68 +235,54 @@ export interface GroupedConversation {
   byteLimitedMessageIds: ReadonlySet<string>;
 }
 
-/** A data projection over existing semantic rows. No renderer or store. */
-export function groupConversation(
-  items: RenderItem[],
-  sources: Message[],
-  activity: ActivityState,
-  leadingUserId: string | null,
-  prefixIncomplete: boolean,
-  unmatchedResults: ReadonlySet<string>,
-): GroupedConversation {
-  const groups: Group[] = [];
-  let userId = leadingUserId;
-  let agent: Group | undefined;
-  const positions = new Map(
-    sources.map((source, index) => [getMessageId(source), index]),
-  );
-  const ensureAgent = (source: Message): Group => {
-    if (agent) return agent;
-    const id = getMessageId(source);
-    if (!id) throw new Error("Visible content has no stable source ID");
-    agent = group(
-      derivedId(userId ? "agent" : "orphan", userId ?? id),
-      "agent",
-      null,
-    );
-    // An unanchored agent response must never claim complete history.
-    agent.message.truncated =
-      !userId || (groups.length === 0 && prefixIncomplete);
-    agent.unavailable = !userId;
-    groups.push(agent);
-    return agent;
-  };
-  const finishAgent = (newUser = false) => {
-    if (agent) {
-      flushActivity(agent);
-      if (newUser && agent.active && !agent.terminal) {
-        agent.message.state = "interrupted";
-        agent.active = false;
-      }
-    }
-    agent = undefined;
-  };
+/**
+ * A source observation the compiler deliberately does not emit: a finished
+ * turn, or a block with no row. Its place is its source and block position.
+ */
+interface UncompiledObservation {
+  position: number;
+  blockIndex: number;
+  source: Message;
+  block?: ContentBlock;
+  terminal?: boolean;
+}
 
-  // The compiler deliberately does not emit completion metadata or unsupported
-  // assistant blocks. Merge those observations at their source/block positions.
-  type Extra = {
-    position: number;
-    blockIndex: number;
-    source: Message;
-    block?: ContentBlock;
-    terminal?: boolean;
-  };
-  const extras: Extra[] = [];
+function completesTurn(source: Message): boolean {
+  return (
+    source.type === "system" &&
+    (source.subtype === "turn_complete" ||
+      (source.subtype === "stop_hook_summary" &&
+        source.preventedContinuation === false))
+  );
+}
+
+function compilesToRow(block: ContentBlock): boolean {
+  switch (block.type) {
+    case "text":
+      return typeof block.text === "string";
+    case "tool_use":
+      return Boolean(block.id && block.name);
+    default:
+      return ["thinking", "redacted_thinking"].includes(block.type);
+  }
+}
+
+/** Observations in source order, ready to merge with the compiled rows. */
+function uncompiledObservations(
+  sources: Message[],
+  unmatchedResults: ReadonlySet<string>,
+): UncompiledObservation[] {
+  const observations: UncompiledObservation[] = [];
   sources.forEach((source, position) => {
-    if (
-      source.type === "system" &&
-      (source.subtype === "turn_complete" ||
-        (source.subtype === "stop_hook_summary" &&
-          source.preventedContinuation === false))
-    )
-      extras.push({ position, blockIndex: Infinity, source, terminal: true });
+    if (completesTurn(source))
+      observations.push({
+        position,
+        blockIndex: Infinity,
+        source,
+        terminal: true,
+      });
     if (unmatchedResults.has(getMessageId(source)))
-      extras.push({
+      observations.push({
         position,
         blockIndex: 0,
         source,
@@ -305,175 +295,283 @@ export function groupConversation(
       Array.isArray(content)
     )
       content.forEach((block, blockIndex) => {
-        if (
-          !["text", "thinking", "redacted_thinking", "tool_use"].includes(
-            block.type,
-          ) ||
-          (block.type === "text" && typeof block.text !== "string") ||
-          (block.type === "tool_use" && (!block.id || !block.name))
-        )
-          extras.push({ position, blockIndex, source, block });
+        if (!compilesToRow(block))
+          observations.push({ position, blockIndex, source, block });
       });
   });
-  let extraIndex = 0;
-  const applyExtra = (extra: Extra) => {
-    if (extra.terminal) {
-      if (agent) {
-        agent.terminal = true;
-        agent.active = false;
+  return observations;
+}
+
+/** Position of a row's block inside its source message's content. */
+function rowBlockIndex(item: RenderItem, source: Message): number {
+  if (item.type === "text" || item.type === "thinking")
+    return item.sourceBlockIndex;
+  const content = source.message?.content ?? source.content;
+  return item.type === "tool_call" && Array.isArray(content)
+    ? content.findIndex((block) => block.id === item.id)
+    : 0;
+}
+
+/** Rows that say nothing a reader needs in either participant's message. */
+function isSilentRow(item: RenderItem): boolean {
+  switch (item.type) {
+    // Scope boundaries are represented by coverage; setup is not a user input.
+    case "session_setup":
+      return true;
+    case "system":
+      return item.subtype === "compact_boundary";
+    case "task_notification":
+      return !["failed", "error"].includes(item.status?.toLowerCase() ?? "");
+    default:
+      return false;
+  }
+}
+
+function agentText(target: Group, item: TextItem, source: Message): void {
+  text(target, item.text, "markdown");
+  target.message.state =
+    item.abortedMidStream || source.isAbortedMidStream
+      ? "interrupted"
+      : "complete";
+  target.active = item.isStreaming === true || source._isStreaming === true;
+  target.terminal = false;
+}
+
+function systemRow(target: Group, item: SystemItem): void {
+  if (!["error", "warning", "turn_aborted"].includes(item.subtype)) {
+    text(target, item.content, "plain");
+    return;
+  }
+  flushActivity(target);
+  append(target, {
+    kind: "failure",
+    toolName: "Agent",
+    message: failureText(target, item.content) || "Agent interrupted",
+    exitCode: null,
+  });
+  if (item.subtype === "turn_aborted" || item.subtype === "error") {
+    target.message.state = "interrupted";
+    target.active = false;
+  }
+}
+
+function failedTask(target: Group, item: TaskNotificationItem): void {
+  flushActivity(target);
+  append(target, {
+    kind: "failure",
+    toolName: "Task",
+    message: failureText(target, item.summary ?? item.raw) || "Task failed",
+    exitCode: null,
+  });
+}
+
+/** Alternating user and agent groups, with at most one agent reply open. */
+class ConversationTurns {
+  readonly groups: Group[] = [];
+  private userId: string | null;
+  private readonly prefixIncomplete: boolean;
+  private agent: Group | undefined;
+
+  constructor(leadingUserId: string | null, prefixIncomplete: boolean) {
+    this.userId = leadingUserId;
+    this.prefixIncomplete = prefixIncomplete;
+  }
+
+  addRow(item: RenderItem, source: Message): void {
+    if (item.type === "user_prompt") {
+      this.startUser(item, source);
+      return;
+    }
+    if (isSilentRow(item)) return;
+    const target = this.ensureAgent(source);
+    if (item.type === "thinking") {
+      target.active ||= item.status === "streaming";
+      return;
+    }
+    target.message.createdAt ??= timestamp(source);
+    switch (item.type) {
+      case "text":
+        agentText(target, item, source);
+        break;
+      case "tool_call":
+        tool(target, item);
+        break;
+      case "system":
+        systemRow(target, item);
+        break;
+      case "task_notification":
+        failedTask(target, item);
+        break;
+      default:
+        unsupported(target, item.type);
+    }
+  }
+
+  addObservation({
+    source,
+    block,
+    blockIndex,
+    terminal,
+  }: UncompiledObservation): void {
+    if (terminal) {
+      if (this.agent) {
+        this.agent.terminal = true;
+        this.agent.active = false;
       }
       return;
     }
-    const target = ensureAgent(extra.source);
-    target.message.createdAt ??= timestamp(extra.source);
-    if (
-      extra.block &&
-      ["image", "input_image", "document"].includes(extra.block.type)
-    )
-      blocks(
-        target,
-        [extra.block],
-        `${getMessageId(extra.source)}:${extra.blockIndex}`,
-      );
-    else unsupported(target, extra.block?.type ?? "unknown");
-  };
+    const target = this.ensureAgent(source);
+    target.message.createdAt ??= timestamp(source);
+    if (block && ["image", "input_image", "document"].includes(block.type))
+      blocks(target, [block], `${getMessageId(source)}:${blockIndex}`);
+    else unsupported(target, block?.type ?? "unknown");
+  }
+
+  /** `runningSource` anchors a reply that runs without any row yet. */
+  finish(runningSource: Message | undefined): void {
+    if (!this.agent && this.userId && runningSource)
+      this.ensureAgent(runningSource);
+    this.closeAgent(false);
+  }
+
+  private startUser(item: UserPromptItem, source: Message): void {
+    this.closeAgent(true);
+    this.userId = item.id;
+    const prompt = group(item.id, "user", timestamp(source));
+    blocks(prompt, item.content, item.id);
+    this.groups.push(prompt);
+  }
+
+  private ensureAgent(source: Message): Group {
+    if (this.agent) return this.agent;
+    const id = getMessageId(source);
+    if (!id) throw new Error("Visible content has no stable source ID");
+    const agent = group(
+      derivedId(this.userId ? "agent" : "orphan", this.userId ?? id),
+      "agent",
+      null,
+    );
+    // An unanchored agent response must never claim complete history.
+    agent.message.truncated =
+      !this.userId || (this.groups.length === 0 && this.prefixIncomplete);
+    agent.unavailable = !this.userId;
+    this.agent = agent;
+    this.groups.push(agent);
+    return agent;
+  }
+
+  private closeAgent(supersededByUser: boolean): void {
+    const agent = this.agent;
+    this.agent = undefined;
+    if (!agent) return;
+    flushActivity(agent);
+    if (supersededByUser && agent.active && !agent.terminal) {
+      agent.message.state = "interrupted";
+      agent.active = false;
+    }
+  }
+}
+
+/** The state a reply settles on once every row is in. */
+function settleAgent(target: Group, running: boolean): void {
+  if (
+    target.message.state !== "interrupted" &&
+    !target.terminal &&
+    (target.active || running)
+  )
+    target.message.state = "growing";
+  if (target.message.state !== "growing" && target.pendingTools.length) {
+    target.message.truncated = true;
+    target.unavailable = true;
+    append(target, {
+      kind: "failure",
+      toolName: "Tool",
+      message: `${target.pendingTools.length} tool result(s) unavailable`,
+      exitCode: null,
+    });
+  }
+}
+
+/** Neither an empty message nor a dropped row goes unreported. */
+function noteAbsentContent(target: Group): void {
+  if (!target.message.content.length)
+    append(target, {
+      kind: "activity",
+      summary:
+        target.message.state === "growing" ? "Working" : "No visible response",
+      toolCount: 0,
+      failedToolCount: 0,
+    });
+  if (target.dropped)
+    target.message.content.push(
+      target.droppedFailure
+        ? {
+            kind: "failure",
+            toolName: "Transcript",
+            message: "Additional content, including failures, omitted",
+            exitCode: null,
+          }
+        : {
+            kind: "text",
+            format: "plain",
+            text: "Additional content omitted",
+          },
+    );
+}
+
+/** A data projection over existing semantic rows. No renderer or store. */
+export function groupConversation(
+  items: RenderItem[],
+  sources: Message[],
+  activity: ActivityState,
+  leadingUserId: string | null,
+  prefixIncomplete: boolean,
+  unmatchedResults: ReadonlySet<string>,
+): GroupedConversation {
+  const running = activity === "working" || activity === "waiting";
+  const turns = new ConversationTurns(leadingUserId, prefixIncomplete);
+  const positions = new Map(
+    sources.map((source, index) => [getMessageId(source), index]),
+  );
+  const observations = uncompiledObservations(sources, unmatchedResults);
+  let next = 0;
   for (const item of items) {
     if (item.isSubagent) continue;
     const source = item.sourceMessages[0];
     if (!source) throw new Error("Semantic row has no source");
     const position = positions.get(getMessageId(source)) ?? -1;
-    const sourceContent = source.message?.content ?? source.content;
-    const blockIndex =
-      item.type === "tool_call" && Array.isArray(sourceContent)
-        ? sourceContent.findIndex((block) => block.id === item.id)
-        : item.type === "text" || item.type === "thinking"
-          ? item.sourceBlockIndex
-          : 0;
-    while (
-      extras[extraIndex] &&
-      (extras[extraIndex]!.position < position ||
-        (extras[extraIndex]!.position === position &&
-          extras[extraIndex]!.blockIndex < blockIndex))
-    )
-      applyExtra(extras[extraIndex++]!);
-    if (item.type === "user_prompt") {
-      finishAgent(true);
-      userId = item.id;
-      const prompt = group(item.id, "user", timestamp(source));
-      blocks(prompt, item.content, item.id);
-      groups.push(prompt);
-      continue;
+    const blockIndex = rowBlockIndex(item, source);
+    for (; next < observations.length; next++) {
+      const observation = observations[next]!;
+      const precedesRow =
+        observation.position < position ||
+        (observation.position === position &&
+          observation.blockIndex < blockIndex);
+      if (!precedesRow) break;
+      turns.addObservation(observation);
     }
-    // Scope boundaries are represented by coverage; setup is not a user input.
-    if (
-      item.type === "session_setup" ||
-      (item.type === "system" && item.subtype === "compact_boundary")
-    )
-      continue;
-    if (
-      item.type === "task_notification" &&
-      !["failed", "error"].includes(item.status?.toLowerCase() ?? "")
-    )
-      continue;
-    const target = ensureAgent(source);
-    if (item.type === "thinking") {
-      target.active ||= item.status === "streaming";
-      continue;
-    }
-    target.message.createdAt ??= timestamp(source);
-    if (item.type === "text") {
-      text(target, item.text, "markdown");
-      target.message.state =
-        item.abortedMidStream || source.isAbortedMidStream
-          ? "interrupted"
-          : "complete";
-      target.active = item.isStreaming === true || source._isStreaming === true;
-      target.terminal = false;
-    } else if (item.type === "tool_call") tool(target, item);
-    else if (item.type === "system") {
-      if (["error", "warning", "turn_aborted"].includes(item.subtype)) {
-        flushActivity(target);
-        append(target, {
-          kind: "failure",
-          toolName: "Agent",
-          message: failureText(target, item.content) || "Agent interrupted",
-          exitCode: null,
-        });
-        if (item.subtype === "turn_aborted" || item.subtype === "error") {
-          target.message.state = "interrupted";
-          target.active = false;
-        }
-      } else text(target, item.content, "plain");
-    } else if (item.type === "task_notification") {
-      flushActivity(target);
-      append(target, {
-        kind: "failure",
-        toolName: "Task",
-        message: failureText(target, item.summary ?? item.raw) || "Task failed",
-        exitCode: null,
-      });
-    } else unsupported(target, item.type);
+    turns.addRow(item, source);
   }
-  while (extras[extraIndex]) applyExtra(extras[extraIndex++]!);
-  if (!agent && userId && (activity === "working" || activity === "waiting")) {
-    const source = sources.at(-1);
-    if (source) ensureAgent(source);
-  }
-  finishAgent();
-  const unavailableMessageIds = new Set<string>();
-  const byteLimitedMessageIds = new Set<string>();
+  for (const observation of observations.slice(next))
+    turns.addObservation(observation);
+  turns.finish(running ? sources.at(-1) : undefined);
+
+  const { groups } = turns;
   for (const [index, target] of groups.entries()) {
-    if (target.message.role === "agent") {
-      const latest = index === groups.length - 1;
-      if (
-        target.message.state !== "interrupted" &&
-        !target.terminal &&
-        (target.active ||
-          (latest && (activity === "working" || activity === "waiting")))
-      )
-        target.message.state = "growing";
-      if (target.message.state !== "growing" && target.pendingTools.length) {
-        target.message.truncated = true;
-        target.unavailable = true;
-        append(target, {
-          kind: "failure",
-          toolName: "Tool",
-          message: `${target.pendingTools.length} tool result(s) unavailable`,
-          exitCode: null,
-        });
-      }
-    }
-    if (!target.message.content.length)
-      append(target, {
-        kind: "activity",
-        summary:
-          target.message.state === "growing"
-            ? "Working"
-            : "No visible response",
-        toolCount: 0,
-        failedToolCount: 0,
-      });
-    if (target.dropped)
-      target.message.content.push(
-        target.droppedFailure
-          ? {
-              kind: "failure",
-              toolName: "Transcript",
-              message: "Additional content, including failures, omitted",
-              exitCode: null,
-            }
-          : {
-              kind: "text",
-              format: "plain",
-              text: "Additional content omitted",
-            },
-      );
-    if (target.unavailable) unavailableMessageIds.add(target.message.id);
-    if (target.byteLimited) byteLimitedMessageIds.add(target.message.id);
+    if (target.message.role === "agent")
+      settleAgent(target, running && index === groups.length - 1);
+    noteAbsentContent(target);
   }
   return {
     messages: groups.map((entry) => entry.message),
-    unavailableMessageIds,
-    byteLimitedMessageIds,
+    unavailableMessageIds: messageIds(groups, (entry) => entry.unavailable),
+    byteLimitedMessageIds: messageIds(groups, (entry) => entry.byteLimited),
   };
+}
+
+function messageIds(
+  groups: Group[],
+  matches: (entry: Group) => boolean,
+): ReadonlySet<string> {
+  return new Set(groups.filter(matches).map((entry) => entry.message.id));
 }
