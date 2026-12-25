@@ -1,269 +1,126 @@
 import { sessionSplitAppearance } from "./sessionSplitAppearance";
 import chromeBtwAsidePaneStyles from "../components/BtwAsidePane.module.css";
-import {
-  SessionPageInvalidRoute,
-  getSessionLoadingProgressText,
-} from "./SessionLoadingProgress";
-import pageStyles from "../layouts/PageLayout.module.css";
+import { SessionPageInvalidRoute } from "./SessionLoadingProgress";
+import { isSessionNotFoundError, SessionNotFound } from "./SessionNotFound";
+import { SessionPageProviders } from "./SessionPageProviders";
+import { SessionPageRightPane } from "./SessionPageRightPane";
+import { SessionTranscriptPane } from "./SessionTranscriptPane";
 import { FileDropZone } from "../components/FileDropZone";
-import { SessionRouteModuleFallback } from "../components/SessionRouteModuleFallback";
 import { SessionComposerFooter } from "../components/SessionComposerFooter";
 import { SessionHeader } from "../components/SessionHeader";
-import type { SessionModelPanelTab } from "../components/ModelSwitchModal";
 import { SessionPageModals } from "../components/SessionPageModals";
-import { useActingPrincipal } from "../hooks/useActingPrincipal";
-import { pendingSessionCreation } from "../lib/sessionCreation";
-import { isSessionCreationPending } from "@yep-anywhere/shared";
-import { SessionCreationNotice } from "../components/SessionCreationNotice";
 import {
-  sessionViewerResourceHref,
-  viewerYaSessionId,
-} from "../lib/sessionViewerUrl";
-import { RoutedSessionContext } from "../contexts/RoutedSessionContext";
-import { collectSyncedSubmissionAttachments } from "../lib/draftSyncStorage";
-import { SessionIssuesProvider } from "../components/SessionIssuesLink";
-import { useSessionBangCommands } from "../hooks/useSessionBangCommands";
-import { useProjectReclassifyMenu } from "../hooks/useProjectReclassifyMenu";
-import { useSessionAttachmentUploads } from "../hooks/useSessionAttachmentUploads";
-import { useComposerDraftAttachments } from "../hooks/useComposerDraftAttachments";
-import { useSessionCorrectionDraft } from "../hooks/useSessionCorrectionDraft";
-import { useSessionForkActions } from "../hooks/useSessionForkActions";
-import { useSessionQueuedMessageActions } from "../hooks/useSessionQueuedMessageActions";
-import { useSessionHeaderActions } from "../hooks/useSessionHeaderActions";
-import { useSessionRouteSync } from "../hooks/useSessionRouteSync";
-import { useSessionTitleEditing } from "../hooks/useSessionTitleEditing";
-import { useSessionTranscriptJumps } from "../hooks/useSessionTranscriptJumps";
-import type {
-  EffortLevel,
-  PromptSuggestionMode,
-  ProjectQueueItemSummary,
-  SlashCommand,
-  ThinkingMode,
-  ThinkingOption,
-  TranscriptDisplayObject,
-  UserQuestionAnswers,
-} from "@yep-anywhere/shared";
-import {
-  type FileViewLineTarget,
-  type FileViewSearchResult,
-  getCanonicalInvocationToken,
-  isClaudeProviderName,
-  parseFileViewArgument,
+  isSessionCreationPending,
   readInventoryGoalDetails,
-  serverHasCapability,
-  thinkingOptionToConfig,
   SERVER_CAPABILITIES,
-  isTurnEffort,
-  isRewindSlashCommand,
-  REWIND_SLASH_COMMANDS,
+  serverHasCapability,
 } from "@yep-anywhere/shared";
-import {
-  type ComponentProps,
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { api } from "../api/client";
-import { getUiCreationProvenance } from "../lib/sessionCreationProvenance";
-import { createSessionApi } from "../api/sessionClient";
-import {
-  SessionViewerProvider,
-  SessionViewerTranscriptGate,
-} from "../components/SessionManagedViewer";
-import { LastSessionFile } from "../components/LastSessionFile";
 import styles from "./SessionPage.module.css";
 import { BtwAsidePane } from "../components/BtwAsidePane";
-import { SessionRightPane } from "../components/SessionRightPane";
-import { useSessionRightPane } from "../hooks/useSessionRightPane";
-import { useSessionViewPublication } from "../hooks/useSessionViewPublication";
-import { useSessionThinkingSelection } from "../hooks/useSessionThinkingSelection";
-import { ProjectAppViewer } from "../components/ProjectAppViewer";
-import type { VoiceInputButtonRef } from "../components/VoiceInputButton";
-import { useCanUseBearerGrants } from "../hooks/useActingPrincipal";
-import { useComposerHistoryScope } from "../hooks/useComposerHistoryScope";
 import { ExternalSessionWarning } from "../components/ExternalSessionWarning";
 import { useStartNewSessionWithPrefillAction } from "../components/FileResourceActions";
-import { PendingToolWarning } from "../components/PendingToolWarning";
-import { useQueuedEffortContext } from "../components/QueuedEffortBadge";
-import { Button, ButtonBase } from "../components/ui/Button";
-import { useQuestionAside } from "../hooks/useQuestionAside";
-import { useQuestionAsideSetting } from "../hooks/useQuestionAsideSetting";
 import type { FullPaneComposerControls } from "../components/MessageInput";
 import type {
   ChosenNewSessionQueueTarget,
   NewSessionQueueTarget,
 } from "../components/NewSessionQueueOptions";
-import { useSessionHeaderLayout } from "../hooks/useSessionHeaderLayout";
-import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
-import { SubagentLaunchProvider } from "../contexts/SubagentLaunchContext";
+import { PendingToolWarning } from "../components/PendingToolWarning";
+import { useQueuedEffortContext } from "../components/QueuedEffortBadge";
+import { ButtonBase } from "../components/ui/Button";
 import { GlossaryProjectProvider } from "../contexts/GlossaryContext";
-import { RenderModeProvider } from "../contexts/RenderModeContext";
-import { SessionLivenessProvider } from "../contexts/SessionLivenessContext";
 import { ProjectPathLinkSettingsProvider } from "../contexts/ProjectPathLinkSettingsContext";
-import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
+import { RenderModeProvider } from "../contexts/RenderModeContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { StreamingMarkdownProvider } from "../contexts/StreamingMarkdownContext";
-import { useStreamingMarkdownCallbacks } from "../hooks/useStreamingMarkdownCallbacks";
 import { useToastContext } from "../contexts/ToastContext";
-import { useAttachmentUploadQuality } from "../hooks/useAttachmentUploadQuality";
-import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { useComposerBeacon } from "../hooks/useComposerBeacon";
-import { useTranscriptComposerFocus } from "../hooks/useTranscriptComposerFocus";
-import type { DraftControls } from "../hooks/useDraftPersistence";
-import { applyEarlyComposerTyping } from "../lib/earlyComposerTyping";
-import type { EarlyTypingHandoff } from "../lib/earlyTypingHandoff";
-import { AsyncQuestionsProvider } from "../contexts/AsyncQuestionsContext";
-import { SessionComposerProvider } from "../contexts/MobileSelectionReplyContext";
-import { useEngagementTracking } from "../hooks/useEngagementTracking";
 import { useBtwAsides } from "../hooks/useBtwAsides";
+import { useBtwComposerExchange } from "../hooks/useBtwComposerExchange";
+import { useComposerBeacon } from "../hooks/useComposerBeacon";
+import { useComposerHistoryScope } from "../hooks/useComposerHistoryScope";
+import { useComposerSubmissionMemory } from "../hooks/useComposerSubmissionMemory";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import type { DraftControls } from "../hooks/useDraftPersistence";
+import { useEarlyComposerTyping } from "../hooks/useEarlyComposerTyping";
 import { useGeneratedTitleEnabled } from "../hooks/useGeneratedTitleEnabled";
 import { useGeneratedTitleLength } from "../hooks/useGeneratedTitleLength";
-import {
-  getModelSetting,
-  getThinkingSetting,
-  getShowThinkingSetting,
-} from "../hooks/useModelSettings";
+import { getModelSetting } from "../hooks/useModelSettings";
+import { usePendingElsewhereWarning } from "../hooks/usePendingElsewhereWarning";
+import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
 import { useProjectQueues } from "../hooks/useProjectQueues";
+import { useProjectReclassifyMenu } from "../hooks/useProjectReclassifyMenu";
 import { useSessionProjects } from "../hooks/useProjects";
-import { useProviders } from "../hooks/useProviders";
-import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
+import { useSemanticComposerActions } from "../hooks/useSemanticComposerActions";
+import { useSentDraftReconciliation } from "../hooks/useSentDraftReconciliation";
 import { useServerSettings } from "../hooks/useServerSettings";
-import {
-  forkSessionAtEffort,
-  useLongContextEffortGuard,
-} from "../hooks/useLongContextEffortGuard";
-import { useSessionLoadingProgress } from "../hooks/useSessionLoadingProgress";
-import { useSessionPerformanceSettings } from "../hooks/useSessionPerformanceSettings";
-import { useSessionToolbarPresence } from "../hooks/useSessionToolbarPresence";
-import { useLongPress } from "../hooks/useLongPress";
-import { useProjectAppUpdates } from "../hooks/useProjectAppUpdates";
-import { useVersion } from "../hooks/useVersion";
-import { useSessionSpeechVocabulary } from "../hooks/useSessionSpeechVocabulary";
-import type {
-  CommentAnchor,
-  DraftTextChangeMetadata,
-} from "../lib/commentAnchors";
-import { recentProjectFileMentions } from "../lib/recentProjectPathLinks";
-import { buildProjectFileViewUrl } from "../components/FileDiffViewLinks";
-import { presentProjectFileViewer } from "../components/FilePathLink";
-import { getProjectViewerFilePath } from "../lib/projectViewerFilePath";
-import { draftTextIsAccountedFor } from "../lib/draftSendReconcile";
 import { useSession } from "../hooks/useSession";
+import { useSessionAttachmentUploads } from "../hooks/useSessionAttachmentUploads";
+import { useSessionBangCommands } from "../hooks/useSessionBangCommands";
+import { useSessionBoundaryActions } from "../hooks/useSessionBoundaryActions";
+import { useSessionClientTail } from "../hooks/useSessionClientTail";
+import { useSessionCommands } from "../hooks/useSessionCommands";
+import { useSessionComposerAttachments } from "../hooks/useSessionComposerAttachments";
+import { useSessionComposerStores } from "../hooks/useSessionComposerStores";
+import { useSessionComposerThinking } from "../hooks/useSessionComposerThinking";
+import { useSessionCorrectionDraft } from "../hooks/useSessionCorrectionDraft";
+import { useSessionCreationView } from "../hooks/useSessionCreationView";
+import { useSessionDeliveryState } from "../hooks/useSessionDeliveryState";
+import { useSessionEffortGuard } from "../hooks/useSessionEffortGuard";
+import { useSessionEngagement } from "../hooks/useSessionEngagement";
+import { useSessionFileViewCommand } from "../hooks/useSessionFileViewCommand";
+import { useSessionForkActions } from "../hooks/useSessionForkActions";
+import { useSessionHeaderActions } from "../hooks/useSessionHeaderActions";
+import { useSessionHeaderLayout } from "../hooks/useSessionHeaderLayout";
+import { useSessionInputResponses } from "../hooks/useSessionInputResponses";
+import { useSessionLoadingDetails } from "../hooks/useSessionLoadingDetails";
+import { useSessionLoadingProgress } from "../hooks/useSessionLoadingProgress";
+import { useSessionLocalMetadata } from "../hooks/useSessionLocalMetadata";
+import { useSessionModelChanges } from "../hooks/useSessionModelChanges";
+import {
+  useLiveModelConfigRefresh,
+  useSessionModelConfig,
+} from "../hooks/useSessionModelConfig";
+import { useSessionPageDialogs } from "../hooks/useSessionPageDialogs";
+import { useSessionPerformanceSettings } from "../hooks/useSessionPerformanceSettings";
+import {
+  useSessionProjectAppState,
+  useSessionSidePane,
+} from "../hooks/useSessionProjectApp";
+import { useSessionProjectQueueItems } from "../hooks/useSessionProjectQueueItems";
+import { useSessionProviderFeatures } from "../hooks/useSessionProviderFeatures";
+import { useSessionPublicShare } from "../hooks/useSessionPublicShare";
+import { useSessionQuestionAside } from "../hooks/useSessionQuestionAside";
+import { useSessionQueuedMessageActions } from "../hooks/useSessionQueuedMessageActions";
+import { useSessionRewindControls } from "../hooks/useSessionRewindControls";
+import { useSessionRouteSync } from "../hooks/useSessionRouteSync";
+import { useSessionSlashCommands } from "../hooks/useSessionSlashCommands";
+import { useSessionSpeechVocabulary } from "../hooks/useSessionSpeechVocabulary";
+import { useSessionTitleEditing } from "../hooks/useSessionTitleEditing";
+import { useSessionToolbarPresence } from "../hooks/useSessionToolbarPresence";
+import { useSessionTranscriptJumps } from "../hooks/useSessionTranscriptJumps";
+import { useStreamingMarkdownCallbacks } from "../hooks/useStreamingMarkdownCallbacks";
+import { useTranscriptComposerFocus } from "../hooks/useTranscriptComposerFocus";
+import { useTranscriptDisplayObjectUpdates } from "../hooks/useTranscriptDisplayObjectUpdates";
+import { useTranscriptQuoting } from "../hooks/useTranscriptQuoting";
+import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
-import { toBrowserAppHref } from "../lib/appHref";
+import { isBtwAsideSession } from "../lib/btwAsideSessions";
 import {
   useActiveProjectSessionIds,
   useClientSummarySourceKey,
   useProviderRuntimeStatusForSession,
-  useSessionCollectionRecord,
 } from "../lib/clientSummaryStore";
-import { activityBus } from "../lib/activityBus";
-import type {
-  LastComposerSubmission,
-  SentComposerSubmission,
-} from "../lib/composerRecall";
-import {
-  createComposerDraftSignal,
-  createComposerEditAvailabilityStore,
-} from "../lib/composerDraftSignal";
-import { createTranscriptPositionStore } from "../lib/transcriptPositionStore";
-import { logSessionUiTrace } from "../lib/diagnostics/uiTrace";
-import { isEffortLevel } from "../lib/effortLevels";
-import {
-  executeSemanticUiComposerAction,
-  isSemanticUiActionHarnessEnabled,
-  registerSemanticUiComposerExecutors,
-} from "../lib/semanticUiActions";
-import {
-  thinkingOptionFromProcess,
-  thinkingOptionFromSelection,
-} from "../lib/liveThinkingConfig";
-import { getPersistentEditApprovalResponse } from "../lib/permissionModes";
-import { embeddedFrameHoldsFocus } from "../lib/programmaticFocus";
-import {
-  sessionResumeOverrides,
-  stoppedSessionPermissionMode,
-} from "../lib/sessionResumeSettings";
-import { getCachedWebTranscriptProjection } from "../lib/webTranscriptProjection";
-import { createPendingElsewhereDismissKey } from "../lib/sessionUiStorageKeys";
-import { parseCodexConfigAck } from "../lib/sessionCodexConfigAck";
-import {
-  liveModelConfigForProcess,
-  resolveSessionModelConfig,
-  type LiveSessionModelConfigSnapshot,
-} from "../lib/sessionModelConfig";
-import { parseThinkingConfig } from "../lib/sourceControlNavigationState";
-import type { MessageSubmissionMetadata } from "../types/messageSubmission";
-import {
-  type ComposerAttachment,
-  isComposerStagedAttachment,
-} from "../lib/sessionComposerAttachments";
-import {
-  appendComposerTransferDraft,
-  appendSlashCommandDraft,
-  collectComposerAttachmentsForSubmission as collectComposerAttachmentsForSubmissionHelper,
-  insertComposerTransferText,
-  materializeComposerAttachmentsForSubmission,
-} from "../lib/sessionComposerSubmission";
-import { resolvePrimaryComposerAction } from "../lib/composerDelivery";
 import { createSessionComposerSend } from "../lib/sessionComposerSend";
-import {
-  resolveSessionProviderCapabilities,
-  resolveSteerNowDefault,
-} from "../lib/providerCapabilities";
-import { shouldShowProjectQueueAffordance } from "../lib/projectQueueVisibility";
 import { createSessionDraftStorageKey } from "../lib/sessionDraftStorage";
-import { getSessionActivityUiState } from "../lib/sessionActivityUi";
 import { parseSessionNavigationState } from "../lib/sessionNavigationState";
-import { getPublicShareInitialPrompt } from "../lib/sessionPublicSharePrompt";
-import { SessionRewindProvider } from "../contexts/SessionRewindContext";
-import { providerSupportsSessionRewind } from "../lib/sessionRewind";
-import { useSessionRewindControls } from "../hooks/useSessionRewindControls";
-import { isBtwAsideSession } from "../lib/btwAsideSessions";
-import { resolveSessionPageTitle } from "../lib/sessionTitleHelpers";
-import { resolveFileViewSubmission } from "../lib/fileViewCommand";
-import {
-  CLIENT_SLASH_COMMANDS,
-  createClientSlashCommand,
-  FILE_VIEW_COMMAND_NAMES,
-  normalizeSlashCommandForMatch,
-  resolveComposerDoneTarget,
-  resolveComposerSessionOperation,
-} from "../lib/slashCommands";
-import { loadMessageListModule } from "../lib/sessionRouteModules";
-
-const LazyMessageList = lazy(() =>
-  loadMessageListModule().then(({ MessageList }) => ({
-    default: MessageList,
-  })),
-);
-function MessageList(props: ComponentProps<typeof LazyMessageList>) {
-  return (
-    <SessionViewerTranscriptGate>
-      <Suspense
-        fallback={<SessionRouteModuleFallback label="sessionLoading" />}
-      >
-        <LazyMessageList {...props} />
-      </Suspense>
-    </SessionViewerTranscriptGate>
-  );
-}
-
-const EMPTY_PROJECT_QUEUE_ITEMS: readonly ProjectQueueItemSummary[] = [];
-
-function parsePositiveIntegerParam(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-}
+import { stoppedSessionPermissionMode } from "../lib/sessionResumeSettings";
+import { viewerYaSessionId } from "../lib/sessionViewerUrl";
+import { stopOwnedSessionProcess } from "../lib/stopOwnedSessionProcess";
+import { getCachedWebTranscriptProjection } from "../lib/webTranscriptProjection";
+import type { MessageSubmissionMetadata } from "../types/messageSubmission";
 
 export interface SessionPageRouteLocation {
   pathname: string;
@@ -332,8 +189,6 @@ export function SessionPage({
   );
 }
 
-const SESSION_LOADING_PROGRESS_DETAILS_DELAY_MS = 1500;
-
 function SessionPageContent({
   projectId,
   sessionId,
@@ -379,49 +234,11 @@ function SessionPageContent({
     [sessionDraftReference],
   );
   const { version: versionInfo, error: versionError } = useVersion();
-  const { principal: creationPrincipal, resolved: creationPrincipalResolved } =
-    useActingPrincipal();
-  const creationKey = `ya-session-creation:${clientSummarySourceKey}:${creationPrincipal.username}:${sessionDraftKey}`;
-  const creationOwner = useRef({ active: true, key: creationKey });
-  creationOwner.current.key = creationKey;
-  const captureCreationView = () => ({
-    key: creationKey,
-    href: sessionViewerResourceHref(window.location.href),
-    // A native-label replace changes React Router's key, but keeps this entry.
-    historyIndex: window.history.state?.idx,
-    activation: progressiveRenderPauseSignal?.activationVersion,
+  const creationView = useSessionCreationView({
+    clientSummarySourceKey,
+    sessionDraftKey,
+    progressiveRenderPauseSignal,
   });
-  const ownsCreationView = (token: ReturnType<typeof captureCreationView>) =>
-    creationOwner.current.active &&
-    creationOwner.current.key === token.key &&
-    !progressiveRenderPauseSignal?.current &&
-    progressiveRenderPauseSignal?.activationVersion === token.activation &&
-    sessionViewerResourceHref(window.location.href) === token.href &&
-    window.history.state?.idx === token.historyIndex;
-
-  useEffect(() => {
-    creationOwner.current.active = true;
-    return () => {
-      creationOwner.current.active = false;
-    };
-  }, []);
-  const [creationRecovery, setCreationRecovery] = useState<{
-    key: string;
-    requestId: string;
-    accepted?: boolean;
-  } | null>(null);
-  useEffect(() => {
-    const pending = pendingSessionCreation(creationKey);
-    setCreationRecovery(
-      pending
-        ? {
-            key: creationKey,
-            requestId: pending.requestId,
-            accepted: Boolean(pending.receipt),
-          }
-        : null,
-    );
-  }, [creationKey]);
 
   const { presence: toolbarPresence } = useSessionToolbarPresence();
   const syntheticDoneEnabled = toolbarPresence.syntheticDone !== "off";
@@ -443,56 +260,21 @@ function SessionPageContent({
   const initialTitle = navState?.initialTitle;
   const initialModel = navState?.initialModel;
   const initialProvider = navState?.initialProvider;
-  const [projectAppTarget] = useState(navState.projectApp);
-  const [projectAppOpen, setProjectAppOpen] = useState(!!navState.projectApp);
-  // Full view hides the session and sidebar behind the app until Back.
-  const [projectAppFull, setProjectAppFull] = useState(false);
-  // Which side last opened it, for the agent's view report.
-  const [projectAppOpenedBy, setProjectAppOpenedBy] = useState<
-    "session" | "user"
-  >("user");
-  const projectAppPress = useLongPress(() => {
-    setProjectAppOpenedBy("user");
-    setProjectAppOpen(true);
-    setProjectAppFull(true);
-  });
-  const [projectAppVoice, setProjectAppVoice] =
-    useState<VoiceInputButtonRef | null>(null);
+  const projectApp = useSessionProjectAppState(navState.projectApp);
   const projectServiceSupported = serverHasCapability(
     versionInfo,
     SERVER_CAPABILITIES.projectService.name,
   );
-  const clientTailParams = useMemo(() => {
-    const params = new URLSearchParams(location.search);
-    return {
-      tailTurns: parsePositiveIntegerParam(params.get("tailTurns")),
-      tailFrom: params.get("tailFrom")?.trim() || undefined,
-    };
-  }, [location.search]);
-  const clientTailActive =
-    clientTailParams.tailTurns !== undefined ||
-    clientTailParams.tailFrom !== undefined;
+  const { clientTailParams, clientTailActive, trimClientFromUserMessage } =
+    useSessionClientTail({ location, navigate });
   const { sessionLoadingProgressEnabled } = useSessionLoadingProgress();
   const { sessionScrollBehaviorMode } = useSessionPerformanceSettings();
-  const [
-    sessionLoadingProgressDetailsVisible,
-    setSessionLoadingProgressDetailsVisible,
-  ] = useState(false);
-  useEffect(() => {
-    void clientTailParams;
-    void projectId;
-    void sessionId;
-    setSessionLoadingProgressDetailsVisible(false);
-    if (!sessionLoadingProgressEnabled) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setSessionLoadingProgressDetailsVisible(true);
-    }, SESSION_LOADING_PROGRESS_DETAILS_DELAY_MS);
-
-    return () => window.clearTimeout(timer);
-  }, [clientTailParams, projectId, sessionId, sessionLoadingProgressEnabled]);
+  const sessionLoadingProgressDetailsVisible = useSessionLoadingDetails({
+    clientTailParams,
+    projectId,
+    sessionId,
+    sessionLoadingProgressEnabled,
+  });
   const sessionOptions = useMemo(
     () => ({
       ...clientTailParams,
@@ -514,178 +296,61 @@ function SessionPageContent({
     ],
   );
 
-  const updateClientTailParams = useCallback(
-    (update: { tailTurns?: number; tailFrom?: string }) => {
-      const params = new URLSearchParams(location.search);
-      params.delete("tailTurns");
-      params.delete("tailFrom");
-      if (update.tailTurns !== undefined) {
-        params.set("tailTurns", String(update.tailTurns));
-      }
-      if (update.tailFrom) {
-        params.set("tailFrom", update.tailFrom);
-      }
-      const search = params.toString();
-      void navigate(
-        {
-          pathname: location.pathname,
-          search: search ? `?${search}` : "",
-        },
-        { replace: false },
-      );
-    },
-    [location.pathname, location.search, navigate],
-  );
-
-  const trimClientFromUserMessage = useCallback(
-    (messageId: string) => {
-      updateClientTailParams({ tailFrom: messageId });
-    },
-    [updateClientTailParams],
-  );
-
   const streamingMarkdownCallbacks = useStreamingMarkdownCallbacks();
 
-  const {
-    session,
-    updateSession,
-    refreshTranscriptTail,
-    refreshSessionMetadata,
-    messages,
-    toolUseToAgent,
-    markdownAugments,
-    status,
-    processState,
-    sessionLiveness,
-    isCompacting,
-    setIsCompacting,
-    pendingInputRequest,
-    actualSessionId,
-    permissionMode: browserPermissionMode,
-    permissionModeOverride,
-    loading,
-    sessionLoadProgress,
-    error,
-    sessionUpdatesConnected,
-    sessionUpdatesResubscribing,
-    lastStreamActivityAt,
-    setStatus,
-    setProcessState,
-    setPendingInputRequest,
-    setPermissionMode,
-    pendingMessages,
-    addPendingMessage,
-    removePendingMessage,
-    isMessageDelivered,
-    updatePendingMessage,
-    deferredMessages,
-    setDeferredMessages,
-    removeUnconfirmedSelfSend,
-    slashCommands,
-    setSessionModel,
-    pagination,
-    activeWindowTrimRevision,
-    loadingOlder,
-    olderLoadContinuationRequired,
-    loadOlderMessages,
-    messageHydration,
-    readOlderSearchPage,
-    initialScrollSnapshot,
-    updateRouteScrollSnapshot,
-    updateActiveWindowFollowingBottom,
-    reconnectStream,
-    fetchNewMessages,
-    promptSuggestion,
-    dismissPromptSuggestion,
-  } = useSession(
+  const live = useSession(
     projectId,
     sessionId,
     initialStatus,
     streamingMarkdownCallbacks,
     sessionOptions,
   );
+  const {
+    session,
+    updateSession,
+    messages,
+    status,
+    processState,
+    sessionLiveness,
+    pendingInputRequest,
+    actualSessionId,
+    loading,
+    error,
+    sessionUpdatesConnected,
+    setStatus,
+    setProcessState,
+    setPermissionMode,
+    deferredMessages,
+    setDeferredMessages,
+    slashCommands,
+  } = live;
   const savedLaunchSettings = session?.effectiveLaunchSettings;
   const permissionMode =
     status.owner === "self"
-      ? browserPermissionMode
+      ? live.permissionMode
       : stoppedSessionPermissionMode(
-          browserPermissionMode,
-          permissionModeOverride,
+          live.permissionMode,
+          live.permissionModeOverride,
           savedLaunchSettings?.permissionMode,
         );
   const providerRuntimeStatus =
     useProviderRuntimeStatusForSession(actualSessionId);
-  // Arriving from the project's App entry names a target; otherwise a project
-  // that declares a root app still offers it, closed until asked for, and
-  // opens it when a turn ends with the app newly declared or rebuilt. An open
-  // app stays mounted across readings until the user closes it.
-  const projectDeclaresApp = useProjectAppUpdates(
+  const sidePane = useSessionSidePane({
+    app: projectApp,
     projectId,
+    sessionId,
+    basePath,
     projectServiceSupported,
-    processState === "in-turn" || processState === "waiting-input",
-    projectAppOpen,
-    () => {
-      setProjectAppOpenedBy("session");
-      setProjectAppOpen(true);
-    },
-  );
-  const projectAppEnabled =
-    projectServiceSupported && (!!projectAppTarget || projectDeclaresApp);
-  const [rightPaneTarget, setRightPaneTarget] = useState<HTMLDivElement | null>(
-    null,
-  );
-  const [viewerLayerTarget, setViewerLayerTarget] =
-    useState<HTMLDivElement | null>(null);
-  // A limited user is refused operator app links, so those apps are not
-  // offered to them; artifacts and their own sandboxed session apps still
-  // are (topics/limited-users.md § Authorization).
-  const canUseBearerGrants = useCanUseBearerGrants();
-  const rightPane = useSessionRightPane(
-    `${basePath}/${projectId}/${sessionId}`,
+    processState,
     messages,
-    versionInfo?.artifactViewer,
-    !isDomLingerParked && !loading,
-    sessionId,
-    {
-      projectId,
-      fetchAppLinks: canUseBearerGrants,
-      onStopError: (message) =>
-        showToast(t("sessionRightPaneStopFailed", { message }), "error"),
-    },
-  );
-  useSessionViewPublication(
-    sessionId,
-    !isDomLingerParked && !loading,
-    projectAppEnabled && projectAppOpen
-      ? {
-          target: projectAppTarget,
-          full: projectAppFull,
-          openedBy: projectAppOpenedBy,
-        }
-      : null,
-  );
-  useEffect(() => {
-    if (rightPane.paneViewer?.id) setProjectAppOpen(false);
-  }, [rightPane.paneViewer?.id]);
-  useLayoutEffect(() => {
-    if (isDomLingerParked) return;
-    setRightPaneExpanded?.(
-      rightPane.expanded || (projectAppEnabled && projectAppOpen),
-    );
-    return () => setRightPaneExpanded?.(false);
-  }, [
-    rightPane.expanded,
-    projectAppEnabled,
-    projectAppOpen,
+    versionInfo,
+    loading,
     isDomLingerParked,
     setRightPaneExpanded,
-  ]);
+  });
+  const { canUseBearerGrants, projectAppShown, rightPane } = sidePane;
   const goalDetails = readInventoryGoalDetails(slashCommands);
   const currentGoal = goalDetails?.goalObjective;
-  const sessionLoadingProgressText =
-    sessionLoadingProgressEnabled && sessionLoadingProgressDetailsVisible
-      ? getSessionLoadingProgressText(sessionLoadProgress, t)
-      : null;
 
   // Developer mode settings
   const { generatedTitleLength } = useGeneratedTitleLength();
@@ -702,64 +367,23 @@ function SessionPageContent({
       SERVER_CAPABILITIES.speechVocabularySessionTerms.name,
     ),
   );
-  const publicSharesEnabled =
-    (serverSettings?.publicSharesEnabled ?? false) && canUseBearerGrants;
-  const { status: publicShareGlobalStatus } = usePublicShareStatus({
-    poll: publicSharesEnabled,
+  const publicShare = useSessionPublicShare({
+    serverSettings,
+    canUseBearerGrants,
+    messages,
   });
-  const projectQueueBlockingCount = project?.projectQueueBlockingCount ?? null;
-  const currentSessionBlocksProjectQueue =
-    status.owner === "external" ||
-    processState === "in-turn" ||
-    processState === "waiting-input" ||
-    pendingInputRequest !== null ||
-    (sessionLiveness !== null &&
-      sessionLiveness.derivedStatus !== "verified-idle") ||
-    deferredMessages.length > 0;
-  const projectQueueItemsForProject =
-    projectQueues.queuesByProject[projectId] ?? EMPTY_PROJECT_QUEUE_ITEMS;
-  const projectQueueItemCount = projectQueueItemsForProject.length;
-  const inlineProjectQueueMessages = useMemo(
-    () =>
-      projectQueueItemsForProject.flatMap((item, index) => {
-        if (
-          item.target.type !== "existing-session" ||
-          item.target.sessionId !== sessionId
-        ) {
-          return [];
-        }
-        return [
-          {
-            id: item.id,
-            content:
-              item.message.text ||
-              item.messagePreview ||
-              t("projectQueueAttachmentOnly"),
-            timestamp: item.createdAt,
-            status: item.status,
-            projectPosition: index + 1,
-            attachmentCount: item.attachmentCount,
-            attachments: item.message.attachments,
-            lastError: item.lastError,
-            isMutating: projectQueues.mutatingItemId === item.id,
-            canEdit: !item.message.stagedAttachments,
-          },
-        ];
-      }),
-    [projectQueueItemsForProject, projectQueues.mutatingItemId, sessionId, t],
-  );
-  const showProjectQueueAction = shouldShowProjectQueueAffordance({
+  const {
+    projectQueueItemsForProject,
+    inlineProjectQueueMessages,
+    showProjectQueueAction,
+  } = useSessionProjectQueueItems({
     projectId,
-    currentSessionId: sessionId,
-    currentSessionBlocksProjectQueue,
-    currentSessionHasSessionQueueBacklog: deferredMessages.length > 0,
+    sessionId,
+    project,
+    projectQueues,
     activeProjectSessionIds,
-    projectQueueBlockingCount,
-    projectQueueItemCount,
+    live,
   });
-
-  const hasSessionUpdateStream =
-    status.owner === "self" || status.owner === "external";
 
   // Effective provider/model for immediate display before session data loads
   const effectiveProvider = session?.provider ?? initialProvider;
@@ -779,42 +403,14 @@ function SessionPageContent({
     permissionMode !== status.appliedPermissionMode;
   const currentOwnedProcessId =
     status.owner === "self" ? status.processId : undefined;
-  const [liveModelConfigSnapshot, setLiveModelConfigSnapshot] =
-    useState<LiveSessionModelConfigSnapshot | null>(null);
-  const liveModelConfig = liveModelConfigForProcess(
-    liveModelConfigSnapshot,
-    currentOwnedProcessId,
-  );
-  const latestCodexConfigAck = useMemo(() => {
-    if (effectiveProvider !== "codex" && effectiveProvider !== "codex-oss") {
-      return null;
-    }
-
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const acknowledged = parseCodexConfigAck(
-        messages[index] as { [key: string]: unknown } | undefined,
-      );
-      if (acknowledged) {
-        return acknowledged;
-      }
-    }
-
-    return null;
-  }, [effectiveProvider, messages]);
-  const effectiveModelConfig = useMemo(
-    () =>
-      resolveSessionModelConfig(
-        liveModelConfig,
-        savedLaunchSettings ?? session?.effectiveModelSettings,
-        latestCodexConfigAck,
-      ),
-    [
-      latestCodexConfigAck,
-      liveModelConfig,
+  const { liveModelConfig, setLiveModelConfigSnapshot, effectiveModelConfig } =
+    useSessionModelConfig({
+      effectiveProvider,
+      messages,
+      session,
       savedLaunchSettings,
-      session?.effectiveModelSettings,
-    ],
-  );
+      currentOwnedProcessId,
+    });
 
   const [scrollTrigger, setScrollTrigger] = useState(0);
   const composerFullPaneControlsRef = useRef<FullPaneComposerControls | null>(
@@ -830,63 +426,18 @@ function SessionPageContent({
     [],
   );
   const draftControlsRef = useRef<DraftControls | null>(null);
-  const earlyComposerTypingRef = useRef<EarlyTypingHandoff | null>(null);
-  const earlyComposerTypingKeyRef = useRef<string | null>(null);
-  // undefined: nothing waiting. null: focus only. string: prefill to apply.
-  const pendingEarlyComposerPrefillRef = useRef<string | null | undefined>(
-    undefined,
-  );
-  const flushEarlyComposerTyping = useCallback(
-    (controls = draftControlsRef.current) => {
-      if (!controls || pendingEarlyComposerPrefillRef.current === undefined) {
-        return;
-      }
-      const prefill = pendingEarlyComposerPrefillRef.current;
-      pendingEarlyComposerPrefillRef.current = undefined;
-      const handoff = earlyComposerTypingRef.current;
-      earlyComposerTypingRef.current = null;
-      applyEarlyComposerTyping({ controls, handoff, prefill });
-    },
-    [],
-  );
-  const [quoteClearSignal, setQuoteClearSignal] = useState(0);
-  const pendingMotherComposerTransferRef = useRef<string | null>(null);
-  const lastComposerSubmissionRef = useRef<LastComposerSubmission | null>(null);
-  const lastSentComposerSubmissionRef = useRef<SentComposerSubmission | null>(
-    null,
-  );
+  const earlyComposerTyping = useEarlyComposerTyping(draftControlsRef);
+  const { flushEarlyComposerTyping } = earlyComposerTyping;
+  const quoting = useTranscriptQuoting(draftControlsRef);
+  const { insertQuotedSelection } = quoting;
+  const submissionMemory = useComposerSubmissionMemory();
+  const { lastComposerSubmissionRef, lastSentComposerSubmissionRef } =
+    submissionMemory;
   // Copies of a router-pinned session inherit its account; successors that
   // start a fresh session (handoff, title helper) or call the provider
   // directly (fork with summary) cannot yet.
   const routedSession = Boolean(session?.routerBinding);
-  const {
-    asideComposerRef,
-    asideDraft,
-    btwSidePaneCollapsed,
-    btwToolbarMode,
-    childSessionParentHref,
-    composerStickyBtwAsides,
-    focusedBtwAside,
-    focusedBtwAsideId,
-    handleBtwShortcut,
-    handleDoneBtwAside,
-    handleStopBtwAside,
-    handleStopBtwAsideFromTranscript,
-    hideBtwAside,
-    historyBtwAsides,
-    mainComposerForAside,
-    resetBtwAsides,
-    runBtwAsideTurn,
-    setAsideDraft,
-    setBtwSidePaneCollapsed,
-    setFocusedBtwAsideId,
-    showBtwSidePane,
-    startBtwAside,
-    stickyBtwAsides,
-    supportsBtwAsides,
-    toggleBtwAsideExpanded,
-    wantBtwSplitLayout,
-  } = useBtwAsides({
+  const btwAsides = useBtwAsides({
     basePath,
     projectId,
     sessionId,
@@ -894,10 +445,7 @@ function SessionPageContent({
     locationSearch: location.search,
     sourceRuntime,
     effectiveProvider,
-    isWideScreen:
-      isWideScreen &&
-      !rightPane.expanded &&
-      !(projectAppEnabled && projectAppOpen),
+    isWideScreen: isWideScreen && !rightPane.expanded && !projectAppShown,
     permissionMode,
     liveModel: effectiveModelConfig?.model,
     sessionModel: session?.model,
@@ -913,404 +461,123 @@ function SessionPageContent({
     showToast,
     onNavigateToParentAside: navigate,
   });
+  const {
+    btwSidePaneCollapsed,
+    focusedBtwAside,
+    mainComposerForAside,
+    resetBtwAsides,
+    setAsideDraft,
+    setBtwSidePaneCollapsed,
+    supportsBtwAsides,
+    wantBtwSplitLayout,
+  } = btwAsides;
   const beginBeaconSubmission = useComposerBeacon({
     sessionKey: `${sourceRuntime.sourceKey}:${actualSessionId}`,
     active: !isDomLingerParked && !mainComposerForAside,
     controlsRef: draftControlsRef,
     messages,
-    isMessageDelivered,
+    isMessageDelivered: live.isMessageDelivered,
   });
   const transcriptComposerFocus = useTranscriptComposerFocus(
-    !isDomLingerParked &&
-      !mainComposerForAside &&
-      !(projectAppEnabled && projectAppOpen),
+    !isDomLingerParked && !mainComposerForAside && !projectAppShown,
     draftControlsRef,
   );
-  const { questionAsidesEnabled } = useQuestionAsideSetting();
-  const questionSourceApi = useMemo(
-    () =>
-      createSessionApi((path, options) =>
-        sourceRuntime.transport.fetch(path, options),
-      ),
-    [sourceRuntime],
-  );
-  const questionAside = useQuestionAside({
+  const questionAsideState = useSessionQuestionAside({
     projectId,
-    sessionId: actualSessionId,
-    sourceKey: sourceRuntime.sourceKey,
-    sourceApi: questionSourceApi,
-    provider: effectiveProvider,
-    model: effectiveModelConfig?.model ?? session?.model,
-    executor: session?.executor,
-    showToast,
-    onSaved: () => {
-      void fetchNewMessages();
-    },
+    live,
+    sourceRuntime,
+    effectiveProvider,
+    effectiveModelConfig,
+    locationSearch: location.search,
+    navigate,
     sendToMain: (text) =>
       handleSendRef.current(text, undefined, { preserveComposer: true }),
-    onContinueAsBtw: (childId) => {
-      const params = new URLSearchParams(location.search);
-      params.set("btw", childId);
-      void navigate({ search: params.toString() });
-    },
   });
-  const composerDraftSignal = useMemo(() => {
-    void sessionId;
-    return createComposerDraftSignal();
-  }, [sessionId]);
-  const composerEditAvailabilityStore = useMemo(() => {
-    void sessionId;
-    return createComposerEditAvailabilityStore();
-  }, [sessionId]);
-  const transcriptPositionStore = useMemo(() => {
-    void actualSessionId;
-    return createTranscriptPositionStore();
-  }, [actualSessionId]);
-  useEffect(
-    () => () => transcriptPositionStore.dispose(),
-    [transcriptPositionStore],
-  );
-  const [attachmentQuality] = useAttachmentUploadQuality();
+  const composerStores = useSessionComposerStores({
+    sessionId,
+    actualSessionId,
+  });
+  const composerAttachments = useSessionComposerAttachments({
+    projectId,
+    sessionId,
+    sessionDraftKey,
+    draftControlsRef,
+    sourceTransport,
+    versionInfo,
+    versionError,
+    project,
+    serverSettings,
+    mainComposerForAside,
+    composerEditAvailabilityStore: composerStores.composerEditAvailabilityStore,
+    updatePendingMessage: live.updatePendingMessage,
+  });
   const {
     attachments,
     attachmentsRef,
     uploadProgress,
     pendingUploadsRef,
     setComposerAttachments,
-    uploadFiles,
-    removeAttachment: handleRemoveAttachment,
     hydrateDraftAttachments,
-  } = useComposerDraftAttachments({
-    draftControlsRef,
-    draftKey: sessionDraftKey,
-    hydrationEnabled: !mainComposerForAside,
-    sourceTransport,
+  } = composerAttachments;
+
+  const updateTranscriptDisplayObjectsForSession =
+    useTranscriptDisplayObjectUpdates(updateSession);
+
+  const slashCommandMenu = useSessionSlashCommands({
+    live,
     versionInfo,
-    versionFailed: Boolean(versionError),
-  });
-  useEffect(() => {
-    composerEditAvailabilityStore.setExternalBlockers(
-      attachments.length > 0,
-      uploadProgress.length > 0,
-    );
-  }, [
-    attachments.length,
-    composerEditAvailabilityStore,
-    uploadProgress.length,
-  ]);
-  const materializeComposerAttachments = useCallback(
-    (composerAttachments: readonly ComposerAttachment[]) =>
-      materializeComposerAttachmentsForSubmission({
-        attachments: composerAttachments,
-        sourceTransport,
-        projectId,
-        sessionId,
-      }),
-    [sourceTransport, projectId, sessionId],
-  );
-
-  const updateTranscriptDisplayObjectsForSession = useCallback(
-    (
-      targetSessionId: string,
-      updater: (
-        objects: TranscriptDisplayObject[],
-      ) => TranscriptDisplayObject[],
-    ) => {
-      updateSession((current) => {
-        if (!current || current.id !== targetSessionId) {
-          return current;
-        }
-        return {
-          ...current,
-          transcriptDisplayObjects: updater(
-            current.transcriptDisplayObjects ?? [],
-          ),
-        };
-      });
-    },
-    [updateSession],
-  );
-
-  const rememberSentSubmission = useCallback((text: string, id: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return;
-    }
-    const submission: SentComposerSubmission = {
-      kind: "sent",
-      text: trimmed,
-      id,
-    };
-    lastSentComposerSubmissionRef.current = submission;
-    lastComposerSubmissionRef.current = submission;
-  }, []);
-
-  const supportsManualCompact =
-    status.owner === "self" &&
-    slashCommands.some(
-      (command) => normalizeSlashCommandForMatch(command.name) === "compact",
-    );
-  const manualCompactBlocked =
-    effectiveProvider?.startsWith("codex") === true &&
-    (processState === "in-turn" || processState === "waiting-input");
-
-  // Inject custom client-side commands alongside SDK-discovered ones.
-  // Keep /model last so it stays nearest the slash button in the upward menu.
-  const supportsTurnEffort =
-    effectiveProvider === "codex" || isClaudeProviderName(effectiveProvider);
-  // Same-session rewind commands work on an idle or stopped session as well
-  // as a live one, so they are offered whenever the provider supports rewind
-  // (topics/session-rewind.md), not only for a live process.
-  const supportsRewind = providerSupportsSessionRewind(effectiveProvider);
-  // `/v` opens a file without a turn, so it needs no live process; a
-  // provider command or skill named `v` or `view` keeps its name
-  // (topics/view-command.md).
-  const supportsFileViewCommand =
-    status.owner !== "external" &&
-    serverHasCapability(
-      versionInfo,
-      SERVER_CAPABILITIES.projectFileViewCommand.name,
-    ) &&
-    !slashCommands.some((command) =>
-      FILE_VIEW_COMMAND_NAMES.includes(
-        normalizeSlashCommandForMatch(command.name),
-      ),
-    );
-  const allSlashCommands = useMemo(() => {
-    if (status.owner === "external") {
-      return [];
-    }
-
-    const orderedCommands: SlashCommand[] =
-      status.owner === "self"
-        ? CLIENT_SLASH_COMMANDS.filter(
-            (command) =>
-              command !== "model" &&
-              !isRewindSlashCommand(command) &&
-              (!isTurnEffort(command) || supportsTurnEffort) &&
-              (command !== "btw" || supportsBtwAsides) &&
-              (command !== "done" ||
-                mainComposerForAside ||
-                syntheticDoneEnabled) &&
-              (command !== "terminate" || syntheticDoneEnabled),
-          ).map(createClientSlashCommand)
-        : [];
-    if (supportsRewind) {
-      for (const command of REWIND_SLASH_COMMANDS) {
-        orderedCommands.push(createClientSlashCommand(command));
-      }
-    }
-    if (supportsFileViewCommand) {
-      orderedCommands.push(createClientSlashCommand("view"));
-    }
-    if (supportsManualCompact) {
-      const compact = slashCommands.find(
-        (command) => normalizeSlashCommandForMatch(command.name) === "compact",
-      );
-      if (compact) {
-        orderedCommands.push(
-          manualCompactBlocked
-            ? { ...compact, description: t("sessionCompactTurnActive") }
-            : compact,
-        );
-      }
-    }
-
-    for (const command of slashCommands) {
-      const normalized = normalizeSlashCommandForMatch(command.name);
-      const providerModelSkill =
-        normalized === "model" && command.invocation?.kind === "skill";
-      // YA's same-session /clear deliberately shadows the provider's native
-      // /clear on rewind-capable providers (topics/session-rewind.md).
-      if (supportsRewind && normalized === "clear") continue;
-      if (
-        (normalized !== "model" || providerModelSkill) &&
-        !orderedCommands.some(
-          (candidate) =>
-            normalizeSlashCommandForMatch(candidate.name) === normalized &&
-            candidate.invocation?.kind === command.invocation?.kind,
-        )
-      ) {
-        orderedCommands.push(command);
-      }
-    }
-
-    if (status.owner === "self") {
-      orderedCommands.push(createClientSlashCommand("model"));
-    }
-
-    return orderedCommands;
-  }, [
-    mainComposerForAside,
-    manualCompactBlocked,
-    slashCommands,
-    status.owner,
-    supportsBtwAsides,
-    supportsFileViewCommand,
-    supportsManualCompact,
-    supportsRewind,
-    supportsTurnEffort,
-    syntheticDoneEnabled,
-    t,
-  ]);
-
-  const { providers, catalogLoaded } = useProviders();
-  const providerCapabilities = resolveSessionProviderCapabilities({
-    providers,
-    providerName: effectiveProvider,
-    catalogLoaded,
-  });
-  const { providerInfo: currentProviderInfo, readOnly } = providerCapabilities;
-  const providerServiceTiers = useMemo(
-    () =>
-      currentProviderInfo?.models?.flatMap((model) => model.serviceTiers ?? []),
-    [currentProviderInfo],
-  );
-  // Default to true for backwards compatibility (except slash commands)
-  const supportsPermissionMode =
-    currentProviderInfo?.supportsPermissionMode ?? true;
-  const supportsThinkingToggle =
-    currentProviderInfo?.supportsThinkingToggle ?? true;
-  const { generallySupportsSteering, supportsSteerNow } = providerCapabilities;
-  const steerNowDefault = resolveSteerNowDefault(
-    versionInfo?.clientDefaults,
     effectiveProvider,
-  );
-  const {
-    selection: liveThinkingSelection,
-    thinkingOverride,
-    setStoppedSelection,
-  } = useSessionThinkingSelection(
-    `${sourceRuntime.sourceKey}/${sessionId}`,
-    status.owner === "self",
-    status.owner === "self" ||
-      savedLaunchSettings ||
-      session?.effectiveModelSettings
-      ? effectiveModelConfig
-      : null,
-    currentProviderInfo,
-  );
-  const getImplicitComposerThinking = useCallback(() => {
-    if (thinkingOverride !== undefined) return thinkingOverride;
-    const hasRetainedSessionModelConfig =
-      status.owner === "self" ||
-      liveModelConfig !== null ||
-      savedLaunchSettings !== undefined ||
-      session?.effectiveModelSettings !== undefined;
-    if (hasRetainedSessionModelConfig) {
-      if (!effectiveModelConfig) {
-        return undefined;
-      }
-      return thinkingOptionFromProcess(
-        effectiveModelConfig.thinking,
-        effectiveModelConfig.effort,
-        currentProviderInfo,
-      );
-    }
-    return getThinkingSetting();
-  }, [
-    currentProviderInfo,
-    effectiveModelConfig,
-    liveModelConfig,
-    savedLaunchSettings,
-    session?.effectiveModelSettings,
-    status.owner,
-    thinkingOverride,
-  ]);
-  const getResumeSettings = useCallback(
-    (explicitThinking?: ThinkingOption) =>
-      sessionResumeOverrides(
-        savedLaunchSettings !== undefined,
-        {
-          mode: permissionMode,
-          model: session?.model ?? getModelSetting(),
-          thinking: getImplicitComposerThinking(),
-        },
-        {
-          mode: permissionModeOverride,
-          thinking: explicitThinking ?? thinkingOverride,
-        },
-      ),
-    [
-      savedLaunchSettings,
-      permissionMode,
-      session?.model,
-      getImplicitComposerThinking,
-      permissionModeOverride,
-      thinkingOverride,
-    ],
-  );
+    mainComposerForAside,
+    supportsBtwAsides,
+    syntheticDoneEnabled,
+  });
+  const { supportsManualCompact, manualCompactBlocked } = slashCommandMenu;
 
-  const supportsForkFromTurn =
-    currentProviderInfo?.supportsForkSession === true;
+  const providerFeatures = useSessionProviderFeatures(
+    effectiveProvider,
+    versionInfo,
+  );
+  const { currentProviderInfo, readOnly, supportsForkFromTurn } =
+    providerFeatures;
+  const {
+    liveThinkingSelection,
+    setStoppedSelection,
+    getImplicitComposerThinking,
+    getResumeSettings,
+  } = useSessionComposerThinking({
+    sessionKey: `${sourceRuntime.sourceKey}/${sessionId}`,
+    live,
+    permissionMode,
+    savedLaunchSettings,
+    liveModelConfig,
+    effectiveModelConfig,
+    currentProviderInfo,
+  });
+
   // Title generation runs a helper session, which cannot keep a router pin.
   const supportsTitleGeneration = supportsForkFromTurn && !routedSession;
   const forkAfterDisabled =
     status.owner === "external" ||
     processState === "in-turn" ||
     processState === "waiting-input";
-  const forkAtEffort = useCallback(
-    async (thinking: ThinkingOption) => {
-      try {
-        const result = await forkSessionAtEffort(
-          projectId,
-          actualSessionId,
-          thinking,
-          getUiCreationProvenance(versionInfo),
-        );
-        showToast(t("forkFromTurnStarted"), "success");
-        void navigate(
-          `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
-        );
-      } catch (error) {
-        showToast(
-          t("longContextEffortWarningForkFailed", {
-            message: error instanceof Error ? error.message : String(error),
-          }),
-          "error",
-        );
-      }
-    },
-    [actualSessionId, basePath, navigate, projectId, showToast, t, versionInfo],
-  );
-  const {
-    guardEffortChange,
-    warning: longContextEffortWarning,
-    choose: chooseLongContextEffortWarning,
-  } = useLongContextEffortGuard({
-    provider: effectiveProvider,
-    providerInfo: currentProviderInfo,
-    // The resolved id, not a selection alias, decides the cache-safe exemption.
-    model: effectiveModelConfig?.model ?? effectiveModelConfig?.requestedModel,
-    contextTokens: session?.contextUsage?.inputTokens,
-    settings: serverSettings?.longContextEffortWarning,
-    canFork: supportsForkFromTurn && !forkAfterDisabled,
-    forkWithThinking: forkAtEffort,
-    translateEffort: t,
-    noEffortLabel: t("longContextEffortWarningNoEffort"),
+  const effortGuard = useSessionEffortGuard({
+    projectId,
+    live,
+    basePath,
+    navigate,
+    versionInfo,
+    serverSettings,
+    effectiveProvider,
+    effectiveModelConfig,
+    currentProviderInfo,
+    supportsForkFromTurn,
+    forkAfterDisabled,
   });
   const activityRenderItems = useMemo(
     () => getCachedWebTranscriptProjection(messages),
     [messages],
   );
-  const {
-    forkSummaryDraft,
-    setForkSummaryDraft,
-    submitForkAfterSummary,
-    submitForkAfterWithoutSummary,
-    createDirectTurnFork,
-    cloneSession,
-    followForkSummary,
-    getForkSummaryTargetHref,
-    handleCancelForkSummary,
-    handleToggleForkSummaryAutoOpen,
-    beginForkAfterSummary,
-    beginForkAfterInitialTurn,
-    forkBeforeUserMessage,
-    forkAfterUserMessage,
-    copyUserMessage,
-    handoffFromUserMessage,
-  } = useSessionForkActions({
+  const forkActions = useSessionForkActions({
     projectId,
     actualSessionId,
     session,
@@ -1333,146 +600,31 @@ function SessionPageContent({
     getImplicitComposerThinking,
     startNewSessionWithPrefill,
   });
-  const sessionActivityUi = useMemo(
-    () =>
-      getSessionActivityUiState({
-        owner: status.owner,
-        processState,
-        items: activityRenderItems,
-        messages,
-        sessionLiveness,
-        hasSessionUpdateStream,
-        sessionUpdatesConnected,
-      }),
-    [
-      activityRenderItems,
-      hasSessionUpdateStream,
-      messages,
-      processState,
-      sessionLiveness,
-      sessionUpdatesConnected,
-      status.owner,
-    ],
-  );
-  const canStopOwnedProcess =
-    sessionActivityUi.canStopOwnedProcess ||
-    (status.owner === "self" &&
-      deferredMessages.some(
-        (entry) => entry.operation === "compact" && entry.cancellable === false,
-      ));
-  const hasQueuedCompaction = deferredMessages.some(
-    (entry) => entry.operation === "compact",
-  );
-  const shouldDeferMessages =
-    sessionActivityUi.shouldDeferMessages ||
-    hasQueuedCompaction ||
-    (isCompacting &&
-      serverHasCapability(
-        versionInfo,
-        SERVER_CAPABILITIES.queuedSessionCompaction,
-      ));
-  const primaryComposerAction = resolvePrimaryComposerAction({
-    busy: shouldDeferMessages,
-    supportsSteering: generallySupportsSteering,
-    hasQueuedCompaction,
+  const deliveryState = useSessionDeliveryState({
+    live,
+    activityRenderItems,
+    versionInfo,
+    generallySupportsSteering: providerFeatures.generallySupportsSteering,
   });
 
-  useEffect(() => {
-    let cancelled = false;
+  useLiveModelConfigRefresh({
+    actualSessionId,
+    currentOwnedProcessId,
+    setLiveModelConfigSnapshot,
+    setStatus,
+  });
 
-    if (!currentOwnedProcessId) {
-      setLiveModelConfigSnapshot(null);
-      return;
-    }
+  const dialogs = useSessionPageDialogs();
+  const { setShowRecentSessions, titleRowRef } = dialogs;
+  const localMetadata = useSessionLocalMetadata({
+    sessionId,
+    session,
+    initialTitle,
+    effectiveModelConfig,
+  });
+  const { displayTitle, titleTooltip } = localMetadata;
 
-    api
-      .getProcessInfo(actualSessionId)
-      .then((res) => {
-        if (cancelled) return;
-        const process = res.process;
-        if (process?.id === currentOwnedProcessId) {
-          setLiveModelConfigSnapshot({
-            processId: currentOwnedProcessId,
-            config: {
-              model: process.model,
-              requestedModel: process.requestedModel,
-              thinking: process.thinking,
-              effort: process.effort,
-              promptSuggestionMode: process.promptSuggestionMode,
-            },
-          });
-        } else {
-          setLiveModelConfigSnapshot((current) =>
-            current?.processId === currentOwnedProcessId ? null : current,
-          );
-        }
-        if (process?.recapAfterSeconds !== undefined) {
-          setStatus((prev) =>
-            prev.owner === "self" && prev.processId === process.id
-              ? { ...prev, recapAfterSeconds: process.recapAfterSeconds }
-              : prev,
-          );
-        }
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setLiveModelConfigSnapshot((current) =>
-          current?.processId === currentOwnedProcessId ? null : current,
-        );
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [actualSessionId, currentOwnedProcessId, setStatus]);
-
-  useEffect(() => {
-    if (!actualSessionId) return;
-    setLiveModelConfigSnapshot(null);
-  }, [actualSessionId]);
-
-  const publicShareInitialPrompt = useMemo(
-    () => getPublicShareInitialPrompt(messages),
-    [messages],
-  );
-
-  // Recent sessions dropdown state
-  const [showRecentSessions, setShowRecentSessions] = useState(false);
-  const titleRowRef = useRef<HTMLDivElement>(null);
-
-  // Local metadata state (for optimistic updates)
-  const [localCustomTitle, setLocalCustomTitle] = useState<string | undefined>(
-    undefined,
-  );
-  const [localIsArchived, setLocalIsArchived] = useState<boolean | undefined>(
-    undefined,
-  );
-  const [localIsStarred, setLocalIsStarred] = useState<boolean | undefined>(
-    undefined,
-  );
-  const [localPromptSuggestionMode, setLocalPromptSuggestionMode] = useState<
-    PromptSuggestionMode | undefined
-  >(undefined);
-  const sessionCollectionRecord = useSessionCollectionRecord(sessionId);
-
-  // Reset local metadata state when sessionId changes
-  useEffect(() => {
-    void sessionId;
-    setLocalCustomTitle(undefined);
-    setLocalIsArchived(undefined);
-    setLocalIsStarred(undefined);
-    setLocalPromptSuggestionMode(undefined);
-  }, [sessionId]);
-
-  const {
-    showProjectReclassifyMenu,
-    isReclassifyingProject,
-    projectBreadcrumbRef,
-    projectReclassifyOptions,
-    closeProjectReclassifyMenu,
-    handleProjectBreadcrumbContextMenu,
-    handleReclassifySessionProject,
-  } = useProjectReclassifyMenu({
+  const projectReclassifyMenu = useProjectReclassifyMenu({
     projectId,
     actualSessionId,
     projects,
@@ -1502,7 +654,12 @@ function SessionPageContent({
     resetBtwAsides();
     lastComposerSubmissionRef.current = null;
     lastSentComposerSubmissionRef.current = null;
-  }, [resetBtwAsides, sessionId]);
+  }, [
+    resetBtwAsides,
+    sessionId,
+    lastComposerSubmissionRef,
+    lastSentComposerSubmissionRef,
+  ]);
 
   const {
     correctionDraft,
@@ -1522,172 +679,42 @@ function SessionPageContent({
 
   // Approval panel collapsed state (separate from message input collapse)
   const [approvalCollapsed, setApprovalCollapsed] = useState(false);
-  const [showProjectSettingsModal, setShowProjectSettingsModal] =
-    useState(false);
-  const [showRecapModal, setShowRecapModal] = useState(false);
-  const canCreatePublicShares = publicShareGlobalStatus?.canCreate ?? false;
-  const publicShareManagementAvailable = canUseBearerGrants;
-  const publicShareActionAvailable =
-    publicShareManagementAvailable || canCreatePublicShares;
-  const [pendingElsewhereDismissedToolId, setPendingElsewhereDismissedToolId] =
-    useState<string | null>(null);
-
-  const [showModelSwitchModal, setShowModelSwitchModal] = useState(false);
-  const [modelPanelInitialTab, setModelPanelInitialTab] =
-    useState<SessionModelPanelTab>("model");
-  const openSessionInfo = useCallback(() => {
-    setShowRecentSessions(false);
-    setModelPanelInitialTab("info");
-    setShowModelSwitchModal(true);
-  }, []);
-  const [showHandoffModal, setShowHandoffModal] = useState(false);
-
-  // Track user engagement to mark session as "seen"
-  // Only enabled when not in external session (we own or it's idle)
-  //
-  // We use two timestamps:
-  // - activityAt: max(file mtime, SSE activity) - triggers the mark-seen action
-  // - updatedAt: file mtime only - the timestamp we record
-  //
-  // This separation prevents a race condition where SSE timestamps (client clock)
-  // could be ahead of file mtime (server disk write time), causing sessions to
-  // never become unread again after viewing.
-  const sessionUpdatedAt = session?.updatedAt ?? null;
-  const activityAt = useMemo(() => {
-    if (!sessionUpdatedAt && !lastStreamActivityAt) return null;
-    if (!sessionUpdatedAt) return lastStreamActivityAt;
-    if (!lastStreamActivityAt) return sessionUpdatedAt;
-    // Return the more recent timestamp
-    return sessionUpdatedAt > lastStreamActivityAt
-      ? sessionUpdatedAt
-      : lastStreamActivityAt;
-  }, [sessionUpdatedAt, lastStreamActivityAt]);
-  useEngagementTracking({
+  const { activityAt, sessionUpdatedAt } = useSessionEngagement({
     sessionId,
-    activityAt,
-    updatedAt: sessionUpdatedAt,
-    lastSeenAt: session?.lastSeenAt,
-    hasUnread: session?.hasUnread,
-    enabled: status.owner !== "external" && !isDomLingerParked,
+    live,
+    isDomLingerParked,
   });
 
-  const collectComposerAttachmentsForSubmission = useCallback(
-    async (options?: { pendingMessageId?: string; detach?: boolean }) => {
-      const collectRendez =
-        !mainComposerForAside &&
-        (attachmentsRef.current.some(
-          (attachment) =>
-            isComposerStagedAttachment(attachment) &&
-            attachment.rendezPath !== undefined,
-        ) ||
-          (serverSettings?.rendez?.projects[project?.path ?? ""] ??
-            serverSettings?.rendez?.enabled ??
-            false));
-      return collectComposerAttachmentsForSubmissionHelper({
-        currentAttachments: attachmentsRef.current,
-        detach: options?.detach,
-        pendingUploads: [...pendingUploadsRef.current.values()],
-        setComposerAttachments,
-        pendingMessageId: options?.pendingMessageId,
-        updatePendingMessage,
-        uploadingStatus: t("sessionUploading"),
-        uploadFailureMessage: t("composerAttachmentUploadFailed"),
-        collectSyncedAttachments: collectRendez
-          ? () => collectSyncedSubmissionAttachments(sessionDraftKey)
-          : undefined,
-      });
-    },
-    [
-      mainComposerForAside,
-      serverSettings?.rendez,
-      project?.path,
-      sessionDraftKey,
-      setComposerAttachments,
-      t,
-      updatePendingMessage,
-    ],
-  );
-
-  const handleSyntheticSessionBoundary = useCallback(
-    async (command: "done" | "archive" | "terminate") => {
-      try {
-        const result =
-          command === "terminate"
-            ? await api.terminateSession(actualSessionId)
-            : command === "archive"
-              ? await api.archiveSession(actualSessionId)
-              : await api.markSessionDone(actualSessionId);
-        // The composer cleared the command optimistically but kept the
-        // localStorage recovery copy. Without this the text is restored on
-        // remount and the session keeps a "Draft" badge for a command it
-        // already consumed.
-        draftControlsRef.current?.confirmInputClear();
-        if (command !== "done") {
-          setLocalIsArchived(true);
-          activityBus.emitLocal("session-metadata-changed", {
-            type: "session-metadata-changed",
-            sessionId: actualSessionId,
-            archived: true,
-            timestamp: new Date().toISOString(),
-          });
-        }
-        if (result.deferredMessages) {
-          setDeferredMessages(result.deferredMessages);
-        }
-        if (result.queued !== true) {
-          await fetchNewMessages();
-        }
-        setScrollTrigger((previous) => previous + 1);
-      } catch {
-        draftControlsRef.current?.restoreFromStorage();
-        showToast(
-          t(
-            command === "terminate"
-              ? "syntheticTerminateFailed"
-              : command === "archive"
-                ? "syntheticArchiveFailed"
-                : "syntheticDoneFailed",
-          ),
-          "error",
-        );
-      }
-    },
-    [actualSessionId, fetchNewMessages, setDeferredMessages, showToast, t],
-  );
-
-  const closeFocusedBtwAside = useCallback(() => {
-    if (!focusedBtwAside) {
-      return false;
-    }
-    hideBtwAside(focusedBtwAside.id);
-    return true;
-  }, [focusedBtwAside, hideBtwAside]);
-
-  const handleDoneAction = useCallback(() => {
-    const target = resolveComposerDoneTarget({
-      text: "/done",
-      routesToFocusedAside: mainComposerForAside,
-      syntheticDoneEnabled,
-      hasAttachments: false,
-    });
-    if (target === "focused-aside") {
-      if (closeFocusedBtwAside()) {
-        draftControlsRef.current?.confirmInputClear();
-      }
-      return;
-    }
-    if (target === "synthetic-session") {
-      void handleSyntheticSessionBoundary("done");
-    }
-  }, [
-    closeFocusedBtwAside,
+  const {
     handleSyntheticSessionBoundary,
-    mainComposerForAside,
+    closeFocusedBtwAside,
+    handleDoneAction,
+  } = useSessionBoundaryActions({
+    live,
+    btwAsides,
+    draftControlsRef,
+    setLocalIsArchived: localMetadata.setLocalIsArchived,
+    setScrollTrigger,
     syntheticDoneEnabled,
-  ]);
+  });
+  const { fileViewCommandOptions, handleFileViewCommand } =
+    useSessionFileViewCommand({
+      projectId,
+      actualSessionId,
+      basePath,
+      sourceTransport,
+      activityRenderItems,
+      draftControlsRef,
+      quoteFromTranscript: quoting.quoteFromTranscript,
+    });
 
   const { handleSend, handleQueue, queueComposerForProject } =
     createSessionComposerSend({
+      ...live,
+      ...creationView,
+      ...composerAttachments,
+      ...slashCommandMenu,
+      ...submissionMemory,
       projectId,
       sessionId,
       t,
@@ -1697,60 +724,31 @@ function SessionPageContent({
       sourceSummary,
       sourceTransport,
       versionInfo,
-      creationPrincipalResolved,
-      creationKey,
-      captureCreationView,
-      ownsCreationView,
-      setCreationRecovery,
       syntheticDoneEnabled,
       navigate,
-      session,
-      status,
-      processState,
-      isCompacting,
-      setIsCompacting,
-      actualSessionId,
-      setStatus,
-      setProcessState,
-      addPendingMessage,
-      removePendingMessage,
-      isMessageDelivered,
-      updatePendingMessage,
-      setDeferredMessages,
-      reconnectStream,
+      // The mode a stopped session resumes with, not the browser's own.
       permissionMode,
       goalDetails,
       effectiveProvider,
       setScrollTrigger,
       draftControlsRef,
-      lastComposerSubmissionRef,
       routedSession,
       supportsBtwAsides,
       beginBeaconSubmission,
       correctionDraft,
       setCorrectionDraft,
-      attachments,
-      attachmentsRef,
-      pendingUploadsRef,
-      rememberSentSubmission,
-      setComposerAttachments,
-      materializeComposerAttachments,
-      supportsManualCompact,
-      supportsTurnEffort,
-      supportsRewind,
-      supportsFileViewCommand,
       getImplicitComposerThinking,
       getResumeSettings,
-      setShowHandoffModal,
-      collectComposerAttachmentsForSubmission,
+      setShowHandoffModal: dialogs.setShowHandoffModal,
       handleSyntheticSessionBoundary,
+      clearQuoteAnchors: quoting.clearQuoteAnchors,
+      handleFileViewCommand,
       // Declared below; each wrapper calls this render's callback when a
-      // send runs, as the functions did when they lived here.
-      clearQuoteAnchors: () => clearQuoteAnchors(),
+      // send runs.
       handleCustomCommand: (command, argument) =>
         handleCustomCommand(command, argument),
-      handleFileViewCommand: (argument) => handleFileViewCommand(argument),
-      handleLocalTitleCommand: (title) => handleLocalTitleCommand(title),
+      handleLocalTitleCommand: (title) =>
+        titleEditing.handleLocalTitleCommand(title),
     });
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
@@ -1773,80 +771,30 @@ function SessionPageContent({
 
   const { composerTurnRecall, recordCommandRecall, scrollToTurnRequest } =
     useSessionTranscriptJumps({
+      ...earlyComposerTyping,
       sessionId,
       actualSessionId,
       messages,
       location,
       navigate,
       loading,
-      loadingOlder,
+      loadingOlder: live.loadingOlder,
       isDomLingerParked,
-      pagination,
-      loadOlderMessages,
+      pagination: live.pagination,
+      loadOlderMessages: live.loadOlderMessages,
       navState,
       initialStatus,
       initialTitle,
       initialModel,
       initialProvider,
-      earlyComposerTypingRef,
-      earlyComposerTypingKeyRef,
-      pendingEarlyComposerPrefillRef,
-      flushEarlyComposerTyping,
     });
 
-  const handleQueueRef = useRef(handleQueue);
-  handleQueueRef.current = handleQueue;
-  const executeComposerSend = useCallback(
-    (text: string, metadata?: MessageSubmissionMetadata) =>
-      handleSendRef.current(text, metadata),
-    [],
-  );
-  const executeComposerDefer = useCallback(
-    async (text: string, metadata?: MessageSubmissionMetadata) => {
-      await handleQueueRef.current(text, metadata);
-    },
-    [],
-  );
-  useEffect(() => {
-    if (!isSemanticUiActionHarnessEnabled()) return undefined;
-    return registerSemanticUiComposerExecutors(
-      clientSummarySourceKey,
-      sessionId,
-      {
-        send: executeComposerSend,
-        defer: executeComposerDefer,
-      },
-    );
-  }, [
+  const semanticComposerActions = useSemanticComposerActions({
     clientSummarySourceKey,
-    executeComposerDefer,
-    executeComposerSend,
     sessionId,
-  ]);
-  const handleSemanticComposerSend = useCallback(
-    (text: string, metadata?: MessageSubmissionMetadata) =>
-      executeSemanticUiComposerAction(
-        clientSummarySourceKey,
-        sessionId,
-        "send",
-        text,
-        metadata,
-        executeComposerSend,
-      ),
-    [clientSummarySourceKey, executeComposerSend, sessionId],
-  );
-  const handleSemanticComposerDefer = useCallback(
-    (text: string, metadata?: MessageSubmissionMetadata) =>
-      executeSemanticUiComposerAction(
-        clientSummarySourceKey,
-        sessionId,
-        "defer",
-        text,
-        metadata,
-        executeComposerDefer,
-      ),
-    [clientSummarySourceKey, executeComposerDefer, sessionId],
-  );
+    handleSendRef,
+    handleQueue,
+  });
 
   const handleProjectQueue = (
     text: string,
@@ -1865,21 +813,7 @@ function SessionPageContent({
     model: session?.model ?? getModelSetting(),
   };
 
-  const {
-    handleResumeProjectQueueDispatch,
-    handleCancelProjectQueueItem,
-    handleEditProjectQueueItem,
-    handleSteerProjectQueueItem,
-    handleCancelDeferred,
-    handleEditDeferred,
-    handleCancelUnconfirmedUserMessage,
-    handleSteerDeferred,
-    handleDeliverDeferredWithoutCompaction,
-    handleDeleteRecoveredDeferred,
-    handleResumeRecoveredDeferred,
-    handleSteerRecoveredDeferred,
-    handleCancelLatestDeferred,
-  } = useSessionQueuedMessageActions({
+  const queuedMessageActions = useSessionQueuedMessageActions({
     projectId,
     sessionId,
     projectQueues,
@@ -1889,7 +823,7 @@ function SessionPageContent({
     setStatus,
     setProcessState,
     setPermissionMode,
-    removeUnconfirmedSelfSend,
+    removeUnconfirmedSelfSend: live.removeUnconfirmedSelfSend,
     draftControlsRef,
     attachmentsRef,
     pendingUploadsRef,
@@ -1899,304 +833,30 @@ function SessionPageContent({
     setCorrectionDraft,
   });
 
-  const handleModelChanged = useCallback(
-    (next: {
-      processId: string;
-      model?: string;
-      thinking?: { type: string };
-      effort?: string;
-    }) => {
-      if (next.model) {
-        setSessionModel(next.model);
-        showToast(t("sessionSwitchedModel", { model: next.model }), "success");
-      }
-      if (next.thinking !== undefined || next.effort !== undefined) {
-        setLiveModelConfigSnapshot((current) => {
-          const previous =
-            current?.processId === next.processId ? current.config : undefined;
-          return {
-            processId: next.processId,
-            config: {
-              model: next.model ?? previous?.model,
-              requestedModel: next.model ?? previous?.requestedModel,
-              thinking: next.thinking,
-              effort: next.effort,
-              promptSuggestionMode: previous?.promptSuggestionMode,
-            },
-          };
-        });
-      } else if (next.model) {
-        setLiveModelConfigSnapshot((current) => ({
-          processId: next.processId,
-          config: {
-            ...(current?.processId === next.processId ? current.config : {}),
-            model: next.model,
-            requestedModel: next.model,
-          },
-        }));
-      }
-      if (status.owner === "self") {
-        if (currentOwnedProcessId !== next.processId) {
-          setStatus((prev) =>
-            prev.owner === "self"
-              ? { ...prev, processId: next.processId }
-              : { owner: "self", processId: next.processId },
-          );
-          reconnectStream();
-        }
-      }
-    },
-    [
-      reconnectStream,
-      setSessionModel,
-      showToast,
-      currentOwnedProcessId,
-      status.owner,
-      t,
-      setStatus,
-    ],
-  );
+  const modelChanges = useSessionModelChanges({
+    live,
+    currentOwnedProcessId,
+    setLiveModelConfigSnapshot,
+    guardEffortChange: effortGuard.guardEffortChange,
+    liveThinkingSelection,
+    setStoppedSelection,
+  });
 
-  const handleLiveThinkingChange = useCallback(
-    async (mode: ThinkingMode, effortLevel: EffortLevel) => {
-      const nextThinking = thinkingOptionFromSelection(mode, effortLevel);
-      const verdict = await guardEffortChange(
-        nextThinking,
-        liveThinkingSelection
-          ? thinkingOptionFromSelection(
-              liveThinkingSelection.mode,
-              liveThinkingSelection.effortLevel,
-            )
-          : undefined,
-      );
-      if (verdict === "skip") return;
-      if (status.owner !== "self" || !currentOwnedProcessId) {
-        setStoppedSelection({ mode, effortLevel });
-        return;
-      }
-      try {
-        const result = await api.setProcessConfig(currentOwnedProcessId, {
-          thinking: nextThinking,
-          showThinking: getShowThinkingSetting(),
-        });
-        setLiveModelConfigSnapshot((current) => {
-          const previous =
-            current?.processId === result.processId
-              ? current.config
-              : undefined;
-          return {
-            processId: result.processId,
-            config: {
-              model: result.model ?? previous?.model,
-              requestedModel: result.model ?? previous?.requestedModel,
-              thinking: result.thinking,
-              effort: result.effort,
-              promptSuggestionMode: previous?.promptSuggestionMode,
-            },
-          };
-        });
-        if (result.processId !== currentOwnedProcessId) {
-          setStatus((prev) =>
-            prev.owner === "self"
-              ? { ...prev, processId: result.processId }
-              : { owner: "self", processId: result.processId },
-          );
-          reconnectStream();
-        }
-      } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : String(err);
-        console.error("Failed to change thinking:", err);
-        showToast(
-          t("sessionThinkingChangeFailed", { message: errorMsg }),
-          "error",
-        );
-      }
-    },
-    [
-      currentOwnedProcessId,
-      guardEffortChange,
-      liveThinkingSelection,
-      setStoppedSelection,
-      reconnectStream,
-      showToast,
-      status.owner,
-      t,
-      setStatus,
-    ],
-  );
-
-  const handleSetLiveThinkingMode = useCallback(
-    (mode: ThinkingMode) => {
-      void handleLiveThinkingChange(
-        mode,
-        liveThinkingSelection?.effortLevel ?? "high",
-      );
-    },
-    [handleLiveThinkingChange, liveThinkingSelection],
-  );
-
-  const handleSetLiveThinkingEffort = useCallback(
-    (effortLevel: EffortLevel) => {
-      void handleLiveThinkingChange("on", effortLevel);
-    },
-    [handleLiveThinkingChange],
-  );
-
-  const handleCompactSession = useCallback(
-    async (argument = "") => {
-      if (status.owner !== "self" || !supportsManualCompact) return;
-      if (manualCompactBlocked) {
-        showToast(t("sessionCompactTurnActive"), "info");
-        return;
-      }
-      // Trailing focus instructions ("/compact preserve X") ride along
-      // verbatim; Claude honors them natively. Providers without an instruction
-      // surface (e.g. Codex) ignore the argument server-side.
-      const trimmed = argument.trim();
-      const message = trimmed ? `/compact ${trimmed}` : "/compact";
-      try {
-        await api.queueMessage(actualSessionId, message, permissionMode);
-        showToast(t("sessionCompactRequested"), "success");
-      } catch (err) {
-        console.error("Failed to request compaction:", err);
-        const errorMsg = err instanceof Error ? err.message : String(err);
-        showToast(t("sessionCompactFailed", { message: errorMsg }), "error");
-      }
-    },
-    [
-      actualSessionId,
-      manualCompactBlocked,
-      permissionMode,
-      showToast,
-      status.owner,
-      supportsManualCompact,
-      t,
-    ],
-  );
-
-  const handleFocusedBtwSend = useCallback(
-    (text: string, source: "main" | "pane" = "main") => {
-      if (!focusedBtwAside) {
-        void handleSendRef.current(text);
-        return;
-      }
-      const sessionOperation = resolveComposerSessionOperation({
-        text,
-        routesToFocusedAside: true,
-        syntheticDoneEnabled,
-        hasAttachments: false,
-      });
-      if (sessionOperation.kind === "focused-aside" && closeFocusedBtwAside()) {
-        return;
-      }
-      if (sessionOperation.kind === "blocked") {
-        if (source === "pane") {
-          setAsideDraft(text);
-        } else {
-          draftControlsRef.current?.setDraft(text);
-        }
-        showToast(sessionOperation.message, "error");
-        return;
-      }
-      void runBtwAsideTurn(
-        focusedBtwAside,
-        text,
-        focusedBtwAside.status === "draft" && !focusedBtwAside.sessionId,
-      );
-    },
-    [
-      closeFocusedBtwAside,
-      focusedBtwAside,
-      runBtwAsideTurn,
-      setAsideDraft,
-      showToast,
-      syntheticDoneEnabled,
-    ],
-  );
-
-  const applyMotherComposerTransfer = useCallback(
-    (controls: DraftControls, text: string) => {
-      const nextDraft = appendComposerTransferDraft(controls.getDraft(), text);
-      controls.setDraft(nextDraft);
-      showToast("Inserted /btw turn into Mother composer.", "info");
-    },
-    [showToast],
-  );
-
-  const handleComposerDraftTextChange = useCallback(
-    (draft: string, metadata: DraftTextChangeMetadata) => {
-      composerDraftSignal.publishDraftChange(draft, metadata);
-      composerEditAvailabilityStore.setDraftText(draft);
-    },
-    [composerDraftSignal, composerEditAvailabilityStore],
-  );
-
-  const insertQuotedSelection = useCallback(
-    (quotedText: string): string | null => {
-      const controls = draftControlsRef.current;
-      if (!controls) {
-        showToast(t("sessionQuoteComposerUnavailable"), "error");
-        return null;
-      }
-      const finalDraft = insertComposerTransferText(
-        controls,
-        quotedText.trimEnd(),
-        quotedText.endsWith("\n") ? "\n" : "",
-      );
-      requestAnimationFrame(() => {
-        controls.focus?.();
-        controls.setSelectionRange?.(finalDraft.length, finalDraft.length);
-      });
-      return finalDraft;
-    },
-    [showToast, t],
-  );
-
-  const clearQuoteAnchors = useCallback(() => {
-    setQuoteClearSignal((current) => current + 1);
-  }, []);
-
-  const flushPendingMotherComposerTransfer = useCallback(
-    (controls = draftControlsRef.current) => {
-      if (mainComposerForAside || !controls) {
-        return;
-      }
-      const pendingText = pendingMotherComposerTransferRef.current;
-      if (!pendingText) {
-        return;
-      }
-      pendingMotherComposerTransferRef.current = null;
-      applyMotherComposerTransfer(controls, pendingText);
-    },
-    [applyMotherComposerTransfer, mainComposerForAside],
-  );
-
-  // A submit clears the composer optimistically and keeps the text as a
-  // recovery copy, so a sibling tab or a reload can still see a send that
-  // never landed. Once this session proves the same text is durable — a real
-  // user turn, or a message the server holds queued — that copy is noise, and
-  // its tab may be gone before its own confirm ever runs.
-  const reconcilePendingSendDraftRef = useRef<() => void>(() => {});
-  const reconcilePendingSendDraft = useCallback(() => {
-    draftControlsRef.current?.discardPendingSendDraft(({ text, sentAtMs }) =>
-      draftTextIsAccountedFor({
-        draftText: text,
-        sentAtMs,
-        messages,
-        deferredMessages,
-      }),
-    );
-  }, [deferredMessages, messages]);
-  reconcilePendingSendDraftRef.current = reconcilePendingSendDraft;
-
-  useEffect(() => {
-    reconcilePendingSendDraft();
-  }, [reconcilePendingSendDraft]);
-
-  useEffect(() => {
-    flushPendingMotherComposerTransfer();
-  }, [flushPendingMotherComposerTransfer]);
-
+  const reconcilePendingSendDraftRef = useSentDraftReconciliation({
+    live,
+    draftControlsRef,
+  });
+  const {
+    handleFocusedBtwSend,
+    flushPendingMotherComposerTransfer,
+    transferBtwTurnToMotherComposer,
+  } = useBtwComposerExchange({
+    btwAsides,
+    closeFocusedBtwAside,
+    draftControlsRef,
+    handleSendRef,
+    syntheticDoneEnabled,
+  });
   const initializeDraftControls = useCallback(
     (controls: DraftControls) => {
       draftControlsRef.current = controls;
@@ -2210,30 +870,8 @@ function SessionPageContent({
       flushEarlyComposerTyping,
       flushPendingMotherComposerTransfer,
       hydrateDraftAttachments,
+      reconcilePendingSendDraftRef,
     ],
-  );
-
-  const transferBtwTurnToMotherComposer = useCallback(
-    (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) {
-        return;
-      }
-
-      if (mainComposerForAside) {
-        pendingMotherComposerTransferRef.current = trimmed;
-        setFocusedBtwAsideId(null);
-        return;
-      }
-
-      const controls = draftControlsRef.current;
-      if (!controls) {
-        pendingMotherComposerTransferRef.current = trimmed;
-        return;
-      }
-      applyMotherComposerTransfer(controls, trimmed);
-    },
-    [applyMotherComposerTransfer, mainComposerForAside, setFocusedBtwAsideId],
   );
 
   const {
@@ -2245,90 +883,33 @@ function SessionPageContent({
     projectId,
     sessionId: actualSessionId,
     messages,
-    supportsRewind,
+    supportsRewind: slashCommandMenu.supportsRewind,
     provider: effectiveProvider,
     model: session?.model,
-    refreshTranscriptTail,
+    refreshTranscriptTail: live.refreshTranscriptTail,
     draftControlsRef,
     recordCommandRecall,
-    createDirectTurnFork,
+    createDirectTurnFork: forkActions.createDirectTurnFork,
   });
-
-  const handleCustomCommand = useCallback(
-    (command: string, argument = "") => {
-      if (command === "model") {
-        setShowModelSwitchModal(true);
-        return true;
-      }
-      if (command === "compact" && supportsManualCompact) {
-        void handleCompactSession(argument);
-        return true;
-      }
-      if (command === "btw") {
-        return startBtwAside(argument);
-      }
-      if (command === "done") {
-        if (closeFocusedBtwAside()) {
-          return true;
-        }
-        // Menu and toolbar selection reach here without the composer's
-        // submit routing, so apply the same decision it would.
-        const sessionOperation = resolveComposerSessionOperation({
-          text: argument ? `/done ${argument}` : "/done",
-          routesToFocusedAside: false,
-          syntheticDoneEnabled,
-          hasAttachments:
-            attachmentsRef.current.length > 0 ||
-            pendingUploadsRef.current.size > 0,
-        });
-        if (sessionOperation.kind === "session-boundary") {
-          void handleSyntheticSessionBoundary(sessionOperation.command);
-          return true;
-        }
-        return false;
-      }
-      if (
-        command === "clear" ||
-        command === "fork" ||
-        command === "clearloop"
-      ) {
-        return handleRewindCommand(command, argument);
-      }
-      return false;
-    },
-    [
-      closeFocusedBtwAside,
-      handleCompactSession,
-      handleRewindCommand,
-      handleSyntheticSessionBoundary,
-      startBtwAside,
-      supportsManualCompact,
-      syntheticDoneEnabled,
-    ],
-  );
-
-  const handleToolbarSlashCommand = useCallback(
-    (command: SlashCommand) => {
-      const bare = normalizeSlashCommandForMatch(command.name);
-      if (
-        command.invocation?.kind === "emulated" &&
-        handleCustomCommand(bare)
-      ) {
-        return;
-      }
-      const controls = draftControlsRef.current;
-      if (!controls) {
-        return;
-      }
-      controls.setDraft(
-        appendSlashCommandDraft(
-          controls.getDraft(),
-          getCanonicalInvocationToken(command),
-        ),
-      );
-    },
-    [handleCustomCommand],
-  );
+  const {
+    handleCompactSession,
+    handleCustomCommand,
+    handleToolbarSlashCommand,
+  } = useSessionCommands({
+    live,
+    permissionMode,
+    supportsManualCompact,
+    manualCompactBlocked,
+    syntheticDoneEnabled,
+    attachmentsRef,
+    pendingUploadsRef,
+    draftControlsRef,
+    setShowModelSwitchModal: dialogs.setShowModelSwitchModal,
+    startBtwAside: btwAsides.startBtwAside,
+    closeFocusedBtwAside,
+    handleSyntheticSessionBoundary,
+    handleRewindCommand,
+  });
 
   const liveBadgeModel = effectiveModelConfig?.model ?? effectiveModel;
   const queuedEffortContext = useQueuedEffortContext(
@@ -2338,264 +919,40 @@ function SessionPageContent({
     effectiveProvider,
   );
 
-  const handleAbort = async (source: "esc" | "button") => {
-    if (status.owner === "self" && status.processId) {
-      // Try interrupt first (graceful stop), fall back to abort if not supported
-      try {
-        logSessionUiTrace("stop-request", {
-          sessionId,
-          processId: status.processId,
-          processState,
-        });
-        const result = await api.interruptProcess(status.processId, source);
-        logSessionUiTrace("stop-interrupt-result", {
-          sessionId,
-          processId: status.processId,
-          interrupted: result.interrupted,
-          aborted: result.aborted,
-          supported: result.supported,
-        });
-        if (result.interrupted || result.aborted) {
-          if (result.aborted) {
-            setStatus({ owner: "none" });
-            setProcessState("idle");
-          }
-          return;
-        }
-        // Interrupt not supported or failed, fall back to abort
-      } catch {
-        logSessionUiTrace("stop-interrupt-error", {
-          sessionId,
-          processId: status.processId,
-        });
-        // Interrupt endpoint failed (404 = old server, or other error)
-      }
-      // Fall back to abort (kills the process)
-      await api.abortProcess(status.processId);
-      logSessionUiTrace("stop-abort-fallback", {
-        sessionId,
-        processId: status.processId,
-      });
-    }
-  };
+  const handleAbort = (source: "esc" | "button") =>
+    stopOwnedSessionProcess(source, sessionId, live);
 
-  const syncPendingInputFromServer = useCallback(async () => {
-    try {
-      const result = await api.getPendingInputRequest(sessionId);
-      setPendingInputRequest(result.request ?? null);
-    } catch {
-      // Best-effort stale approval cleanup; the stream will also reconcile.
-    }
-  }, [sessionId, setPendingInputRequest]);
-
-  const handleInputResponseError = useCallback(
-    async (err: unknown, fallbackMessage: string) => {
-      const status = (err as { status?: number }).status;
-      const msg = status ? `Error ${status}` : fallbackMessage;
-      showToast(msg, "error");
-      if (status === 400) {
-        await syncPendingInputFromServer();
-      }
-    },
-    [showToast, syncPendingInputFromServer],
-  );
-
-  const handleApprove = useCallback(async () => {
-    if (pendingInputRequest) {
-      try {
-        const result = await api.respondToInput(
-          sessionId,
-          pendingInputRequest.id,
-          "approve",
-        );
-        setPendingInputRequest(result.pendingInputRequest ?? null);
-      } catch (err) {
-        await handleInputResponseError(err, t("sessionApproveFailed"));
-      }
-    }
-  }, [
+  const inputResponses = useSessionInputResponses({
     sessionId,
-    pendingInputRequest,
-    setPendingInputRequest,
-    handleInputResponseError,
-    t,
-  ]);
-
-  const handleApproveAcceptEdits = useCallback(async () => {
-    if (pendingInputRequest) {
-      try {
-        const response = getPersistentEditApprovalResponse(permissionMode);
-        const result = await api.respondToInput(
-          sessionId,
-          pendingInputRequest.id,
-          response,
-        );
-        setPendingInputRequest(result.pendingInputRequest ?? null);
-        if (response === "approve_accept_edits") {
-          void setPermissionMode("acceptEdits");
-        }
-      } catch (err) {
-        await handleInputResponseError(err, t("sessionApproveFailed"));
-      }
-    }
-  }, [
-    sessionId,
-    pendingInputRequest,
+    live,
     permissionMode,
-    setPendingInputRequest,
-    setPermissionMode,
-    handleInputResponseError,
-    t,
-  ]);
-
-  const handleDeny = useCallback(async () => {
-    if (pendingInputRequest) {
-      try {
-        const result = await api.respondToInput(
-          sessionId,
-          pendingInputRequest.id,
-          "deny",
-        );
-        setPendingInputRequest(result.pendingInputRequest ?? null);
-      } catch (err) {
-        await handleInputResponseError(err, t("sessionDenyFailed"));
-      }
-    }
-  }, [
-    sessionId,
-    pendingInputRequest,
-    setPendingInputRequest,
-    handleInputResponseError,
-    t,
-  ]);
-
-  const handleDenyWithFeedback = useCallback(
-    async (feedback: string) => {
-      if (pendingInputRequest) {
-        try {
-          const result = await api.respondToInput(
-            sessionId,
-            pendingInputRequest.id,
-            "deny",
-            undefined,
-            feedback,
-          );
-          setPendingInputRequest(result.pendingInputRequest ?? null);
-        } catch (err) {
-          await handleInputResponseError(err, t("sessionFeedbackFailed"));
-        }
-      }
-    },
-    [
-      sessionId,
-      pendingInputRequest,
-      setPendingInputRequest,
-      handleInputResponseError,
-      t,
-    ],
-  );
-
-  const handleQuestionSubmit = useCallback(
-    async (answers: UserQuestionAnswers) => {
-      if (pendingInputRequest) {
-        try {
-          const result = await api.respondToInput(
-            sessionId,
-            pendingInputRequest.id,
-            "approve",
-            answers,
-          );
-          setPendingInputRequest(result.pendingInputRequest ?? null);
-        } catch (err) {
-          await handleInputResponseError(err, t("sessionAnswerFailed"));
-        }
-      }
-    },
-    [
-      sessionId,
-      pendingInputRequest,
-      setPendingInputRequest,
-      handleInputResponseError,
-      t,
-    ],
-  );
-  const { uploadAttachedFiles, handleAttach, handleDraftControlsReady } =
-    useSessionAttachmentUploads({
-      projectId,
-      sessionId,
-      session,
-      project,
-      attachmentQuality,
-      currentProviderInfo,
-      effectiveModel,
-      effectiveModelConfig,
-      historyScope,
-      isDomLingerParked,
-      onDraftControlsReady: initializeDraftControls,
-      uploadFiles,
-    });
-  const isAskUserQuestion = pendingInputRequest?.toolName === "AskUserQuestion";
-
-  // Suppress current-turn orphan markers while owned process state says the
-  // turn is active. Completed assistant text only settles stale fallback
-  // evidence, such as old pending tool rows after the process goes idle.
-  const activeToolApproval = sessionActivityUi.shouldSuppressCurrentTurnOrphans;
-
-  // Detect if session has pending tool calls without results
-  // This can happen when the session is unowned but was active in another process (VS Code, CLI)
-  // that is waiting for user input (tool approval, question answer)
-  const pendingToolCall = sessionActivityUi.pendingToolCallInLatestTurn;
-  const hasPendingToolCalls =
-    status.owner === "none" && pendingToolCall != null;
-  // Dismissal is keyed to the specific pending tool_use, so a *different* call
-  // going pending later re-arms the banner instead of staying muted all session.
-  const pendingElsewhereDismissed =
-    pendingToolCall != null &&
-    pendingElsewhereDismissedToolId === pendingToolCall.id;
-  const pendingElsewhereDismissKey = useMemo(
-    () =>
-      createPendingElsewhereDismissKey(clientSummarySourceKey, actualSessionId),
-    [actualSessionId, clientSummarySourceKey],
-  );
-
-  const { displayTitle, titleTooltip } = resolveSessionPageTitle({
-    initialTitle,
-    localCustomTitle,
-    session,
-    untitledTitle: t("sessionUntitled"),
   });
-  const isArchived = localIsArchived ?? session?.isArchived ?? false;
-  const isStarred = localIsStarred ?? session?.isStarred ?? false;
-  // Effective per-session suggestion mode: optimistic local toggle wins, then
-  // the live process config, then the persisted session metadata, else off.
-  const promptSuggestionMode =
-    localPromptSuggestionMode ??
-    effectiveModelConfig?.promptSuggestionMode ??
-    session?.promptSuggestionMode ??
-    "off";
+  const attachmentUploads = useSessionAttachmentUploads({
+    projectId,
+    sessionId,
+    session,
+    project,
+    attachmentQuality: composerAttachments.attachmentQuality,
+    currentProviderInfo,
+    effectiveModel,
+    effectiveModelConfig,
+    historyScope,
+    isDomLingerParked,
+    onDraftControlsReady: initializeDraftControls,
+    uploadFiles: composerAttachments.uploadFiles,
+  });
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setPendingElsewhereDismissedToolId(
-      window.localStorage.getItem(pendingElsewhereDismissKey),
-    );
-  }, [pendingElsewhereDismissKey]);
-
-  const handleDismissPendingElsewhereWarning = useCallback(() => {
-    if (!pendingToolCall) return;
-    const dismissedId = pendingToolCall.id;
-    setPendingElsewhereDismissedToolId(dismissedId);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(pendingElsewhereDismissKey, dismissedId);
-    }
-  }, [pendingElsewhereDismissKey, pendingToolCall]);
-
-  const handleRestorePendingElsewhereWarning = useCallback(() => {
-    setPendingElsewhereDismissedToolId(null);
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(pendingElsewhereDismissKey);
-    }
-  }, [pendingElsewhereDismissKey]);
+  const {
+    pendingToolCall,
+    hasPendingToolCalls,
+    pendingElsewhereDismissed,
+    handleDismissPendingElsewhereWarning,
+    handleRestorePendingElsewhereWarning,
+  } = usePendingElsewhereWarning({
+    live,
+    clientSummarySourceKey,
+    sessionActivityUi: deliveryState.sessionActivityUi,
+  });
 
   // Update browser tab title
   useDocumentTitle(
@@ -2605,26 +962,7 @@ function SessionPageContent({
     !isDomLingerParked,
   );
 
-  const {
-    isEditingTitle,
-    renamePresentation,
-    titleEditMode,
-    renameValue,
-    setRenameValue,
-    isRenaming,
-    generatedRetitle,
-    attachTitleInput,
-    titleEditControlsRef,
-    saveTitleValue,
-    handleStartEditingTitle,
-    handleGenerateAndApplyTitle,
-    handleLocalTitleCommand,
-    handleCancelEditingTitle,
-    handleTitleBlur,
-    handleSaveTitle,
-    handleAcceptGeneratedRetitle,
-    handleTitleKeyDown,
-  } = useSessionTitleEditing({
+  const titleEditing = useSessionTitleEditing({
     projectId,
     sessionId,
     displayTitle,
@@ -2636,859 +974,342 @@ function SessionPageContent({
     routedSession,
     generatedTitleLength,
     draftControlsRef,
-    setLocalCustomTitle,
+    setLocalCustomTitle: localMetadata.setLocalCustomTitle,
     isDomLingerParked,
   });
-  const quoteTextBlockRef = useRef<((anchor: CommentAnchor) => void) | null>(
-    null,
-  );
-  const quoteFromTranscript = useCallback((anchor: CommentAnchor) => {
-    quoteTextBlockRef.current?.(anchor);
-  }, []);
-  const fileViewCommandCountRef = useRef(0);
 
-  /** Open one `/v` result the way a file link in this session opens. */
-  const openFileViewEntry = (
-    path: string,
-    line: FileViewLineTarget | undefined,
-  ): string => {
-    const filePath = getProjectViewerFilePath(projectId, path);
-    presentProjectFileViewer({
-      id: `file-view-command-${++fileViewCommandCountRef.current}`,
-      sessionId: actualSessionId,
-      projectId,
-      filePath,
-      lineNumber: line?.lineNumber,
-      lineEnd: line?.lineEnd,
-      quoteReply: quoteFromTranscript,
-      openInNewTabUrl: toBrowserAppHref(
-        buildProjectFileViewUrl({
-          basePath,
-          filePath,
-          lineNumber: line?.lineNumber,
-          lineEnd: line?.lineEnd,
-          projectId,
-          viewMode: "full",
-        }),
-      ),
-    });
-    return filePath;
-  };
-  const openFileViewEntryRef = useRef(openFileViewEntry);
-  openFileViewEntryRef.current = openFileViewEntry;
-  // Stable across renders, so the composer is not re-rendered for it.
-  const fileViewCommandOptions = useMemo(
-    () => ({
-      open: (path: string, line?: FileViewLineTarget) => {
-        openFileViewEntryRef.current(path, line);
-      },
-    }),
-    [],
-  );
-
-  /**
-   * `/v parts…`: open the best-ranked matching file the way a file link in
-   * this session opens (topics/view-command.md). The composer already emptied
-   * on submit; a failure restores the typed command.
-   */
-  const handleFileViewCommand = async (argument: string) => {
-    const controls = draftControlsRef.current;
-    const fail = (message: string) => {
-      controls?.restoreFromStorage();
-      showToast(message, "error");
-    };
-    const { parts, line } = parseFileViewArgument(argument);
-    if (!parts.length) {
-      fail(t("fileViewNeedsPath", { command: "v" }));
-      return;
-    }
-    const query = parts.join(" ");
-    let result: FileViewSearchResult;
-    try {
-      result = await resolveFileViewSubmission(
-        (path, init) => sourceTransport.fetch<FileViewSearchResult>(path, init),
-        projectId,
-        parts,
-        recentProjectFileMentions(activityRenderItems),
-      );
-    } catch (error) {
-      fail(
-        t("fileViewSearchFailed", {
-          query,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-      return;
-    }
-    const entry = result.entries[0];
-    if (!entry) {
-      fail(t("fileViewNoMatch", { query }));
-      return;
-    }
-    controls?.confirmInputClear();
-    const filePath = openFileViewEntry(entry.path, line);
-    // A named path is unambiguous; a search that picked among several says so.
-    if (entry.tier !== "path" && result.entries.length > 1) {
-      showToast(
-        t("fileViewOpenedOfMany", {
-          path: filePath,
-          count: `${result.entries.length}${result.truncated ? "+" : ""}`,
-        }),
-        "info",
-      );
-    }
-  };
-
-  const {
-    showShareModal,
-    setShowShareModal,
-    shareModalView,
-    shareModalAnchor,
-    setShareModalAnchor,
-    handleToggleArchive,
-    handleToggleStar,
-    handleTogglePromptSuggestions,
-    hasUnread,
-    handleToggleRead,
-    handleTerminate,
-    handleRestartProvider,
-    handleShare,
-    handleShareIndicatorClick,
-    handleShareIndicatorContextMenu,
-  } = useSessionHeaderActions({
+  const headerActions = useSessionHeaderActions({
+    ...localMetadata,
     sessionId,
     projectId,
     actualSessionId,
     session,
-    sessionCollectionRecord,
     status,
     setStatus,
-    isArchived,
-    isStarred,
-    promptSuggestionMode,
-    localPromptSuggestionMode,
-    setLocalIsArchived,
-    setLocalIsStarred,
-    setLocalPromptSuggestionMode,
     isDomLingerParked,
     loading,
     draftControlsRef,
-    publicShareManagementAvailable,
+    publicShareManagementAvailable: publicShare.publicShareManagementAvailable,
   });
 
-  if (error) {
-    const errorStatus =
-      typeof (error as { status?: unknown }).status === "number"
-        ? (error as { status?: number }).status
-        : undefined;
-    const isNotFound =
-      error.message?.includes("Session not found") ||
-      error.message?.includes("not found") ||
-      errorStatus === 404;
-
-    if (isNotFound && actualSessionId) {
-      return (
-        <div
-          className={pageStyles.error}
-          data-error
-          style={{ maxWidth: 520, margin: "40px auto" }}
-        >
-          <h2 style={{ marginTop: 0 }}>{t("sessionNotFoundTitle")}</h2>
-          <p style={{ color: "#666" }}>{t("sessionNotFoundDescription")}</p>
-          <div
-            style={{
-              display: "flex",
-              gap: 12,
-              marginTop: 16,
-              flexWrap: "wrap",
-            }}
-          >
-            <Button
-              onClick={async () => {
-                try {
-                  await api.updateSessionMetadata(actualSessionId, {
-                    archived: true,
-                  });
-                  showToast("Archived and hidden from lists.", "success");
-                  void navigate(`${basePath}/sessions?project=${projectId}`, {
-                    replace: true,
-                  });
-                } catch (err) {
-                  const message =
-                    err instanceof Error ? err.message : String(err);
-                  showToast(`Failed to archive: ${message}`, "error");
-                }
-              }}
-            >
-              {t("sessionNotFoundArchive")}
-            </Button>
-            <Button onClick={() => window.history.back()}>
-              {t("sessionNotFoundGoBack")}
-            </Button>
-          </div>
-          <p className={styles.notFoundSessionId}>
-            {t("sessionNotFoundSessionId")} <code>{actualSessionId}</code>
-          </p>
-        </div>
-      );
-    }
-
-    // A failed read must not remove navigation, the transcript or the draft.
-    // Render the failure inside the transcript below, including cold entry.
+  // Any other failed read must not remove navigation, the transcript or the
+  // draft; the transcript pane shows it, including on cold entry.
+  if (error && actualSessionId && isSessionNotFoundError(error)) {
+    return (
+      <SessionNotFound
+        actualSessionId={actualSessionId}
+        projectId={projectId}
+        basePath={basePath}
+        navigate={navigate}
+      />
+    );
   }
 
-  const liveSourceReviewThinking = parseThinkingConfig(
-    effectiveModelConfig?.thinking,
-  );
-  const sourceReviewModelSettings = liveSourceReviewThinking
-    ? {
-        thinking: liveSourceReviewThinking,
-        effort: isEffortLevel(effectiveModelConfig?.effort)
-          ? effectiveModelConfig.effort
-          : undefined,
-      }
-    : thinkingOptionToConfig(getThinkingSetting());
-
-  const content = (
-    <MainContent
-      isWideScreen={isWideScreen}
-      innerClassName={`${styles.workspace} ${rightPane.expanded || (projectAppEnabled && projectAppOpen) ? styles.rightPane : ""}`}
+  return (
+    <SessionPageProviders
+      clientSummarySourceKey={clientSummarySourceKey}
+      projectId={projectId}
+      sessionId={sessionId}
+      live={live}
+      navState={navState}
+      locationKey={location.key}
+      composerDraftSignal={composerStores.composerDraftSignal}
+      draftControlsRef={draftControlsRef}
+      handleSendRef={handleSendRef}
+      insertQuotedSelection={insertQuotedSelection}
     >
-      <FileDropZone
-        className={styles.sessionColumn}
-        enabled={
-          !!projectId &&
-          !!sessionId &&
-          !isDomLingerParked &&
-          !mainComposerForAside &&
-          !isSessionCreationPending(session?.creation)
-        }
-        onFiles={handleAttach}
-        ownerKey={creationKey}
+      <MainContent
+        isWideScreen={isWideScreen}
+        innerClassName={`${styles.workspace} ${rightPane.expanded || projectAppShown ? styles.rightPane : ""}`}
       >
-        <SessionHeader
-          actualSessionId={actualSessionId}
-          attachTitleInput={attachTitleInput}
-          basePath={basePath}
-          canCreatePublicShares={canCreatePublicShares}
-          canStopOwnedProcess={canStopOwnedProcess}
-          clearloopControls={clearloopControls}
-          cloneSession={cloneSession}
-          closeProjectReclassifyMenu={closeProjectReclassifyMenu}
-          condensedHeader={condensedHeader}
-          currentGoal={currentGoal}
-          currentProviderInfo={currentProviderInfo}
-          displayTitle={displayTitle}
-          draftControlsRef={draftControlsRef}
-          effectiveModelConfig={effectiveModelConfig}
-          effectiveProvider={effectiveProvider}
-          forkAfterDisabled={forkAfterDisabled}
-          generatedRetitle={generatedRetitle}
-          generatedTitleEnabled={generatedTitleEnabled}
-          goalDetails={goalDetails}
-          handleAcceptGeneratedRetitle={handleAcceptGeneratedRetitle}
-          handleCancelEditingTitle={handleCancelEditingTitle}
-          handleCompactSession={handleCompactSession}
-          handleGenerateAndApplyTitle={handleGenerateAndApplyTitle}
-          handleProjectBreadcrumbContextMenu={
-            handleProjectBreadcrumbContextMenu
+        <FileDropZone
+          className={styles.sessionColumn}
+          enabled={
+            !!projectId &&
+            !!sessionId &&
+            !isDomLingerParked &&
+            !mainComposerForAside &&
+            !isSessionCreationPending(session?.creation)
           }
-          handleReclassifySessionProject={handleReclassifySessionProject}
-          handleRestartProvider={handleRestartProvider}
-          handleRestorePendingElsewhereWarning={
-            handleRestorePendingElsewhereWarning
-          }
-          handleSaveTitle={handleSaveTitle}
-          handleSend={handleSend}
-          handleShare={handleShare}
-          handleShareIndicatorClick={handleShareIndicatorClick}
-          handleShareIndicatorContextMenu={handleShareIndicatorContextMenu}
-          handleStartEditingTitle={handleStartEditingTitle}
-          handleTerminate={handleTerminate}
-          handleTitleBlur={handleTitleBlur}
-          handleTitleKeyDown={handleTitleKeyDown}
-          handleToggleArchive={handleToggleArchive}
-          handleTogglePromptSuggestions={handleTogglePromptSuggestions}
-          handleToggleRead={handleToggleRead}
-          handleToggleStar={handleToggleStar}
-          hasPendingToolCalls={hasPendingToolCalls}
-          hasUnread={hasUnread}
-          headerLayout={headerLayout}
-          headerRef={headerRef}
-          hideHeaderSecondary={hideHeaderSecondary}
-          isArchived={isArchived}
-          isDomLingerParked={isDomLingerParked}
-          isEditingTitle={isEditingTitle}
-          isReclassifyingProject={isReclassifyingProject}
-          isRenaming={isRenaming}
-          isStarred={isStarred}
-          isWideScreen={isWideScreen}
-          liveBadgeModel={liveBadgeModel}
-          loading={loading}
-          manualCompactBlocked={manualCompactBlocked}
-          messages={messages}
-          navigate={navigate}
-          openSessionInfo={openSessionInfo}
-          openSidebar={openSidebar}
-          pendingElsewhereDismissed={pendingElsewhereDismissed}
-          project={project}
-          projectAppEnabled={projectAppEnabled}
-          projectAppOpen={projectAppOpen}
-          projectAppPress={projectAppPress}
-          projectBreadcrumbRef={projectBreadcrumbRef}
-          projectCodeNamesEnabled={projectCodeNamesEnabled}
-          projectId={projectId}
-          projectReclassifyOptions={projectReclassifyOptions}
-          promptSuggestionMode={promptSuggestionMode}
-          publicShareActionAvailable={publicShareActionAvailable}
-          publicShareGlobalStatus={publicShareGlobalStatus}
-          publicShareInitialPrompt={publicShareInitialPrompt}
-          publicShareManagementAvailable={publicShareManagementAvailable}
-          publicSharesEnabled={publicSharesEnabled}
-          renamePresentation={renamePresentation}
-          renameValue={renameValue}
-          rightPane={rightPane}
-          routedSession={routedSession}
-          saveTitleValue={saveTitleValue}
-          session={session}
-          sessionId={sessionId}
-          setModelPanelInitialTab={setModelPanelInitialTab}
-          setProjectAppFull={setProjectAppFull}
-          setProjectAppOpen={setProjectAppOpen}
-          setProjectAppOpenedBy={setProjectAppOpenedBy}
-          setRenameValue={setRenameValue}
-          setShareModalAnchor={setShareModalAnchor}
-          setShowHandoffModal={setShowHandoffModal}
-          setShowModelSwitchModal={setShowModelSwitchModal}
-          setShowProjectSettingsModal={setShowProjectSettingsModal}
-          setShowRecapModal={setShowRecapModal}
-          setShowRecentSessions={setShowRecentSessions}
-          setShowShareModal={setShowShareModal}
-          shareModalAnchor={shareModalAnchor}
-          shareModalView={shareModalView}
-          showProjectReclassifyMenu={showProjectReclassifyMenu}
-          showRecentSessions={showRecentSessions}
-          showShareModal={showShareModal}
-          status={status}
-          supportsForkFromTurn={supportsForkFromTurn}
-          supportsManualCompact={supportsManualCompact}
-          supportsProjectSettings={supportsProjectSettings}
-          supportsTitleGeneration={supportsTitleGeneration}
-          titleEditControlsRef={titleEditControlsRef}
-          titleEditMode={titleEditMode}
-          titleRowRef={titleRowRef}
-          titleTooltip={titleTooltip}
-          versionInfo={versionInfo}
-        />
-
-        <SessionPageModals
-          draftControlsRef={draftControlsRef}
-          actualSessionId={actualSessionId}
-          basePath={basePath}
-          chooseLongContextEffortWarning={chooseLongContextEffortWarning}
-          creationPrincipal={creationPrincipal}
-          creationPrincipalResolved={creationPrincipalResolved}
-          currentProviderInfo={currentProviderInfo}
-          effectiveProvider={effectiveProvider}
-          guardEffortChange={guardEffortChange}
-          handleModelChanged={handleModelChanged}
-          isDomLingerParked={isDomLingerParked}
-          lastStreamActivityAt={lastStreamActivityAt}
-          liveBadgeModel={liveBadgeModel}
-          longContextEffortWarning={longContextEffortWarning}
-          modelPanelInitialTab={modelPanelInitialTab}
-          navigate={navigate}
-          permissionMode={permissionMode}
-          processState={processState}
-          project={project}
-          projectId={projectId}
-          projects={projects}
-          providerRuntimeStatus={providerRuntimeStatus}
-          providers={providers}
-          providerServiceTiers={providerServiceTiers}
-          routedSession={routedSession}
-          savedLaunchSettings={savedLaunchSettings}
-          session={session}
-          sessionLiveness={sessionLiveness}
-          sessionUpdatesConnected={sessionUpdatesConnected}
-          setShowHandoffModal={setShowHandoffModal}
-          setShowModelSwitchModal={setShowModelSwitchModal}
-          setShowProjectSettingsModal={setShowProjectSettingsModal}
-          setShowRecapModal={setShowRecapModal}
-          setStatus={setStatus}
-          showHandoffModal={showHandoffModal}
-          showModelSwitchModal={showModelSwitchModal}
-          showProjectSettingsModal={showProjectSettingsModal}
-          showRecapModal={showRecapModal}
-          status={status}
-          supportsProjectSettings={supportsProjectSettings}
-          titleTooltip={titleTooltip}
-          versionInfo={versionInfo}
-        />
-
-        <ExternalSessionWarning status={status} readOnly={readOnly} />
-
-        {hasPendingToolCalls &&
-          pendingToolCall &&
-          !pendingElsewhereDismissed && (
-            <PendingToolWarning
-              toolName={pendingToolCall.toolName}
-              toolInput={pendingToolCall.toolInput}
-              pendingSinceMs={
-                sessionUpdatedAt ? Date.parse(sessionUpdatedAt) : null
-              }
-              onDismiss={handleDismissPendingElsewhereWarning}
-            />
-          )}
-
-        <div
-          {...sessionSplitAppearance(wantBtwSplitLayout, btwSidePaneCollapsed)}
+          onFiles={attachmentUploads.handleAttach}
+          ownerKey={creationView.creationKey}
         >
-          <main
-            className={`${styles.messages} ${styles["session-messages"]}`}
-            data-session-messages
-            tabIndex={-1}
-            data-session-read-scope={sessionId}
-            {...transcriptComposerFocus}
-          >
-            <SessionCreationNotice
-              creation={session?.creation}
-              prompt={session?.initialPrompt}
-              onRefresh={refreshSessionMetadata}
-              onStartFresh={startNewSessionFromSelection}
-              paused={isDomLingerParked}
-              transportStatus={sourceTransport.status}
-            />
-            {error && (
-              <div role="status">
-                {t("sessionErrorPrefix")} {error.message}
-              </div>
-            )}
-            {loading ? (
-              <div className={pageStyles.loading} data-loading>
-                <div>{t("sessionLoading")}</div>
-                {sessionLoadingProgressText && (
-                  <div className={pageStyles.loadingDetail} data-loading-detail>
-                    {sessionLoadingProgressText}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <SessionMetadataProvider
-                projectId={projectId}
-                projectPath={project?.path ?? null}
-                sessionId={sessionId}
-                provider={effectiveProvider}
-                model={effectiveModelConfig?.requestedModel ?? liveBadgeModel}
-                thinking={sourceReviewModelSettings.thinking}
-                effort={sourceReviewModelSettings.effort}
-              >
-                <SubagentLaunchProvider
-                  providerChildren={session?.providerChildren}
-                  transcript={{ messages, childIdByCall: toolUseToAgent }}
-                  ownership={status}
-                  streamConnected={sessionUpdatesConnected}
-                  processState={processState}
-                  sessionLiveness={sessionLiveness}
-                >
-                  <SessionRewindProvider value={sessionRewindContextValue}>
-                    <SessionViewerProvider
-                      sessionId={actualSessionId}
-                      inactive={isDomLingerParked}
-                      onSendComment={handleSessionViewerCommentSend}
-                      onOpenApp={
-                        rightPane.enabled
-                          ? (url) => {
-                              setProjectAppOpen(false);
-                              return rightPane.select(url);
-                            }
-                          : undefined
-                      }
-                      onAnnounceApp={rightPane.announce}
-                      appConfig={rightPane.config}
-                      rightPaneTarget={rightPaneTarget}
-                      rightPaneWide={isWideScreen}
-                    >
-                      <LastSessionFile
-                        sessionId={actualSessionId}
-                        target={viewerLayerTarget}
-                        inactive={isDomLingerParked}
-                        quoteReply={quoteFromTranscript}
-                      />
-                      <SessionLivenessProvider value={sessionLiveness}>
-                        <MessageList
-                          messages={messages}
-                          transcriptDisplayObjects={
-                            session?.transcriptDisplayObjects
-                          }
-                          messageHydration={messageHydration}
-                          provider={effectiveProvider}
-                          isProcessing={
-                            sessionActivityUi.showProcessingIndicator
-                          }
-                          isCompacting={isCompacting}
-                          scrollTrigger={scrollTrigger}
-                          scrollToTurnRequest={scrollToTurnRequest}
-                          pendingMessages={pendingMessages}
-                          deferredMessages={deferredMessages}
-                          queuedEffortContext={queuedEffortContext}
-                          projectQueueMessages={inlineProjectQueueMessages}
-                          projectQueueDispatchPaused={
-                            projectQueues.dispatchState.status === "paused"
-                          }
-                          projectQueueDispatchMutating={
-                            projectQueues.mutatingDispatchState
-                          }
-                          btwAsides={historyBtwAsides}
-                          onFocusBtwAside={setFocusedBtwAsideId}
-                          onDoneBtwAside={handleDoneBtwAside}
-                          onStopBtwAside={handleStopBtwAsideFromTranscript}
-                          onToggleBtwAsideExpanded={toggleBtwAsideExpanded}
-                          onTransferBtwAsideTurn={
-                            transferBtwTurnToMotherComposer
-                          }
-                          onQuoteSelection={
-                            readOnly ? undefined : insertQuotedSelection
-                          }
-                          quoteTextBlockRef={quoteTextBlockRef}
-                          onStartNewSessionFromSelection={
-                            startNewSessionFromSelection
-                          }
-                          composerDraftSignal={composerDraftSignal}
-                          composerEditAvailabilityStore={
-                            composerEditAvailabilityStore
-                          }
-                          quoteClearSignal={quoteClearSignal}
-                          onCancelDeferred={handleCancelDeferred}
-                          onCancelClearloop={handleCancelClearloop}
-                          onEditDeferred={handleEditDeferred}
-                          onCancelUnconfirmedUserMessage={
-                            handleCancelUnconfirmedUserMessage
-                          }
-                          onSteerDeferred={handleSteerDeferred}
-                          onDeliverDeferredWithoutCompaction={
-                            handleDeliverDeferredWithoutCompaction
-                          }
-                          onResumeRecoveredDeferred={
-                            handleResumeRecoveredDeferred
-                          }
-                          onSteerRecoveredDeferred={
-                            handleSteerRecoveredDeferred
-                          }
-                          onDeleteRecoveredDeferred={
-                            handleDeleteRecoveredDeferred
-                          }
-                          onCancelProjectQueueMessage={
-                            handleCancelProjectQueueItem
-                          }
-                          onEditProjectQueueMessage={handleEditProjectQueueItem}
-                          onSteerProjectQueueMessage={
-                            handleSteerProjectQueueItem
-                          }
-                          onResumeProjectQueueDispatch={
-                            handleResumeProjectQueueDispatch
-                          }
-                          onCorrectLatestUserMessage={
-                            readOnly ? undefined : correctLatestMessage
-                          }
-                          onTrimBeforeUserMessage={trimClientFromUserMessage}
-                          onForkBeforeUserMessage={
-                            supportsForkFromTurn
-                              ? forkBeforeUserMessage
-                              : undefined
-                          }
-                          onForkAfterUserMessage={
-                            supportsForkFromTurn
-                              ? forkAfterUserMessage
-                              : undefined
-                          }
-                          onForkAfterSummaryUserMessage={
-                            supportsForkFromTurn && !routedSession
-                              ? beginForkAfterSummary
-                              : undefined
-                          }
-                          forkAfterUserMessageDisabled={forkAfterDisabled}
-                          onCopyUserMessage={copyUserMessage}
-                          onHandoffFromUserMessage={
-                            routedSession ? undefined : handoffFromUserMessage
-                          }
-                          markdownAugments={markdownAugments}
-                          activeToolApproval={activeToolApproval}
-                          hasOlderMessages={pagination?.hasOlderMessages}
-                          totalMessageCount={pagination?.totalMessageCount}
-                          olderMessagesCursor={
-                            pagination?.truncatedBeforeMessageId ?? null
-                          }
-                          activeWindowTrimRevision={activeWindowTrimRevision}
-                          loadingOlder={loadingOlder}
-                          olderLoadContinuationRequired={
-                            olderLoadContinuationRequired
-                          }
-                          onLoadOlderMessages={loadOlderMessages}
-                          onReadOlderSearchPage={readOlderSearchPage}
-                          clientTailActive={clientTailActive}
-                          progressiveRenderEnabled={
-                            sessionLoadingProgressEnabled
-                          }
-                          progressiveRenderStatusVisible={
-                            sessionLoadingProgressDetailsVisible
-                          }
-                          progressiveRenderKey={`${clientSummarySourceKey}:${projectId}:${sessionId}:${location.search}`}
-                          progressiveRenderPauseSignal={
-                            progressiveRenderPauseSignal
-                          }
-                          conversationViewStateKey={`${clientSummarySourceKey}:${projectId}:${sessionId}:${location.search}`}
-                          initialScrollSnapshot={initialScrollSnapshot}
-                          onScrollSnapshotChange={updateRouteScrollSnapshot}
-                          onFollowingBottomChange={
-                            updateActiveWindowFollowingBottom
-                          }
-                          onFollowCurrent={handleFollowCurrent}
-                          scrollBehaviorMode={sessionScrollBehaviorMode}
-                          getForkSummaryTargetHref={getForkSummaryTargetHref}
-                          onCancelForkSummary={handleCancelForkSummary}
-                          onToggleForkSummaryAutoOpen={
-                            handleToggleForkSummaryAutoOpen
-                          }
-                          onFollowForkSummary={followForkSummary}
-                          bangCommandHandlers={bangCommandHandlers}
-                          transcriptPositionStore={transcriptPositionStore}
-                          inert={isDomLingerParked}
-                        />
-                      </SessionLivenessProvider>
-                    </SessionViewerProvider>
-                  </SessionRewindProvider>
-                </SubagentLaunchProvider>
-              </SessionMetadataProvider>
-            )}
-          </main>
-          <div
-            className={styles.viewerLayer}
-            data-session-viewer-layer
-            data-session-read-exclude
-            ref={setViewerLayerTarget}
-          />
-          {showBtwSidePane && focusedBtwAside && (
-            <BtwAsidePane
-              aside={focusedBtwAside}
-              draft={asideDraft}
-              composerRef={asideComposerRef}
-              onDraftChange={setAsideDraft}
-              onSendFollowup={(text) => handleFocusedBtwSend(text, "pane")}
-              onHide={() => setBtwSidePaneCollapsed(true)}
-              onDone={() => handleCustomCommand("done", "")}
-              onStop={() => void handleStopBtwAside(focusedBtwAside.id)}
-              onTransferToComposer={transferBtwTurnToMotherComposer}
-            />
-          )}
-          {wantBtwSplitLayout && btwSidePaneCollapsed && (
-            <ButtonBase
-              className={`${chromeBtwAsidePaneStyles["session-btw-pane-handle"]}`}
-              data-session-btw-pane-handle
-              onClick={() => setBtwSidePaneCollapsed(false)}
-              title="Maximize /btw aside pane"
-              aria-label="Maximize /btw aside pane"
-            >
-              /btw
-            </ButtonBase>
-          )}
-
-          <SessionComposerFooter
-            activityAt={activityAt}
-            activityRenderItems={activityRenderItems}
+          <SessionHeader
+            {...dialogs}
+            {...headerActions}
+            {...localMetadata}
+            {...projectApp}
+            {...projectReclassifyMenu}
+            {...publicShare}
+            {...titleEditing}
             actualSessionId={actualSessionId}
-            allSlashCommands={allSlashCommands}
-            approvalCollapsed={approvalCollapsed}
-            attachments={attachments}
-            attachmentsRef={attachmentsRef}
             basePath={basePath}
-            beginForkAfterInitialTurn={beginForkAfterInitialTurn}
-            btwToolbarMode={btwToolbarMode}
-            canStopOwnedProcess={canStopOwnedProcess}
-            captureCreationView={captureCreationView}
-            childSessionParentHref={childSessionParentHref}
-            codexPermissionModeChangePending={codexPermissionModeChangePending}
-            composerBangSupport={composerBangSupport}
-            composerStickyBtwAsides={composerStickyBtwAsides}
-            composerTurnRecall={composerTurnRecall}
-            correctionDraft={correctionDraft}
-            creationKey={creationKey}
-            creationRecovery={creationRecovery}
-            dismissPromptSuggestion={dismissPromptSuggestion}
+            canStopOwnedProcess={deliveryState.canStopOwnedProcess}
+            clearloopControls={clearloopControls}
+            cloneSession={forkActions.cloneSession}
+            condensedHeader={condensedHeader}
+            currentGoal={currentGoal}
+            currentProviderInfo={currentProviderInfo}
             draftControlsRef={draftControlsRef}
             effectiveModelConfig={effectiveModelConfig}
             effectiveProvider={effectiveProvider}
-            fileViewCommandOptions={fileViewCommandOptions}
-            focusedBtwAside={focusedBtwAside}
-            focusedBtwAsideId={focusedBtwAsideId}
-            forkSummaryDraft={forkSummaryDraft}
-            generallySupportsSteering={generallySupportsSteering}
-            handleAbort={handleAbort}
-            handleApprove={handleApprove}
-            handleApproveAcceptEdits={handleApproveAcceptEdits}
-            handleAttach={handleAttach}
-            handleBtwShortcut={handleBtwShortcut}
-            handleCancelCorrection={handleCancelCorrection}
-            handleCancelLatestDeferred={handleCancelLatestDeferred}
-            handleComposerDraftTextChange={handleComposerDraftTextChange}
-            handleCustomCommand={handleCustomCommand}
-            handleDeny={handleDeny}
-            handleDenyWithFeedback={handleDenyWithFeedback}
-            handleDoneAction={handleDoneAction}
-            handleDraftControlsReady={handleDraftControlsReady}
-            handleFocusedBtwSend={handleFocusedBtwSend}
-            handleFullPaneControlsReady={handleFullPaneControlsReady}
-            handleProjectQueue={handleProjectQueue}
-            handleProjectQueueNewSession={handleProjectQueueNewSession}
-            handleQuestionSubmit={handleQuestionSubmit}
-            handleRecallLastSubmission={handleRecallLastSubmission}
-            handleRemoveAttachment={handleRemoveAttachment}
-            handleSemanticComposerDefer={handleSemanticComposerDefer}
-            handleSemanticComposerSend={handleSemanticComposerSend}
-            handleSetLiveThinkingEffort={handleSetLiveThinkingEffort}
-            handleSetLiveThinkingMode={handleSetLiveThinkingMode}
-            handleStopBtwAside={handleStopBtwAside}
-            handleToolbarSlashCommand={handleToolbarSlashCommand}
-            hideBtwAside={hideBtwAside}
-            isAskUserQuestion={isAskUserQuestion}
+            forkAfterDisabled={forkAfterDisabled}
+            generatedTitleEnabled={generatedTitleEnabled}
+            goalDetails={goalDetails}
+            handleCompactSession={handleCompactSession}
+            handleRestorePendingElsewhereWarning={
+              handleRestorePendingElsewhereWarning
+            }
+            handleSend={handleSend}
+            hasPendingToolCalls={hasPendingToolCalls}
+            headerLayout={headerLayout}
+            headerRef={headerRef}
+            hideHeaderSecondary={hideHeaderSecondary}
+            isDomLingerParked={isDomLingerParked}
+            isWideScreen={isWideScreen}
             liveBadgeModel={liveBadgeModel}
-            liveThinkingSelection={liveThinkingSelection}
-            mainComposerForAside={mainComposerForAside}
+            loading={loading}
+            manualCompactBlocked={manualCompactBlocked}
+            messages={messages}
             navigate={navigate}
-            ownsCreationView={ownsCreationView}
-            pendingInputRequest={pendingInputRequest}
-            pendingUploadsRef={pendingUploadsRef}
+            openSidebar={openSidebar}
+            pendingElsewhereDismissed={pendingElsewhereDismissed}
+            project={project}
+            projectAppEnabled={sidePane.projectAppEnabled}
+            projectCodeNamesEnabled={projectCodeNamesEnabled}
+            projectId={projectId}
+            rightPane={rightPane}
+            routedSession={routedSession}
+            session={session}
+            sessionId={sessionId}
+            status={status}
+            supportsForkFromTurn={supportsForkFromTurn}
+            supportsManualCompact={supportsManualCompact}
+            supportsProjectSettings={supportsProjectSettings}
+            supportsTitleGeneration={supportsTitleGeneration}
+            versionInfo={versionInfo}
+          />
+
+          <SessionPageModals
+            {...dialogs}
+            {...effortGuard}
+            {...providerFeatures}
+            draftControlsRef={draftControlsRef}
+            actualSessionId={actualSessionId}
+            basePath={basePath}
+            creationPrincipal={creationView.creationPrincipal}
+            creationPrincipalResolved={creationView.creationPrincipalResolved}
+            effectiveProvider={effectiveProvider}
+            handleModelChanged={modelChanges.handleModelChanged}
+            isDomLingerParked={isDomLingerParked}
+            lastStreamActivityAt={live.lastStreamActivityAt}
+            liveBadgeModel={liveBadgeModel}
+            navigate={navigate}
             permissionMode={permissionMode}
-            primaryComposerAction={primaryComposerAction}
             processState={processState}
             project={project}
             projectId={projectId}
-            projectQueueNewSessionTarget={projectQueueNewSessionTarget}
-            promptSuggestion={promptSuggestion}
+            projects={projects}
             providerRuntimeStatus={providerRuntimeStatus}
-            readOnly={readOnly}
-            questionAside={questionAside}
-            questionAsidesEnabled={questionAsidesEnabled}
+            routedSession={routedSession}
+            savedLaunchSettings={savedLaunchSettings}
             session={session}
-            sessionDraftKey={sessionDraftKey}
-            sessionDraftReference={sessionDraftReference}
-            sessionId={sessionId}
             sessionLiveness={sessionLiveness}
             sessionUpdatesConnected={sessionUpdatesConnected}
-            sessionUpdatesResubscribing={sessionUpdatesResubscribing}
-            setApprovalCollapsed={setApprovalCollapsed}
-            setComposerAttachments={setComposerAttachments}
-            setCreationRecovery={setCreationRecovery}
-            setFocusedBtwAsideId={setFocusedBtwAsideId}
-            setForkSummaryDraft={setForkSummaryDraft}
-            setPermissionMode={setPermissionMode}
-            setProjectAppVoice={setProjectAppVoice}
-            shouldDeferMessages={shouldDeferMessages}
-            showProjectQueueAction={showProjectQueueAction}
-            sourceTransport={sourceTransport}
-            speechVocabulary={speechVocabulary}
+            setStatus={setStatus}
             status={status}
-            steerNowDefault={steerNowDefault}
-            stickyBtwAsides={stickyBtwAsides}
-            submitForkAfterSummary={submitForkAfterSummary}
-            submitForkAfterWithoutSummary={submitForkAfterWithoutSummary}
-            supportsBtwAsides={supportsBtwAsides}
-            supportsFileViewCommand={supportsFileViewCommand}
-            supportsForkFromTurn={supportsForkFromTurn}
-            supportsPermissionMode={supportsPermissionMode}
-            supportsSteerNow={supportsSteerNow}
-            supportsThinkingToggle={supportsThinkingToggle}
-            syntheticDoneEnabled={syntheticDoneEnabled}
-            toggleBtwAsideExpanded={toggleBtwAsideExpanded}
-            transcriptPositionStore={transcriptPositionStore}
-            transferBtwTurnToMotherComposer={transferBtwTurnToMotherComposer}
-            uploadAttachedFiles={uploadAttachedFiles}
-            uploadProgress={uploadProgress}
+            supportsProjectSettings={supportsProjectSettings}
+            titleTooltip={titleTooltip}
+            versionInfo={versionInfo}
           />
-        </div>
-      </FileDropZone>
-      <SessionRightPane
-        voice={projectAppVoice}
-        pane={rightPane}
-        wide={isWideScreen}
-        fileContentRef={setRightPaneTarget}
-        projectAppOpen={projectAppEnabled && projectAppOpen}
-        fullView={projectAppEnabled && projectAppOpen && projectAppFull}
-        onHideProjectApp={() =>
-          projectAppFull ? setProjectAppFull(false) : setProjectAppOpen(false)
-        }
-        projectApp={
-          projectAppEnabled && projectId ? (
-            <ProjectAppViewer
-              projectId={projectId}
-              initialTarget={projectAppTarget}
-              voice={projectAppVoice}
-              // The session's own App button already offers its artifact.
-              offerLatestArtifact={rightPane.apps.length === 0}
-              projectName={project?.name}
-              onComment={(text) => {
-                setProjectAppFull(false);
-                insertQuotedSelection(text);
-              }}
-              // From full view, Back returns to the session with the app
-              // still beside it; from the pane, it closes the app.
-              onBack={() =>
-                projectAppFull
-                  ? setProjectAppFull(false)
-                  : setProjectAppOpen(false)
-              }
-              onFullView={
-                projectAppFull ? undefined : () => setProjectAppFull(true)
-              }
-              // No new-session action: this session is already beside the app.
-            />
-          ) : undefined
-        }
-      />
-    </MainContent>
-  );
-  return (
-    <AsyncQuestionsProvider
-      key={`${clientSummarySourceKey}:${sessionId}`}
-      storageKey={`yep-async-questions:${clientSummarySourceKey}:${sessionId}`}
-      target={
-        navState.asyncQuestion
-          ? { ...navState.asyncQuestion, token: location.key ?? "keyless" }
-          : undefined
-      }
-      draftSignal={composerDraftSignal}
-      send={(text) =>
-        handleSendRef.current(
-          text,
-          {
-            composition: {},
-            deliveryIntent:
-              processState === "in-turn" || processState === "waiting-input"
-                ? "steer"
-                : "direct",
-          },
-          { preserveComposer: true, preserveScroll: true },
-        )
-      }
-      quote={insertQuotedSelection}
-      focusComposer={() => {
-        // Runs after an answer's send settles, so the user may be in the app.
-        if (!embeddedFrameHoldsFocus())
-          draftControlsRef.current?.focus?.({ preventScroll: true });
-      }}
-    >
-      <RoutedSessionContext value={session?.routerBinding ?? null}>
-        <SessionComposerProvider insert={insertQuotedSelection}>
-          <SessionIssuesProvider
-            key={`${clientSummarySourceKey}:${projectId}:${sessionId}`}
-            projectId={projectId}
-            sessionId={sessionId}
-            messageCount={messages.length}
+
+          <ExternalSessionWarning status={status} readOnly={readOnly} />
+
+          {hasPendingToolCalls &&
+            pendingToolCall &&
+            !pendingElsewhereDismissed && (
+              <PendingToolWarning
+                toolName={pendingToolCall.toolName}
+                toolInput={pendingToolCall.toolInput}
+                pendingSinceMs={
+                  sessionUpdatedAt ? Date.parse(sessionUpdatedAt) : null
+                }
+                onDismiss={handleDismissPendingElsewhereWarning}
+              />
+            )}
+
+          <div
+            {...sessionSplitAppearance(
+              wantBtwSplitLayout,
+              btwSidePaneCollapsed,
+            )}
           >
-            {content}
-          </SessionIssuesProvider>
-        </SessionComposerProvider>
-      </RoutedSessionContext>
-    </AsyncQuestionsProvider>
+            <SessionTranscriptPane
+              projectId={projectId}
+              sessionId={sessionId}
+              project={project}
+              live={live}
+              clientSummarySourceKey={clientSummarySourceKey}
+              sourceTransport={sourceTransport}
+              locationSearch={location.search}
+              isDomLingerParked={isDomLingerParked}
+              isWideScreen={isWideScreen}
+              effectiveProvider={effectiveProvider}
+              effectiveModelConfig={effectiveModelConfig}
+              liveBadgeModel={liveBadgeModel}
+              readOnly={readOnly}
+              routedSession={routedSession}
+              supportsForkFromTurn={supportsForkFromTurn}
+              forkAfterDisabled={forkAfterDisabled}
+              sessionActivityUi={deliveryState.sessionActivityUi}
+              clientTailActive={clientTailActive}
+              trimClientFromUserMessage={trimClientFromUserMessage}
+              sessionLoadingProgressEnabled={sessionLoadingProgressEnabled}
+              sessionLoadingProgressDetailsVisible={
+                sessionLoadingProgressDetailsVisible
+              }
+              progressiveRenderPauseSignal={progressiveRenderPauseSignal}
+              sessionScrollBehaviorMode={sessionScrollBehaviorMode}
+              scrollTrigger={scrollTrigger}
+              scrollToTurnRequest={scrollToTurnRequest}
+              handleFollowCurrent={handleFollowCurrent}
+              btwAsides={btwAsides}
+              forkActions={forkActions}
+              queuedMessageActions={queuedMessageActions}
+              composerStores={composerStores}
+              quoting={quoting}
+              projectApp={projectApp}
+              sidePane={sidePane}
+              projectQueues={projectQueues}
+              inlineProjectQueueMessages={inlineProjectQueueMessages}
+              queuedEffortContext={queuedEffortContext}
+              bangCommandHandlers={bangCommandHandlers}
+              sessionRewindContextValue={sessionRewindContextValue}
+              handleCancelClearloop={handleCancelClearloop}
+              correctLatestMessage={correctLatestMessage}
+              transferBtwTurnToMotherComposer={transferBtwTurnToMotherComposer}
+              startNewSessionFromSelection={startNewSessionFromSelection}
+              handleSessionViewerCommentSend={handleSessionViewerCommentSend}
+              transcriptComposerFocus={transcriptComposerFocus}
+            />
+            <div
+              className={styles.viewerLayer}
+              data-session-viewer-layer
+              data-session-read-exclude
+              ref={sidePane.setViewerLayerTarget}
+            />
+            {btwAsides.showBtwSidePane && focusedBtwAside && (
+              <BtwAsidePane
+                aside={focusedBtwAside}
+                draft={btwAsides.asideDraft}
+                composerRef={btwAsides.asideComposerRef}
+                onDraftChange={setAsideDraft}
+                onSendFollowup={(text) => handleFocusedBtwSend(text, "pane")}
+                onHide={() => setBtwSidePaneCollapsed(true)}
+                onDone={() => handleCustomCommand("done", "")}
+                onStop={() =>
+                  void btwAsides.handleStopBtwAside(focusedBtwAside.id)
+                }
+                onTransferToComposer={transferBtwTurnToMotherComposer}
+              />
+            )}
+            {wantBtwSplitLayout && btwSidePaneCollapsed && (
+              <ButtonBase
+                className={`${chromeBtwAsidePaneStyles["session-btw-pane-handle"]}`}
+                data-session-btw-pane-handle
+                onClick={() => setBtwSidePaneCollapsed(false)}
+                title="Maximize /btw aside pane"
+                aria-label="Maximize /btw aside pane"
+              >
+                /btw
+              </ButtonBase>
+            )}
+
+            <SessionComposerFooter
+              {...attachmentUploads}
+              {...btwAsides}
+              {...composerAttachments}
+              {...creationView}
+              {...deliveryState}
+              {...forkActions}
+              {...inputResponses}
+              {...modelChanges}
+              {...providerFeatures}
+              {...questionAsideState}
+              {...semanticComposerActions}
+              {...slashCommandMenu}
+              activityAt={activityAt}
+              activityRenderItems={activityRenderItems}
+              actualSessionId={actualSessionId}
+              approvalCollapsed={approvalCollapsed}
+              basePath={basePath}
+              codexPermissionModeChangePending={
+                codexPermissionModeChangePending
+              }
+              composerBangSupport={composerBangSupport}
+              composerTurnRecall={composerTurnRecall}
+              correctionDraft={correctionDraft}
+              dismissPromptSuggestion={live.dismissPromptSuggestion}
+              draftControlsRef={draftControlsRef}
+              effectiveModelConfig={effectiveModelConfig}
+              effectiveProvider={effectiveProvider}
+              fileViewCommandOptions={fileViewCommandOptions}
+              handleAbort={handleAbort}
+              handleCancelCorrection={handleCancelCorrection}
+              handleCancelLatestDeferred={
+                queuedMessageActions.handleCancelLatestDeferred
+              }
+              handleComposerDraftTextChange={
+                composerStores.handleComposerDraftTextChange
+              }
+              handleCustomCommand={handleCustomCommand}
+              handleDoneAction={handleDoneAction}
+              handleFocusedBtwSend={handleFocusedBtwSend}
+              handleFullPaneControlsReady={handleFullPaneControlsReady}
+              handleProjectQueue={handleProjectQueue}
+              handleProjectQueueNewSession={handleProjectQueueNewSession}
+              handleRecallLastSubmission={handleRecallLastSubmission}
+              handleToolbarSlashCommand={handleToolbarSlashCommand}
+              liveBadgeModel={liveBadgeModel}
+              liveThinkingSelection={liveThinkingSelection}
+              navigate={navigate}
+              pendingInputRequest={pendingInputRequest}
+              permissionMode={permissionMode}
+              processState={processState}
+              project={project}
+              projectId={projectId}
+              projectQueueNewSessionTarget={projectQueueNewSessionTarget}
+              promptSuggestion={live.promptSuggestion}
+              providerRuntimeStatus={providerRuntimeStatus}
+              session={session}
+              sessionDraftKey={sessionDraftKey}
+              sessionDraftReference={sessionDraftReference}
+              sessionId={sessionId}
+              sessionLiveness={sessionLiveness}
+              sessionUpdatesConnected={sessionUpdatesConnected}
+              sessionUpdatesResubscribing={live.sessionUpdatesResubscribing}
+              setApprovalCollapsed={setApprovalCollapsed}
+              setPermissionMode={setPermissionMode}
+              setProjectAppVoice={projectApp.setProjectAppVoice}
+              showProjectQueueAction={showProjectQueueAction}
+              sourceTransport={sourceTransport}
+              speechVocabulary={speechVocabulary}
+              status={status}
+              syntheticDoneEnabled={syntheticDoneEnabled}
+              transcriptPositionStore={composerStores.transcriptPositionStore}
+              transferBtwTurnToMotherComposer={transferBtwTurnToMotherComposer}
+            />
+          </div>
+        </FileDropZone>
+        <SessionPageRightPane
+          app={projectApp}
+          sidePane={sidePane}
+          isWideScreen={isWideScreen}
+          projectId={projectId}
+          project={project}
+          insertQuotedSelection={insertQuotedSelection}
+        />
+      </MainContent>
+    </SessionPageProviders>
   );
 }
