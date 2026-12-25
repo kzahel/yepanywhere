@@ -11,6 +11,7 @@ import {
   findGoalCommand,
   isLiveToolOutputMessage,
   normalizeRecapAfterSeconds,
+  splitProjectBossNote,
   TOOL_OUTPUT_PREVIEW_MESSAGE_TYPE,
   withKnownGoal,
 } from "@yep-anywhere/shared";
@@ -380,11 +381,13 @@ function userTextContainsDeferredContent(
     return false;
   }
 
-  // A delivered chunk matches when, after dropping any legacy time marker, it
+  // A delivered chunk matches when, after dropping any legacy time marker and boss note, it
   // equals the queued text or begins with it (a queued message may itself be
   // multi-paragraph, hence the trailing "\n\n" prefix form).
   const partMatches = (part: string): boolean => {
-    const normalizedPart = stripQueuedTurnMarkers(part.trim());
+    const normalizedPart = splitProjectBossNote(
+      stripQueuedTurnMarkers(part.trim()),
+    ).text;
     return (
       normalizedPart === normalizedDeferredContent ||
       normalizedPart.startsWith(`${normalizedDeferredContent}\n\n`)

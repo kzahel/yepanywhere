@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, realpath } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { resolveClaudeSdkNativeExecutable } from "../../server/src/sdk/providers/claude-executable.js";
+import { InstallService } from "../../server/src/services/InstallService.js";
+import { toUrlProjectId } from "../../shared/src/index.js";
+import { recordUiCapture } from "./support/ui-capture.js";
+import {
+  disposeYaServerProcess,
+  startYaServerProcess,
+  type YaServerProcess,
+} from "./support/ya-server-process.js";
+
+const nativeCli = resolveClaudeSdkNativeExecutable();
+// Owns server and native CLI startup and five short provider turns.
+test.setTimeout(90_000);
+test.skip(!nativeCli, "Requires the pinned native Claude CLI");
+
+const LOGIN = "Fix the login redirect loop";
+const QUERY = "Speed up the session list query";
+const NOTES = "Write the release notes";
+const desktop = { width: 1200, height: 600 };
+const phone = { width: 375, height: 812 };
+
+/** A model endpoint that answers every request and keeps what it was sent. */
+async function startModel() {
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    if (!req.url?.includes("/messages") || req.url.includes("count_tokens")) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(req.url?.includes("count_tokens") ? '{"input_tokens":9}' : "{}");
+      return;
+    }
+    requests.push(body);
+    res.setHeader("Content-Type", "text/event-stream");
+    const event = (type: string, fields: Record<string, unknown>) =>
+      res.write(
+        `event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`,
+      );
+    event("message_start", {
+      message: {
+        id: `msg_${randomUUID()}`,
+        type: "message",
+        role: "assistant",
+        content: [],
+        model: "claude-sonnet-4-6",
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 0 },
+      },
+    });
+    event("content_block_start", {
+      index: 0,
+      content_block: { type: "text", text: "" },
+    });
+    event("content_block_delta", {
+      index: 0,
+      delta: { type: "text_delta", text: "On it." },
+    });
+    event("content_block_stop", { index: 0 });
+    event("message_delta", {
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage: { output_tokens: 3 },
+    });
+    event("message_stop", {});
+    res.end();
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No model port");
+  return {
+    requests,
+    url: `http://127.0.0.1:${address.port}`,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    },
+  };
+}
+
+async function capture(page: Page, name: string, prepare = async () => {}) {
+  await prepare();
+  await recordUiCapture(page, `${name}-desktop`, desktop);
+  await page.setViewportSize(phone);
+  await page.waitForTimeout(300);
+  await prepare();
+  await recordUiCapture(page, `${name}-phone`, phone);
+  await page.setViewportSize(desktop);
+}
+
+test("a session gets a new boss, which hears what joins and leaves", async ({
+  browser,
+}) => {
+  const model = await startModel();
+  let server: YaServerProcess | undefined;
+  let projectPath = "";
+  const page = await browser.newPage({
+    viewport: desktop,
+    serviceWorkers: "block",
+  });
+  try {
+    server = await startYaServerProcess({
+      label: "project boss",
+      standalone: {},
+      serveBuiltClient: true,
+      env: {
+        USE_MOCK_SDK: "false",
+        ENABLED_PROVIDERS: "claude",
+        ANTHROPIC_API_KEY: "owned-fixture-only",
+        ANTHROPIC_BASE_URL: model.url,
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        DISABLE_TELEMETRY: "1",
+        DISABLE_ERROR_REPORTING: "1",
+      },
+      async setupProfile({ profileDir, dataDir }) {
+        await mkdir(join(profileDir, "webshop"));
+        projectPath = await realpath(join(profileDir, "webshop"));
+        const install = new InstallService({ dataDir });
+        await install.initialize();
+        await install.recordSuccessfulProviders(["claude"]);
+      },
+    });
+    const origin = server.baseUrl;
+    const projectId = toUrlProjectId(projectPath);
+    const request = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${origin}/api${path}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Yep-Anywhere": "true",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      expect(response.ok, await response.clone().text()).toBe(true);
+      return response.json();
+    };
+    await request("POST", "/projects", { path: projectPath });
+    const ids: Record<string, string> = {};
+    for (const message of [LOGIN, QUERY, NOTES]) {
+      const { sessionId } = await request(
+        "POST",
+        `/projects/${projectId}/session-creations`,
+        {
+          requestId: randomUUID(),
+          message,
+          provider: "claude",
+          clientTimestamp: Date.now(),
+        },
+      );
+      ids[message] = sessionId;
+    }
+    await request("PUT", `/sessions/${ids[NOTES]}/metadata`, { starred: true });
+    const sessionUrl = (id: string) =>
+      `${origin}/projects/${projectId}/sessions/${id}`;
+
+    await page.goto(`${origin}/settings/agent-context`);
+    const enable = page.getByRole("switch", { name: "Boss sessions" });
+    await enable.scrollIntoViewIfNeeded();
+    await enable.click();
+    await page
+      .getByLabel("Provider", { exact: true })
+      .selectOption({ value: "claude" });
+    await expect
+      .poll(
+        async () => (await request("GET", "/settings")).settings.projectBoss,
+      )
+      .toMatchObject({ enabled: true, launch: { provider: "claude" } });
+    await capture(page, "settings", () =>
+      page
+        .getByText("New boss sessions start with", { exact: true })
+        .first()
+        .evaluate((element) => element.scrollIntoView({ block: "start" })),
+    );
+
+    await page.goto(sessionUrl(ids[LOGIN]));
+    const header = page.locator("header").filter({ hasText: LOGIN });
+    const openMenu = () =>
+      header.getByRole("button", { name: "Session options" }).click();
+    await openMenu();
+    await page.getByRole("menuitem", { name: "Assign boss…" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Make project boss" }),
+    ).toBeVisible();
+    await capture(page, "menu");
+    await page
+      .getByRole("menuitem", { name: "New session", exact: true })
+      .click();
+
+    // The new boss starts at once, told of the session it was made for.
+    await page.waitForURL(
+      (url) =>
+        url.pathname.includes("/sessions/") &&
+        !url.pathname.endsWith(ids[LOGIN]!),
+    );
+    const bossId = new URL(page.url()).pathname.split("/").at(-1)!;
+    await expect
+      .poll(() => model.requests.some((body) => body.includes("<ya-boss>")))
+      .toBe(true);
+    const started = model.requests.find((body) => body.includes("<ya-boss>"))!;
+    expect(started).toContain(ids[LOGIN]);
+    expect(started).toContain(LOGIN);
+
+    const sidebar = page.locator("[data-sidebar]");
+    const bosses = sidebar.getByRole("button", { name: /: Boss sessions$/ });
+    const starred = sidebar.getByRole("button", { name: /: Starred$/ });
+    await expect(bosses).toBeVisible();
+    expect((await bosses.boundingBox())!.y).toBeLessThan(
+      (await starred.boundingBox())!.y,
+    );
+    const bossRow = sidebar
+      .locator("li")
+      .filter({ has: page.locator(`a[href$="${bossId}"]`) });
+    await expect(bossRow).toHaveCount(1);
+    await bosses.click();
+    await expect(bossRow).toHaveCount(0);
+    await bosses.click();
+    await expect(bossRow).toHaveCount(1);
+
+    const rail = page.getByRole("button", { name: /^Boss of/ });
+    await rail.click();
+    await page.getByRole("button", { name: "Add session…" }).click();
+    await page.getByRole("menuitemcheckbox", { name: QUERY }).click();
+    await expect(
+      page.getByRole("menuitemcheckbox", { name: QUERY }),
+    ).toHaveAttribute("aria-checked", "true");
+    await capture(page, "add");
+    await page.keyboard.press("Escape");
+
+    // Joining says nothing until the user writes.
+    const before = model.requests.length;
+    const composer = page.locator("textarea").first();
+    await composer.pressSequentially("What is in flight?");
+    expect(model.requests.length).toBe(before);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => model.requests.length).toBeGreaterThan(before);
+    expect(model.requests.at(-1)).toContain(ids[QUERY]);
+    const notes = page.getByText("Yep Anywhere told the boss");
+    await expect(notes).toHaveCount(2);
+    await expect(
+      page.getByText("What is in flight?", { exact: true }),
+    ).toHaveCount(1);
+    await capture(page, "boss");
+    await notes.last().click();
+    await capture(page, "boss-note");
+    // The echo carries YA's note, but the text is still the draft just sent.
+    await expect(bossRow.getByText("Draft")).toHaveCount(0);
+    await page.getByRole("button", { name: "Edit latest message" }).click();
+    await expect(composer).toHaveValue("What is in flight?");
+    await composer.fill("");
+    await page.reload();
+    await expect(notes).toHaveCount(2);
+
+    await page.goto(sessionUrl(ids[LOGIN]));
+    await expect(page.getByText("Boss:")).toBeVisible();
+    await capture(page, "member");
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(page.getByText("Boss:")).toHaveCount(0);
+    await openMenu();
+    await expect(
+      page.getByRole("menuitem", { name: /^Add to boss:/ }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.goto(sessionUrl(bossId));
+    await page
+      .locator("header")
+      .getByRole("button", { name: "Session options" })
+      .first()
+      .click();
+    await page.getByRole("menuitem", { name: "Stop being boss" }).click();
+    await expect(bosses).toHaveCount(0);
+  } catch (error) {
+    await recordUiCapture(page, "failure").catch(() => {});
+    throw error;
+  } finally {
+    await page.close();
+    if (server) await disposeYaServerProcess(server);
+    await model.close();
+  }
+});

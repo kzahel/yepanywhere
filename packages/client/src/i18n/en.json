@@ -1978,7 +1978,7 @@
   "projectBossLaunchAsk": "Choose each time",
   "projectBossLaunchUsual": "Same as new sessions",
   "projectBossPromptsTitle": "What the boss is told",
-  "projectBossPromptsDescription": "Sent to the boss with your next message, never on its own. {{project}} and {{sessions}} are filled in.",
+  "projectBossPromptsDescription": "Sent with your next message to the boss. Only Make project boss sends one right away. {{project}} and {{sessions}} are filled in.",
   "projectBossPromptStart": "On becoming boss, and again after compaction",
   "projectBossPromptJoined": "When you add sessions",
   "projectBossPromptLeft": "When you remove sessions",
