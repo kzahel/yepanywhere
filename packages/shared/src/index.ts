@@ -166,6 +166,7 @@ export {
   type ProjectBossMember,
   type ProjectBossMembership,
   type ProjectBossPending,
+  type ProjectBossTold,
   type ProjectBossPromptKey,
   type ProjectBossReport,
   type ProjectBossRole,

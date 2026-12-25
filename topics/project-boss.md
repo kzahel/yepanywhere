@@ -68,10 +68,8 @@ it says works (graehl, 2026-12-25):
 - With Agent session commands off, it has only the parts that read. What counts
   is the credential the session was launched with, which a session kept over a
   server restart reports itself, not the setting now.
-- **When any of this changes, the boss is told again.** Session metadata keeps a
-  digest of the instructions it last read. If its reach, the message prefix, a
-  wait or YA's own wording has changed since, the new text goes with the next
-  user message.
+- It changes with the boss's reach, the message prefix, a wait or YA's own
+  wording, and a running boss is then told (below).
 - `ya-v0 roster` gives the boss the sessions under it as they are now, from
   every project, including which wait for an approval or an answer.
 - With no connection it says so, gives the reason and the remedy for the boss to
@@ -165,6 +163,13 @@ receipt says was used.
   as it is read, a note can arrive twice. The remaining way to lose one is in
   [the gap](../gaps/project-boss-note-stop-races.md).
 - After a compaction the boss prompt and the current roster are owed again.
+- **When a boss's standing instructions change, it is told with the next message
+  to it** (graehl, 2026-12-25), whether the user or an update of YA changed them.
+  Session metadata keeps digests of what it last read. A changed first prompt is
+  sent whole, with the roster and a request not to start over; otherwise only the
+  changed part is sent: the user's additions, or how it reaches other sessions.
+  This never starts a turn. The other prompts are not standing instructions, so a
+  change to one shows when it is next used.
 - The block is not added to hidden or automatic messages, to messages sent
   through the API (whose receipts promise exact text), or to a message that
   begins with `/`, since a provider command must come first. It waits.

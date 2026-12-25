@@ -1030,6 +1030,38 @@ it("tells the boss once when how it reaches sessions has changed", async () => {
   expect(send("boss", "next")).toContain("follow-up with `Jo {{project}}: `");
 });
 
+it("tells a running boss what the user or an update changed in its instructions", async () => {
+  await bosses.addMember("a", project);
+  await bosses.makeBoss("boss");
+  send("boss", "hello");
+  const change = (next: Partial<ProjectBossSettings>) => {
+    settings = { enabled: true, ...next };
+    return splitProjectBossNote(send("boss", "next")).note;
+  };
+  const added = { promptAddition: "Lead {{project}} in haiku." };
+  expect(change(added)).toMatch(
+    /This replaces .*:\nLead App \(.*\) in haiku\.$/,
+  );
+  expect(change(added)).toBeUndefined();
+  expect(change({})).toBe(
+    "The user withdrew what they had added to your instructions.",
+  );
+
+  const edited = change({ ...added, prompts: { start: "Lead {{project}}." } });
+  expect(edited).toMatch(/^Your instructions as boss have changed\./);
+  expect(edited).toContain("Lead App (");
+  expect(edited).toContain("session a");
+  expect(edited?.match(/ya-v0 send ID/g)).toHaveLength(1);
+  expect(edited?.match(/in haiku/g)).toHaveLength(1);
+  // The other prompts are not standing instructions.
+  expect(
+    change({
+      ...added,
+      prompts: { start: "Lead {{project}}.", joined: "New: {{sessions}}" },
+    }),
+  ).toBeUndefined();
+});
+
 it("starts a boss again whose start a stopped server lost unread", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   await bosses.makeBoss("boss");

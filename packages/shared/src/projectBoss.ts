@@ -29,6 +29,16 @@ export interface ProjectBossReport {
   detail?: string;
 }
 
+/** Digests of the standing instructions a boss last read. */
+export interface ProjectBossTold {
+  /** The start prompt as written, before anything is filled in. */
+  prompt: string;
+  /** The user's additions to it; empty without any. */
+  addition: string;
+  /** How it reaches other sessions. */
+  api: string;
+}
+
 /** What a session is told with its next message. */
 export interface ProjectBossPending {
   /**
@@ -41,12 +51,9 @@ export interface ProjectBossPending {
   left?: string[];
   reports?: ProjectBossReport[];
   /** What a message already carries that the provider has not read yet. */
-  sent?: Omit<ProjectBossPending, "sent" | "api">;
-  /**
-   * Not owed, but known: a digest of how the boss was last told to reach other
-   * sessions. It is told again once that is no longer how it works.
-   */
-  api?: string;
+  sent?: Omit<ProjectBossPending, "sent" | "told">;
+  /** Not owed, but known: the boss is told again what differs from this. */
+  told?: ProjectBossTold;
 }
 
 export const PROJECT_BOSS_PROMPT_KEYS = [

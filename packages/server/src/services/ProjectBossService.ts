@@ -12,6 +12,7 @@ import {
   type ProjectBossMember,
   type ProjectBossMembership,
   type ProjectBossPending,
+  type ProjectBossTold,
   type ProjectBossPromptKey,
   type ProjectBossReport,
   type ProjectBossRoster,
@@ -96,8 +97,8 @@ export interface ProjectBossServiceDeps {
 /** A note on a message its provider has not read, and what it tells. */
 interface HeldNews {
   id: string;
-  /** Digest of the API instructions in it. */
-  api?: string;
+  /** The boss's instructions once it has read this. */
+  told?: ProjectBossTold;
   asks: PendingAsk[];
   /** It brings additions that were to be told soon. */
   joinedDue?: number;
@@ -801,7 +802,7 @@ export class ProjectBossService {
     this.leftSince.delete(sessionId);
     void this.writePending(sessionId, {
       ...owed,
-      ...(held.api && this.isBoss(sessionId) && { api: held.api }),
+      ...(held.told && this.isBoss(sessionId) && { told: held.told }),
     });
     // Added while the boss had yet to read this note.
     if (owed.joined?.length) this.tellJoinedSoon(sessionId);
@@ -809,8 +810,8 @@ export class ProjectBossService {
   }
 
   /** What is owed once the note on an unread message is lost with it. */
-  private unsent(sessionId: string): Omit<ProjectBossPending, "sent" | "api"> {
-    const { sent, api: _api, ...owed } = this.pending(sessionId);
+  private unsent(sessionId: string): Omit<ProjectBossPending, "sent" | "told"> {
+    const { sent, told: _told, ...owed } = this.pending(sessionId);
     if (!sent) return owed;
     const reports = mergeReports(sent.reports, owed.reports);
     if (this.isBoss(sessionId)) {
@@ -879,7 +880,7 @@ export class ProjectBossService {
     if (held) return plain;
     // One marked sent that nobody holds was lost when the server stopped.
     const owed = this.unsent(sessionId);
-    const { note, ...told } = this.compose(
+    const { note, ...news } = this.compose(
       sessionId,
       projectId,
       owed,
@@ -894,7 +895,7 @@ export class ProjectBossService {
     this.held.set(sessionId, {
       id: heldNote.id,
       joinedDue: this.joinedDue.get(sessionId),
-      ...told,
+      ...news,
     });
     this.joinedDue.delete(sessionId);
     // Any other message of YA's own is not needed, as this one tells it all.
@@ -943,7 +944,13 @@ export class ProjectBossService {
           provider: this.providerOf(sessionId),
         })
       : "";
-    const apiDigest = api && digest(api);
+    const told = boss
+      ? {
+          prompt: digest(this.template("start")),
+          addition: digest(this.addition()),
+          api: digest(api),
+        }
+      : undefined;
     const parts: string[] = [];
     if (pending.start) {
       const listed = this.membersOf(project);
@@ -957,10 +964,8 @@ export class ProjectBossService {
         ids.length ? [this.prompt(key, project, this.list(ids, project))] : [];
       parts.push(
         ...(pending.ended ? [this.prompt("ended", project)] : []),
-        ...(boss && this.pending(sessionId).api !== apiDigest
-          ? [
-              `How you reach other sessions from here has changed. This replaces what you were told before:\n${api}`,
-            ]
+        ...(told
+          ? this.changedInstructions(sessionId, project, api, told)
           : []),
         ...listed("joined", pending.joined),
         ...listed("left", pending.left),
@@ -975,7 +980,39 @@ export class ProjectBossService {
       pending.start === "first" ? [] : pending.reports,
     );
     if (boss && news) parts.push(this.prompt("news", project, news));
-    return { note: parts.join("\n\n"), api: apiDigest || undefined, asks };
+    return { note: parts.join("\n\n"), told, asks };
+  }
+
+  /** What the boss's instructions now say that it was last told otherwise. */
+  private changedInstructions(
+    sessionId: string,
+    project: UrlProjectId,
+    api: string,
+    now: ProjectBossTold,
+  ): string[] {
+    const before = this.pending(sessionId).told;
+    if (before?.prompt !== now.prompt) {
+      const listed = this.membersOf(project);
+      this.refreshCopies(listed);
+      return [
+        `Your instructions as boss have changed. These replace what you were told before. Go on from where you are; do not begin again with the sessions you already know:\n${this.prompt("start", project, this.list(listed, project), api)}`,
+      ];
+    }
+    const addition = this.addition();
+    return [
+      ...(before.addition === now.addition
+        ? []
+        : [
+            addition
+              ? `The user changed what they add to your instructions. This replaces what they added before:\n${this.fill(addition, project)}`
+              : "The user withdrew what they had added to your instructions.",
+          ]),
+      ...(before.api === now.api
+        ? []
+        : [
+            `How you reach other sessions from here has changed. This replaces what you were told before:\n${api}`,
+          ]),
+    ];
   }
 
   /** One entry per session: what it waits for, or how its last turn ended. */
@@ -1018,31 +1055,53 @@ export class ProjectBossService {
     if (copied.length) this.deps.refreshConversations(copied);
   }
 
+  private template(key: ProjectBossPromptKey): string {
+    return (
+      this.deps.settings()?.prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key]
+    );
+  }
+
+  /** The user's own instructions, which follow the start prompt. */
+  private addition(): string {
+    return this.deps.settings()?.promptAddition?.trim() ?? "";
+  }
+
   private prompt(
     key: ProjectBossPromptKey,
     projectId: UrlProjectId,
     sessions = "",
     api = "",
   ): string {
-    const template =
-      this.deps.settings()?.prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
-    const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)}, projectId ${projectId})`;
-    const values: Record<string, string> = { api, project, sessions };
+    const template = this.template(key);
     // An edited prompt without a placeholder still carries what it stands for.
     const missing = Object.entries({ api, sessions }).flatMap(([name, text]) =>
       text && !template.includes(`{{${name}}}`) ? [`{{${name}}}`] : [],
     );
-    const addition =
-      key === "start" ? this.deps.settings()?.promptAddition?.trim() : "";
-    return (
+    const addition = key === "start" ? this.addition() : "";
+    return this.fill(
       [
         template,
         ...missing,
         ...(addition ? [`The user adds:\n${addition}`] : []),
-      ]
-        .join("\n\n")
-        // In one pass, so nothing inside a value is taken for a placeholder.
-        .replace(/\{\{(api|project|sessions)\}\}/g, (_, name) => values[name]!)
+      ].join("\n\n"),
+      projectId,
+      sessions,
+      api,
+    );
+  }
+
+  private fill(
+    text: string,
+    projectId: UrlProjectId,
+    sessions = "",
+    api = "",
+  ): string {
+    const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)}, projectId ${projectId})`;
+    const values: Record<string, string> = { api, project, sessions };
+    // In one pass, so nothing inside a value is taken for a placeholder.
+    return text.replace(
+      /\{\{(api|project|sessions)\}\}/g,
+      (_, name) => values[name]!,
     );
   }
 
@@ -1127,10 +1186,10 @@ export class ProjectBossService {
     sessionId: string,
     pending: ProjectBossPending | null,
   ): Promise<void> {
-    const { api, ...before } = this.pending(sessionId);
+    const { told, ...before } = this.pending(sessionId);
     const saved = this.deps.metadata
       .updateMetadata(sessionId, {
-        projectBossPending: compact({ api, ...pending }),
+        projectBossPending: compact({ told, ...pending }),
       })
       .catch(logFailure(sessionId));
     const projectBoss = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
