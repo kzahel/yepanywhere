@@ -12,6 +12,8 @@ import type { ContentBlock, Message } from "./message.js";
 import type {
   RenderItem,
   SystemItem,
+  TextItem,
+  ThinkingItem,
   ToolCallItem,
   ToolResultData,
 } from "./items.js";
@@ -59,36 +61,44 @@ export function stripAwaySummaryHintSuffix(content: string): string {
     : content;
 }
 
+/** Everything one projection accumulates while visiting messages in order. */
+interface MessageProjection {
+  items: RenderItem[];
+  /** tool_use_id → index in items */
+  toolCallIndices: Map<string, number>;
+  /** tool_use_id → index in items, while a result may still attach */
+  pendingToolCalls: Map<string, number>;
+  toolResults: { block: ContentBlock; message: Message }[];
+  orphanedToolIds: ReadonlySet<string>;
+  lastConfigAckSignature: string | null;
+  augments: TranscriptProjectionAugments | undefined;
+  diagnostics: MessageProjectionDiagnostics | undefined;
+}
+
 export function projectTranscriptMessages(
   messages: Message[],
   augments?: TranscriptProjectionAugments,
   diagnostics?: MessageProjectionDiagnostics,
   memo?: TranscriptProjectionMemo,
 ): RenderItem[] {
-  const items: RenderItem[] = [];
-  const toolCallIndices = new Map<string, number>(); // tool_use_id → index in items
-  const pendingToolCalls = new Map<string, number>(); // tool_use_id → index in items
-  const toolResults: { block: ContentBlock; message: Message }[] = [];
-  const configAckState = { lastSignature: null as string | null };
-
-  const orphanedToolIds = collectOrphanedToolIds(
-    messages,
-    augments?.activeToolApproval === true,
-  );
+  const projection: MessageProjection = {
+    items: [],
+    toolCallIndices: new Map(),
+    pendingToolCalls: new Map(),
+    toolResults: [],
+    orphanedToolIds: collectOrphanedToolIds(
+      messages,
+      augments?.activeToolApproval === true,
+    ),
+    lastConfigAckSignature: null,
+    augments,
+    diagnostics,
+  };
 
   for (const msg of messages) {
-    processMessage(
-      msg,
-      items,
-      toolCallIndices,
-      pendingToolCalls,
-      toolResults,
-      orphanedToolIds,
-      configAckState,
-      augments,
-      diagnostics,
-    );
+    processMessage(msg, projection);
   }
+  const { items, pendingToolCalls, toolResults } = projection;
 
   // Reconciliation can place a result before its call; retain result order
   // while pairing only after every call in the loaded window is registered.
@@ -444,17 +454,8 @@ function isDroppedTranscriptMessage(msg: Message): boolean {
   );
 }
 
-function processMessage(
-  msg: Message,
-  items: RenderItem[],
-  toolCallIndices: Map<string, number>,
-  pendingToolCalls: Map<string, number>,
-  toolResults: { block: ContentBlock; message: Message }[],
-  orphanedToolIds: Set<string>,
-  configAckState: { lastSignature: string | null },
-  augments?: TranscriptProjectionAugments,
-  diagnostics?: MessageProjectionDiagnostics,
-): void {
+function processMessage(msg: Message, projection: MessageProjection): void {
+  const { items } = projection;
   const msgId = getMessageId(msg);
 
   // Claude Code restarts a session whose process is gone by injecting a
@@ -479,168 +480,22 @@ function processMessage(
     return;
   }
 
-  // Handle provider/runtime error entries as visible system messages.
   if (msg.type === "error") {
-    const errorText =
-      (typeof msg.error === "string" && msg.error) ||
-      (typeof msg.content === "string" && msg.content) ||
-      "Agent error";
-    const systemItem: SystemItem = {
-      type: "system",
-      id: msgId || `error-${msg.timestamp ?? Date.now()}`,
-      subtype: msg.codexWillRetry === true ? "warning" : "error",
-      content: errorText,
-      sourceMessages: [msg],
-    };
-    items.push(systemItem);
+    items.push(projectErrorMessage(msg, msgId));
     return;
   }
 
-  // Handle system entries (compact_boundary, status, etc.)
   if (msg.type === "system") {
-    const subtype = (msg as { subtype?: string }).subtype ?? "unknown";
-    if (subtype === "informational") {
-      if (typeof msg.content === "string" && msg.content.trim()) {
-        items.push({
-          type: "system",
-          id: msgId,
-          subtype: msg.level === "warning" ? "warning" : "informational",
-          content: msg.content,
-          details: systemLocalCommandDetails(msg),
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        });
-      }
-      return;
-    }
-    if (subtype === "session_writes_lost") {
-      items.push({
-        type: "system",
-        id: msgId,
-        subtype: "warning",
-        content: sessionWritesLostContent(msg),
-        sourceMessages: [msg],
-        isSubagent: msg.isSubagent,
-      });
-      return;
-    }
-    if (subtype === "local_command") {
-      const content = systemLocalCommandContent(msg.content);
-      if (content !== null) {
-        items.push({
-          type: "system",
-          id: msgId,
-          subtype,
-          content,
-          details: systemLocalCommandDetails(msg),
-          ...((msg as { detailsOpen?: unknown }).detailsOpen === true
-            ? { detailsOpen: true }
-            : {}),
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        });
-      }
-      return;
-    }
-
-    // Header of a same-session rewound group (topics/session-rewind.md). The
-    // group details ride on the source message; the header carries no text.
-    if (subtype === "rewound_group") {
-      items.push({
-        type: "system",
-        id: msgId,
-        subtype,
-        content: typeof msg.content === "string" ? msg.content : "",
-        sourceMessages: [msg],
-      });
-      return;
-    }
-
-    if (subtype === "tool_output") {
-      const toolName =
-        typeof msg.codexToolName === "string" ? msg.codexToolName : "";
-      const namespace =
-        typeof msg.codexToolNamespace === "string"
-          ? msg.codexToolNamespace
-          : "";
-      const qualifiedName = [namespace, toolName].filter(Boolean).join(".");
-      const output = typeof msg.content === "string" ? msg.content : "";
-      items.push({
-        type: "system",
-        id: msgId,
-        subtype,
-        content: qualifiedName,
-        details: output ? [output] : [],
-        sourceMessages: [msg],
-        isSubagent: msg.isSubagent,
-      });
-      return;
-    }
-
-    // Render compact_boundary as a visible system message
-    if (
-      subtype === "compact_boundary" ||
-      subtype === "turn_aborted" ||
-      subtype === "content_filter_block" ||
-      subtype === "config_ack" ||
-      subtype === "away_summary" ||
-      subtype === "subagent_activity" ||
-      subtype === "model_refusal_fallback"
-    ) {
-      const configSignature =
-        subtype === "config_ack" ? getConfigAckSignature(msg) : null;
-      const content =
-        typeof msg.content === "string"
-          ? msg.content
-          : subtype === "turn_aborted"
-            ? "Turn aborted"
-            : subtype === "content_filter_block"
-              ? ""
-              : subtype === "config_ack"
-                ? "Configuration updated"
-                : subtype === "away_summary"
-                  ? "Recap unavailable"
-                  : subtype === "subagent_activity"
-                    ? "Subagent updated"
-                    : subtype === "model_refusal_fallback"
-                      ? "Retried on a fallback model after a refusal"
-                      : "Context compacted";
-      const systemItem: SystemItem = {
-        type: "system",
-        id: msgId,
-        subtype,
-        content:
-          subtype === "away_summary"
-            ? stripAwaySummaryHintSuffix(content)
-            : content,
-        sourceMessages: [msg],
-        ...(subtype === "compact_boundary"
-          ? {
-              details: compactBoundaryDetails(msg),
-            }
-          : {}),
-        ...(subtype === "config_ack"
-          ? {
-              configChanged:
-                msg.configMismatch === true &&
-                configSignature !== null &&
-                configSignature !== configAckState.lastSignature,
-            }
-          : {}),
-      };
+    const systemItem = projectSystemMessage(msg, msgId, projection);
+    if (systemItem) {
       items.push(systemItem);
-      if (subtype === "config_ack" && configSignature !== null) {
-        configAckState.lastSignature = configSignature;
-      }
     }
-    // Status messages (compacting indicator) are transient - handled separately via isCompacting state
-    // Skip other system entries (init, status, etc.) - they're internal
     return;
   }
 
   // Debug logging for streaming transition issues
   if (msg.type === "assistant") {
-    diagnostics?.onAssistantMessage?.({
+    projection.diagnostics?.onAssistantMessage?.({
       msgId,
       uuid: msg.uuid,
       id: msg.id,
@@ -661,94 +516,12 @@ function processMessage(
     msg.role;
   const isUserMessage = msg.type === "user" || role === "user";
 
-  // String content = user prompt (only if type is user)
   if (typeof content === "string") {
-    if (isUserMessage) {
-      if (isCompactSummaryMessage(msg)) {
-        items.push({
-          type: "system",
-          id: msgId,
-          subtype: "compact_boundary",
-          content: "Context compacted",
-          details: compactSummaryDetails(content),
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        });
-        return;
-      }
-      if (msg.isMeta === true && isLocalCommandCaveatOnly(content)) {
-        return;
-      }
-      const commandTurn = parseCommandTurn(content);
-      if (commandTurn) {
-        if (isCompactCommand(commandTurn.command)) {
-          return;
-        }
-        items.push({
-          type: "system",
-          id: msgId,
-          subtype: "local_command",
-          content: formatCommandTurn(commandTurn),
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        });
-        return;
-      }
-      const localCommandStdout = parseLocalCommandStdout(content);
-      if (localCommandStdout !== null) {
-        if (!localCommandStdout) {
-          return;
-        }
-        if (isCompactionLocalCommandOutput(localCommandStdout)) {
-          return;
-        }
-        items.push({
-          type: "system",
-          id: msgId,
-          subtype: "local_command",
-          content: localCommandStdout,
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        });
-        return;
-      }
-      // SDK-injected task notifications render as a system/event chip, not a
-      // user bubble. Gated on origin.kind (non-heuristic), then the XML body is
-      // parsed for the chip's structured fields.
-      if (isTaskNotificationMessage(msg)) {
-        const parsed = parseTaskNotification(content);
-        items.push({
-          type: "task_notification",
-          id: msgId,
-          raw: content,
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-          ...parsed,
-        });
-        return;
-      }
-      items.push({
-        type: "user_prompt",
-        id: msgId,
-        content,
-        projectPathLinks: readProjectPathLinkTargets(msg._projectPathLinks),
-        sourceMessages: [msg],
-        isSubagent: msg.isSubagent,
-      });
-      return;
-    }
-    // Assistant message with string content - convert to text block
-    if (content.trim()) {
-      const messageHtml = (msg as { _html?: string })._html;
-      items.push({
-        type: "text",
-        id: msgId,
-        text: content,
-        sourceBlockIndex: 0,
-        sourceMessages: [msg],
-        isSubagent: msg.isSubagent,
-        augmentHtml: messageHtml ?? augments?.markdown?.[msgId]?.html,
-      });
+    const item = isUserMessage
+      ? projectUserText(msg, msgId, content)
+      : projectAssistantText(msg, msgId, content, projection.augments);
+    if (item) {
+      items.push(item);
     }
     return;
   }
@@ -758,164 +531,501 @@ function processMessage(
     return;
   }
 
-  // Check if this is a user message with only tool_result blocks
-  const isToolResultMessage =
-    isUserMessage && content.every((b) => b.type === "tool_result");
+  if (isUserMessage) {
+    projectUserBlocks(msg, msgId, content, projection);
+  } else {
+    projectAssistantBlocks(msg, msgId, content, projection);
+  }
+}
 
-  if (isToolResultMessage) {
+/** Provider/runtime error entries are visible system messages. */
+function projectErrorMessage(msg: Message, msgId: string): SystemItem {
+  const errorText =
+    (typeof msg.error === "string" && msg.error) ||
+    (typeof msg.content === "string" && msg.content) ||
+    "Agent error";
+  return {
+    type: "system",
+    id: msgId || `error-${msg.timestamp ?? Date.now()}`,
+    subtype: msg.codexWillRetry === true ? "warning" : "error",
+    content: errorText,
+    sourceMessages: [msg],
+  };
+}
+
+/** The visible row for a system entry, or null for an internal one. */
+function projectSystemMessage(
+  msg: Message,
+  msgId: string,
+  projection: MessageProjection,
+): SystemItem | null {
+  const subtype = (msg as { subtype?: string }).subtype ?? "unknown";
+  switch (subtype) {
+    case "informational":
+      return projectInformationalEntry(msg, msgId);
+    case "session_writes_lost":
+      return {
+        type: "system",
+        id: msgId,
+        subtype: "warning",
+        content: sessionWritesLostContent(msg),
+        sourceMessages: [msg],
+        isSubagent: msg.isSubagent,
+      };
+    case "local_command":
+      return projectLocalCommandEntry(msg, msgId);
+    case "rewound_group":
+      // Header of a same-session rewound group (topics/session-rewind.md). The
+      // group details ride on the source message; the header carries no text.
+      return {
+        type: "system",
+        id: msgId,
+        subtype,
+        content: typeof msg.content === "string" ? msg.content : "",
+        sourceMessages: [msg],
+      };
+    case "tool_output":
+      return projectToolOutputEntry(msg, msgId);
+    default:
+      return projectSystemNotice(msg, msgId, subtype, projection);
+  }
+}
+
+function projectInformationalEntry(
+  msg: Message,
+  msgId: string,
+): SystemItem | null {
+  if (typeof msg.content !== "string" || !msg.content.trim()) {
+    return null;
+  }
+  return {
+    type: "system",
+    id: msgId,
+    subtype: msg.level === "warning" ? "warning" : "informational",
+    content: msg.content,
+    details: systemLocalCommandDetails(msg),
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+function projectLocalCommandEntry(
+  msg: Message,
+  msgId: string,
+): SystemItem | null {
+  const content = systemLocalCommandContent(msg.content);
+  if (content === null) {
+    return null;
+  }
+  return {
+    type: "system",
+    id: msgId,
+    subtype: "local_command",
+    content,
+    details: systemLocalCommandDetails(msg),
+    ...((msg as { detailsOpen?: unknown }).detailsOpen === true
+      ? { detailsOpen: true }
+      : {}),
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+function projectToolOutputEntry(msg: Message, msgId: string): SystemItem {
+  const toolName =
+    typeof msg.codexToolName === "string" ? msg.codexToolName : "";
+  const namespace =
+    typeof msg.codexToolNamespace === "string" ? msg.codexToolNamespace : "";
+  const output = typeof msg.content === "string" ? msg.content : "";
+  return {
+    type: "system",
+    id: msgId,
+    subtype: "tool_output",
+    content: [namespace, toolName].filter(Boolean).join("."),
+    details: output ? [output] : [],
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+/** Subtypes shown as a one-line notice, with the text for an entry that has
+ * none of its own. */
+const SYSTEM_NOTICE_FALLBACKS: ReadonlyMap<string, string> = new Map([
+  ["compact_boundary", "Context compacted"],
+  ["turn_aborted", "Turn aborted"],
+  ["content_filter_block", ""],
+  ["config_ack", "Configuration updated"],
+  ["away_summary", "Recap unavailable"],
+  ["subagent_activity", "Subagent updated"],
+  ["model_refusal_fallback", "Retried on a fallback model after a refusal"],
+]);
+
+function projectSystemNotice(
+  msg: Message,
+  msgId: string,
+  subtype: string,
+  projection: MessageProjection,
+): SystemItem | null {
+  const fallback = SYSTEM_NOTICE_FALLBACKS.get(subtype);
+  // Status messages (compacting indicator) are transient - handled separately via isCompacting state
+  // Skip other system entries (init, status, etc.) - they're internal
+  if (fallback === undefined) {
+    return null;
+  }
+  const content = typeof msg.content === "string" ? msg.content : fallback;
+  const notice: SystemItem = {
+    type: "system",
+    id: msgId,
+    subtype,
+    content:
+      subtype === "away_summary"
+        ? stripAwaySummaryHintSuffix(content)
+        : content,
+    sourceMessages: [msg],
+  };
+  if (subtype === "compact_boundary") {
+    notice.details = compactBoundaryDetails(msg);
+  } else if (subtype === "config_ack") {
+    notice.configChanged = recordConfigAck(msg, projection);
+  }
+  return notice;
+}
+
+/** Remember this ack's configuration; true when a mismatched ack names a
+ * configuration the previous one did not. */
+function recordConfigAck(msg: Message, projection: MessageProjection): boolean {
+  const signature = getConfigAckSignature(msg);
+  if (signature === null) {
+    return false;
+  }
+  const changed =
+    msg.configMismatch === true &&
+    signature !== projection.lastConfigAckSignature;
+  projection.lastConfigAckSignature = signature;
+  return changed;
+}
+
+function compactSummaryItem(
+  msg: Message,
+  msgId: string,
+  content: string | ContentBlock[],
+): SystemItem {
+  return {
+    type: "system",
+    id: msgId,
+    subtype: "compact_boundary",
+    content: "Context compacted",
+    details: compactSummaryDetails(content),
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+function localCommandItem(
+  msg: Message,
+  msgId: string,
+  content: string,
+): SystemItem {
+  return {
+    type: "system",
+    id: msgId,
+    subtype: "local_command",
+    content,
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+/** User-role string content: a prompt, or one of the entries providers write
+ * in the user role. Null when the entry has nothing to show. */
+function projectUserText(
+  msg: Message,
+  msgId: string,
+  content: string,
+): RenderItem | null {
+  if (isCompactSummaryMessage(msg)) {
+    return compactSummaryItem(msg, msgId, content);
+  }
+  if (msg.isMeta === true && isLocalCommandCaveatOnly(content)) {
+    return null;
+  }
+  const commandTurn = parseCommandTurn(content);
+  if (commandTurn) {
+    return isCompactCommand(commandTurn.command)
+      ? null
+      : localCommandItem(msg, msgId, formatCommandTurn(commandTurn));
+  }
+  const localCommandStdout = parseLocalCommandStdout(content);
+  if (localCommandStdout !== null) {
+    return !localCommandStdout ||
+      isCompactionLocalCommandOutput(localCommandStdout)
+      ? null
+      : localCommandItem(msg, msgId, localCommandStdout);
+  }
+  // SDK-injected task notifications render as a system/event chip, not a
+  // user bubble. Gated on origin.kind (non-heuristic), then the XML body is
+  // parsed for the chip's structured fields.
+  if (isTaskNotificationMessage(msg)) {
+    return {
+      type: "task_notification",
+      id: msgId,
+      raw: content,
+      sourceMessages: [msg],
+      isSubagent: msg.isSubagent,
+      ...parseTaskNotification(content),
+    };
+  }
+  return {
+    type: "user_prompt",
+    id: msgId,
+    content,
+    projectPathLinks: readProjectPathLinkTargets(msg._projectPathLinks),
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+function projectAssistantText(
+  msg: Message,
+  msgId: string,
+  content: string,
+  augments: TranscriptProjectionAugments | undefined,
+): TextItem | null {
+  if (!content.trim()) {
+    return null;
+  }
+  return {
+    type: "text",
+    id: msgId,
+    text: content,
+    sourceBlockIndex: 0,
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+    augmentHtml: augmentHtmlFor(msg, msgId, augments),
+  };
+}
+
+/** Prefer inline _html from the server, fall back to markdownAugments (SSE path). */
+function augmentHtmlFor(
+  source: Message | ContentBlock,
+  msgId: string,
+  augments: TranscriptProjectionAugments | undefined,
+): string | undefined {
+  return (
+    (source as { _html?: string })._html ?? augments?.markdown?.[msgId]?.html
+  );
+}
+
+function projectUserBlocks(
+  msg: Message,
+  msgId: string,
+  content: ContentBlock[],
+  projection: MessageProjection,
+): void {
+  if (content.every((block) => block.type === "tool_result")) {
     // Keep result order independent of where calls appear in the window.
     for (const block of content) {
-      if (block.type === "tool_result" && block.tool_use_id) {
-        toolResults.push({ block, message: msg });
+      if (block.tool_use_id) {
+        projection.toolResults.push({ block, message: msg });
       }
     }
     return;
   }
+  projection.items.push(
+    isCompactSummaryMessage(msg)
+      ? compactSummaryItem(msg, msgId, content)
+      : {
+          type: "user_prompt",
+          id: msgId,
+          content,
+          sourceMessages: [msg],
+          isSubagent: msg.isSubagent,
+        },
+  );
+}
 
-  // Check if this is a real user prompt (not tool results)
-  if (isUserMessage) {
-    if (isCompactSummaryMessage(msg)) {
-      items.push({
-        type: "system",
-        id: msgId,
-        subtype: "compact_boundary",
-        content: "Context compacted",
-        details: compactSummaryDetails(content),
-        sourceMessages: [msg],
-        isSubagent: msg.isSubagent,
-      });
-      return;
-    }
-    items.push({
-      type: "user_prompt",
-      id: msgId,
-      content,
-      sourceMessages: [msg],
-      isSubagent: msg.isSubagent,
-    });
-    return;
-  }
+/** Where one assistant message's text is still growing or was cut off. */
+interface AssistantTextEnds {
+  /** The block that carries the streaming cursor, or -1. */
+  streaming: number;
+  /** The block that stops mid-sentence, or -1. */
+  aborted: number;
+}
 
-  // Assistant message - process each block
-  // First pass: find the last text block index (for streaming cursor placement)
-  const lastTextBlockIndex = msg._isStreaming
-    ? findLastNonEmptyTextBlockIndex(content)
-    : -1;
-  // Claude aborts the in-flight request to take a `priority: "now"` steer and
-  // persists the text streamed so far, so that record stops mid-sentence. The
-  // same index marks where the cut happened.
-  const abortedTextBlockIndex =
-    msg.isAbortedMidStream === true && !msg._isStreaming
-      ? findLastNonEmptyTextBlockIndex(content)
-      : -1;
+function assistantTextEnds(
+  msg: Message,
+  content: ContentBlock[],
+): AssistantTextEnds {
+  return {
+    streaming: msg._isStreaming ? findLastNonEmptyTextBlockIndex(content) : -1,
+    // Claude aborts the in-flight request to take a `priority: "now"` steer and
+    // persists the text streamed so far, so that record stops mid-sentence. The
+    // same index marks where the cut happened.
+    aborted:
+      msg.isAbortedMidStream === true && !msg._isStreaming
+        ? findLastNonEmptyTextBlockIndex(content)
+        : -1,
+  };
+}
+
+function projectAssistantBlocks(
+  msg: Message,
+  msgId: string,
+  content: ContentBlock[],
+  projection: MessageProjection,
+): void {
+  const { items, augments } = projection;
+  const textEnds = assistantTextEnds(msg, content);
 
   for (let i = 0; i < content.length; i++) {
     const block = content[i];
     if (!block) continue;
 
-    const blockId = `${msgId}-${i}`;
-
+    let item: RenderItem | null = null;
     if (block.type === "text") {
-      if (block.text?.trim()) {
-        // Get _html from server-injected augment, fall back to markdownAugments (for SSE path)
-        const blockHtml = (block as { _html?: string })._html;
-        items.push({
-          type: "text",
-          id: blockId,
-          text: block.text,
-          sourceBlockIndex: i,
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-          // Only show streaming cursor on the last text block
-          isStreaming: msg._isStreaming && i === lastTextBlockIndex,
-          // Prefer inline _html from server, fall back to markdownAugments (SSE path)
-          augmentHtml: blockHtml ?? augments?.markdown?.[msgId]?.html,
-          ...(i === abortedTextBlockIndex ? { abortedMidStream: true } : {}),
-        });
-      }
+      item = projectTextBlock(msg, msgId, block, i, textEnds, augments);
     } else if (block.type === "thinking") {
-      const thinking = block.thinking;
-      if (isClaudeNarrationBlock(msg, block, i)) {
-        if (thinking?.trim()) {
-          const blockHtml = (block as { _html?: string })._html;
-          items.push({
-            type: "text",
-            id: blockId,
-            text: thinking,
-            sourceBlockIndex: i,
-            sourceMessages: [msg],
-            isSubagent: msg.isSubagent,
-            isStreaming: msg._isStreaming && i === lastTextBlockIndex,
-            isProgressSummary: true,
-            augmentHtml: blockHtml ?? augments?.markdown?.[msgId]?.html,
-          });
-        }
-      } else if (isDisplayableThinking(thinking)) {
-        items.push({
-          type: "thinking",
-          id: blockId,
-          thinking,
-          sourceBlockIndex: i,
-          signature: undefined,
-          status: msg._isStreaming ? "streaming" : "complete",
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        });
-      }
+      item = projectThinkingBlock(msg, msgId, block, i, textEnds, augments);
     } else if (block.type === "tool_use") {
-      if (block.id && block.name) {
-        // Stream reconnects/resume can replay the same tool_use id from a
-        // different assistant message snapshot. Keep one render item per tool id.
-        const existingIndex = toolCallIndices.get(block.id);
-        if (existingIndex !== undefined) {
-          const existingItem = items[existingIndex];
-          if (existingItem?.type === "tool_call") {
-            items[existingIndex] =
-              existingItem.status === "complete" &&
-              !block._completedWithoutResult
-                ? appendSourceMessage(existingItem, msg)
-                : updateToolCallSnapshot(
-                    existingItem,
-                    msg,
-                    withoutEncryptedAgentText(block.name, block.input),
-                    block._displayActions,
-                    block._mcpApp,
-                    block._completedWithoutResult === true,
-                  );
-          }
-          continue;
-        }
-
-        // Check if this tool call is missing a result after the turn boundary.
-        // That is not the same as an explicit interruption: Codex/YA may have
-        // missed the result event even though a side effect, such as an edit,
-        // landed in the filesystem.
-        const isOrphaned = orphanedToolIds.has(block.id);
-        const toolCall: ToolCallItem = {
-          type: "tool_call",
-          id: block.id,
-          toolName: block.name,
-          toolInput: withoutEncryptedAgentText(block.name, block.input),
-          ...(block._displayActions
-            ? { displayActions: block._displayActions }
-            : {}),
-          ...(block._mcpApp ? { mcpApp: block._mcpApp } : {}),
-          toolResult: undefined,
-          status: block._completedWithoutResult
-            ? "complete"
-            : isOrphaned
-              ? "incomplete"
-              : "pending",
-          sourceMessages: [msg],
-          isSubagent: msg.isSubagent,
-        };
-        const itemIndex = items.length;
-        toolCallIndices.set(block.id, itemIndex);
-        pendingToolCalls.set(block.id, itemIndex);
-        items.push(toolCall);
-      }
+      registerToolUse(msg, block, projection);
+    }
+    if (item) {
+      items.push(item);
     }
   }
+}
+
+function projectTextBlock(
+  msg: Message,
+  msgId: string,
+  block: ContentBlock,
+  index: number,
+  textEnds: AssistantTextEnds,
+  augments: TranscriptProjectionAugments | undefined,
+): TextItem | null {
+  if (!block.text?.trim()) {
+    return null;
+  }
+  return {
+    type: "text",
+    id: `${msgId}-${index}`,
+    text: block.text,
+    sourceBlockIndex: index,
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+    // Only show streaming cursor on the last text block
+    isStreaming: msg._isStreaming && index === textEnds.streaming,
+    augmentHtml: augmentHtmlFor(block, msgId, augments),
+    ...(index === textEnds.aborted ? { abortedMidStream: true } : {}),
+  };
+}
+
+/** Claude's progress narration arrives as thinking but reads as prose. */
+function projectThinkingBlock(
+  msg: Message,
+  msgId: string,
+  block: ContentBlock,
+  index: number,
+  textEnds: AssistantTextEnds,
+  augments: TranscriptProjectionAugments | undefined,
+): TextItem | ThinkingItem | null {
+  const thinking = block.thinking;
+  if (isClaudeNarrationBlock(msg, block, index)) {
+    if (!thinking?.trim()) {
+      return null;
+    }
+    return {
+      type: "text",
+      id: `${msgId}-${index}`,
+      text: thinking,
+      sourceBlockIndex: index,
+      sourceMessages: [msg],
+      isSubagent: msg.isSubagent,
+      isStreaming: msg._isStreaming && index === textEnds.streaming,
+      isProgressSummary: true,
+      augmentHtml: augmentHtmlFor(block, msgId, augments),
+    };
+  }
+  if (!isDisplayableThinking(thinking)) {
+    return null;
+  }
+  return {
+    type: "thinking",
+    id: `${msgId}-${index}`,
+    thinking,
+    sourceBlockIndex: index,
+    signature: undefined,
+    status: msg._isStreaming ? "streaming" : "complete",
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  };
+}
+
+/** Add a tool call's row, or refresh the one an earlier snapshot added. */
+function registerToolUse(
+  msg: Message,
+  block: ContentBlock,
+  projection: MessageProjection,
+): void {
+  if (!block.id || !block.name) {
+    return;
+  }
+  const { items, toolCallIndices, pendingToolCalls } = projection;
+
+  // Stream reconnects/resume can replay the same tool_use id from a
+  // different assistant message snapshot. Keep one render item per tool id.
+  const existingIndex = toolCallIndices.get(block.id);
+  if (existingIndex !== undefined) {
+    const existingItem = items[existingIndex];
+    if (existingItem?.type === "tool_call") {
+      items[existingIndex] =
+        existingItem.status === "complete" && !block._completedWithoutResult
+          ? appendSourceMessage(existingItem, msg)
+          : updateToolCallSnapshot(
+              existingItem,
+              msg,
+              withoutEncryptedAgentText(block.name, block.input),
+              block._displayActions,
+              block._mcpApp,
+              block._completedWithoutResult === true,
+            );
+    }
+    return;
+  }
+
+  const itemIndex = items.length;
+  toolCallIndices.set(block.id, itemIndex);
+  pendingToolCalls.set(block.id, itemIndex);
+  items.push({
+    type: "tool_call",
+    id: block.id,
+    toolName: block.name,
+    toolInput: withoutEncryptedAgentText(block.name, block.input),
+    ...(block._displayActions ? { displayActions: block._displayActions } : {}),
+    ...(block._mcpApp ? { mcpApp: block._mcpApp } : {}),
+    toolResult: undefined,
+    status: initialToolCallStatus(
+      block,
+      projection.orphanedToolIds.has(block.id),
+    ),
+    sourceMessages: [msg],
+    isSubagent: msg.isSubagent,
+  });
+}
+
+/**
+ * An orphaned call is missing a result after the turn boundary. That is not
+ * the same as an explicit interruption: Codex/YA may have missed the result
+ * event even though a side effect, such as an edit, landed in the filesystem.
+ */
+function initialToolCallStatus(
+  block: ContentBlock,
+  isOrphaned: boolean,
+): ToolCallItem["status"] {
+  if (block._completedWithoutResult) {
+    return "complete";
+  }
+  return isOrphaned ? "incomplete" : "pending";
 }
 
 function getConfigAckSignature(msg: Message): string | null {
