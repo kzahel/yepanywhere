@@ -25,12 +25,16 @@ an existing idle session without manually checking context size.
      trailing body immediately on the warm cache (zero extra latency).
   3. If at or above threshold: run the requested action (`compact` or
      `clear`), then deliver the trailing body automatically once settled.
-- **Provider-specific compaction dispatch:**
-  - Claude (`/compact`) and Codex (`thread/compact/start`): compact first,
-    then deliver the trailing body as the next prompt.
-  - Antigravity (`compaction.continuesWithInstructions`): pass the trailing
-    body as the compact continuation instructions with
-    `afterCompaction: "continue"` (`packages/server/src/core-api/contracts.ts`).
+- **Uniform compaction dispatch (Claude, Codex, Antigravity):**
+  - Run native compaction with **no instructions** (`afterCompaction: "stop"`),
+    wait for compaction to complete, and then deliver the trailing body as a
+    normal standalone user prompt.
+  - Verified against `packages/server/src/routes/session-input-admission.ts:39`:
+    omitting instructions lets Antigravity compact and stop cleanly (just like
+    Claude `/compact` and Codex `thread/compact/start`), avoiding the
+    `instructions` + `afterCompaction: "continue"` path meant for same-task
+    self-compaction and guaranteeing the new task arrives as a clean fresh
+    `USER_INPUT` turn after compaction settles.
 - **Boss `ya-v0` ergonomics:** Support both the `/new-task` first line (parsed
   before `User representative: `) and structured flags on `ya-v0 send`
   (`--new-task [--above 150k] [--on-exceed compact|clear]`) backed by the same
