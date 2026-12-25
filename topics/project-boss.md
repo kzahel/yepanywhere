@@ -126,15 +126,25 @@ receipt says was used.
   2026-12-25). News is a turn that ended, failed or was stopped, a session the
   user removed, and an approval or question still waiting for the user. All of
   it goes with the user's next message. If the user writes nothing, YA sends one
-  message of its own when the first of two waits runs out, both set by sliders
-  in the boss settings, each from "At once" to "Never":
-  - approvals and questions nobody has answered: 5 minutes by default;
-  - everything else: 30 minutes by default, from the oldest item.
+  message of its own when the first wait runs out.
+  - Approvals and blocking questions wait five minutes by default.
+  - A task report (`[YA-DONE scope=all]`) waits five seconds by default.
+  - Ordinary news waits 30 minutes from the oldest item by default. This
+    includes step reports, async questions and changes into or out of Done.
+    The boss gets the latest change for each worker.
 
-  Either one brings everything waiting, because each message costs a turn that
+  With ordinary news pending and its timer enabled, an idle boss can read
+  the batch about 30 seconds before its estimated cache expiry.
+  `CacheMissBillingMonitor` uses the provider and model, observed usage
+  and successful refreshes. A refresh reschedules the batch. If the cache
+  cools or the boss is busy, the normal deadlines still apply. YA never
+  sends an empty digest to keep a cache warm.
+
+  Any wake brings everything waiting, because each message costs a turn that
   rereads the boss's context. "At once" is 5 seconds, so that what happens
   together goes together. The transcript shows the message as the folded note
-  alone, with no user message.
+  alone, with no user message. A single task or step report folds to a
+  worker name and status. Expand it to read the summary.
 - **YA's own message waits for the boss to be at rest.** It is not queued behind
   a working boss, so a message the user has queued is read first and brings the
   news. It is an automatic turn, not a word from the user: it does not end a
@@ -198,6 +208,12 @@ reported its commands; a session's first message goes out before that, so there
   options…** always opens the form, with `/boss ` in the composer.
 - **The boss's composer rail** lists the sessions under it, and ends with **Add
   session…**, a list of the project's latest sessions to tick.
+  **Boss of** counts active, idle and done workers. A task report leaves
+  the worker available. Neither a report nor an idle timeout marks it Done.
+  **Terminate** in the worker row or `/done` in its composer sets
+  `members[].done` and moves it into the collapsed **Done** group.
+  A deliberate prompt from the user or boss reopens it. Archiving takes
+  the session off the roster while it is archived.
   A row says **Pending** ahead of the session's own status until the boss has
   read about it. The roster reports that as `members[].pending`; an older server
   omits it and the row shows only the status.

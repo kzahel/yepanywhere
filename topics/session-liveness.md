@@ -80,8 +80,9 @@ not.
   including while a turn is still running — no YA-driven provider work may
   enter that session: session wake, recap/forked recap,
   threshold compaction, prompt-cache keepalive, patient queue promotion, and
-  automatic Project Queue revival all stop. The action does not interrupt an
-  active turn. Message-less Activate leaves the pause in force; the next real
+  automatic Project Queue revival all stop. The composer command finalizes
+  the boundary and stops the process. A queued boundary can instead wait for
+  idle. Message-less Activate leaves the pause in force. The next real
   user turn clears it, while automatically sourced turns never do. The
   Process-local `/done` chip and synthetic row may still be waiting for idle
   finalize; losing that chip does not clear the persisted pause.
