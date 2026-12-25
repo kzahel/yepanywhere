@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Button, ButtonBase, IconButton } from "../components/ui/Button";
 import { TextInput } from "../components/ui/Field";
 import {
@@ -460,6 +460,8 @@ export function useMessageListIsearch({
 
   useEffect(
     () => () => {
+      // A page still loading must not mount or jump after this unmounts.
+      historySearchHydrationGenerationRef.current += 1;
       disposeHistorySearchWorker();
     },
     [disposeHistorySearchWorker],
@@ -892,6 +894,8 @@ export function useMessageListIsearch({
   );
   const prepareSearchTarget = useCallback(
     (id: string): string | null | Promise<string | null> => {
+      // One preparation at a time: this supersedes any page still loading.
+      cancelSearchTargetPreparation();
       const anchor = activeSearchAnchors.find(
         (candidate) => candidate.id === id,
       );
@@ -925,7 +929,10 @@ export function useMessageListIsearch({
           ) {
             return null;
           }
-          onHydrateHistorySearchPage(olderMatch.pageCursor, page);
+          // The caller jumps to this row next, so mount it before resolving.
+          flushSync(() =>
+            onHydrateHistorySearchPage(olderMatch.pageCursor, page),
+          );
           return targetId;
         })
         .catch(() => {
@@ -952,6 +959,7 @@ export function useMessageListIsearch({
     },
     [
       activeSearchAnchors,
+      cancelSearchTargetPreparation,
       effectiveOlderSearchState.matches,
       historySearchKey,
       hydratedHistoryCursor,

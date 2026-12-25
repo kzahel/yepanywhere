@@ -785,6 +785,57 @@ describe("MessageList reverse search", () => {
     stop();
   });
 
+  it.each(["preview click", "Enter"])(
+    "frames a hydrated older match on %s when frames outrun the commit",
+    async (via) => {
+      const page = historyPage(
+        [userMessage("user-history", "archived slow needle")],
+        null,
+      );
+      const { container } = render(
+        <MessageList
+          messages={[userMessage("user-recent", "recent request")]}
+          hasOlderMessages={true}
+          olderMessagesCursor="loaded-boundary"
+          onReadOlderSearchPage={async () => page}
+        />,
+      );
+      fireEvent.keyDown(window, { key: "r", ctrlKey: true });
+      fireEvent.change(
+        await screen.findByRole("textbox", {
+          name: "Reverse search user turns",
+        }),
+        { target: { value: "slow needle" } },
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Search older" }),
+      );
+      const result = await screen.findByRole("button", {
+        name: /Older result/,
+      });
+      const geometry = installSearchGeometry({ "user-history": 900 });
+      // A busy browser paints several frames before React commits the page.
+      vi.stubGlobal("requestAnimationFrame", (callback: () => void) => {
+        queueMicrotask(callback);
+        return 1;
+      });
+
+      if (via === "Enter") fireEvent.keyDown(window, { key: "Enter" });
+      else fireEvent.click(result);
+
+      await waitFor(() =>
+        expect(
+          container.querySelector('[data-search-match="true"]')?.textContent,
+        ).toContain("archived slow needle"),
+      );
+      expect(geometry.scrollTo).toHaveBeenCalledWith({
+        top: 812,
+        behavior: "auto",
+      });
+      geometry.stop();
+    },
+  );
+
   it.each([
     {
       label: "Ctrl+R",
@@ -934,6 +985,81 @@ describe("MessageList reverse search", () => {
       await screen.findByRole("button", { name: "Search older" }),
     );
     await waitFor(() => expect(readOlderPage).toHaveBeenCalledTimes(2));
+  });
+
+  describe("with an older result still loading", () => {
+    const page = historyPage(
+      [userMessage("user-history", "pending needle")],
+      null,
+    );
+    async function openPendingPreview() {
+      const hydrations: ReturnType<typeof deferred<typeof page>>[] = [];
+      let searched = false;
+      const readOlderPage = vi.fn(() => {
+        if (!searched) {
+          searched = true;
+          return Promise.resolve(page);
+        }
+        const hydration = deferred<typeof page>();
+        hydrations.push(hydration);
+        return hydration.promise;
+      });
+      const rendered = render(
+        <MessageList
+          messages={[userMessage("user-recent", "recent request")]}
+          hasOlderMessages={true}
+          olderMessagesCursor="loaded-boundary"
+          onReadOlderSearchPage={readOlderPage}
+        />,
+      );
+      fireEvent.keyDown(window, { key: "r", ctrlKey: true });
+      fireEvent.change(
+        await screen.findByRole("textbox", {
+          name: "Reverse search user turns",
+        }),
+        { target: { value: "pending needle" } },
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Search older" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Older result/ }),
+      );
+      await waitFor(() => expect(hydrations).toHaveLength(1));
+      const settle = (index: number) =>
+        act(async () => {
+          hydrations[index]!.resolve(page);
+          await new Promise((resolve) => setTimeout(resolve));
+        });
+      return { hydrations, rendered, settle };
+    }
+    const historicalRow = (container: HTMLElement) =>
+      container.querySelector('[data-render-id="user-history"]');
+
+    it("lets Enter supersede the preview click", async () => {
+      const { hydrations, rendered, settle } = await openPendingPreview();
+      fireEvent.keyDown(window, { key: "Enter" });
+      await waitFor(() => expect(hydrations).toHaveLength(2));
+
+      await settle(0);
+      expect(historicalRow(rendered.container)).toBeNull();
+
+      await settle(1);
+      expect(historicalRow(rendered.container)).not.toBeNull();
+      expect(
+        screen.queryByRole("textbox", { name: "Reverse search user turns" }),
+      ).toBeNull();
+    });
+
+    it("does nothing once the transcript has unmounted", async () => {
+      const { rendered, settle } = await openPendingPreview();
+      rendered.unmount();
+      const requestFrame = vi.fn(() => 1);
+      vi.stubGlobal("requestAnimationFrame", requestFrame);
+
+      await settle(0);
+      expect(requestFrame).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps the latest historical selection when hydrations settle out of order", async () => {

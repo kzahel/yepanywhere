@@ -83,14 +83,13 @@ export function useTranscriptKeyboard({
     handleSearchArrowKey,
     moveSearchSelection,
     openSearch,
-    prepareSearchTarget,
     scope: searchScope,
     stopSearchArrowRepeat,
   } = search;
   const {
     clearSearchMatchHighlight,
     closeSearchAtMatch,
-    commitSearchJump,
+    jumpToSearchMatch,
     startSearch,
   } = searchJumps;
   const scrollToCurrent = useCallback(() => {
@@ -214,15 +213,7 @@ export function useTranscriptKeyboard({
         if (selectedAnchorId && selectedTargetId) {
           // Same jump as clicking the highlighted match; then close while
           // pinning that row so unhiding non-matches cannot move it.
-          const preparedTarget = prepareSearchTarget(selectedAnchorId);
-          if (preparedTarget instanceof Promise) {
-            void preparedTarget.then((hydratedTargetId) => {
-              if (!hydratedTargetId) return;
-              requestAnimationFrame(() => commitSearchJump(hydratedTargetId));
-            });
-          } else if (preparedTarget !== null) {
-            commitSearchJump(preparedTarget);
-          }
+          jumpToSearchMatch(selectedAnchorId, true);
         } else {
           closeSearch(false);
         }
@@ -275,15 +266,14 @@ export function useTranscriptKeyboard({
   }, [
     closeSearchAtMatch,
     closeSearch,
-    commitSearchJump,
     getCommittedSearchTargetId,
     getSelectedSearchAnchorId,
     getSelectedSearchTargetId,
     handleSearchArrowKey,
+    jumpToSearchMatch,
     moveSearchSelection,
     navigateToAdjacentHiddenUserTurn,
     openSearch,
-    prepareSearchTarget,
     scrollToCurrent,
     searchActive,
     searchScope,

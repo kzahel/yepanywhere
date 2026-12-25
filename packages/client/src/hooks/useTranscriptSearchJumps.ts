@@ -1,4 +1,10 @@
-import { type RefObject, useCallback, useEffect, useRef } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { flushSync } from "react-dom";
 import { findRenderRow } from "../lib/scrollAnchors";
 import type { SessionIsearchScope } from "../lib/sessionIsearchGuide";
@@ -163,34 +169,41 @@ export function useTranscriptSearchJumps({
     [beginTurnNavigation, clearSearchMatchHighlight, openSearch],
   );
 
+  // Hydrating an older page changes the rows a jump looks its target up in, so
+  // a jump that waited for one runs with the callbacks of that later commit.
+  const latestJumpsRef = useRef({ commitSearchJump, jumpToSearchTarget });
+  useLayoutEffect(() => {
+    latestJumpsRef.current = { commitSearchJump, jumpToSearchTarget };
+  }, [commitSearchJump, jumpToSearchTarget]);
+  /** Jump to a match, first loading its older page when it has one. */
+  const jumpToSearchMatch = useCallback(
+    (id: string, close: boolean) => {
+      const jump = (targetId: string | null) => {
+        if (targetId === null) return;
+        if (close) latestJumpsRef.current.commitSearchJump(targetId);
+        else latestJumpsRef.current.jumpToSearchTarget(targetId);
+      };
+      const preparedTarget = prepareSearchTarget(id);
+      if (preparedTarget instanceof Promise) void preparedTarget.then(jump);
+      else jump(preparedTarget);
+    },
+    [prepareSearchTarget],
+  );
+
   const handleSearchMatchSelect = useCallback(
     (id: string, targetId: string, close = false) => {
       selectSearchMatch(id, targetId);
-      const preparedTarget = prepareSearchTarget(id);
-      const jump = close ? commitSearchJump : jumpToSearchTarget;
-      if (preparedTarget instanceof Promise) {
-        void preparedTarget.then((hydratedTargetId) => {
-          if (!hydratedTargetId) return;
-          requestAnimationFrame(() => jump(hydratedTargetId));
-        });
-      } else if (preparedTarget !== null) {
-        jump(preparedTarget);
-      }
+      jumpToSearchMatch(id, close);
     },
-    [
-      commitSearchJump,
-      jumpToSearchTarget,
-      prepareSearchTarget,
-      selectSearchMatch,
-    ],
+    [jumpToSearchMatch, selectSearchMatch],
   );
 
   return {
     beginTurnNavigation,
     clearSearchMatchHighlight,
     closeSearchAtMatch,
-    commitSearchJump,
     handleSearchMatchSelect,
+    jumpToSearchMatch,
     startSearch,
   };
 }
