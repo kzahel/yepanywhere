@@ -1,18 +1,10 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import {
-  type UploadClientMessage,
-  type UploadCompleteMessage,
-  type UploadErrorMessage,
-  type UploadProgressMessage,
-  type UploadServerMessage,
-  type StagedAttachmentRef,
-  isUrlProjectId,
-} from "@yep-anywhere/shared";
+import { type StagedAttachmentRef, isUrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
-import type { WSContext, WSEvents } from "hono/ws";
+import type { WSEvents } from "hono/ws";
 import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
 import { serveFileThumbnail } from "../media/serveImageThumbnail.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -28,10 +20,9 @@ import {
   sessionAttachmentDirectories,
 } from "../uploads/attachmentAccess.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
+import { createUploadWebSocketEvents } from "./upload-websocket-events.js";
 import { actingUsername } from "../auth/limitedLaunchPolicy.js";
 import type { RendezDraftDelivery } from "../services/RendezDraftDelivery.js";
-
-const PROGRESS_INTERVAL_BYTES = 64 * 1024;
 
 // biome-ignore lint/suspicious/noExplicitAny: Complex third-party type from @hono/node-server
 type UpgradeWebSocketFn = (createEvents: (c: Context) => WSEvents) => any;
@@ -69,13 +60,6 @@ function stagingRouteErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Attachment staging failed";
 }
 
-function uploadErrorCode(error: unknown, fallback: string): string {
-  if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOSPC") {
-    return "DISK_FULL";
-  }
-  return fallback;
-}
-
 function isStagedAttachmentRefArray(
   value: unknown,
 ): value is StagedAttachmentRef[] {
@@ -96,222 +80,6 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
     maxUploadSizeBytes: deps.maxUploadSizeBytes,
     storagePolicy,
   });
-
-  const sendMessage = (ws: WSContext, msg: UploadServerMessage) => {
-    ws.send(JSON.stringify(msg));
-  };
-
-  const sendError = (ws: WSContext, message: string, code?: string) => {
-    const errorMsg: UploadErrorMessage = { type: "error", message, code };
-    sendMessage(ws, errorMsg);
-  };
-
-  interface UploadWebSocketBackend {
-    startUpload(
-      msg: UploadClientMessage & { type: "start" },
-    ): Promise<{ uploadId: string }>;
-    writeChunk(uploadId: string, chunk: Buffer): Promise<number>;
-    completeUpload(uploadId: string): Promise<UploadCompleteMessage>;
-    cancelUpload(uploadId: string): Promise<void>;
-  }
-
-  const createUploadWebSocketEvents = (
-    validate: () => Promise<boolean>,
-    validationFailedMessage: string,
-    backend: UploadWebSocketBackend,
-  ): WSEvents => {
-    // Track current upload for this connection
-    let currentUploadId: string | null = null;
-    let lastProgressSent = 0;
-
-    // Validation promise - we need to await this before processing messages
-    // because onOpen can be async but Hono's Node adapter doesn't wait for it
-    let validationPromise: Promise<boolean> | null = null;
-    let validationResult: boolean | null = null;
-
-    // Message queue to serialize async message handling
-    // This prevents race conditions where binary chunks arrive before
-    // the async startUpload() completes
-    let messageQueue: Promise<void> = Promise.resolve();
-
-    // Process a single message - must be called sequentially via the queue
-    const processMessage = async (
-      data: string | ArrayBuffer | SharedArrayBuffer | Buffer | Blob,
-      ws: WSContext,
-    ): Promise<void> => {
-      if (validationResult === null && validationPromise !== null) {
-        validationResult = await validationPromise;
-      }
-
-      if (!validationResult) {
-        sendError(ws, "Connection not validated", "NOT_VALIDATED");
-        return;
-      }
-
-      let stringData: string | null = null;
-      let bufferData: Buffer | null = null;
-
-      if (typeof data === "string") {
-        stringData = data;
-      } else if (
-        data instanceof ArrayBuffer ||
-        data instanceof SharedArrayBuffer ||
-        Buffer.isBuffer(data)
-      ) {
-        bufferData = Buffer.isBuffer(data)
-          ? data
-          : Buffer.from(data as ArrayBuffer);
-        stringData = bufferData.toString("utf8");
-      } else if (data instanceof Blob) {
-        const arrayBuffer = await data.arrayBuffer();
-        bufferData = Buffer.from(arrayBuffer);
-        stringData = bufferData.toString("utf8");
-      }
-
-      // Try to parse as JSON control message first
-      let msg: UploadClientMessage | null = null;
-      if (stringData) {
-        const trimmed = stringData.trim();
-        if (trimmed.startsWith("{")) {
-          try {
-            msg = JSON.parse(trimmed) as UploadClientMessage;
-          } catch {
-            // Not valid JSON - treat as binary data
-            msg = null;
-          }
-        }
-      }
-
-      if (msg !== null) {
-        switch (msg.type) {
-          case "start": {
-            if (currentUploadId) {
-              await backend.cancelUpload(currentUploadId);
-            }
-
-            try {
-              const { uploadId } = await backend.startUpload(msg);
-              currentUploadId = uploadId;
-              lastProgressSent = 0;
-            } catch (err) {
-              const message =
-                err instanceof Error ? err.message : "Failed to start upload";
-              sendError(ws, message, uploadErrorCode(err, "START_ERROR"));
-            }
-            break;
-          }
-
-          case "end": {
-            if (!currentUploadId) {
-              sendError(ws, "No upload in progress", "NO_UPLOAD");
-              return;
-            }
-
-            const uploadId = currentUploadId;
-            try {
-              const complete = await backend.completeUpload(uploadId);
-              sendMessage(ws, complete);
-              currentUploadId = null;
-            } catch (err) {
-              const message =
-                err instanceof Error
-                  ? err.message
-                  : "Failed to complete upload";
-              sendError(ws, message, uploadErrorCode(err, "COMPLETE_ERROR"));
-              await backend.cancelUpload(uploadId);
-              currentUploadId = null;
-            }
-            break;
-          }
-
-          case "cancel": {
-            if (currentUploadId) {
-              await backend.cancelUpload(currentUploadId);
-              currentUploadId = null;
-            }
-            break;
-          }
-        }
-        return;
-      }
-
-      // Otherwise, treat as binary chunk data
-      if (!currentUploadId) {
-        sendError(
-          ws,
-          "No upload started - send start message first",
-          "NO_UPLOAD",
-        );
-        return;
-      }
-
-      const uploadId = currentUploadId;
-      try {
-        const chunk =
-          bufferData ?? (typeof data === "string" ? Buffer.from(data) : null);
-        if (!chunk) {
-          sendError(ws, "Invalid chunk data", "INVALID_CHUNK");
-          return;
-        }
-
-        const bytesReceived = await backend.writeChunk(uploadId, chunk);
-
-        if (bytesReceived - lastProgressSent >= PROGRESS_INTERVAL_BYTES) {
-          const progress: UploadProgressMessage = {
-            type: "progress",
-            bytesReceived,
-          };
-          sendMessage(ws, progress);
-          lastProgressSent = bytesReceived;
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Write failed";
-        sendError(ws, message, uploadErrorCode(err, "WRITE_ERROR"));
-        await backend.cancelUpload(uploadId);
-        currentUploadId = null;
-      }
-    };
-
-    return {
-      onOpen(_evt, ws) {
-        // Messages await this too, so a failure must settle as "not valid".
-        validationPromise = validate().catch((err) => {
-          console.error("[Upload WS] Validation error:", err);
-          return false;
-        });
-        void validationPromise.then((result) => {
-          validationResult = result;
-          if (!result) {
-            sendError(ws, validationFailedMessage, "VALIDATION_FAILED");
-            ws.close(1008, "Validation failed");
-          }
-        });
-      },
-
-      onMessage(evt, ws) {
-        messageQueue = messageQueue.then(() =>
-          processMessage(evt.data, ws).catch((err) => {
-            console.error("[Upload WS] Unexpected error:", err);
-            sendError(ws, "Internal error", "INTERNAL_ERROR");
-          }),
-        );
-      },
-
-      async onClose(_evt, _ws) {
-        // Drain admitted writes before cancelling the upload to avoid racing a write.
-        await messageQueue;
-        if (currentUploadId) {
-          await backend.cancelUpload(currentUploadId);
-        }
-      },
-
-      onError(_evt, _ws) {
-        if (currentUploadId) {
-          backend.cancelUpload(currentUploadId).catch(() => {});
-        }
-      },
-    };
-  };
 
   routes.get(
     "/projects/:projectId/sessions/:sessionId/upload/ws",
