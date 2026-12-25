@@ -1,4 +1,5 @@
 import type {
+  CodexCompactedEntry,
   CodexEventMsgEntry,
   CodexResponseItemEntry,
   CodexSessionEntry,
@@ -156,184 +157,18 @@ export function convertCodexEntries(
     state.messageIndex -= 1;
   }
 
+  const projection: CodexEntryProjection = {
+    entries,
+    sessionId,
+    messages,
+    state,
+  };
   for (
     let entryIndex = appendStart ?? 0;
     entryIndex < entries.length;
     entryIndex += 1
   ) {
-    const entry = entries[entryIndex];
-    if (!entry) continue;
-    observeCodexFileLinkBase(state.fileLinkBase, entry);
-    const previousEntry = entries[entryIndex - 1];
-    const nextEntry = entries[entryIndex + 1];
-    const userResponseKind = isCodexUserResponseEntry(entry)
-      ? classifyCodexUserResponse(entry, nextEntry, state.hasUserMessageEvents)
-      : undefined;
-    const pairedUserEvent =
-      isCodexUserMessageEventEntry(entry) &&
-      isCodexUserResponseEntry(previousEntry);
-
-    if (
-      isCodexToolLifecycleBoundary(entry, userResponseKind, pairedUserEvent)
-    ) {
-      markOpenCodexToolUsesOrphaned(state.openToolUses);
-    }
-
-    if (entry.type === "response_item") {
-      const clientUserMessageId = isCodexUserResponseEntry(entry)
-        ? isCodexUserMessageEventEntry(nextEntry)
-          ? codexUserMessageEventClientId(nextEntry)
-          : undefined
-        : undefined;
-      const messageIndex = state.messageIndex++;
-      // A completed checkpoint owns the summary and pagination identity. Until
-      // it arrives, keep marked output inspectable as a collapsed boundary.
-      if (
-        isCodexCompactionOutput(entry) &&
-        codexCompactionOutputHasCheckpoint(entries, entryIndex)
-      ) {
-        continue;
-      }
-      const converted = convertCodexResponseItem(
-        entry,
-        messageIndex,
-        state.toolCallContexts,
-        state.toolUseMessages,
-        state.closedToolResultIds,
-        userResponseKind,
-        clientUserMessageId,
-      );
-      for (const msg of instructions.codexInstructionMessages(converted)) {
-        tagCodexMessageSourceByteOffset(msg, entry);
-        tagCodexFileLinkBase(msg, state.fileLinkBase);
-        attachCodexProviderForkTurnId(
-          msg,
-          getCodexResponseItemTurnId(entry.payload),
-        );
-        if (isCodexCorrelationDebugEnabled()) {
-          logCodexCorrelationDebug({
-            sessionId,
-            channel: "jsonl",
-            authority: "durable",
-            entryType: entry.type,
-            payloadType: entry.payload.type,
-            eventKind: getCodexResponseEventKind(entry.payload),
-            callId: getCodexResponsePayloadCallId(entry.payload),
-            itemId: getCodexResponsePayloadItemId(entry.payload),
-            ...summarizeCodexNormalizedMessage(msg),
-          });
-        }
-        messages.push(msg);
-        state.messagePositions.set(msg, messages.length - 1);
-        observeCodexToolLifecycleMessage(msg, state.openToolUses);
-      }
-    } else if (entry.type === "compacted") {
-      const msg = convertCodexCompactedEntry(entry, state.messageIndex++);
-      if (msg) {
-        tagCodexMessageSourceByteOffset(msg, entry);
-        if (isCodexCorrelationDebugEnabled()) {
-          logCodexCorrelationDebug({
-            sessionId,
-            channel: "jsonl",
-            authority: "durable",
-            entryType: entry.type,
-            eventKind: "context_compacted",
-            ...summarizeCodexNormalizedMessage(msg),
-          });
-        }
-        messages.push(msg);
-        state.messagePositions.set(msg, messages.length - 1);
-        observeCodexToolLifecycleMessage(msg, state.openToolUses);
-      }
-    } else if (entry.type === "event_msg") {
-      attachCodexCodeModeCommandExecution(
-        entry.payload,
-        state.toolCallContexts,
-        state.openToolUses,
-      );
-      if (entry.payload.type === "patch_apply_end") {
-        attachCodexCodeModePatchResult(entry.payload, state.toolCallContexts);
-      }
-      if (entry.payload.type === "mcp_tool_call_end") {
-        attachCodexMcpApp(entry.payload, state.toolUseMessages);
-      }
-      const duplicateContextCompacted = isDuplicateCodexContextCompactedEvent(
-        entry,
-        state.compactedTimestampMs,
-      );
-      const shouldIncludeUserMessage =
-        isCodexUserMessageEventEntry(entry) && !pairedUserEvent;
-      const shouldIncludeAsyncAgentMessage =
-        getCodexAsyncAgentMessageItem(entry) !== null;
-      const shouldIncludeTaskComplete = entry.payload.type === "task_complete";
-      const shouldIncludeTurnAborted = entry.payload.type === "turn_aborted";
-      const activity = subagents.persistedSubagentActivity(entry);
-      subagents.noteStartedChild(activity, state.toolCallContexts);
-      const shouldIncludeContextCompacted =
-        entry.payload.type === "context_compacted" &&
-        !duplicateContextCompacted;
-      const shouldIncludeExecCommandEnd = isCodexExecCommandEndPayload(
-        entry.payload,
-      );
-      // Ordinary agent/reasoning events duplicate full response items. The
-      // canonical completed item is the standalone async-message record.
-      if (
-        shouldIncludeUserMessage ||
-        shouldIncludeAsyncAgentMessage ||
-        shouldIncludeTaskComplete ||
-        shouldIncludeTurnAborted ||
-        activity ||
-        shouldIncludeContextCompacted ||
-        shouldIncludeExecCommandEnd
-      ) {
-        const eventMessageIndex = state.messageIndex;
-        // Rows with their own ID must not renumber later positional IDs.
-        if (!shouldIncludeTaskComplete && !activity?.hasOwnId) {
-          state.messageIndex++;
-        }
-        const msg = convertCodexEventMsg(
-          entry,
-          eventMessageIndex,
-          state.toolCallContexts,
-          state.toolUseMessages,
-          state.closedToolResultIds,
-          sessionId,
-        );
-        const eventMessages = instructions.codexInstructionMessages(msg);
-        const taskCompleteError = convertCodexTaskCompleteError(
-          entry,
-          sessionId,
-        );
-        if (taskCompleteError) {
-          eventMessages.push(taskCompleteError);
-        }
-        for (const eventMessage of eventMessages) {
-          tagCodexMessageSourceByteOffset(eventMessage, entry);
-          tagCodexFileLinkBase(eventMessage, state.fileLinkBase);
-          if (isCodexCorrelationDebugEnabled()) {
-            logCodexCorrelationDebug({
-              sessionId,
-              channel: "jsonl",
-              authority: "durable",
-              entryType: entry.type,
-              payloadType: entry.payload.type,
-              eventKind: entry.payload.type,
-              turnId: getCodexEventPayloadTurnId(entry.payload),
-              itemId: getCodexEventPayloadItemId(entry.payload),
-              ...summarizeCodexNormalizedMessage(eventMessage),
-            });
-          }
-          messages.push(eventMessage);
-          state.messagePositions.set(eventMessage, messages.length - 1);
-          observeCodexToolLifecycleMessage(eventMessage, state.openToolUses);
-        }
-      } else if (duplicateContextCompacted) {
-        // This event would previously have consumed a normalized message index.
-        // Keep that gap so later Codex message IDs remain stable while the
-        // duplicate compact boundary stops rendering and paginating.
-        state.messageIndex++;
-      }
-    }
+    projectCodexEntry(projection, entryIndex);
   }
 
   codexMessageCache.set(cacheKey, {
@@ -344,6 +179,241 @@ export function convertCodexEntries(
     state,
   });
   return messages;
+}
+
+/** One conversion of `entries`, in order, into `messages`. */
+interface CodexEntryProjection {
+  readonly entries: CodexSessionEntry[];
+  readonly sessionId: string;
+  readonly messages: Message[];
+  readonly state: CodexConversionState;
+}
+
+function projectCodexEntry(
+  projection: CodexEntryProjection,
+  entryIndex: number,
+): void {
+  const { entries, state } = projection;
+  const entry = entries[entryIndex];
+  if (!entry) return;
+  observeCodexFileLinkBase(state.fileLinkBase, entry);
+  const userResponseKind = isCodexUserResponseEntry(entry)
+    ? classifyCodexUserResponse(
+        entry,
+        entries[entryIndex + 1],
+        state.hasUserMessageEvents,
+      )
+    : undefined;
+  const pairedUserEvent =
+    isCodexUserMessageEventEntry(entry) &&
+    isCodexUserResponseEntry(entries[entryIndex - 1]);
+
+  if (isCodexToolLifecycleBoundary(entry, userResponseKind, pairedUserEvent)) {
+    markOpenCodexToolUsesOrphaned(state.openToolUses);
+  }
+
+  if (entry.type === "response_item") {
+    projectCodexResponseItem(projection, entry, entryIndex, userResponseKind);
+  } else if (entry.type === "compacted") {
+    projectCodexCompactedEntry(projection, entry);
+  } else if (entry.type === "event_msg") {
+    projectCodexEventMsg(projection, entry, pairedUserEvent);
+  }
+}
+
+function projectCodexResponseItem(
+  projection: CodexEntryProjection,
+  entry: CodexResponseItemEntry,
+  entryIndex: number,
+  userResponseKind: CodexUserResponseKind | undefined,
+): void {
+  const { entries, sessionId, state } = projection;
+  const nextEntry = entries[entryIndex + 1];
+  const clientUserMessageId =
+    isCodexUserResponseEntry(entry) && isCodexUserMessageEventEntry(nextEntry)
+      ? codexUserMessageEventClientId(nextEntry)
+      : undefined;
+  const messageIndex = state.messageIndex++;
+  // A completed checkpoint owns the summary and pagination identity. Until
+  // it arrives, keep marked output inspectable as a collapsed boundary.
+  if (
+    isCodexCompactionOutput(entry) &&
+    codexCompactionOutputHasCheckpoint(entries, entryIndex)
+  ) {
+    return;
+  }
+  const converted = convertCodexResponseItem(
+    entry,
+    messageIndex,
+    state.toolCallContexts,
+    state.toolUseMessages,
+    state.closedToolResultIds,
+    userResponseKind,
+    clientUserMessageId,
+  );
+  for (const msg of instructions.codexInstructionMessages(converted)) {
+    tagCodexMessageSourceByteOffset(msg, entry);
+    tagCodexFileLinkBase(msg, state.fileLinkBase);
+    attachCodexProviderForkTurnId(
+      msg,
+      getCodexResponseItemTurnId(entry.payload),
+    );
+    if (isCodexCorrelationDebugEnabled()) {
+      logCodexDurableMessage(sessionId, msg, {
+        entryType: entry.type,
+        payloadType: entry.payload.type,
+        eventKind: getCodexResponseEventKind(entry.payload),
+        callId: getCodexResponsePayloadCallId(entry.payload),
+        itemId: getCodexResponsePayloadItemId(entry.payload),
+      });
+    }
+    appendCodexMessage(projection, msg);
+  }
+}
+
+function projectCodexCompactedEntry(
+  projection: CodexEntryProjection,
+  entry: CodexCompactedEntry,
+): void {
+  const msg = convertCodexCompactedEntry(
+    entry,
+    projection.state.messageIndex++,
+  );
+  if (!msg) return;
+  tagCodexMessageSourceByteOffset(msg, entry);
+  if (isCodexCorrelationDebugEnabled()) {
+    logCodexDurableMessage(projection.sessionId, msg, {
+      entryType: entry.type,
+      eventKind: "context_compacted",
+    });
+  }
+  appendCodexMessage(projection, msg);
+}
+
+function projectCodexEventMsg(
+  projection: CodexEntryProjection,
+  entry: CodexEventMsgEntry,
+  pairedUserEvent: boolean,
+): void {
+  const { sessionId, state } = projection;
+  attachCodexEventEvidence(entry.payload, state);
+  const activity = subagents.persistedSubagentActivity(entry);
+  subagents.noteStartedChild(activity, state.toolCallContexts);
+  const duplicateContextCompacted = isDuplicateCodexContextCompactedEvent(
+    entry,
+    state.compactedTimestampMs,
+  );
+  if (
+    !activity &&
+    !isCodexEventWithOwnRow(entry, pairedUserEvent, duplicateContextCompacted)
+  ) {
+    // A duplicate would previously have consumed a normalized message index.
+    // Keep that gap so later Codex message IDs remain stable while the
+    // duplicate compact boundary stops rendering and paginating.
+    if (duplicateContextCompacted) state.messageIndex++;
+    return;
+  }
+
+  const eventMessageIndex = state.messageIndex;
+  // Rows with their own ID must not renumber later positional IDs.
+  if (entry.payload.type !== "task_complete" && !activity?.hasOwnId) {
+    state.messageIndex++;
+  }
+  const msg = convertCodexEventMsg(
+    entry,
+    eventMessageIndex,
+    state.toolCallContexts,
+    state.toolUseMessages,
+    state.closedToolResultIds,
+    sessionId,
+  );
+  const eventMessages = instructions.codexInstructionMessages(msg);
+  const taskCompleteError = convertCodexTaskCompleteError(entry, sessionId);
+  if (taskCompleteError) {
+    eventMessages.push(taskCompleteError);
+  }
+  for (const eventMessage of eventMessages) {
+    tagCodexMessageSourceByteOffset(eventMessage, entry);
+    tagCodexFileLinkBase(eventMessage, state.fileLinkBase);
+    if (isCodexCorrelationDebugEnabled()) {
+      logCodexDurableMessage(sessionId, eventMessage, {
+        entryType: entry.type,
+        payloadType: entry.payload.type,
+        eventKind: entry.payload.type,
+        turnId: getCodexEventPayloadTurnId(entry.payload),
+        itemId: getCodexEventPayloadItemId(entry.payload),
+      });
+    }
+    appendCodexMessage(projection, eventMessage);
+  }
+}
+
+/** Attach what an event says about a tool call to that call. */
+function attachCodexEventEvidence(
+  payload: CodexEventMsgEntry["payload"],
+  state: CodexConversionState,
+): void {
+  attachCodexCodeModeCommandExecution(
+    payload,
+    state.toolCallContexts,
+    state.openToolUses,
+  );
+  if (payload.type === "patch_apply_end") {
+    attachCodexCodeModePatchResult(payload, state.toolCallContexts);
+  }
+  if (payload.type === "mcp_tool_call_end") {
+    attachCodexMcpApp(payload, state.toolUseMessages);
+  }
+}
+
+/**
+ * Ordinary agent/reasoning events duplicate full response items. The
+ * canonical completed item is the standalone async-message record.
+ */
+function isCodexEventWithOwnRow(
+  entry: CodexEventMsgEntry,
+  pairedUserEvent: boolean,
+  duplicateContextCompacted: boolean,
+): boolean {
+  const { payload } = entry;
+  return (
+    (isCodexUserMessageEventEntry(entry) && !pairedUserEvent) ||
+    getCodexAsyncAgentMessageItem(entry) !== null ||
+    payload.type === "task_complete" ||
+    payload.type === "turn_aborted" ||
+    (payload.type === "context_compacted" && !duplicateContextCompacted) ||
+    isCodexExecCommandEndPayload(payload)
+  );
+}
+
+function appendCodexMessage(
+  { messages, state }: CodexEntryProjection,
+  message: Message,
+): void {
+  messages.push(message);
+  state.messagePositions.set(message, messages.length - 1);
+  observeCodexToolLifecycleMessage(message, state.openToolUses);
+}
+
+function logCodexDurableMessage(
+  sessionId: string,
+  message: Message,
+  event: {
+    entryType: string;
+    payloadType?: string;
+    eventKind: string;
+    turnId?: string;
+    callId?: string;
+    itemId?: string;
+  },
+): void {
+  logCodexCorrelationDebug({
+    sessionId,
+    channel: "jsonl",
+    authority: "durable",
+    ...event,
+    ...summarizeCodexNormalizedMessage(message),
+  });
 }
 
 function createCodexConversionState(

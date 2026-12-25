@@ -26,6 +26,8 @@ const absent = (error: unknown) =>
 const stamp = (s: Stats) =>
   `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
 const inode = (s: Stats) => `${s.dev}:${s.ino}`;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
 interface Proof {
   path: string;
   value: string | null;
@@ -57,12 +59,49 @@ async function readJson(
     const value: unknown = JSON.parse(
       buffer.subarray(0, bytesRead).toString("utf8"),
     );
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      throw new Error("Invalid Grok native metadata");
+    if (!isRecord(value)) throw new Error("Invalid Grok native metadata");
     proofs.push({ path, value: stamp(after) });
-    return value as Record<string, unknown>;
+    return value;
   } finally {
     await handle.close();
+  }
+}
+
+/** What a child's sidecar says of it, before its transcript's activity. */
+function childSummary(
+  id: string,
+  parentSessionId: string,
+  meta: Record<string, unknown>,
+): ProviderChildSessionSummary {
+  const timestamp = [meta.completed_at, meta.started_at].find(
+    (value): value is string =>
+      typeof value === "string" && Number.isFinite(Date.parse(value)),
+  );
+  const summary: ProviderChildSessionSummary = {
+    id,
+    parentSessionId,
+    updatedAt: new Date(timestamp ? Date.parse(timestamp) : 0).toISOString(),
+  };
+  if (typeof meta.description === "string")
+    summary.title = truncateSessionTitle(meta.description);
+  if (typeof meta.subagent_type === "string")
+    summary.agentType = meta.subagent_type.slice(0, 256);
+  return summary;
+}
+
+/** Where a child working in `cwd` writes its transcript, if that has a name. */
+function childTranscriptPath(
+  storageScope: string,
+  cwd: string,
+  id: string,
+): string | undefined {
+  try {
+    return isAbsolutePath(cwd)
+      ? join(storageScope, encodeURIComponent(cwd), id, "updates.jsonl")
+      : undefined;
+  } catch {
+    /* Invalid Unicode makes only the locator unavailable. */
+    return undefined;
   }
 }
 
@@ -119,6 +158,13 @@ export function createGrokChildSource(options: {
     }
     return undefined;
   };
+  const projectParentFile = (projectPath: string) =>
+    join(
+      parent.storageScope,
+      encodeURIComponent(projectPath),
+      parent.id,
+      "summary.json",
+    );
   // This is only a lexical event candidate. Native proof is still required
   // before publication, including after a failed first header observation.
   try {
@@ -126,12 +172,7 @@ export function createGrokChildSource(options: {
     const file = known
       ? physicalPath(known)
       : options.projectPath
-        ? join(
-            parent.storageScope,
-            encodeURIComponent(options.projectPath),
-            parent.id,
-            "summary.json",
-          )
+        ? projectParentFile(options.projectPath)
         : undefined;
     if (file) {
       parentDir = dirname(file);
@@ -179,12 +220,7 @@ export function createGrokChildSource(options: {
       throw new Error("Grok parent outside its native namespace");
     const proofs: Proof[] = [];
     const header = await readJson(path, proofs);
-    const info =
-      header.info &&
-      typeof header.info === "object" &&
-      !Array.isArray(header.info)
-        ? (header.info as Record<string, unknown>)
-        : {};
+    const info = isRecord(header.info) ? header.info : {};
     const nativeId =
       typeof info.id === "string" && info.id ? info.id : components[1];
     const cwd = decodeURIComponent(components[0]!);
@@ -200,92 +236,162 @@ export function createGrokChildSource(options: {
       throw new Error("Grok native parent project changed");
     return { path, proofs, cwd, nativeId };
   };
-  const locateParent = async (signal: AbortSignal, metadataOnly = false) => {
-    if (metadataOnly && parentDir) {
-      try {
-        const located = await readParent(join(parentDir, "summary.json"));
-        if (located.nativeId !== parent.id)
-          throw new Error("Grok native parent identity changed");
-        return located;
-      } catch (error) {
-        if (absent(error)) return undefined;
-        throw error;
-      }
+  type LocatedParent = Awaited<ReturnType<typeof readParent>>;
+  const readParentIfPresent = async (file: string) => {
+    try {
+      return await readParent(file);
+    } catch (error) {
+      if (absent(error)) return undefined;
+      throw error;
     }
-    const known = options.knownParentPath();
-    if (known) {
-      try {
-        const candidate = await readParent(known);
-        if (candidate.nativeId !== parent.id)
-          throw new Error("Grok native parent identity changed");
-        return candidate;
-      } catch (error) {
-        if (!absent(error)) throw error;
-      }
+  };
+  const assertSameParent = (located: LocatedParent | undefined) => {
+    if (located && located.nativeId !== parent.id)
+      throw new Error("Grok native parent identity changed");
+    return located;
+  };
+  /** The project a store directory is named for; other names have none. */
+  const decodeProjectDir = (name: string) => {
+    try {
+      return decodeURIComponent(name);
+    } catch {
+      return undefined;
     }
-    if (options.projectPath) {
-      try {
-        const direct = await readParent(
-          join(
-            parent.storageScope,
-            encodeURIComponent(options.projectPath),
-            parent.id,
-            "summary.json",
-          ),
-        );
-        if (direct.nativeId === parent.id) return direct;
-      } catch (error) {
-        if (!absent(error)) throw error;
-      }
+  };
+  const mayHoldParent = (cwd: string) =>
+    !options.projectPath ||
+    getProjectIdentityKey(cwd) === getProjectIdentityKey(options.projectPath);
+  /** Parents of this id below `project` whose directory has another name. */
+  async function* renamedParents(project: string, signal: AbortSignal) {
+    for (const dir of await readdir(project, { withFileTypes: true })) {
+      check(signal);
+      if (!dir.isDirectory() || dir.name === parent.id) continue;
+      const candidate = await readParent(
+        join(project, dir.name, "summary.json"),
+      ).catch(() => undefined);
+      if (candidate?.nativeId === parent.id) yield candidate;
     }
-    if (metadataOnly) return undefined;
-    // A native id normally names its directory. Older stores may use another
-    // basename; reuse that format without treating the basename as an alias.
-    // This finite, bounded-header fallback is off the request path and creates
-    // no second locator cache or identity registry.
+  }
+  // A native id normally names its directory. Older stores may use another
+  // basename; reuse that format without treating the basename as an alias.
+  // This finite, bounded-header fallback is off the request path and creates
+  // no second locator cache or identity registry.
+  const scanForParent = async (signal: AbortSignal) => {
     const cwdDirs = await readdir(parent.storageScope, { withFileTypes: true });
-    let found: Awaited<ReturnType<typeof readParent>> | undefined;
+    let found: LocatedParent | undefined;
     for (const entry of cwdDirs) {
       check(signal);
       if (!entry.isDirectory()) continue;
-      let cwd: string;
-      try {
-        cwd = decodeURIComponent(entry.name);
-      } catch {
-        continue;
-      }
-      if (
-        options.projectPath &&
-        getProjectIdentityKey(cwd) !==
-          getProjectIdentityKey(options.projectPath)
-      )
-        continue;
+      const cwd = decodeProjectDir(entry.name);
+      if (cwd === undefined || !mayHoldParent(cwd)) continue;
       const project = join(parent.storageScope, entry.name);
-      try {
-        const direct = await readParent(
-          join(project, parent.id, "summary.json"),
-        );
-        if (direct.nativeId === parent.id) return direct;
-      } catch (error) {
-        if (!absent(error)) throw error;
-      }
-      const names = await readdir(project, { withFileTypes: true });
-      for (const dir of names) {
-        check(signal);
-        if (!dir.isDirectory() || dir.name === parent.id) continue;
-        let candidate: Awaited<ReturnType<typeof readParent>>;
-        try {
-          candidate = await readParent(join(project, dir.name, "summary.json"));
-        } catch {
-          continue;
-        }
-        if (candidate.nativeId !== parent.id) continue;
+      const direct = await readParentIfPresent(
+        join(project, parent.id, "summary.json"),
+      );
+      if (direct?.nativeId === parent.id) return direct;
+      for await (const candidate of renamedParents(project, signal)) {
         if (found) throw new Error("Ambiguous Grok native parent identity");
         found = candidate;
       }
     }
     if (!found) throw new Error("Grok native parent unavailable");
     return found;
+  };
+  const locateParent = async (signal: AbortSignal, metadataOnly = false) => {
+    if (metadataOnly && parentDir)
+      return assertSameParent(
+        await readParentIfPresent(join(parentDir, "summary.json")),
+      );
+    const known = options.knownParentPath();
+    if (known) {
+      const candidate = assertSameParent(await readParentIfPresent(known));
+      if (candidate) return candidate;
+    }
+    if (options.projectPath) {
+      const direct = await readParentIfPresent(
+        projectParentFile(options.projectPath),
+      );
+      if (direct?.nativeId === parent.id) return direct;
+    }
+    return metadataOnly ? undefined : scanForParent(signal);
+  };
+  /** The parent's child directory names; an absent directory has none. */
+  const listChildNames = async (subagents: string, proofs: Proof[]) => {
+    try {
+      const directory = await lstat(subagents);
+      if (!directory.isDirectory() || (await realpath(subagents)) !== subagents)
+        throw new Error(
+          "Grok subagents directory is not the exact parent scope",
+        );
+      proofs.push({ path: subagents, value: stamp(directory) });
+      return (await readdir(subagents, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+        .map((entry) => entry.name);
+    } catch (error) {
+      if (!absent(error)) throw error;
+      proofs.push({ path: subagents, value: null });
+      return [];
+    }
+  };
+  const readChildMeta = async (dir: string, id: string, proofs: Proof[]) => {
+    const directory = await lstat(dir);
+    if (!directory.isDirectory() || (await realpath(dir)) !== dir)
+      throw new Error("Grok child directory escaped native scope");
+    proofs.push({ path: dir, value: inode(directory), identityOnly: true });
+    const meta = await readJson(join(dir, "meta.json"), proofs);
+    if (
+      meta.subagent_id !== id ||
+      meta.child_session_id !== id ||
+      meta.parent_session_id !== parent.id
+    )
+      throw new Error("Grok child does not prove its native parent");
+    return meta;
+  };
+  /** The newest of the sidecar's time and the transcript's last write. */
+  const latestChildUpdate = async (updatedAt: string, transcript: string) => {
+    const dir = dirname(transcript);
+    if ((await realpath(dir).catch(() => undefined)) !== dir) return updatedAt;
+    const stats = await lstat(transcript).catch(() => undefined);
+    if (!stats?.isFile()) return updatedAt;
+    const written = stats.mtime.toISOString();
+    return written > updatedAt ? written : updatedAt;
+  };
+  const observeChild = async (
+    name: string,
+    subagents: string,
+    parentCwd: string,
+    proofs: Proof[],
+  ): Promise<{ child: ObservedProviderChild; hasTranscript: boolean }> => {
+    const id = parseNativeSessionId(name);
+    if (name === "." || name === ".." || id === parent.id)
+      throw new Error("Invalid Grok child directory");
+    const meta = await readChildMeta(join(subagents, name), id, proofs);
+    const summary = childSummary(id, parent.id, meta);
+    const transcript = childTranscriptPath(
+      parent.storageScope,
+      typeof meta.child_cwd === "string" ? meta.child_cwd : parentCwd,
+      id,
+    );
+    if (transcript) {
+      summary.updatedAt = await latestChildUpdate(
+        summary.updatedAt,
+        transcript,
+      );
+      remember(id, summary.updatedAt, transcript);
+    } else {
+      const previous = activity.get(id)?.updatedAt;
+      if (previous) {
+        activity.set(id, { updatedAt: previous });
+        if (previous > summary.updatedAt) summary.updatedAt = previous;
+      }
+    }
+    return {
+      child: {
+        native: nativeSessionRef("grok", parent.storageScope, id),
+        summary,
+      },
+      hasTranscript: !!transcript,
+    };
   };
   const observe = async (
     signal: AbortSignal,
@@ -315,22 +421,7 @@ export function createGrokChildSource(options: {
       identityOnly: true,
     });
     const subagents = join(selected, "subagents");
-    let entries: string[];
-    try {
-      const directory = await lstat(subagents);
-      if (!directory.isDirectory() || (await realpath(subagents)) !== subagents)
-        throw new Error(
-          "Grok subagents directory is not the exact parent scope",
-        );
-      proofs.push({ path: subagents, value: stamp(directory) });
-      entries = (await readdir(subagents, { withFileTypes: true }))
-        .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-        .map((entry) => entry.name);
-    } catch (error) {
-      if (!absent(error)) throw error;
-      proofs.push({ path: subagents, value: null });
-      entries = [];
-    }
+    const entries = await listChildNames(subagents, proofs);
     // Keep proved ownership during subsequent acquisition, so native events
     // cannot disappear merely because the next snapshot is being read.
     parentDir = selected;
@@ -346,81 +437,14 @@ export function createGrokChildSource(options: {
             check(signal);
             const name = entries[through++]!;
             try {
-              const id = parseNativeSessionId(name);
-              if (name === "." || name === ".." || id === parent.id)
-                throw new Error("Invalid Grok child directory");
-              const dir = join(subagents, name);
-              const directory = await lstat(dir);
-              if (!directory.isDirectory() || (await realpath(dir)) !== dir)
-                throw new Error("Grok child directory escaped native scope");
-              proofs.push({
-                path: dir,
-                value: inode(directory),
-                identityOnly: true,
-              });
-              const meta = await readJson(join(dir, "meta.json"), proofs);
-              if (
-                meta.subagent_id !== id ||
-                meta.child_session_id !== id ||
-                meta.parent_session_id !== parent.id
-              )
-                throw new Error("Grok child does not prove its native parent");
-              const timestamp = [meta.completed_at, meta.started_at].find(
-                (value) =>
-                  typeof value === "string" &&
-                  Number.isFinite(Date.parse(value)),
+              const { child, hasTranscript } = await observeChild(
+                name,
+                subagents,
+                cwd,
+                proofs,
               );
-              const summary: ProviderChildSessionSummary = {
-                id,
-                parentSessionId: parent.id,
-                updatedAt: timestamp
-                  ? new Date(Date.parse(timestamp as string)).toISOString()
-                  : new Date(0).toISOString(),
-              };
-              if (typeof meta.description === "string")
-                summary.title = truncateSessionTitle(meta.description);
-              if (typeof meta.subagent_type === "string")
-                summary.agentType = meta.subagent_type.slice(0, 256);
-              const childCwd =
-                typeof meta.child_cwd === "string" ? meta.child_cwd : cwd;
-              let body: string | undefined;
-              try {
-                if (isAbsolutePath(childCwd))
-                  body = join(
-                    parent.storageScope,
-                    encodeURIComponent(childCwd),
-                    id,
-                    "updates.jsonl",
-                  );
-              } catch {
-                /* Invalid Unicode makes only the locator unavailable. */
-              }
-              if (!body) {
-                partial = true;
-                const previous = activity.get(id)?.updatedAt;
-                if (previous) {
-                  activity.set(id, { updatedAt: previous });
-                  if (previous > summary.updatedAt)
-                    summary.updatedAt = previous;
-                }
-              } else {
-                if (
-                  (await realpath(dirname(body)).catch(() => undefined)) ===
-                  dirname(body)
-                ) {
-                  const stats = await lstat(body).catch(() => undefined);
-                  if (stats?.isFile())
-                    summary.updatedAt =
-                      stats.mtime.toISOString() > summary.updatedAt
-                        ? stats.mtime.toISOString()
-                        : summary.updatedAt;
-                }
-                remember(id, summary.updatedAt, body);
-              }
-              children.push({
-                native: nativeSessionRef("grok", parent.storageScope, id),
-                summary,
-              });
+              if (!hasTranscript) partial = true;
+              children.push(child);
             } catch {
               partial = true;
             }

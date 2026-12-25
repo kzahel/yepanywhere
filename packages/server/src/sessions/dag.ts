@@ -506,6 +506,135 @@ export interface SiblingToolBranch {
   completedToolUseIds: string[];
 }
 
+interface MessageForest {
+  nodes: Map<string, DagNode>;
+  children: Map<string | null, string[]>;
+}
+
+/** Every row with a uuid, progress rows included, and each row's children. */
+function indexMessageForest(messages: ClaudeSessionEntry[]): MessageForest {
+  const nodes = new Map<string, DagNode>();
+  const children = new Map<string | null, string[]>();
+
+  for (let lineIndex = 0; lineIndex < messages.length; lineIndex++) {
+    const raw = messages[lineIndex];
+    if (!raw) continue;
+
+    const uuid = "uuid" in raw ? raw.uuid : undefined;
+    if (!uuid) continue;
+
+    const parentUuid = "parentUuid" in raw ? (raw.parentUuid ?? null) : null;
+
+    nodes.set(uuid, { uuid, parentUuid, lineIndex, raw });
+
+    const siblings = children.get(parentUuid) ?? [];
+    siblings.push(uuid);
+    children.set(parentUuid, siblings);
+  }
+
+  return { nodes, children };
+}
+
+/** How the active conversation went on from each of its nodes. */
+interface ActiveContinuation {
+  /** The next row, to recognize forks that continued through bookkeeping */
+  successorByUuid: Map<string, ClaudeSessionEntry>;
+  /** Nodes left with a prompt, whatever connector rows lie between */
+  leftWithPrompt: Set<string>;
+}
+
+function indexActiveContinuation(activeBranch: DagNode[]): ActiveContinuation {
+  const successorByUuid = new Map<string, ClaudeSessionEntry>();
+  const leftWithPrompt = new Set<string>();
+  let nextConversationRow: ClaudeSessionEntry | undefined;
+  for (let i = activeBranch.length - 1; i >= 0; i--) {
+    const node = activeBranch[i];
+    if (!node) continue;
+    const successor = activeBranch[i + 1];
+    if (successor) successorByUuid.set(node.uuid, successor.raw);
+    if (nextConversationRow && isPrompt(nextConversationRow)) {
+      leftWithPrompt.add(node.uuid);
+    }
+    if (CONVERSATION_TYPES.has(node.raw.type)) nextConversationRow = node.raw;
+  }
+  return { successorByUuid, leftWithPrompt };
+}
+
+/** All nodes at and below `startUuid`, breadth first. */
+function collectSubtree(startUuid: string, forest: MessageForest): DagNode[] {
+  const subtreeNodes: DagNode[] = [];
+  const queue = [startUuid];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const uuid = queue.shift();
+    if (!uuid || visited.has(uuid)) continue;
+    visited.add(uuid);
+
+    const node = forest.nodes.get(uuid);
+    if (!node) continue;
+
+    subtreeNodes.push(node);
+
+    for (const childUuid of forest.children.get(uuid) ?? []) {
+      if (!visited.has(childUuid)) {
+        queue.push(childUuid);
+      }
+    }
+  }
+
+  return subtreeNodes;
+}
+
+/** IDs of the tool_use blocks in these rows that have a result anywhere. */
+function collectCompletedToolUseIds(
+  nodes: DagNode[],
+  allToolResultIds: Set<string>,
+): string[] {
+  const completedToolUseIds: string[] = [];
+  for (const node of nodes) {
+    const content = getMessageContent(node.raw);
+    if (!Array.isArray(content)) continue;
+
+    for (const block of content) {
+      if (typeof block === "string") continue;
+      if (
+        block.type === "tool_use" &&
+        "id" in block &&
+        block.id &&
+        allToolResultIds.has(block.id)
+      ) {
+        completedToolUseIds.push(block.id);
+      }
+    }
+  }
+  return completedToolUseIds;
+}
+
+/**
+ * The rows of a dead subtree to show: all of them when it has a completed
+ * tool_use, or conversation rows the provider orphaned behind a bookkeeping
+ * fork (the active branch continues through a system row, not a user-authored
+ * row); otherwise only the rest of the response that was cut at the fork.
+ */
+function selectShownSubtreeNodes(
+  subtreeNodes: DagNode[],
+  hasCompletedToolUse: boolean,
+  branchNode: DagNode | undefined,
+  branchPoint: string,
+  { successorByUuid, leftWithPrompt }: ActiveContinuation,
+): DagNode[] {
+  const orphanedByBookkeeping =
+    successorByUuid.get(branchPoint)?.type === "system" &&
+    subtreeNodes.some((node) => CONVERSATION_TYPES.has(node.raw.type));
+  if (hasCompletedToolUse || orphanedByBookkeeping) return subtreeNodes;
+  if (leftWithPrompt.has(branchPoint)) return [];
+
+  const responseId = getResponseId(branchNode?.raw);
+  if (responseId === undefined) return [];
+  return subtreeNodes.filter(({ raw }) => getResponseId(raw) === responseId);
+}
+
 /**
  * Find complete sibling tool branches - branches that diverge from the active branch
  * and contain completed tool_use/tool_result pairs.
@@ -554,88 +683,22 @@ export function findSiblingToolBranches(
 ): SiblingToolBranch[] {
   if (activeBranch.length === 0) return [];
 
-  // Build maps for quick lookup
   const activeBranchUuids = new Set(activeBranch.map((node) => node.uuid));
-
-  // Build nodeMap and childrenMap from all messages
-  const nodeMap = new Map<string, DagNode>();
-  const childrenMap = new Map<string | null, string[]>();
-
-  for (let lineIndex = 0; lineIndex < allMessages.length; lineIndex++) {
-    const raw = allMessages[lineIndex];
-    if (!raw) continue;
-
-    const uuid = "uuid" in raw ? raw.uuid : undefined;
-    if (!uuid) continue;
-
-    const parentUuid = "parentUuid" in raw ? (raw.parentUuid ?? null) : null;
-
-    const node: DagNode = { uuid, parentUuid, lineIndex, raw };
-    nodeMap.set(uuid, node);
-
-    const children = childrenMap.get(parentUuid) ?? [];
-    children.push(uuid);
-    childrenMap.set(parentUuid, children);
-  }
-
-  // Collect all tool_result IDs for checking if tool_uses are completed
+  const forest = indexMessageForest(allMessages);
   const allToolResultIds = collectAllToolResultIds(allMessages);
-
-  // Map each active-branch node to its successor, to recognize forks where
-  // the conversation continued through a bookkeeping row, and note the nodes
-  // that it left with a prompt, whatever connector rows lie between
-  const activeSuccessorByUuid = new Map<string, ClaudeSessionEntry>();
-  const leftWithPrompt = new Set<string>();
-  let nextConversationRow: ClaudeSessionEntry | undefined;
-  for (let i = activeBranch.length - 1; i >= 0; i--) {
-    const node = activeBranch[i];
-    if (!node) continue;
-    const successor = activeBranch[i + 1];
-    if (successor) activeSuccessorByUuid.set(node.uuid, successor.raw);
-    if (nextConversationRow && isPrompt(nextConversationRow)) {
-      leftWithPrompt.add(node.uuid);
-    }
-    if (CONVERSATION_TYPES.has(node.raw.type)) nextConversationRow = node.raw;
-  }
+  const continuation = indexActiveContinuation(activeBranch);
 
   // Find sibling branch starting points: children of active branch nodes that are not on active branch
-  const siblingStarts: Array<{ branchPoint: string; startUuid: string }> = [];
-  for (const node of activeBranch) {
-    const children = childrenMap.get(node.uuid) ?? [];
-    for (const childUuid of children) {
-      if (!activeBranchUuids.has(childUuid)) {
-        siblingStarts.push({ branchPoint: node.uuid, startUuid: childUuid });
-      }
-    }
-  }
+  const siblingStarts = activeBranch.flatMap((node) =>
+    (forest.children.get(node.uuid) ?? [])
+      .filter((childUuid) => !activeBranchUuids.has(childUuid))
+      .map((startUuid) => ({ branchPoint: node.uuid, startUuid })),
+  );
 
-  // For each sibling start, walk the entire subtree and check for completed tool_uses
   const siblingBranches: SiblingToolBranch[] = [];
 
   for (const { branchPoint, startUuid } of siblingStarts) {
-    // Collect all nodes in this subtree using BFS
-    const subtreeNodes: DagNode[] = [];
-    const queue = [startUuid];
-    const visited = new Set<string>();
-
-    while (queue.length > 0) {
-      const uuid = queue.shift();
-      if (!uuid || visited.has(uuid)) continue;
-      visited.add(uuid);
-
-      const node = nodeMap.get(uuid);
-      if (!node) continue;
-
-      subtreeNodes.push(node);
-
-      // Add children to queue
-      const children = childrenMap.get(uuid) ?? [];
-      for (const childUuid of children) {
-        if (!visited.has(childUuid)) {
-          queue.push(childUuid);
-        }
-      }
-    }
+    const subtreeNodes = collectSubtree(startUuid, forest);
 
     // Progress chains can bridge into the active branch while remaining excluded
     // from it. Those are not sibling branches and would duplicate active content.
@@ -643,44 +706,17 @@ export function findSiblingToolBranches(
       continue;
     }
 
-    // Check if any tool_uses in this subtree have matching results
-    const completedToolUseIds: string[] = [];
-    for (const node of subtreeNodes) {
-      const content = getMessageContent(node.raw);
-      if (!Array.isArray(content)) continue;
-
-      for (const block of content) {
-        if (typeof block === "string") continue;
-        if (
-          block.type === "tool_use" &&
-          "id" in block &&
-          block.id &&
-          allToolResultIds.has(block.id)
-        ) {
-          completedToolUseIds.push(block.id);
-        }
-      }
-    }
-
-    // Include branches that have at least one completed tool_use, or
-    // conversation rows the provider orphaned behind a bookkeeping fork
-    // (active branch continues through a system row, not a user-authored
-    // row — see the function doc)
-    const successor = activeSuccessorByUuid.get(branchPoint);
-    const orphanedByBookkeeping =
-      successor?.type === "system" &&
-      subtreeNodes.some((node) => CONVERSATION_TYPES.has(node.raw.type));
-    let nodes: DagNode[] = [];
-    if (completedToolUseIds.length > 0 || orphanedByBookkeeping) {
-      nodes = subtreeNodes;
-    } else if (!leftWithPrompt.has(branchPoint)) {
-      // Otherwise only the rest of the response that was cut at the fork
-      const responseId = getResponseId(nodeMap.get(branchPoint)?.raw);
-      nodes = subtreeNodes.filter(
-        ({ raw }) =>
-          responseId !== undefined && getResponseId(raw) === responseId,
-      );
-    }
+    const completedToolUseIds = collectCompletedToolUseIds(
+      subtreeNodes,
+      allToolResultIds,
+    );
+    const nodes = selectShownSubtreeNodes(
+      subtreeNodes,
+      completedToolUseIds.length > 0,
+      forest.nodes.get(branchPoint),
+      branchPoint,
+      continuation,
+    );
 
     if (nodes.length > 0) {
       // Sort nodes by lineIndex for consistent ordering

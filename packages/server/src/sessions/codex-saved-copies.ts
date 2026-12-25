@@ -1,4 +1,6 @@
 import {
+  type CodexEventMsgEntry,
+  type CodexResponseItemEntry,
   type CodexSessionEntry,
   getCodexResponseItemTurnId,
 } from "@yep-anywhere/shared";
@@ -21,93 +23,127 @@ export interface CodexSavedCopies {
   compactionsByTurn: ReadonlyMap<string, readonly string[]>;
 }
 
+interface SavedCompaction {
+  id: string;
+  turnId?: string;
+  named?: boolean;
+  closed?: boolean;
+}
+
+/** Pairs the entries of one rollout, taken in order, with their saved rows. */
+class SavedCopyPairing {
+  readonly byStreamedId = new Map<string, string>();
+  readonly byStreamedToolId = new Map<string, string>();
+  private readonly compactions: SavedCompaction[] = [];
+  private readonly openExecCalls = new Map<string, string>();
+  private turnId: string | undefined;
+
+  /** `compactionIds`: one saved row per `compacted` record, in order. */
+  constructor(private readonly compactionIds: readonly string[]) {}
+
+  take(entry: CodexSessionEntry): void {
+    switch (entry.type) {
+      case "compacted": {
+        const id = this.compactionIds[this.compactions.length];
+        if (id) this.compactions.push({ id, turnId: this.turnId });
+        return;
+      }
+      case "response_item":
+        this.takeResponseItem(entry.payload);
+        return;
+      case "turn_context": {
+        this.turnId = entry.payload.turn_id ?? this.turnId;
+        // A tail read starting at a compaction can learn its turn from a
+        // turn_context written before any later task_started.
+        const last = this.compactions.at(-1);
+        if (last && !last.closed && this.turnId) last.turnId ??= this.turnId;
+        return;
+      }
+      case "event_msg":
+        this.takeEvent(entry.payload);
+    }
+  }
+
+  private takeResponseItem(payload: CodexResponseItemEntry["payload"]): void {
+    const callTurn = getCodexResponseItemTurnId(payload);
+    if (
+      payload.type === "custom_tool_call" &&
+      payload.name === "exec" &&
+      payload.call_id &&
+      callTurn
+    ) {
+      this.openExecCalls.set(payload.call_id, callTurn);
+    } else if (payload.type === "custom_tool_call_output" && payload.call_id) {
+      this.openExecCalls.delete(payload.call_id);
+    }
+  }
+
+  private takeEvent(payload: CodexEventMsgEntry["payload"]): void {
+    if (payload.type === "task_started") {
+      this.closeLastCompaction();
+      this.turnId = payload.turn_id;
+    } else if (payload.type === "task_complete") {
+      this.closeLastCompaction();
+      this.turnId = undefined;
+    } else if (payload.type === "item_completed" && payload.turn_id) {
+      const item = payload.item as { type?: unknown; id?: unknown } | null;
+      if (typeof item?.id !== "string") return;
+      if (item.type === "CommandExecution")
+        this.pairExecution(item.id, payload.turn_id);
+      else if (item.type === "ContextCompaction")
+        this.pairCompaction(item.id, payload.turn_id);
+    }
+  }
+
+  /** A new turn must never retroactively claim an unnamed earlier compaction. */
+  private closeLastCompaction(): void {
+    const last = this.compactions.at(-1);
+    if (last) last.closed = true;
+  }
+
+  private pairExecution(itemId: string, turnId: string): void {
+    const openInTurn = [...this.openExecCalls]
+      .filter(([, callTurn]) => callTurn === turnId)
+      .map(([callId]) => callId);
+    if (openInTurn.length === 1)
+      this.byStreamedToolId.set(itemId, openInTurn[0]!);
+  }
+
+  private pairCompaction(itemId: string, turnId: string): void {
+    const last = this.compactions.at(-1);
+    if (
+      last &&
+      !last.named &&
+      !last.closed &&
+      (last.turnId === undefined || last.turnId === turnId)
+    ) {
+      last.named = true;
+      this.byStreamedId.set(`${itemId}-${turnId}`, last.id);
+    }
+  }
+
+  unnamedCompactionsByTurn(): Map<string, string[]> {
+    const byTurn = new Map<string, string[]>();
+    for (const { id, turnId, named } of this.compactions)
+      if (turnId && !named)
+        byTurn.set(turnId, [...(byTurn.get(turnId) ?? []), id]);
+    return byTurn;
+  }
+}
+
 export function codexSavedCopies(
   entries: readonly CodexSessionEntry[],
   messages: readonly Message[],
 ): CodexSavedCopies {
-  // One such row per `compacted` record, in order.
-  const compactionIds = messages
-    .map(getMessageId)
-    .filter((id) => id.startsWith("codex-compacted-"));
-  const byStreamedId = new Map<string, string>();
-  const byStreamedToolId = new Map<string, string>();
-  const compactions: Array<{
-    id: string;
-    turnId?: string;
-    named?: boolean;
-    closed?: boolean;
-  }> = [];
-  const openExecCalls = new Map<string, string>();
-  let turnId: string | undefined;
-  for (const entry of entries) {
-    if (entry.type === "compacted") {
-      const id = compactionIds[compactions.length];
-      if (id) compactions.push({ id, turnId });
-      continue;
-    }
-    if (entry.type === "response_item") {
-      const { payload } = entry;
-      const callTurn = getCodexResponseItemTurnId(payload);
-      if (
-        payload.type === "custom_tool_call" &&
-        payload.name === "exec" &&
-        payload.call_id &&
-        callTurn
-      ) {
-        openExecCalls.set(payload.call_id, callTurn);
-      } else if (
-        payload.type === "custom_tool_call_output" &&
-        payload.call_id
-      ) {
-        openExecCalls.delete(payload.call_id);
-      }
-      continue;
-    }
-    if (entry.type === "turn_context") {
-      turnId = entry.payload.turn_id ?? turnId;
-      // A tail read starting at a compaction can learn its turn from a
-      // turn_context written before any later task_started.
-      const last = compactions.at(-1);
-      if (last && !last.closed && turnId) last.turnId ??= turnId;
-    } else if (entry.type === "event_msg") {
-      const { payload } = entry;
-      if (payload.type === "task_started") {
-        // A new turn must never retroactively claim an unnamed earlier compaction.
-        const last = compactions.at(-1);
-        if (last) last.closed = true;
-        turnId = payload.turn_id;
-      } else if (payload.type === "task_complete") {
-        const last = compactions.at(-1);
-        if (last) last.closed = true;
-        turnId = undefined;
-      } else if (payload.type === "item_completed" && payload.turn_id) {
-        const item = payload.item as { type?: unknown; id?: unknown } | null;
-        if (typeof item?.id !== "string") continue;
-        if (item.type === "CommandExecution") {
-          const openInTurn = [...openExecCalls]
-            .filter(([, callTurn]) => callTurn === payload.turn_id)
-            .map(([callId]) => callId);
-          if (openInTurn.length === 1)
-            byStreamedToolId.set(item.id, openInTurn[0]!);
-        } else if (item.type === "ContextCompaction") {
-          const compaction = compactions.at(-1);
-          if (
-            compaction &&
-            !compaction.named &&
-            !compaction.closed &&
-            (compaction.turnId === undefined ||
-              compaction.turnId === payload.turn_id)
-          ) {
-            compaction.named = true;
-            byStreamedId.set(`${item.id}-${payload.turn_id}`, compaction.id);
-          }
-        }
-      }
-    }
-  }
-  const compactionsByTurn = new Map<string, string[]>();
-  for (const { id, turnId: turn, named } of compactions)
-    if (turn && !named)
-      compactionsByTurn.set(turn, [...(compactionsByTurn.get(turn) ?? []), id]);
-  return { byStreamedId, byStreamedToolId, compactionsByTurn };
+  const pairing = new SavedCopyPairing(
+    messages
+      .map(getMessageId)
+      .filter((id) => id.startsWith("codex-compacted-")),
+  );
+  for (const entry of entries) pairing.take(entry);
+  return {
+    byStreamedId: pairing.byStreamedId,
+    byStreamedToolId: pairing.byStreamedToolId,
+    compactionsByTurn: pairing.unnamedCompactionsByTurn(),
+  };
 }
