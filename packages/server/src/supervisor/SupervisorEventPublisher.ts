@@ -11,6 +11,7 @@ import type {
   SessionUpdatedEvent,
   WorkerActivityEvent,
 } from "../watcher/EventBus.js";
+import { getLogger } from "../logging/logger.js";
 import type { Process } from "./Process.js";
 import type { WorkerQueue } from "./WorkerQueue.js";
 import { countInterruptibleRestartWorkers } from "./restart-work.js";
@@ -235,6 +236,18 @@ export class SupervisorEventPublisher {
       activity,
       pendingInputType,
     );
+    // Its log watcher skips what this server's own agent writes, so nothing
+    // else reports what the turn left behind, such as a question.
+    if (process.provider === "antigravity" && activity === "idle")
+      void this.emitReconciledSessionUpdate(
+        process.sessionId,
+        process.projectId,
+      ).catch((error: unknown) => {
+        getLogger().warn(
+          { err: error, sessionId: process.sessionId },
+          "SUPERVISOR: session was not reconciled after its turn",
+        );
+      });
   }
 
   emitProcessTerminated(

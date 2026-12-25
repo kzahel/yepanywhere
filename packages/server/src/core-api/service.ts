@@ -62,6 +62,7 @@ import {
   serverMetadataSchema,
   pageQuery,
   type ApiSession,
+  type ApiSessionDetail,
   type CatalogState,
   type Operation,
   type PageQuery,
@@ -783,7 +784,7 @@ export class CoreApi {
       if (launching) return launching;
       const found = await this.sources.session?.(input.sessionId, input.signal);
       if (found && allowed(found.session))
-        return this.sessionDetail(caller, found.session, found.backingStore);
+        return this.sessionDetail(caller, found.session, found);
       if (this.sources.sessionCatalog)
         throw this.missingSession(
           await this.sources.sessionCatalog(input.signal),
@@ -794,22 +795,26 @@ export class CoreApi {
       .filter(allowed)
       .find((session) => session.id === input.sessionId);
     if (!item) throw this.missingSession(result.catalog);
-    return this.sessionDetail(
-      caller,
-      item,
-      await this.sources.backingStore?.(item, input.signal),
-    );
+    return this.sessionDetail(caller, item, {
+      backingStore: await this.sources.backingStore?.(item, input.signal),
+    });
   }
 
   private sessionDetail(
     caller: ApiPrincipal,
     item: ApiSession,
-    backingStore?: ApiBackingStore,
+    {
+      backingStore,
+      asyncQuestions,
+    }: Pick<ApiSessionDetail, "asyncQuestions"> & {
+      backingStore?: ApiBackingStore;
+    },
   ) {
     const inspection = this.sources.sessionInspection?.(item.id);
     return {
       ...this.currentSession(caller, item),
       ...(inspection ? sessionInspectionSchema.parse(inspection) : {}),
+      ...(asyncQuestions ? { asyncQuestions } : {}),
       ...(backingStore
         ? {
             backingStore: backingStoreSchema.parse({

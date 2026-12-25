@@ -20,6 +20,7 @@ import {
   antigravitySessionOwned,
   takeAntigravityOwnerView,
 } from "../sdk/providers/antigravity-owners.js";
+import { readAntigravityAskQuestions } from "./antigravity-ask-questions.js";
 import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import { physicalProjectPath } from "../projects/launch-project.js";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
@@ -243,7 +244,18 @@ export class AntigravitySessionReader implements ISessionReader {
     // Listing calls this for each of its rows.
     const metadata = await this.metadata(id, ANTIGRAVITY_SUMMARY_BULK_LIMIT);
     if (!metadata || metadata.isChild) return null;
-    return this.summaryFromMetadata(id, projectId, metadata);
+    return this.withQuestions(
+      this.summaryFromMetadata(id, projectId, metadata),
+      metadata.scope,
+    );
+  }
+
+  private async withQuestions(
+    summary: SessionSummary,
+    scope: string,
+  ): Promise<SessionSummary> {
+    const asyncQuestions = await readAntigravityAskQuestions(scope, summary.id);
+    return asyncQuestions ? { ...summary, asyncQuestions } : summary;
   }
 
   /**
@@ -273,7 +285,7 @@ export class AntigravitySessionReader implements ISessionReader {
         summary.fullTitle = prompt;
       }
     }
-    return summary;
+    return this.withQuestions(summary, metadata.scope);
   }
 
   private assertReadCapacity(): void {

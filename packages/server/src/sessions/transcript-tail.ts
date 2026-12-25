@@ -129,6 +129,50 @@ export async function* readLinesBackward(
   }
 }
 
+export interface TranscriptTail {
+  /** Complete lines, oldest first. */
+  lines: string[];
+  /** Older lines exist before the first of these. */
+  startOmitted: boolean;
+}
+
+/**
+ * The lines in the last `maxBytes` before `size`. With `needle`, a tail that
+ * does not contain it is answered without decoding it: no lines.
+ */
+export async function readTranscriptTail(
+  filePath: string,
+  size: number,
+  maxBytes: number,
+  needle?: string,
+): Promise<TranscriptTail> {
+  const start = Math.max(0, size - maxBytes);
+  const file = await open(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(size - start);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(
+        buffer,
+        offset,
+        buffer.length - offset,
+        start + offset,
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const tail = buffer.subarray(0, offset);
+    if (needle && !tail.includes(needle))
+      return { lines: [], startOmitted: start > 0 };
+    const lines = tail.toString("utf8").split("\n");
+    // A tail that starts mid-file opens mid-line.
+    if (start > 0) lines.shift();
+    return { lines, startOmitted: start > 0 };
+  } finally {
+    await file.close();
+  }
+}
+
 export interface TailPointQueryOptions<Value> {
   /** Distinguishes queries sharing one file; part of the single-flight key. */
   name: string;

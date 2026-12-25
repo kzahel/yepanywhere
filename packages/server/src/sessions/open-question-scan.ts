@@ -1,0 +1,88 @@
+import {
+  type AppSessionSummary,
+  isAutomaticBossMessage,
+} from "@yep-anywhere/shared";
+import {
+  collectQuoteReplies,
+  quoteReplyKey,
+} from "@yep-anywhere/shared/transcript/quoteReplies";
+import type { YaAskMode } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+
+export type QuestionSummary = NonNullable<AppSessionSummary["asyncQuestions"]>;
+
+/** Transcript bytes, from the end, that a question preview may read. */
+export const QUESTION_PREVIEW_BYTES = 2 * 1024 * 1024;
+const MAX_QUESTIONS = 128;
+const MAX_TURN_AGE = 32;
+const MAX_TITLE = 320;
+
+export const estimateQuestionBytes = (value: QuestionSummary) =>
+  256 + JSON.stringify(value).length * 2;
+
+interface AskingMessage {
+  id: string;
+  timestamp?: string;
+  /** No mode for a harness's own asynchronous question. */
+  questions: ReadonlyArray<{ title: string; mode?: YaAskMode }>;
+}
+
+/**
+ * The questions still open near the end of a transcript, whatever provider
+ * wrote it. The caller walks from the newest record to the oldest and says
+ * what each one is; once `done`, older records cannot matter.
+ *
+ * A quote reply answers the latest question with its title. A blocking
+ * question is also answered by any later user turn, since the agent stopped
+ * for the user and the user has spoken.
+ */
+export class OpenQuestionScan {
+  private readonly questions: QuestionSummary["questions"] = [];
+  private readonly seen = new Set<string>();
+  private readonly replies = new Set<string>();
+  private age = 0;
+  private full = false;
+
+  get done(): boolean {
+    return this.full || this.age >= MAX_TURN_AGE;
+  }
+
+  userTurn(text: string): void {
+    if (isAutomaticBossMessage(text)) return;
+    for (const key of collectQuoteReplies(text).keys()) this.replies.add(key);
+    this.age += 1;
+  }
+
+  message({ id, timestamp, questions }: AskingMessage): void {
+    if (!questions.length || this.seen.has(id)) return;
+    this.seen.add(id);
+    const askedAt =
+      timestamp && Number.isFinite(Date.parse(timestamp))
+        ? timestamp
+        : undefined;
+    for (let index = questions.length - 1; index >= 0; index--) {
+      const { title, mode } = questions[index]!;
+      if (this.replies.delete(quoteReplyKey(title))) continue;
+      if (mode === "blocking" && this.age > 0) continue;
+      this.questions.push({
+        messageId: id,
+        index,
+        title: title.slice(0, MAX_TITLE),
+        age: this.age,
+        ...(askedAt ? { askedAt } : {}),
+        ...(mode ? { mode } : {}),
+      });
+      if (this.questions.length === MAX_QUESTIONS) {
+        this.full = true;
+        return;
+      }
+    }
+  }
+
+  /** `startOmitted`: older records exist that the caller did not read. */
+  result(startOmitted: boolean): QuestionSummary {
+    return {
+      questions: [...this.questions].reverse(),
+      omitted: this.full || (startOmitted && this.age < MAX_TURN_AGE),
+    };
+  }
+}

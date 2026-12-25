@@ -10,6 +10,7 @@ import {
   readTranscriptFile,
   TranscriptAppendMismatchError,
 } from "./transcript-ingestion.js";
+import { withAskQuestions } from "./claude-ask-questions.js";
 import { projectClaudeSummary } from "./claude-summary-projection.js";
 import {
   type ClaudeFullReadReason,
@@ -268,7 +269,18 @@ export class ClaudeSessionReader implements ISessionReader {
     options?: GetSessionSummaryOptions,
   ): Promise<SessionSummary | null> {
     const filePath = join(dir, `${sessionId}.jsonl`);
+    return withAskQuestions(
+      filePath,
+      await this.parseSummaryAt(filePath, sessionId, projectId, options),
+    );
+  }
 
+  private async parseSummaryAt(
+    filePath: string,
+    sessionId: string,
+    projectId: UrlProjectId,
+    options?: GetSessionSummaryOptions,
+  ): Promise<SessionSummary | null> {
     try {
       // A warm transcript cache entry (detail-loaded session) revalidates
       // incrementally; summary-only callers never populate the cache.
@@ -317,7 +329,10 @@ export class ClaudeSessionReader implements ISessionReader {
           mtimeIso: stats.mtime.toISOString(),
         },
         sourceHints: {
-          claude: { sessionDir: dir, localModelProvider: localProvider },
+          claude: {
+            sessionDir: dirname(filePath),
+            localModelProvider: localProvider,
+          },
         },
       };
       const result = await this.getSummaryParserClient().parse(
@@ -449,11 +464,9 @@ export class ClaudeSessionReader implements ISessionReader {
           indexed.sourceIndex,
         );
         if (projected) {
-          const summary = this.summaryFromSnapshot(
-            indexed,
+          const summary = await withAskQuestions(
             filePath,
-            sessionId,
-            projectId,
+            this.summaryFromSnapshot(indexed, filePath, sessionId, projectId),
           );
           if (!summary) return null;
           return {
@@ -505,11 +518,9 @@ export class ClaudeSessionReader implements ISessionReader {
         durationMs: performance.now() - loadStartedAt,
       });
 
-    const summary = this.summaryFromSnapshot(
-      snapshot,
+    const summary = await withAskQuestions(
       filePath,
-      sessionId,
-      projectId,
+      this.summaryFromSnapshot(snapshot, filePath, sessionId, projectId),
     );
     if (!summary) return null;
 

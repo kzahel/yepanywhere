@@ -20,6 +20,7 @@ import {
   type SessionCatalogRowKey,
   type SessionCatalogScanContext,
 } from "../catalog-types.js";
+import { readAntigravityAskQuestions } from "../antigravity-ask-questions.js";
 import { buildCatalogRow, isWithinScanMode } from "./row.js";
 
 /** A conversation's database or one of its SQLite sidecars. */
@@ -28,6 +29,8 @@ const CONVERSATION_FILE = /^(.+)\.db(?:-wal|-shm|-journal)?$/;
 const BATCH = 8;
 /** More changed conversations than this share one read of the index. */
 const MAX_SUMMARY_POINT_READS = 16;
+/** Questions are read for conversations updated within this time. */
+const QUESTIONS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function storeOwnsCandidate(root: string, candidate: string): boolean {
   const summaries = antigravitySummariesPath(root);
@@ -243,6 +246,11 @@ export class AntigravitySessionCatalogAdapter
       return undefined;
     if (!isWithinScanMode(context.mode, metadata.updatedAtMs))
       return "outside-mode";
+    // Older conversations are not worth a log read at every full scan.
+    const asyncQuestions =
+      Date.now() - metadata.updatedAtMs < QUESTIONS_MAX_AGE_MS
+        ? await readAntigravityAskQuestions(metadata.scope, id)
+        : undefined;
     // Without a creation or human-turn time the sidebar has no
     // chronology for the row and files it after all older work.
     return {
@@ -265,6 +273,7 @@ export class AntigravitySessionCatalogAdapter
         ? { lastHumanTurnAt: new Date(metadata.lastUserInputMs).toISOString() }
         : {}),
       nativeStorageScope: metadata.scope,
+      ...(asyncQuestions ? { asyncQuestions } : {}),
     };
   }
 }

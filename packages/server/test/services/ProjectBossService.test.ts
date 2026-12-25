@@ -1091,3 +1091,124 @@ it("reads a note only where one is put", () => {
     text: "One\n\n--------\n\nTwo",
   });
 });
+
+it("wakes the boss on blocking [YA-ASK] via askAfterMinutes and reports async asks in news", async () => {
+  await bossOfTwo();
+  // Async ask alone does not trigger the fast 5-minute askAfterMinutes wake.
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [
+        {
+          messageId: "m-async",
+          index: 0,
+          title: "Include metrics.json?",
+          mode: "async",
+          age: 0,
+        },
+      ],
+      omitted: false,
+    },
+    timestamp: "",
+  });
+  await quiet(5 * MINUTE);
+  expect(delivered).toHaveLength(0);
+
+  // Latest-turn blocking ask wakes the boss after 5 minutes (askAfterMinutes).
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "b",
+    projectId: project,
+    asyncQuestions: {
+      questions: [
+        {
+          messageId: "m-block",
+          index: 0,
+          title: "Drop legacy_mode?",
+          mode: "blocking",
+          age: 0,
+        },
+      ],
+      omitted: false,
+    },
+    timestamp: "",
+  });
+  await quiet(5 * MINUTE - 1);
+  expect(delivered).toHaveLength(0);
+  await quiet(1);
+  expect(delivered).toHaveLength(1);
+  const { note } = readWake();
+  expect(note).toContain("Drop legacy_mode?");
+  expect(note).toContain("Include metrics.json?");
+
+  // Clearing the blocking ask cancels any further wake for it.
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "b",
+    projectId: project,
+    asyncQuestions: { questions: [], omitted: false },
+    timestamp: "",
+  });
+  await quiet(5 * MINUTE);
+  expect(delivered).toHaveLength(1);
+});
+
+it("wakes the boss on async asks after newsAfterMinutes without resetting the deadline on new asks", async () => {
+  await bossOfTwo();
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [
+        {
+          messageId: "m1",
+          index: 0,
+          title: "First optional question?",
+          mode: "async",
+          age: 0,
+        },
+      ],
+      omitted: false,
+    },
+    timestamp: "",
+  });
+  await quiet(20 * MINUTE);
+  expect(delivered).toHaveLength(0);
+
+  // A second async ask 20 minutes later must not push the 30-minute deadline out.
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    asyncQuestions: {
+      questions: [
+        {
+          messageId: "m1",
+          index: 0,
+          title: "First optional question?",
+          mode: "async",
+          age: 0,
+        },
+        {
+          messageId: "m2",
+          index: 0,
+          title: "Second optional question?",
+          mode: "async",
+          age: 0,
+        },
+      ],
+      omitted: false,
+    },
+    timestamp: "",
+  });
+  await quiet(10 * MINUTE - 1);
+  expect(delivered).toHaveLength(0);
+  await quiet(1);
+  expect(delivered).toHaveLength(1);
+  const { note } = readWake();
+  expect(note).toContain("First optional question?");
+  expect(note).toContain("Second optional question?");
+});

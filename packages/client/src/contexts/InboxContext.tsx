@@ -1,3 +1,5 @@
+import type { AppSessionSummary } from "@yep-anywhere/shared";
+import { openBlockingAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 /**
  * InboxContext - Fetch lifecycle and compatibility context for inbox data.
  *
@@ -200,6 +202,17 @@ function getEventSessionId(data: unknown): string | null {
     return null;
   }
   return data.sessionId;
+}
+
+/** Whether an update's questions put its session in or out of attention. */
+function changesAttention(data: unknown, listed: boolean): boolean {
+  const { asyncQuestions } = data as {
+    asyncQuestions?: AppSessionSummary["asyncQuestions"];
+  };
+  return (
+    asyncQuestions !== undefined &&
+    openBlockingAsks(asyncQuestions).length > 0 !== listed
+  );
 }
 
 interface InboxContextValue {
@@ -406,7 +419,14 @@ export function InboxProvider({
 
         const sessionId = getEventSessionId(event.data);
         return (
-          sessionId === null || !patchableIdsRef.current[view].has(sessionId)
+          sessionId === null ||
+          !patchableIdsRef.current[view].has(sessionId) ||
+          changesAttention(
+            event.data,
+            orderingRef.current[view].tierOrder.needsAttention.includes(
+              sessionId,
+            ),
+          )
         );
       },
     [runtime],

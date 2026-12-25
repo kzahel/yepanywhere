@@ -246,6 +246,8 @@ export function AsyncQuestionMessage({
   if (!questions.length) return fallback;
   return (
     <>
+      {/* A message made only of its questions needs no copy above them. */}
+      {questions.some((question) => question.embedded) && fallback}
       {questions.map((question) => (
         <InlineQuestion
           key={question.id}

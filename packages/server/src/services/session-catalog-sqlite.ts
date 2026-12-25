@@ -195,7 +195,7 @@ export class SessionCatalogSqliteStore {
       store:
         "(c.family,c.store_key)=(SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(json_array(?)))",
       questions:
-        "c.family='codex' AND c.location_kind='file' AND c.async_questions IS NULL AND ? IS NOT NULL",
+        "c.family IN ('codex','claude') AND c.location_kind='file' AND c.async_questions IS NULL AND ? IS NOT NULL",
     }[where];
     return this.query(
       `SELECT ${ROW_COLUMNS} FROM session_catalog c LEFT JOIN session_catalog_text t ON t.catalog_id=c.id WHERE c.deleted=0 AND ${condition} ORDER BY c.id`,

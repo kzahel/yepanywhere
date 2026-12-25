@@ -1,3 +1,4 @@
+import { openBlockingAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { isSessionUnreadEvent } from "@yep-anywhere/shared";
 import type {
   ProviderRuntimeStatus,
@@ -380,8 +381,10 @@ function upsertInboxItemRecord(
     observation,
   );
 
-  const inferredActivity =
-    item.activity ?? (item.pendingInputType ? "waiting-input" : null);
+  // A question in the session's text is no request its harness waits on.
+  const waits =
+    item.pendingInputType && !openBlockingAsks(item.asyncQuestions).length;
+  const inferredActivity = item.activity ?? (waits ? "waiting-input" : null);
   record = withLifecycleFields(
     record,
     {

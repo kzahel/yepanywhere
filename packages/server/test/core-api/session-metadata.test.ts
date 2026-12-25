@@ -509,7 +509,7 @@ it("advertises the label filter and metadata contract and rejects label on other
     await f.app.request("/v0/servers/self/capabilities")
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-25.3",
+    revision: "2026-12-25.4",
     sessionLabelFilter: true,
     operations: expect.arrayContaining(["updateSessionMetadata"]),
   });

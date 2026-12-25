@@ -1,3 +1,4 @@
+import { attentionInputType } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type { GlobalSessionItem } from "../api/globalSessionItem";
 import {
   presentSessionLabelFields,
@@ -26,7 +27,7 @@ export function sessionCollectionRecordToGlobalSessionItem(
     projectId: record.projectId,
     projectName: record.projectName ?? "",
     ownership: record.ownership ?? { owner: "none" },
-    pendingInputType: record.pendingInputType,
+    pendingInputType: attentionInputType(record),
     activity: record.activity,
     hasUnread: record.hasUnread,
     customTitle: record.customTitle ?? undefined,

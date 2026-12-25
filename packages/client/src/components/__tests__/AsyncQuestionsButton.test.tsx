@@ -16,6 +16,7 @@ const quietInventory: AsyncQuestionsMenuState = {
       index: 0,
       title: "Which relay should the hosted client default to?",
       options: [],
+      mode: "async",
       age: 5,
     },
   ],

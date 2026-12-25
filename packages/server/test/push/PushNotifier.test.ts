@@ -1101,4 +1101,145 @@ describe("PushNotifier", () => {
       consoleSpy.mockRestore();
     });
   });
+
+  describe("text [YA-ASK] notifications via session-updated", () => {
+    it("notifies and dismisses for latest-turn blocking asks, and ignores async asks", async () => {
+      new PushNotifier({
+        eventBus: mockEventBus,
+        pushService: mockPushService,
+        supervisor: mockSupervisor,
+      });
+
+      // Async ask should not trigger a blocking push notification.
+      eventHandler?.({
+        type: "session-updated",
+        sessionId: "session-ya-ask",
+        projectId: testProjectId,
+        asyncQuestions: {
+          questions: [
+            {
+              messageId: "m1",
+              index: 0,
+              title: "Include metrics.json?",
+              mode: "async",
+              age: 0,
+            },
+          ],
+          omitted: false,
+        },
+        timestamp: new Date().toISOString(),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(mockPushService.sendToAll).not.toHaveBeenCalled();
+
+      // Latest-turn blocking ask triggers one user-question push (deduped on repeat).
+      const blockingEvent = {
+        type: "session-updated" as const,
+        sessionId: "session-ya-ask",
+        projectId: testProjectId,
+        asyncQuestions: {
+          questions: [
+            {
+              messageId: "m2",
+              index: 0,
+              title: "Drop legacy_mode?",
+              mode: "blocking" as const,
+              age: 0,
+            },
+          ],
+          omitted: false,
+        },
+        timestamp: new Date().toISOString(),
+      };
+      eventHandler?.(blockingEvent);
+      eventHandler?.(blockingEvent);
+
+      await vi.waitFor(() => {
+        expect(mockPushService.sendToAll).toHaveBeenCalledTimes(1);
+      });
+      expect(mockPushService.sendToAll).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "pending-input",
+          inputType: "user-question",
+          sessionId: "session-ya-ask",
+          requestId: "ya-ask:m2:0",
+          summary: "Drop legacy_mode?",
+        }),
+      );
+
+      // Clearing the blocking ask sends dismiss.
+      eventHandler?.({
+        type: "session-updated",
+        sessionId: "session-ya-ask",
+        projectId: testProjectId,
+        asyncQuestions: { questions: [], omitted: false },
+        timestamp: new Date().toISOString(),
+      });
+      await vi.waitFor(() => {
+        expect(mockPushService.sendToAll).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "dismiss",
+            sessionId: "session-ya-ask",
+          }),
+        );
+      });
+    });
+
+    it("dismisses a stale text-ask push that resolves after the turn already resumed", async () => {
+      let resolvePush!: (
+        value: Array<{ browserProfileId: string; success: boolean }>,
+      ) => void;
+      vi.mocked(mockPushService.sendToAll).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePush = resolve;
+          }),
+      );
+
+      new PushNotifier({
+        eventBus: mockEventBus,
+        pushService: mockPushService,
+        supervisor: mockSupervisor,
+      });
+
+      eventHandler?.({
+        type: "session-updated",
+        sessionId: "session-race",
+        projectId: testProjectId,
+        asyncQuestions: {
+          questions: [
+            {
+              messageId: "m-race",
+              index: 0,
+              title: "Proceed?",
+              mode: "blocking",
+              age: 0,
+            },
+          ],
+          omitted: false,
+        },
+        timestamp: new Date().toISOString(),
+      });
+
+      // Turn resumes before push delivery completes.
+      eventHandler?.({
+        type: "process-state-changed",
+        sessionId: "session-race",
+        projectId: testProjectId,
+        activity: "in-turn",
+        timestamp: new Date().toISOString(),
+      });
+
+      resolvePush([{ browserProfileId: "profile-1", success: true }]);
+
+      await vi.waitFor(() => {
+        expect(mockPushService.sendToAll).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "dismiss",
+            sessionId: "session-race",
+          }),
+        );
+      });
+    });
+  });
 });

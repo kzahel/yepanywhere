@@ -19,7 +19,7 @@ import {
   type CatalogFileLookup,
   type SessionCatalogRow,
 } from "../sessions/catalog-types.js";
-import { readCodexAsyncQuestions } from "../sessions/codex-async-questions.js";
+import { fileQuestionReader } from "../sessions/file-questions.js";
 import {
   type SqliteDatabase,
   SqliteStatementCeilingError,
@@ -646,8 +646,9 @@ export class RetainedSessionCollections {
     this.questionIds.clear();
     for (const row of questions.values()) {
       this.controller.signal.throwIfAborted();
+      const readQuestions = fileQuestionReader(row.catalogFamily);
       if (
-        row.catalogFamily !== "codex" ||
+        !readQuestions ||
         row.location.kind !== "file" ||
         row.asyncQuestions !== undefined ||
         !this.options.shouldReadQuestions?.(row)
@@ -660,7 +661,7 @@ export class RetainedSessionCollections {
           this.invalidate(filePath);
           continue;
         }
-        const asyncQuestions = await readCodexAsyncQuestions(filePath);
+        const asyncQuestions = await readQuestions(filePath);
         if (catalogFileVersion(await stat(filePath)) !== before) {
           this.invalidate(filePath);
           continue;

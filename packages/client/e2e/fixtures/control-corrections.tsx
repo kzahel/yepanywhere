@@ -210,6 +210,7 @@ export function Corrections() {
                 index: 0,
                 title: "Which option?",
                 options: ["One", "Two"],
+                mode: "async",
                 age: 1,
               },
             ],

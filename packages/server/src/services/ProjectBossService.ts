@@ -524,6 +524,7 @@ export class ProjectBossService {
       } = this.deps.settings() ?? {};
       due.push(
         ...asksDue(this.untoldAsks(bossId), askAfterMinutes),
+        ...asksDue(this.untoldAsks(bossId, "asyncAsk"), newsAfterMinutes),
         ...(reports ?? []).flatMap(({ sessionId, since }) =>
           this.bossOf(sessionId) === bossId
             ? dueAfter(since, newsAfterMinutes)
@@ -550,7 +551,8 @@ export class ProjectBossService {
     return joined?.length &&
       !left?.length &&
       !reports?.length &&
-      !this.untoldAsks(bossId).length
+      !this.untoldAsks(bossId).length &&
+      !this.untoldAsks(bossId, "asyncAsk").length
       ? PROJECT_BOSS_JOINED_TEXT
       : PROJECT_BOSS_NEWS_TEXT;
   }
@@ -566,12 +568,15 @@ export class ProjectBossService {
     if (bossId) this.wakes.schedule(bossId);
   }
 
-  private untoldAsks(bossId: string): PendingAsk[] {
+  private untoldAsks(
+    bossId: string,
+    kind: "ask" | "asyncAsk" = "ask",
+  ): PendingAsk[] {
     const projectId =
       this.deps.metadata.getMetadata(bossId)?.projectBoss?.projectId;
     if (!projectId) return [];
     return this.membersOf(projectId).flatMap((id) => {
-      const ask = this.turns.ask(id);
+      const ask = this.turns[kind](id);
       return ask && this.toldOf.get(ask) !== bossId ? [ask] : [];
     });
   }
@@ -670,8 +675,11 @@ export class ProjectBossService {
   /** The boss has just read a session through the API, so it knows. */
   looked(callerId: string, sessionId: string): void {
     if (!this.leads(callerId) || this.bossOf(sessionId) !== callerId) return;
-    const ask = this.turns.ask(sessionId);
-    if (ask) this.toldOf.set(ask, callerId);
+    for (const ask of [
+      this.turns.ask(sessionId),
+      this.turns.asyncAsk(sessionId),
+    ])
+      if (ask) this.toldOf.set(ask, callerId);
     this.dropReport(callerId, sessionId);
     this.wakes.schedule(callerId);
   }
@@ -972,15 +980,17 @@ export class ProjectBossService {
       );
     }
     // A new boss's roster says which sessions wait, and the rest is old.
-    const asks =
-      boss && pending.start !== "first" ? this.untoldAsks(sessionId) : [];
+    const tellsAsks = boss && pending.start !== "first";
+    const asks = tellsAsks ? this.untoldAsks(sessionId) : [];
+    const asyncAsks = tellsAsks ? this.untoldAsks(sessionId, "asyncAsk") : [];
     const news = this.news(
       project,
       asks,
+      asyncAsks,
       pending.start === "first" ? [] : pending.reports,
     );
     if (boss && news) parts.push(this.prompt("news", project, news));
-    return { note: parts.join("\n\n"), told, asks };
+    return { note: parts.join("\n\n"), told, asks: [...asks, ...asyncAsks] };
   }
 
   /** What the boss's instructions now say that it was last told otherwise. */
@@ -1015,15 +1025,22 @@ export class ProjectBossService {
     ];
   }
 
-  /** One entry per session: what it waits for, or how its last turn ended. */
+  /**
+   * One entry per session: what it waits for, or how its last turn ended, and
+   * under that what it asks without waiting.
+   */
   private news(
     projectId: UrlProjectId,
     asks: readonly PendingAsk[],
+    asyncAsks: readonly PendingAsk[],
     reports: readonly ProjectBossReport[] = [],
   ): string {
     const members = new Set(this.membersOf(projectId));
     const waiting = new Set(asks.map(({ sessionId }) => sessionId));
-    const entries = [
+    const asking = new Map(
+      asyncAsks.map(({ sessionId, text }) => [sessionId, text]),
+    );
+    const entries: Array<{ sessionId: string; event?: string }> = [
       ...asks.map(({ sessionId, text, since }) => ({
         sessionId,
         event: `${text} (waiting since ${ago(since)})`,
@@ -1035,12 +1052,17 @@ export class ProjectBossService {
           event: `${OUTCOMES[outcome]} ${ago(at)}${detail ? `: ${detail}` : ""}`,
         })),
     ];
+    const listed = new Set(entries.map(({ sessionId }) => sessionId));
+    for (const sessionId of asking.keys())
+      if (!listed.has(sessionId)) entries.push({ sessionId });
     this.refreshCopies(entries.map(({ sessionId }) => sessionId));
     return entries
       .map(({ sessionId, event }) => {
         const conversation = this.facts.get(sessionId)?.conversation;
+        const asyncAsk = asking.get(sessionId);
         return [
-          `${this.heading(sessionId)}: ${event}`,
+          `${this.heading(sessionId)}${event ? `: ${event}` : ""}`,
+          ...(asyncAsk ? [`  ${asyncAsk}`] : []),
           ...(conversation ? [`  conversation: ${conversation}`] : []),
         ].join("\n");
       })

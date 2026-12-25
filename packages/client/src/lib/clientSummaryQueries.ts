@@ -1,3 +1,4 @@
+import { attentionInputType } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type {
   AgentActivity,
   ProjectQueueDispatchState,
@@ -254,7 +255,7 @@ function sessionRecordToInboxItem(
     updatedAt: record.updatedAt,
     customTitle: record.customTitle ?? undefined,
     isStarred: record.isStarred,
-    pendingInputType: record.pendingInputType,
+    pendingInputType: attentionInputType(record),
     activity: record.activity,
     activityInferredFromInboxTier: record.activityInferredFromInboxTier,
     hasUnread: record.hasUnread,

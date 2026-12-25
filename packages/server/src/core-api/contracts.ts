@@ -47,7 +47,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-25.3";
+export const API_REVISION = "2026-12-25.4";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -236,6 +236,34 @@ export const sessionDetailSchema = sessionSchema.extend({
   settings: sessionInspectionSchema.shape.settings.optional(),
   routing: sessionInspectionSchema.shape.routing.optional(),
   queuedInputs: sessionInspectionSchema.shape.queuedInputs,
+  asyncQuestions: z
+    .object({
+      questions: z.array(
+        z.object({
+          messageId: z.string(),
+          index: z
+            .number()
+            .int()
+            .describe("The question's place within its message."),
+          title: z.string(),
+          age: z.number().int().describe("User turns since the question."),
+          askedAt: z.string().optional(),
+          mode: z
+            .enum(["async", "blocking"])
+            .optional()
+            .describe(
+              "blocking when the agent stopped for the answer; absent means async.",
+            ),
+        }),
+      ),
+      omitted: z
+        .boolean()
+        .describe("Older questions may exist beyond what was read."),
+    })
+    .optional()
+    .describe(
+      "Unanswered questions in the session's recent text. Omitted when unknown, as for providers YA does not read them from.",
+    ),
   backingStore: backingStoreSchema
     .optional()
     .describe(

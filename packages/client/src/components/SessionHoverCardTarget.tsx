@@ -1,3 +1,4 @@
+import { attentionInputType } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type { ProviderName } from "@yep-anywhere/shared";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useHoverCardSettings } from "../hooks/useHoverCardAppearance";
@@ -92,7 +93,7 @@ export function SessionHoverCardTarget({
           projectName={record?.projectName}
           ageLabel={formatSessionHoverAge(record?.updatedAt, record?.createdAt)}
           status={record?.ownership}
-          pendingInputType={record?.pendingInputType}
+          pendingInputType={record && attentionInputType(record)}
           hasUnread={record?.hasUnread}
           activity={record?.activity}
           maxHeightPx={maxHeightPx}

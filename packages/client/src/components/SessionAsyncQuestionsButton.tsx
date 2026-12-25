@@ -157,6 +157,7 @@ function QuestionButton({
         const askedAtMs = parseTimestampMs(askedAt);
         questions.push({
           ...preview,
+          mode: preview.mode ?? "async",
           id,
           renderId: preview.messageId,
           options: [],

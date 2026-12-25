@@ -704,6 +704,11 @@ export interface AppSessionSummary
        * and from projections persisted before the field existed.
        */
       askedAt?: string;
+      /**
+       * `blocking` when the agent stopped for the answer. Absent means
+       * `async`, as from older servers and Codex's own async questions.
+       */
+      mode?: "async" | "blocking";
     }[];
     omitted: boolean;
   };

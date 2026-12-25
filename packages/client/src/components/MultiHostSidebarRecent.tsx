@@ -1,3 +1,4 @@
+import { attentionInputType } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import styles from "./MultiHostSidebarRecent.module.css";
 import sidebarStyles from "./Sidebar.module.css";
 import { useMemo, useState } from "react";
@@ -132,7 +133,7 @@ export function MultiHostSidebarRecent({
                         <span className={styles.title}>
                           {getSessionDisplayTitle(record)}
                         </span>
-                        {record.pendingInputType ? (
+                        {attentionInputType(record) ? (
                           <span
                             className={styles.attentionDot}
                             role="img"

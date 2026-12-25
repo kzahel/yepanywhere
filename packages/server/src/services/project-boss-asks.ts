@@ -1,5 +1,9 @@
 import type { InputRequest, ProjectBossReport } from "@yep-anywhere/shared";
-import type { BusEvent } from "../watcher/EventBus.js";
+import {
+  openBlockingAsks,
+  yaAskKey,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import type { BusEvent, SessionUpdatedEvent } from "../watcher/EventBus.js";
 
 const MAX_ASK_TEXT = 300;
 
@@ -48,16 +52,65 @@ function describeAsk(request: InputRequest): string {
   return `needs approval for ${oneLine(`${request.toolName ?? "a tool"}: ${subject}`)}`;
 }
 
+type Preview = NonNullable<
+  SessionUpdatedEvent["asyncQuestions"]
+>["questions"][number];
+
+/** Questions in a session's text, told of as one, with the key of each. */
+interface TextAsk extends PendingAsk {
+  keys: ReadonlySet<string>;
+}
+
+/**
+ * `known` while nothing new is asked, so that whoever was told of it stays
+ * told when one of several questions is answered.
+ */
+function textAsk(
+  sessionId: string,
+  label: string,
+  questions: readonly Preview[],
+  known: TextAsk | undefined,
+): TextAsk | undefined {
+  if (!questions.length) return undefined;
+  const keys = new Set(questions.map(yaAskKey));
+  const text = `${label}: ${oneLine(questions.map(({ title }) => title).join(" / "))}`;
+  if (known && [...keys].every((key) => known.keys.has(key)))
+    return Object.assign(known, { keys, text });
+  return {
+    sessionId,
+    requestId: [...keys].join(" "),
+    // Preserve the earliest open ask's deadline so repeated asks never push wakes out forever.
+    since: known ? known.since : Date.now(),
+    text,
+    keys,
+  };
+}
+
 /** Follows every session's turns and asks from this server's events. */
 export class SessionTurns {
   private readonly active = new Set<string>();
   private readonly outcomes = new Map<string, TurnOutcome>();
   private readonly asks = new Map<string, PendingAsk>();
+  /** Blocking questions in a session's text. */
+  private readonly textAsks = new Map<string, TextAsk>();
+  /** Sessions that work again since; the next update says what still stands. */
+  private readonly resumed = new Set<string>();
+  /** Questions a session goes on without an answer to. */
+  private readonly asyncAsks = new Map<string, TextAsk>();
 
   constructor(private readonly deps: SessionTurnsDeps) {}
 
+  /** What holds the session up. */
   ask(sessionId: string): PendingAsk | undefined {
-    return this.asks.get(sessionId);
+    return (
+      this.asks.get(sessionId) ??
+      (this.resumed.has(sessionId) ? undefined : this.textAsks.get(sessionId))
+    );
+  }
+
+  /** What the session would like answered while it goes on. */
+  asyncAsk(sessionId: string): PendingAsk | undefined {
+    return this.asyncAsks.get(sessionId);
   }
 
   observe(event: BusEvent): void {
@@ -90,7 +143,50 @@ export class SessionTurns {
         });
         this.ended(event.sessionId);
         break;
+      case "session-updated":
+        this.asked(event);
+        break;
     }
+  }
+
+  private asked({ sessionId, asyncQuestions }: SessionUpdatedEvent): void {
+    if (!asyncQuestions) return;
+    const { questions } = asyncQuestions;
+    const tracked = this.asyncAsks.get(sessionId);
+    const changed = [
+      this.resumed.delete(sessionId),
+      this.remember(
+        this.textAsks,
+        sessionId,
+        "asks",
+        openBlockingAsks(asyncQuestions),
+      ),
+      this.remember(
+        this.asyncAsks,
+        sessionId,
+        "async ask",
+        // One from before the user's latest message is no news.
+        questions.filter(
+          (question) =>
+            question.mode !== "blocking" &&
+            (question.age === 0 || tracked?.keys.has(yaAskKey(question))),
+        ),
+      ),
+    ];
+    if (changed.includes(true)) this.deps.askChanged(sessionId);
+  }
+
+  private remember(
+    asks: Map<string, TextAsk>,
+    sessionId: string,
+    label: string,
+    questions: readonly Preview[],
+  ): boolean {
+    const known = asks.get(sessionId);
+    const ask = textAsk(sessionId, label, questions, known);
+    if (ask) asks.set(sessionId, ask);
+    else asks.delete(sessionId);
+    return ask !== known;
   }
 
   private expect(sessionId: string, outcome: TurnOutcome): void {
@@ -102,6 +198,10 @@ export class SessionTurns {
       this.active.add(sessionId);
       this.outcomes.delete(sessionId);
       this.deps.turnStarted(sessionId);
+      if (this.textAsks.has(sessionId)) {
+        this.resumed.add(sessionId);
+        this.deps.askChanged(sessionId);
+      }
     }
     if (!waiting) {
       this.settled(sessionId);

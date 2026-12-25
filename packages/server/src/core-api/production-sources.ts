@@ -211,16 +211,16 @@ export function productionApiSources(deps: {
       }
       if (!session) return undefined;
       const candidate = rows.length === 1 ? rows[0] : undefined;
+      const row =
+        candidate &&
+        (deps.metadata?.getMetadata(id)?.workingProjectId ??
+          candidate.projectId) === session.projectId
+          ? candidate
+          : undefined;
       return {
         session,
-        backingStore: describeBackingStore(
-          session.provider,
-          candidate &&
-            (deps.metadata?.getMetadata(id)?.workingProjectId ??
-              candidate.projectId) === session.projectId
-            ? candidate
-            : undefined,
-        ),
+        backingStore: describeBackingStore(session.provider, row),
+        asyncQuestions: row?.asyncQuestions,
       };
     },
     async backingStore(session, signal) {

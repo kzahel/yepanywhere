@@ -1,10 +1,19 @@
+import { isAutomaticBossMessage } from "@yep-anywhere/shared";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
-import { getMessageId } from "@yep-anywhere/shared/transcript/message";
+import {
+  getMessageId,
+  type Message,
+} from "@yep-anywhere/shared/transcript/message";
 import {
   collectQuoteReplies,
   quoteReplyKey,
 } from "@yep-anywhere/shared/transcript/quoteReplies";
 import { contentBlocksText } from "@yep-anywhere/shared/transcript/slashCommandBodies";
+import {
+  parseYaAskBlocks,
+  type YaAskBlock,
+  type YaAskMode,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { parseTimestampMs } from "./messageAge";
 
 export interface AsyncQuestion {
@@ -14,6 +23,10 @@ export interface AsyncQuestion {
   index: number;
   title: string;
   options: readonly string[];
+  /** `blocking` when the agent stopped for the answer. */
+  mode: YaAskMode;
+  /** One of the `[YA-ASK]` blocks in a message that says more than it. */
+  embedded?: true;
   age: number;
   /** When the question's message was recorded, when known. */
   askedAtMs?: number;
@@ -66,6 +79,79 @@ export function getQuestionReminderStage(
   return "recent";
 }
 
+const MAX_TURN_ANSWER = 500;
+
+type PlacedAsk = YaAskBlock & { blockIndex: number };
+const NO_ASKS: readonly PlacedAsk[] = [];
+/** A saved message keeps its object while new ones stream in. */
+const asksOf = new WeakMap<Message, readonly PlacedAsk[]>();
+
+/** A message's `[YA-ASK]` blocks, each with the content block it is in. */
+function textAsks(message: Message): readonly PlacedAsk[] {
+  const known = asksOf.get(message);
+  if (known) return known;
+  const content = message.message?.content ?? message.content;
+  const asks =
+    typeof content === "string"
+      ? parseYaAskBlocks(content).map((ask) => ({ ...ask, blockIndex: 0 }))
+      : Array.isArray(content)
+        ? content.flatMap((block, blockIndex) =>
+            block?.type === "text" && typeof block.text === "string"
+              ? parseYaAskBlocks(block.text).map((ask) => ({
+                  ...ask,
+                  blockIndex,
+                }))
+              : [],
+          )
+        : [];
+  asksOf.set(message, asks.length ? asks : NO_ASKS);
+  return asks;
+}
+
+type AskedHere = Pick<
+  AsyncQuestion,
+  "index" | "title" | "options" | "mode" | "embedded"
+>;
+
+/**
+ * What a text item's message asks in it. Codex's own questions come first and
+ * the text's after them, as the server numbers them.
+ */
+function questionsIn(message: Message, blockIndex: number): AskedHere[] {
+  const native =
+    message.codexAgentMessageDelivery === "async"
+      ? (message.codexAsyncQuestions ?? [])
+      : [];
+  const asks = textAsks(message);
+  if (!native.length && !asks.length) return [];
+  return [
+    ...native.map((question, index) => ({
+      index,
+      title: question.title,
+      options: question.options ?? [],
+      mode: "async" as const,
+    })),
+    ...asks.flatMap(({ title, options, mode, blockIndex: at }, index) =>
+      at === blockIndex
+        ? [
+            {
+              index: native.length + index,
+              title,
+              options,
+              mode,
+              embedded: true as const,
+            },
+          ]
+        : [],
+    ),
+  ];
+}
+
+/**
+ * The questions in a session's text, oldest first. A quote reply answers the
+ * latest question with its title; any later user turn answers a blocking one,
+ * because the agent had stopped for the user.
+ */
 export function collectAsyncQuestions(
   items: readonly RenderItem[],
 ): AsyncQuestion[] {
@@ -73,38 +159,43 @@ export function collectAsyncQuestions(
   const seen = new Set<string>();
   const turns = new Set<string>();
   const replies = new Map<string, string>();
+  let nextTurn = "";
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     if (item.type === "user_prompt") {
+      const promptText = contentBlocksText(item.content);
+      if (isAutomaticBossMessage(promptText)) continue;
       turns.add(item.id);
+      nextTurn = promptText;
       if (turns.size < 32)
-        for (const [key, answer] of collectQuoteReplies(
-          contentBlocksText(item.content),
-        ))
+        for (const [key, answer] of collectQuoteReplies(nextTurn))
           if (!replies.has(key)) replies.set(key, answer);
     }
-    if (item.type !== "text") continue;
+    if (item.type !== "text" || item.isSubagent) continue;
     for (const message of item.sourceMessages) {
       const messageId = getMessageId(message);
-      if (!messageId || message.codexAgentMessageDelivery !== "async") continue;
-      const structured = message.codexAsyncQuestions;
-      if (!structured) continue;
-      for (let index = structured.length - 1; index >= 0; index--) {
-        const question = structured[index]!;
-        const id = JSON.stringify([messageId, index]);
+      if (!messageId) continue;
+      for (const question of questionsIn(
+        message,
+        item.sourceBlockIndex,
+      ).reverse()) {
+        const id = JSON.stringify([messageId, question.index]);
         if (seen.has(id)) continue;
         seen.add(id);
         const key = quoteReplyKey(question.title);
-        const answer = turns.size < 32 ? replies.get(key) : undefined;
+        const quoted = turns.size < 32 ? replies.get(key) : undefined;
+        const answer =
+          quoted ??
+          (question.mode === "blocking" && turns.size > 0
+            ? nextTurn.trim().slice(0, MAX_TURN_ANSWER)
+            : undefined);
         replies.delete(key);
         const askedAtMs = parseTimestampMs(message.timestamp);
         questions.push({
+          ...question,
           id,
           messageId,
           renderId: item.id,
-          index,
-          title: question.title,
-          options: question.options ?? [],
           age: turns.size,
           ...(askedAtMs === null ? {} : { askedAtMs }),
           ...(answer === undefined ? {} : { answer }),

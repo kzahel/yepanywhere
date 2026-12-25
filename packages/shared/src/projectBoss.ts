@@ -129,6 +129,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Say in one line which session took a request. After that, report only results, decisions and blockers.
 - Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.
+- Also read how each session's latest messages end: Yep Anywhere does not report an informal question, a conditional offer ("if you want, I can …") or a session that paused itself for another one.
 
 Sessions under you:
 {{sessions}}`,
@@ -136,7 +137,7 @@ Sessions under you:
 {{sessions}}`,
   left: `The user took these sessions out from under you. They keep running, but stop coordinating them:
 {{sessions}}`,
-  news: `News of the sessions under you since you were last told. Look into it only where it matters to the work the user gave you, and start new work only if the user already asked for it. Then tell the user in a few lines: first what waits for them, then results and problems. If nothing here needs them, one line is enough.
+  news: `News of the sessions under you since you were last told. Look into it only where it matters to the work the user gave you, and start new work only if the user already asked for it. Then tell the user in a few lines: first what waits for them, then results and problems. Also read how the latest messages of these sessions end, for informal questions, conditional offers and sessions that paused themselves for another one, which are not listed here. If nothing here needs them, one line is enough.
 {{sessions}}`,
   ended: `You are no longer the boss session for the project {{project}}. Stop coordinating its other sessions; they keep running. Carry on here as an ordinary session.`,
 };
@@ -204,4 +205,17 @@ export function splitProjectBossNote(text: string): {
       markers +
       text.slice(match.index + whole.length),
   };
+}
+
+const AUTOMATIC_BOSS_TEXTS = new Set([
+  "",
+  PROJECT_BOSS_START_TEXT,
+  PROJECT_BOSS_JOINED_TEXT,
+  PROJECT_BOSS_NEWS_TEXT,
+]);
+
+/** True for YA's own automatic boss wake messages (not human replies). */
+export function isAutomaticBossMessage(text: string): boolean {
+  const { note, text: body } = splitProjectBossNote(text);
+  return note !== undefined && AUTOMATIC_BOSS_TEXTS.has(body.trim());
 }

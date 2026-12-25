@@ -7,6 +7,7 @@ import type {
   ApiProvider,
   ApiServerMetadata,
   ApiSession,
+  ApiSessionDetail,
   CatalogState,
 } from "./contracts.js";
 import type {
@@ -70,7 +71,11 @@ export interface CoreApiSources {
     id: string,
     signal?: AbortSignal,
   ): Promise<
-    { session: ApiSession; backingStore: ApiBackingStore } | undefined
+    | ({ session: ApiSession; backingStore: ApiBackingStore } & Pick<
+        ApiSessionDetail,
+        "asyncQuestions"
+      >)
+    | undefined
   >;
   sessions(
     signal?: AbortSignal,

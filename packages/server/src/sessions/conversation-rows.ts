@@ -79,7 +79,9 @@ function decodeObject<T>(value: unknown): T {
 }
 
 /** A message Claude took in mid-turn, as the user row it would have been. */
-function midTurnUserEntry(value: unknown): ClaudeSessionEntry | undefined {
+export function claudeMidTurnUserEntry(
+  value: unknown,
+): ClaudeSessionEntry | undefined {
   const { type, uuid, timestamp, isSidechain, attachment } = value as {
     type?: unknown;
     uuid?: unknown;
@@ -124,7 +126,7 @@ function messageRows(message: Message, place: Place): ConversationRow[] {
 
 function claudeRows(entry: ClaudeSessionEntry, place: Place) {
   const conversational = entry.type === "user" || entry.type === "assistant";
-  const source = conversational ? entry : midTurnUserEntry(entry);
+  const source = conversational ? entry : claudeMidTurnUserEntry(entry);
   if (!source || ("isSidechain" in source && source.isSidechain)) return [];
   const rows = messageRows(convertClaudeMessage(source, 0, new Set()), place);
   return rows.map(

@@ -175,4 +175,66 @@ describe("async question reminders", () => {
       ),
     ).toBe(day);
   });
+
+  it("extracts [YA-ASK] blocks from non-Codex text and resolves blocking on any next turn", () => {
+    const text =
+      "Done.\n\n[YA-ASK mode=async]\nQ: Include metrics.json?\nOptions: Yes | No\n[/YA-ASK]\n\n[YA-ASK mode=blocking]\nQ: Drop legacy_mode?\nOptions: Clean break | Dual-write\n[/YA-ASK]";
+    const items: RenderItem[] = [
+      {
+        type: "text",
+        sourceBlockIndex: 0,
+        id: "claude-turn-1",
+        text,
+        sourceMessages: [
+          {
+            type: "assistant",
+            uuid: "claude-msg-1",
+            timestamp: "2026-12-25T18:00:00.000Z",
+            message: { role: "assistant", content: [{ type: "text", text }] },
+          },
+        ],
+      },
+    ];
+    expect(
+      collectAsyncQuestions(items).map(({ title, mode, options, answer }) => ({
+        title,
+        mode,
+        options,
+        answer,
+      })),
+    ).toEqual([
+      {
+        title: "Include metrics.json?",
+        mode: "async",
+        options: ["Yes", "No"],
+        answer: undefined,
+      },
+      {
+        title: "Drop legacy_mode?",
+        mode: "blocking",
+        options: ["Clean break", "Dual-write"],
+        answer: undefined,
+      },
+    ]);
+
+    const afterReply = collectAsyncQuestions([
+      ...items,
+      {
+        type: "user_prompt",
+        id: "user-2",
+        content: "Use dual-write.",
+        sourceMessages: [],
+      },
+    ]);
+    expect(
+      afterReply.map(({ title, mode, answer }) => ({ title, mode, answer })),
+    ).toEqual([
+      { title: "Include metrics.json?", mode: "async", answer: undefined },
+      {
+        title: "Drop legacy_mode?",
+        mode: "blocking",
+        answer: "Use dual-write.",
+      },
+    ]);
+  });
 });

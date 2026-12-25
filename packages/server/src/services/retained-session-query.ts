@@ -19,6 +19,7 @@ import { resolveInboxLineage } from "./inbox-lineage.js";
 import { SessionQueryCheckpoint } from "./session-query-checkpoint.js";
 import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
 import {
+  attentionInputType,
   isYaSessionId,
   type NativeSessionRef,
   type ProviderChildSessionSummary,
@@ -662,7 +663,7 @@ export class RetainedSessionQuery {
       ordinal: source?.ordinal ?? old?.ordinal ?? ++this.nextControlOrdinal,
       parent: parent ? JSON.stringify(parent) : null,
       automatic: stored?.isArchived == null,
-      attention: Boolean(item?.pendingInputType),
+      attention: Boolean(item && attentionInputType(item)),
       live: Boolean(source && this.deps.supervisor?.getProcessForSession(id)),
     };
   }

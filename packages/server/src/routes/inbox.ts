@@ -3,6 +3,7 @@ import {
   creationSessionSummary,
 } from "../sessions/session-creation-view.js";
 import {
+  attentionInputType,
   fromUrlProjectId,
   type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
@@ -11,7 +12,8 @@ import { getProjectName } from "../projects/paths.js";
  * Inbox route - aggregates sessions across all projects into prioritized tiers.
  *
  * Tiers (in priority order):
- * 1. needsAttention - Sessions with pendingInputType set (tool-approval or user-question)
+ * 1. needsAttention - Sessions with pendingInputType set (tool-approval or
+ *    user-question), or whose latest text asks a blocking `[YA-ASK]` question
  * 2. active - In-turn sessions, idle sessions still retaining provider
  *    background work, or existing sessions targeted by pending Project Queue
  *    work, without pending input
@@ -315,7 +317,7 @@ function enrichedRetainedRow(item: RetainedInboxRow): EnrichedInboxSession {
       ...(item.asyncQuestions ? { asyncQuestions: item.asyncQuestions } : {}),
     },
     projectName: item.projectName,
-    pendingInputType: item.pendingInputType,
+    pendingInputType: attentionInputType(item),
     activity: item.activity,
     hasUnread: item.hasUnread,
     customTitle: item.customTitle,
@@ -615,7 +617,10 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
           modelConfig: inboxModelConfig(session.provider, process, metadata),
           session: { ...session, projectId, updatedAt },
           projectName: (projectsById.get(projectId) ?? project).name,
-          pendingInputType,
+          pendingInputType: attentionInputType({
+            pendingInputType,
+            asyncQuestions: session.asyncQuestions,
+          }),
           activity,
           hasUnread,
           customTitle: metadata?.customTitle ?? session.customTitle,

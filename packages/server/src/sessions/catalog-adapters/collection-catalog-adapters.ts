@@ -30,6 +30,7 @@ import {
   type SessionCatalogRow,
   sessionCatalogRowKey,
 } from "../catalog-types.js";
+import { fileQuestionReader } from "../file-questions.js";
 import { toSessionListSummary } from "../types.js";
 import {
   readClaudeCatalogHead,
@@ -149,6 +150,13 @@ async function readFileRow(
           ? getCodexRolloutActivityTimeMs(file.filePath, stats)
           : stats.mtimeMs,
       ).toISOString();
+    // Questions are usually read after the row is published. A row that had
+    // some keeps them current here, so its attention does not flicker.
+    const asyncQuestions =
+      summary?.asyncQuestions ??
+      (old?.asyncQuestions?.questions.length
+        ? await fileQuestionReader(family)?.(file.filePath)
+        : undefined);
     const after = await stat(file.filePath);
     if (catalogFileVersion(after) !== sourceVersion) {
       // Never label facts read across an append/replacement as an exact projection.
@@ -187,9 +195,7 @@ async function readFileRow(
       sourceVersion,
       rowFormat: FILE_ROW_FORMAT,
       location: { kind: "file", path: file.filePath },
-      ...(summary?.asyncQuestions
-        ? { asyncQuestions: summary.asyncQuestions }
-        : {}),
+      ...(asyncQuestions ? { asyncQuestions } : {}),
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
