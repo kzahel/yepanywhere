@@ -15,19 +15,20 @@ class alongside `done`):
 2. **`idle`** — live session process is idle (including sessions waiting on
    armed `agentctl`/Spot jobs or review watchers; replaces the old `finished`
    label, already started in `e0575942d`).
-3. **`done`** — sub-collapsed at the bottom of `Boss of`. A bossed session
-   enters `done` when:
-   - Its process is **`stopped`** (including clicking **Terminate** in
-     `WorkerSessionMenu` (`...`)), **or**
+3. **`done`** — sub-collapsed at the bottom of `Boss of`. Represents an
+   **explicit decision** to end active use and not reuse the session (still
+   revivable on demand). A bossed session enters `done` when:
+   - Explicitly **`stopped`** via **Terminate** in `WorkerSessionMenu`
+     (`...`), **or**
    - The user runs the existing **`/done`** command in that bossed session's
-     composer (which can also stop the idle process or mark `done` directly).
+     composer (which stops/marks it `done`).
    - **Resumable by design:** sending any non-automatic user or boss prompt
-     starts/resumes the session and returns it to `active` → `idle`.
+     revives the session and returns it to `active` → `idle`.
 
-*(Note to weigh during sketch review: if idle-timeout process reaping marks a
-session `stopped` while an external `agentctl`/Spot job is armed, either let
-reaping land it in `Done` until its wake restarts it, or keep armed-wake
-processes retained/alive until the wake fires so they stay in `idle`.)*
+*(Design note for sketch review: keep passive idle-timeout reaping from
+silently putting sessions into `done` — or distinguish explicit `Terminate`/
+`/done` stop from idle-reaped processes — so `done` strictly reflects an
+explicit decision to finish.)*
 
 ## 2. UI: sub-collapsed `Done` section inside `Boss of` (`ComposerSubagentsBar.tsx`)
 
