@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdirSync, rmSync } from "node:fs";
 import {
   mkdir,
@@ -23,7 +23,10 @@ import {
   writeProviderHostDescriptor,
 } from "../../../../scripts/provider-runtime-discovery.mjs";
 import { createDevRoutes } from "../../src/routes/dev.js";
-import { watchDevManualRestart } from "../../src/watcher/DevManualRestartWatcher.js";
+import {
+  getDevManualRestartNotice,
+  watchDevManualRestart,
+} from "../../src/watcher/DevManualRestartWatcher.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { SourceWatcher } from "../../src/watcher/SourceWatcher.js";
 
@@ -31,7 +34,12 @@ let root;
 let paths;
 let identity;
 let env;
+let silentWatches;
 const inspectRuntime = vi.fn(readDevManualRestartStatus);
+
+// A loaded host can take seconds to schedule watches and process probes.
+vi.setConfig({ testTimeout: 60_000 });
+const poll = (read) => expect.poll(read, { timeout: 15_000 });
 
 vi.mock("../../src/dev-reload-dependencies.js", () => ({
   getDevReloadSourceRoot: () => root,
@@ -40,6 +48,25 @@ vi.mock("../../src/dev-reload-dependencies.js", () => ({
   readDevManualRestartStatus: (signal) => inspectRuntime(root, env, signal),
   isDevReloadPreflightSkipped: () => false,
 }));
+
+vi.mock("../../src/watcher/SharedDirectoryWatcher.js", async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    watchSharedDirectory: (...args) => {
+      if (!silentWatches) return actual.watchSharedDirectory(...args);
+      // Like the shared macOS stream, closing one watch leaves the rest a gap.
+      const watch = Object.assign(new EventEmitter(), {
+        close() {
+          silentWatches.delete(watch);
+          for (const sibling of silentWatches) sibling.emit("observation-gap");
+        },
+      });
+      silentWatches.add(watch);
+      return watch;
+    },
+  };
+});
 
 const wrapper = "scripts/dev.js";
 const wrapperHelper = "scripts/dev-build-helper.mjs";
@@ -69,7 +96,7 @@ function publishHost(owner, sourceIdentity = identity.sourceIdentity) {
 }
 
 beforeEach(async () => {
-  inspectRuntime.mockClear();
+  inspectRuntime.mockReset();
   root = await realpath(await mkdtemp(join(tmpdir(), "ya-runtime-")));
   await Promise.all([
     write("package.json", '{"type":"module","version":"1.0.0"}'),
@@ -102,6 +129,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
+  silentWatches = undefined;
   await rm(root, { recursive: true, force: true });
 });
 
@@ -155,33 +184,37 @@ it("recovers from an initial read error and preserves a published notice through
   makeUnreadable();
   watcher.start(false);
   try {
-    await expect.poll(failures).toBeGreaterThan(0);
+    await poll(failures).toBeGreaterThan(0);
     await rm(helperPath, { recursive: true });
     await write(wrapperHelper, "export const helper = 2;");
 
     const notice = { components: ["wrapper"], ownership: "wrapper" };
-    await expect
-      .poll(readStatus)
-      .toMatchObject({ manualRestartNotice: notice, backendDirty: false });
+    await poll(readStatus).toMatchObject({
+      manualRestartNotice: notice,
+      backendDirty: false,
+    });
     const previousFailures = failures();
     makeUnreadable();
-    await expect.poll(failures).toBeGreaterThan(previousFailures);
+    await poll(failures).toBeGreaterThan(previousFailures);
 
-    const inspections = inspectRuntime.mock.calls.length;
-    for (const status of await Promise.all(
-      Array.from({ length: 5 }, readStatus),
-    )) {
-      expect(status).toMatchObject({
-        manualRestartNotice: notice,
-        backendDirty: false,
-      });
-    }
-    expect(inspectRuntime).toHaveBeenCalledTimes(inspections);
+    // The watcher may rescan meanwhile, but a status request never does.
+    await poll(async () => {
+      const inspections = inspectRuntime.mock.calls.length;
+      for (const status of await Promise.all(
+        Array.from({ length: 5 }, readStatus),
+      )) {
+        expect(status).toMatchObject({
+          manualRestartNotice: notice,
+          backendDirty: false,
+        });
+      }
+      return inspectRuntime.mock.calls.length - inspections;
+    }).toBe(0);
     expect(events.map((event) => event.manualRestartNotice)).toEqual([notice]);
 
     await rm(helperPath, { recursive: true });
     await write(wrapperHelper, "export const helper = 1;");
-    await expect.poll(readStatus).not.toHaveProperty("manualRestartNotice");
+    await poll(readStatus).not.toHaveProperty("manualRestartNotice");
     expect(events.map((event) => event.manualRestartNotice)).toEqual([
       notice,
       null,
@@ -190,6 +223,92 @@ it("recovers from an initial read error and preserves a published notice through
     watcher.stop();
     unsubscribe();
   }
+});
+
+describe("with watches that report no writes", () => {
+  const notice = { components: ["wrapper"], ownership: "wrapper" };
+  let eventBus;
+  let stop;
+
+  const start = async (recheckMs = 10_000) => {
+    stop = watchDevManualRestart(root, eventBus, 20, recheckMs);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const reportGap = () => [...silentWatches].at(-1).emit("observation-gap");
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    silentWatches = new Set();
+    eventBus = new EventBus();
+  });
+  afterEach(() => stop?.());
+
+  it("notices a write made before its new watches start", async () => {
+    await start();
+    // Outlast the scan that directly follows attachment.
+    await vi.advanceTimersByTimeAsync(20);
+    expect(inspectRuntime).toHaveBeenCalledTimes(2);
+    await write(wrapperHelper, "export const helper = 2;");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(getDevManualRestartNotice(eventBus)).toEqual(notice);
+  });
+
+  it.each([
+    ["while its own still settle", 6_000, 1],
+    ["after its own have settled", 20_000, 0],
+  ])(
+    "rescans promptly when other watches change %s",
+    async (_when, age, timers) => {
+      await start();
+      await vi.advanceTimersByTimeAsync(age);
+      expect(vi.getTimerCount()).toBe(timers);
+      await write(wrapperHelper, "export const helper = 2;");
+      reportGap();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(getDevManualRestartNotice(eventBus)).toEqual(notice);
+    },
+  );
+
+  it.each([
+    ["pending", 10_000],
+    ["running", 0],
+  ])(
+    "rescans promptly after a gap while a host check is %s",
+    async (phase, recheckMs) => {
+      const verifyHost = vi.fn(async () => true);
+      inspectRuntime.mockImplementation(async (...args) => ({
+        ...(await readDevManualRestartStatus(...args)),
+        verifyHost,
+      }));
+      await start(recheckMs);
+      while (!verifyHost.mock.calls.length)
+        await vi.advanceTimersToNextTimerAsync();
+      await write(wrapperHelper, "export const helper = 2;");
+      if (phase === "running") {
+        verifyHost.mockImplementationOnce(async () => {
+          reportGap();
+          return true;
+        });
+        await vi.advanceTimersToNextTimerAsync();
+      } else reportGap();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(getDevManualRestartNotice(eventBus)).toEqual(notice);
+    },
+  );
+
+  it("schedules nothing when stopping closes its watches one by one", async () => {
+    env.YEP_PROVIDER_RUNTIME_DESCRIPTOR = paths.descriptorPath;
+    await start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(silentWatches.size).toBeGreaterThan(2);
+    const inspections = inspectRuntime.mock.calls.length;
+    stop();
+    expect(silentWatches.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(inspectRuntime).toHaveBeenCalledTimes(inspections);
+  });
 });
 
 describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
@@ -304,7 +423,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
         const routes = createDevRoutes({ eventBus });
         const status = async () => (await routes.request("/status")).json();
         stop = watchDevManualRestart(root, eventBus, 20, 40);
-        await expect.poll(status).toMatchObject({
+        await poll(status).toMatchObject({
           manualRestartNotice: {
             components: ["provider-host"],
             ownership: "external",
@@ -314,7 +433,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
         child.stdin.end();
         await exited;
         expect((await stat(paths.descriptorPath)).isFile()).toBe(true);
-        await expect.poll(status).not.toHaveProperty("manualRestartNotice");
+        await poll(status).not.toHaveProperty("manualRestartNotice");
       } finally {
         stop?.();
         if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -338,12 +457,10 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
           components: ["provider-host"],
           ownership: "wrapper",
         };
-        await expect
-          .poll(() => events.at(-1))
-          .toMatchObject({
-            type: "dev-manual-restart-changed",
-            manualRestartNotice,
-          });
+        await poll(() => events.at(-1)).toMatchObject({
+          type: "dev-manual-restart-changed",
+          manualRestartNotice,
+        });
         expect(await status()).toMatchObject({
           backendDirty: false,
           manualRestartNotice,
@@ -352,22 +469,18 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
           host,
           'import "../packages/server/src/sdk/providers/host-helper.mjs";',
         );
-        await expect
-          .poll(() => events.at(-1))
-          .toMatchObject({
-            type: "dev-manual-restart-changed",
-            manualRestartNotice: null,
-          });
+        await poll(() => events.at(-1)).toMatchObject({
+          type: "dev-manual-restart-changed",
+          manualRestartNotice: null,
+        });
         expect(await status()).not.toHaveProperty("manualRestartNotice");
 
         await write(wrapperHelper, "export const helper = 2;");
         const wrapperNotice = { components: ["wrapper"], ownership: "wrapper" };
-        await expect
-          .poll(() => events.at(-1))
-          .toMatchObject({
-            type: "dev-manual-restart-changed",
-            manualRestartNotice: wrapperNotice,
-          });
+        await poll(() => events.at(-1)).toMatchObject({
+          type: "dev-manual-restart-changed",
+          manualRestartNotice: wrapperNotice,
+        });
         expect(await status()).toMatchObject({
           backendDirty: false,
           manualRestartNotice: wrapperNotice,

@@ -26,21 +26,22 @@ export function watchDevInputs(
   root: string,
   inputs: readonly string[],
   onChange: (file: string) => void,
+  /** A write to the inputs may have gone unreported. */
+  onGap?: () => void,
 ): () => void {
   // One lease per ancestor of the fixed input paths. Watching the parent of
   // each directory also covers missing or atomically replaced directories.
   const watchers = new Map<string, FSWatcher>();
   const release = (directory: string) => {
-    for (const [path, watcher] of watchers) {
-      if (
-        directory !== "." &&
-        path !== directory &&
-        !path.startsWith(`${directory}/`)
-      )
-        continue;
-      watchers.delete(path);
-      watcher.close();
-    }
+    const closing = [...watchers].filter(
+      ([path]) =>
+        directory === "." ||
+        path === directory ||
+        path.startsWith(`${directory}/`),
+    );
+    // Closing one watch reports a gap on its siblings, so disown them all first.
+    for (const [path] of closing) watchers.delete(path);
+    for (const [, watcher] of closing) watcher.close();
   };
 
   function attach(directory: string, paths: string[]) {
@@ -82,6 +83,9 @@ export function watchDevInputs(
       return;
     }
     watchers.set(directory, watcher);
+    watcher.on("observation-gap", () => {
+      if (watchers.get(directory) === watcher) onGap?.();
+    });
     watcher.on("error", (error) => {
       if (watchers.get(directory) !== watcher) return;
       release(directory);
@@ -100,8 +104,5 @@ export function watchDevInputs(
   }
 
   attach(".", [...inputs]);
-  return () => {
-    for (const watcher of watchers.values()) watcher.close();
-    watchers.clear();
-  };
+  return () => release(".");
 }

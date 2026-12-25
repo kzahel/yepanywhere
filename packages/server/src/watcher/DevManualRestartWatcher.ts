@@ -29,17 +29,35 @@ export function watchDevManualRestart(
   const controller = new AbortController();
   const { signal } = controller;
   let timer: NodeJS.Timeout | undefined;
-  let refreshing = false;
+  let timerAt = 0;
+  let timerScansSources = false;
+  let refreshing = true;
   let sourceChanged = false;
+  let gapObserved = false;
   let status: Awaited<ReturnType<typeof readDevManualRestartStatus>>;
   let files = ["scripts/*"];
+  // On macOS `fs.watch` returns before its native stream starts, and other
+  // watches opening or closing restart that stream. Writes made meanwhile are
+  // never reported and nothing announces the start, so keep rescanning at
+  // growing intervals until the watches are `recheckMs` old.
+  let watchedAt = performance.now();
 
   const onChange = () => {
+    if (signal.aborted) return;
     sourceChanged = true;
     if (!refreshing) schedule(debounceMs, true);
   };
+  const onGap = () => {
+    if (signal.aborted) return;
+    watchedAt = performance.now();
+    // Unlike a change, a gap neither discards a running read nor postpones a
+    // scan that is already due, so watch churn cannot starve the notice.
+    if (refreshing) gapObserved = true;
+    else if (!timer || !timerScansSources || timerAt > watchedAt + debounceMs)
+      schedule(debounceMs, true);
+  };
   const unsubscribeHost = onActiveHostChange(onChange);
-  let stopSource = watchDevInputs(root, files, onChange);
+  let stopSource = watchDevInputs(root, files, onChange, onGap);
   const descriptorPath = getDevManualRestartDescriptorPath();
   const descriptorParent = descriptorPath && dirname(dirname(descriptorPath));
   const stopDescriptor =
@@ -49,10 +67,14 @@ export function watchDevManualRestart(
       descriptorParent,
       [relative(descriptorParent, descriptorPath).split(sep).join("/")],
       onChange,
+      onGap,
     );
 
   function schedule(delay: number, scanSources: boolean) {
+    if (signal.aborted) return;
     clearTimeout(timer);
+    timerAt = performance.now() + delay;
+    timerScansSources = scanSources;
     timer = setTimeout(() => {
       timer = undefined;
       void refresh(scanSources);
@@ -65,6 +87,7 @@ export function watchDevManualRestart(
     let retry = false;
     try {
       if (!scanSources && (await status?.verifyHost?.(signal))) return;
+      gapObserved = false;
       const next = await readDevManualRestartStatus(
         signal,
         getActiveRollingHostSource(),
@@ -77,9 +100,8 @@ export function watchDevManualRestart(
       if (!isDeepStrictEqual(files, next.files)) {
         stopSource();
         files = next.files;
-        stopSource = watchDevInputs(root, files, onChange);
-        // Close the gap between reading a new graph and watching its inputs.
-        sourceChanged = true;
+        stopSource = watchDevInputs(root, files, onChange, onGap);
+        watchedAt = performance.now();
       }
 
       const previous = status?.notice;
@@ -99,7 +121,10 @@ export function watchDevManualRestart(
     } finally {
       refreshing = false;
       if (!signal.aborted) {
-        if (sourceChanged) schedule(debounceMs, true);
+        const watchAge = performance.now() - watchedAt;
+        const settling = watchAge < recheckMs;
+        if (sourceChanged || gapObserved) schedule(debounceMs, true);
+        else if (settling) schedule(Math.max(debounceMs, watchAge), true);
         else if (retry || status?.verifyHost) schedule(recheckMs, retry);
       }
     }
@@ -110,6 +135,7 @@ export function watchDevManualRestart(
     unsubscribeHost();
     controller.abort();
     clearTimeout(timer);
+    timer = undefined;
     stopSource();
     if (stopDescriptor) stopDescriptor();
     notices.delete(eventBus);
