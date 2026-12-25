@@ -1,3 +1,4 @@
+import type { UrlProjectId } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import { limitedActivityEvent } from "../../src/auth/activityEventAccess.js";
 import { SessionAccessResolver } from "../../src/auth/sessionAccess.js";

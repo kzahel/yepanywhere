@@ -8,7 +8,11 @@ import {
   openTestDiscoveryDatabase,
   closeTestDiscoveryDatabases,
 } from "../utils/session-metadata-database.js";
-import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
+import {
+  type ProjectBossMembership,
+  toUrlProjectId,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -110,6 +114,7 @@ describe("Global Sessions Routes", () => {
       createdByUser?: string;
       apiClient?: string;
       autoResumeDisabled?: boolean;
+      projectBoss?: ProjectBossMembership;
     }
   >;
   let externalSessions: Set<string>;
