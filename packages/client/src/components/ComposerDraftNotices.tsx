@@ -28,6 +28,28 @@ export function ForkSummaryDraftNotice({
   );
 }
 
+export function CorrectionDraftNotice({
+  onCancel,
+}: {
+  onCancel: (() => void) | undefined;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.correctionDraft}>
+      <span>{t("sessionCorrectionActive")}</span>
+      <button
+        type="button"
+        className={styles.correctionCancel}
+        onClick={onCancel}
+        aria-label={t("sessionCorrectionCancel")}
+        title={t("sessionCorrectionCancel")}
+      >
+        {t("sessionCorrectionBack")}
+      </button>
+    </div>
+  );
+}
+
 export function ComposerPromptSuggestion({
   suggestion,
   onAccept,
