@@ -219,298 +219,45 @@ export function convertNotificationToSDKMessages(
   liveEventState: CodexLiveEventState,
 ): SDKMessage[] {
   switch (notification.method) {
-    case "thread/tokenUsage/updated": {
-      const usage = extractTurnUsage(notification.params);
-      if (!usage) {
-        return [];
-      }
-
-      const message = withCodexTimestamp({
-        type: "system",
-        subtype: "token_usage",
-        session_id: sessionId,
-        turnId: usage.turnId,
-        isSynthetic: true,
-        usage: {
-          input_tokens: usage.snapshot.inputTokens,
-          output_tokens: usage.snapshot.outputTokens,
-          cached_input_tokens: usage.snapshot.cachedInputTokens,
-        },
-        ...(usage.snapshot.contextWindow && usage.snapshot.contextWindow > 0
-          ? { model_context_window: usage.snapshot.contextWindow }
-          : {}),
-      } as SDKMessage);
-      logSdkCorrelationDebug(sessionId, message, {
-        eventKind: "token_usage",
-        turnId: usage.turnId,
-        phase: "usage_updated",
-        sourceEvent: notification.method,
-      });
-      return [message];
-    }
-
-    case "turn/plan/updated": {
-      const params = asCodexTurnPlanUpdatedNotification(notification.params);
-      if (!params) return [];
-
-      const sequence =
-        (liveEventState.planUpdateCountByTurnId.get(params.turnId) ?? 0) + 1;
-      liveEventState.planUpdateCountByTurnId.set(params.turnId, sequence);
-      const callId = `codex-plan-${params.turnId}-${sequence}`;
-      const observedAt = new Date().toISOString();
-      const input = {
-        ...(params.explanation ? { explanation: params.explanation } : {}),
-        plan: params.plan.map(({ status, step }) => ({
-          step,
-          status: status === "inProgress" ? "in_progress" : status,
-        })),
-      };
-      const toolUse = withCodexTimestamp(
-        {
-          type: "assistant",
-          session_id: sessionId,
-          uuid: buildItemToolUuid(callId),
-          [CODEX_TOOL_CORRELATION_FIELD]: createCodexToolCorrelation(
-            "plan_update",
-            params.turnId,
-            callId,
-            observedAt,
-          ),
-          message: {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: callId,
-                name: "UpdatePlan",
-                input,
-              },
-            ],
-          },
-        } as SDKMessage,
-        observedAt,
-      );
-      const toolResult = withCodexTimestamp(
-        {
-          type: "user",
-          session_id: sessionId,
-          uuid: buildItemResultUuid(callId),
-          [CODEX_TOOL_CORRELATION_FIELD]: createCodexToolCorrelation(
-            "plan_update",
-            params.turnId,
-            callId,
-            observedAt,
-          ),
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: callId,
-                content: "Plan updated",
-              },
-            ],
-          },
-          toolUseResult: { message: "Plan updated" },
-        } as SDKMessage,
-        observedAt,
-      );
-      logSdkCorrelationDebug(sessionId, toolUse, {
-        eventKind: "plan_update",
-        turnId: params.turnId,
-        itemId: callId,
-        callId,
-        phase: "completed",
-        sourceEvent: notification.method,
-      });
-      logSdkCorrelationDebug(sessionId, toolResult, {
-        eventKind: "tool_result",
-        turnId: params.turnId,
-        itemId: callId,
-        callId,
-        phase: "completed",
-        sourceEvent: notification.method,
-      });
-      return [toolUse, toolResult];
-    }
-
-    case "turn/completed": {
-      const params = asCodexTurnCompletedNotification(notification.params);
-      const turnId = params?.turn.id ?? null;
-      const turnStatus = params?.turn.status;
-      const usage = turnId ? usageByTurnId.get(turnId) : undefined;
-      const usagePayload = usage
-        ? {
-            input_tokens: usage.inputTokens,
-            output_tokens: usage.outputTokens,
-            cached_input_tokens: usage.cachedInputTokens,
-          }
-        : undefined;
-      const messages: SDKMessage[] = [];
-      if (turnId) {
-        liveEventState.planUpdateCountByTurnId.delete(turnId);
-      }
-      const orphanedToolUseIds = turnId
-        ? consumeLiveResultBackedToolItems(liveEventState, turnId)
-        : [];
-      if (turnId && orphanedToolUseIds.length > 0) {
-        const orphanMarker = withCodexTimestamp({
-          type: "system",
-          subtype: "codex_tool_orphans",
-          session_id: sessionId,
-          uuid: `codex-tool-orphans-${turnId}`,
-          isSynthetic: true,
-          orphanedToolUseIds,
-        } as SDKMessage);
-        logSdkCorrelationDebug(sessionId, orphanMarker, {
-          eventKind: "tool_orphans",
-          turnId,
-          phase: "completed",
-          sourceEvent: notification.method,
-        });
-        messages.push(orphanMarker);
-      }
-
-      if (params?.turn.status === "interrupted") {
-        const completedAt =
-          typeof params.turn.completedAt === "number" &&
-          Number.isFinite(params.turn.completedAt)
-            ? new Date(params.turn.completedAt * 1000).toISOString()
-            : undefined;
-        const message = withCodexTimestamp(
-          {
-            type: "system",
-            subtype: "turn_aborted",
-            session_id: sessionId,
-            uuid: interruptedTurnId(params.turn.id),
-            content: params.turn.error?.message || "Conversation interrupted",
-            reason: "interrupted",
-            isSynthetic: true,
-            sourceEvent: notification.method,
-            codexThreadId: params.threadId,
-            codexTurnId: turnId,
-            codexTurnStatus: params.turn.status,
-            usage: usagePayload,
-          } as SDKMessage,
-          completedAt,
-        );
-        logSdkCorrelationDebug(sessionId, message, {
-          eventKind: "turn_interrupted",
-          ...(turnId ? { turnId } : {}),
-          status: turnStatus,
-          phase: "completed",
-          sourceEvent: notification.method,
-        });
-        messages.push(message);
-        return messages;
-      }
-
-      const message = withCodexTimestamp({
-        type: "system",
-        subtype: "turn_complete",
-        session_id: sessionId,
-        usage: usagePayload,
-      } as SDKMessage);
-      logSdkCorrelationDebug(sessionId, message, {
-        eventKind: "turn_complete",
-        ...(turnId ? { turnId } : {}),
-        phase: "completed",
-        sourceEvent: notification.method,
-      });
-      messages.push(message);
-      return messages;
-    }
-
-    case "error": {
-      const params = asCodexErrorNotification(notification.params);
-      const rawParams =
-        notification.params && typeof notification.params === "object"
-          ? (notification.params as Record<string, unknown>)
-          : null;
-      const fallbackError = extractErrorRecord(notification.params);
-      const errorMessage =
-        params?.error.message ?? getOptionalString(fallbackError?.message);
-      const willRetry =
-        params?.willRetry ??
-        (typeof rawParams?.willRetry === "boolean"
-          ? rawParams.willRetry
-          : false);
-      const isProcessExit = rawParams?.codexProcessExit === true;
-      const message =
-        (typeof errorMessage === "string" && errorMessage) ||
-        (typeof rawParams?.message === "string"
-          ? rawParams.message
-          : "Codex turn failed");
-
-      const errorEvent = {
-        type: "error",
-        uuid: params?.turnId
-          ? `codex-error-${params.turnId}`
-          : `codex-error-${sessionId}-${Date.now()}`,
-        session_id: sessionId,
-        error: message,
-        codexErrorInfo:
-          params?.error.codexErrorInfo ?? fallbackError?.codexErrorInfo ?? null,
-        codexAdditionalDetails:
-          readCodexTurnErrorDetail(params?.error) ??
-          getOptionalString(fallbackError?.additionalDetails) ??
-          null,
-        codexWillRetry: willRetry,
-        codexErrorScope: isProcessExit ? "app_server_process" : "turn",
-        codexThreadId: params?.threadId,
-        codexTurnId: params?.turnId,
-        codexRequestId: extractOpenAIRequestId(
-          notification.params,
-          params?.error,
-          message,
-        ),
-      } as SDKMessage;
-      logSdkCorrelationDebug(sessionId, errorEvent, {
-        eventKind: "error",
-        phase: "emitted",
-        sourceEvent: notification.method,
-      });
-      return [errorEvent];
-    }
-
-    case "item/started":
-    case "item/completed": {
-      const params =
-        notification.method === "item/started"
-          ? asCodexItemStartedNotification(notification.params)
-          : asCodexItemCompletedNotification(notification.params);
-      if (!params) return [];
-      // Codex reports an input as an item once the turn takes it, not when
-      // `turn/steer` accepts it.
-      if (params.item.type === "userMessage")
-        return notification.method === "item/completed" && params.item.clientId
-          ? [inputTakenNotice(sessionId, [params.item.clientId])]
-          : [];
-
-      const normalized = normalizeThreadItem(params.item);
-      if (!normalized) {
-        return [];
-      }
-
-      const turnId = params.turnId;
-      if (
-        notification.method === "item/started" &&
-        isResultBackedThreadItem(normalized)
-      ) {
-        recordLiveResultBackedToolItem(liveEventState, turnId, normalized.id);
-      }
-      const messages = convertItemToSDKMessages(
-        normalized,
+    case "thread/tokenUsage/updated":
+      return convertTokenUsageUpdate(
+        notification.params,
         sessionId,
-        turnId,
         notification.method,
       );
-      if (notification.method === "item/completed") {
-        clearLiveResultBackedToolItem(liveEventState, turnId, normalized.id);
-        clearLiveEventStateForItem(liveEventState, turnId, normalized.id);
-      }
-      return messages;
-    }
+
+    case "turn/plan/updated":
+      return convertPlanUpdate(
+        notification.params,
+        sessionId,
+        liveEventState,
+        notification.method,
+      );
+
+    case "turn/completed":
+      return convertCompletedTurn(
+        notification.params,
+        sessionId,
+        usageByTurnId,
+        liveEventState,
+        notification.method,
+      );
+
+    case "error":
+      return convertErrorNotification(
+        notification.params,
+        sessionId,
+        notification.method,
+      );
+
+    case "item/started":
+    case "item/completed":
+      return convertThreadItem(
+        notification.params,
+        sessionId,
+        liveEventState,
+        notification.method,
+      );
 
     case "item/agentMessage/delta": {
       const params = asCodexAgentMessageDeltaNotification(notification.params);
@@ -617,6 +364,339 @@ export function convertNotificationToSDKMessages(
     default:
       return [];
   }
+}
+
+function convertTokenUsageUpdate(
+  params: unknown,
+  sessionId: string,
+  sourceEvent: string,
+): SDKMessage[] {
+  const usage = extractTurnUsage(params);
+  if (!usage) {
+    return [];
+  }
+
+  const message = withCodexTimestamp({
+    type: "system",
+    subtype: "token_usage",
+    session_id: sessionId,
+    turnId: usage.turnId,
+    isSynthetic: true,
+    usage: {
+      input_tokens: usage.snapshot.inputTokens,
+      output_tokens: usage.snapshot.outputTokens,
+      cached_input_tokens: usage.snapshot.cachedInputTokens,
+    },
+    ...(usage.snapshot.contextWindow && usage.snapshot.contextWindow > 0
+      ? { model_context_window: usage.snapshot.contextWindow }
+      : {}),
+  } as SDKMessage);
+  logSdkCorrelationDebug(sessionId, message, {
+    eventKind: "token_usage",
+    turnId: usage.turnId,
+    phase: "usage_updated",
+    sourceEvent,
+  });
+  return [message];
+}
+
+function convertPlanUpdate(
+  rawParams: unknown,
+  sessionId: string,
+  liveEventState: CodexLiveEventState,
+  sourceEvent: string,
+): SDKMessage[] {
+  const params = asCodexTurnPlanUpdatedNotification(rawParams);
+  if (!params) return [];
+
+  const sequence =
+    (liveEventState.planUpdateCountByTurnId.get(params.turnId) ?? 0) + 1;
+  liveEventState.planUpdateCountByTurnId.set(params.turnId, sequence);
+  const callId = `codex-plan-${params.turnId}-${sequence}`;
+  const observedAt = new Date().toISOString();
+  const input = {
+    ...(params.explanation ? { explanation: params.explanation } : {}),
+    plan: params.plan.map(({ status, step }) => ({
+      step,
+      status: status === "inProgress" ? "in_progress" : status,
+    })),
+  };
+  const toolUse = withCodexTimestamp(
+    {
+      type: "assistant",
+      session_id: sessionId,
+      uuid: buildItemToolUuid(callId),
+      [CODEX_TOOL_CORRELATION_FIELD]: createCodexToolCorrelation(
+        "plan_update",
+        params.turnId,
+        callId,
+        observedAt,
+      ),
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: callId,
+            name: "UpdatePlan",
+            input,
+          },
+        ],
+      },
+    } as SDKMessage,
+    observedAt,
+  );
+  const toolResult = withCodexTimestamp(
+    {
+      type: "user",
+      session_id: sessionId,
+      uuid: buildItemResultUuid(callId),
+      [CODEX_TOOL_CORRELATION_FIELD]: createCodexToolCorrelation(
+        "plan_update",
+        params.turnId,
+        callId,
+        observedAt,
+      ),
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: callId,
+            content: "Plan updated",
+          },
+        ],
+      },
+      toolUseResult: { message: "Plan updated" },
+    } as SDKMessage,
+    observedAt,
+  );
+  logSdkCorrelationDebug(sessionId, toolUse, {
+    eventKind: "plan_update",
+    turnId: params.turnId,
+    itemId: callId,
+    callId,
+    phase: "completed",
+    sourceEvent,
+  });
+  logSdkCorrelationDebug(sessionId, toolResult, {
+    eventKind: "tool_result",
+    turnId: params.turnId,
+    itemId: callId,
+    callId,
+    phase: "completed",
+    sourceEvent,
+  });
+  return [toolUse, toolResult];
+}
+
+function convertCompletedTurn(
+  rawParams: unknown,
+  sessionId: string,
+  usageByTurnId: Map<string, TokenUsageSnapshot>,
+  liveEventState: CodexLiveEventState,
+  sourceEvent: string,
+): SDKMessage[] {
+  const params = asCodexTurnCompletedNotification(rawParams);
+  const turnId = params?.turn.id ?? null;
+  const usage = turnId ? usageByTurnId.get(turnId) : undefined;
+  const usagePayload = usage
+    ? {
+        input_tokens: usage.inputTokens,
+        output_tokens: usage.outputTokens,
+        cached_input_tokens: usage.cachedInputTokens,
+      }
+    : undefined;
+  if (turnId) {
+    liveEventState.planUpdateCountByTurnId.delete(turnId);
+  }
+  const messages = turnId
+    ? convertOrphanedToolItems(sessionId, turnId, liveEventState, sourceEvent)
+    : [];
+  if (params?.turn.status === "interrupted") {
+    messages.push(
+      buildInterruptedTurnMessage(params, sessionId, usagePayload, sourceEvent),
+    );
+    return messages;
+  }
+
+  const message = withCodexTimestamp({
+    type: "system",
+    subtype: "turn_complete",
+    session_id: sessionId,
+    usage: usagePayload,
+  } as SDKMessage);
+  logSdkCorrelationDebug(sessionId, message, {
+    eventKind: "turn_complete",
+    ...(turnId ? { turnId } : {}),
+    phase: "completed",
+    sourceEvent,
+  });
+  messages.push(message);
+  return messages;
+}
+
+/** Result-backed tool calls the finished turn started but never completed. */
+function convertOrphanedToolItems(
+  sessionId: string,
+  turnId: string,
+  liveEventState: CodexLiveEventState,
+  sourceEvent: string,
+): SDKMessage[] {
+  const orphanedToolUseIds = consumeLiveResultBackedToolItems(
+    liveEventState,
+    turnId,
+  );
+  if (orphanedToolUseIds.length === 0) return [];
+  const orphanMarker = withCodexTimestamp({
+    type: "system",
+    subtype: "codex_tool_orphans",
+    session_id: sessionId,
+    uuid: `codex-tool-orphans-${turnId}`,
+    isSynthetic: true,
+    orphanedToolUseIds,
+  } as SDKMessage);
+  logSdkCorrelationDebug(sessionId, orphanMarker, {
+    eventKind: "tool_orphans",
+    turnId,
+    phase: "completed",
+    sourceEvent,
+  });
+  return [orphanMarker];
+}
+
+function buildInterruptedTurnMessage(
+  {
+    threadId,
+    turn,
+  }: NonNullable<ReturnType<typeof asCodexTurnCompletedNotification>>,
+  sessionId: string,
+  usage: Record<string, number> | undefined,
+  sourceEvent: string,
+): SDKMessage {
+  const completedAt =
+    typeof turn.completedAt === "number" && Number.isFinite(turn.completedAt)
+      ? new Date(turn.completedAt * 1000).toISOString()
+      : undefined;
+  const message = withCodexTimestamp(
+    {
+      type: "system",
+      subtype: "turn_aborted",
+      session_id: sessionId,
+      uuid: interruptedTurnId(turn.id),
+      content: turn.error?.message || "Conversation interrupted",
+      reason: "interrupted",
+      isSynthetic: true,
+      sourceEvent,
+      codexThreadId: threadId,
+      codexTurnId: turn.id,
+      codexTurnStatus: turn.status,
+      usage,
+    } as SDKMessage,
+    completedAt,
+  );
+  logSdkCorrelationDebug(sessionId, message, {
+    eventKind: "turn_interrupted",
+    ...(turn.id ? { turnId: turn.id } : {}),
+    status: turn.status,
+    phase: "completed",
+    sourceEvent,
+  });
+  return message;
+}
+
+function convertErrorNotification(
+  notificationParams: unknown,
+  sessionId: string,
+  sourceEvent: string,
+): SDKMessage[] {
+  const params = asCodexErrorNotification(notificationParams);
+  const rawParams =
+    notificationParams && typeof notificationParams === "object"
+      ? (notificationParams as Record<string, unknown>)
+      : null;
+  const fallbackError = extractErrorRecord(notificationParams);
+  const errorMessage =
+    params?.error.message ?? getOptionalString(fallbackError?.message);
+  const willRetry =
+    params?.willRetry ??
+    (typeof rawParams?.willRetry === "boolean" ? rawParams.willRetry : false);
+  const isProcessExit = rawParams?.codexProcessExit === true;
+  const message =
+    (typeof errorMessage === "string" && errorMessage) ||
+    (typeof rawParams?.message === "string"
+      ? rawParams.message
+      : "Codex turn failed");
+
+  const errorEvent = {
+    type: "error",
+    uuid: params?.turnId
+      ? `codex-error-${params.turnId}`
+      : `codex-error-${sessionId}-${Date.now()}`,
+    session_id: sessionId,
+    error: message,
+    codexErrorInfo:
+      params?.error.codexErrorInfo ?? fallbackError?.codexErrorInfo ?? null,
+    codexAdditionalDetails:
+      readCodexTurnErrorDetail(params?.error) ??
+      getOptionalString(fallbackError?.additionalDetails) ??
+      null,
+    codexWillRetry: willRetry,
+    codexErrorScope: isProcessExit ? "app_server_process" : "turn",
+    codexThreadId: params?.threadId,
+    codexTurnId: params?.turnId,
+    codexRequestId: extractOpenAIRequestId(
+      notificationParams,
+      params?.error,
+      message,
+    ),
+  } as SDKMessage;
+  logSdkCorrelationDebug(sessionId, errorEvent, {
+    eventKind: "error",
+    phase: "emitted",
+    sourceEvent,
+  });
+  return [errorEvent];
+}
+
+function convertThreadItem(
+  rawParams: unknown,
+  sessionId: string,
+  liveEventState: CodexLiveEventState,
+  sourceEvent: "item/started" | "item/completed",
+): SDKMessage[] {
+  const params =
+    sourceEvent === "item/started"
+      ? asCodexItemStartedNotification(rawParams)
+      : asCodexItemCompletedNotification(rawParams);
+  if (!params) return [];
+  // Codex reports an input as an item once the turn takes it, not when
+  // `turn/steer` accepts it.
+  if (params.item.type === "userMessage")
+    return sourceEvent === "item/completed" && params.item.clientId
+      ? [inputTakenNotice(sessionId, [params.item.clientId])]
+      : [];
+
+  const normalized = normalizeThreadItem(params.item);
+  if (!normalized) {
+    return [];
+  }
+
+  const turnId = params.turnId;
+  if (sourceEvent === "item/started" && isResultBackedThreadItem(normalized)) {
+    recordLiveResultBackedToolItem(liveEventState, turnId, normalized.id);
+  }
+  const messages = convertItemToSDKMessages(
+    normalized,
+    sessionId,
+    turnId,
+    sourceEvent,
+  );
+  if (sourceEvent === "item/completed") {
+    clearLiveResultBackedToolItem(liveEventState, turnId, normalized.id);
+    clearLiveEventStateForItem(liveEventState, turnId, normalized.id);
+  }
+  return messages;
 }
 
 function recordLiveResultBackedToolItem(
