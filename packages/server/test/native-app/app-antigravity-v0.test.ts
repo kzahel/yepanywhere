@@ -2,12 +2,52 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, type TestContext } from "vitest";
+import { yaV0Command } from "../../src/agent-api/command-instructions.js";
 import { apiCommand } from "../support/api-command-request.js";
 import { antigravityHeldWakes } from "../native-provider/runtimes.js";
 import { nativeAppTestFixture } from "./fixture.js";
 
 /** The session state once a reply leaves detached work running. */
 const afterReply = antigravityHeldWakes() ? "in-turn" : "background";
+
+/** The bypass launch below covers its own connection with the rest of v0. */
+async function exerciseConnectionInAskMode(context: TestContext) {
+  const app = await nativeAppTestFixture("antigravity", context, {
+    agentApiManagement: true,
+  });
+  await app.ready();
+  const { sessionId } = await app.create("V0_AGY_ASK", "default");
+  const turn = await app.model.next();
+  expect(JSON.stringify(turn.body)).toContain("V0_AGY_ASK");
+  turn.tool("run_command", {
+    // As a boss session is told to write it.
+    CommandLine: `${yaV0Command()} status`,
+    WaitMsBeforeAsync: 5000,
+    toolSummary: "Verify launch identity",
+  });
+  const requests = `${app.baseUrl}/v0/servers/self/sessions/${sessionId}/requests`;
+  let requestId: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        const { items } = await (await fetch(requests)).json();
+        requestId = items?.[0]?.id;
+        return requestId;
+      },
+      { timeout: 5000 },
+    )
+    .toBeDefined();
+  await app.api(`/sessions/${sessionId}/input`, {
+    requestId,
+    response: "approve",
+  });
+  const after = await app.model.next();
+  const contents = after.body.contents;
+  expect(
+    JSON.stringify(Array.isArray(contents) ? contents.at(-1) : null),
+  ).toContain(sessionId);
+  after.finish("V0_AGY_ASK_DONE");
+}
 
 async function exerciseAntigravityV0(context: TestContext) {
   const app = await nativeAppTestFixture("antigravity", context, {
@@ -401,6 +441,12 @@ async function exerciseAntigravitySubagent(context: TestContext) {
 it.runIf(process.env.YEP_NATIVE_APP_TESTS === "1")(
   "creates, steers, compacts and follows Antigravity through v0",
   exerciseAntigravityV0,
+  30_000,
+);
+
+it.runIf(process.env.YEP_NATIVE_APP_TESTS === "1")(
+  "gives an Antigravity shell its v0 connection outside bypass mode",
+  exerciseConnectionInAskMode,
   30_000,
 );
 

@@ -158,6 +158,11 @@ step("Copy server dist to staging", () => {
   const stagingDist = path.join(STAGING_DIR, "dist");
   log(`Copying server dist to ${path.relative(ROOT_DIR, stagingDist)}...`);
   copyRecursive(SERVER_DIST, stagingDist);
+  // The v0 command a boss session is told to run.
+  fs.copyFileSync(
+    path.join(ROOT_DIR, "scripts", "ya-v0.mjs"),
+    path.join(stagingDist, "agent-api", "ya-v0.mjs"),
+  );
   log("  Server dist copied to staging");
 });
 

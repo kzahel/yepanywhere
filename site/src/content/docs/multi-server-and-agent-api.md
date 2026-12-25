@@ -94,9 +94,9 @@ settings in **Settings → Local Access**, both off by default:
 - **Agent session commands** additionally allows creating sessions, sending
   input, answering requests, cancelling, stopping, and uploading attachments.
 
-Eligible launches are local, unrestricted Claude-family sessions and
-bypass-permissions Codex or Antigravity sessions. Sandboxed, restricted, and
-remote-executor launches receive no connection, and limited users cannot use
+Eligible launches are local Claude-family, Antigravity and Pi sessions, and
+Codex sessions in Bypass permissions mode. Sandboxed and remote-executor
+launches receive no connection, and limited users cannot use
 the command surface. Turning a setting off revokes access for running
 sessions; turning it on applies to new launches. A paired server's own
 settings decide what it accepts.
@@ -151,8 +151,8 @@ Every resource names its target server, so the same calls work locally
 - **Trace work.** Sessions record who created them; the `relationships`
   resource shows creation provenance and related sessions.
 
-The source repository includes `scripts/ya-v0.mjs`, a small command-line
-driver for these calls (`status`, `servers`, `projects`, `models`, `new`,
+Yep Anywhere includes `ya-v0.mjs` (in `scripts/` in the source repository, in
+`dist/agent-api/` in the npm package), a small command-line driver for these calls (`status`, `servers`, `projects`, `models`, `new`,
 `send`, and more). It uses the same environment variables and never guesses a
 port.
 

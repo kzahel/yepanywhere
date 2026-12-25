@@ -155,7 +155,7 @@ records actual native/browser Codex turns, image/media use and platform checks.
 ## HTTP API discovery
 
 The global **Agent API discovery** setting is default-off and applies to new
-provider launches. Eligible local Claude-family and Codex bypass-permissions
-launches receive a private v0 connection and the shared, previewable instruction.
+provider launches. Eligible local Claude-family, Antigravity, Pi and Codex
+bypass-permissions launches receive a private v0 connection and the shared, previewable instruction.
 Remote/restricted launches receive no advertisement. This option is independent
 of legacy operator API access. See [HTTP v0](http-api-v0.md#local-agent-bootstrap).

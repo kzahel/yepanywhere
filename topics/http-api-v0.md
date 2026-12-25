@@ -1214,8 +1214,9 @@ this is not native Windows or complete packaged-provider qualification.
 ## Local agent bootstrap
 
 **Agent API discovery** in Settings → Local Access is independently configurable
-and default-off. Enabling it gives new eligible local, unrestricted Claude-family
-and bypass-permissions Codex or Antigravity CLI launches a private connection,
+and default-off. Enabling it gives new eligible local, unsandboxed Claude-family,
+Antigravity and Pi launches in any permission mode, and Codex launches in
+Bypass permissions (its other modes block the socket), a private connection,
 a launch credential and the exact previewable instruction exported by
 `packages/shared/src/agent-api-bootstrap.ts`. Restricted and remote-executor
 launches receive none. This is the existing v0 read catalog, not a grant to future

@@ -7,6 +7,11 @@ import {
   toUrlProjectId,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  type AgentApiReach,
+  bossApiInstructions,
+  yaV0Command,
+} from "../../src/agent-api/command-instructions.js";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import type { UserMessage } from "../../src/sdk/types.js";
 import {
@@ -31,6 +36,7 @@ let delivered: Array<{
   wanted: () => boolean;
 }>;
 let cancelled: string[];
+let reach: AgentApiReach;
 let bosses: ProjectBossService;
 
 const projectOf = (sessionId: string) =>
@@ -88,6 +94,7 @@ function prepare(
     projectOf(sessionId),
     { text, ...extra },
     [],
+    () => reach,
   );
 }
 
@@ -102,6 +109,7 @@ beforeEach(async () => {
   created = {};
   delivered = [];
   cancelled = [];
+  reach = "commands";
   bosses = connect();
 });
 
@@ -390,6 +398,39 @@ it("uses an edited prompt and still names the sessions", async () => {
     `New for App (/work/app, projectId ${project}), costs $& each.`,
   );
   expect(note).toContain("session a");
+});
+
+it("tells a boss only what works for its session", async () => {
+  await bosses.makeBoss("boss");
+  const works = send("boss", "go");
+  expect(works).toContain(`stands for \`${yaV0Command()}\``);
+  expect(works).toContain(`ya-v0 new --project ${project}`);
+  expect(works).not.toMatch(/\{\{|AGENT_YA|\/v0\//);
+
+  reach = "permission-mode";
+  bosses.compacted("boss");
+  const cannot = send("boss", "go");
+  expect(cannot).toContain("set this session to Bypass permissions");
+  expect(cannot).not.toContain("ya-v0");
+
+  reach = "read-only";
+  settings = { enabled: true, prompts: { start: "Lead {{project}}." } };
+  bosses.compacted("boss");
+  const edited = send("boss", "go");
+  expect(edited).toContain("ya-v0 scope ID");
+  expect(edited).not.toContain("ya-v0 new");
+});
+
+it("writes a command that Windows shells read", () => {
+  const command = yaV0Command(
+    "win32",
+    "C:\\Program Files\\nodejs\\node.exe",
+    "C:\\ya\\ya-v0.mjs",
+  );
+  expect(command).toBe('"C:/Program Files/nodejs/node.exe" "C:/ya/ya-v0.mjs"');
+  expect(bossApiInstructions("commands", project, "win32", command)).toContain(
+    "In PowerShell put `& ` in front",
+  );
 });
 
 it("does nothing while turned off", async () => {

@@ -1,3 +1,4 @@
+import type { AgentApiReach } from "../agent-api/command-instructions.js";
 import {
   assertStoppedResume,
   processWorkerLaunchQueue,
@@ -544,6 +545,7 @@ export interface SessionInputPreparation {
     projectId: UrlProjectId,
     message: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
+    apiReach: () => AgentApiReach,
   ): UserMessage;
   /** The provider read a message holding this note, or never will. */
   noteSettled(sessionId: string, note: string, read: boolean): void;
@@ -2770,6 +2772,9 @@ export class Supervisor {
         reserveLocalMemory(this.processes, activeProvider, admissionTier),
       );
       const agentApiEpoch = this.agentApiEpoch;
+      const sandboxed =
+        Boolean(sessionSandbox) ||
+        modelSettings?.sandboxLevel === "project-write";
       const peerApiEpoch = this.peerApiEpoch;
       const instructions = await instructionLaunchOptions(
         this.instructionOptions,
@@ -2830,10 +2835,7 @@ export class Supervisor {
         remoteEnv: modelSettings?.remoteEnv,
         getSessionChildEnv: this.getSessionChildEnv,
         agentServerEnvironment: agentServerEnvironment(agentServerAccess),
-        ...this.agentApiForLaunch(
-          Boolean(sessionSandbox) ||
-            modelSettings?.sandboxLevel === "project-write",
-        ),
+        ...this.agentApiForLaunch(sandboxed),
         sessionSandbox,
         sessionSandboxOptions,
         shouldEmitLiveDeltas: () =>
@@ -2939,6 +2941,20 @@ export class Supervisor {
             projectId,
             message,
             commands,
+            () => {
+              const access = this.getAgentApiAccess?.();
+              if (sandboxed) return "sandboxed";
+              if (!access) return "off";
+              if (
+                !result.revokeAgentApiAccess ||
+                agentApiEpoch !== this.agentApiEpoch
+              )
+                return activeProvider.name === "codex" &&
+                  effectiveMode !== "bypassPermissions"
+                  ? "permission-mode"
+                  : "launched-before";
+              return access.management ? "commands" : "read-only";
+            },
           ) ?? message,
         noteSettledFn: (sessionId, note, read) =>
           this.sessionInput?.noteSettled(sessionId, note, read),

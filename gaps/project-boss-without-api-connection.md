@@ -9,8 +9,8 @@ says nothing. That happens when:
   socket; or
 - it is sandboxed.
 
-The prompt then has the boss tell the user, but only after the user has set it
-up. With agent server access on, a boss can also find another way in: seen
+The prompt then gives the boss the reason and the remedy to pass on, but only
+after the user has set it up. With agent server access on, a boss can also find another way in: seen
 2026-12-25, an Antigravity boss used `ya-v0` over `$AGENT_SERVER_URL`. That route
 does not say which session is calling, so a session it starts has no creator, is
 **not listed under the boss**, and does not get the worker launch defaults.

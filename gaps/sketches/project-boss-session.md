@@ -20,8 +20,11 @@ In proposed order:
    [session right pane](../../topics/session-right-pane.md) with its own
    composer, boss still beside it; on a phone, a covering view with Back. The
    focused `/btw` aside already splits a session this way.
-2. **The boss learns results by watching.** `ya-v0 follow` holds a background
-   command per worker. Instead deliver a short report when a worker finishes,
+2. **The boss learns results by watching.** YA tells it only who joined and left.
+   It is told to hold `ya-v0 follow` in the background for a worker it needs to
+   hear of; otherwise it finds out when it next looks. Nothing is sent to the
+   worker, and nothing should be (graehl, 2026-12-25): YA already sees every
+   session finish, fail and block. Instead deliver a short report when a worker finishes,
    fails or blocks: `notifyParentOn` in
    [the supervisor API sketch](v0-supervisor-friendly-api.md), owned by the
    provider host per [session wake](../../topics/session-wake.md). Show it as a
@@ -90,6 +93,27 @@ A boss over all projects is a natural later experiment. It never refiles
 anything, so record on the boss whether it covers one project or all. The rules
 of one boss per project, and a roster owned by the project, then apply only to
 project bosses.
+
+## Whose voice the boss uses
+
+Raised by graehl, 2026-12-25, undecided. Today a boss's message reaches the other
+session's model as its bare text, so the session takes it for the user's. YA
+marks it as coming from another session only in its own records.
+
+- **As the user.** The boss is trusted to send turns as graehl.
+- **As his representative.** Each message starts with a plain prefix such as
+  `User representative:`, which invites the session to ask back where it should.
+
+Prompt wording is enough to enforce either; it need not be perfect. Proposed
+default: representative. A session that takes the boss's text for the user's can
+also take it for the user's approval of a push, a deletion or a spend, and it has
+no reason to question a paraphrase that went wrong. The voice could then be a
+choice in the boss settings, filled in like `{{api}}`. Editing the boss prompt
+tries it with no new code.
+
+Telling a session that it now has a boss, and what the prefix means, could
+establish the convention. graehl does not want that yet, so the prefix has to
+explain itself.
 
 ## Costs to watch
 

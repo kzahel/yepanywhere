@@ -230,6 +230,7 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
 
     // A saved short name decides what a launch through the API starts.
     await page.goto(`${origin}/settings/local-access`);
+    await page.getByRole("switch", { name: "Agent API discovery" }).click();
     await page.getByRole("switch", { name: "Agent session commands" }).click();
     const names = page.getByLabel("One per line: name = provider model");
     await names.pressSequentially("quick = nobody haiku");
@@ -338,6 +339,8 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     const started = model.requests.find((body) => body.includes("<ya-boss>"))!;
     expect(started).toContain(ids[LOGIN]);
     expect(started).toContain(LOGIN);
+    // Launched after the API was turned on above.
+    expect(started).toContain("ya-v0.mjs");
 
     const sidebar = page.locator("[data-sidebar]");
     const bosses = sidebar.getByRole("button", { name: /: Boss sessions$/ });

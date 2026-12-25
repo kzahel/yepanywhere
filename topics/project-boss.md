@@ -51,8 +51,21 @@ See also:
 YA sends four prompts, edited in Settings → Agent Context: becoming boss (with
 the roster), sessions added, sessions removed, no longer boss. No skill has to
 be installed. The first prompt also says how to read what a session is about and
-how to start a session the user can open and type in, both through the
-[HTTP API](http-api-v0.md).
+how to start a session the user can open and type in.
+
+**How it reaches other sessions** is written by YA for that one session, where
+the prompt says `{{api}}` (`agent-api/command-instructions.ts`), so that what
+it says works (graehl, 2026-12-25):
+
+- With a connection it names the bundled `ya-v0` command in full, run by YA's
+  own runtime from its installed path, quoted for the platform. A bare name on
+  PATH is not enough, because shell profiles rebuild PATH.
+- With Agent session commands off, it has only the parts that read.
+- With no connection it says so, gives the reason and the remedy for the boss to
+  pass on, and tells it not to look for another way in: a session started
+  without the caller's identity is not listed under it.
+
+The Windows form has been checked only as text, not run on Windows.
 
 **Each listed session** has its title, id, provider and live state, the start of
 its first prompt when the title does not already say it, its project when that is
@@ -71,8 +84,8 @@ The prompts do not promise a compaction summary: many Codex sessions save theirs
 encrypted, so the file shows one only where the harness left it readable.
 
 **What a session the boss starts runs on.** The boss turns the user's words into
-the launch call's own arguments: "have opus high look at X" is
-`"model":"opus","thinking":"on:high"`. The server, not the boss, supplies
+the launch's own arguments: "have opus high look at X" is
+`--model opus --thinking on:high`. The server, not the boss, supplies
 [what is left out](http-api-v0.md#what-a-launch-can-leave-out), first from
 **Sessions a boss starts** in the boss settings and then from the New Session
 defaults, and resolves short model names. The boss tells the user what the

@@ -15,6 +15,10 @@ import {
   type UrlProjectId,
   wrapProjectBossNote,
 } from "@yep-anywhere/shared";
+import {
+  type AgentApiReach,
+  bossApiInstructions,
+} from "../agent-api/command-instructions.js";
 import { getLogger } from "../logging/logger.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import {
@@ -537,6 +541,7 @@ export class ProjectBossService {
     projectId: UrlProjectId,
     input: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
+    apiReach: () => AgentApiReach,
   ): UserMessage {
     const { heldNote: carried, ...rest } = input;
     if (carried && carried.id === this.held.get(sessionId)) {
@@ -565,7 +570,7 @@ export class ProjectBossService {
     if (held) return plain;
     // One marked sent that nobody holds was lost when the server stopped.
     const owed = this.unsent(sessionId);
-    const note = this.compose(sessionId, projectId, owed);
+    const note = this.compose(sessionId, projectId, owed, apiReach);
     if (!note) return plain;
     void this.writePending(sessionId, { sent: owed });
     const heldNote = {
@@ -611,6 +616,7 @@ export class ProjectBossService {
     sessionId: string,
     projectId: UrlProjectId,
     pending: ProjectBossPending,
+    apiReach: () => AgentApiReach,
   ): string {
     const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     const project = relation?.projectId ?? projectId;
@@ -619,7 +625,7 @@ export class ProjectBossService {
         of === project ? [id] : [],
       );
       this.refreshCopies(listed);
-      return this.prompt("start", project, listed);
+      return this.prompt("start", project, listed, apiReach());
     }
     this.refreshCopies(pending.joined ?? []);
     return [
@@ -643,17 +649,20 @@ export class ProjectBossService {
     key: ProjectBossPromptKey,
     projectId: UrlProjectId,
     sessionIds?: readonly string[],
+    apiReach?: AgentApiReach,
   ): string {
     const template =
       this.deps.settings()?.prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
     const sessions = sessionIds ? this.list(sessionIds, projectId) : "";
     const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)}, projectId ${projectId})`;
-    // An edited prompt without the placeholder still carries the sessions.
-    const body =
-      sessions && !template.includes("{{sessions}}")
-        ? `${template}\n\n{{sessions}}`
-        : template;
-    return body
+    const api = apiReach ? bossApiInstructions(apiReach, projectId) : "";
+    // An edited prompt without a placeholder still carries what it stands for.
+    const missing = Object.entries({ api, sessions }).flatMap(([name, text]) =>
+      text && !template.includes(`{{${name}}}`) ? [`{{${name}}}`] : [],
+    );
+    return [template, ...missing]
+      .join("\n\n")
+      .replaceAll("{{api}}", () => api)
       .replaceAll("{{project}}", () => project)
       .replaceAll("{{sessions}}", () => sessions);
   }
