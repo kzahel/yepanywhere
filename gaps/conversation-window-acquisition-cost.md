@@ -62,3 +62,14 @@ Keep native storage authoritative and derived SQL state in YA app data.
 
 Found 2026-11-14 while implementing the requested v0 conversation API basics;
 index and performance work was explicitly deferred for a holistic follow-up.
+
+2026-12-25 — Over the 8 MiB window budget, v0 now strips excluded bodies
+from up to 32 MiB of saved history before cutting prose. In a busy-host
+review probe with 8,000 records totaling 36 MB, that synchronous selection
+took 590–800 ms versus 19–29 ms with reduction disabled. Include event-loop
+delay during repeated reads in the checks above. A first acquisition that
+outlives the eight-second request can now stay available for a retry for
+30 seconds, with at most four such sessions. Check cancellation at eviction
+and expiry as well as ordinary disconnect.
+
+Contributing-model: 6.3-Astra
