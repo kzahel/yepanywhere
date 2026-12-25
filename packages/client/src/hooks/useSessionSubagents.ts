@@ -130,6 +130,7 @@ function createdSubagent(
   relationship: CreatedSessionRelationship | undefined,
   basePath: string,
   underBoss: boolean,
+  member: ProjectBossMember | undefined,
 ): SessionSubagent | undefined {
   const projectId =
     record?.projectId ?? process?.projectId ?? relationship?.projectId;
@@ -145,25 +146,24 @@ function createdSubagent(
   const activity = useRecordState
     ? (record?.activity ?? process?.state)
     : process?.state;
-  const pendingInputType = owned
-    ? activity === "waiting-input"
-      ? (record?.pendingInputType ?? "tool-approval")
-      : useRecordState
-        ? record?.pendingInputType
-        : undefined
-    : undefined;
+  const pendingInputType =
+    owned && !member?.done
+      ? activity === "waiting-input"
+        ? (record?.pendingInputType ?? "tool-approval")
+        : useRecordState
+          ? record?.pendingInputType
+          : undefined
+      : undefined;
   const liveness = process?.liveness;
   const retention = liveness?.providerRetention;
   const useLivePhase =
     livePhase !== undefined && livePhase.observedAt >= (processObservedAt ?? 0);
-  // A boss knows the worker's process state, not whether its external
-  // jobs have finished. An idle worker can still have an armed wake.
-  let status: CreatedSessionStatus = underBoss
-    ? owned && activity !== "terminated"
-      ? "idle"
-      : "stopped"
-    : "finished";
-  if (owned) {
+  // A missing process may have been reaped while idle. Only the roster
+  // knows if this worker was explicitly ended, even across a stale process list.
+  let status: CreatedSessionStatus = underBoss ? "idle" : "finished";
+  if (member?.done) {
+    status = "done";
+  } else if (owned && activity !== "terminated") {
     if (pendingInputType) {
       status = "waiting-input";
     } else if (useLivePhase && livePhase.phase) {
@@ -210,6 +210,7 @@ function createdSubagent(
     model: process?.model ?? record?.model,
     updatedAt,
     pendingInputType,
+    bossPending: member?.pending,
     status,
     unread: record?.hasUnread === true,
   };
@@ -314,13 +315,9 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     isLimited ? "" : sessionId,
     isLimited ? EMPTY_IDS : relationshipIds,
   );
-  const bossPending = useMemo(
+  const members = useMemo(
     () =>
-      new Set(
-        underBoss?.members.flatMap(({ sessionId: id, pending }) =>
-          pending ? [id] : [],
-        ),
-      ),
+      new Map(underBoss?.members.map((member) => [member.sessionId, member])),
     [underBoss],
   );
   const children = useMemo(() => {
@@ -396,13 +393,9 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
           relationships.get(id),
           basePath,
           Boolean(underBoss),
+          members.get(id),
         );
-        if (row)
-          created.push(
-            bossPending.has(id) && row.kind === "created_session"
-              ? { ...row, bossPending: true }
-              : row,
-          );
+        if (row) created.push(row);
       }
       return {
         created,
@@ -420,7 +413,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       children,
       livePhaseById,
       relationships,
-      bossPending,
+      members,
       underBoss,
       basePath,
       sessionId,
@@ -444,9 +437,16 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       ),
     );
     return {
-      groups: groupSessionSubagents([...created, ...nativeRows]),
+      groups: groupSessionSubagents(
+        underBoss ? created : [...created, ...nativeRows],
+      ),
+      // Native children have their own outcomes and are never boss members.
+      nativeGroups:
+        underBoss && nativeRows.length
+          ? groupSessionSubagents(nativeRows)
+          : undefined,
       /** The native children with a row that says they are running. */
       runningChildren: nativeChildren.filter(({ id }) => running.has(id)),
     };
-  }, [created, nativeChildren, nativeRows]);
+  }, [created, nativeChildren, nativeRows, underBoss]);
 }

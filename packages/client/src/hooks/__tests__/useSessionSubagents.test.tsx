@@ -280,8 +280,8 @@ describe("useSessionSubagents", () => {
     await settle();
     const { active, inactive } = result.current.groups;
     expect(result.current.groups).toMatchObject({
-      idleCount: 1,
-      stoppedCount: 1,
+      idleCount: 2,
+      done: [],
       finishedCount: 0,
     });
     expect(inactive).toContainEqual(
@@ -290,6 +290,39 @@ describe("useSessionSubagents", () => {
     expect(new Set([...active, ...inactive].map(({ id }) => id))).toEqual(
       new Set(["added", "created"]),
     );
+  });
+
+  it("uses explicit Done until the roster reopens a worker and keeps native children separate", async () => {
+    provideProcesses(proc("added", { state: "waiting-input" }));
+    const member = {
+      projectId: PROJECT,
+      sessionId: "added",
+      sessionProjectId: OTHER,
+    };
+    const input = (done?: true): SessionSubagentsOptions => ({
+      ...props,
+      underBoss: { members: [{ ...member, done }], elsewhere: new Set() },
+      providerChildrenFromSession: [
+        { ...native("survey", -3000), status: "failed" },
+      ],
+    });
+    const { result, rerender } = renderHook(useSessionSubagents, {
+      initialProps: input(true),
+    });
+    await settle();
+    expect(result.current.groups).toMatchObject({
+      done: [{ id: "added", status: "done" }],
+      active: [],
+      inactive: [],
+      approvalCount: 0,
+    });
+    expect(result.current.nativeGroups?.failedCount).toBe(1);
+    rerender(input());
+    expect(result.current.groups).toMatchObject({
+      done: [],
+      active: [{ id: "added", status: "waiting-input" }],
+      approvalCount: 1,
+    });
   });
 
   it("expires native activity on its deadline and honors explicit empty live child inventories", async () => {
@@ -469,7 +502,7 @@ describe("useSessionSubagents", () => {
     expect(result.current.groups.inactive[0]).toMatchObject({
       title: "Current roster title",
       provider: "codex",
-      status: "stopped",
+      status: "idle",
     });
     act(() => publish(row("older", { title: "First prompt" })));
     expect(result.current.groups.inactive[0]?.title).toBe(

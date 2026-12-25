@@ -70,7 +70,7 @@ function SessionRails(props: ComposerRailsProps) {
         : undefined,
     [bosses, isBoss, members, projectId, removed],
   );
-  const { groups, runningChildren } = useSessionSubagents({
+  const { groups, nativeGroups, runningChildren } = useSessionSubagents({
     underBoss,
     basePath,
     processId,
@@ -88,6 +88,7 @@ function SessionRails(props: ComposerRailsProps) {
         ownsProcess={Boolean(processId)}
         runningChildren={runningChildren}
       />
+      {nativeGroups && <ComposerSubagentsBar groups={nativeGroups} />}
       <ComposerSubagentsBar
         groups={groups}
         isBoss={isBoss}

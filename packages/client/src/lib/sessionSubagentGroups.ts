@@ -7,7 +7,7 @@ export type CreatedSessionStatus =
   | "waiting-input"
   | "background"
   | "idle"
-  | "stopped"
+  | "done"
   | "finished";
 
 interface SubagentDetails {
@@ -48,7 +48,8 @@ export interface SessionSubagentGroups {
   failedCount: number;
   interruptedCount: number;
   idleCount: number;
-  stoppedCount: number;
+  /** Explicitly ended boss members, kept apart from idle workers. */
+  done: SessionSubagent[];
   /** Ended rows that neither failed nor were interrupted. */
   finishedCount: number;
 }
@@ -72,7 +73,7 @@ export function groupSessionSubagents(
     failedCount: 0,
     interruptedCount: 0,
     idleCount: 0,
-    stoppedCount: 0,
+    done: [],
     finishedCount: 0,
   };
   for (const row of rows) {
@@ -81,9 +82,9 @@ export function groupSessionSubagents(
       case "idle":
         groups.idleCount++;
         break;
-      case "stopped":
-        groups.stoppedCount++;
-        break;
+      case "done":
+        groups.done.push(row);
+        continue;
       case "failed":
         groups.failedCount++;
         break;
@@ -106,6 +107,7 @@ export function groupSessionSubagents(
       Number(Boolean(b.pendingInputType)) -
         Number(Boolean(a.pendingInputType)) || laterFirst(a, b),
   );
+  groups.done.sort(laterFirst);
   groups.inactive.sort(
     (a, b) =>
       Number(Boolean(b.unread)) - Number(Boolean(a.unread)) || laterFirst(a, b),
@@ -117,7 +119,7 @@ export interface SubagentCount {
   key:
     | "composerSubagentsActive"
     | "composerSubagentsIdle"
-    | "composerSubagentsStopped"
+    | "composerSubagentsDone"
     | "composerSubagentsFailed"
     | "composerSubagentsInterrupted"
     | "composerSubagentsFinished"
@@ -133,7 +135,7 @@ export function settledSubagentCounts(
     { key: "composerSubagentsFailed", count: groups.failedCount },
     { key: "composerSubagentsInterrupted", count: groups.interruptedCount },
     { key: "composerSubagentsIdle", count: groups.idleCount },
-    { key: "composerSubagentsStopped", count: groups.stoppedCount },
+    { key: "composerSubagentsDone", count: groups.done.length },
     { key: "composerSubagentsFinished", count: groups.finishedCount },
   ];
   return counts.filter(({ count }) => count > 0);
@@ -142,6 +144,7 @@ export function settledSubagentCounts(
 /** The collapsed header; unread shows there only once nothing is active. */
 export function subagentHeaderCounts(
   groups: SessionSubagentGroups,
+  isBoss = false,
 ): SubagentCount[] {
   const settled = settledSubagentCounts(groups);
   if (groups.active.length)
@@ -149,7 +152,7 @@ export function subagentHeaderCounts(
       { key: "composerSubagentsActive", count: groups.active.length },
       ...settled,
     ];
-  return groups.unreadInactiveCount
+  return groups.unreadInactiveCount && !isBoss
     ? [
         ...settled,
         { key: "composerSubagentsUnread", count: groups.unreadInactiveCount },

@@ -37,7 +37,13 @@ export const ComposerSubagentsBar = memo(function ComposerSubagentsBar({
   isBoss = false,
   footer,
 }: SubagentsBarProps) {
-  if (!groups.active.length && !groups.inactive.length && !footer) return null;
+  if (
+    !groups.active.length &&
+    !groups.inactive.length &&
+    !groups.done.length &&
+    !footer
+  )
+    return null;
   return (
     <SubagentsDisclosure groups={groups} isBoss={isBoss} footer={footer} />
   );
@@ -64,15 +70,13 @@ function Chevron({ expanded }: { expanded: boolean }) {
 }
 
 function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
-  const { active, inactive, approvalCount, unreadInactiveCount } = groups;
+  const { active, inactive, done, approvalCount, unreadInactiveCount } = groups;
   const { t } = useI18n();
   useMinuteNow();
   const [expanded, setExpanded] = useState(false);
-  const [showFinished, setShowFinished] = useState(false);
   const detailsId = useId();
-  const finishedId = useId();
   const running = active.length > 0;
-  const total = active.length + inactive.length;
+  const total = active.length + inactive.length + done.length;
   const single = total === 1 && !isBoss ? active[0] : undefined;
   const title = single?.title ?? t("composerSubagent");
   // An approval has its own badge; the mark alone carries any other status.
@@ -122,7 +126,7 @@ function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
           ) : (
             <span className={styles.truncate}>
               {total
-                ? countText(subagentHeaderCounts(groups))
+                ? countText(subagentHeaderCounts(groups, isBoss))
                 : t("projectBossRailEmpty")}
             </span>
           )}
@@ -151,45 +155,65 @@ function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
       >
         {expanded && (
           <WorkerSessionMenus>
-            {running ? (
-              <>
-                <SubagentRows rows={active} />
-                {inactive.length > 0 && (
-                  <>
-                    <ButtonBase
-                      className={styles.finishedToggle}
-                      aria-expanded={showFinished}
-                      aria-controls={finishedId}
-                      onClick={() => setShowFinished((open) => !open)}
-                    >
-                      <Chevron expanded={showFinished} />
-                      {unreadInactiveCount
-                        ? t("composerSubagentsFinishedDisclosure", {
-                            finished: settledLabel,
-                            unread: t("composerSubagentsUnread", {
-                              count: unreadInactiveCount,
-                            }),
-                          })
-                        : settledLabel}
-                    </ButtonBase>
-                    <div
-                      id={finishedId}
-                      className={styles.finishedRows}
-                      hidden={!showFinished}
-                    >
-                      {showFinished && <SubagentRows rows={inactive} />}
-                    </div>
-                  </>
-                )}
-              </>
-            ) : (
-              <SubagentRows rows={inactive} />
+            {running && <SubagentRows rows={active} />}
+            {inactive.length > 0 &&
+              (isBoss || !running ? (
+                <SubagentRows rows={inactive} />
+              ) : (
+                <CollapsedRows
+                  rows={inactive}
+                  label={
+                    unreadInactiveCount
+                      ? t("composerSubagentsFinishedDisclosure", {
+                          finished: settledLabel,
+                          unread: t("composerSubagentsUnread", {
+                            count: unreadInactiveCount,
+                          }),
+                        })
+                      : settledLabel
+                  }
+                />
+              ))}
+            {done.length > 0 && (
+              <CollapsedRows
+                rows={done}
+                label={t("composerWorkersDoneDisclosure", {
+                  count: done.length,
+                })}
+              />
             )}
           </WorkerSessionMenus>
         )}
         {expanded && footer}
       </div>
     </div>
+  );
+}
+
+function CollapsedRows({
+  rows,
+  label,
+}: {
+  rows: SessionSubagent[];
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <ButtonBase
+        className={styles.finishedToggle}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Chevron expanded={open} />
+        {label}
+      </ButtonBase>
+      <div id={id} className={styles.finishedRows} hidden={!open}>
+        {open && <SubagentRows rows={rows} />}
+      </div>
+    </>
   );
 }
 
@@ -220,13 +244,13 @@ const STATUS_LABELS = {
   waiting: "sessionProviderPhaseWaiting",
   background: "sessionProviderPhaseBackground",
   idle: "agentsIdle",
-  stopped: "agentsStopped",
+  done: "composerWorkerDone",
   ...PROVIDER_CHILD_STATUS_LABELS,
 } as const;
 
 const isSettled = ({ status }: SessionSubagent) =>
   status === "idle" ||
-  status === "stopped" ||
+  status === "done" ||
   status === "completed" ||
   status === "failed" ||
   status === "interrupted" ||
@@ -242,7 +266,7 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
       : t("composerSubagentApproval")
     : row.status === "finished" && row.unread
       ? t("composerSubagentUnread")
-      : (row.status === "idle" || row.status === "stopped") && row.unread
+      : (row.status === "idle" || row.status === "done") && row.unread
         ? t("composerWorkerUnread", { status: t(STATUS_LABELS[row.status]) })
         : t(STATUS_LABELS[row.status]);
 

@@ -228,14 +228,57 @@ describe("ComposerSubagentsBar", () => {
     ).toBeNull();
   });
 
-  it.each(["idle", "stopped"] as const)(
-    "names unread %s workers on their link",
-    (status) => {
-      renderRail({ ...v0, status, unread: true });
-      fireEvent.click(screen.getByRole("button"));
+  it.each([true, false])(
+    "keeps idle workers visible and Done collapsed (active: %s)",
+    (active) => {
+      const groups = groupSessionSubagents([
+        ...(active ? [v0] : []),
+        {
+          ...v0,
+          id: "idle",
+          title: "Waiting on jobs",
+          status: "idle",
+          unread: true,
+        },
+        {
+          ...v0,
+          id: "done",
+          title: "Check results",
+          status: "done",
+          unread: true,
+        },
+      ]);
+      render(
+        <MemoryRouter>
+          <I18nProvider>
+            <ComposerSubagentsBar groups={groups} isBoss />
+          </I18nProvider>
+        </MemoryRouter>,
+      );
+      const rail = screen.getByRole("button", {
+        name: active
+          ? "Boss of 1 active · 1 idle · 1 done"
+          : "Boss of 1 idle · 1 done",
+      });
+      fireEvent.click(rail);
       expect(
-        screen.getByRole("link", { name: /^Review cache race.*unread/ }),
+        screen.getByRole("link", { name: /^Waiting on jobs.*unread/ }),
       ).toBeTruthy();
+      expect(screen.queryByText("Check results")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Done (1)" }));
+      const done = screen.getByRole("link", {
+        name: /^Check results.*Done.*unread/,
+      });
+      const row = within(done.closest("li")!);
+      expect(
+        row
+          .getByRole("link", { name: "Open Check results in new tab" })
+          .getAttribute("target"),
+      ).toBe("_blank");
+      expect(row.getByRole("button", { name: "Session options" })).toBeTruthy();
+      fireEvent.click(rail);
+      fireEvent.click(rail);
+      expect(screen.queryByText("Check results")).toBeNull();
     },
   );
 
