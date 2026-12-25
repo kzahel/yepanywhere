@@ -61,6 +61,8 @@ it says works (graehl, 2026-12-25):
   own runtime from its installed path, quoted for the platform. A bare name on
   PATH is not enough, because shell profiles rebuild PATH.
 - With Agent session commands off, it has only the parts that read.
+- `ya-v0 roster` gives the boss the sessions under it as they are now, from
+  every project, including which wait for an approval or an answer.
 - With no connection it says so, gives the reason and the remedy for the boss to
   pass on, and tells it not to look for another way in: a session started
   without the caller's identity is not listed under it.
@@ -130,6 +132,10 @@ receipt says was used.
   through the API (whose receipts promise exact text), or to a message that
   begins with `/`, since a provider command must come first. It waits.
 - An edited prompt without `{{sessions}}` still gets the list after it.
+- The user's additions in the boss settings go at the end of the first prompt,
+  under "The user adds:", whether that prompt is edited or not. A prompt never
+  edited is stored as absent, so it follows changes to the default; additions
+  are the way to add to it without giving that up (graehl, 2026-12-25).
 
 A session's first message `/boss <prompt>` (or the same typed later) makes it
 the boss and sends `<prompt>`. In a project that has another boss the text is

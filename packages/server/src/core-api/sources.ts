@@ -52,6 +52,8 @@ export interface CoreApiSources {
     sessionId: string,
     patch: SessionMetadataPatch,
   ): Promise<void>;
+  /** The sessions under this boss; refuses a session that is not one. */
+  sessionsUnderBoss?(bossId: string): string[];
   setSessionBoss?(
     sessionId: string,
     bossId: string,

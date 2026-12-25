@@ -440,6 +440,16 @@ it("uses an edited prompt and still names the sessions", async () => {
   expect(note).toContain("session a");
 });
 
+it("lists the sessions under a boss, whatever project they run in", async () => {
+  await bosses.makeBoss("boss");
+  await bosses.addMember("a", project);
+  await bosses.addMember("lib-x", project);
+  expect(new Set(bosses.sessionsUnder("boss"))).toEqual(
+    new Set(["a", "lib-x"]),
+  );
+  expect(() => bosses.sessionsUnder("a")).toThrow(/Only a project's boss/);
+});
+
 it("tells a boss only what works for its session", async () => {
   await bosses.makeBoss("boss");
   const works = send("boss", "go");
@@ -454,6 +464,10 @@ it("tells a boss only what works for its session", async () => {
   settings = { enabled: true, messagePrefix: "" };
   bosses.compacted("boss");
   expect(send("boss", "go")).not.toContain("Start the text of every");
+  settings = { enabled: true, promptAddition: "Lead {{project}} in haiku.\n" };
+  bosses.compacted("boss");
+  const added = splitProjectBossNote(send("boss", "go")).note;
+  expect(added).toMatch(/The user adds:\nLead (?!\{).* in haiku\.$/);
 
   reach = "permission-mode";
   bosses.compacted("boss");

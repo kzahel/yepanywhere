@@ -44,6 +44,8 @@ export interface ProjectBossSettings {
   enabled: boolean;
   /** Edited prompts; an absent key uses the default text. */
   prompts?: Partial<Record<ProjectBossPromptKey, string>>;
+  /** The user's own instructions, after the start prompt, edited or not. */
+  promptAddition?: string;
   /** What a new boss starts with; absent opens the New Session form instead. */
   launch?: NewSessionDefaults;
   /** What a session the boss starts gets where the boss names no choice. */

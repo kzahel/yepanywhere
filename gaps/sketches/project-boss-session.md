@@ -38,10 +38,9 @@ In proposed order:
    answers for the user.
 5. **A direct line.** Address a worker from the boss's composer (`@worker …`),
    skipping the boss's turn and leaving it a note.
-6. **The boss cannot ask for its roster.** It has what YA sent and `ya-v0
-   sessions`. One v0 call would return the sessions under it with their state.
-   What one session is about is built:
-   [conversation file](../../topics/http-api-v0.md#session-scope).
+6. **Built: the boss asks for its roster** with
+   [`ya-v0 roster`](../../topics/http-api-v0.md), and reads what one session is
+   about in its [conversation file](../../topics/http-api-v0.md#session-scope).
 
 Workers that edit in parallel need
 [a worktree target at creation](../v0-create-session-worktree-target.md).

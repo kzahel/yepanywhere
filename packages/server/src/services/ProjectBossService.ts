@@ -178,11 +178,7 @@ export class ProjectBossService {
 
   /** Before a prompt that lists a project's sessions is composed. */
   private learnMembers(projectId: UrlProjectId): Promise<void> {
-    return this.learn(
-      [...this.relations().members].flatMap(([id, project]) =>
-        project === projectId ? [id] : [],
-      ),
-    );
+    return this.learn(this.membersOf(projectId));
   }
 
   private title(sessionId: string): string | undefined {
@@ -294,6 +290,24 @@ export class ProjectBossService {
       this.enabled &&
       this.isBoss(sessionId) &&
       !this.deps.metadata.getMetadata(sessionId)?.isArchived
+    );
+  }
+
+  /** The sessions under a boss, from every project. */
+  sessionsUnder(bossId: string): string[] {
+    const projectId =
+      this.deps.metadata.getMetadata(bossId)?.projectBoss?.projectId;
+    if (!projectId || !this.leads(bossId))
+      throw new ProjectBossError(
+        403,
+        "Only a project's boss session has sessions under it",
+      );
+    return this.membersOf(projectId);
+  }
+
+  private membersOf(projectId: UrlProjectId): string[] {
+    return [...this.relations().members].flatMap(([id, project]) =>
+      project === projectId ? [id] : [],
     );
   }
 
@@ -669,9 +683,7 @@ export class ProjectBossService {
     const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     const project = relation?.projectId ?? projectId;
     if (pending.start) {
-      const listed = [...this.relations().members].flatMap(([id, of]) =>
-        of === project ? [id] : [],
-      );
+      const listed = this.membersOf(project);
       this.refreshCopies(listed);
       return this.prompt("start", project, listed, apiReach());
     }
@@ -714,7 +726,13 @@ export class ProjectBossService {
     const missing = Object.entries({ api, sessions }).flatMap(([name, text]) =>
       text && !template.includes(`{{${name}}}`) ? [`{{${name}}}`] : [],
     );
-    return [template, ...missing]
+    const addition =
+      key === "start" ? this.deps.settings()?.promptAddition?.trim() : "";
+    return [
+      template,
+      ...missing,
+      ...(addition ? [`The user adds:\n${addition}`] : []),
+    ]
       .join("\n\n")
       .replaceAll("{{api}}", () => api)
       .replaceAll("{{project}}", () => project)

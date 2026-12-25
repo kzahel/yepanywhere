@@ -47,7 +47,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-25.2";
+export const API_REVISION = "2026-12-25.3";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -77,6 +77,12 @@ export const pageQuery = paginationQuery.extend({
     .optional()
     .describe(
       "Exact session label after trimming and lowercasing. Requires capabilities.sessionLabelFilter === true. Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit. Supported only on session lists.",
+    ),
+  boss: z
+    .literal("caller")
+    .optional()
+    .describe(
+      "Only the sessions under the calling project boss, from every project. Requires capabilities.sessionBossFilter === true and the boss's own launch credential; others get 403 forbidden. Supported only on session lists.",
     ),
 });
 export type PageQuery = z.infer<typeof pageQuery>;
@@ -296,6 +302,10 @@ const capabilitiesSchema = z.object({
     .boolean()
     .optional()
     .describe("Require true before passing the label query to sessions."),
+  sessionBossFilter: z
+    .boolean()
+    .optional()
+    .describe("Require true before passing boss=caller to sessions."),
 });
 export const accessSchema = z.object({
   principal: principalSchema,
@@ -673,7 +683,7 @@ export const operationDocumentation: Record<
   sessions: {
     summary: "Find session summaries",
     description:
-      "Filter summaries by projectId and exact label (trimmed and lowercased). Require capabilities.sessionLabelFilter === true before passing ?label=. Older targets may ignore it. Grants, creator access and hidden projects apply before pagination. Newest updatedAt first, then id. Ambiguous cross-project ids are omitted.",
+      "Filter summaries by projectId and exact label. Require capabilities.sessionLabelFilter === true before passing ?label=. Older targets may ignore it. ?boss=caller lists a project boss's sessions. Grants, creator access and hidden projects apply before pagination. Newest updatedAt first, then id. Ambiguous cross-project ids are omitted.",
     example:
       "/v0/servers/{serverId}/sessions?projectId={projectId}&label=triage&limit=1",
   },

@@ -480,6 +480,52 @@ test("scope names a session's conversation file, and new can leave the provider 
   }
 });
 
+test("roster lists the sessions under a boss, and never an older server's unfiltered list", async () => {
+  for (const supported of [true, false]) {
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      requests.push(req.url);
+      res.setHeader("Content-Type", "application/json");
+      const second = req.url.includes("cursor=100");
+      res.end(
+        JSON.stringify(
+          req.url.endsWith("/capabilities")
+            ? { sessionBossFilter: supported || undefined }
+            : {
+                items: [
+                  {
+                    id: second ? "s2" : "s1",
+                    state: "waiting-input",
+                    provider: "codex",
+                    title: "Fix it",
+                  },
+                ],
+                nextCursor: second ? null : "100",
+              },
+        ),
+      );
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}`;
+      const roster = await runCliProc(["--url", url, "--text", "roster"], {});
+      if (supported) {
+        assert.equal(roster.status, EXIT_SUCCESS, roster.stderr);
+        assert.equal(
+          roster.stdout,
+          "s1\twaiting-input\tcodex\tFix it\ns2\twaiting-input\tcodex\tFix it\n",
+        );
+        assert.match(requests[1], /sessions\?boss=caller&limit=100$/);
+      } else {
+        assert.notEqual(roster.status, EXIT_SUCCESS);
+        assert.equal(requests.length, 1);
+      }
+    } finally {
+      server.close();
+    }
+  }
+});
+
 function createUsageServer() {
   const requests = [];
   const server = http.createServer((req, res) => {

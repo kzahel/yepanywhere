@@ -206,6 +206,24 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await expect.poll(savedPrefix).toBe("For the user:");
     await expect(prefix).toHaveValue("For the user:");
 
+    const addition = page.getByLabel("Your additions to the boss prompt");
+    await expect(addition).toHaveValue("");
+    await addition.pressSequentially("Answer in haiku.");
+    await expect(addition).toHaveValue("Answer in haiku.");
+    await page
+      .locator("form")
+      .filter({ has: addition })
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+    await expect
+      .poll(
+        async () => (await request("GET", "/settings")).settings.projectBoss,
+      )
+      .toMatchObject({ promptAddition: "Answer in haiku." });
+    await capture(page, "text-settings", () =>
+      prefix.evaluate((element) => element.scrollIntoView({ block: "start" })),
+    );
+
     // What is typed while an earlier save is on its way stays typed.
     let answer!: () => void;
     const settingsHeld = new Promise<void>((done) => {

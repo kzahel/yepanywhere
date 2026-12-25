@@ -824,6 +824,9 @@ Commands:
   scope <sessionId>
       Bring a session's readable conversation file up to date and print its
       path, with the user's first and latest messages and the transcript path.
+  roster
+      For a project's boss session: list the sessions under it, from every
+      project, with their state.
   adopt <sessionId>
       For a project's boss session: put a session under it.
   release <sessionId>
@@ -1256,6 +1259,35 @@ export async function runCli(argv, env = process.env) {
         pathname: `${base}/sessions/${encode(sessionId)}/scope`,
       });
       emit(scope, formatScopeText(scope));
+      return EXIT_SUCCESS;
+    }
+
+    case "roster": {
+      // An older server ignores the filter and would list every session.
+      const capabilities = await apiJson(conn, {
+        pathname: `${base}/capabilities`,
+      });
+      if (!capabilities.sessionBossFilter) {
+        throw new CliError(
+          "unsupported",
+          "This server cannot list the sessions under a boss; it needs an update or a restart",
+          EXIT_NOT_FOUND_OR_DENIED,
+        );
+      }
+      let cursor;
+      do {
+        const data = await apiJson(conn, {
+          pathname: `${base}/sessions`,
+          query: { boss: "caller", limit: 100, cursor },
+        });
+        for (const item of data.items ?? []) {
+          emit(
+            item,
+            `${item.id}\t${item.state ?? ""}\t${item.provider ?? ""}\t${item.title ?? ""}`,
+          );
+        }
+        cursor = data.nextCursor ?? undefined;
+      } while (cursor);
       return EXIT_SUCCESS;
     }
 

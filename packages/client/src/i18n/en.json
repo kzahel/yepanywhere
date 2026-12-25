@@ -1984,6 +1984,8 @@
   "projectBossPrefixTitle": "How a boss's messages start",
   "projectBossPrefixDescription": "The boss is told to start each follow-up it sends to another session with this, so the session knows it is not you writing. Leave it empty to let the boss write as you.",
   "projectBossPrefixNone": "Nothing: the boss writes as you",
+  "projectBossAdditionTitle": "Your additions to the boss prompt",
+  "projectBossAdditionDescription": "Added to the end of the prompt a boss gets on becoming boss and after compaction. The prompts below stay on their defaults, so they keep up with Yep Anywhere.",
   "projectBossPromptsTitle": "What the boss is told",
   "projectBossPromptsDescription": "Sent with your next message to the boss. Making a boss sends one right away, and adding sessions sends one shortly after. {{project}}, {{sessions}} and {{api}} (how it reaches other sessions) are filled in.",
   "projectBossPromptStart": "On becoming boss, and again after compaction",

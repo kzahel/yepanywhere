@@ -426,6 +426,14 @@ export function parseProjectBossSettings(
       parsed.prompts = { ...parsed.prompts, [key]: prompt };
   }
 
+  const addition = input.promptAddition ?? "";
+  if (
+    typeof addition !== "string" ||
+    addition.length > MAX_PROJECT_BOSS_PROMPT_LENGTH
+  )
+    return null;
+  if (addition.trim()) parsed.promptAddition = addition;
+
   for (const key of ["launch", "workers"] as const) {
     if (input[key] === undefined || input[key] === null) continue;
     const choices = parseNewSessionDefaults(input[key]);

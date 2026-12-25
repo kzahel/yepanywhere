@@ -113,10 +113,21 @@ function parseCommonQuery(
   if (!parsed.success)
     throw new CoreApiError(
       "invalid_request",
-      "Invalid pagination, projectId or label",
+      "Invalid pagination, projectId, label or boss",
       400,
     );
   return parsed.data;
+}
+
+/** Those with the asked label, newest first. */
+function listedSessions(items: ApiSession[], { label }: PageQuery) {
+  return items
+    .filter((item) => label === undefined || item.labels?.includes(label))
+    .sort(
+      (a, b) =>
+        (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
+        a.id.localeCompare(b.id),
+    );
 }
 
 /** Local contract dispatcher, without provider-registry or discovery ownership. */
@@ -333,12 +344,13 @@ export class CoreApi {
         404,
       );
     }
-    if (input.query?.label !== undefined && operation !== "sessions")
-      throw new CoreApiError(
-        "invalid_request",
-        "label is only supported for the session catalog",
-        400,
-      );
+    for (const filter of ["label", "boss"] as const)
+      if (input.query?.[filter] !== undefined && operation !== "sessions")
+        throw new CoreApiError(
+          "invalid_request",
+          `${filter} is only supported for the session catalog`,
+          400,
+        );
     if (isScheduleOperation(operation))
       return this.handleSchedule(operation, caller, input);
     const query = parseCommonQuery(operation, input.query);
@@ -427,7 +439,9 @@ export class CoreApi {
       case "conversation":
         return this.readConversation(caller, input);
       case "sessions":
-        return this.listSessions(caller, query, input.signal);
+        return query.boss
+          ? this.listSessionsUnderBoss(caller, input, query)
+          : this.listSessions(caller, query, input.signal);
       case "session":
         return this.readSession(caller, input, query);
     }
@@ -504,6 +518,7 @@ export class CoreApi {
       peerRouting: false,
       sessionLabels: true,
       sessionLabelFilter: true,
+      sessionBossFilter: this.sources.sessionsUnderBoss !== undefined,
       ...(this.sources.peerAuthentication?.()
         ? { peerAuthentication: "refresh-v1" as const }
         : {}),
@@ -780,13 +795,8 @@ export class CoreApi {
     backingStore?: ApiBackingStore,
   ) {
     const inspection = this.sources.sessionInspection?.(item.id);
-    const resuming = this.resumingSessionReceipt(caller, item.id);
-    const session =
-      resuming && (item.state === "idle" || item.state === "not-running")
-        ? { ...item, state: "launching" }
-        : item;
     return {
-      ...session,
+      ...this.currentSession(caller, item),
       ...(inspection ? sessionInspectionSchema.parse(inspection) : {}),
       ...(backingStore
         ? {
@@ -796,6 +806,46 @@ export class CoreApi {
             }),
           }
         : {}),
+    };
+  }
+
+  /** The session, or as launching while a resume of it is on its way. */
+  private currentSession(caller: ApiPrincipal, item: ApiSession): ApiSession {
+    return (item.state === "idle" || item.state === "not-running") &&
+      this.resumingSessionReceipt(caller, item.id)
+      ? { ...item, state: "launching" }
+      : item;
+  }
+
+  /** The calling boss's roster, which can cross projects. */
+  private async listSessionsUnderBoss(
+    caller: ApiPrincipal,
+    { launch, signal }: ApiReadInput,
+    query: PageQuery,
+  ) {
+    const bossId = caller.kind === "superuser" ? launch?.id : undefined;
+    if (!bossId || !this.sources.sessionsUnderBoss)
+      throw new CoreApiError(
+        "forbidden",
+        "Only a project's boss session has sessions under it",
+        403,
+      );
+    const allowed = sessionFilter(caller, query);
+    const under = await Promise.all(
+      this.sources
+        .sessionsUnderBoss(bossId)
+        .map(
+          async (id) =>
+            this.launchingSession(caller, id) ??
+            (await this.sources.session?.(id, signal))?.session,
+        ),
+    );
+    const items = under.flatMap((item) =>
+      item && allowed(item) ? [this.currentSession(caller, item)] : [],
+    );
+    return {
+      ...this.page(listedSessions(items, query), query),
+      catalog: await this.sources.sessionCatalog?.(signal),
     };
   }
 
@@ -815,14 +865,9 @@ export class CoreApi {
     const items = unambiguousSessions(result.items).filter(
       (session) => allowed(session) && !hidden?.has(session.projectId),
     );
-    const { label } = query;
-    const unique = [
-      ...new Map(items.map((item) => [item.id, item])).values(),
-    ].filter((item) => label === undefined || item.labels?.includes(label));
-    unique.sort(
-      (a, b) =>
-        (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
-        a.id.localeCompare(b.id),
+    const unique = listedSessions(
+      [...new Map(items.map((item) => [item.id, item])).values()],
+      query,
     );
     return { ...this.page(unique, query), catalog: result.catalog };
   }

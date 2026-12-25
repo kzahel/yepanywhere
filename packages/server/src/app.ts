@@ -159,7 +159,7 @@ import { createProjectBossRoutes } from "./routes/project-boss.js";
 import {
   apiLaunchDefaults,
   createProjectBossService,
-  sessionBossWrite,
+  sessionBossSources,
 } from "./services/project-boss-runtime.js";
 import { BangCommandService } from "./services/BangCommandService.js";
 import {
@@ -2113,7 +2113,7 @@ export function createApp(options: AppOptions): AppResult {
         bosses: projectBosses,
       }),
       conversationFiles,
-      ...(projectBosses && { setSessionBoss: sessionBossWrite(projectBosses) }),
+      ...(projectBosses && sessionBossSources(projectBosses)),
     },
   });
   const { scheduleRuntime } = localAgentApi;

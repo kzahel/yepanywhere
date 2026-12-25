@@ -79,7 +79,9 @@ async function exerciseConnectionInAskMode(context: TestContext) {
   expect(roster.members).toEqual([
     expect.objectContaining({ sessionId: other.sessionId }),
   ]);
-  adopted.next.finish("V0_AGY_ASK_DONE");
+  const listed = await run(adopted.next, "roster");
+  expect(listed.output).toContain(other.sessionId);
+  listed.next.finish("V0_AGY_ASK_DONE");
   // Its start waited for the turn, and names the command it can run.
   const start = await app.model.next();
   expect(JSON.stringify(start.body)).toContain("ya-v0.mjs");

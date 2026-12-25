@@ -56,7 +56,8 @@ export function bossApiInstructions(
     return `- This session has no connection to Yep Anywhere, so it cannot start other sessions, send them anything or see their state. Say so to the user first, with the remedy: ${FIXES[reach]}. Until then, read the files listed with each session, tell the user what you would send, and do not look for another way in: a session started that way is not listed under you.`;
   const lines = [
     `- You reach the project's other sessions with a command, written \`ya-v0\` below. It stands for \`${command}\`, which already has your access; write that out each time.${platform === "win32" ? " In PowerShell put `& ` in front of it." : ""} \`ya-v0 --help\` lists what it does. If a call is refused, tell the user why.`,
-    `- \`ya-v0 sessions --project ${projectId}\` lists the project's sessions with their state. \`ya-v0 scope ID\` brings a session's conversation file up to date and says where it is: call it when a file is not there yet or \`complete\` was false, and before you read a session again. Where there is no file, use \`ya-v0 read ID\`.`,
+    "- `ya-v0 roster` lists the sessions under you, from every project, with their state now. In state `waiting-input` a session has stopped for an approval or an answer: `ya-v0 requests ID` shows what it asks, for you to tell the user.",
+    `- \`ya-v0 sessions --project ${projectId}\` lists the project's sessions, under you or not. \`ya-v0 scope ID\` brings a session's conversation file up to date and says where it is: call it when a file is not there yet or \`complete\` was false, and before you read a session again. Where there is no file, use \`ya-v0 read ID\`.`,
   ];
   if (reach === "read-only")
     lines.push(

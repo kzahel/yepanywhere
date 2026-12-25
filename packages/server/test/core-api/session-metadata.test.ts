@@ -509,7 +509,7 @@ it("advertises the label filter and metadata contract and rejects label on other
     await f.app.request("/v0/servers/self/capabilities")
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-25.2",
+    revision: "2026-12-25.3",
     sessionLabelFilter: true,
     operations: expect.arrayContaining(["updateSessionMetadata"]),
   });
@@ -623,6 +623,34 @@ it("advertises the label filter and metadata contract and rejects label on other
   const result = await f.app.request(`${catalogPath}?label=%20TRIAGE%20`);
   expect(result.status).toBe(200);
   expect(await result.json()).toMatchObject({ items: [], nextCursor: null });
+});
+
+it("lists the sessions under the calling boss and nobody else's", async () => {
+  const f = await fixture();
+  const roster = () => f.app.request(`${catalogPath}?boss=caller`);
+  const supported = async () =>
+    (await (await f.app.request("/v0/servers/self/capabilities")).json())
+      .sessionBossFilter;
+  expect(await supported()).toBe(false);
+  f.sources.sessionsUnderBoss = (bossId) => {
+    if (bossId === "boss") return ["worker", "gone"];
+    throw new CoreApiError("forbidden", "Not a boss", 403);
+  };
+  expect(await supported()).toBe(true);
+  await expectError(await roster(), 403, "forbidden");
+  f.launch({ id: "other", launchId: "launch-1" });
+  await expectError(await roster(), 403, "forbidden");
+  // Reading needs no session commands.
+  f.launch({ id: "boss", launchId: "launch-1" });
+  const listed = await (await roster()).json();
+  expect(listed).toMatchObject({ nextCursor: null });
+  expect(listed.items).toHaveLength(1);
+  expect(listed.items[0]).toMatchObject({ id: "worker", state: "not-running" });
+  await expectError(
+    await f.app.request(`${workerPath}?boss=caller`),
+    400,
+    "invalid_request",
+  );
 });
 
 it("lets only a launched local session put a session under itself", async () => {

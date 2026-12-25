@@ -9,7 +9,7 @@ import type { ApiSession } from "../core-api/contracts.js";
 import { CoreApiError } from "../core-api/errors.js";
 import { apiSessionState } from "../core-api/owned-sessions.js";
 import type { LaunchDefaults } from "../core-api/launch-resolution.js";
-import type { CoreApi } from "../core-api/service.js";
+import type { CoreApi, CoreApiSources } from "../core-api/service.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { deferSessionInput } from "../routes/session-input-admission.js";
 import type { UserMessage } from "../sdk/types.js";
@@ -59,22 +59,33 @@ export function apiLaunchDefaults(deps: {
   });
 }
 
-/** The v0 write by which a boss puts a session under itself, or lets it go. */
-export function sessionBossWrite(bosses: ProjectBossService) {
-  return async (sessionId: string, bossId: string, under: boolean) => {
-    try {
-      await bosses.setByBoss(bossId, sessionId, under);
-    } catch (error) {
-      if (!(error instanceof ProjectBossError)) throw error;
-      const code = (
-        {
-          403: "forbidden",
-          404: "session_not_found",
-          409: "session_boss_conflict",
-        } as const
-      )[error.status];
-      throw new CoreApiError(code, error.message, error.status);
-    }
+/** The v0 operations on the sessions under the calling boss. */
+export function sessionBossSources(
+  bosses: ProjectBossService,
+): Required<Pick<CoreApiSources, "sessionsUnderBoss" | "setSessionBoss">> {
+  const refused = (error: unknown) => {
+    if (!(error instanceof ProjectBossError)) return error;
+    const code = (
+      {
+        403: "forbidden",
+        404: "session_not_found",
+        409: "session_boss_conflict",
+      } as const
+    )[error.status];
+    return new CoreApiError(code, error.message, error.status);
+  };
+  return {
+    sessionsUnderBoss(bossId) {
+      try {
+        return bosses.sessionsUnder(bossId);
+      } catch (error) {
+        throw refused(error);
+      }
+    },
+    setSessionBoss: (sessionId, bossId, under) =>
+      bosses.setByBoss(bossId, sessionId, under).catch((error: unknown) => {
+        throw refused(error);
+      }),
   };
 }
 

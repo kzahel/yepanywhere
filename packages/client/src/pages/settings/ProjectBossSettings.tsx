@@ -14,7 +14,7 @@ import {
   serverHasCapability,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
 import { Field, Select, Textarea, TextInput } from "../../components/ui/Field";
@@ -116,10 +116,34 @@ export function ProjectBossSettings() {
               }
               onChange={(workers) => void save({ workers })}
             />
-            <MessagePrefix
+            <TextSetting
+              title={t("projectBossPrefixTitle")}
+              description={t("projectBossPrefixDescription")}
               saved={boss.messagePrefix ?? DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX}
               onSave={(messagePrefix) => save({ messagePrefix })}
-            />
+            >
+              {(field) => (
+                <TextInput
+                  {...field}
+                  maxLength={MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH}
+                  placeholder={t("projectBossPrefixNone")}
+                />
+              )}
+            </TextSetting>
+            <TextSetting
+              title={t("projectBossAdditionTitle")}
+              description={t("projectBossAdditionDescription")}
+              saved={boss.promptAddition ?? ""}
+              onSave={(promptAddition) => save({ promptAddition })}
+            >
+              {(field) => (
+                <Textarea
+                  {...field}
+                  rows={4}
+                  maxLength={MAX_PROJECT_BOSS_PROMPT_LENGTH}
+                />
+              )}
+            </TextSetting>
             <Prompts
               saved={boss.prompts}
               onSave={(prompts) => save({ prompts })}
@@ -304,19 +328,29 @@ function LaunchChoices({
   );
 }
 
-function MessagePrefix({
+function TextSetting({
+  title,
+  description,
   saved,
   onSave,
+  children,
 }: {
+  title: string;
+  description: string;
   saved: string;
-  onSave: (prefix: string) => Promise<boolean>;
+  onSave: (text: string) => Promise<boolean>;
+  children: (field: {
+    "aria-label": string;
+    value: string;
+    onChange: (event: { target: { value: string } }) => void;
+  }) => ReactNode;
 }) {
   const { t } = useI18n();
   // Absent until edited, so another client's save shows here.
   const [edit, setEdit] = useState<string>();
   const [saving, setSaving] = useState(false);
   const text = edit ?? saved;
-  const dirty = text.trim() !== saved;
+  const dirty = text.trim() !== saved.trim();
   const save = async () => {
     setSaving(true);
     // What is typed during the save stays.
@@ -328,8 +362,8 @@ function MessagePrefix({
     <SettingsItem
       shared
       as="form"
-      label={t("projectBossPrefixTitle")}
-      description={t("projectBossPrefixDescription")}
+      label={title}
+      description={description}
       layout="custom"
       className={styles.stacked}
       containerProps={{
@@ -340,16 +374,14 @@ function MessagePrefix({
       }}
     >
       <div className={rowsStyles.itemInfo} data-settings-info>
-        <strong>{t("projectBossPrefixTitle")}</strong>
-        <p>{t("projectBossPrefixDescription")}</p>
+        <strong>{title}</strong>
+        <p>{description}</p>
       </div>
-      <TextInput
-        aria-label={t("projectBossPrefixTitle")}
-        maxLength={MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH}
-        placeholder={t("projectBossPrefixNone")}
-        value={text}
-        onChange={({ target }) => setEdit(target.value)}
-      />
+      {children({
+        "aria-label": title,
+        value: text,
+        onChange: ({ target }) => setEdit(target.value),
+      })}
       <Button
         variant="primary"
         type="submit"

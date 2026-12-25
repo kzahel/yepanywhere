@@ -157,12 +157,14 @@ describe("Settings Routes", () => {
     await put({ enabled: true, prompts: { joined: "Look" } });
     await put({ workers: { provider: "codex" } });
     await put({ launch: { provider: "claude" } });
+    await put({ promptAddition: "Be brief." });
     await put({ messagePrefix: "" });
     await put({ prompts: null });
     const others = {
       enabled: true,
       workers: { provider: "codex" },
       launch: { provider: "claude" },
+      promptAddition: "Be brief.",
     };
     // Empty is a choice of its own, not the default.
     expect(settings.projectBoss).toEqual({ ...others, messagePrefix: "" });
@@ -173,6 +175,8 @@ describe("Settings Routes", () => {
     });
     await put({ messagePrefix: null });
     expect(settings.projectBoss).toEqual(others);
+    await put({ promptAddition: "" });
+    expect(settings.projectBoss).not.toHaveProperty("promptAddition");
   });
 
   it("rejects malformed media gallery patches without committing or notifying the runtime", async () => {
