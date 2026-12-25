@@ -89,7 +89,7 @@ function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
     counts.map(({ key, count }) => t(key, { count })).join(" · ");
   const settledLabel = countText(settledSubagentCounts(groups));
   return (
-    <div className={styles.bar}>
+    <div className={styles.bar} data-boss={isBoss || undefined}>
       <ButtonBase
         className={
           running ? styles.summary : `${styles.summary} ${styles.quiet}`

@@ -231,7 +231,7 @@
     max-width: 100%;
   }
 
-  .openInTab {
+  .bar:not([data-boss]) .openInTab {
     display: none;
   }
 }
