@@ -34,104 +34,48 @@ import {
   artifactTabUrl,
 } from "../lib/artifactPreview";
 import type { VoiceInputButtonRef } from "./VoiceInputButton";
-import { ViewerWindowActions } from "./ViewerWindowActions";
-import { ComposerMicAction } from "./ComposerMicAction";
 import { AppViewerToolbar } from "./AppViewerToolbar";
 import { LastViewIcon } from "./LastViewIcon";
-import { ProjectAppDirectServing } from "./ProjectAppDirectServing";
 import { ProjectAppIcon } from "./ProjectAppIcon";
 import { Banner } from "./ui/Banner";
-import { Button, ButtonBase, IconButton } from "./ui/Button";
-import { Checkbox } from "./ui/Checkbox";
+import { ButtonBase, IconButton } from "./ui/Button";
 import { confirmDialog } from "./ui/ConfirmDialog";
-import { Field, Textarea, TextInput } from "./ui/Field";
+import {
+  ProjectAppBarActions,
+  projectAppReloadMode,
+  ProjectAppWindowActions,
+} from "./ProjectAppBarActions";
+import {
+  ProjectAppControls,
+  ProjectAppShareControls,
+} from "./ProjectAppControls";
+import { ProjectAppAddressControls } from "./ProjectAppAddressControls";
+import { ProjectAppGlyph } from "./ProjectAppGlyph";
+import { ProjectAppLocationTrail } from "./ProjectAppLocationTrail";
 import actions from "./ViewerWindowActions.module.css";
 import styles from "./ProjectAppViewer.module.css";
 import { useI18n } from "../i18n";
+import {
+  ACCESS_QUERY,
+  appCommentText,
+  framePageLink,
+  locationCrumbs,
+  type ProjectAppFrameMessage,
+  type ProjectAppRepoLocation,
+  reportedPage,
+  reportedRepoLocation,
+} from "../lib/projectAppFrameLocation";
 import { redirectReachable, redirectView } from "../lib/projectAppRedirect";
 
 /** What an app's page posts to name the page its frame is showing. */
 const APP_LOCATION_MESSAGE = "yep-anywhere:app-location";
 /** YA's answer: whether the bar shows that page's whole path. */
 const APP_LOCATION_SHOWN_MESSAGE = "yep-anywhere:app-location-shown";
-/** The access query a view link carries; YA keeps it out of the bar. */
-const ACCESS_QUERY = "ya_access";
-
-function validProjectPath(path: string): boolean {
-  return (
-    path.length > 0 &&
-    path.length <= 8192 &&
-    !/^(?:[\\/]|[a-zA-Z]:)/.test(path) &&
-    Array.from(path).every(
-      (character) => character.charCodeAt(0) >= 32 && character !== "\\",
-    ) &&
-    !path.split("/").includes("..")
-  );
-}
-
-/** A path's directories as crumbs, each ending in "/", then its last segment. */
-function locationCrumbs(pathname: string) {
-  const segments = pathname.split("/").filter(Boolean);
-  return segments.map((segment, index) => {
-    const last = index === segments.length - 1;
-    const path = `/${segments.slice(0, index + 1).join("/")}`;
-    let label = segment;
-    try {
-      label = decodeURIComponent(segment);
-    } catch {
-      // A malformed escape shows as written.
-    }
-    return {
-      label,
-      path: last && !pathname.endsWith("/") ? path : `${path}/`,
-      current: last,
-    };
-  });
-}
-
-/**
- * The shown page under another host's link to the same app, keeping that
- * link's access. Only a host swap maps a page: when the link's entry differs
- * from the view's, the paths are not known to correspond, so the link stays
- * at its entry.
- */
-function framePageLink(link: string, viewUrl: string, page: URL | null) {
-  const target = new URL(link, window.location.href);
-  if (
-    !page ||
-    target.pathname !== new URL(viewUrl, window.location.href).pathname
-  )
-    return target.href;
-  const access = target.searchParams.get(ACCESS_QUERY);
-  target.pathname = page.pathname;
-  target.search = page.search;
-  if (access) target.searchParams.set(ACCESS_QUERY, access);
-  target.hash = page.hash;
-  return target.href;
-}
 
 /** While a project agent works, how often an open static app is checked. */
 const STATIC_WATCH_INTERVAL_MS = 2000;
 /** How long checks continue after the project's agents stop working. */
 const STATIC_WATCH_TAIL_MS = 20_000;
-
-function Glyph({ path }: { path: string }) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={path} />
-    </svg>
-  );
-}
 
 /** The same full-height app surface in a project's main pane or a session pane. */
 export function ProjectAppViewer({
@@ -182,10 +126,8 @@ export function ProjectAppViewer({
   const pathMenu = useSourceContextMenu(t, {
     menu: t("projectPathActions"),
   });
-  const [repoLocation, setRepoLocation] = useState<{
-    root: URL;
-    path: string;
-  } | null>(null);
+  const [repoLocation, setRepoLocation] =
+    useState<ProjectAppRepoLocation | null>(null);
   const copyPath = (path: string) => {
     void writeClipboardText(path).then((copied) =>
       toast?.showToast(
@@ -248,6 +190,7 @@ export function ProjectAppViewer({
   const [publicAccess, setPublicAccess] = useState<boolean>();
   const [autoStartChoice, setAutoStartChoice] = useState<boolean>();
   const [reload, setReload] = useState(0);
+  const reloadFrame = () => setReload((value) => value + 1);
   // The launch (view id) whose link was copied; a restart starts a new launch.
   const [copiedLaunch, setCopiedLaunch] = useState<string | null>(null);
   // The static app's change stamp when the frame loaded; a newer one means
@@ -387,62 +330,18 @@ export function ProjectAppViewer({
     const receive = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return;
       if (event.origin !== origin) return;
-      const data = event.data as {
-        type?: unknown;
-        href?: unknown;
-        projectRoot?: unknown;
-        projectPath?: unknown;
-        path?: unknown;
-        quote?: unknown;
-      } | null;
+      const data = event.data as ProjectAppFrameMessage | null;
       if (data?.type === "yep-anywhere:app-comment") {
-        if (
-          !commentRef.current ||
-          typeof data.path !== "string" ||
-          !validProjectPath(data.path)
-        )
-          return;
-        if (
-          data.quote !== undefined &&
-          (typeof data.quote !== "string" || data.quote.length > 100_000)
-        )
-          return;
-        const quote =
-          typeof data.quote === "string" && data.quote
-            ? `> ${data.quote.replace(/\n/g, "\n> ")}\n\n`
-            : "";
-        commentRef.current(`${data.path}\n\n${quote}`);
+        const text = appCommentText(data);
+        if (text !== null) commentRef.current?.(text);
         return;
       }
       if (data?.type !== APP_LOCATION_MESSAGE || typeof data.href !== "string")
         return;
-      let next: URL;
-      try {
-        next = new URL(data.href);
-      } catch {
-        return;
-      }
-      if (next.origin !== origin) return;
-      next.searchParams.delete(ACCESS_QUERY);
-      setFrameLocation(next);
-      if (
-        typeof data.projectRoot === "string" &&
-        typeof data.projectPath === "string" &&
-        validProjectPath(data.projectPath)
-      ) {
-        try {
-          const root = new URL(data.projectRoot, next);
-          if (
-            root.origin === origin &&
-            root.pathname.endsWith("/") &&
-            next.pathname.startsWith(root.pathname)
-          ) {
-            setRepoLocation({ root, path: data.projectPath });
-          } else setRepoLocation(null);
-        } catch {
-          setRepoLocation(null);
-        }
-      } else setRepoLocation(null);
+      const page = reportedPage(data.href, origin);
+      if (!page) return;
+      setFrameLocation(page);
+      setRepoLocation(reportedRepoLocation(data, page));
       frameRef.current?.contentWindow?.postMessage(
         { type: "yep-anywhere:app-comment-ready", enabled: canComment },
         origin,
@@ -534,8 +433,12 @@ export function ProjectAppViewer({
       "start",
       info?.mode === "live-preview" ? { mode: "live-preview" } : {},
     );
-    setReload((value) => value + 1);
+    reloadFrame();
   }
+  const openTarget = (next: ProjectAppTarget) => {
+    setTarget(next);
+    setSettings(false);
+  };
   const restartPress = useLongPress(() => void perform(restart));
   async function confirmRestart() {
     if (
@@ -578,18 +481,10 @@ export function ProjectAppViewer({
     }
     return framePageLink(base ?? view.url, view.url, frameLocation);
   };
-  // The file's command is what the next start runs; a changed one is flagged
-  // as needing a restart above.
   const declaredArgv =
     info?.declaration && "start" in info.declaration
       ? info.declaration.start.argv
       : undefined;
-  const command = (
-    declaredArgv ??
-    (declaration && "start" in declaration ? declaration.start.argv : undefined)
-  )?.join(" ");
-  const canEditCommand =
-    startCommandEditable && !!declaredArgv && !!info?.canExecute;
   const saveCommand = (expected: string[], draft: string) =>
     perform(async () => {
       const argv = draft.split("\n").filter((line) => line.length > 0);
@@ -611,6 +506,12 @@ export function ProjectAppViewer({
     shownStamp !== undefined;
   const stale =
     watching && info?.updatedAt !== undefined && info.updatedAt !== shownStamp;
+  const reloadMode = projectAppReloadMode({
+    watching,
+    stale,
+    autoReload,
+    reloadArmed,
+  });
   // Files change when something works on them, so readings follow that work:
   // while an agent in this project is mid-turn and briefly after, and when
   // the user returns to the page (perhaps from an editor). Otherwise the
@@ -685,7 +586,7 @@ export function ProjectAppViewer({
                 }
               }}
             >
-              <Glyph path="M15 5l-7 7 7 7" />
+              <ProjectAppGlyph path="M15 5l-7 7 7 7" />
             </IconButton>
           </div>
           <span className={styles.title}>
@@ -705,7 +606,7 @@ export function ProjectAppViewer({
                 );
                 // Home goes to the app's entry, not the page it is on.
                 shownPage.current = null;
-                setReload((value) => value + 1);
+                reloadFrame();
               }}
             >
               <ProjectAppIcon />
@@ -721,259 +622,64 @@ export function ProjectAppViewer({
                 <span className={styles.titleText}>{view.label}</span>
               </>
             )}
-            {crumbs.length > 0 && (
-              <nav
-                ref={crumbsRef}
-                className={styles.crumbs}
-                aria-label={t("projectAppLocation")}
-              >
-                {/* The container runs right to left so a long path clips at
-                    its start and keeps the current page visible. */}
-                <span className={styles.crumbTrail}>
-                  {crumbs.map((crumb) => (
-                    // biome-ignore lint/a11y/noStaticElementInteractions: Supplemental context action; the adjacent Path actions button provides keyboard access.
-                    <span
-                      key={crumb.path}
-                      onContextMenu={(event) => {
-                        if (event.shiftKey || !repoLocation) return;
-                        let path = repoLocation.path;
-                        if (!crumb.current) {
-                          try {
-                            path = decodeURIComponent(
-                              crumb.path.slice(
-                                repoLocation.root.pathname.length,
-                              ),
-                            );
-                          } catch {
-                            return;
-                          }
-                        }
-                        if (
-                          !crumb.path.startsWith(repoLocation.root.pathname) ||
-                          !validProjectPath(path)
-                        )
-                          return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        pathMenu.openAt(
-                          event.clientX,
-                          event.clientY,
-                          null,
-                          pathActions(path),
-                        );
-                      }}
-                    >
-                      <span className={styles.crumbSeparator}>/</span>
-                      {crumb.current ? (
-                        <span aria-current="page">{crumb.label}</span>
-                      ) : (
-                        <Button
-                          variant="link"
-                          title={crumb.path}
-                          onClick={() => openFramePath(crumb.path)}
-                        >
-                          {crumb.label}
-                        </Button>
-                      )}
-                    </span>
-                  ))}
-                </span>
-              </nav>
-            )}
-            {repoLocation && (
-              <div className={`${actions.actions} ${styles.pathActions}`}>
-                <IconButton
-                  className={styles.copyPath}
-                  label={t("fileLinkMenuCopyProjectRelativePath")}
-                  onClick={() => copyPath(repoLocation.path)}
-                >
-                  <Glyph path="M9 9h11v12H9zM15 9V3H3v12h6" />
-                </IconButton>
-                <IconButton
-                  label={t("projectPathActions")}
-                  onClick={(event) =>
-                    pathMenu.openFromButton(
-                      event,
-                      pathActions(repoLocation.path),
-                    )
-                  }
-                >
-                  ⋯
-                </IconButton>
-              </div>
-            )}
+            <ProjectAppLocationTrail
+              crumbs={crumbs}
+              crumbsRef={crumbsRef}
+              repoLocation={repoLocation}
+              pathMenu={pathMenu}
+              pathActions={pathActions}
+              onCopyPath={copyPath}
+              onOpenPath={openFramePath}
+            />
           </span>
-          <div className={actions.actions}>
-            {onFullView && (
-              <IconButton label={t("projectAppFullView")} onClick={onFullView}>
-                <Glyph path="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-              </IconButton>
-            )}
-            {info?.canExecute && onSession && (
-              <IconButton label={t("projectAppNewSession")} onClick={onSession}>
-                <Glyph path="M12 4v16M4 12h16" />
-              </IconButton>
-            )}
-            {info?.canExecute && (
-              <ComposerMicAction voice={voice} onActivate={onVoice} />
-            )}
-            {info?.latestArtifact &&
-              (offerLatestArtifact || targetKind === "artifact") && (
-                // Always reachable: the controls offering it hide once a view loads.
-                <IconButton
-                  label={t("projectAppLatest", {
-                    label: info.latestArtifact.label,
-                  })}
-                  aria-pressed={targetKind === "artifact"}
-                  disabled={targetKind === "artifact" && !declaration}
-                  onClick={() => {
-                    setTarget(
-                      targetKind === "artifact"
-                        ? { target: "app" }
-                        : {
-                            target: "artifact",
-                            artifactId: info.latestArtifact!.id,
-                          },
-                    );
-                    setSettings(false);
-                  }}
-                >
-                  <LastViewIcon />
-                </IconButton>
-              )}
-            {/* Settings hold sharing too. Everyone may see sharing status and
-                copy its links; each control there is gated on its own right. */}
-            <IconButton
-              label={t("projectAppSettings")}
-              onClick={() => {
-                setSettings(true);
-                void refresh().catch((reason: Error) =>
-                  setError(reason.message),
-                );
-              }}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-              </svg>
-            </IconButton>
-          </div>
-          {livePreviewSupported &&
-            info?.livePreview &&
-            info.canExecute &&
-            targetKind === "app" && (
-              <div className={actions.actions}>
-                <Button
-                  variant="ghost"
-                  aria-pressed={info.mode === "live-preview"}
-                  disabled={
-                    busy ||
-                    (!!info.activeDeclaration && info.mode !== "live-preview")
-                  }
-                  onClick={() =>
-                    void perform(async () => {
-                      await projectAppApi.action(
-                        projectId,
-                        info.mode === "live-preview" ? "stop" : "start",
-                        info.mode === "live-preview"
-                          ? {}
-                          : { mode: "live-preview" },
-                      );
-                      setReload((value) => value + 1);
-                    })
-                  }
-                >
-                  {t("projectAppLivePreview")}
-                </Button>
-              </div>
-            )}
+          <ProjectAppBarActions
+            projectId={projectId}
+            info={info}
+            targetKind={targetKind}
+            appDeclared={!!declaration}
+            livePreviewSupported={livePreviewSupported}
+            offerLatestArtifact={offerLatestArtifact}
+            busy={busy}
+            voice={voice}
+            onVoice={onVoice}
+            onFullView={onFullView}
+            onSession={onSession}
+            perform={perform}
+            onOpenTarget={openTarget}
+            onSettings={() => {
+              setSettings(true);
+              void refresh().catch((reason: Error) => setError(reason.message));
+            }}
+            onReloadFrame={reloadFrame}
+          />
           {view && (
-            <ViewerWindowActions
+            <ProjectAppWindowActions
+              view={view}
               url={framePageLink(view.url, view.url, frameLocation)}
+              info={info}
+              busy={busy}
+              served={servedUrl ? served : undefined}
               copyUrl={resolveCopyUrl}
-              copyLink={info?.canCopyLink !== false}
-              // Tinted while a handed-out link works: a served address, or the
-              // launch link once copied, until a restart revokes it.
-              copyLinkActive={!!servedUrl || copiedLaunch === view.id}
+              launchCopied={copiedLaunch === view.id}
               onCopied={() => setCopiedLaunch(view.id)}
-              afterCopyLink={
-                // A restart revokes the launch link (a configured address is
-                // left alone), so it sits beside the link it invalidates.
-                view.kind === "service" &&
-                info?.activeDeclaration &&
-                info.canExecute && (
-                  <IconButton
-                    disabled={busy}
-                    label={t("projectAppRestart")}
-                    tooltip={t("projectAppRestartRevokes")}
-                    // A held press or right-click is deliberate enough to skip
-                    // the confirmation a stray tap gets.
-                    {...restartPress.handlers}
-                    onClick={restartPress.click(() => void confirmRestart())}
-                  >
-                    <Glyph path="M12 3v8M7.5 6.5a7 7 0 1 0 9 0" />
-                  </IconButton>
-                )
-              }
-              copyNotice={
-                served && servedUrl
-                  ? `${t("projectAppServing")}: ${served.name}.${served.namespace}`
-                  : `${t("projectAppLinkWarning")} ${view.expiresAt ? t("projectAppExpires", { date: new Date(view.expiresAt).toLocaleString() }) : t("projectAppLaunchLifetime")}`
-              }
+              restartPress={restartPress}
+              onRestart={() => void confirmRestart()}
+              reloadMode={reloadMode}
               onReload={() => {
                 void refresh().catch((reason: Error) =>
                   setError(reason.message),
                 );
                 // Nothing new yet: also reload once when something is.
                 if (watching && !stale && !autoReload) setReloadArmed(true);
-                setReload((value) => value + 1);
+                reloadFrame();
               }}
-              reloadState={
-                !watching
-                  ? undefined
-                  : stale
-                    ? "stale"
-                    : autoReload
-                      ? "auto"
-                      : reloadArmed
-                        ? "armed"
-                        : undefined
-              }
-              reloadTitle={
-                !watching
-                  ? undefined
-                  : t(
-                      stale
-                        ? "projectAppReloadNewer"
-                        : autoReload
-                          ? "projectAppReloadAuto"
-                          : reloadArmed
-                            ? "projectAppReloadArmed"
-                            : "projectAppReloadWatch",
-                    )
-              }
-              onReloadHold={
-                watching
-                  ? () => {
-                      const next = !autoReload;
-                      if (next) localStorage.setItem(autoReloadKey, "1");
-                      else localStorage.removeItem(autoReloadKey);
-                      setAutoReload(next);
-                      setReloadArmed(false);
-                    }
-                  : undefined
-              }
-              onMoveOut={() => {}}
+              onReloadHold={() => {
+                const next = !autoReload;
+                if (next) localStorage.setItem(autoReloadKey, "1");
+                else localStorage.removeItem(autoReloadKey);
+                setAutoReload(next);
+                setReloadArmed(false);
+              }}
             />
           )}
         </AppViewerToolbar>
@@ -989,486 +695,58 @@ export function ProjectAppViewer({
               </Banner>
             )}
             {(!view || settings) && (
-              <>
-                <p>
-                  {info
-                    ? t("projectAppState", { state: info.state })
-                    : t("projectAppLoading")}
-                </p>
-                {info?.error && <p>{info.error}</p>}
-                {info?.restartRequired && <p>{t("projectAppChanged")}</p>}
-                {livePreviewSupported &&
-                  info?.livePreview &&
-                  info.canExecute &&
-                  !info.activeDeclaration && (
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
-                        void perform(async () => {
-                          await projectAppApi.action(projectId, "start", {
-                            mode: "live-preview",
-                          });
-                          setReload((value) => value + 1);
-                        })
-                      }
-                    >
-                      {t("projectAppLivePreview")}
-                    </Button>
-                  )}
-                {info &&
-                  (info.activeDeclaration
-                    ? info.canExecute
-                    : (info.canStart ?? info.canExecute) &&
-                      info.declaration?.where.kind === "process") && (
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
-                        void perform(async () => {
-                          await projectAppApi.action(
-                            projectId,
-                            info.activeDeclaration ? "stop" : "start",
-                          );
-                          setReload((value) => value + 1);
-                        })
-                      }
-                    >
-                      {t(
-                        busy
-                          ? "projectAppWorking"
-                          : info.activeDeclaration
-                            ? "projectAppStop"
-                            : "projectAppStart",
-                      )}
-                    </Button>
-                  )}
-                {info?.activeDeclaration && info.canExecute && (
-                  <Button
-                    disabled={busy}
-                    title={t("projectAppRestartTitle")}
-                    onClick={() => void perform(restart)}
-                  >
-                    {t("projectAppRestart")}
-                  </Button>
-                )}
-                {info?.state === "none" && !info.latestArtifact && (
-                  <p>{t("projectAppEmpty")}</p>
-                )}
-                {declaration && (
-                  <dl>
-                    <dt>{t("projectAppDirectory")}</dt>
-                    <dd>
-                      <code>
-                        {declaration.where.kind === "static"
-                          ? declaration.where.root
-                          : declaration.where.cwd}
-                      </code>
-                    </dd>
-                    <dt>{t("projectAppEntry")}</dt>
-                    <dd>
-                      <code>{declaration.where.entry}</code>
-                    </dd>
-                    {command && (
-                      <>
-                        <dt>{t("projectAppCommand")}</dt>
-                        <dd>
-                          {commandDraft === null || !declaredArgv ? (
-                            <>
-                              <code>{command}</code>
-                              {canEditCommand && (
-                                <Button
-                                  variant="ghost"
-                                  size="small"
-                                  className={styles.commandEdit}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    setCommandDraft(declaredArgv!.join("\n"))
-                                  }
-                                >
-                                  {t("projectAppCommandEdit")}
-                                </Button>
-                              )}
-                            </>
-                          ) : (
-                            // Not a form: Settings > Apps wraps this panel in
-                            // its own, and HTML forms cannot nest.
-                            <div
-                              role="group"
-                              aria-label={t("projectAppCommand")}
-                              className={styles.commandEditor}
-                            >
-                              <Field
-                                label={t("projectAppCommandHint")}
-                                className={styles.commandField}
-                              >
-                                <Textarea
-                                  mono
-                                  value={commandDraft}
-                                  rows={Math.min(
-                                    12,
-                                    commandDraft.split("\n").length + 1,
-                                  )}
-                                  spellCheck={false}
-                                  onChange={(event) =>
-                                    setCommandDraft(event.target.value)
-                                  }
-                                />
-                              </Field>
-                              <div>
-                                <Button
-                                  variant="primary"
-                                  disabled={busy || !commandDraft.trim()}
-                                  onClick={() =>
-                                    void saveCommand(declaredArgv, commandDraft)
-                                  }
-                                >
-                                  {t("projectAppCommandSave")}
-                                </Button>
-                                <Button
-                                  disabled={busy}
-                                  onClick={() => setCommandDraft(null)}
-                                >
-                                  {t("projectAppCommandCancel")}
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                )}
-                {directServing && info && (
-                  <ProjectAppDirectServing
-                    projectId={projectId}
-                    info={info}
-                    busy={busy}
-                    perform={perform}
-                    onInfo={setInfo}
-                  />
-                )}
-                {presentation === "viewer" && info?.latestArtifact && (
-                  <Button
-                    onClick={() => {
-                      setTarget({
-                        target: "artifact",
-                        artifactId: info.latestArtifact!.id,
-                      });
-                      setSettings(false);
-                    }}
-                  >
-                    <LastViewIcon />
-                    {t("projectAppLatest", {
-                      label: info.latestArtifact.label,
-                    })}
-                  </Button>
-                )}
-                {presentation === "viewer" &&
-                  (info?.declaration || info?.activeDeclaration) && (
-                    <Button
-                      onClick={() => {
-                        setTarget({ target: "app" });
-                        setSettings(false);
-                      }}
-                    >
-                      {t("projectAppLabel")}
-                    </Button>
-                  )}
-                {info?.removedFrom.map((row) => (
-                  <p key={row.username}>
-                    {t("projectAppRemoved", {
-                      username: row.username,
-                      date: new Date(row.at).toLocaleString(),
-                    })}{" "}
-                    <Button
-                      variant="ghost"
-                      size="small"
-                      disabled={busy}
-                      onClick={() =>
-                        void perform(() =>
-                          projectAppApi.action(projectId, "restore", {
-                            username: row.username,
-                          }),
-                        )
-                      }
-                    >
-                      {t("projectAppRestore")}
-                    </Button>
-                  </p>
-                ))}
-              </>
+              <ProjectAppControls
+                projectId={projectId}
+                presentation={presentation}
+                info={info}
+                declaration={declaration ?? undefined}
+                declaredArgv={declaredArgv}
+                livePreviewSupported={livePreviewSupported}
+                startCommandEditable={startCommandEditable}
+                directServing={directServing}
+                busy={busy}
+                commandDraft={commandDraft}
+                onCommandDraft={setCommandDraft}
+                onSaveCommand={saveCommand}
+                perform={perform}
+                restart={restart}
+                onInfo={setInfo}
+                onOpenTarget={openTarget}
+                onReloadFrame={reloadFrame}
+              />
             )}
-            {/* Only an administrator can act on why sharing is unavailable. */}
-            {settings &&
-              presentation === "viewer" &&
-              info &&
-              !info.canShare &&
-              info.canPublish && <p>{t("projectAppShareUnavailable")}</p>}
-            {settings && presentation === "viewer" && info?.canShare && (
-              <>
-                <p>{t("projectAppLinkWarning")}</p>
-                <Button
-                  disabled={busy || !target}
-                  onClick={() =>
-                    void perform(async () => {
-                      setShare(
-                        await projectAppApi.open(projectId, target!, "public"),
-                      );
-                    })
-                  }
-                >
-                  {t("projectAppCreateLink")}
-                </Button>
-                {share && (
-                  <>
-                    <p>
-                      {share.expiresAt
-                        ? t("projectAppExpires", {
-                            date: new Date(share.expiresAt).toLocaleString(),
-                          })
-                        : t("projectAppLaunchLifetime")}
-                    </p>
-                    <ViewerWindowActions url={share.url} onMoveOut={() => {}} />
-                  </>
-                )}
-              </>
+            {settings && presentation === "viewer" && info && (
+              <ProjectAppShareControls
+                info={info}
+                share={share}
+                disabled={busy || !target}
+                onCreateLink={() =>
+                  void perform(async () => {
+                    setShare(
+                      await projectAppApi.open(projectId, target!, "public"),
+                    );
+                  })
+                }
+              />
             )}
             {details && addresses?.enabled && (
-              <fieldset>
-                <legend>{t("projectAppAddress")}</legend>
-                {addresses.reservations.map((row) => (
-                  <div key={`${row.namespace}/${row.name}`}>
-                    <p>
-                      <strong>
-                        {row.name}.{row.namespace}
-                      </strong>{" "}
-                      · {row.owner} ·{" "}
-                      {t(
-                        row.namespace === addresses.namespace
-                          ? row.serving
-                            ? "projectAppServing"
-                            : "projectAppReserved"
-                          : "projectAppPreviousNamespace",
-                      )}{" "}
-                      ·{" "}
-                      {t(row.public ? "projectAppPublic" : "projectAppPrivate")}
-                    </p>
-                    {row.url &&
-                      serverHasCapability(
-                        version,
-                        SERVER_CAPABILITIES.projectAppAddressLinks.name,
-                      ) && (
-                        <div className={styles.addressLink}>
-                          <a
-                            href={row.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            {row.url}
-                          </a>
-                          <ViewerWindowActions
-                            url={row.url}
-                            moveOut={false}
-                            copyLabel={t("fileLinkMenuCopyViewerLink")}
-                          />
-                        </div>
-                      )}
-                    {row.serving &&
-                      row.namespace === addresses.namespace &&
-                      processAppStopped &&
-                      (addresses.autoStart?.enabled &&
-                      !addresses.autoStart.paused ? (
-                        <p role="status">
-                          {t("projectAppServedStoppedAutoStart", {
-                            address: `${row.name}.${row.namespace}`,
-                          })}
-                        </p>
-                      ) : (
-                        <p role="status" className={styles.servedStopped}>
-                          {t("projectAppServedStopped", {
-                            address: `${row.name}.${row.namespace}`,
-                          })}
-                        </p>
-                      ))}
-                    {!addresses.canPublish &&
-                      !row.public &&
-                      row.namespace === addresses.namespace && (
-                        <p>{t("projectAppPublicNeedsAdministrator")}</p>
-                      )}
-                    {addresses.canPublish && (
-                      <>
-                        {row.namespace === addresses.namespace && (
-                          <>
-                            {row.privateOnly ? (
-                              <p>{t("projectAppPrivateOnly")}</p>
-                            ) : (
-                              <Checkbox
-                                className={styles.checkLabel}
-                                label={t("projectAppPublic")}
-                                checked={publicAccess ?? row.public}
-                                disabled={busy}
-                                onCheckedChange={setPublicAccess}
-                              />
-                            )}
-                            {!row.privateOnly &&
-                              publicAccess !== undefined &&
-                              publicAccess !== row.public && (
-                                <Button
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void perform(async () => {
-                                      await projectAppApi.addressAction(
-                                        projectId,
-                                        "serve",
-                                        {
-                                          serving: row.serving,
-                                          public: publicAccess,
-                                        },
-                                      );
-                                      setPublicAccess(undefined);
-                                    })
-                                  }
-                                >
-                                  {t("projectAppSaveAccess")}
-                                </Button>
-                              )}
-                            <Button
-                              disabled={busy}
-                              onClick={() =>
-                                void perform(async () => {
-                                  // Serving a stopped process app would only
-                                  // publish "not serving", so start it first.
-                                  const startFirst =
-                                    !row.serving && canStartApp;
-                                  if (startFirst)
-                                    await projectAppApi.action(
-                                      projectId,
-                                      "start",
-                                    );
-                                  await projectAppApi.addressAction(
-                                    projectId,
-                                    "serve",
-                                    {
-                                      serving: !row.serving,
-                                      public: row.public,
-                                    },
-                                  );
-                                  if (startFirst)
-                                    setReload((value) => value + 1);
-                                })
-                              }
-                            >
-                              {t(
-                                row.serving
-                                  ? "projectAppUnserve"
-                                  : canStartApp
-                                    ? "projectAppStartAndServe"
-                                    : "projectAppServe",
-                              )}
-                            </Button>
-                            {addresses.autoStart &&
-                              declaration?.where.kind === "process" &&
-                              serverHasCapability(
-                                version,
-                                SERVER_CAPABILITIES.projectAppAutoStart.name,
-                              ) && (
-                                <>
-                                  <Checkbox
-                                    className={styles.checkLabel}
-                                    label={t("projectAppAutoStart")}
-                                    checked={
-                                      autoStartChoice ??
-                                      addresses.autoStart.enabled
-                                    }
-                                    disabled={busy}
-                                    onCheckedChange={(enabled) => {
-                                      // Show the choice at once; the refreshed
-                                      // addresses then confirm or revert it.
-                                      setAutoStartChoice(enabled);
-                                      void perform(() =>
-                                        projectAppApi.addressAction(
-                                          projectId,
-                                          "auto-start",
-                                          { enabled },
-                                        ),
-                                      ).finally(() =>
-                                        setAutoStartChoice(undefined),
-                                      );
-                                    }}
-                                  />
-                                  {addresses.autoStart.paused && (
-                                    <p role="status">
-                                      {t("projectAppAutoStartPaused", {
-                                        error: addresses.autoStart.paused,
-                                      })}
-                                    </p>
-                                  )}
-                                </>
-                              )}
-                          </>
-                        )}
-                        {(addresses.canRelease ?? addresses.canPublish) && (
-                          <Button
-                            variant="danger-outline"
-                            disabled={busy}
-                            onClick={async () => {
-                              if (
-                                await confirmDialog({
-                                  title: t("projectAppReleaseConfirmTitle"),
-                                  message: t("projectAppReleaseConfirm", {
-                                    address: `${row.name}.${row.namespace}`,
-                                  }),
-                                  confirmLabel: t("projectAppRelease"),
-                                  tone: "danger",
-                                })
-                              )
-                                void perform(() =>
-                                  projectAppApi.addressAction(
-                                    projectId,
-                                    "release",
-                                    { namespace: row.namespace },
-                                  ),
-                                );
-                            }}
-                          >
-                            {t("projectAppRelease")}
-                          </Button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                ))}
-                {!addresses.reservations.some(
-                  (row) => row.namespace === addresses.namespace,
-                ) &&
-                  addresses.canReserve && (
-                    <>
-                      <Field
-                        label={t("projectAppName")}
-                        className={styles.field}
-                      >
-                        <TextInput
-                          value={name}
-                          placeholder={`${addresses.requiredPrefix}canvas`}
-                          onChange={(event) => setName(event.target.value)}
-                        />
-                      </Field>
-                      <Button
-                        variant="primary"
-                        disabled={busy || !name.trim()}
-                        onClick={() =>
-                          void perform(() =>
-                            projectAppApi.addressAction(projectId, "reserve", {
-                              name,
-                            }),
-                          )
-                        }
-                      >
-                        {t("projectAppReserve")}
-                      </Button>
-                      <p>{t("projectAppReserveHint")}</p>
-                    </>
-                  )}
-              </fieldset>
+              <ProjectAppAddressControls
+                projectId={projectId}
+                addresses={addresses}
+                version={version}
+                processAppStopped={processAppStopped}
+                canStartApp={!!canStartApp}
+                processApp={declaration?.where.kind === "process"}
+                busy={busy}
+                name={name}
+                setName={setName}
+                publicAccess={publicAccess}
+                setPublicAccess={setPublicAccess}
+                autoStartChoice={autoStartChoice}
+                setAutoStartChoice={setAutoStartChoice}
+                perform={perform}
+                onReloadFrame={reloadFrame}
+              />
             )}
           </>
         )}
