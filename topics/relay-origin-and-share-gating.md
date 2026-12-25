@@ -84,6 +84,26 @@ route grammar. Authority-form targets, fragments, backslashes, dot segments,
 encoded traversal, and encoded path separators fail closed; the canonical path
 that passed authorization is the one handed to routing.
 
+### Delegated sessions
+
+A session link opens one transcript by default. At creation the owner can
+select up to 32 workers from the boss roster. The grant records those
+sessions and their projects. Later roster changes leave the grant alone.
+The independent subagent option follows provider-verified children,
+including nested calls and new calls while live. This opens each included
+transcript's history and viewable files, even work the boss never quotes.
+YA omits private roster notes from new public projections. Ordinary text
+and tool output can still disclose names, secrets and work outside the set.
+
+The viewer polls the selected transcript with a compact list of members.
+It can load earlier pages and replace a stale window after a lost cursor.
+Without a member key the viewer gets the root. For any other key the
+server resolves membership under this grant and viewer before serving
+metadata, transcript chunks or files. A session ID in a message confers
+no authority. A sender link uses a member key only when the sender is
+included. Revoking the grant covers the entire set. A link or viewer
+[freeze](public-share-persistence.md) pins the set and its revisions.
+
 ### Owner management and revocation
 
 Owner controls remain in authenticated `/api/public-shares` routes; the public
@@ -428,15 +448,14 @@ rescan, authenticated glossary subscription, or arbitrary client rewrite
 authority. Omit those optional enrichments if capturing them would require a
 new abstraction in the standard session or file renderer.
 
-Broadcast share links do not gain access merely because the current
-authenticated renderer or current filesystem would autolink an inline-code
-project filename. The existing public view omits those private anchors. A
-frozen revision may replay a specific autolink only when that already-known
-decision and its allowed target were captured with the revision. Mere
-client-side rewriting or current path existence never expands the allowed set;
-for a session share, exposing all linked project files would be a separate
-explicit capability. A live file share differs by design: its root is a file
-the owner chose, and it serves what that file links to (above).
+Session shares authorize [visible file references](project-path-links.md#public-shares)
+from the server's public projection for the requested member. These include
+public project links, media, attachments and files named by supported tool
+rows. A bare word such as `Makefile` needs a visible file reference just
+like a filename with an extension. Private anchors, hidden metadata,
+client rewrites and the mere existence of a path grant nothing. A live
+file share starts at the file the owner chose and serves what it links to
+(above).
 
 Shares never list folders. The authenticated viewer's clickable path segments
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

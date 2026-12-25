@@ -320,8 +320,8 @@ touch entry. It opens search in the scope last used in that message list
 (user turns until another is chosen), or refocuses the input when search is
 already open, and it shows pressed while search is open. The input takes focus
 before the tap handler returns, so a touch keyboard opens with it. The public
-share viewer has no such entry yet
-([gap](../gaps/isearch-has-no-touch-entry.md)).
+share viewer offers the same action beside its follow control, including
+on phones.
 
 An unhydrated historical result is deliberately preview-only. It has no turn
 rail marker and no estimated transcript coordinate: a page-local height would

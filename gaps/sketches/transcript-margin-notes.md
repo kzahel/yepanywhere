@@ -51,9 +51,8 @@ an inline pill reflowing with the passage, with a wider-margin versus
 collapse toggle as the only presentation control. Notes double as a
 long-session navigation aid: a drawer of all notes, a notes scope for the
 existing Ctrl+S / Ctrl+R message-list isearch with rail notches previewing
-matching notes, and a visible toggle for pointer and touch users; see the
-share sketch's navigation bullet and
-[isearch has no touch entry](../isearch-has-no-touch-entry.md).
+matching notes, and a visible toggle for pointer and touch users. The
+share viewer already has a touch entry for transcript search.
 
 [Session notes and discussion](../../topics/session-notes-and-discussion.md)
 now owns the broader human-only space: unanchored personal scratch notes and

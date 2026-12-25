@@ -459,12 +459,17 @@ and older servers retain plain text and make no follow-up file request.
 
 ## Public shares
 
-A public share viewer sees the same project-file links the session owner does,
-pointing at the share's own file route. Nothing new is exposed by this: a share
-already serves the project files its session mentions, through
-`/public-api/shares/:secret/files`, authorized by that mention. The links make
-the reader's transcript match that existing capability instead of naming files
-they cannot open.
+The server derives permissions for `/public-api/shares/:secret/files`
+and raw file reads from the selected member's public transcript.
+`visibleTranscriptFilePaths` recognizes rendered links, attachments,
+media and supported tool rows, including extensionless paths. Hidden
+metadata and unlinked prose supply no permissions. Two workers can link
+the same relative filename in different projects. The member key selects
+both the transcript and the project root.
+
+For live history the server checks the recent window and follows up to
+16 older cursors per file request to bound work. A link visible only
+further back can fail to open.
 
 What a share does *not* get is any path oracle beyond its own transcript:
 

@@ -1,5 +1,10 @@
 # Follow delegated work in a read-only Live Share
 
+The [implemented scope](../../topics/relay-origin-and-share-gating.md#delegated-sessions)
+includes a fixed worker selection and optional subagents of the root and
+selected workers. Automatic inclusion of future workers, fork navigation
+and measurement on a busy boss remain open.
+
 A colleague watching a boss investigate a problem should be able to follow
 the handoff to a worker, read the evidence behind its answer and return to
 the same place in the boss's conversation. A parent that calls a provider
@@ -52,7 +57,7 @@ can wait.
    replacement after a missed cursor. A new live viewer can start with a
    recent window and have no way to reach the beginning. Reuse the existing
    message list, scroll handling and isearch. Supply older pages through
-   the share and add the [touch entry](../isearch-has-no-touch-entry.md).
+   the share and add a touch entry for search.
 3. Try provider children first. Poll a compact list of states and load
    transcript updates for the session being read. Measure the cost on a
    busy parent before extending the same machinery to selected workers.

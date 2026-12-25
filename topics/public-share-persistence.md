@@ -13,6 +13,14 @@ revision bytes; the specialized legacy aggregate reader is
 authorization and viewer-presence interface while delegating those persistence
 roles to their respective owners.
 
+For [delegated sessions](relay-origin-and-share-gating.md#delegated-sessions),
+the grant holds the worker selection and whether to follow subagents.
+Freezing the link or a single viewer pins the member list and a revision
+per member. Each transcript has its own capture time and linked-file mode.
+Only a complete set replaces the live view. A failure while staging one
+member leaves the prior state in effect. Existing frozen bytes remain
+unchanged when the live projection changes.
+
 ## Why the aggregate must go
 
 The legacy `public-shares.json` combines every valid bearer authorization with
