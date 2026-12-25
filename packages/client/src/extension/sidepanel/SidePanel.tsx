@@ -596,6 +596,86 @@ function issueBadgeItem(reference: IssueUrlReference): IssueItem {
   };
 }
 
+/** The page's issue and how many sessions mention it. */
+function IssueContext({
+  reference,
+  lookup,
+  wanted,
+  pending,
+  loading,
+}: {
+  reference: IssueUrlReference;
+  lookup: IssueLookup | null;
+  wanted: boolean;
+  /** Settings have not loaded, so whether to look up is not yet known. */
+  pending: boolean;
+  loading: boolean;
+}) {
+  const { t } = useI18n();
+  const title = lookup?.item?.title ?? lookup?.item?.confirmation?.title;
+  const summary = () => {
+    if (!wanted) return pending ? "" : t("extensionPanelLookupOff");
+    if (!lookup) return loading ? t("extensionPanelLookingUp") : "";
+    const count = lookup.sessions.length;
+    if (count === 0) {
+      // Hosts that failed say so in HostProblems; only a host that answered
+      // can report no mentions.
+      return lookup.hosts.some((answer) => answer.status === "ok")
+        ? t("extensionPanelNoSessions")
+        : "";
+    }
+    return count === 1
+      ? t("extensionPanelSessionCountOne")
+      : t("extensionPanelSessionCount", { count });
+  };
+  return (
+    <section className={styles.context} aria-label={reference.key}>
+      <div className={styles.contextKey}>
+        <IssueTypeBadge item={issueBadgeItem(reference)} />
+        <span>{reference.key}</span>
+      </div>
+      {title && <h2>{title}</h2>}
+      <p>{summary()}</p>
+    </section>
+  );
+}
+
+/**
+ * The sessions that mention the page's issue, named apart from the groups,
+ * which can list the same sessions.
+ */
+function PageSessionList({
+  lookup,
+  showHost,
+  onOpen,
+}: {
+  lookup: IssueLookup;
+  showHost: boolean;
+  onOpen: (session: PanelSession, event: MouseEvent) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      <ul
+        className={styles.list}
+        aria-label={t("extensionPanelPageSessions", {
+          key: lookup.reference.key,
+        })}
+      >
+        {lookup.sessions.map((session) => (
+          <SessionRow
+            key={`${session.host.id}:${session.sessionId}`}
+            session={session}
+            showHost={showHost}
+            onOpen={onOpen}
+          />
+        ))}
+      </ul>
+      <p className={styles.hint}>{t("extensionPanelCoverage")}</p>
+    </>
+  );
+}
+
 /** The project most likely meant for a new session about `reference`. */
 async function guessProject(
   host: SavedHost,
@@ -974,41 +1054,13 @@ export function SidePanel() {
             )}
 
             {reference && (
-              <section className={styles.context} aria-label={reference.key}>
-                <div className={styles.contextKey}>
-                  <IssueTypeBadge item={issueBadgeItem(reference)} />
-                  <span>{reference.key}</span>
-                </div>
-                {lookup?.item &&
-                  (lookup.item.title ?? lookup.item.confirmation?.title) && (
-                    <h2>
-                      {lookup.item.title ?? lookup.item.confirmation?.title}
-                    </h2>
-                  )}
-                <p>
-                  {!lookupWanted
-                    ? lookupPending
-                      ? ""
-                      : t("extensionPanelLookupOff")
-                    : loading && !lookup
-                      ? t("extensionPanelLookingUp")
-                      : !lookup
-                        ? ""
-                        : lookup.sessions.length === 0
-                          ? // Hosts that failed say so in HostProblems; only
-                            // a host that answered can report no mentions.
-                            lookup.hosts.some(
-                              (answer) => answer.status === "ok",
-                            )
-                            ? t("extensionPanelNoSessions")
-                            : ""
-                          : lookup.sessions.length === 1
-                            ? t("extensionPanelSessionCountOne")
-                            : t("extensionPanelSessionCount", {
-                                count: lookup.sessions.length,
-                              })}
-                </p>
-              </section>
+              <IssueContext
+                reference={reference}
+                lookup={lookup}
+                wanted={lookupWanted}
+                pending={lookupPending}
+                loading={loading}
+              />
             )}
 
             {channel && (
@@ -1042,26 +1094,11 @@ export function SidePanel() {
             <HostProblems answers={answers} />
 
             {lookup && lookup.sessions.length > 0 && (
-              <>
-                {/* Named apart from the groups, which can list the same
-                    sessions. */}
-                <ul
-                  className={styles.list}
-                  aria-label={t("extensionPanelPageSessions", {
-                    key: lookup.reference.key,
-                  })}
-                >
-                  {lookup.sessions.map((session) => (
-                    <SessionRow
-                      key={`${session.host.id}:${session.sessionId}`}
-                      session={session}
-                      showHost={showHost}
-                      onOpen={open}
-                    />
-                  ))}
-                </ul>
-                <p className={styles.hint}>{t("extensionPanelCoverage")}</p>
-              </>
+              <PageSessionList
+                lookup={lookup}
+                showHost={showHost}
+                onOpen={open}
+              />
             )}
 
             {session?.host && sessionAnswered && session.items.length > 0 && (

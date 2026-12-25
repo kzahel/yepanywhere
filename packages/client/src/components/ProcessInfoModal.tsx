@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useActivityBusState } from "../hooks/useActivityBusState";
 import type { ProcessState } from "../lib/sessionDetail/processState";
-import { useI18n } from "../i18n";
+import { type TranslationFn, useI18n } from "../i18n";
 import {
   getProviderRuntimeGuidance,
   getProviderRuntimeReasonLabel,
@@ -282,6 +282,204 @@ function Section({
   );
 }
 
+function RouterBindingSection({
+  binding,
+  t,
+}: {
+  binding: RouterBinding;
+  t: TranslationFn;
+}) {
+  return (
+    <Section title={t("processInfoSectionRouter")}>
+      <InfoRow
+        label={t("processInfoLabelRouterPool")}
+        value={binding.poolName}
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterPoolId")}
+        value={binding.poolId}
+        mono
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterAccount")}
+        value={binding.accountDisplayName}
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterAccountId")}
+        value={binding.accountId}
+        mono
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterClaudeAiConnectors")}
+        value={
+          binding.claudeAiConnectors
+            ? t("processInfoRouterClaudeAiConnectorsOn")
+            : undefined
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterPolicy")}
+        value={binding.policyLabel ?? binding.policy}
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterReason")}
+        value={binding.reason}
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterObserved")}
+        value={binding.observedAt && formatTime(binding.observedAt)}
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterBindingId")}
+        value={binding.id}
+        mono
+      />
+      <InfoRow
+        label={t("processInfoLabelRouterId")}
+        value={binding.routerId}
+        mono
+      />
+    </Section>
+  );
+}
+
+function ProviderRuntimeSection({
+  status,
+  t,
+}: {
+  status: NonNullable<ProviderRuntimeStatus>;
+  t: TranslationFn;
+}) {
+  return (
+    <Section title={t("processInfoSectionProviderRuntime")}>
+      <InfoRow
+        label={t("processInfoLabelRuntimeStatus")}
+        value={
+          status.kind === "terminal"
+            ? status.scope === "provider_process"
+              ? t("processInfoRuntimeProcessTerminal")
+              : t("processInfoRuntimeTerminal")
+            : t("processInfoRuntimeRetrying")
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeReason")}
+        value={getProviderRuntimeReasonLabel(status, t)}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeHttpStatus")}
+        value={status.httpStatus}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeGuidance")}
+        value={getProviderRuntimeGuidance(status, t)}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeRetryAt")}
+        value={
+          status.kind === "retrying" && status.retryAt
+            ? formatTime(status.retryAt)
+            : null
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeRetryDelay")}
+        value={
+          status.kind === "retrying" && status.retryDelayMs !== undefined
+            ? formatMsDuration(status.retryDelayMs)
+            : null
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeStarted")}
+        value={status.kind === "retrying" ? formatTime(status.startedAt) : null}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeLastSeen")}
+        value={
+          status.kind === "retrying" ? formatTime(status.lastSeenAt) : null
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeOccurred")}
+        value={
+          status.kind === "terminal" ? formatTime(status.occurredAt) : null
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeMessage")}
+        value={status.message ?? null}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeDetails")}
+        value={status.details ?? null}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeAttempt")}
+        value={status.kind === "retrying" ? status.attempt : null}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeMaxRetries")}
+        value={
+          status.kind === "retrying" && status.maxRetries === "unbounded"
+            ? t("processInfoRuntimeUnbounded")
+            : status.kind === "retrying"
+              ? status.maxRetries
+              : null
+        }
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeEventCount")}
+        value={status.kind === "retrying" ? status.eventCount : null}
+      />
+      <InfoRow
+        label={t("processInfoLabelRuntimeSource")}
+        value={status.source}
+        mono
+      />
+    </Section>
+  );
+}
+
+function TokenUsageSection({
+  usage,
+  t,
+}: {
+  usage: ContextUsage;
+  t: TranslationFn;
+}) {
+  return (
+    <Section title={t("processInfoSectionTokenUsage")}>
+      <InfoRow
+        label={t("processInfoLabelInputTokens")}
+        value={usage.inputTokens.toLocaleString()}
+      />
+      {usage.outputTokens !== undefined && (
+        <InfoRow
+          label={t("processInfoLabelOutputTokens")}
+          value={usage.outputTokens.toLocaleString()}
+        />
+      )}
+      <InfoRow
+        label={t("processInfoLabelContextUsed")}
+        value={`${usage.percentage.toFixed(1)}%`}
+      />
+      {usage.cacheReadTokens !== undefined && (
+        <InfoRow
+          label={t("processInfoLabelCacheRead")}
+          value={usage.cacheReadTokens.toLocaleString()}
+        />
+      )}
+      {usage.cacheCreationTokens !== undefined && (
+        <InfoRow
+          label={t("processInfoLabelCacheCreated")}
+          value={usage.cacheCreationTokens.toLocaleString()}
+        />
+      )}
+    </Section>
+  );
+}
+
 export function ProcessInfoBody({
   relationshipProjectId,
   onRelationshipNavigate,
@@ -492,168 +690,10 @@ export function ProcessInfoBody({
         />
       </Section>
 
-      {routerBinding && (
-        <Section title={t("processInfoSectionRouter")}>
-          <InfoRow
-            label={t("processInfoLabelRouterPool")}
-            value={routerBinding.poolName}
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterPoolId")}
-            value={routerBinding.poolId}
-            mono
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterAccount")}
-            value={routerBinding.accountDisplayName}
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterAccountId")}
-            value={routerBinding.accountId}
-            mono
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterClaudeAiConnectors")}
-            value={
-              routerBinding.claudeAiConnectors
-                ? t("processInfoRouterClaudeAiConnectorsOn")
-                : undefined
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterPolicy")}
-            value={routerBinding.policyLabel ?? routerBinding.policy}
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterReason")}
-            value={routerBinding.reason}
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterObserved")}
-            value={
-              routerBinding.observedAt && formatTime(routerBinding.observedAt)
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterBindingId")}
-            value={routerBinding.id}
-            mono
-          />
-          <InfoRow
-            label={t("processInfoLabelRouterId")}
-            value={routerBinding.routerId}
-            mono
-          />
-        </Section>
-      )}
+      {routerBinding && <RouterBindingSection binding={routerBinding} t={t} />}
 
       {providerRuntimeStatus && (
-        <Section title={t("processInfoSectionProviderRuntime")}>
-          <InfoRow
-            label={t("processInfoLabelRuntimeStatus")}
-            value={
-              providerRuntimeStatus.kind === "terminal"
-                ? providerRuntimeStatus.scope === "provider_process"
-                  ? t("processInfoRuntimeProcessTerminal")
-                  : t("processInfoRuntimeTerminal")
-                : t("processInfoRuntimeRetrying")
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeReason")}
-            value={getProviderRuntimeReasonLabel(providerRuntimeStatus, t)}
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeHttpStatus")}
-            value={providerRuntimeStatus.httpStatus}
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeGuidance")}
-            value={getProviderRuntimeGuidance(providerRuntimeStatus, t)}
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeRetryAt")}
-            value={
-              providerRuntimeStatus.kind === "retrying" &&
-              providerRuntimeStatus.retryAt
-                ? formatTime(providerRuntimeStatus.retryAt)
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeRetryDelay")}
-            value={
-              providerRuntimeStatus.kind === "retrying" &&
-              providerRuntimeStatus.retryDelayMs !== undefined
-                ? formatMsDuration(providerRuntimeStatus.retryDelayMs)
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeStarted")}
-            value={
-              providerRuntimeStatus.kind === "retrying"
-                ? formatTime(providerRuntimeStatus.startedAt)
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeLastSeen")}
-            value={
-              providerRuntimeStatus.kind === "retrying"
-                ? formatTime(providerRuntimeStatus.lastSeenAt)
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeOccurred")}
-            value={
-              providerRuntimeStatus.kind === "terminal"
-                ? formatTime(providerRuntimeStatus.occurredAt)
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeMessage")}
-            value={providerRuntimeStatus.message ?? null}
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeDetails")}
-            value={providerRuntimeStatus.details ?? null}
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeAttempt")}
-            value={
-              providerRuntimeStatus.kind === "retrying"
-                ? providerRuntimeStatus.attempt
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeMaxRetries")}
-            value={
-              providerRuntimeStatus.kind === "retrying" &&
-              providerRuntimeStatus.maxRetries === "unbounded"
-                ? t("processInfoRuntimeUnbounded")
-                : providerRuntimeStatus.kind === "retrying"
-                  ? providerRuntimeStatus.maxRetries
-                  : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeEventCount")}
-            value={
-              providerRuntimeStatus.kind === "retrying"
-                ? providerRuntimeStatus.eventCount
-                : null
-            }
-          />
-          <InfoRow
-            label={t("processInfoLabelRuntimeSource")}
-            value={providerRuntimeStatus.source}
-            mono
-          />
-        </Section>
+        <ProviderRuntimeSection status={providerRuntimeStatus} t={t} />
       )}
 
       {/* Connection Info */}
@@ -699,36 +739,7 @@ export function ProcessInfoBody({
       </Section>
 
       {/* Context Usage - if available */}
-      {contextUsage && (
-        <Section title={t("processInfoSectionTokenUsage")}>
-          <InfoRow
-            label={t("processInfoLabelInputTokens")}
-            value={contextUsage.inputTokens.toLocaleString()}
-          />
-          {contextUsage.outputTokens !== undefined && (
-            <InfoRow
-              label={t("processInfoLabelOutputTokens")}
-              value={contextUsage.outputTokens.toLocaleString()}
-            />
-          )}
-          <InfoRow
-            label={t("processInfoLabelContextUsed")}
-            value={`${contextUsage.percentage.toFixed(1)}%`}
-          />
-          {contextUsage.cacheReadTokens !== undefined && (
-            <InfoRow
-              label={t("processInfoLabelCacheRead")}
-              value={contextUsage.cacheReadTokens.toLocaleString()}
-            />
-          )}
-          {contextUsage.cacheCreationTokens !== undefined && (
-            <InfoRow
-              label={t("processInfoLabelCacheCreated")}
-              value={contextUsage.cacheCreationTokens.toLocaleString()}
-            />
-          )}
-        </Section>
-      )}
+      {contextUsage && <TokenUsageSection usage={contextUsage} t={t} />}
 
       {/* Process Info - always show, with state-dependent content */}
       <Section title={t("processInfoSectionProcess")}>

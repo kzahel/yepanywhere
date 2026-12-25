@@ -9,6 +9,7 @@ import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 import {
   createManagedStream,
   type ManagedStream,
+  type ManagedStreamSpec,
 } from "./transport/ManagedStream";
 import { activityBus } from "./activityBus";
 import { cancelPendingQueryRevalidation } from "./clientQueryRevalidation";
@@ -51,6 +52,34 @@ function waitForRetry(deadline: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", finish, { once: true });
   });
 }
+const MAX_FRAME_LENGTH = 2 * 1024 ** 2;
+
+/** Hand over each newline-terminated frame; returns the unfinished rest. */
+function takeCompleteFrames(
+  buffer: string,
+  deliver: (frame: string) => void,
+): string {
+  let rest = buffer;
+  let end = rest.indexOf("\n");
+  while (end >= 0) {
+    if (end > MAX_FRAME_LENGTH)
+      throw new Error("Oversized collection update frame");
+    const frame = rest.slice(0, end);
+    rest = rest.slice(end + 1);
+    deliver(frame);
+    end = rest.indexOf("\n");
+  }
+  if (rest.length > MAX_FRAME_LENGTH)
+    throw new Error("Oversized collection update frame");
+  return rest;
+}
+
+function presentsCatalogAsLoading(entry: Entry): boolean {
+  return [...entry.consumers].every(
+    (consumer) => consumer.catalogPresentation === "loading",
+  );
+}
+
 class CollectionUpdateOwner {
   readonly transport;
   private readonly entries = new Map<string, Entry>();
@@ -210,12 +239,7 @@ class CollectionUpdateOwner {
       );
       const presentations = [...queries]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([query, entry]) => [
-          query,
-          [...entry.consumers].every(
-            (consumer) => consumer.catalogPresentation === "loading",
-          ),
-        ]);
+        .map(([query, entry]) => [query, presentsCatalogAsLoading(entry)]);
       const signature = JSON.stringify([
         queryNames,
         metadataFields,
@@ -227,10 +251,7 @@ class CollectionUpdateOwner {
       this.retryTimer = undefined;
       this.stream?.close();
       this.stream = undefined;
-      for (const entry of this.entries.values()) {
-        this.setLive(entry, false);
-        entry.decoded = undefined;
-      }
+      this.dropDecoded(this.entries.values());
       if (!queries.size || queries.size > 8) return;
       if (this.retryAt > Date.now()) {
         this.retryTimer = setTimeout(() => {
@@ -241,130 +262,128 @@ class CollectionUpdateOwner {
         return;
       }
       this.stream = createManagedStream(this.transport, {
-        subscribe: ({ transport, handlers }) => {
-          const epochs = new Map(
-            [...queries.values()].map((entry) => [entry, entry.epoch]),
-          );
-          const abort = new AbortController();
-          const path =
-            "/activity/collections?queries=" +
-            encodeURIComponent(queryNames) +
-            (metadataFields ? "&metadata=fields" : "");
-          let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-          for (const entry of queries.values()) {
-            this.setLive(entry, false);
-            entry.decoded = undefined;
-          }
-          void (async () => {
-            await waitForRetry(this.retryAt, abort.signal);
-            if (abort.signal.aborted) return;
-            const response = await (transport.fetchStream
-              ? transport.fetchStream(path, { signal: abort.signal })
-              : transport.fetchResponse(path, { signal: abort.signal }));
-            if (abort.signal.aborted) {
-              await response.body?.cancel().catch(() => {});
-              return;
-            }
-            if (
-              !response.ok ||
-              !response.headers
-                .get("Content-Type")
-                ?.includes("application/x-ndjson") ||
-              !response.body
-            )
-              throw new Error("Collection updates unavailable");
-            reader = response.body.getReader();
-            let opened = false;
-            const initializing = new Set(queries.keys());
-            const decoder = new TextDecoder();
-            let buffer = "";
-            for (;;) {
-              const chunk = await reader.read();
-              if (chunk.done) break;
-              buffer += decoder.decode(chunk.value, { stream: true });
-              let end = buffer.indexOf("\n");
-              while (end >= 0) {
-                if (end > 2 * 1024 ** 2)
-                  throw new Error("Oversized collection update frame");
-                const line = buffer.slice(0, end);
-                buffer = buffer.slice(end + 1);
-                if (!abort.signal.aborted) {
-                  const update = JSON.parse(line) as CollectionUpdate;
-                  const entry = queries.get(update.query);
-                  if (entry && epochs.get(entry) === entry.epoch) {
-                    handlers.onEvent("collection", undefined, update);
-                    initializing.delete(update.query);
-                    if (!opened && !initializing.size) {
-                      this.failures = 0;
-                      this.retryAt = 0;
-                      opened = true;
-                      handlers.onOpen?.();
-                    }
-                  }
-                }
-                end = buffer.indexOf("\n");
-              }
-              if (buffer.length > 2 * 1024 ** 2)
-                throw new Error("Oversized collection update frame");
-            }
-            if (!abort.signal.aborted) handlers.onClose?.();
-          })()
-            .catch((error: unknown) => {
-              if (!abort.signal.aborted)
-                handlers.onError?.(
-                  error instanceof Error ? error : new Error(String(error)),
-                );
-            })
-            .finally(() => {
-              void reader?.cancel().catch(() => {});
-              reader?.releaseLock();
-            });
-          return {
-            close: () => {
-              abort.abort();
-              void reader?.cancel().catch(() => {});
-            },
-          };
-        },
-        onEvent: ({ data }) => {
-          const update = data as CollectionUpdate;
-          const entry = queries.get(update.query);
-          if (
-            !entry ||
-            entry.holds ||
-            entry.disabled ||
-            !entry.consumers.size ||
-            this.entries.get(entry.key) !== entry
-          )
-            return;
-          // The publish below repeats the whole window; only these rows were read.
-          for (const [, { providerChildren }] of update.upserts)
-            if (Array.isArray(providerChildren)) noteReceived(providerChildren);
-          const decoded = applyCollectionUpdate(entry.decoded, update);
-          if (
-            collectionDisplayChanged(
-              entry.decoded?.view,
-              decoded.view,
-              update,
-              [...entry.consumers].every(
-                (consumer) => consumer.catalogPresentation === "loading",
-              ),
-            )
-          )
-            entry.displayVersion++;
-          entry.decoded = decoded;
-          this.setLive(entry, true);
-          entry.expanding = false;
-          cancelPendingQueryRevalidation(this.runtime.sourceKey, entry.key);
-          const consumer = [...entry.consumers][0]!;
-          void consumer
-            .publish(decoded.body, entry.displayVersion)
-            .catch(() => this.refresh());
-        },
+        subscribe: (input) =>
+          this.subscribe(queries, queryNames, metadataFields, input),
+        onEvent: ({ data }) => this.accept(queries, data as CollectionUpdate),
         onError: () => this.unavailable(queries),
         onClose: () => this.unavailable(queries),
       });
     });
+  }
+  private subscribe(
+    queries: Map<string, Entry>,
+    queryNames: string,
+    metadataFields: boolean,
+    { transport, handlers }: Parameters<ManagedStreamSpec["subscribe"]>[0],
+  ): ReturnType<ManagedStreamSpec["subscribe"]> {
+    const epochs = new Map(
+      [...queries.values()].map((entry) => [entry, entry.epoch]),
+    );
+    const abort = new AbortController();
+    const path =
+      "/activity/collections?queries=" +
+      encodeURIComponent(queryNames) +
+      (metadataFields ? "&metadata=fields" : "");
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    this.dropDecoded(queries.values());
+    void (async () => {
+      await waitForRetry(this.retryAt, abort.signal);
+      if (abort.signal.aborted) return;
+      const response = await (transport.fetchStream
+        ? transport.fetchStream(path, { signal: abort.signal })
+        : transport.fetchResponse(path, { signal: abort.signal }));
+      if (abort.signal.aborted) {
+        await response.body?.cancel().catch(() => {});
+        return;
+      }
+      if (
+        !response.ok ||
+        !response.headers
+          .get("Content-Type")
+          ?.includes("application/x-ndjson") ||
+        !response.body
+      )
+        throw new Error("Collection updates unavailable");
+      reader = response.body.getReader();
+      let opened = false;
+      const initializing = new Set(queries.keys());
+      const deliver = (frame: string) => {
+        if (abort.signal.aborted) return;
+        const update = JSON.parse(frame) as CollectionUpdate;
+        const entry = queries.get(update.query);
+        if (!entry || epochs.get(entry) !== entry.epoch) return;
+        handlers.onEvent("collection", undefined, update);
+        initializing.delete(update.query);
+        if (opened || initializing.size) return;
+        this.failures = 0;
+        this.retryAt = 0;
+        opened = true;
+        handlers.onOpen?.();
+      };
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        buffer = takeCompleteFrames(buffer, deliver);
+      }
+      if (!abort.signal.aborted) handlers.onClose?.();
+    })()
+      .catch((error: unknown) => {
+        if (!abort.signal.aborted)
+          handlers.onError?.(
+            error instanceof Error ? error : new Error(String(error)),
+          );
+      })
+      .finally(() => {
+        void reader?.cancel().catch(() => {});
+        reader?.releaseLock();
+      });
+    return {
+      close: () => {
+        abort.abort();
+        void reader?.cancel().catch(() => {});
+      },
+    };
+  }
+  private accept(queries: Map<string, Entry>, update: CollectionUpdate) {
+    const entry = queries.get(update.query);
+    if (
+      !entry ||
+      entry.holds ||
+      entry.disabled ||
+      !entry.consumers.size ||
+      this.entries.get(entry.key) !== entry
+    )
+      return;
+    // The publish below repeats the whole window; only these rows were read.
+    for (const [, { providerChildren }] of update.upserts)
+      if (Array.isArray(providerChildren)) noteReceived(providerChildren);
+    const decoded = applyCollectionUpdate(entry.decoded, update);
+    if (
+      collectionDisplayChanged(
+        entry.decoded?.view,
+        decoded.view,
+        update,
+        presentsCatalogAsLoading(entry),
+      )
+    )
+      entry.displayVersion++;
+    entry.decoded = decoded;
+    this.setLive(entry, true);
+    entry.expanding = false;
+    cancelPendingQueryRevalidation(this.runtime.sourceKey, entry.key);
+    const consumer = [...entry.consumers][0]!;
+    void consumer
+      .publish(decoded.body, entry.displayVersion)
+      .catch(() => this.refresh());
+  }
+  private dropDecoded(entries: Iterable<Entry>) {
+    for (const entry of entries) {
+      this.setLive(entry, false);
+      entry.decoded = undefined;
+    }
   }
   private unavailable(queries: Map<string, Entry>) {
     this.retryAt =

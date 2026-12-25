@@ -92,6 +92,13 @@ function MaybeTabPanel({
 
 export type SessionModelPanelTab = "model" | "usage" | "account" | "info";
 
+const TAB_TITLE_KEYS = {
+  model: "modelSwitchTitle",
+  usage: "sessionUsageTab",
+  account: "sessionAccountTab",
+  info: "processInfoTitle",
+} as const satisfies Record<SessionModelPanelTab, string>;
+
 interface ModelSwitchModalProps {
   /** Session uses an AAR account pin. */
   routed?: boolean;
@@ -164,6 +171,168 @@ function sameSelection(
     return true;
   }
   return effortA === effortB;
+}
+
+/** Stands in for the live options while the session has no process. */
+function ActivateSessionNote({
+  onActivate,
+  activating,
+  error,
+}: {
+  onActivate: (() => Promise<void>) | undefined;
+  activating: boolean;
+  error: string | null;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.modelSwitchActivate} data-model-switch-activate>
+      <span
+        className={styles.modelSwitchActivateNote}
+        data-model-switch-activate-note
+      >
+        {t("processInfoNoActiveProcess")}
+      </span>
+      {onActivate && (
+        <Button
+          className={styles.modelSwitchInlineSave}
+          data-model-switch-inline-save
+          onClick={() => void onActivate()}
+          disabled={activating}
+        >
+          {activating ? t("modelSwitchActivating") : t("modelSwitchActivate")}
+        </Button>
+      )}
+      {error && <Banner tone="error">{error}</Banner>}
+    </div>
+  );
+}
+
+/** One model configuration line: the running one, or the pending edit. */
+function ModelStatusRow({
+  pending = false,
+  marker,
+  tone,
+  model,
+  detail,
+}: {
+  pending?: boolean;
+  marker: string;
+  tone: string;
+  model: string;
+  detail: string;
+}) {
+  return (
+    <div
+      className={
+        pending
+          ? `${styles.modelSwitchStatusRow} ${styles.pending}`
+          : styles.modelSwitchStatusRow
+      }
+      data-model-switch-status-row
+    >
+      <span
+        className={styles.modelSwitchStatusMarker}
+        data-model-switch-status-marker
+        aria-hidden={pending || undefined}
+      >
+        {marker}
+      </span>
+      <span
+        className={`${dotStyles.modelSwitchIndicatorDot} ${composerOptionDotStateClasses[`tone-${tone}`] ?? ""}`}
+        aria-hidden="true"
+      />
+      <span
+        className={styles.modelSwitchStatusMain}
+        data-model-switch-status-main
+      >
+        {model}
+      </span>
+      <span
+        className={styles.modelSwitchStatusDetail}
+        data-model-switch-status-detail
+      >
+        {detail}
+      </span>
+    </div>
+  );
+}
+
+function ModelChoiceRow({
+  model,
+  provider,
+  usage,
+  current,
+  selected,
+  disabled,
+  onSelect,
+  action,
+}: {
+  model: ModelInfo;
+  provider: ProviderName | null;
+  usage: ReturnType<typeof useProviderSubscriptionUsage>["usage"];
+  current: boolean;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+  /** Shown beside the row while this pick waits to be saved. */
+  action: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.modelSwitchItemRow} data-model-switch-item-row>
+      <button
+        type="button"
+        className={`${styles.modelSwitchItem} ${current ? styles.current : ""} ${selected ? styles.active : ""}`}
+        data-model-switch-item
+        data-model-current={current || undefined}
+        data-model-selected={selected || undefined}
+        onClick={onSelect}
+        disabled={disabled}
+      >
+        <span
+          className={styles.modelSwitchItemMain}
+          data-model-switch-item-main
+        >
+          <span
+            className={styles.modelSwitchNameRow}
+            data-model-switch-name-row
+          >
+            <span className={styles.modelSwitchName} data-model-switch-name>
+              {model.name}
+            </span>
+            {provider && <ProviderBadge provider={provider} model={model.id} />}
+          </span>
+          {model.description && (
+            <span
+              className={styles.modelSwitchDescription}
+              data-model-switch-description
+            >
+              {model.description}
+            </span>
+          )}
+        </span>
+        <span
+          className={styles.modelSwitchItemMeta}
+          data-model-switch-item-meta
+        >
+          <ModelSubscriptionUsage usage={usage} modelId={model.id} />
+          {current && (
+            <Badge tone="accent" size="small">
+              {t("modelSwitchCurrent")}
+            </Badge>
+          )}
+          <span
+            className={`${styles.modelSwitchRadio} ${selected ? styles.selected : ""}`}
+            data-model-switch-radio
+            aria-hidden="true"
+          >
+            {selected ? "●" : "○"}
+          </span>
+        </span>
+      </button>
+      {action}
+    </div>
+  );
 }
 
 export function ModelSwitchModal({
@@ -549,15 +718,7 @@ export function ModelSwitchModal({
 
   return (
     <Dialog
-      title={t(
-        activeTab === "info"
-          ? "processInfoTitle"
-          : activeTab === "account"
-            ? "sessionAccountTab"
-            : activeTab === "usage"
-              ? "sessionUsageTab"
-              : "modelSwitchTitle",
-      )}
+      title={t(TAB_TITLE_KEYS[activeTab])}
       size="large"
       onClose={handleDismiss}
       contentRef={contentRef}
@@ -621,98 +782,42 @@ export function ModelSwitchModal({
         {(!hasTabs || activeTab === "model") && !loading && (
           <>
             <div className={styles.modelSwitchStatus} data-model-switch-status>
-              <div
-                className={styles.modelSwitchStatusRow}
-                data-model-switch-status-row
-              >
-                <span
-                  className={styles.modelSwitchStatusMarker}
-                  data-model-switch-status-marker
-                >
-                  {processId
-                    ? t("modelSwitchCurrent")
-                    : t("modelSwitchNextSend")}
-                </span>
-                <span
-                  className={`${dotStyles.modelSwitchIndicatorDot} ${composerOptionDotStateClasses[`tone-${currentIndicatorTone}`] ?? ""}`}
-                  aria-hidden="true"
-                />
-                <span
-                  className={styles.modelSwitchStatusMain}
-                  data-model-switch-status-main
-                >
-                  {currentModelId ??
-                    currentModel ??
-                    t("processInfoDefaultModel")}
-                </span>
-                <span
-                  className={styles.modelSwitchStatusDetail}
-                  data-model-switch-status-detail
-                >
-                  {renderThinkingLabel(currentThinkingMode, currentEffortLevel)}
-                </span>
-              </div>
+              <ModelStatusRow
+                marker={
+                  processId ? t("modelSwitchCurrent") : t("modelSwitchNextSend")
+                }
+                tone={currentIndicatorTone}
+                model={
+                  currentModelId ?? currentModel ?? t("processInfoDefaultModel")
+                }
+                detail={renderThinkingLabel(
+                  currentThinkingMode,
+                  currentEffortLevel,
+                )}
+              />
               {dirty && (
-                <div
-                  className={`${styles.modelSwitchStatusRow} ${styles.pending}`}
-                  data-model-switch-status-row
-                >
-                  <span
-                    className={styles.modelSwitchStatusMarker}
-                    data-model-switch-status-marker
-                    aria-hidden="true"
-                  >
-                    →
-                  </span>
-                  <span
-                    className={`${dotStyles.modelSwitchIndicatorDot} ${composerOptionDotStateClasses[`tone-${pendingIndicatorTone}`] ?? ""}`}
-                    aria-hidden="true"
-                  />
-                  <span
-                    className={styles.modelSwitchStatusMain}
-                    data-model-switch-status-main
-                  >
-                    {selectedModel ??
-                      currentModelId ??
-                      t("processInfoDefaultModel")}
-                  </span>
-                  <span
-                    className={styles.modelSwitchStatusDetail}
-                    data-model-switch-status-detail
-                  >
-                    {renderThinkingLabel(
-                      displayedPendingThinkingMode,
-                      effectiveEffortLevel,
-                    )}
-                  </span>
-                </div>
+                <ModelStatusRow
+                  pending
+                  marker="→"
+                  tone={pendingIndicatorTone}
+                  model={
+                    selectedModel ??
+                    currentModelId ??
+                    t("processInfoDefaultModel")
+                  }
+                  detail={renderThinkingLabel(
+                    displayedPendingThinkingMode,
+                    effectiveEffortLevel,
+                  )}
+                />
               )}
             </div>
             {!processId && (
-              <div
-                className={styles.modelSwitchActivate}
-                data-model-switch-activate
-              >
-                <span
-                  className={styles.modelSwitchActivateNote}
-                  data-model-switch-activate-note
-                >
-                  {t("processInfoNoActiveProcess")}
-                </span>
-                {onActivate && (
-                  <Button
-                    className={styles.modelSwitchInlineSave}
-                    data-model-switch-inline-save
-                    onClick={handleActivate}
-                    disabled={activating}
-                  >
-                    {activating
-                      ? t("modelSwitchActivating")
-                      : t("modelSwitchActivate")}
-                  </Button>
-                )}
-                {activateError && <Banner tone="error">{activateError}</Banner>}
-              </div>
+              <ActivateSessionNote
+                onActivate={onActivate && handleActivate}
+                activating={activating}
+                error={activateError}
+              />
             )}
             {error && <Banner tone="error">{error}</Banner>}
 
@@ -908,78 +1013,21 @@ export function ModelSwitchModal({
                             {t("previousModelsGroup")}
                           </div>
                         )}
-                        <div
-                          className={styles.modelSwitchItemRow}
-                          data-model-switch-item-row
-                        >
-                          <button
-                            type="button"
-                            className={`${styles.modelSwitchItem} ${isCurrent ? styles.current : ""} ${isSelected ? styles.active : ""}`}
-                            data-model-switch-item
-                            data-model-current={isCurrent || undefined}
-                            data-model-selected={isSelected || undefined}
-                            onClick={() => {
-                              if (selectedModel !== model.id) {
-                                setLastTouchedSection("model");
-                              }
-                              setSelectedModel(model.id);
-                            }}
-                            disabled={switching}
-                          >
-                            <span
-                              className={styles.modelSwitchItemMain}
-                              data-model-switch-item-main
-                            >
-                              <span
-                                className={styles.modelSwitchNameRow}
-                                data-model-switch-name-row
-                              >
-                                <span
-                                  className={styles.modelSwitchName}
-                                  data-model-switch-name
-                                >
-                                  {model.name}
-                                </span>
-                                {provider && (
-                                  <ProviderBadge
-                                    provider={provider}
-                                    model={model.id}
-                                  />
-                                )}
-                              </span>
-                              {model.description && (
-                                <span
-                                  className={styles.modelSwitchDescription}
-                                  data-model-switch-description
-                                >
-                                  {model.description}
-                                </span>
-                              )}
-                            </span>
-                            <span
-                              className={styles.modelSwitchItemMeta}
-                              data-model-switch-item-meta
-                            >
-                              <ModelSubscriptionUsage
-                                usage={subscriptionUsage}
-                                modelId={model.id}
-                              />
-                              {isCurrent && (
-                                <Badge tone="accent" size="small">
-                                  {t("modelSwitchCurrent")}
-                                </Badge>
-                              )}
-                              <span
-                                className={`${styles.modelSwitchRadio} ${isSelected ? styles.selected : ""}`}
-                                data-model-switch-radio
-                                aria-hidden="true"
-                              >
-                                {isSelected ? "●" : "○"}
-                              </span>
-                            </span>
-                          </button>
-                          {showInlineSave && renderInlineSave()}
-                        </div>
+                        <ModelChoiceRow
+                          model={model}
+                          provider={provider}
+                          usage={subscriptionUsage}
+                          current={isCurrent}
+                          selected={isSelected}
+                          disabled={switching}
+                          onSelect={() => {
+                            if (selectedModel !== model.id) {
+                              setLastTouchedSection("model");
+                            }
+                            setSelectedModel(model.id);
+                          }}
+                          action={showInlineSave && renderInlineSave()}
+                        />
                       </Fragment>
                     );
                   })}

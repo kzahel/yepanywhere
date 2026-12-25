@@ -5,7 +5,6 @@ import {
   type ProviderInfo,
   type ProviderName,
   SERVER_CAPABILITIES,
-  type SessionSandboxLevel,
   type ThinkingMode,
   type ThinkingOption,
   resolveModel,
@@ -22,7 +21,6 @@ import {
   useState,
 } from "react";
 import { api } from "../api/client";
-import { useMachineControlStatus } from "./useMachineControlStatus";
 import type { FilterOption } from "../components/FilterDropdown";
 import {
   overviewForRouter,
@@ -57,21 +55,30 @@ import {
   seedNewSessionOptions,
   switchNewSessionProvider,
 } from "../lib/newSessionOptionsState";
+import { resolveNewSessionSandbox } from "../lib/newSessionSandbox";
 import { getPermissionModeOptions } from "../lib/permissionModes";
-import { providerSupportsLocalSessionSandbox } from "../lib/providerCapabilities";
 import { selectableServiceTiers } from "../lib/serviceTiers";
-import {
-  describeUnavailableSessionSandbox,
-  serverHasAvailableSessionSandbox,
-} from "../lib/sessionSandboxAvailability";
 import type { PermissionMode } from "../types";
 import { getModelSetting } from "./useModelSettings";
+import { useNewSessionMachineControl } from "./useNewSessionMachineControl";
 import { useProviderDescriptors } from "./useProviderDescriptors";
 import { useProviderRow, useProviders } from "./useProviders";
 import { useProviderSubscriptionUsage } from "./useProviderSubscriptionUsage";
 import { useRouterDiscovery } from "./useRouterDiscovery";
 import { useServerSettings } from "./useServerSettings";
 import type { useVersion } from "./useVersion";
+
+/** A manual policy needs a fitting pinned account; others pick one at launch. */
+function routerLaunchHasAccount(
+  members: ReturnType<typeof routerPoolMembers>,
+  accountId: string | undefined,
+  policy: string | undefined,
+): boolean {
+  if (!members.length) return false;
+  return accountId
+    ? members.some((member) => member.id === accountId)
+    : policy !== "manual";
+}
 
 /**
  * The New Session form's option state: one reducer over the sixteen choices,
@@ -157,33 +164,21 @@ export function useNewSessionOptions({
   const hasSeededDefaultsRef = useRef(false);
   const hasInitializedDefaultsRef = useRef(false);
   const hasUserCustomizedDefaultsRef = useRef(false);
-  const supportsSessionSandboxing =
-    serverHasAvailableSessionSandbox(versionInfo);
-  const canConfigureSessionSandbox =
-    supportsSessionSandboxing &&
-    providerSupportsLocalSessionSandbox(selectedProvider);
-  // Where the toggle would sit, say what keeps a supported host from offering
-  // it; a limited user cannot change the host, and its fixed launch says so.
-  const sessionSandboxUnavailableReason =
-    !supportsSessionSandboxing &&
-    !launchLock.limited &&
-    providerSupportsLocalSessionSandbox(selectedProvider)
-      ? describeUnavailableSessionSandbox(versionInfo, t)
-      : null;
-  const effectiveSandboxLevel: SessionSandboxLevel = launchLock.limited
-    ? "project-write"
-    : canConfigureSessionSandbox
-      ? sandboxLevel
-      : "none";
-  // The firewall is part of the sandbox a limited user cannot clear; the server
-  // refuses a limited launch that turns it off.
-  const effectiveSandboxNetworkFirewall =
-    effectiveSandboxLevel === "project-write" &&
-    (launchLock.limited || sandboxNetworkFirewall);
-  // Open local access does not block the sandbox; it earns a standing warning.
-  const sandboxLocalAuthOpen =
-    effectiveSandboxLevel === "project-write" &&
-    versionInfo?.sessionSandboxing?.localAuthEnforced === false;
+  const {
+    supportsSessionSandboxing,
+    canConfigureSessionSandbox,
+    sessionSandboxUnavailableReason,
+    effectiveSandboxLevel,
+    effectiveSandboxNetworkFirewall,
+    sandboxLocalAuthOpen,
+  } = resolveNewSessionSandbox({
+    versionInfo,
+    limited: launchLock.limited,
+    selectedProvider,
+    sandboxLevel,
+    sandboxNetworkFirewall,
+    t,
+  });
 
   const { providers: providerDescriptors } = useProviderDescriptors(
     serverHasCapability(
@@ -464,14 +459,13 @@ export function useNewSessionOptions({
   const hasSelectedProviderModel =
     !routerRestorePending &&
     (routerSelection
-      ? !!(
-          routerEnabled &&
-          routedModel &&
-          !routerDiscovery.error &&
-          compatibleMembers.length &&
-          (routerAccountId
-            ? compatibleMembers.some((a) => a.id === routerAccountId)
-            : (routerPolicy ?? selectedRouterPool?.policy) !== "manual")
+      ? routerEnabled &&
+        !!routedModel &&
+        !routerDiscovery.error &&
+        routerLaunchHasAccount(
+          compatibleMembers,
+          routerAccountId,
+          routerPolicy ?? selectedRouterPool?.policy,
         )
       : hasDirectProviderModel);
   const helperSelectableModels = useMemo(
@@ -539,45 +533,21 @@ export function useNewSessionOptions({
   const effectivePermissionMode = permissionModeOptions.includes(mode)
     ? mode
     : "default";
-  const installedMachineControlCapable = serverHasCapability(
-    versionInfo,
-    SERVER_CAPABILITIES.installedMachineControl.name,
-  );
-  const machineControlEligible =
-    installedMachineControlCapable &&
-    effectiveSandboxLevel === "none" &&
-    !launch &&
-    effectivePermissionMode !== "plan" &&
-    (selectedProvider === "codex"
-      ? effectivePermissionMode === "bypassPermissions"
-      : ["claude", "claude-gateway", "claude-ollama"].includes(
-          selectedProvider ?? "",
-        ));
-  const { status: machineControlStatus } = useMachineControlStatus(
+  const {
     machineControlEligible,
-  );
-  const machineControlAvailable =
-    machineControlEligible && machineControlStatus.available;
-  // The choice made here, else the server's default for eligible launches.
-  const machineControlSelected =
-    machineControlAvailable &&
-    (machineControlChoice ?? machineControlStatus.enabled);
-  // A queued session carries no choice, so it starts with the server default.
-  const machineControlQueueBlocked =
-    machineControlAvailable &&
-    machineControlSelected !== machineControlStatus.enabled;
-  // Until readiness is known the launch says nothing and the server decides.
-  const supportsInstalledMachineControl =
-    installedMachineControlCapable &&
-    (machineControlStatus.known || !machineControlEligible);
-  useEffect(() => {
-    if (!machineControlEligible)
-      dispatchOptions({
-        type: "choose",
-        field: "machineControlChoice",
-        value: null,
-      });
-  }, [machineControlEligible]);
+    machineControlAvailable,
+    machineControlSelected,
+    machineControlQueueBlocked,
+    supportsInstalledMachineControl,
+  } = useNewSessionMachineControl({
+    versionInfo,
+    launch,
+    selectedProvider,
+    sandboxLevel: effectiveSandboxLevel,
+    permissionMode: effectivePermissionMode,
+    choice: machineControlChoice,
+    dispatchOptions,
+  });
   const getLegacyProviderDefaultSeed = useCallback(
     (providerName: ProviderName) => ({
       model:

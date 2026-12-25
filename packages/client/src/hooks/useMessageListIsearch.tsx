@@ -39,6 +39,13 @@ import {
   hasSearchableUserTurn,
 } from "../lib/sessionDetail/search";
 import {
+  addOlderSearchPage,
+  createOlderSearchState,
+  displayObjectsOnPage,
+  type OlderSearchMatch,
+  type OlderSearchState,
+} from "../lib/sessionDetail/olderSearchState";
+import {
   searchSessionHistoryPage,
   type SessionHistorySearchPageInput,
   type SessionHistorySearchPageResult,
@@ -53,7 +60,6 @@ import styles from "./useMessageListIsearch.module.css";
 
 const SEARCH_ARROW_REPEAT_DELAY_MS = 150;
 const SEARCH_ARROW_REPEAT_INTERVAL_MS = 42;
-const HISTORY_SEARCH_RESULT_LIMIT = 512;
 const SEARCH_SCOPES: readonly SessionIsearchScope[] = [
   "user",
   "all",
@@ -116,45 +122,55 @@ interface UseMessageListIsearchResult {
   stopSearchArrowRepeat: () => void;
 }
 
-interface OlderSearchMatch extends UserTurnNavAnchor {
-  pageCursor: string;
-}
-
-interface OlderSearchState {
-  cursor: string | null;
-  error: boolean;
-  hasOlder: boolean;
-  key: string;
-  limitReached: boolean;
-  loading: boolean;
-  matches: OlderSearchMatch[];
-  pagesScanned: number;
-  checkedMessageCount: number;
-  totalMessageCount: number;
-}
-
 interface PendingWorkerRequest {
   reject: (error: Error) => void;
   resolve: (result: SessionHistorySearchPageResult) => void;
 }
 
-function createOlderSearchState(
-  key: string,
-  cursor: string | null,
-  hasOlder: boolean,
-): OlderSearchState {
-  return {
-    cursor,
-    error: false,
-    hasOlder: hasOlder && cursor !== null,
-    key,
-    limitReached: false,
-    loading: false,
-    matches: [],
-    pagesScanned: 0,
-    checkedMessageCount: 0,
-    totalMessageCount: 0,
+/** Reads further back on request, and says how far the search has got. */
+function OlderSearchControls({
+  state,
+  startAnnounced,
+  onSearchOlder,
+}: {
+  state: OlderSearchState;
+  /** The panel already says the start was reached, so this need not. */
+  startAnnounced: boolean;
+  onSearchOlder: () => void;
+}) {
+  const { t } = useI18n();
+  const buttonLabel = () => {
+    if (state.loading) return t("sessionSearchSearchingOlder");
+    return state.pagesScanned > 0
+      ? t("sessionSearchMoreOlder")
+      : t("sessionSearchOlder");
   };
+  const progress = () => {
+    if (state.error) return t("sessionSearchOlderError");
+    if (state.limitReached) return t("sessionSearchOlderLimit");
+    if (state.hasOlder)
+      return t("sessionSearchOlderPages", { count: state.pagesScanned });
+    return startAnnounced ? null : t("sessionSearchStartReached");
+  };
+  return (
+    <div className={styles.olderControls}>
+      {state.hasOlder && !state.limitReached && (
+        <Button
+          variant="ghost"
+          size="small"
+          className={styles.olderButton}
+          disabled={state.loading}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onSearchOlder}
+        >
+          {buttonLabel()}
+        </Button>
+      )}
+      {(state.error || state.pagesScanned > 0) && (
+        <span className={styles.olderStatus}>{progress()}</span>
+      )}
+    </div>
+  );
 }
 
 export function useMessageListIsearch({
@@ -543,19 +559,6 @@ export function useMessageListIsearch({
 
           const page = await onReadOlderSearchPage(cursor);
           if (historySearchKeyRef.current !== requestKey) return;
-          const pageMessageIds = new Set(
-            page.messages.flatMap((message) =>
-              [message.uuid, message.id].filter(
-                (id): id is string => typeof id === "string" && id.length > 0,
-              ),
-            ),
-          );
-          const transcriptDisplayObjects =
-            page.session.transcriptDisplayObjects?.filter((object) =>
-              object.placementAfterMessageId === ""
-                ? page.pagination?.hasOlderMessages === false
-                : pageMessageIds.has(object.placementAfterMessageId),
-            ) ?? [];
           const result = await runHistorySearchPage({
             caseSensitive: userTurnSearch.caseSensitive,
             conversationViewEnabled,
@@ -565,52 +568,18 @@ export function useMessageListIsearch({
             recentProjectPathLinksEnabled,
             scope: userTurnSearch.scope,
             thinkingItemsVisible,
-            transcriptDisplayObjects,
+            transcriptDisplayObjects: displayObjectsOnPage(page),
           });
           if (historySearchKeyRef.current !== requestKey) return;
 
-          const nextCursor = page.pagination?.hasOlderMessages
-            ? (page.pagination.truncatedBeforeMessageId ?? null)
-            : null;
-          const pageMatches: OlderSearchMatch[] = result.matches.map(
-            (match) => ({
-              ...match,
-              pageCursor: cursor,
-            }),
-          );
-          const retainedIds = new Set(state.matches.map((match) => match.id));
-          const newPageMatches = pageMatches.filter(
-            (match) => !retainedIds.has(match.id),
-          );
-          const byId = new Map<string, OlderSearchMatch>();
-          for (const match of [...pageMatches, ...state.matches]) {
-            if (!byId.has(match.id)) byId.set(match.id, match);
-          }
-          const combined = [...byId.values()];
-          const limitReached =
-            result.matchesTruncated ||
-            combined.length >= HISTORY_SEARCH_RESULT_LIMIT;
-          state = {
-            ...state,
-            cursor: nextCursor,
-            error: false,
-            hasOlder: nextCursor !== null,
-            limitReached,
-            matches:
-              combined.length > HISTORY_SEARCH_RESULT_LIMIT
-                ? combined.slice(-HISTORY_SEARCH_RESULT_LIMIT)
-                : combined,
-            pagesScanned: state.pagesScanned + 1,
-            checkedMessageCount:
-              state.checkedMessageCount + page.messages.length,
-            totalMessageCount:
-              page.pagination?.totalMessageCount ?? state.totalMessageCount,
-          };
+          const added = addOlderSearchPage(state, cursor, page, result);
+          state = added.state;
           olderSearchStateRef.current = state;
           setOlderSearchState(state);
 
-          if (selectClosestNewMatch && newPageMatches.length > 0) {
-            selectedId = newPageMatches[newPageMatches.length - 1]?.id ?? null;
+          if (selectClosestNewMatch && added.newMatches.length > 0) {
+            selectedId =
+              added.newMatches[added.newMatches.length - 1]?.id ?? null;
             break;
           }
         }
@@ -1328,42 +1297,11 @@ export function useMessageListIsearch({
           </ButtonBase>
         )}
         {searchReady && onReadOlderSearchPage && (
-          <div className={styles.olderControls}>
-            {effectiveOlderSearchState.hasOlder &&
-              !effectiveOlderSearchState.limitReached && (
-                <Button
-                  variant="ghost"
-                  size="small"
-                  className={styles.olderButton}
-                  disabled={effectiveOlderSearchState.loading}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => void searchOlder()}
-                >
-                  {effectiveOlderSearchState.loading
-                    ? t("sessionSearchSearchingOlder")
-                    : effectiveOlderSearchState.pagesScanned > 0
-                      ? t("sessionSearchMoreOlder")
-                      : t("sessionSearchOlder")}
-                </Button>
-              )}
-            {(effectiveOlderSearchState.error ||
-              effectiveOlderSearchState.pagesScanned > 0) && (
-              <span className={styles.olderStatus}>
-                {effectiveOlderSearchState.error
-                  ? t("sessionSearchOlderError")
-                  : effectiveOlderSearchState.limitReached
-                    ? t("sessionSearchOlderLimit")
-                    : !effectiveOlderSearchState.hasOlder &&
-                        boundary !== "start"
-                      ? t("sessionSearchStartReached")
-                      : !effectiveOlderSearchState.hasOlder
-                        ? null
-                        : t("sessionSearchOlderPages", {
-                            count: effectiveOlderSearchState.pagesScanned,
-                          })}
-              </span>
-            )}
-          </div>
+          <OlderSearchControls
+            state={effectiveOlderSearchState}
+            startAnnounced={boundary === "start"}
+            onSearchOlder={() => void searchOlder()}
+          />
         )}
         <IconButton
           variant="outline"

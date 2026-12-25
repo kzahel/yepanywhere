@@ -15,6 +15,7 @@ import {
   SourceRowMenuTrigger,
   sourceRowMenuSurface,
   type SourceContextMenuAction,
+  type SourceContextMenuController,
   useSourceContextMenu,
 } from "../components/SourceContextMenu";
 import { SearchMatchText } from "../components/SearchMatchText";
@@ -176,15 +177,13 @@ export function CommitRevisionPane({
 
   const noVisibleRevisions =
     displayedCommits.length === 0 && !showWorkingTreeRevision;
-  const workingTreeClean = status?.isClean === true;
-  const workingTreeFileCount = status
-    ? new Set(status.files.map((file) => file.path)).size
-    : 0;
-  const workingTreeMenuActions = revisionMenuActions(WORKING_TREE_KEY);
-  const workingTreeTargetProps = revisionMenu.targetProps(
-    workingTreeMenuActions,
-    () => onOpenRevision(WORKING_TREE_KEY),
-  );
+  const rowNavigation: RevisionRowNavigation = {
+    isWideScreen,
+    onOpenRevision,
+    onEnterRevision,
+    onFocusRevision,
+    revisionHref,
+  };
   useLayoutEffect(() => {
     if (loadingList) {
       initialRevisionFocusPending.current = true;
@@ -269,186 +268,31 @@ export function CommitRevisionPane({
               onKeyDown={handleSourceListKeyDown}
             >
               {showWorkingTreeRevision && (
-                <li
-                  className={`${rowsStyles.commitListRow} ${sourceRowMenuSurface}`}
-                  data-source-revision-row
-                  data-source-working-tree-revision
-                >
-                  <a
-                    className={`${rowsStyles.commitListItem} ${styles.link} ${styles.unread} ${
-                      workingTreeClean ? "" : styles.dirty
-                    } ${selectedIsWorkingTree ? rowsStyles.selected : ""} ${
-                      !workingTreeClean && selectedIsWorkingTree
-                        ? styles.dirtySelected
-                        : ""
-                    }`}
-                    data-source-revision-item
-                    href={revisionHref(WORKING_TREE_KEY)}
-                    data-source-list-item
-                    data-source-selected={selectedIsWorkingTree || undefined}
-                    onFocus={() => {
-                      if (isWideScreen) onFocusRevision(WORKING_TREE_KEY);
-                    }}
-                    {...workingTreeTargetProps}
-                    onKeyDown={(event) => {
-                      workingTreeTargetProps.onKeyDown(event);
-                      handleRevisionEnter(
-                        event,
-                        WORKING_TREE_KEY,
-                        onEnterRevision,
-                      );
-                    }}
-                    onClick={(event) => {
-                      if (isModifiedLinkActivation(event)) return;
-                      event.preventDefault();
-                      workingTreeTargetProps.onClick();
-                    }}
-                  >
-                    <span className={styles.subjectRow}>
-                      <span
-                        className={styles.subject}
-                        data-source-commit-subject
-                      >
-                        {t("sourceWorkingTree")}
-                      </span>
-                      <SourceCommentCountBadge
-                        count={workingTreeCommentCount}
-                        t={t}
-                      />
-                    </span>
-                    <span className={styles.meta}>
-                      {workingTreeClean ? (
-                        <>
-                          <span className={styles.cleanLabel}>
-                            {t("gitStatusClean")}
-                          </span>
-                          <span>{t("sourceWorkingTreeCleanDescription")}</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className={styles.dirtyLabel}>
-                            {t("sourceUncommitted")}
-                          </span>
-                          <span>
-                            {t("sourceChangedFileCount", {
-                              count: workingTreeFileCount,
-                            })}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                  </a>
-                  <SourceRowMenuTrigger
-                    actions={workingTreeMenuActions}
-                    label={t("sourceMoreActions")}
-                    onOpen={revisionMenu.openFromButton}
-                  />
-                </li>
+                <WorkingTreeRevisionRow
+                  status={status}
+                  selected={selectedIsWorkingTree}
+                  commentCount={workingTreeCommentCount}
+                  menu={revisionMenu}
+                  menuActions={revisionMenuActions(WORKING_TREE_KEY)}
+                  navigation={rowNavigation}
+                  t={t}
+                />
               )}
-              {displayedCommits.map((commit) => {
-                const commentCount = commentCountBySha.get(commit.hash) ?? 0;
-                const menuActions = revisionMenuActions(commit.hash, commit);
-                const targetProps = revisionMenu.targetProps(menuActions, () =>
-                  onOpenRevision(commit.hash),
-                );
-                const match = commitSearchMatches.get(commit.hash);
-                const formattedDate = formatCommitDate(commit.authorDate);
-                const matchContext = getCommitMatchContext(
-                  match,
-                  searchQuery,
-                  formattedDate,
-                );
-                return (
-                  <li
-                    key={commit.hash}
-                    className={`${rowsStyles.commitListRow} ${sourceRowMenuSurface}`}
-                    data-source-revision-row
-                  >
-                    <a
-                      className={`${rowsStyles.commitListItem} ${styles.link} ${
-                        selectedKey === commit.hash ? rowsStyles.selected : ""
-                      } ${isRead(commit.authorDate) ? styles.read : styles.unread}`}
-                      data-source-revision-item
-                      href={revisionHref(commit.hash)}
-                      data-source-list-item
-                      data-source-selected={
-                        selectedKey === commit.hash || undefined
-                      }
-                      onFocus={() => {
-                        if (isWideScreen) onFocusRevision(commit.hash);
-                      }}
-                      {...targetProps}
-                      onKeyDown={(event) => {
-                        targetProps.onKeyDown(event);
-                        handleRevisionEnter(
-                          event,
-                          commit.hash,
-                          onEnterRevision,
-                        );
-                      }}
-                      onClick={(event) => {
-                        if (isModifiedLinkActivation(event)) return;
-                        event.preventDefault();
-                        targetProps.onClick();
-                      }}
-                    >
-                      <span className={styles.subjectRow}>
-                        <SearchMatchText
-                          className={styles.subject}
-                          data-source-commit-subject
-                          text={commit.subject}
-                          query={
-                            match?.field === "subject" ? searchQuery : undefined
-                          }
-                          title={commit.subject}
-                        />
-                        <SourceCommentCountBadge count={commentCount} t={t} />
-                      </span>
-                      <span className={styles.meta}>
-                        <SearchMatchText
-                          className={styles.hash}
-                          text={commit.shortHash}
-                          query={
-                            match?.field === "shortHash"
-                              ? searchQuery
-                              : undefined
-                          }
-                        />
-                        <SearchMatchText
-                          className={styles.author}
-                          text={commit.authorName}
-                          query={
-                            match?.field === "author" ? searchQuery : undefined
-                          }
-                        />
-                        <SearchMatchText
-                          className={styles.date}
-                          text={formattedDate}
-                          query={
-                            match?.field === "date" &&
-                            findTextMatch(formattedDate, searchQuery)
-                              ? searchQuery
-                              : undefined
-                          }
-                        />
-                      </span>
-                      {matchContext && (
-                        <SearchMatchText
-                          className={styles.matchContext}
-                          text={matchContext}
-                          query={searchQuery}
-                          title={matchContext}
-                        />
-                      )}
-                    </a>
-                    <SourceRowMenuTrigger
-                      actions={menuActions}
-                      label={t("sourceMoreActions")}
-                      onOpen={revisionMenu.openFromButton}
-                    />
-                  </li>
-                );
-              })}
+              {displayedCommits.map((commit) => (
+                <CommitRevisionRow
+                  key={commit.hash}
+                  commit={commit}
+                  selected={selectedKey === commit.hash}
+                  read={isRead(commit.authorDate)}
+                  commentCount={commentCountBySha.get(commit.hash) ?? 0}
+                  match={commitSearchMatches.get(commit.hash)}
+                  searchQuery={searchQuery}
+                  menu={revisionMenu}
+                  menuActions={revisionMenuActions(commit.hash, commit)}
+                  navigation={rowNavigation}
+                  t={t}
+                />
+              ))}
             </ol>
             {listError && <Banner tone="error">{listError}</Banner>}
             {hasMore && !searchActive && (
@@ -461,6 +305,218 @@ export function CommitRevisionPane({
       </div>
       {revisionMenu.menu}
     </>
+  );
+}
+
+/** Where a revision row leads, shared by every row in the list. */
+interface RevisionRowNavigation {
+  isWideScreen: boolean;
+  onOpenRevision: (key: string) => void;
+  onEnterRevision: (key: string) => void;
+  onFocusRevision: (key: string) => void;
+  revisionHref: (key: string) => string;
+}
+
+interface RevisionRowProps {
+  selected: boolean;
+  commentCount: number;
+  menu: SourceContextMenuController;
+  menuActions: SourceContextMenuAction[];
+  navigation: RevisionRowNavigation;
+  t: TranslationFn;
+}
+
+function WorkingTreeRevisionRow({
+  status,
+  selected,
+  commentCount,
+  menu,
+  menuActions,
+  navigation,
+  t,
+}: RevisionRowProps & { status?: GitStatusInfo }) {
+  const {
+    isWideScreen,
+    onOpenRevision,
+    onEnterRevision,
+    onFocusRevision,
+    revisionHref,
+  } = navigation;
+  const clean = status?.isClean === true;
+  const changedFileCount = status
+    ? new Set(status.files.map((file) => file.path)).size
+    : 0;
+  const targetProps = menu.targetProps(menuActions, () =>
+    onOpenRevision(WORKING_TREE_KEY),
+  );
+  return (
+    <li
+      className={`${rowsStyles.commitListRow} ${sourceRowMenuSurface}`}
+      data-source-revision-row
+      data-source-working-tree-revision
+    >
+      <a
+        className={`${rowsStyles.commitListItem} ${styles.link} ${styles.unread} ${
+          clean ? "" : styles.dirty
+        } ${selected ? rowsStyles.selected : ""} ${
+          !clean && selected ? styles.dirtySelected : ""
+        }`}
+        data-source-revision-item
+        href={revisionHref(WORKING_TREE_KEY)}
+        data-source-list-item
+        data-source-selected={selected || undefined}
+        onFocus={() => {
+          if (isWideScreen) onFocusRevision(WORKING_TREE_KEY);
+        }}
+        {...targetProps}
+        onKeyDown={(event) => {
+          targetProps.onKeyDown(event);
+          handleRevisionEnter(event, WORKING_TREE_KEY, onEnterRevision);
+        }}
+        onClick={(event) => {
+          if (isModifiedLinkActivation(event)) return;
+          event.preventDefault();
+          targetProps.onClick();
+        }}
+      >
+        <span className={styles.subjectRow}>
+          <span className={styles.subject} data-source-commit-subject>
+            {t("sourceWorkingTree")}
+          </span>
+          <SourceCommentCountBadge count={commentCount} t={t} />
+        </span>
+        <span className={styles.meta}>
+          {clean ? (
+            <>
+              <span className={styles.cleanLabel}>{t("gitStatusClean")}</span>
+              <span>{t("sourceWorkingTreeCleanDescription")}</span>
+            </>
+          ) : (
+            <>
+              <span className={styles.dirtyLabel}>
+                {t("sourceUncommitted")}
+              </span>
+              <span>
+                {t("sourceChangedFileCount", {
+                  count: changedFileCount,
+                })}
+              </span>
+            </>
+          )}
+        </span>
+      </a>
+      <SourceRowMenuTrigger
+        actions={menuActions}
+        label={t("sourceMoreActions")}
+        onOpen={menu.openFromButton}
+      />
+    </li>
+  );
+}
+
+function CommitRevisionRow({
+  commit,
+  selected,
+  read,
+  commentCount,
+  match,
+  searchQuery,
+  menu,
+  menuActions,
+  navigation,
+  t,
+}: RevisionRowProps & {
+  commit: GitRecentCommit;
+  read: boolean;
+  match: CommitSearchMatch | undefined;
+  searchQuery: string;
+}) {
+  const {
+    isWideScreen,
+    onOpenRevision,
+    onEnterRevision,
+    onFocusRevision,
+    revisionHref,
+  } = navigation;
+  const targetProps = menu.targetProps(menuActions, () =>
+    onOpenRevision(commit.hash),
+  );
+  const formattedDate = formatCommitDate(commit.authorDate);
+  const matchContext = getCommitMatchContext(match, searchQuery, formattedDate);
+  return (
+    <li
+      className={`${rowsStyles.commitListRow} ${sourceRowMenuSurface}`}
+      data-source-revision-row
+    >
+      <a
+        className={`${rowsStyles.commitListItem} ${styles.link} ${
+          selected ? rowsStyles.selected : ""
+        } ${read ? styles.read : styles.unread}`}
+        data-source-revision-item
+        href={revisionHref(commit.hash)}
+        data-source-list-item
+        data-source-selected={selected || undefined}
+        onFocus={() => {
+          if (isWideScreen) onFocusRevision(commit.hash);
+        }}
+        {...targetProps}
+        onKeyDown={(event) => {
+          targetProps.onKeyDown(event);
+          handleRevisionEnter(event, commit.hash, onEnterRevision);
+        }}
+        onClick={(event) => {
+          if (isModifiedLinkActivation(event)) return;
+          event.preventDefault();
+          targetProps.onClick();
+        }}
+      >
+        <span className={styles.subjectRow}>
+          <SearchMatchText
+            className={styles.subject}
+            data-source-commit-subject
+            text={commit.subject}
+            query={match?.field === "subject" ? searchQuery : undefined}
+            title={commit.subject}
+          />
+          <SourceCommentCountBadge count={commentCount} t={t} />
+        </span>
+        <span className={styles.meta}>
+          <SearchMatchText
+            className={styles.hash}
+            text={commit.shortHash}
+            query={match?.field === "shortHash" ? searchQuery : undefined}
+          />
+          <SearchMatchText
+            className={styles.author}
+            text={commit.authorName}
+            query={match?.field === "author" ? searchQuery : undefined}
+          />
+          <SearchMatchText
+            className={styles.date}
+            text={formattedDate}
+            query={
+              match?.field === "date" &&
+              findTextMatch(formattedDate, searchQuery)
+                ? searchQuery
+                : undefined
+            }
+          />
+        </span>
+        {matchContext && (
+          <SearchMatchText
+            className={styles.matchContext}
+            text={matchContext}
+            query={searchQuery}
+            title={matchContext}
+          />
+        )}
+      </a>
+      <SourceRowMenuTrigger
+        actions={menuActions}
+        label={t("sourceMoreActions")}
+        onOpen={menu.openFromButton}
+      />
+    </li>
   );
 }
 

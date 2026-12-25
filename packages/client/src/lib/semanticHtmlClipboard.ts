@@ -198,6 +198,39 @@ function copyTypography(
     target.style.fontStyle = slant;
 }
 
+function copyListItemPosition(source: Element, target: Element): void {
+  target.setAttribute(
+    "data-copy-indent",
+    source.getAttribute("data-copy-indent") ?? "0",
+  );
+  const number = source.getAttribute("data-copy-marker")?.match(/^\d+/)?.[0];
+  if (number) target.setAttribute("value", number);
+}
+
+/**
+ * Keep emphasis in importers that discard styles on generic spans. Null when
+ * the span carries none, leaving `children` where they were.
+ */
+function emphasizeStyledSpan(
+  html: HTMLElement,
+  children: DocumentFragment,
+): HTMLElement | null {
+  if (html.tagName !== "SPAN" || !html.hasAttribute("style")) return null;
+  const doc = html.ownerDocument;
+  const bold =
+    Number(html.style.fontWeight) >= 600 || html.style.fontWeight === "bolder";
+  const italic = ["italic", "oblique"].includes(html.style.fontStyle);
+  if (!bold && !italic) return null;
+  const emphasis = doc.createElement(bold ? "strong" : "em");
+  emphasis.style.cssText = html.style.cssText;
+  if (bold && italic) {
+    const inner = doc.createElement("em");
+    inner.append(children);
+    emphasis.append(inner);
+  } else emphasis.append(children);
+  return emphasis;
+}
+
 function cloneSelection(root: HTMLElement, range: Range): DocumentFragment {
   const doc = root.ownerDocument;
   // Only the two boundary paths need clipping. Descend directly into the
@@ -256,16 +289,7 @@ function cloneSelection(root: HTMLElement, range: Range): DocumentFragment {
     if (tag === "A" && href && /^(https?:\/\/|mailto:)/i.test(href)) {
       target.setAttribute("href", href);
     }
-    if (block === "li") {
-      target.setAttribute(
-        "data-copy-indent",
-        source.getAttribute("data-copy-indent") ?? "0",
-      );
-      const number = source
-        .getAttribute("data-copy-marker")
-        ?.match(/^\d+/)?.[0];
-      if (number) target.setAttribute("value", number);
-    }
+    if (block === "li") copyListItemPosition(source, target);
     if (target.namespaceURI === "http://www.w3.org/1999/xhtml") {
       const html = target as HTMLElement;
       copyTypography(
@@ -274,23 +298,8 @@ function cloneSelection(root: HTMLElement, range: Range): DocumentFragment {
         font(source === root ? null : source.parentElement),
         /^h[1-6]$/.test(block),
       );
-      // Keep emphasis in importers that discard styles on generic spans.
-      if (html.tagName === "SPAN" && html.hasAttribute("style")) {
-        const bold =
-          Number(html.style.fontWeight) >= 600 ||
-          html.style.fontWeight === "bolder";
-        const italic = ["italic", "oblique"].includes(html.style.fontStyle);
-        if (bold || italic) {
-          const emphasis = doc.createElement(bold ? "strong" : "em");
-          emphasis.style.cssText = html.style.cssText;
-          if (bold && italic) {
-            const inner = doc.createElement("em");
-            inner.append(children);
-            emphasis.append(inner);
-          } else emphasis.append(children);
-          return emphasis;
-        }
-      }
+      const emphasis = emphasizeStyledSpan(html, children);
+      if (emphasis) return emphasis;
     }
     if (!semantic && tag !== "DIV" && !target.hasAttributes()) return children;
     if (tag !== "HR") target.append(children);

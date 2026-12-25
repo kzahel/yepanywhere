@@ -23,6 +23,7 @@ import { Field, TextInput } from "./ui/Field";
 type Account = Awaited<
   ReturnType<typeof api.routerAccounts>
 >["accounts"][number];
+type AccountUsage = Awaited<ReturnType<typeof api.routerQuotas>>;
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
 
@@ -40,6 +41,138 @@ function RouterSettingsForSource() {
     <MultiRouterSettings />
   ) : (
     <SingleRouterSettings version={version} />
+  );
+}
+
+/** What the connection is doing now, with whatever explains or qualifies it. */
+function RouterStatusSummary({
+  status,
+  recovery,
+  supportsRecovery,
+  hosted,
+  loaded,
+  busy,
+}: {
+  status: AgentAuthRouterStatus;
+  recovery: AgentAuthRouterRecovery | null;
+  supportsRecovery: boolean;
+  hosted: boolean;
+  loaded: boolean;
+  busy: boolean;
+}) {
+  const { t } = useI18n();
+  const state = status.state;
+  const stateLabel =
+    state === "connected"
+      ? status.connectionKind === "hosted"
+        ? t("routerHostedConnected", { host: status.host ?? "" })
+        : t("routerConnected")
+      : state === "pairing"
+        ? t(hosted ? "routerHostedWaiting" : "routerPairing")
+        : state === "revocation-pending"
+          ? t("routerRevocationPending")
+          : t("routerDisconnected");
+  const checkedAt = recovery?.checkedAt
+    ? new Date(recovery.checkedAt).toLocaleTimeString()
+    : null;
+  return (
+    <div className={styles.status} role="status">
+      <strong>
+        {!loaded
+          ? t(busy ? "routerChecking" : "routerStatusUnknown")
+          : stateLabel}
+      </strong>
+      {status.pairingIssue && <p>{status.pairingIssue.message}</p>}
+      {recovery?.issue && (
+        <p>
+          {state === "revocation-pending" &&
+          recovery.issue.code === "unavailable"
+            ? t("routerNotReachable")
+            : recovery.issue.message}
+        </p>
+      )}
+      {recovery?.reachable === true &&
+        !recovery.issue &&
+        state === "connected" && (
+          <p>{t("routerReadyAt", { time: checkedAt ?? "" })}</p>
+        )}
+      {state !== "disconnected" && status.customSocket !== undefined && (
+        <p className={styles.muted}>
+          {status.customSocket ? (
+            t("routerSocketCustom")
+          ) : (
+            <>
+              {t("routerSocketDefault")}{" "}
+              <code className={styles.path}>
+                ~/.agent-auth-router/control.sock
+              </code>
+            </>
+          )}
+        </p>
+      )}
+      {!supportsRecovery && state === "connected" && (
+        <p>{t("routerLegacyStatus")}</p>
+      )}
+      {state === "revocation-pending" && (
+        <p>
+          {t(hosted ? "routerHostedRevocationHelp" : "routerRevocationHelp")}
+        </p>
+      )}
+      {state === "pairing" && !hosted && <p>{t("routerPairingHelp")}</p>}
+      {loaded && state === "disconnected" && (
+        <p>{t("routerDisconnectedHelp")}</p>
+      )}
+    </div>
+  );
+}
+
+/** One account of a router too old for pools, with its last usage reading. */
+function DirectRouterAccount({
+  account,
+  usage,
+  disabled,
+  onRefreshUsage,
+}: {
+  account: Account;
+  usage: AccountUsage | undefined;
+  disabled: boolean;
+  onRefreshUsage: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.account}>
+      <strong>
+        {account.provider} · {account.id}
+      </strong>
+      {!account.enabled && <p>{t("routerAccountDisabled")}</p>}
+      <span>{t("routerRenewal", { state: account.renewal })}</span>
+      <Button disabled={disabled} onClick={onRefreshUsage}>
+        {t("routerRefreshUsage")}
+      </Button>
+      {usage && (
+        <div>
+          <p>
+            {t("routerUsageObserved", {
+              time: new Date(usage.observedAt).toLocaleString(),
+            })}
+          </p>
+          {usage.status === "ok"
+            ? usage.windows.map((window) => (
+                <div key={window.bucket}>
+                  {window.bucket}:{" "}
+                  {window.remainingPercent === null
+                    ? "?"
+                    : `${window.remainingPercent}%`}{" "}
+                  {t("routerRemaining")}{" "}
+                  {window.resetsAt
+                    ? new Date(window.resetsAt).toLocaleString()
+                    : ""}
+                </div>
+              ))
+            : t("routerUsageUnavailable")}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -77,9 +210,7 @@ function SingleRouterSettings({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const [loaded, setLoaded] = useState(false);
-  const [usage, setUsage] = useState<
-    Record<string, Awaited<ReturnType<typeof api.routerQuotas>>>
-  >({});
+  const [usage, setUsage] = useState<Record<string, AccountUsage>>({});
   // Invalidate requests on unmount/source changes and before each new action.
   // A response from the previous source must not start a request on the next one.
   const request = useRef(0);
@@ -182,16 +313,6 @@ function SingleRouterSettings({
       ? (status.connectionKind ?? "local")
       : (connectionChoice ?? status.connectionKind ?? "local");
   const hosted = supportsHosted && connectionKind === "hosted";
-  const stateLabel =
-    state === "connected"
-      ? status.connectionKind === "hosted"
-        ? t("routerHostedConnected", { host: status.host ?? "" })
-        : t("routerConnected")
-      : state === "pairing"
-        ? t(hosted ? "routerHostedWaiting" : "routerPairing")
-        : state === "revocation-pending"
-          ? t("routerRevocationPending")
-          : t("routerDisconnected");
   const pending = recovery?.pendingCancellations ?? 0;
   const canReadAccounts = state === "connected" && !recovery?.issue && !error;
   const healthy = canReadAccounts && recovery?.reachable !== false;
@@ -200,9 +321,6 @@ function SingleRouterSettings({
     !hosted &&
     state !== "revocation-pending" &&
     (state === "disconnected" || !healthy || editingSocket);
-  const checkedAt = recovery?.checkedAt
-    ? new Date(recovery.checkedAt).toLocaleTimeString()
-    : null;
   return (
     <SettingsPanel
       heading="strong"
@@ -223,53 +341,14 @@ function SingleRouterSettings({
       busy={busy}
     >
       <RouterDashboardShortcut />
-      <div className={styles.status} role="status">
-        <strong>
-          {!loaded
-            ? t(busy ? "routerChecking" : "routerStatusUnknown")
-            : stateLabel}
-        </strong>
-        {status.pairingIssue && <p>{status.pairingIssue.message}</p>}
-        {recovery?.issue && (
-          <p>
-            {state === "revocation-pending" &&
-            recovery.issue.code === "unavailable"
-              ? t("routerNotReachable")
-              : recovery.issue.message}
-          </p>
-        )}
-        {recovery?.reachable === true &&
-          !recovery.issue &&
-          state === "connected" && (
-            <p>{t("routerReadyAt", { time: checkedAt ?? "" })}</p>
-          )}
-        {state !== "disconnected" && status.customSocket !== undefined && (
-          <p className={styles.muted}>
-            {status.customSocket ? (
-              t("routerSocketCustom")
-            ) : (
-              <>
-                {t("routerSocketDefault")}{" "}
-                <code className={styles.path}>
-                  ~/.agent-auth-router/control.sock
-                </code>
-              </>
-            )}
-          </p>
-        )}
-        {!supportsRecovery && state === "connected" && (
-          <p>{t("routerLegacyStatus")}</p>
-        )}
-        {state === "revocation-pending" && (
-          <p>
-            {t(hosted ? "routerHostedRevocationHelp" : "routerRevocationHelp")}
-          </p>
-        )}
-        {state === "pairing" && !hosted && <p>{t("routerPairingHelp")}</p>}
-        {loaded && state === "disconnected" && (
-          <p>{t("routerDisconnectedHelp")}</p>
-        )}
-      </div>
+      <RouterStatusSummary
+        status={status}
+        recovery={recovery}
+        supportsRecovery={supportsRecovery}
+        hosted={hosted}
+        loaded={loaded}
+        busy={busy}
+      />
       {supportsHosted && state === "disconnected" && (
         <SegmentedControl
           aria-label={t("routerConnectionKind")}
@@ -398,50 +477,19 @@ function SingleRouterSettings({
       )}
       {!supportsPools &&
         accounts.map((account) => (
-          <div className={styles.account} key={account.id}>
-            <strong>
-              {account.provider} · {account.id}
-            </strong>
-            {!account.enabled && <p>{t("routerAccountDisabled")}</p>}
-            <span>{t("routerRenewal", { state: account.renewal })}</span>
-            <Button
-              disabled={busy || !account.enabled || !canReadAccounts}
-              onClick={() =>
-                void run(async (id) => {
-                  const snapshot = await api.routerQuotas(account.id);
-                  if (request.current === id)
-                    setUsage((old) => ({ ...old, [account.id]: snapshot }));
-                })
-              }
-            >
-              {t("routerRefreshUsage")}
-            </Button>
-            {usage[account.id] && (
-              <div>
-                <p>
-                  {t("routerUsageObserved", {
-                    time: new Date(
-                      usage[account.id]!.observedAt,
-                    ).toLocaleString(),
-                  })}
-                </p>
-                {usage[account.id]?.status === "ok"
-                  ? usage[account.id]?.windows.map((window) => (
-                      <div key={window.bucket}>
-                        {window.bucket}:{" "}
-                        {window.remainingPercent === null
-                          ? "?"
-                          : `${window.remainingPercent}%`}{" "}
-                        {t("routerRemaining")}{" "}
-                        {window.resetsAt
-                          ? new Date(window.resetsAt).toLocaleString()
-                          : ""}
-                      </div>
-                    ))
-                  : t("routerUsageUnavailable")}
-              </div>
-            )}
-          </div>
+          <DirectRouterAccount
+            key={account.id}
+            account={account}
+            usage={usage[account.id]}
+            disabled={busy || !account.enabled || !canReadAccounts}
+            onRefreshUsage={() =>
+              void run(async (id) => {
+                const snapshot = await api.routerQuotas(account.id);
+                if (request.current === id)
+                  setUsage((old) => ({ ...old, [account.id]: snapshot }));
+              })
+            }
+          />
         ))}
     </SettingsPanel>
   );

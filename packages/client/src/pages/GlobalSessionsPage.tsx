@@ -22,6 +22,7 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import { createSessionApi } from "../api/sessionClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { BulkActionBar } from "../components/BulkActionBar";
@@ -76,7 +77,7 @@ import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { Checkbox } from "../components/ui/Checkbox";
 import { useModalBackGesture } from "../components/ui/Modal";
-import { useI18n } from "../i18n";
+import { type TranslationFn, useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
 import { setNewSessionPrefill } from "../lib/newSessionPrefill";
 import { keepSearchParams } from "../lib/hostScopeNavigation";
@@ -150,6 +151,352 @@ function readCarriedSearchControls(
 export function GlobalSessionsPage() {
   const sourceKey = useClientSummarySourceKey();
   return <SessionSearchPage key={sourceKey} />;
+}
+
+interface SessionFilters {
+  /** Restricts to these sessions; undefined leaves selection out of it. */
+  selection: ReadonlySet<string> | undefined;
+  project: string;
+  providers: ProviderName[];
+  executors: string[];
+  created: string[];
+  statuses: SearchStatus[];
+  basis: TimeBasis;
+  bounds: { after?: number; before?: number };
+}
+
+/** Why the filters leave a session out; empty when they keep it. */
+function exclusionReasons(
+  session: GlobalSessionItem,
+  {
+    selection,
+    project,
+    providers,
+    executors,
+    created,
+    statuses,
+    basis,
+    bounds,
+  }: SessionFilters,
+  t: TranslationFn,
+): string[] {
+  const reasons: string[] = [];
+  if (selection && !selection.has(session.id))
+    reasons.push(t("sessionSearchOutsideSelection"));
+  if (project && session.projectId !== project)
+    reasons.push(t("sessionSearchOutsideProject"));
+  if (providers.length && !providers.includes(session.provider))
+    reasons.push(t("sessionSearchOutsideProvider"));
+  if (executors.length && !executors.includes(session.executor ?? "local"))
+    reasons.push(t("sessionSearchOutsideExecutor"));
+  if (
+    created.length &&
+    !created.includes(session.creationProvenance?.surface ?? "unspecified")
+  )
+    reasons.push(t("sessionSearchOutsideCreation"));
+  for (const status of statuses) {
+    if (!matchesStatus(session, status))
+      reasons.push(
+        t("sessionSearchOutsideStatus", {
+          status: t(`sessionSearchStatus_${status}`),
+        }),
+      );
+  }
+  if (
+    basis !== "turns" &&
+    !inTimeRange(
+      basis === "created" ? session.createdAt : session.updatedAt,
+      bounds.after,
+      bounds.before,
+    )
+  )
+    reasons.push(t("sessionSearchOutsideTime"));
+  return reasons;
+}
+
+/** Titles are searched in every session, turns only where a scan can reach. */
+function searchedSessionCount(
+  fields: SearchField[],
+  sessions: number,
+  scannable: number,
+): number {
+  if (fields.includes("title")) return sessions;
+  return fields.length ? scannable : 0;
+}
+
+function applySessionStatus(
+  api: ReturnType<typeof createSessionApi>,
+  id: string,
+  action: SearchStatus,
+) {
+  switch (action) {
+    case "archived":
+      return api.updateSessionMetadata(id, { archived: true });
+    case "unarchived":
+      return api.updateSessionMetadata(id, { archived: false });
+    case "starred":
+      return api.updateSessionMetadata(id, { starred: true });
+    case "unstarred":
+      return api.updateSessionMetadata(id, { starred: false });
+    case "read":
+      return api.markSessionSeen(id);
+    case "unread":
+      return api.markSessionUnread(id);
+    default:
+      throw new Error(`Unknown session status: ${action}`);
+  }
+}
+
+/** The filters that read their choices from the loaded catalog. */
+function CatalogFilters({
+  sessions,
+  projectGroups,
+  executorNames,
+  turnSearchProviders,
+  project,
+  providers,
+  executors,
+  created,
+  onChange,
+}: {
+  sessions: GlobalSessionItem[];
+  projectGroups: ReturnType<typeof groupProjectsForFilter>;
+  executorNames: string[];
+  turnSearchProviders: ReadonlySet<ProviderName>;
+  project: string;
+  providers: ProviderName[];
+  executors: string[];
+  /** Null when the server does not record where sessions were created. */
+  created: string[] | null;
+  onChange: (param: string, value: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      <FilterDropdown
+        label={t("sessionSearchProjects")}
+        className={styles.dropdownContainer}
+        placeholder={t("sessionSearchProjects")}
+        align="right"
+        triggerSize="small"
+        options={[
+          // An explicit first row, so returning to every project is a
+          // visible choice rather than a re-click on the current one.
+          {
+            value: "",
+            label: t("globalSessionsFilterProjectPlaceholder"),
+            clearSelection: true,
+          },
+          ...projectGroups.current.map((p) => ({
+            value: p.id,
+            label: p.name,
+          })),
+          ...projectGroups.older.map((p, index) => ({
+            value: p.id,
+            label: p.name,
+            groupLabelBefore:
+              index === 0 && projectGroups.current.length > 0
+                ? t("globalSessionsFilterProjectOlder")
+                : undefined,
+          })),
+        ]}
+        selected={project ? [project] : []}
+        onChange={(value) => onChange("project", value[0] ?? "")}
+        multiSelect={false}
+      />
+      <FilterDropdown
+        label={t("sessionSearchProviders")}
+        className={styles.dropdownContainer}
+        placeholder={t("sessionSearchProviders")}
+        align="right"
+        triggerSize="small"
+        options={ALL_PROVIDERS.filter((p) =>
+          sessions.some((s) => s.provider === p),
+        ).map((p) => ({
+          value: p,
+          label: p,
+          description: t(
+            turnSearchProviders.has(p)
+              ? "sessionSearchProviderBounded"
+              : "sessionSearchProviderTitleOnly",
+          ),
+        }))}
+        selected={providers}
+        onChange={(value) => onChange("provider", value.join(","))}
+      />
+      {executorNames.length > 1 && (
+        <FilterDropdown
+          label={t("globalSessionsFilterExecutor")}
+          placeholder={t("globalSessionsFilterMachinePlaceholder")}
+          triggerSize="small"
+          options={executorNames.map((value) => ({ value, label: value }))}
+          selected={executors}
+          onChange={(value) => onChange("executor", value.join(","))}
+        />
+      )}
+      {created && (
+        <FilterDropdown
+          label={t("sessionSearchCreatedFrom")}
+          placeholder={t("sessionSearchCreatedFromPlaceholder")}
+          align="right"
+          triggerSize="small"
+          options={[
+            { value: "web", label: t("sessionSearchCreatedWeb") },
+            {
+              value: "desktop",
+              label: t("sessionSearchCreatedDesktop"),
+            },
+            { value: "api", label: t("sessionSearchCreatedApi") },
+            {
+              value: "unspecified",
+              label: t("sessionSearchCreatedUnspecified"),
+            },
+          ]}
+          selected={created}
+          onChange={(value) => onChange("created", value.join(","))}
+        />
+      )}
+    </>
+  );
+}
+
+/** Starts a session in the filtered project, with the query as its prompt. */
+function ProjectSessionCta({
+  projectName,
+  prompt,
+  onStart,
+}: {
+  projectName: string;
+  prompt: string;
+  onStart: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`${globalStyles.globalSessionsProjectCta} ${styles.projectCta}`}
+      data-global-sessions-project-cta
+    >
+      <div>
+        <strong>
+          {t("sidebarNewSession")}{" "}
+          <code
+            className={globalStyles.globalSessionsProjectCtaToken}
+            data-global-sessions-project-cta__token
+          >
+            {projectName}
+          </code>
+        </strong>
+        <span>
+          {prompt
+            ? t("globalSessionsProjectCtaPromptLabel")
+            : t("globalSessionsProjectCtaHint")}{" "}
+          <code
+            className={globalStyles.globalSessionsProjectCtaToken}
+            data-global-sessions-project-cta__token
+          >
+            {prompt || projectName}
+          </code>
+        </span>
+      </div>
+      <Button variant="primary" onClick={onStart}>
+        {t("sidebarNewSession")}
+      </Button>
+    </div>
+  );
+}
+
+/** What is wrong with the search as entered, failed in it, or came of it. */
+function SearchNotices({
+  invalidRange,
+  invalidLimit,
+  missingField,
+  feed,
+  scanError,
+  actionError,
+  empty,
+}: {
+  invalidRange: boolean;
+  invalidLimit: boolean;
+  missingField: boolean;
+  feed: Pick<
+    ReturnType<typeof useGlobalSessionsFeed>,
+    "error" | "requestError"
+  >;
+  scanError: string | undefined;
+  actionError: string | undefined;
+  empty: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      {invalidRange && (
+        <Banner tone="error" role="none" compact>
+          {t("sessionSearchInvalidRange")}
+        </Banner>
+      )}
+      {missingField && (
+        <p role="status" className={styles.progress}>
+          {t("sessionSearchChooseField")}
+        </p>
+      )}
+      {invalidLimit && (
+        <Banner tone="error" role="none" compact>
+          {t("sessionSearchInvalidLimit")}
+        </Banner>
+      )}
+      {(feed.error || scanError || actionError) && (
+        <Banner
+          tone={
+            feed.requestError || scanError || actionError ? "error" : "warning"
+          }
+        >
+          {feed.error?.message ?? scanError ?? actionError}
+        </Banner>
+      )}
+      {empty && !feed.error && !scanError && (
+        <p className={styles.progress}>{t("globalSessionsNoResultsTitle")}</p>
+      )}
+    </>
+  );
+}
+
+/** Checkboxes for changing the selection, including sessions not shown. */
+function SelectionManager({
+  sessions,
+  selected,
+  onSelect,
+  hiddenReason,
+}: {
+  sessions: GlobalSessionItem[];
+  selected: ReadonlySet<string>;
+  onSelect: (id: string, checked: boolean) => void;
+  /** Why a session is missing from the results; null when it is shown. */
+  hiddenReason: (id: string) => string | null;
+}) {
+  const { t } = useI18n();
+  return (
+    <section className={styles.manager} aria-label={t("sessionSearchManage")}>
+      <strong>{t("sessionSearchManage")}</strong>
+      {sessions.map((session) => {
+        const reason = hiddenReason(session.id);
+        return (
+          <Checkbox
+            key={session.id}
+            className={styles.managerChoice}
+            checked={selected.has(session.id)}
+            onCheckedChange={(checked) => onSelect(session.id, checked)}
+            label={
+              <>
+                {getSessionDisplayTitle(session)}{" "}
+                <small>· {session.provider}</small>{" "}
+                {reason !== null && <small>{reason}</small>}
+              </>
+            }
+          />
+        );
+      })}
+    </section>
+  );
 }
 
 function SessionSearchPage() {
@@ -363,41 +710,23 @@ function SessionSearchPage() {
   const exclusions = useMemo(
     () =>
       new Map(
-        sessions.map((s) => {
-          const reasons: string[] = [];
-          if (withinSelection && !selected.has(s.id))
-            reasons.push(t("sessionSearchOutsideSelection"));
-          if (project && s.projectId !== project)
-            reasons.push(t("sessionSearchOutsideProject"));
-          if (providers.length && !providers.includes(s.provider))
-            reasons.push(t("sessionSearchOutsideProvider"));
-          if (executors.length && !executors.includes(s.executor ?? "local"))
-            reasons.push(t("sessionSearchOutsideExecutor"));
-          if (
-            creationProvenanceAvailable &&
-            created.length &&
-            !created.includes(s.creationProvenance?.surface ?? "unspecified")
-          )
-            reasons.push(t("sessionSearchOutsideCreation"));
-          for (const status of filters) {
-            if (!matchesStatus(s, status))
-              reasons.push(
-                t("sessionSearchOutsideStatus", {
-                  status: t(`sessionSearchStatus_${status}`),
-                }),
-              );
-          }
-          if (
-            basis !== "turns" &&
-            !inTimeRange(
-              basis === "created" ? s.createdAt : s.updatedAt,
-              bounds.after,
-              bounds.before,
-            )
-          )
-            reasons.push(t("sessionSearchOutsideTime"));
-          return [s.id, reasons];
-        }),
+        sessions.map((s) => [
+          s.id,
+          exclusionReasons(
+            s,
+            {
+              selection: withinSelection ? selected : undefined,
+              project,
+              providers,
+              executors,
+              created: creationProvenanceAvailable ? created : [],
+              statuses: filters,
+              basis,
+              bounds,
+            },
+            t,
+          ),
+        ]),
       ),
     [
       sessions,
@@ -536,24 +865,9 @@ function SessionSearchPage() {
       const ids = [...selected];
       for (let offset = 0; offset < ids.length; offset += 8) {
         await Promise.all(
-          ids.slice(offset, offset + 8).map((id) => {
-            switch (action) {
-              case "archived":
-                return api.updateSessionMetadata(id, { archived: true });
-              case "unarchived":
-                return api.updateSessionMetadata(id, { archived: false });
-              case "starred":
-                return api.updateSessionMetadata(id, { starred: true });
-              case "unstarred":
-                return api.updateSessionMetadata(id, { starred: false });
-              case "read":
-                return api.markSessionSeen(id);
-              case "unread":
-                return api.markSessionUnread(id);
-              default:
-                throw new Error(`Unknown session status: ${action}`);
-            }
-          }),
+          ids
+            .slice(offset, offset + 8)
+            .map((id) => applySessionStatus(api, id, action)),
         );
       }
       setSelected(new Set());
@@ -725,6 +1039,29 @@ function SessionSearchPage() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [showMore, renderedCount, results.length]);
+  const searchStatus = () => {
+    if (scan.running)
+      return t("sessionSearchProgress", {
+        count: scan.scanned,
+        total: contentCandidates.length,
+      });
+    if (scan.limited) return t("sessionSearchCapped", { count: scan.limited });
+    return feed.loading || feed.hasMore
+      ? t("sessionSearchLoadingCatalog")
+      : t("sessionSearchWatching");
+  };
+  const hiddenReason = (id: string): string | null => {
+    if (shownIds.has(id)) return null;
+    const excluded = exclusions.get(id)?.join("; ");
+    if (excluded) return excluded;
+    if (invalidRange) return t("sessionSearchInvalidRange");
+    if (!fields.length) return t("sessionSearchChooseField");
+    return (
+      scan.partial.get(id) ??
+      scan.error ??
+      t(scan.running ? "sessionSearchNotFoundYet" : "sessionSearchNoTextMatch")
+    );
+  };
   return (
     <MainContent
       isWideScreen={isWideScreen}
@@ -751,27 +1088,14 @@ function SessionSearchPage() {
             onIntersection={setIntersection}
             fields={fields}
             onFields={updateFields}
-            sessionCount={
-              fields.includes("title")
-                ? candidates.length
-                : fields.length
-                  ? contentCandidates.length
-                  : 0
-            }
+            sessionCount={searchedSessionCount(
+              fields,
+              candidates.length,
+              contentCandidates.length,
+            )}
             scanning={scan.running}
             acquiring={scan.acquiring || feed.loading || feed.hasMore}
-            status={
-              scan.running
-                ? t("sessionSearchProgress", {
-                    count: scan.scanned,
-                    total: contentCandidates.length,
-                  })
-                : scan.limited
-                  ? t("sessionSearchCapped", { count: scan.limited })
-                  : feed.loading || feed.hasMore
-                    ? t("sessionSearchLoadingCatalog")
-                    : t("sessionSearchWatching")
-            }
+            status={searchStatus()}
           />
         }
       />
@@ -793,91 +1117,17 @@ function SessionSearchPage() {
             onLimit={setLimit}
             showLimit={fields.some((field) => field !== "title")}
           >
-            <FilterDropdown
-              label={t("sessionSearchProjects")}
-              className={styles.dropdownContainer}
-              placeholder={t("sessionSearchProjects")}
-              align="right"
-              triggerSize="small"
-              options={[
-                // An explicit first row, so returning to every project is a
-                // visible choice rather than a re-click on the current one.
-                {
-                  value: "",
-                  label: t("globalSessionsFilterProjectPlaceholder"),
-                  clearSelection: true,
-                },
-                ...projectGroups.current.map((p) => ({
-                  value: p.id,
-                  label: p.name,
-                })),
-                ...projectGroups.older.map((p, index) => ({
-                  value: p.id,
-                  label: p.name,
-                  groupLabelBefore:
-                    index === 0 && projectGroups.current.length > 0
-                      ? t("globalSessionsFilterProjectOlder")
-                      : undefined,
-                })),
-              ]}
-              selected={project ? [project] : []}
-              onChange={(value) => changeParam("project", value[0] ?? "")}
-              multiSelect={false}
+            <CatalogFilters
+              sessions={sessions}
+              projectGroups={projectGroups}
+              executorNames={Object.keys(feed.stats.executorCounts)}
+              turnSearchProviders={turnSearchProviders}
+              project={project}
+              providers={providers}
+              executors={executors}
+              created={creationProvenanceAvailable ? created : null}
+              onChange={changeParam}
             />
-            <FilterDropdown
-              label={t("sessionSearchProviders")}
-              className={styles.dropdownContainer}
-              placeholder={t("sessionSearchProviders")}
-              align="right"
-              triggerSize="small"
-              options={ALL_PROVIDERS.filter((p) =>
-                sessions.some((s) => s.provider === p),
-              ).map((p) => ({
-                value: p,
-                label: p,
-                description: t(
-                  turnSearchProviders.has(p)
-                    ? "sessionSearchProviderBounded"
-                    : "sessionSearchProviderTitleOnly",
-                ),
-              }))}
-              selected={providers}
-              onChange={(value) => changeParam("provider", value.join(","))}
-            />
-            {Object.keys(feed.stats.executorCounts).length > 1 && (
-              <FilterDropdown
-                label={t("globalSessionsFilterExecutor")}
-                placeholder={t("globalSessionsFilterMachinePlaceholder")}
-                triggerSize="small"
-                options={Object.keys(feed.stats.executorCounts).map(
-                  (value) => ({ value, label: value }),
-                )}
-                selected={executors}
-                onChange={(value) => changeParam("executor", value.join(","))}
-              />
-            )}
-            {creationProvenanceAvailable && (
-              <FilterDropdown
-                label={t("sessionSearchCreatedFrom")}
-                placeholder={t("sessionSearchCreatedFromPlaceholder")}
-                align="right"
-                triggerSize="small"
-                options={[
-                  { value: "web", label: t("sessionSearchCreatedWeb") },
-                  {
-                    value: "desktop",
-                    label: t("sessionSearchCreatedDesktop"),
-                  },
-                  { value: "api", label: t("sessionSearchCreatedApi") },
-                  {
-                    value: "unspecified",
-                    label: t("sessionSearchCreatedUnspecified"),
-                  },
-                ]}
-                selected={created}
-                onChange={(value) => changeParam("created", value.join(","))}
-              />
-            )}
           </SearchFilters>
           <SearchSelection
             helpInline={helpInline}
@@ -901,68 +1151,21 @@ function SessionSearchPage() {
             pending={pending}
           />
           {activeProject && (
-            <div
-              className={`${globalStyles.globalSessionsProjectCta} ${styles.projectCta}`}
-              data-global-sessions-project-cta
-            >
-              <div>
-                <strong>
-                  {t("sidebarNewSession")}{" "}
-                  <code
-                    className={globalStyles.globalSessionsProjectCtaToken}
-                    data-global-sessions-project-cta__token
-                  >
-                    {activeProject.name}
-                  </code>
-                </strong>
-                <span>
-                  {query.trim()
-                    ? t("globalSessionsProjectCtaPromptLabel")
-                    : t("globalSessionsProjectCtaHint")}{" "}
-                  <code
-                    className={globalStyles.globalSessionsProjectCtaToken}
-                    data-global-sessions-project-cta__token
-                  >
-                    {query.trim() || activeProject.name}
-                  </code>
-                </span>
-              </div>
-              <Button variant="primary" onClick={startSession}>
-                {t("sidebarNewSession")}
-              </Button>
-            </div>
+            <ProjectSessionCta
+              projectName={activeProject.name}
+              prompt={query.trim()}
+              onStart={startSession}
+            />
           )}
-          {invalidRange && (
-            <Banner tone="error" role="none" compact>
-              {t("sessionSearchInvalidRange")}
-            </Banner>
-          )}
-          {!fields.length && query.trim() && (
-            <p role="status" className={styles.progress}>
-              {t("sessionSearchChooseField")}
-            </p>
-          )}
-          {invalidLimit && (
-            <Banner tone="error" role="none" compact>
-              {t("sessionSearchInvalidLimit")}
-            </Banner>
-          )}
-          {(feed.error || scan.error || actionError) && (
-            <Banner
-              tone={
-                feed.requestError || scan.error || actionError
-                  ? "error"
-                  : "warning"
-              }
-            >
-              {feed.error?.message ?? scan.error ?? actionError}
-            </Banner>
-          )}
-          {!progress && !feed.error && !scan.error && !results.length && (
-            <p className={styles.progress}>
-              {t("globalSessionsNoResultsTitle")}
-            </p>
-          )}
+          <SearchNotices
+            invalidRange={invalidRange}
+            invalidLimit={invalidLimit}
+            missingField={!fields.length && !!query.trim()}
+            feed={feed}
+            scanError={scan.error}
+            actionError={actionError}
+            empty={!progress && !results.length}
+          />
           <ul ref={resultList} className={styles.results}>
             {results.slice(0, renderedCount).map(({ session, matches }) => (
               <SessionListItem
@@ -1044,51 +1247,19 @@ function SessionSearchPage() {
           {!helpInline && <SearchHelp />}
           <div className={styles.footer}>
             {manage && (
-              <section
-                className={styles.manager}
-                aria-label={t("sessionSearchManage")}
-              >
-                <strong>{t("sessionSearchManage")}</strong>
-                {sessions
-                  .filter(
-                    (session) =>
-                      // A selected session is always listed, whatever its
-                      // provider: this list is the only place a selection made
-                      // on a title-search row can be removed.
-                      selected.has(session.id) ||
-                      turnSearchProviders.has(session.provider),
-                  )
-                  .map((session) => (
-                    <Checkbox
-                      key={session.id}
-                      className={styles.managerChoice}
-                      checked={selected.has(session.id)}
-                      onCheckedChange={(checked) => select(session.id, checked)}
-                      label={
-                        <>
-                          {getSessionDisplayTitle(session)}{" "}
-                          <small>· {session.provider}</small>{" "}
-                          {!shownIds.has(session.id) && (
-                            <small>
-                              {exclusions.get(session.id)?.join("; ") ||
-                                (invalidRange
-                                  ? t("sessionSearchInvalidRange")
-                                  : !fields.length
-                                    ? t("sessionSearchChooseField")
-                                    : (scan.partial.get(session.id) ??
-                                      scan.error ??
-                                      t(
-                                        scan.running
-                                          ? "sessionSearchNotFoundYet"
-                                          : "sessionSearchNoTextMatch",
-                                      )))}
-                            </small>
-                          )}
-                        </>
-                      }
-                    />
-                  ))}
-              </section>
+              <SelectionManager
+                sessions={sessions.filter(
+                  (session) =>
+                    // A selected session is always listed, whatever its
+                    // provider: this list is the only place a selection made
+                    // on a title-search row can be removed.
+                    selected.has(session.id) ||
+                    turnSearchProviders.has(session.provider),
+                )}
+                selected={selected}
+                onSelect={select}
+                hiddenReason={hiddenReason}
+              />
             )}
             <SearchDiagnostics
               sessions={sessions}
