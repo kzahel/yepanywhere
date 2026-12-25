@@ -31,6 +31,7 @@ import type {
 } from "../types";
 import btwStyles from "./BtwSessionAppearance.module.css";
 import { PublicShareManagerModal } from "./PublicShareManagerModal";
+import { ProjectBossMenuItems } from "./ProjectBossMenuItems";
 import { SessionAsyncQuestionsButton } from "./SessionAsyncQuestionsButton";
 import { SessionCardActions } from "./SessionCardActions";
 import { SessionCardLeadingLayout } from "./SessionCardLeadingLayout";
@@ -581,6 +582,7 @@ function SessionRowMenu({
   hasUnread,
   actions,
   sidebarCategoryNames,
+  offersBoss,
   ...menuProps
 }: Pick<
   SessionListItemProps,
@@ -604,7 +606,12 @@ function SessionRowMenu({
     | "onOpenNewTab"
     | "onShare"
     | "onOpenChange"
-  > & { actions: SessionRowActions }) {
+  > & {
+    actions: SessionRowActions;
+    /** The session can become a boss or join one. */
+    offersBoss: boolean;
+  }) {
+  const { sessionId, projectId } = menuProps;
   return (
     <SessionMenu
       {...menuProps}
@@ -618,6 +625,16 @@ function SessionRowMenu({
       }
       onToggleArchive={actions.toggleArchive}
       onToggleRead={actions.toggleRead}
+      additionalItems={
+        offersBoss
+          ? () => (
+              <ProjectBossMenuItems
+                sessionId={sessionId}
+                projectId={projectId}
+              />
+            )
+          : undefined
+      }
       useEllipsisIcon
       overlayTrigger={mode === "compact"}
       triggerSubdued={mode === "card"}
@@ -1124,6 +1141,7 @@ function SessionListItemRow({
         openInNewTab(sessionHref);
       }}
       onShare={canShare ? () => setShowShareModal(true) : undefined}
+      offersBoss={!source && !isArchived && !isBtwAside}
       onOpenChange={handleMenuOpenChange}
     />
   ) : null;

@@ -14,6 +14,7 @@ import type {
   HostAwakeStatus,
   HostIdentity,
   NewSessionDefaults,
+  ProjectBossSettings,
   ProjectQueueReadinessCommand,
   PromptCacheKeepaliveSettings,
   LongContextEffortWarningSettings,
@@ -135,6 +136,8 @@ export interface ServerSettings {
   deviceBridgeEnabled?: boolean;
   /** Defaults applied when opening the new session form */
   newSessionDefaults?: NewSessionDefaults;
+  /** Boss sessions; absent before the operator turns them on. */
+  projectBoss?: ProjectBossSettings;
   /** Provider-scoped prompt-cache keepalive settings */
   promptCacheKeepalive?: PromptCacheKeepaliveSettings;
   /**

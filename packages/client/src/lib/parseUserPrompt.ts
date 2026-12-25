@@ -1,6 +1,7 @@
 import {
   parseOpenedFiles,
   getFilename as sharedGetFilename,
+  splitProjectBossNote,
   stripIdeMetadata,
 } from "@yep-anywhere/shared";
 import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
@@ -51,6 +52,8 @@ export interface ParsedUserPrompt {
   openedFiles: string[];
   /** Uploaded file attachments */
   uploadedFiles: UploadedFileInfo[];
+  /** What YA told a boss session along with this message. */
+  bossNote?: string;
 }
 
 /**
@@ -148,5 +151,6 @@ export function parseUserPrompt(content: string): ParsedUserPrompt {
     text: stripIdeMetadata(textWithoutUploads),
     openedFiles: parseOpenedFiles(textWithoutUploads),
     uploadedFiles,
+    bossNote: splitProjectBossNote(textWithoutUploads).note,
   };
 }

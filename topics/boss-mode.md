@@ -16,6 +16,7 @@ ships the primitives ([`agent-session-access.md`](agent-session-access.md),
 boss is an ordinary session using them.
 
 See also:
+[`project-boss.md`](project-boss.md) — the shipped one-boss-per-project form;
 [`project-queue.md`](project-queue.md);
 [`session-wake.md`](session-wake.md);
 [`inbox.md`](inbox.md);
@@ -53,10 +54,10 @@ it, it does not hide it.
   (`agentctl tending`); a boss *originates and orchestrates* — it
   decides what sessions to create, whom to ask, and what to report.
   The two compose: a boss may rely on steward-tended queues.
-- **Not a YA server feature.** No boss flag, role, or state machine on
-  the server; the enabling tooling ships default-off per
-  `vanilla-defaults.md`, and any future boss-specific UI would be a
-  separate proposal.
+- **Not a YA state machine.** The enabling tooling ships default-off per
+  `vanilla-defaults.md`. One relation is recorded: which session is a
+  project's boss and which sessions are under it, which selects messages
+  and display and grants nothing ([`project-boss.md`](project-boss.md)).
 
 ## Naming
 

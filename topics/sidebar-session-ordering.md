@@ -36,12 +36,14 @@ duplicate-hiding protection without being pinned above other rows.
 
 ## Sections
 
-The session list shows, top to bottom: **Starred**, manual categories,
-**Last 24 Hours**, one section per limited user, and **Older**. Each session
-appears once, in the first section that claims it: Starred, then its manual
+The session list shows, top to bottom: **Boss sessions**, **Starred**, manual
+categories, **Last 24 Hours**, one section per limited user, and **Older**. Each
+session appears once, in the first section that claims it: Boss sessions (only
+while a project has a [boss](project-boss.md)), Starred, then its manual
 category, then (for the superuser) the limited user who started it, then Last
 24 Hours or Older by the chronology above. A starred session therefore stays
-in Starred even when filed under a category. Empty sections are not shown.
+in Starred even when filed under a category, and a starred boss stays in Boss
+sessions. Empty sections are not shown.
 Rows are never indented under a header, so every section keeps the same left
 edge.
 

@@ -191,10 +191,12 @@ export function parseTranscriptUserPrompt(content: string | ContentBlock[]) {
     : textContent;
 
   // Parse the combined text content for metadata
-  const { text, openedFiles, uploadedFiles } = parseUserPrompt(textForParsing);
+  const { text, openedFiles, uploadedFiles, bossNote } =
+    parseUserPrompt(textForParsing);
   return {
     text,
     openedFiles,
     uploadedFiles: mergeUploadedFiles(uploadedFiles, imageFiles),
+    bossNote,
   };
 }

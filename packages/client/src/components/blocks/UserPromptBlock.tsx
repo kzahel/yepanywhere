@@ -126,6 +126,18 @@ function OpenedFilesMetadata({ files }: { files: string[] }) {
   );
 }
 
+/** What Yep Anywhere told a boss session with this turn, folded. */
+function BossNote({ note }: { note?: string }) {
+  const { t } = useI18n();
+  if (!note) return null;
+  return (
+    <details className={styles.bossNote} data-boss-note>
+      <summary>{t("projectBossNote")}</summary>
+      <div className={styles.bossNoteText}>{note}</div>
+    </details>
+  );
+}
+
 /**
  * Renders uploaded file attachments below the user prompt
  */
@@ -585,18 +597,20 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           )
           .join("\0");
   const actionPacking = useUserPromptActionPacking(actionCount, measurementKey);
-  const { text, openedFiles, uploadedFiles } = useMemo(
+  const { text, openedFiles, uploadedFiles, bossNote } = useMemo(
     () => parseTranscriptUserPrompt(content),
     [content],
   );
   if (typeof content === "string") {
     // Don't render if there's no actual text content
     if (!text) {
-      const hasMetadata = openedFiles.length > 0 || uploadedFiles.length > 0;
+      const hasMetadata =
+        openedFiles.length > 0 || uploadedFiles.length > 0 || Boolean(bossNote);
       return hasMetadata ? (
         <>
           <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
           <OpenedFilesMetadata files={openedFiles} />
+          <BossNote note={bossNote} />
           {senderLink}
         </>
       ) : null;
@@ -644,6 +658,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           extraActions={extraActions}
         />
         <OpenedFilesMetadata files={openedFiles} />
+        <BossNote note={bossNote} />
         {senderLink}
         <SteerTimingMarker timing={steerTiming} />
       </div>
@@ -651,11 +666,13 @@ export const UserPromptBlock = memo(function UserPromptBlock({
   }
 
   if (!text) {
-    const hasMetadata = openedFiles.length > 0 || uploadedFiles.length > 0;
+    const hasMetadata =
+      openedFiles.length > 0 || uploadedFiles.length > 0 || Boolean(bossNote);
     return hasMetadata ? (
       <>
         <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
         <OpenedFilesMetadata files={openedFiles} />
+        <BossNote note={bossNote} />
         {senderLink}
       </>
     ) : (
@@ -715,6 +732,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
         extraActions={extraActions}
       />
       <OpenedFilesMetadata files={openedFiles} />
+      <BossNote note={bossNote} />
       {senderLink}
       <SteerTimingMarker timing={steerTiming} />
     </div>

@@ -1,4 +1,4 @@
-import { memo, useId, useState } from "react";
+import { memo, type ReactNode, useId, useState } from "react";
 import { Link, useHref } from "react-router-dom";
 import { useMinuteNow } from "../hooks/useRelativeNow";
 import type { SessionSubagent } from "../hooks/useSessionSubagents";
@@ -22,14 +22,24 @@ import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
 import { ButtonBase } from "./ui/Button";
 
+interface SubagentsBarProps {
+  groups: SessionSubagentGroups;
+  /** This is its project's boss: the rows are the sessions under it. */
+  isBoss?: boolean;
+  /** Actions after the rows; with one, the bar shows even when it has none. */
+  footer?: ReactNode;
+}
+
 /** The session's subagents above the composer, collapsed to one row. */
 export const ComposerSubagentsBar = memo(function ComposerSubagentsBar({
   groups,
-}: {
-  groups: SessionSubagentGroups;
-}) {
-  if (!groups.active.length && !groups.inactive.length) return null;
-  return <SubagentsDisclosure groups={groups} />;
+  isBoss = false,
+  footer,
+}: SubagentsBarProps) {
+  if (!groups.active.length && !groups.inactive.length && !footer) return null;
+  return (
+    <SubagentsDisclosure groups={groups} isBoss={isBoss} footer={footer} />
+  );
 });
 
 function Chevron({ expanded }: { expanded: boolean }) {
@@ -52,7 +62,7 @@ function Chevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
+function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
   const { active, inactive, approvalCount, unreadInactiveCount } = groups;
   const { t } = useI18n();
   useMinuteNow();
@@ -62,13 +72,14 @@ function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
   const finishedId = useId();
   const running = active.length > 0;
   const total = active.length + inactive.length;
-  const single = total === 1 ? active[0] : undefined;
+  const single = total === 1 && !isBoss ? active[0] : undefined;
   const title = single?.title ?? t("composerSubagent");
   // An approval has its own badge; the mark alone carries any other status.
   const singleStatus =
     single && !single.pendingInputType && t(STATUS_LABELS[single.status]);
-  const label =
-    running && total === 1 ? t("composerSubagent") : t("composerSubagents");
+  const label = isBoss
+    ? t("projectBossRail")
+    : t(running && total === 1 ? "composerSubagent" : "composerSubagents");
   const countText = (counts: readonly SubagentCount[]) =>
     counts.map(({ key, count }) => t(key, { count })).join(" · ");
   const settledLabel = countText(settledSubagentCounts(groups));
@@ -109,7 +120,9 @@ function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
             </>
           ) : (
             <span className={styles.truncate}>
-              {countText(subagentHeaderCounts(groups))}
+              {total
+                ? countText(subagentHeaderCounts(groups))
+                : t("projectBossRailEmpty")}
             </span>
           )}
         </Badge>
@@ -130,7 +143,7 @@ function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
         id={detailsId}
         className={styles.details}
         role="region"
-        aria-label={t("composerSubagents")}
+        aria-label={isBoss ? label : t("composerSubagents")}
         hidden={!expanded}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Users need keyboard access to the scroll region.
         tabIndex={0}
@@ -170,6 +183,7 @@ function SubagentsDisclosure({ groups }: { groups: SessionSubagentGroups }) {
           ) : (
             <SubagentRows rows={inactive} />
           ))}
+        {expanded && footer}
       </div>
     </div>
   );

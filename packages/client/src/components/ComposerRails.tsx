@@ -3,12 +3,14 @@ import {
   type SessionSubagentsOptions,
   useSessionSubagents,
 } from "../hooks/useSessionSubagents";
+import { useProjectBosses } from "../hooks/useProjectBosses";
 import {
   ComposerProviderPhaseBar,
   type ComposerProviderPhaseBarProps,
 } from "./ComposerProviderPhaseBar";
 import styles from "./ComposerRails.module.css";
 import { ComposerSubagentsBar } from "./ComposerSubagentsBar";
+import { ProjectBossAddSessions } from "./ProjectBossAddSessions";
 
 interface ComposerRailsProps
   extends Omit<
@@ -50,7 +52,12 @@ export function ComposerRails(props: ComposerRailsProps) {
 
 function SessionRails(props: ComposerRailsProps) {
   const { basePath, processId, processState, projectId } = props;
+  const { bosses, members } = useProjectBosses();
+  const isBoss = bosses.some(({ sessionId }) => sessionId === props.sessionId);
   const { groups, runningChildren } = useSessionSubagents({
+    bossMembers: isBoss
+      ? members.filter((member) => member.projectId === projectId)
+      : undefined,
     basePath,
     processId,
     processState,
@@ -67,7 +74,18 @@ function SessionRails(props: ComposerRailsProps) {
         ownsProcess={Boolean(processId)}
         runningChildren={runningChildren}
       />
-      <ComposerSubagentsBar groups={groups} />
+      <ComposerSubagentsBar
+        groups={groups}
+        isBoss={isBoss}
+        footer={
+          isBoss ? (
+            <ProjectBossAddSessions
+              sessionId={props.sessionId}
+              projectId={projectId}
+            />
+          ) : undefined
+        }
+      />
     </>
   );
 }

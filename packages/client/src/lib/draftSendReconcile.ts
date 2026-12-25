@@ -1,3 +1,4 @@
+import { splitProjectBossNote } from "@yep-anywhere/shared";
 import type { Message } from "../types";
 import { isUnconfirmedSelfSend } from "./deliveryState";
 import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
@@ -41,7 +42,7 @@ export interface QueuedSubmissionLike {
 }
 
 function normalizeForComparison(text: string): string {
-  return stripQueuedTurnMarkers(text).trim();
+  return splitProjectBossNote(stripQueuedTurnMarkers(text)).text.trim();
 }
 
 function timestampMs(value: unknown): number | null {

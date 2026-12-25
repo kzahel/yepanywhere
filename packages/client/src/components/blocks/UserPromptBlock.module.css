@@ -191,6 +191,26 @@
   cursor: default;
 }
 
+.bossNote {
+  margin-block: var(--space-1) var(--space-3);
+  padding-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.bossNote > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.bossNoteText {
+  margin-top: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border-subtle);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .collapsibleText {
   position: relative;
 }

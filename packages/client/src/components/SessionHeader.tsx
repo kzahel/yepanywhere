@@ -20,6 +20,8 @@ import {
 import { SessionRenameEditor } from "./SessionRenameEditor";
 import { SessionRouterAccountChip } from "./SessionRouterAccountChip";
 import { SessionAppAction } from "./SessionRightPane";
+import { ProjectBossBar } from "./ProjectBossBar";
+import { ProjectBossMenuItems } from "./ProjectBossMenuItems";
 import { SessionCreatorBar } from "./SessionCreatorBar";
 import { SidebarLauncher } from "./SidebarLauncher";
 import { Badge } from "./ui/Badge";
@@ -950,19 +952,25 @@ export function SessionHeader({
                   />
                 ) : undefined
               }
-              additionalItems={
-                hideHeaderSecondary
-                  ? (close) => (
-                      <SessionIssuesLink
-                        sessionId={actualSessionId}
-                        projectId={projectId}
-                        messageCount={messages.length}
-                        presentation="menu"
-                        onSelect={close}
-                      />
-                    )
-                  : undefined
-              }
+              additionalItems={(close) => (
+                <>
+                  {hideHeaderSecondary && (
+                    <SessionIssuesLink
+                      sessionId={actualSessionId}
+                      projectId={projectId}
+                      messageCount={messages.length}
+                      presentation="menu"
+                      onSelect={close}
+                    />
+                  )}
+                  {!isArchived && (
+                    <ProjectBossMenuItems
+                      sessionId={actualSessionId}
+                      projectId={projectId}
+                    />
+                  )}
+                </>
+              )}
               useEllipsisIcon
               onOpenChange={(open) => {
                 if (open) setShowRecentSessions(false);
@@ -971,14 +979,21 @@ export function SessionHeader({
           )}
         </div>
       </div>
-      {session?.createdBySessionId && (
-        <SessionCreatorBar
-          basePath={basePath}
-          projectId={projectId}
-          sessionId={actualSessionId}
-          creatorId={session.createdBySessionId}
-        />
-      )}
+      <ProjectBossBar
+        basePath={basePath}
+        sessionId={actualSessionId}
+        creatorId={session?.createdBySessionId}
+        creator={
+          session?.createdBySessionId ? (
+            <SessionCreatorBar
+              basePath={basePath}
+              projectId={projectId}
+              sessionId={actualSessionId}
+              creatorId={session.createdBySessionId}
+            />
+          ) : null
+        }
+      />
     </header>
   );
 }

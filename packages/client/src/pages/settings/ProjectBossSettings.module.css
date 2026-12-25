@@ -1,0 +1,22 @@
+.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+}
+
+.prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.reset,
+.save {
+  align-self: flex-start;
+}

@@ -5,6 +5,7 @@ import type {
 import type {
   SessionClearloopBadge,
   SessionInboxVisibility,
+  ProjectBossMembership,
 } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
@@ -153,6 +154,8 @@ export interface SessionMetadataChangedEvent {
   labels?: string[] | null;
   /** Inbox visibility after the change; null restores default. */
   inboxVisibility?: SessionInboxVisibility | null;
+  /** This session's part under a project's boss; null when it has none. */
+  projectBoss?: ProjectBossMembership | null;
   parentSessionId?: string | null;
   parentSessionKind?: "btw-aside" | null;
   forkedFromSessionId?: string | null;

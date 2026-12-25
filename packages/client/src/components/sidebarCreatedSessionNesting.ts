@@ -28,6 +28,9 @@ export interface NestedSidebarSessionSections<T> {
   parentIdByChildId: ReadonlyMap<string, string>;
 }
 
+/** The group holding the projects' boss sessions. */
+export const BOSS_SECTION_KEY = "boss:";
+
 const EMPTY_CHILDREN_MAP: ReadonlyMap<string, readonly never[]> = new Map();
 const EMPTY_PARENT_MAP: ReadonlyMap<string, string> = new Map();
 
@@ -50,6 +53,7 @@ function sessionCollectionRecordsToSidebarSessionItems(
 }
 
 export interface OrderedSidebarRecords {
+  bosses: readonly SessionCollectionRecord[];
   starred: readonly SessionCollectionRecord[];
   categories: readonly SidebarSessionGroup<SessionCollectionRecord>[];
   recent: readonly SessionCollectionRecord[];
@@ -78,6 +82,12 @@ export function buildSidebarSessionSections(
     inboxRowDetails,
   );
   const groupSessionLists: Record<string, SidebarNestableSession[]> = {};
+  if (ordered.bosses.length)
+    groupSessionLists[BOSS_SECTION_KEY] =
+      sessionCollectionRecordsToSidebarSessionItems(
+        ordered.bosses,
+        inboxRowDetails,
+      );
   for (const { name, rows } of ordered.categories) {
     groupSessionLists[prefixes.category + name] =
       sessionCollectionRecordsToSidebarSessionItems(rows, inboxRowDetails);
@@ -238,8 +248,8 @@ export function readProviderChildRouteFromPathname(
  *
  * Rules (strict 1-level nesting cap, O(N) iterative, cycle-safe):
  * - When `enabled` is false, all section lists are returned untouched.
- * - Starred sessions always stay top-level in Starred (never hidden or nested),
- *   and may still act as visible parents for non-starred children.
+ * - Starred and boss sessions always stay top-level in their own section (never
+ *   hidden or nested), and may still act as visible parents for other children.
  * - A non-starred session whose `createdBySessionId` is absent, reflexive, or
  *   not present in any visible sidebar section stays top-level.
  * - Any cycle in `createdBySessionId` pointers (`A -> B -> A`, etc.) forces
@@ -262,21 +272,21 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
   }
 
   const sessionsById = new Map<string, T>();
-  const starredIds = new Set<string>();
-  const register = (list: readonly T[], isStarredList = false) => {
+  const fixedIds = new Set<string>();
+  const register = (list: readonly T[], isFixedList = false) => {
     for (const session of list) {
       if (!sessionsById.has(session.id)) {
         sessionsById.set(session.id, session);
       }
-      if (isStarredList || session.isStarred) {
-        starredIds.add(session.id);
+      if (isFixedList || session.isStarred) {
+        fixedIds.add(session.id);
       }
     }
   };
 
   register(sections.starred, true);
-  for (const list of Object.values(sections.groupSessionLists)) {
-    register(list);
+  for (const [key, list] of Object.entries(sections.groupSessionLists)) {
+    register(list, key === BOSS_SECTION_KEY);
   }
   register(sections.recent);
   register(sections.older);
@@ -355,7 +365,7 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
       const creatorId = session?.createdBySessionId;
       const isDirectTopLevel =
         !session ||
-        starredIds.has(current) ||
+        fixedIds.has(current) ||
         !creatorId ||
         creatorId === current ||
         !sessionsById.has(creatorId);

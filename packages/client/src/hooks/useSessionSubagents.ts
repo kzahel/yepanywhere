@@ -1,6 +1,7 @@
 import type {
   AgentActivity,
   PendingInputType,
+  ProjectBossMember,
   ProviderChildSessionSummary,
   ProviderName,
   SessionLivenessSnapshot,
@@ -48,6 +49,8 @@ export interface SessionSubagentsOptions {
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
   processId: ChildProcessId;
+  /** For a boss session, the sessions the user put under it. */
+  bossMembers?: readonly ProjectBossMember[];
   /** The session stream is open. */
   streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
@@ -92,7 +95,7 @@ function sessionHref(basePath: string, projectId: string, sessionId: string) {
 
 interface CreatedSessionRelationship {
   projectId: string;
-  provider: ProviderName;
+  provider?: ProviderName;
   title?: string;
   updatedAt?: string;
 }
@@ -301,10 +304,19 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     enabled: canReadRelationships,
     creatorDirection: "outgoing",
   });
-  const relationships = useMemo(
-    () => (isLimited ? new Map() : relationshipChildren(page, sessionId)),
-    [isLimited, page, sessionId],
-  );
+  const { bossMembers } = options;
+  const relationships = useMemo(() => {
+    const children: Map<string, CreatedSessionRelationship> = isLimited
+      ? new Map()
+      : relationshipChildren(page, sessionId);
+    for (const member of bossMembers ?? [])
+      if (!children.has(member.sessionId) && member.sessionProjectId)
+        children.set(member.sessionId, {
+          projectId: member.sessionProjectId,
+          title: member.title,
+        });
+    return children;
+  }, [bossMembers, isLimited, page, sessionId]);
   const relationshipIds = useMemo(
     () => new Set<string>(relationships.keys()),
     [relationships],

@@ -1,0 +1,93 @@
+# Project Boss
+
+> A project can have one boss session: an ordinary session the user brings the
+> project's work to, which coordinates the project's other sessions. YA records
+> which session that is and which sessions are under it, tells the boss when
+> that changes, and shows the relation. It grants the boss nothing.
+
+Topic: project-boss
+
+Status: shipped default-off, 2026-12-25 (directed by graehl).
+
+See also:
+[`boss-mode.md`](boss-mode.md) — the general working mode this serves;
+[`provider-child-sessions.md`](provider-child-sessions.md) — the composer rail;
+[`sidebar-session-ordering.md`](sidebar-session-ordering.md#sections);
+[`emulated-slash-commands.md`](emulated-slash-commands.md);
+[`session-defaults.md`](session-defaults.md);
+[remaining ideas](../gaps/sketches/project-boss-session.md).
+
+## Contract
+
+- **Off by default.** The shared `projectBoss` setting enables it. While it is
+  off no entry, bar or section appears, `/boss` is ordinary text, nothing is
+  added to any message, and changes are refused. Recorded relations are kept.
+- **One boss per project, one boss per session.** Making a second is refused;
+  the user stops the first one. Archiving a boss frees the place, and making a
+  new one clears the archived session's part so restoring it cannot leave two.
+- **The roster belongs to the project.** It holds the sessions the user added
+  and the sessions the boss created through the API. It can have members while
+  the project has no boss, and the next boss gets them. A member may run in
+  another project. Archived sessions are not listed.
+- **Relations are not authority.** The boss reaches other sessions only through
+  the API access it already has. Approvals stay with the user.
+- **Superuser only.** The routes are not in the limited-user policy, and a
+  message a limited user sent never starts a boss.
+- **Ending a part leaves every session running.** Removing a session the boss
+  created keeps its `created_session` fact and records only that it is off the
+  roster.
+
+## What the boss is told
+
+YA sends four prompts, edited in Settings → Agent Context: becoming boss (with
+the roster), sessions added, sessions removed, no longer boss. No skill has to
+be installed.
+
+- What the boss is owed is stored, and goes ahead of the session's **next user
+  message**, in a `<ya-boss>` block the transcript folds under that message.
+  Adding or removing a session therefore never wakes the boss or spends a turn.
+  Opposite changes made before then cancel out.
+- Making a session boss from its menu is the exception: it sends that session a
+  short message right away, queued if it is working, so the prompt goes too. If
+  that message cannot be delivered the prompt stays owed.
+- After a compaction the boss prompt and the current roster are owed again.
+- The block is not added to hidden or automatic messages, to messages sent
+  through the API (whose receipts promise exact text), or to a message that
+  begins with `/`, since a provider command must come first. It waits.
+- An edited prompt without `{{sessions}}` still gets the list after it.
+
+A session's first message `/boss <prompt>` (or the same typed later) makes it
+the boss and sends `<prompt>`. A provider command named `boss` wins, and in a
+project that has another boss the text is sent as typed.
+
+## Where the user does it
+
+- **Session menu**, in sidebar rows, session lists and the session header. A
+  session with no part offers **Make project boss** and **Assign boss…**, or
+  **Add to boss** where the project's is the only one; otherwise **Remove from
+  boss** or **Stop being boss**.
+- **Assign boss… → New session** puts the session on the roster and starts a
+  boss at once with the saved launch choices, which fall back to new-session
+  defaults where unset. If the saved provider or model is not offered, the New
+  Session form opens instead; nothing is substituted. **New session with
+  options…** always opens the form, with `/boss ` in the composer.
+- **The boss's composer rail** lists the sessions under it, and ends with **Add
+  session…**, a list of the project's latest sessions to tick.
+- **An added session** shows **Boss:** in its header, with a link and Remove.
+- **The sidebar** has a collapsible **Boss sessions** section above Starred. A
+  boss is listed there only, however old it is.
+
+## Implementation map
+
+- Relation and owed notes: `projectBoss` and `projectBossPending` in session
+  metadata, read by the partial index of migration 049.
+- Rules and prompts: `packages/server/src/services/ProjectBossService.ts`,
+  connected in `project-boss-runtime.ts`. `Supervisor.sessionInput` calls it
+  for each message on its way to a provider and after each compaction.
+- Shared types, default prompts and the block format:
+  `packages/shared/src/projectBoss.ts`.
+- API: `GET /api/project-bosses`; `PUT` and `DELETE
+  /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The
+  client asks nothing of a server without it.
+- Client: `useProjectBosses` is the one roster query; `useProjectBossActions`
+  makes the changes.

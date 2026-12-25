@@ -67,6 +67,9 @@ as the runtime skills directory.
   cannot safely consume the current composer state, such as title with an
   attachment or either Mother-only operation in an aside-routed composer, fails
   visibly and remains recoverable rather than becoming provider text.
+- `/boss [prompt]` makes the session its project's [boss](project-boss.md) when
+  that setting is on. The server interprets it on the way to the provider, so it
+  also works as a first message; a native `/boss` wins.
 - `/v` and `/view` are an immediate YA operation that opens a project file in
   the session viewer; [view-command](view-command.md) owns their resolution,
   completion, and yield to a provider command or skill of either name.

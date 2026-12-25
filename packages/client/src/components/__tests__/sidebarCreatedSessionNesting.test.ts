@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOSS_SECTION_KEY,
   compareNestedCreatedSessions,
   nestCreatedSidebarSessions,
   readProviderChildRouteFromPathname,
@@ -39,6 +40,25 @@ describe("nestCreatedSidebarSessions", () => {
     expect(result.groupSessionLists).toBe(sections.groupSessionLists);
     expect(result.createdChildrenByParentId.size).toBe(0);
     expect(result.parentIdByChildId.size).toBe(0);
+  });
+
+  it("keeps a boss at the top level with its created sessions under it", () => {
+    const boss = makeSession("boss", { createdBySessionId: "starter" });
+    const result = nestCreatedSidebarSessions(
+      {
+        starred: [],
+        recent: [
+          makeSession("starter"),
+          makeSession("worker", { createdBySessionId: "boss" }),
+        ],
+        older: [],
+        groupSessionLists: { [BOSS_SECTION_KEY]: [boss] },
+      },
+      true,
+    );
+    expect(result.groupSessionLists[BOSS_SECTION_KEY]).toEqual([boss]);
+    expect(result.recent.map(({ id }) => id)).toEqual(["starter"]);
+    expect(result.parentIdByChildId.get("worker")).toBe("boss");
   });
 
   it("nests non-starred children under visible creators across sections and omits them from top-level", () => {

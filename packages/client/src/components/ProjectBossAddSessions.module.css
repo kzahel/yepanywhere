@@ -1,0 +1,12 @@
+.menu {
+  width: min(26rem, calc(100dvw - var(--space-6)));
+  max-height: min(24rem, 60dvh);
+  overflow-y: auto;
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}

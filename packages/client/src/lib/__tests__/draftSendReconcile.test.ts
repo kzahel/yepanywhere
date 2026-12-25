@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { wrapProjectBossNote } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../types";
 import { draftTextIsAccountedFor } from "../draftSendReconcile";
@@ -58,6 +59,18 @@ describe("draftTextIsAccountedFor", () => {
         sentAtMs: SENT_AT_MS,
         draftText: "run the tests",
         messages: [durableUserTurn("(12s ago) run the tests")],
+      }),
+    ).toBe(true);
+  });
+
+  it("matches a durable turn that carried a boss note", () => {
+    expect(
+      draftTextIsAccountedFor({
+        sentAtMs: SENT_AT_MS,
+        draftText: "run the tests",
+        messages: [
+          durableUserTurn(wrapProjectBossNote("New: a", "run the tests")),
+        ],
       }),
     ).toBe(true);
   });

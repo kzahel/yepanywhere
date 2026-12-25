@@ -28,6 +28,7 @@ import { useServerSettings } from "../hooks/useServerSettings";
 import { useSidebarDuplicateHiding } from "../hooks/useSidebarDuplicateHiding";
 import { useSidebarNestCreatedSessions } from "../hooks/useSidebarNestCreatedSessions";
 import { useSidebarSessionRecords } from "../hooks/useSidebarSessionRecords";
+import { useProjectBosses } from "../hooks/useProjectBosses";
 import { useSidebarSessionOrder } from "../hooks/useSidebarSessionOrder";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../hooks/useSidebarWidth";
 import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
@@ -63,6 +64,7 @@ import {
 } from "./sidebarSectionExpansion";
 import { getSessionDisplayTitle } from "../utils";
 import {
+  BOSS_SECTION_KEY,
   buildSidebarSessionSections,
   getEffectiveSidebarActivity,
   nestCreatedSidebarSessions,
@@ -213,6 +215,12 @@ export function Sidebar({
     categorizedSessionRecords,
   } = useSidebarSessionRecords();
 
+  const { bosses } = useProjectBosses();
+  const bossSessionIds = useMemo(
+    () => new Set(bosses.map(({ sessionId }) => sessionId)),
+    [bosses],
+  );
+
   // A limited user sees only their own sessions; grouping them under their
   // own name would just rename Last 24 Hours.
   const orderedSessions = useSidebarSessionOrder(
@@ -220,6 +228,7 @@ export function Sidebar({
     starredSessionRecords,
     sidebarCategoriesSupported ? categorizedSessionRecords : EMPTY_RECORDS,
     sidebarCategoriesSupported && !isLimitedUser,
+    bossSessionIds,
   );
 
   const hasNewSessionDraft = useNewSessionDraft();
@@ -1280,6 +1289,10 @@ export function Sidebar({
             </div>
           )}
 
+          {displayedGroupKeys(BOSS_SECTION_KEY).map((key) =>
+            renderGroupSection(key, t("sidebarSectionBosses"), false),
+          )}
+
           {/* Global sessions list */}
           {displayed.starred.length > 0 && (
             <div className={sidebarStyles.sidebarSection} data-sidebar-section>
@@ -1439,6 +1452,7 @@ export function Sidebar({
             pendingProjectQueueItems.length === 0 &&
             displayed.recent.length === 0 &&
             displayed.older.length === 0 &&
+            displayedGroupKeys(BOSS_SECTION_KEY).length === 0 &&
             displayedGroupKeys(CATEGORY_SECTION_PREFIX).length === 0 &&
             displayedGroupKeys(CREATOR_SECTION_PREFIX).length === 0 &&
             displayedGroupKeys(API_CLIENT_SECTION_PREFIX).length === 0 && (

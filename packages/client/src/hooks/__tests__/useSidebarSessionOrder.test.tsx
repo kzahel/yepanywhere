@@ -227,4 +227,29 @@ describe("sidebar named sections", () => {
     // A feed-only session waits for the recent pages to reach it.
     expect(ungrouped.older.map(({ id }) => id)).toEqual(["bob-old"]);
   });
+
+  it("files a boss above Starred, and only there", () => {
+    const rows: SessionCollectionRecord[] = [
+      { id: "boss", isStarred: true, sidebarCategory: "Work", observedAt: 0 },
+      { id: "worker", isStarred: true, observedAt: 0 },
+    ];
+    // This boss is older than every loaded page of sessions.
+    const distant = { id: "old-boss", sidebarCategory: "Work", observedAt: 0 };
+    const archived = { id: "gone", isArchived: true, observedAt: 0 };
+    const { result } = renderHook(() =>
+      useSidebarSessionOrder(
+        rows,
+        rows,
+        [distant, archived],
+        false,
+        new Set(["boss", "old-boss", "gone"]),
+      ),
+    );
+    expect(result.current.bosses.map((row) => row.id)).toEqual([
+      "boss",
+      "old-boss",
+    ]);
+    expect(result.current.starred.map((row) => row.id)).toEqual(["worker"]);
+    expect(result.current.categories).toEqual([]);
+  });
 });
