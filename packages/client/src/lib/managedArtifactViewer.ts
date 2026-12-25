@@ -46,6 +46,86 @@ function drainReads() {
   }
 }
 
+/** The host revoked the whole preview, not only this file. */
+function previewUnavailable(refusal: unknown): boolean {
+  return (
+    !!refusal &&
+    typeof refusal === "object" &&
+    "reason" in refusal &&
+    refusal.reason === "preview-unavailable"
+  );
+}
+
+/** A refused read; an unsatisfiable range also reports the file's size. */
+function refusedReadMessage(status: number, range: string | null) {
+  return {
+    status,
+    ...(status === 416 && /^bytes \*\/\d+$/.test(range ?? "")
+      ? { headers: { "content-range": range } }
+      : {}),
+  };
+}
+
+function thrownReadStatus(error: unknown): number {
+  return error &&
+    typeof error === "object" &&
+    "status" in error &&
+    typeof error.status === "number" &&
+    error.status >= 400 &&
+    error.status <= 599
+    ? error.status
+    : 502;
+}
+
+function thrownReadRange(error: unknown): string | null {
+  return error instanceof Error &&
+    "headers" in error &&
+    error.headers instanceof Headers
+    ? error.headers.get("content-range")
+    : null;
+}
+
+/** The body length a response declares; throws on one it cannot be. */
+function declaredBodyLength(response: Response): number | undefined {
+  const declared = response.headers.get("content-length");
+  if (declared === null) return undefined;
+  const length = Number(declared);
+  if (
+    !/^\d+$/.test(declared) ||
+    !Number.isSafeInteger(length) ||
+    length > MANAGED_ARTIFACT_MAX_FILE_BYTES
+  )
+    throw new Error("Invalid preview length");
+  return length;
+}
+
+function bodyReader(
+  response: Response,
+): ReadableStreamDefaultReader<Uint8Array> {
+  const body =
+    response.body ??
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+  return body.getReader();
+}
+
+/** What content learns about a file before it pulls the bytes. */
+function openedReadMessage(response: Response) {
+  const headers: Record<string, string> = {};
+  for (const name of ["content-range", "accept-ranges", "content-length"]) {
+    const value = response.headers.get(name);
+    if (value) headers[name] = value;
+  }
+  return {
+    status: response.status,
+    mime: response.headers.get("content-type") ?? "application/octet-stream",
+    headers,
+  };
+}
+
 /** One captured source and lease. Content can request relative GETs only. */
 export function connectManagedArtifactViewer(options: {
   frame: HTMLIFrameElement;
@@ -265,6 +345,11 @@ export function connectManagedArtifactViewer(options: {
         pulling = false;
       }
     };
+    const refuse = (status: number, range: string | null, cause: unknown) => {
+      port.postMessage(refusedReadMessage(status, range));
+      stop();
+      if (message.path === lease.entry || previewUnavailable(cause)) fail();
+    };
     const readFile = async () => {
       try {
         const init = {
@@ -281,88 +366,20 @@ export function connectManagedArtifactViewer(options: {
         }
         if (![200, 206].includes(response.status)) {
           const refusal = await response.json().catch(() => null);
-          const range = response.headers.get("content-range");
-          port.postMessage({
-            status: response.status >= 400 ? response.status : 502,
-            ...(response.status === 416 && /^bytes \*\/\d+$/.test(range ?? "")
-              ? { headers: { "content-range": range } }
-              : {}),
-          });
-          stop();
-          if (
-            message.path === lease.entry ||
-            refusal?.reason === "preview-unavailable"
-          )
-            fail();
+          refuse(
+            response.status >= 400 ? response.status : 502,
+            response.headers.get("content-range"),
+            refusal,
+          );
           return;
         }
-        const declared = response.headers.get("content-length");
-        if (declared !== null) {
-          length = Number(declared);
-          if (
-            !/^\d+$/.test(declared) ||
-            !Number.isSafeInteger(length) ||
-            length > MANAGED_ARTIFACT_MAX_FILE_BYTES
-          )
-            throw new Error("Invalid preview length");
-        }
+        length = declaredBodyLength(response);
         progress();
-        reader = (
-          response.body ??
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.close();
-            },
-          })
-        ).getReader();
-        const headers: Record<string, string> = {};
-        for (const name of [
-          "content-range",
-          "accept-ranges",
-          "content-length",
-        ]) {
-          const value = response.headers.get(name);
-          if (value) headers[name] = value;
-        }
-        port.postMessage({
-          status: response.status,
-          mime:
-            response.headers.get("content-type") ?? "application/octet-stream",
-          headers,
-        });
+        reader = bodyReader(response);
+        port.postMessage(openedReadMessage(response));
       } catch (error) {
-        if (!finished) {
-          const status =
-            error &&
-            typeof error === "object" &&
-            "status" in error &&
-            typeof error.status === "number" &&
-            error.status >= 400 &&
-            error.status <= 599
-              ? error.status
-              : 502;
-          const range =
-            error instanceof Error &&
-            "headers" in error &&
-            error.headers instanceof Headers
-              ? error.headers.get("content-range")
-              : null;
-          port.postMessage({
-            status,
-            ...(status === 416 && /^bytes \*\/\d+$/.test(range ?? "")
-              ? { headers: { "content-range": range } }
-              : {}),
-          });
-          stop();
-          if (
-            message.path === lease.entry ||
-            (error &&
-              typeof error === "object" &&
-              "reason" in error &&
-              error.reason === "preview-unavailable")
-          )
-            fail();
-        }
+        if (!finished)
+          refuse(thrownReadStatus(error), thrownReadRange(error), error);
       }
     };
     waitingReads.add(queued);

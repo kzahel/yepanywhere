@@ -69,6 +69,94 @@ function parseSseFrame(raw: string): { event: string; data: string } | null {
   return { event, data: dataLines.join("\n") };
 }
 
+/** Hand one frame to its handler; a frame that ends the stream returns why. */
+function deliverDashboardFrame(
+  { event, data }: { event: string; data: string },
+  handlers: RouterDashboardStreamHandlers,
+): RouterDashboardStreamExit | null {
+  if (event === "revoked") {
+    handlers.onRevoked();
+    return { kind: "revoked" };
+  }
+  if (event === "unsupported") return { kind: "unsupported" };
+  if (!data) return null;
+  const payload = JSON.parse(data) as unknown;
+  if (event === "snapshot") {
+    handlers.onSnapshot(payload as AgentAuthRouterDashboardSnapshot);
+  } else if (event === "live") {
+    handlers.onLive(payload as AgentAuthRouterDashboardLive);
+  } else if (event === "request") {
+    handlers.onRequest(payload as AgentAuthRouterDashboardRequest);
+  } else if (event === "overview") {
+    handlers.onOverview(payload as AgentAuthRouterOverview);
+  }
+  return null;
+}
+
+async function readDashboardFrames(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  handlers: RouterDashboardStreamHandlers,
+  signal: AbortSignal,
+): Promise<RouterDashboardStreamExit> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    if (signal.aborted) return { kind: "aborted" };
+    buffer += decoder.decode(chunk.value, { stream: true });
+    let boundary = nextSseBoundary(buffer);
+    while (boundary.index !== -1) {
+      const frame = parseSseFrame(buffer.slice(0, boundary.index));
+      buffer = buffer.slice(boundary.index + boundary.length);
+      const exit = frame && deliverDashboardFrame(frame, handlers);
+      if (exit) return exit;
+      boundary = nextSseBoundary(buffer);
+    }
+  }
+  return signal.aborted ? { kind: "aborted" } : { kind: "closed" };
+}
+
+/** The error a response that is not an event stream describes. */
+async function readStreamRefusal(
+  response: Response,
+): Promise<{ message: string; code?: string }> {
+  const refusal: { message: string; code?: string } = {
+    message: `Router dashboard stream failed (${response.status})`,
+  };
+  try {
+    const payload = (await response.json()) as {
+      error?: unknown;
+      code?: unknown;
+    };
+    if (typeof payload.error === "string" && payload.error) {
+      refusal.message = payload.error;
+    }
+    if (typeof payload.code === "string" && payload.code) {
+      refusal.code = payload.code;
+    }
+  } catch {
+    await response.body?.cancel().catch(() => {});
+  }
+  return refusal;
+}
+
+/** Why a request that never got a response ended, or null for a real failure. */
+function connectFailureExit(
+  error: unknown,
+  signal: AbortSignal,
+): RouterDashboardStreamExit | null {
+  if (signal.aborted) return { kind: "aborted" };
+  if (
+    error &&
+    typeof error === "object" &&
+    (error as { status?: unknown }).status === 404
+  ) {
+    return { kind: "unsupported" };
+  }
+  return isRevokedRouterError(error) ? { kind: "revoked" } : null;
+}
+
 /**
  * Consume the YA server's router dashboard SSE stream over either direct HTTP
  * or the encrypted relay transport (`transport.fetchStream`). Aborting `signal`
@@ -94,19 +182,10 @@ export async function streamRouterDashboard(
       ? transport.fetchStream(path, init)
       : transport.fetchResponse(path, init));
   } catch (error) {
-    if (signal.aborted) return { kind: "aborted" };
-    if (
-      error &&
-      typeof error === "object" &&
-      (error as { status?: unknown }).status === 404
-    ) {
-      return { kind: "unsupported" };
-    }
-    if (isRevokedRouterError(error)) {
-      handlers.onRevoked();
-      return { kind: "revoked" };
-    }
-    throw error;
+    const exit = connectFailureExit(error, signal);
+    if (!exit) throw error;
+    if (exit.kind === "revoked") handlers.onRevoked();
+    return exit;
   }
   if (signal.aborted) {
     await response.body?.cancel().catch(() => {});
@@ -121,22 +200,7 @@ export async function streamRouterDashboard(
     !response.headers.get("Content-Type")?.includes("text/event-stream") ||
     !response.body
   ) {
-    let message = `Router dashboard stream failed (${response.status})`;
-    let code: string | undefined;
-    try {
-      const payload = (await response.json()) as {
-        error?: unknown;
-        code?: unknown;
-      };
-      if (typeof payload.error === "string" && payload.error) {
-        message = payload.error;
-      }
-      if (typeof payload.code === "string" && payload.code) {
-        code = payload.code;
-      }
-    } catch {
-      await response.body?.cancel().catch(() => {});
-    }
+    const { message, code } = await readStreamRefusal(response);
     if (code === "revoked" || response.status === 401) {
       handlers.onRevoked();
       return { kind: "revoked" };
@@ -152,44 +216,8 @@ export async function streamRouterDashboard(
     void reader.cancel().catch(() => {});
   };
   signal.addEventListener("abort", onAbort, { once: true });
-  const decoder = new TextDecoder();
-  let buffer = "";
   try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      if (signal.aborted) return { kind: "aborted" };
-      buffer += decoder.decode(chunk.value, { stream: true });
-      let boundary = nextSseBoundary(buffer);
-      while (boundary.index !== -1) {
-        const raw = buffer.slice(0, boundary.index);
-        buffer = buffer.slice(boundary.index + boundary.length);
-        const parsed = parseSseFrame(raw);
-        if (parsed) {
-          if (parsed.event === "revoked") {
-            handlers.onRevoked();
-            return { kind: "revoked" };
-          }
-          if (parsed.event === "unsupported") {
-            return { kind: "unsupported" };
-          }
-          if (parsed.data) {
-            const payload = JSON.parse(parsed.data) as unknown;
-            if (parsed.event === "snapshot") {
-              handlers.onSnapshot(payload as AgentAuthRouterDashboardSnapshot);
-            } else if (parsed.event === "live") {
-              handlers.onLive(payload as AgentAuthRouterDashboardLive);
-            } else if (parsed.event === "request") {
-              handlers.onRequest(payload as AgentAuthRouterDashboardRequest);
-            } else if (parsed.event === "overview") {
-              handlers.onOverview(payload as AgentAuthRouterOverview);
-            }
-          }
-        }
-        boundary = nextSseBoundary(buffer);
-      }
-    }
-    return signal.aborted ? { kind: "aborted" } : { kind: "closed" };
+    return await readDashboardFrames(reader, handlers, signal);
   } finally {
     signal.removeEventListener("abort", onAbort);
     await reader.cancel().catch(() => {});
