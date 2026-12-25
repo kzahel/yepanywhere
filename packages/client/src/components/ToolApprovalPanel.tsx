@@ -10,7 +10,7 @@ import {
 import { useToolApprovalFeedbackDraft } from "../hooks/useDrafts";
 import { useI18n } from "../i18n";
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
-import { draftLocalKey } from "../lib/draftSyncStorage";
+import { draftLocalKey } from "../lib/draftSyncAddress";
 import { DraftSyncNotice } from "./DraftSyncNotice";
 import {
   makeSecurityVisibleText,

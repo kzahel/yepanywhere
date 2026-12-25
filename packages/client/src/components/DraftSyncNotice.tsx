@@ -2,15 +2,17 @@ import { useEffect, useState } from "react";
 import type { DraftPayload } from "@yep-anywhere/shared";
 import { useI18n } from "../i18n";
 import {
-  DRAFT_SYNC_STATUS_EVENT,
   acceptPendingDraft,
   draftAddress,
   draftSyncPending,
   resolvePendingDraft,
   retryPendingDraft,
+} from "../lib/draftSyncStorage";
+import {
+  DRAFT_SYNC_STATUS_EVENT,
   type DraftResolution,
   type PendingDraft,
-} from "../lib/draftSyncStorage";
+} from "../lib/draftSyncStatus";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import styles from "./DraftSyncNotice.module.css";

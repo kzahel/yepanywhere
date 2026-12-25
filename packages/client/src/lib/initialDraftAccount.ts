@@ -1,11 +1,10 @@
 import { EMPTY_DRAFT, mergeDrafts } from "@yep-anywhere/shared";
 import { draftAccountOwner } from "./draftAccountStorage";
 import {
-  draftAddress,
-  draftStorage,
   draftPayloadFromStorage,
   draftPayloadToStorage,
-} from "./draftSyncStorage";
+} from "./draftSyncPayload";
+import { draftAddress, draftStorage } from "./draftSyncStorage";
 
 export function readDraftAccountState(key: string) {
   try {

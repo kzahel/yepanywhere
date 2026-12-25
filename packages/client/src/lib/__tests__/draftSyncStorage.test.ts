@@ -9,12 +9,14 @@ import {
   type DraftWriteResult,
 } from "@yep-anywhere/shared";
 import {
-  DRAFT_SYNC_STATUS_EVENT,
+  draftPayloadFromStorage,
+  draftPayloadToStorage,
+} from "../draftSyncPayload";
+import { DRAFT_SYNC_STATUS_EVENT } from "../draftSyncStatus";
+import {
   DraftSyncClient,
   acceptPendingDraft,
   draftAddress,
-  draftPayloadFromStorage,
-  draftPayloadToStorage,
   draftStorage,
   draftSyncPending,
   setDraftAccount,

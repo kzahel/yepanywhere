@@ -6,8 +6,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PendingDraft } from "../../lib/draftSyncStorage";
-import { DRAFT_SYNC_STATUS_EVENT } from "../../lib/draftSyncStorage";
+import type { PendingDraft } from "../../lib/draftSyncStatus";
+import { DRAFT_SYNC_STATUS_EVENT } from "../../lib/draftSyncStatus";
 import { I18nProvider } from "../../i18n";
 import type { ReactNode } from "react";
 import { DraftSyncNotice } from "../DraftSyncNotice";

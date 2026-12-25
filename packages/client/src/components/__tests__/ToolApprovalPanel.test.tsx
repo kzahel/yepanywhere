@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PendingDraft } from "../../lib/draftSyncStorage";
+import type { PendingDraft } from "../../lib/draftSyncStatus";
 import type { InputRequest } from "../../types";
 import styles from "../ToolApprovalPanel.module.css";
 import { ToolApprovalPanel } from "../ToolApprovalPanel";

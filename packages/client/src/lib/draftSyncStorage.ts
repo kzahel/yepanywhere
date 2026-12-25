@@ -13,7 +13,6 @@ import {
   type DraftPayload,
   type DraftRead,
   type DraftSlot,
-  type DraftSnapshot,
   type DraftWrite,
   type DraftWriteResult,
   type StagedAttachmentRef,
@@ -21,255 +20,45 @@ import {
 import { readDraftEnvelopeValue } from "./draftEnvelope";
 import {
   draftAccountOwners as owners,
-  draftAsyncQuestionSource,
   draftPhysicalStorageKey as physical,
 } from "./draftAccountStorage";
 import {
   installForegroundClaim,
-  siblingForeground,
   uninstallForegroundClaim,
 } from "./draftForegroundClaim";
 import { noteSyncAttempt, syncErrorVisible } from "./draftSyncFailure";
 import { deferSiblingDraftSave, SIBLING_EDIT_MS } from "./draftSiblingSave";
+import {
+  draftLocalKey,
+  parseDraftAddress,
+  type Address,
+} from "./draftSyncAddress";
+import {
+  conflicting,
+  holdsRemote,
+  newerBase,
+  type Entry,
+  type Saved,
+} from "./draftSyncEntry";
+import {
+  draftPayloadFromStorage as payload,
+  draftPayloadToStorage as encode,
+} from "./draftSyncPayload";
+import {
+  announceDraftSyncStatus as status,
+  type DraftResolution,
+  type PendingDraft,
+} from "./draftSyncStatus";
 import type { SourceTransport } from "./transport/types";
 import { generateUUID } from "./uuid";
 
 export const DRAFT_STORAGE_EVENT = "yep-draft-storage";
-export const DRAFT_SYNC_STATUS_EVENT = "yep-draft-sync-status";
-interface Address {
-  source: string;
-  slot: DraftSlot;
-  format: "envelope" | "string" | "questions" | "async" | "comments";
-}
-interface Saved {
-  raw: string | null;
-  base: DraftSnapshot | null;
-  pending?: DraftWrite;
-  recovery?: string | null;
-  discard?: { operation?: DraftWrite; revision?: string | null };
-  discardId?: string;
-  submitted?: {
-    payload: DraftPayload;
-    revision: string | null;
-    operationId?: string;
-  };
-}
-interface Entry {
-  key: string;
-  address: Address;
-  saved: Saved;
-  timer?: ReturnType<typeof setTimeout>;
-  firstDirty: number;
-  running: boolean;
-  remote?: DraftRead;
-  needsRecovery?: boolean;
-  error?: string;
-  /** A rejected request needs changed input, restored access, or explicit retry. */
-  rejectedStatus?: number;
-  /** When the current unbroken run of failed syncs began. */
-  failingSince?: number;
-  /** That run has outlasted the automatic retries a brief outage needs. */
-  failurePersists?: boolean;
-  submissionTask?: Promise<void>;
-  waitForSync?: Promise<void>;
-  confirmations?: number;
-  /** When a sibling tab last wrote this draft's text. */
-  siblingEditAt?: number;
-}
 const clients = new Map<string, DraftSyncClient>();
 let currentSource = "local";
 const listeners = new Map<string, Set<() => void>>();
 
 export function draftAddress(key: string): Address | null {
-  try {
-    const parts = key.split(":").map(decodeURIComponent);
-    if (key.startsWith("draft-message-"))
-      return {
-        source: "local",
-        slot: { kind: "session", sessionId: key.slice(14) },
-        format: "envelope",
-      };
-    const source = parts[1] ?? currentSource;
-    if (parts[0] === "draft-message")
-      return {
-        source,
-        slot: { kind: "session", sessionId: parts.slice(2).join(":") },
-        format: "envelope",
-      };
-    if (parts[0] === "draft-new-session")
-      return {
-        source,
-        slot: {
-          kind: "new-session",
-          ...(parts[2] ? { projectId: parts[2] } : {}),
-        },
-        format: "envelope",
-      };
-    if (parts[0] === "fab-draft")
-      return { source, slot: { kind: "floating" }, format: "envelope" };
-    if (parts[0] === "draft-handoff")
-      return {
-        source: currentSource,
-        slot: { kind: "handoff", sessionId: parts[1] },
-        format: "envelope",
-      };
-    if (parts[0] === "draft-tool-approval-feedback")
-      return {
-        source,
-        slot: { kind: "approval", sessionId: parts[2] },
-        format: "string",
-      };
-    if (parts[0] === "draft-question-other")
-      return {
-        source,
-        slot: { kind: "question", sessionId: parts[2] },
-        format: "questions",
-      };
-    if (parts[0] === "yep-async-questions") {
-      const known = [...owners.keys(), currentSource, "local"];
-      const source = draftAsyncQuestionSource(key, known);
-      if (source) {
-        const rest = key.slice(`yep-async-questions:${source}:`.length);
-        const split = rest.indexOf(":");
-        if (split > 0)
-          return {
-            source,
-            slot: {
-              kind: "async-question",
-              sessionId: rest.slice(0, split),
-              field: rest.slice(split + 1),
-            },
-            format: "async",
-          };
-      }
-    }
-    if (parts[0] === "session-file-comments")
-      return {
-        source,
-        slot: {
-          kind: "file-comments",
-          sessionId: parts[2],
-          projectId: parts[3],
-          field: parts.slice(4).join(":"),
-        },
-        format: "comments",
-      };
-  } catch {
-    /* Unknown legacy keys remain local. */
-  }
-  return null;
-}
-export function draftLocalKey(source: string, slot: DraftSlot): string {
-  const e = encodeURIComponent;
-  switch (slot.kind) {
-    case "session":
-      return source === "local"
-        ? `draft-message-${slot.sessionId}`
-        : `draft-message:${e(source)}:${e(slot.sessionId ?? "")}`;
-    case "new-session":
-      return `draft-new-session:${e(source)}${slot.projectId ? `:${e(slot.projectId)}` : ""}`;
-    case "floating":
-      return `fab-draft:${e(source)}`;
-    case "handoff":
-      return `draft-handoff:${slot.sessionId}`;
-    case "approval":
-      return `draft-tool-approval-feedback:${e(source)}:${e(slot.sessionId ?? "")}`;
-    case "question":
-      return `draft-question-other:${e(source)}:${e(slot.sessionId ?? "")}`;
-    case "async-question":
-      return `yep-async-questions:${source}:${slot.sessionId}:${slot.field}`;
-    case "file-comments":
-      return [
-        "session-file-comments",
-        source,
-        slot.sessionId ?? "",
-        slot.projectId ?? "",
-        slot.field ?? "",
-      ]
-        .map(e)
-        .join(":");
-  }
-}
-function payload(address: Address, raw: string | null): DraftPayload {
-  try {
-    if (address.format === "envelope") {
-      const envelope = readDraftEnvelopeValue(raw).envelope;
-      return {
-        fields: envelope?.text ? { text: envelope.text } : {},
-        attachments: envelope?.attachments?.refs ?? [],
-      };
-    }
-    if (address.format === "string")
-      return { fields: raw ? { text: raw } : {}, attachments: [] };
-    const parsed = JSON.parse(raw ?? "null");
-    if (address.format === "async")
-      return {
-        fields: parsed?.draft ? { text: parsed.draft } : {},
-        attachments: [],
-      };
-    if (address.format === "questions")
-      return { fields: parsed ?? {}, attachments: [] };
-    const fields: Record<string, string> = {};
-    for (const comment of parsed ?? []) {
-      const { text, ...meta } = comment;
-      fields[`${comment.id}/text`] = text;
-      fields[`${comment.id}/meta`] = JSON.stringify(meta);
-    }
-    return { fields, attachments: [] };
-  } catch {
-    return EMPTY_DRAFT;
-  }
-}
-function encode(
-  address: Address,
-  value: DraftPayload,
-  old: string | null,
-): string | null {
-  if (address.format === "envelope")
-    return draftHasContent(value)
-      ? JSON.stringify({
-          version: 1,
-          text: value.fields.text ?? "",
-          ...(value.attachments.length
-            ? {
-                attachments: {
-                  batchId: value.attachments[0]!.batchId,
-                  refs: value.attachments,
-                  updatedAt: new Date().toISOString(),
-                },
-              }
-            : {}),
-        })
-      : null;
-  if (address.format === "string") return value.fields.text || null;
-  if (address.format === "questions")
-    return Object.keys(value.fields).length
-      ? JSON.stringify(value.fields)
-      : null;
-  if (address.format === "async") {
-    let record: Record<string, unknown> = {
-      draft: "",
-      dismissed: false,
-      seen: false,
-      answer: null,
-      edits: 0,
-    };
-    try {
-      record = { ...record, ...JSON.parse(old ?? "{}") };
-    } catch {}
-    return JSON.stringify({ ...record, draft: value.fields.text ?? "" });
-  }
-  const comments = [];
-  for (const [key, text] of Object.entries(value.fields))
-    if (key.endsWith("/text") && text) {
-      try {
-        comments.push({
-          ...JSON.parse(value.fields[`${key.slice(0, -5)}/meta`] ?? "{}"),
-          text,
-        });
-      } catch {}
-    }
-  return comments.length ? JSON.stringify(comments) : null;
+  return parseDraftAddress(key, currentSource);
 }
 function storageAddress(key: string): Address | null {
   const draft = draftAddress(key);
@@ -399,75 +188,6 @@ export function cancelCapturedDraftSubmission(
   const address = draftAddress(captured.key);
   if (address) clients.get(address.source)?.cancelCapturedSubmission(captured);
 }
-/** A composer in a window without focus is not being typed in. */
-function editing(key: string): boolean {
-  if (!document.hasFocus()) return false;
-  const el = document.activeElement;
-  const editorKey = el
-    ?.closest("[data-draft-key]")
-    ?.getAttribute("data-draft-key");
-  if (editorKey && editorKey !== key) return false;
-  return (
-    !!el &&
-    (el.tagName === "TEXTAREA" ||
-      el.tagName === "INPUT" ||
-      (el as HTMLElement).isContentEditable)
-  );
-}
-export interface PendingDraft {
-  key: string;
-  slot: DraftSlot;
-  error?: string;
-  recovery: boolean;
-  local: DraftPayload;
-  remote?: DraftSnapshot;
-  submitted?: DraftPayload;
-}
-
-/**
- * Server text replaces this tab's text only where nobody can be typing over
- * it. A composer being edited keeps its text unless it is still empty and
- * untouched since the last save, which is a window picking up a draft begun
- * elsewhere. A background tab never writes server text into the storage a
- * focused sibling types into: that write lands in the sibling's composer and
- * drops whatever was typed after the text it was merged from.
- */
-function holdsRemote(
-  e: Entry,
-  local: DraftPayload,
-  merged: DraftPayload,
-): boolean {
-  if (siblingForeground()) return true;
-  // Attachment-only reconciliation leaves the typed text and selection alone.
-  if (
-    draftPayloadEqual(
-      { ...local, attachments: [] },
-      { ...merged, attachments: [] },
-    )
-  )
-    return false;
-  if (!editing(e.key)) return false;
-  return (
-    draftHasContent(local) ||
-    !draftPayloadEqual(local, e.saved.base?.payload ?? EMPTY_DRAFT)
-  );
-}
-
-/** A one-sided update held for focus is ordinary handoff, not a conflict. */
-function conflicting(e: Entry): boolean {
-  if (!e.remote) return false;
-  const base = e.saved.base?.payload ?? EMPTY_DRAFT;
-  const local = payload(e.address, e.saved.raw);
-  const remote = e.remote.snapshot.payload;
-  return Object.keys(local.fields).some((key) => {
-    const l = local.fields[key] ?? "";
-    const r = remote.fields[key] ?? "";
-    const b = base.fields[key] ?? "";
-    return (
-      !key.endsWith("/meta") && !!l && !!r && l !== r && l !== b && r !== b
-    );
-  });
-}
 
 export function draftSyncPending(source?: string): PendingDraft[] {
   return [...clients.values()]
@@ -503,7 +223,6 @@ export function retryPendingDraft(key: string): void {
   const entry = client?.entries.get(key);
   if (entry && client) client.retryEntry(entry);
 }
-export type DraftResolution = "local" | "remote" | "combine";
 export async function resolvePendingDraft(
   key: string,
   choice: DraftResolution,
@@ -515,16 +234,6 @@ export async function resolvePendingDraft(
   return entry && client
     ? client.resolve(entry, choice, reviewedRevision)
     : false;
-}
-function status(): void {
-  window.dispatchEvent(new Event(DRAFT_SYNC_STATUS_EVENT));
-}
-/** Server sequences only grow, so an acknowledged base never moves back. */
-function newerBase(
-  candidate: DraftSnapshot | null | undefined,
-  current: DraftSnapshot | null,
-): candidate is DraftSnapshot {
-  return !!candidate && candidate.sequence > (current?.sequence ?? -1);
 }
 
 /** One source/account owner. Storage wrappers are also used in local-only mode. */
@@ -1680,9 +1389,6 @@ export function resumeSyncedDraft(key: string): void {
   const a = draftAddress(key);
   if (a) clients.get(a.source)?.resume(key);
 }
-
-export const draftPayloadFromStorage = payload;
-export const draftPayloadToStorage = encode;
 
 // A development hot update replaces this module. A client of the old instance
 // left running would keep syncing the same drafts in this tab beside the new
