@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type InputRequest,
   type ProjectBossSettings,
   splitProjectBossNote,
   toUrlProjectId,
@@ -38,6 +39,7 @@ let delivered: Array<{
 let cancelled: string[];
 let reach: AgentApiReach;
 let bosses: ProjectBossService;
+let requests: Record<string, InputRequest>;
 
 const projectOf = (sessionId: string) =>
   sessionId.startsWith("lib-") ? other : project;
@@ -62,6 +64,7 @@ function connect(): ProjectBossService {
           },
     refreshConversations: (ids) => refreshed.push(...ids),
     liveState: (id) => (id === "live" ? "working" : undefined),
+    pendingRequest: (id) => requests[id],
     deliver: async (sessionId, message, wanted) => {
       delivered.push({ sessionId, message, wanted });
       return { accepted: true };
@@ -107,6 +110,7 @@ beforeEach(async () => {
   await metadata.initialize();
   settings = { enabled: true };
   created = {};
+  requests = {};
   delivered = [];
   cancelled = [];
   reach = "commands";
@@ -491,7 +495,7 @@ it("writes a command that Windows shells read", () => {
   );
   expect(command).toBe('"C:/Program Files/nodejs/node.exe" "C:/ya/ya-v0.mjs"');
   expect(
-    bossApiInstructions("commands", project, "", "win32", command),
+    bossApiInstructions("commands", project, {}, "win32", command),
   ).toContain("In PowerShell put `& ` in front");
 });
 
@@ -649,6 +653,209 @@ it("refuses a change that was still being checked when it was turned off", async
   await expect(late).rejects.toMatchObject({ status: 403 });
   await expect(bosses.end("a")).rejects.toMatchObject({ status: 403 });
   expect(metadata.getMetadata("a")?.projectBoss).toBeDefined();
+});
+
+const MINUTE = 60_000;
+/** A session of the server reports its activity. */
+function activity(
+  sessionId: string,
+  state: "in-turn" | "waiting-input" | "idle",
+) {
+  bosses.observe({
+    type: "process-state-changed",
+    sessionId,
+    projectId: projectOf(sessionId),
+    activity: state,
+    timestamp: "",
+  });
+}
+function turn(sessionId: string) {
+  activity(sessionId, "in-turn");
+  activity(sessionId, "idle");
+}
+function ask(sessionId: string, command: string) {
+  requests[sessionId] = {
+    id: `${sessionId}-${command}`,
+    sessionId,
+    type: "tool-approval",
+    prompt: "Allow?",
+    toolName: "Bash",
+    toolInput: { command },
+    timestamp: "",
+  };
+  activity(sessionId, "waiting-input");
+}
+/** A boss that knows of sessions a and b, with the clock faked. */
+async function bossOfTwo() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  await bosses.addMember("a", project);
+  await bosses.addMember("b", project);
+  await bosses.makeBoss("boss");
+  send("boss", "hello");
+  delivered = [];
+}
+const readWake = (index = 0) => {
+  const { message } = delivered[index]!;
+  return splitProjectBossNote(send("boss", message.text, message));
+};
+
+it("tells the boss of an ask once the user has had time to answer it", async () => {
+  await bossOfTwo();
+  activity("a", "in-turn");
+  ask("a", "rm -rf build");
+  await quiet(4 * MINUTE);
+  // Answered in time: nothing to say.
+  activity("a", "in-turn");
+  ask("b", "git push");
+  await quiet(5 * MINUTE - 1);
+  expect(delivered).toEqual([]);
+  await quiet(1);
+  expect(delivered).toHaveLength(1);
+  const { note, text } = readWake();
+  expect(text).toBe("News of the sessions under you.");
+  expect(note).toContain(
+    "- T-b (session b, claude, not running): needs approval for Bash: git push (waiting since 5 min ago)",
+  );
+  expect(note).not.toContain("session a");
+  // Told once, until it asks something else.
+  await quiet(60 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  expect(send("boss", "next")).toBe("next");
+  ask("b", "git tag");
+  expect(send("boss", "next")).toContain("Bash: git tag");
+});
+
+it("takes back its message about an ask that is answered while it waits", async () => {
+  await bossOfTwo();
+  ask("a", "make");
+  await quiet(5 * MINUTE);
+  activity("a", "in-turn");
+  expect(cancelled).toEqual([delivered[0]!.message.tempId]);
+  expect(delivered[0]!.wanted()).toBe(false);
+});
+
+it("gathers ended turns in one message, from the oldest on", async () => {
+  await bossOfTwo();
+  turn("a");
+  await quiet(20 * MINUTE);
+  activity("b", "in-turn");
+  bosses.observe({
+    type: "process-terminated",
+    sessionId: "b",
+    projectId: project,
+    processId: "p",
+    provider: "claude",
+    reason: "out of memory",
+    timestamp: "",
+  });
+  activity("b", "idle");
+  // A later turn of the same session does not put the message off.
+  turn("a");
+  await quiet(10 * MINUTE - 1);
+  expect(delivered).toEqual([]);
+  await quiet(1);
+  const { note } = readWake();
+  expect(note).toContain(
+    "T-a (session a, claude, not running): ended a turn 10 min ago",
+  );
+  expect(note).toContain(": failed 10 min ago: out of memory");
+  await quiet(120 * MINUTE);
+  expect(delivered).toHaveLength(1);
+});
+
+it("does not report what the boss has read for itself, or a turn that goes on", async () => {
+  await bossOfTwo();
+  turn("a");
+  bosses.looked("b", "a");
+  expect(send("boss", "next")).toContain("ended a turn");
+  turn("a");
+  bosses.looked("boss", "a");
+  turn("b");
+  await quiet(1000);
+  activity("b", "in-turn");
+  expect(send("boss", "next")).toBe("next");
+  ask("b", "make");
+  bosses.looked("boss", "b");
+  await quiet(60 * MINUTE);
+  expect(delivered).toEqual([]);
+});
+
+it("waits for the user's message where the user chose never", async () => {
+  await bossOfTwo();
+  settings = { enabled: true, askAfterMinutes: null, newsAfterMinutes: null };
+  ask("a", "make");
+  turn("b");
+  await bosses.addMember("c", project);
+  await bosses.end("c");
+  await quiet(24 * 60 * MINUTE);
+  expect(delivered).toEqual([]);
+  const { note } = splitProjectBossNote(send("boss", "next"));
+  expect(note).toContain("Bash: make");
+  expect(note).toContain("ended a turn");
+
+  // At once still lets what happens together go together.
+  settings = { enabled: true, newsAfterMinutes: 0 };
+  turn("a");
+  turn("b");
+  await quiet(10_000);
+  expect(delivered).toHaveLength(1);
+});
+
+it("lets an interrupted message rest before it sends another", async () => {
+  await bossOfTwo();
+  turn("a");
+  await quiet(30 * MINUTE);
+  const { message } = delivered[0]!;
+  lose("boss", prepare("boss", message.text, message));
+  await quiet(9 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  await quiet(MINUTE);
+  expect(readWake(1).note).toContain("ended a turn");
+});
+
+it("keeps reports over a restart, with the wait they had", async () => {
+  await bossOfTwo();
+  turn("a");
+  await quiet(20 * MINUTE);
+  const now = Date.now();
+  vi.clearAllTimers();
+  vi.setSystemTime(now);
+  bosses = connect();
+  await bosses.roster();
+  await quiet(10 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  expect(readWake().note).toContain("ended a turn 30 min ago");
+});
+
+it("tells the boss once when how it reaches sessions has changed", async () => {
+  reach = "launched-before";
+  await bosses.makeBoss("boss");
+  expect(send("boss", "hello")).toContain("no connection to Yep Anywhere");
+  reach = "commands";
+  const lost = prepare("boss", "we're back");
+  expect(lost.text).toContain("ya-v0 send ID");
+  expect(lost.text).toContain("follow-up with `User representative: `");
+  expect(lost.text).not.toContain("You are the boss session");
+  lose("boss", lost);
+  expect(send("boss", "again")).toContain("ya-v0 send ID");
+  expect(send("boss", "next")).toBe("next");
+  settings = { enabled: true, messagePrefix: "Jo {{project}}:" };
+  expect(send("boss", "next")).toContain("follow-up with `Jo {{project}}: `");
+});
+
+it("starts a boss again whose start a stopped server lost unread", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await bosses.makeBoss("boss");
+  prepare("boss", delivered[0]!.message.text);
+  await bosses.addMember("a", project);
+  bosses = connect();
+  delivered = [];
+  expect(await untold()).toEqual(["a"]);
+  await quiet();
+  expect(delivered).toHaveLength(1);
+  const { note, text } = readWake();
+  expect(text).toBe("Start as this project's boss session.");
+  expect(note).toContain("session a");
 });
 
 it("reads a note only where one is put", () => {

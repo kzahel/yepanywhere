@@ -95,5 +95,7 @@ export interface CoreApiSources {
     signal?: AbortSignal,
   ): Promise<ApiConversationFollow>;
   subscribeSession?(sessionId: string, onChange: () => void): () => void;
+  /** A launched session has just read this one's state or conversation. */
+  sessionRead?(callerSessionId: string, sessionId: string): void;
   hiddenProjects?(username: string): Promise<ReadonlySet<string>>;
 }

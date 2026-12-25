@@ -59,10 +59,12 @@ export function apiLaunchDefaults(deps: {
   });
 }
 
-/** The v0 operations on the sessions under the calling boss. */
+/** What the v0 API asks and tells the bosses. */
 export function sessionBossSources(
   bosses: ProjectBossService,
-): Required<Pick<CoreApiSources, "sessionsUnderBoss" | "setSessionBoss">> {
+): Required<
+  Pick<CoreApiSources, "sessionsUnderBoss" | "setSessionBoss" | "sessionRead">
+> {
   const refused = (error: unknown) => {
     if (!(error instanceof ProjectBossError)) return error;
     const code = (
@@ -82,6 +84,7 @@ export function sessionBossSources(
         throw refused(error);
       }
     },
+    sessionRead: (callerId, sessionId) => bosses.looked(callerId, sessionId),
     setSessionBoss: (sessionId, bossId, under) =>
       bosses.setByBoss(bossId, sessionId, under).catch((error: unknown) => {
         throw refused(error);
@@ -178,6 +181,11 @@ export function createProjectBossService(
         ? apiSessionState(process)
         : undefined;
     },
+    pendingRequest: (sessionId) =>
+      deps
+        .supervisor()
+        .getProcessForSession(sessionId)
+        ?.getPendingInputRequest(),
     deliver,
     cancel(sessionId, tempId) {
       // Not from the provider's queue, where it may be joined to user input.
@@ -187,10 +195,9 @@ export function createProjectBossService(
         ?.cancelDeferredMessage(tempId);
     },
   });
-  deps.settings?.onSettingsChanged(({ projectBoss }) => {
-    if (!projectBoss?.enabled) bosses.turnedOff();
-  });
+  deps.settings?.onSettingsChanged(() => bosses.settingsChanged());
   deps.eventBus?.subscribe((event) => {
+    bosses.observe(event);
     if (event.type === "session-created") void bosses.recordCreated();
   });
   return bosses;

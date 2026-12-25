@@ -81,6 +81,16 @@ const describePrincipal = (principal: ApiPrincipal) =>
       : { kind: principal.kind };
 
 /** Refuses a limited user; an operator or a granted peer may continue. */
+/** Reads that show a caller how a session's latest turn ended. */
+const SESSION_READS: ReadonlySet<Operation> = new Set([
+  "session",
+  "sessionScope",
+  "conversation",
+  "followConversation",
+  "followSession",
+  "requests",
+]);
+
 function assertOperator(caller: ApiPrincipal, message: string) {
   if (caller.kind === "limited")
     throw new CoreApiError("forbidden", message, 403);
@@ -211,6 +221,13 @@ export class CoreApi {
         : pending);
       if (operation === "createSession" || messageCommand)
         await this.assertReceipt(caller, result as ApiReceipt, input.signal);
+      if (
+        SESSION_READS.has(operation) &&
+        caller.kind === "superuser" &&
+        input.launch?.id &&
+        input.sessionId
+      )
+        this.sources.sessionRead?.(input.launch.id, input.sessionId);
       return messageCommand
         ? { ...(result as ApiReceipt), requestedSessionId: input.sessionId }
         : result;

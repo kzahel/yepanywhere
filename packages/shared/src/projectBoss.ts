@@ -18,6 +18,17 @@ export interface ProjectBossMembership {
   projectId: UrlProjectId;
 }
 
+/** How the latest turn of a session under the boss ended. */
+export interface ProjectBossReport {
+  sessionId: string;
+  /** When the first turn the boss has not heard of ended, in ms. */
+  since: number;
+  /** When the latest one did. */
+  at: number;
+  outcome: "ended" | "failed" | "stopped";
+  detail?: string;
+}
+
 /** What a session is told with its next message. */
 export interface ProjectBossPending {
   /**
@@ -28,14 +39,21 @@ export interface ProjectBossPending {
   ended?: true;
   joined?: string[];
   left?: string[];
+  reports?: ProjectBossReport[];
   /** What a message already carries that the provider has not read yet. */
-  sent?: Omit<ProjectBossPending, "sent">;
+  sent?: Omit<ProjectBossPending, "sent" | "api">;
+  /**
+   * Not owed, but known: a digest of how the boss was last told to reach other
+   * sessions. It is told again once that is no longer how it works.
+   */
+  api?: string;
 }
 
 export const PROJECT_BOSS_PROMPT_KEYS = [
   "start",
   "joined",
   "left",
+  "news",
   "ended",
 ] as const;
 export type ProjectBossPromptKey = (typeof PROJECT_BOSS_PROMPT_KEYS)[number];
@@ -55,7 +73,19 @@ export interface ProjectBossSettings {
    * Absent uses the default; empty lets it write as the user.
    */
   messagePrefix?: string;
+  /**
+   * Minutes an approval or question under the boss may wait for the user
+   * before the boss is told; 0 at once, null only with the user's next message.
+   * Absent uses the default.
+   */
+  askAfterMinutes?: number | null;
+  /** The same for turns that ended and sessions taken away. */
+  newsAfterMinutes?: number | null;
 }
+
+export const DEFAULT_PROJECT_BOSS_ASK_MINUTES = 5;
+export const DEFAULT_PROJECT_BOSS_NEWS_MINUTES = 30;
+export const MAX_PROJECT_BOSS_WAIT_MINUTES = 24 * 60;
 
 export const DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX = "User representative:";
 export const MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH = 100;
@@ -69,6 +99,8 @@ export const DEFAULT_PROJECT_BOSS_SETTINGS: ProjectBossSettings = {
 export const PROJECT_BOSS_START_TEXT = "Start as this project's boss session.";
 /** Carries the note on added sessions when the user writes nothing first. */
 export const PROJECT_BOSS_JOINED_TEXT = "I put more sessions under you.";
+/** Carries news of the sessions when the user writes nothing first. */
+export const PROJECT_BOSS_NEWS_TEXT = "News of the sessions under you.";
 export const MAX_PROJECT_BOSS_PROMPT_LENGTH = 20_000;
 
 /**
@@ -88,7 +120,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Send a follow-up to the session that already has the context. Look at the project's sessions before you create another.
 - Brief each session with the goal, what is ruled out, the paths it owns, and the check that proves it done. Sessions working at the same time own separate paths or worktrees.
 - Say in one line which session took a request. After that, report only results, decisions and blockers.
-- Leave approvals, and questions meant for the user, to the user.
+- Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.
 
 Sessions under you:
@@ -96,6 +128,8 @@ Sessions under you:
   joined: `The user put these sessions under you as this project's boss. You did not brief them. Read the conversation file listed with each, or the session itself where there is none, then tell the user in one line each what you take its scope to be before you send it work:
 {{sessions}}`,
   left: `The user took these sessions out from under you. They keep running, but stop coordinating them:
+{{sessions}}`,
+  news: `News of the sessions under you since you were last told. Look into it only where it matters to the work the user gave you, and start new work only if the user already asked for it. Then tell the user in a few lines: first what waits for them, then results and problems. If nothing here needs them, one line is enough.
 {{sessions}}`,
   ended: `You are no longer the boss session for the project {{project}}. Stop coordinating its other sessions; they keep running. Carry on here as an ordinary session.`,
 };

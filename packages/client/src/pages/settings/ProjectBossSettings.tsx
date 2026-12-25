@@ -1,5 +1,7 @@
 import {
+  DEFAULT_PROJECT_BOSS_ASK_MINUTES,
   DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
+  DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   DEFAULT_PROJECT_BOSS_PROMPTS,
   MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH,
   MAX_PROJECT_BOSS_PROMPT_LENGTH,
@@ -14,9 +16,10 @@ import {
   serverHasCapability,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
+import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
 import { Field, Select, Textarea, TextInput } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { getAvailableProviders, useProviders } from "../../hooks/useProviders";
@@ -43,8 +46,13 @@ const PROMPT_LABELS = {
   start: "projectBossPromptStart",
   joined: "projectBossPromptJoined",
   left: "projectBossPromptLeft",
+  news: "projectBossPromptNews",
   ended: "projectBossPromptEnded",
 } as const satisfies Record<ProjectBossPromptKey, string>;
+
+/** Minutes a slider stops at; null, its last stop, is never. */
+const ASK_STOPS = [0, 1, 2, 5, 10, 15, 30, 60, 120, null];
+const NEWS_STOPS = [0, 5, 10, 15, 30, 60, 120, 240, 480, null];
 
 const MODE_LABELS = {
   default: "modeDefaultLabel",
@@ -116,6 +124,38 @@ export function ProjectBossSettings() {
               }
               onChange={(workers) => void save({ workers })}
             />
+            <SettingsItem
+              shared
+              label={t("projectBossWaitTitle")}
+              description={t("projectBossWaitDescription")}
+              layout="custom"
+              className={styles.stacked}
+            >
+              <div className={rowsStyles.itemInfo} data-settings-info>
+                <strong>{t("projectBossWaitTitle")}</strong>
+                <p>{t("projectBossWaitDescription")}</p>
+              </div>
+              <WaitSlider
+                label={t("projectBossWaitAsks")}
+                stops={ASK_STOPS}
+                saved={
+                  boss.askAfterMinutes === undefined
+                    ? DEFAULT_PROJECT_BOSS_ASK_MINUTES
+                    : boss.askAfterMinutes
+                }
+                onSave={(askAfterMinutes) => save({ askAfterMinutes })}
+              />
+              <WaitSlider
+                label={t("projectBossWaitNews")}
+                stops={NEWS_STOPS}
+                saved={
+                  boss.newsAfterMinutes === undefined
+                    ? DEFAULT_PROJECT_BOSS_NEWS_MINUTES
+                    : boss.newsAfterMinutes
+                }
+                onSave={(newsAfterMinutes) => save({ newsAfterMinutes })}
+              />
+            </SettingsItem>
             <TextSetting
               title={t("projectBossPrefixTitle")}
               description={t("projectBossPrefixDescription")}
@@ -153,6 +193,57 @@ export function ProjectBossSettings() {
       </div>
       {error && <Banner tone="error">{error}</Banner>}
     </SettingsSection>
+  );
+}
+
+function WaitSlider({
+  label,
+  stops: usualStops,
+  saved,
+  onSave,
+}: {
+  label: string;
+  stops: readonly (number | null)[];
+  /** Minutes, or null for never. */
+  saved: number | null;
+  onSave: (minutes: number | null) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  // A wait saved through the API may lie between the stops.
+  const stops = usualStops.includes(saved)
+    ? usualStops
+    : [...usualStops, saved].sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
+  const [dragged, setDragged] = useState<number>();
+  const minutes = dragged === undefined ? saved : (stops[dragged] ?? null);
+  const text =
+    minutes === null
+      ? t("projectBossWaitNever")
+      : minutes === 0
+        ? t("projectBossWaitNow")
+        : minutes < 60 || minutes % 60
+          ? t("projectBossWaitMinutes", { count: minutes })
+          : t("projectBossWaitHours", { count: minutes / 60 });
+  return (
+    <div className={styles.wait}>
+      <label htmlFor={id}>{label}</label>
+      <CommittedRangeInput
+        id={id}
+        className={styles.slider}
+        min={0}
+        max={stops.length - 1}
+        step={1}
+        value={stops.indexOf(saved)}
+        aria-valuetext={text}
+        onDraftChange={(index) =>
+          setDragged(stops[index] === saved ? undefined : index)
+        }
+        onCommit={(index) =>
+          void onSave(stops[index] ?? null).then(() => setDragged(undefined))
+        }
+      />
+      <output htmlFor={id}>{text}</output>
+    </div>
   );
 }
 

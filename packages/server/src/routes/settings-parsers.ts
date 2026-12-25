@@ -16,11 +16,14 @@ import {
   type NewSessionDefaults,
   type PermissionMode,
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
+  DEFAULT_PROJECT_BOSS_ASK_MINUTES,
   DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
+  DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   DEFAULT_PROJECT_BOSS_PROMPTS,
   DEFAULT_PROJECT_BOSS_SETTINGS,
   MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH,
   MAX_PROJECT_BOSS_PROMPT_LENGTH,
+  MAX_PROJECT_BOSS_WAIT_MINUTES,
   PROJECT_BOSS_PROMPT_KEYS,
   type ProjectBossSettings,
   PROMPT_CACHE_KEEPALIVE_MODES,
@@ -451,6 +454,23 @@ export function parseProjectBossSettings(
   const messagePrefix = prefix.replace(/\s+/g, " ").trim();
   if (messagePrefix !== DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX)
     parsed.messagePrefix = messagePrefix;
+
+  for (const [key, usual] of [
+    ["askAfterMinutes", DEFAULT_PROJECT_BOSS_ASK_MINUTES],
+    ["newsAfterMinutes", DEFAULT_PROJECT_BOSS_NEWS_MINUTES],
+  ] as const) {
+    const minutes = input[key];
+    // Null is a choice here: never.
+    if (minutes === undefined || minutes === usual) continue;
+    if (
+      minutes !== null &&
+      (!Number.isInteger(minutes) ||
+        (minutes as number) < 0 ||
+        (minutes as number) > MAX_PROJECT_BOSS_WAIT_MINUTES)
+    )
+      return null;
+    parsed[key] = minutes as number | null;
+  }
   return parsed;
 }
 

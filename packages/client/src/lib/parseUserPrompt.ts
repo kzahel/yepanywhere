@@ -1,6 +1,7 @@
 import {
   parseOpenedFiles,
   getFilename as sharedGetFilename,
+  PROJECT_BOSS_NEWS_TEXT,
   splitProjectBossNote,
   stripIdeMetadata,
 } from "@yep-anywhere/shared";
@@ -146,11 +147,14 @@ export function parseUserPrompt(content: string): ParsedUserPrompt {
   const { textWithoutUploads, uploadedFiles } =
     parseUploadedFiles(withoutMarkers);
 
-  // Then process IDE metadata on the remaining text
+  const { note: bossNote } = splitProjectBossNote(textWithoutUploads);
+  const text = stripIdeMetadata(textWithoutUploads);
+
   return {
-    text: stripIdeMetadata(textWithoutUploads),
+    // YA's own news to a boss is shown as the note alone, not as typed text.
+    text: bossNote && text === PROJECT_BOSS_NEWS_TEXT ? "" : text,
     openedFiles: parseOpenedFiles(textWithoutUploads),
     uploadedFiles,
-    bossNote: splitProjectBossNote(textWithoutUploads).note,
+    bossNote,
   };
 }

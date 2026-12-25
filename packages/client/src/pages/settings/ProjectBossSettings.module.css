@@ -10,6 +10,29 @@
   gap: var(--space-3);
 }
 
+.wait {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.wait label {
+  color: var(--text-secondary);
+  grid-column: 1 / -1;
+}
+
+.slider {
+  accent-color: var(--app-yep-green);
+}
+
+.wait output {
+  min-width: 4rem;
+  text-align: right;
+  color: var(--text-muted);
+}
+
 .prompt {
   display: flex;
   flex-direction: column;

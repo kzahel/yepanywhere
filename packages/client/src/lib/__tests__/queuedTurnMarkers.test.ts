@@ -1,4 +1,8 @@
 // @vitest-environment node
+import {
+  PROJECT_BOSS_NEWS_TEXT,
+  wrapProjectBossNote,
+} from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import { parseUserPrompt } from "../parseUserPrompt";
 import { stripQueuedTurnMarkers } from "../queuedTurnMarkers";
@@ -62,4 +66,24 @@ describe("parseUserPrompt marker hiding", () => {
       parseUserPrompt("hello\n\n[sent 2026-08-06T06:40:12.123Z]").text,
     ).toBe("hello");
   });
+});
+
+it("shows Yep Anywhere's own news to a boss as the note alone", () => {
+  const shown = (text: string) => {
+    const { text: typed, bossNote } = parseUserPrompt(
+      wrapProjectBossNote("Fix login: its turn ended", text),
+    );
+    return [typed, bossNote];
+  };
+  expect(shown(PROJECT_BOSS_NEWS_TEXT)).toEqual([
+    "",
+    "Fix login: its turn ended",
+  ]);
+  expect(shown("What is new?")).toEqual([
+    "What is new?",
+    "Fix login: its turn ended",
+  ]);
+  expect(parseUserPrompt(PROJECT_BOSS_NEWS_TEXT).text).toBe(
+    PROJECT_BOSS_NEWS_TEXT,
+  );
 });

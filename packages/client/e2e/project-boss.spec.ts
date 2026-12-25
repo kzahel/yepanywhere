@@ -220,6 +220,30 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
         async () => (await request("GET", "/settings")).settings.projectBoss,
       )
       .toMatchObject({ promptAddition: "Answer in haiku." });
+    // Each slider names its wait, and its last stop is never.
+    const waits = async () => {
+      const { projectBoss } = (await request("GET", "/settings")).settings;
+      return [projectBoss.askAfterMinutes, projectBoss.newsAfterMinutes];
+    };
+    const asks = page.getByLabel(
+      "Approvals and questions you have not answered",
+    );
+    const news = page.getByLabel("Turns that ended, and sessions you removed");
+    await expect(asks).toHaveAttribute("aria-valuetext", "5 min");
+    await expect(news).toHaveAttribute("aria-valuetext", "30 min");
+    await asks.press("Home");
+    await expect(asks).toHaveAttribute("aria-valuetext", "At once");
+    await expect.poll(waits).toEqual([0, undefined]);
+    await news.press("End");
+    await expect(news).toHaveAttribute("aria-valuetext", "Never");
+    await expect.poll(waits).toEqual([0, null]);
+    await news.press("ArrowLeft");
+    await expect(news).toHaveAttribute("aria-valuetext", "8 h");
+    await expect.poll(waits).toEqual([0, 480]);
+    await capture(page, "waits", () =>
+      asks.evaluate((element) => element.scrollIntoView({ block: "center" })),
+    );
+
     await capture(page, "text-settings", () =>
       prefix.evaluate((element) => element.scrollIntoView({ block: "start" })),
     );

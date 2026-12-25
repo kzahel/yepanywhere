@@ -34,7 +34,9 @@ See also:
   the project has no boss, and the next boss gets them. A member may run in
   another project. Archived sessions are not listed.
 - **Relations are not authority.** The boss reaches other sessions only through
-  the API access it already has. Approvals stay with the user.
+  the API access it already has. Questions stay with the user, and so does every
+  approval except one that what the user told the boss already settles
+  (graehl, 2026-12-25). That limit is in its prompt; YA does not enforce it.
 - **Starting sessions needs the API.** The boss can start sessions only with
   Agent session commands on, and only if it was launched after that. Codex
   gets the connection only in Bypass permissions mode
@@ -48,8 +50,9 @@ See also:
 
 ## What the boss is told
 
-YA sends four prompts, edited in Settings → Agent Context: becoming boss (with
-the roster), sessions added, sessions removed, no longer boss. No skill has to
+YA sends five prompts, edited in Settings → Agent Context: becoming boss (with
+the roster), sessions added, sessions removed, news of its sessions, no longer
+boss. No skill has to
 be installed. The first prompt also says how to read what a session is about and
 how to start a session the user can open and type in.
 
@@ -60,7 +63,13 @@ it says works (graehl, 2026-12-25):
 - With a connection it names the bundled `ya-v0` command in full, run by YA's
   own runtime from its installed path, quoted for the platform. A bare name on
   PATH is not enough, because shell profiles rebuild PATH.
-- With Agent session commands off, it has only the parts that read.
+- With Agent session commands off, it has only the parts that read. What counts
+  is the credential the session was launched with, which a session kept over a
+  server restart reports itself, not the setting now.
+- **When any of this changes, the boss is told again.** Session metadata keeps a
+  digest of the instructions it last read. If its reach, the message prefix, a
+  wait or YA's own wording has changed since, the new text goes with the next
+  user message.
 - `ya-v0 roster` gives the boss the sessions under it as they are now, from
   every project, including which wait for an approval or an answer.
 - With no connection it says so, gives the reason and the remedy for the boss to
@@ -114,8 +123,27 @@ receipt says was used.
   and YA's own is dropped. An addition made while YA's message is still queued
   starts the wait again. A wait cut off by a server restart starts over when a
   client next reads the roster. If YA's message is cancelled or cannot be
-  delivered, the note goes with the next one. Removing a session is only news,
-  so it does wait for the next message.
+  delivered, the note goes with the next one.
+- **News of its sessions reaches the boss without its watching** (graehl,
+  2026-12-25). News is a turn that ended, failed or was stopped, a session the
+  user removed, and an approval or question still waiting for the user. All of
+  it goes with the user's next message. If the user writes nothing, YA sends one
+  message of its own when the first of two waits runs out, both set by sliders
+  in the boss settings, each from "At once" to "Never":
+  - approvals and questions nobody has answered: 5 minutes by default;
+  - everything else: 30 minutes by default, from the oldest item.
+
+  Either one brings everything waiting, because each message costs a turn that
+  rereads the boss's context. It never interrupts a working boss. The
+  transcript shows it as the folded note alone, with no user message.
+- **News is dropped when it is no longer news:** an approval once answered, an
+  ended turn once that session is working again, and either once the boss has
+  read that session through the API itself. Each session has one report, its
+  latest. A turn that starts again within 5 seconds was not an end.
+- If YA's own message is lost or refused, it waits 10 minutes before trying
+  again. Reports are stored; a wait for an approval starts over with the server.
+  YA sees only the sessions this server runs, so a member running in a terminal
+  or on another host brings no news.
 - Making a session boss from its menu sends that session a short message right
   away, queued if it is working, so the prompt goes too. If
   that message cannot be delivered, or no worker is free to resume the session,
@@ -189,6 +217,8 @@ reported its commands; a session's first message goes out before that, so there
   connected in `project-boss-runtime.ts`. `Supervisor.sessionInput` calls it
   for each message on its way to a provider and after each compaction, and
   `Process` reports when the provider reads or loses a message's `heldNote`.
+- Turns and approvals as news: `project-boss-asks.ts`; when to send a message of
+  YA's own: `project-boss-wakes.ts`.
 - Shared types, default prompts and the block format:
   `packages/shared/src/projectBoss.ts`.
 - Conversation file: `conversation/conversation-files.ts` writes it from the rows

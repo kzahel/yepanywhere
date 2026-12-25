@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import {
   PROJECT_BOSS_JOINED_TEXT,
+  PROJECT_BOSS_NEWS_TEXT,
   PROJECT_BOSS_START_TEXT,
   type ProviderName,
   stripIdeMetadata,
@@ -71,7 +72,8 @@ function authoredText(saved: string): string | undefined {
   // Sent by YA, not typed.
   return typed &&
     typed !== PROJECT_BOSS_START_TEXT &&
-    typed !== PROJECT_BOSS_JOINED_TEXT
+    typed !== PROJECT_BOSS_JOINED_TEXT &&
+    typed !== PROJECT_BOSS_NEWS_TEXT
     ? typed
     : undefined;
 }

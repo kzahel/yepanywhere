@@ -20,22 +20,17 @@ In proposed order:
    [session right pane](../../topics/session-right-pane.md) with its own
    composer, boss still beside it; on a phone, a covering view with Back. The
    focused `/btw` aside already splits a session this way.
-2. **The boss learns results by watching.** YA tells it only who joined and left.
-   It is told to hold `ya-v0 follow` in the background for a worker it needs to
-   hear of; otherwise it finds out when it next looks. Nothing is sent to the
-   worker, and nothing should be (graehl, 2026-12-25): YA already sees every
-   session finish, fail and block. Instead deliver a short report when a worker finishes,
-   fails or blocks: `notifyParentOn` in
-   [the supervisor API sketch](v0-supervisor-friendly-api.md), owned by the
-   provider host per [session wake](../../topics/session-wake.md). Show it as a
-   worker report, never as a user bubble. Batch reports, because each wake
-   rereads the boss's context; offer "hold until I next write".
+2. **Built: the boss hears when a worker finishes, fails or blocks**
+   ([delivery](../../topics/project-boss.md#what-the-boss-is-told)). Nothing is
+   sent to the worker (graehl, 2026-12-25). Not built: the same for a parent that
+   is not a boss, `notifyParentOn` in
+   [the supervisor API sketch](v0-supervisor-friendly-api.md), and news from
+   sessions this server does not run.
 3. **Launches read as shell commands.** The client has no special rendering for
    `ya-v0`. Give an accepted creation a row like a native subagent's: title,
    model, live status, Open.
 4. **Answering means opening the worker.** Put Allow/Deny and question choices
-   on the rail row. The answer goes from the user to the worker. The boss never
-   answers for the user.
+   on the rail row. The answer goes from the user to the worker.
 5. **A direct line.** Address a worker from the boss's composer (`@worker …`),
    skipping the boss's turn and leaving it a note.
 6. **Built: the boss asks for its roster** with

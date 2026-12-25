@@ -1,14 +1,19 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+  DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
   DEFAULT_PROJECT_BOSS_PROMPTS,
   fromUrlProjectId,
+  type InputRequest,
   PROJECT_BOSS_COMMAND,
   PROJECT_BOSS_JOINED_TEXT,
+  PROJECT_BOSS_NEWS_TEXT,
   PROJECT_BOSS_START_TEXT,
   type ProjectBossMember,
   type ProjectBossMembership,
   type ProjectBossPending,
   type ProjectBossPromptKey,
+  type ProjectBossReport,
   type ProjectBossRoster,
   type ProjectBossSettings,
   type SlashCommand,
@@ -26,7 +31,13 @@ import {
   parseSlashCommandSubmission,
 } from "../sdk/slashCommandEmulation.js";
 import type { UserMessage } from "../sdk/types.js";
-import type { EventBus } from "../watcher/EventBus.js";
+import type { BusEvent, EventBus } from "../watcher/EventBus.js";
+import {
+  type PendingAsk,
+  SessionTurns,
+  type TurnOutcome,
+} from "./project-boss-asks.js";
+import { asksDue, BossWakes, dueAfter } from "./project-boss-wakes.js";
 import type { SessionWakeDeliveryResult } from "./SessionWakeService.js";
 
 /** Longest roster written into a prompt; the rest is counted. */
@@ -35,6 +46,8 @@ const MAX_LISTED_TITLE = 120;
 const MAX_LISTED_PROMPT = 240;
 /** Without another addition for this long, the boss is told of them all. */
 export const JOINED_QUIET_MS = 20_000;
+/** A turn that starts this soon after another carries on the same work. */
+const TURN_GAP_MS = 5_000;
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
@@ -61,6 +74,8 @@ export interface ProjectBossServiceDeps {
   refreshConversations(sessionIds: readonly string[]): void;
   /** Live state in words, or undefined while the session has no process. */
   liveState(sessionId: string): string | undefined;
+  /** The approval or question its process waits on. */
+  pendingRequest(sessionId: string): InputRequest | null | undefined;
   deliver(
     sessionId: string,
     message: UserMessage,
@@ -69,6 +84,14 @@ export interface ProjectBossServiceDeps {
   ): Promise<SessionWakeDeliveryResult>;
   /** Takes back a delivered message that still waits in YA's queue. */
   cancel(sessionId: string, tempId: string): void;
+}
+
+/** A note on a message its provider has not read, and what it tells. */
+interface HeldNews {
+  id: string;
+  /** Digest of the API instructions in it. */
+  api?: string;
+  asks: PendingAsk[];
 }
 
 export class ProjectBossError extends Error {
@@ -91,13 +114,31 @@ export class ProjectBossService {
   /** The message each menu-made boss was started with, to take it back. */
   private readonly starts = new Map<string, string>();
   /** The one note per session on a message its provider has not read. */
-  private readonly held = new Map<string, string>();
-  /** Per boss, the wait before it is told who joined, then that message. */
-  private readonly joinNews = new Map<
-    string,
-    { timer: NodeJS.Timeout } | { tempId: string }
-  >();
-  private joinNewsResumed = false;
+  private readonly held = new Map<string, HeldNews>();
+  /** When each boss is to hear of the sessions added to it. */
+  private readonly joinedDue = new Map<string, number>();
+  /** When each boss first lost a session it has not heard of losing. */
+  private readonly leftSince = new Map<string, number>();
+  /** Which boss has heard of an ask, while it waits. */
+  private readonly toldOf = new WeakMap<PendingAsk, string>();
+  private readonly wakes = new BossWakes({
+    dueAt: (bossId) => this.dueAt(bossId),
+    post: (bossId, tempId, wanted) =>
+      this.post(bossId, this.wakeText(bossId), tempId, wanted),
+    cancel: (bossId, tempId) => this.deps.cancel(bossId, tempId),
+  });
+  private readonly turns = new SessionTurns({
+    pendingRequest: (sessionId) => this.deps.pendingRequest(sessionId),
+    askChanged: (sessionId) => this.scheduleFor(this.bossOf(sessionId)),
+    turnEnded: (sessionId, outcome) => this.turnEnded(sessionId, outcome),
+    turnStarted: (sessionId) =>
+      this.dropReport(
+        this.bossOf(sessionId),
+        sessionId,
+        Date.now() - TURN_GAP_MS,
+      ),
+  });
+  private newsResumed = false;
   private lastRead = 0;
 
   constructor(private readonly deps: ProjectBossServiceDeps) {}
@@ -196,7 +237,7 @@ export class ProjectBossService {
     const asOf = this.lastRead;
     if (!this.enabled) return { enabled: false, bosses: [], members: [], asOf };
     const { bosses, members, removed } = this.relations();
-    this.resumeJoinNews(bosses.values());
+    this.resumeNews(bosses.values());
     await this.learn([...bosses.values(), ...members.keys()]);
     return {
       enabled: true,
@@ -246,7 +287,7 @@ export class ProjectBossService {
     text: string,
     tempId: string,
     wanted: () => boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     // The note stays owed if this fails, and goes with whatever message the
     // session gets next.
     const result = await this.deps
@@ -272,6 +313,7 @@ export class ProjectBossService {
         { sessionId, reason: result.error },
         "PROJECT_BOSS: message was not delivered; its note goes with the next one",
       );
+    return result.accepted;
   }
 
   /** After a session starts, and on each read for one that was missed. */
@@ -409,7 +451,7 @@ export class ProjectBossService {
         409,
         "That session is under another boss; the user can move it",
       );
-    const { joined, left, ...rest } = this.pending(bossId);
+    const { joined, left, reports, ...rest } = this.pending(bossId);
     const without = (list?: string[]) => list?.filter((id) => id !== sessionId);
     await Promise.all([
       this.write(
@@ -425,9 +467,10 @@ export class ProjectBossService {
         ...rest,
         joined: without(joined),
         left: without(left),
+        reports: under ? reports : withoutReport(reports, sessionId),
       }),
     ]);
-    if (!this.pending(bossId).joined?.length) this.dropJoinNews(bossId);
+    this.wakes.schedule(bossId);
   }
 
   /**
@@ -435,52 +478,146 @@ export class ProjectBossService {
    * for the user to write; the quiet time makes several additions one message.
    */
   private tellJoinedSoon(bossId: string): void {
-    this.dropJoinNews(bossId);
-    const timer = setTimeout(() => {
-      this.joinNews.delete(bossId);
-      void this.tellJoined(bossId);
-    }, JOINED_QUIET_MS);
-    timer.unref();
-    this.joinNews.set(bossId, { timer });
+    // A new boss has its own first message.
+    if (this.pending(bossId).start === "first") return;
+    // Starts over, also when its message already waits for the turn to end.
+    this.wakes.takeBack(bossId);
+    this.joinedDue.set(bossId, Date.now() + JOINED_QUIET_MS);
+    this.wakes.schedule(bossId);
   }
 
-  private async tellJoined(bossId: string): Promise<void> {
-    // Behind an unread note this starts over once that one is read.
-    if (!this.leads(bossId) || this.held.has(bossId)) return;
-    const { start, joined } = this.unsent(bossId);
-    // A new boss has its own first message.
-    if (start === "first" || (!start && !joined?.length)) return;
-    const tempId = `project-boss-${randomUUID()}`;
-    this.joinNews.set(bossId, { tempId });
-    await this.post(bossId, PROJECT_BOSS_JOINED_TEXT, tempId, () => {
-      const news = this.joinNews.get(bossId);
-      return (
-        this.leads(bossId) &&
-        news !== undefined &&
-        "tempId" in news &&
-        news.tempId === tempId
+  /** When a boss is next to hear from YA without the user writing. */
+  private dueAt(bossId: string): number | undefined {
+    // Behind an unread note this is asked again once that one is settled.
+    if (!this.leads(bossId) || this.held.has(bossId)) return undefined;
+    const { start, joined, left, reports } = this.unsent(bossId);
+    const joinedDue =
+      start || joined?.length ? this.joinedDue.get(bossId) : undefined;
+    const due = joinedDue === undefined ? [] : [joinedDue];
+    if (start !== "first") {
+      const {
+        askAfterMinutes = DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+        newsAfterMinutes = DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
+      } = this.deps.settings() ?? {};
+      due.push(
+        ...asksDue(this.untoldAsks(bossId), askAfterMinutes),
+        ...(reports ?? []).flatMap(({ since }) =>
+          dueAfter(since, newsAfterMinutes),
+        ),
       );
+      if (left?.length)
+        due.push(...dueAfter(this.lostSince(bossId), newsAfterMinutes));
+    }
+    return due.length ? Math.min(...due) : undefined;
+  }
+
+  /** The start of the wait, which a restarted server counts again. */
+  private lostSince(bossId: string): number {
+    const since = this.leftSince.get(bossId) ?? Date.now();
+    this.leftSince.set(bossId, since);
+    return since;
+  }
+
+  private wakeText(bossId: string): string {
+    const { start, joined, left, reports } = this.unsent(bossId);
+    if (start === "first") return PROJECT_BOSS_START_TEXT;
+    return joined?.length &&
+      !left?.length &&
+      !reports?.length &&
+      !this.untoldAsks(bossId).length
+      ? PROJECT_BOSS_JOINED_TEXT
+      : PROJECT_BOSS_NEWS_TEXT;
+  }
+
+  private bossOf(sessionId: string): string | undefined {
+    if (!this.enabled) return undefined;
+    const { bosses, members } = this.relations();
+    const projectId = members.get(sessionId);
+    return projectId && bosses.get(projectId);
+  }
+
+  private scheduleFor(bossId: string | undefined): void {
+    if (bossId) this.wakes.schedule(bossId);
+  }
+
+  private untoldAsks(bossId: string): PendingAsk[] {
+    const projectId =
+      this.deps.metadata.getMetadata(bossId)?.projectBoss?.projectId;
+    if (!projectId) return [];
+    return this.membersOf(projectId).flatMap((id) => {
+      const ask = this.turns.ask(id);
+      return ask && this.toldOf.get(ask) !== bossId ? [ask] : [];
     });
   }
 
-  /** Stops the wait, or takes back the message while it is in YA's queue. */
-  private dropJoinNews(bossId: string): void {
-    const news = this.joinNews.get(bossId);
-    if (!news) return;
-    this.joinNews.delete(bossId);
-    if ("timer" in news) clearTimeout(news.timer);
-    else this.deps.cancel(bossId, news.tempId);
+  /** Every event of this server's sessions; only those under a boss count. */
+  observe(event: BusEvent): void {
+    this.turns.observe(event);
+    // A message still in its queue went with the boss's own process.
+    if (event.type === "process-terminated" || event.type === "session-aborted")
+      if (this.leads(event.sessionId)) this.wakes.lost(event.sessionId);
+  }
+
+  private turnEnded(sessionId: string, outcome: TurnOutcome): void {
+    const bossId = this.bossOf(sessionId);
+    if (!bossId) return;
+    const { reports, ...pending } = this.pending(bossId);
+    // A start still owed lists the sessions as they are when it is sent.
+    if (pending.start === "first") return;
+    const at = Date.now();
+    const since =
+      reports?.find((report) => report.sessionId === sessionId)?.since ?? at;
+    void this.writePending(bossId, {
+      ...pending,
+      reports: [
+        ...withoutReport(reports, sessionId),
+        { sessionId, since, at, ...outcome },
+      ],
+    });
+    this.wakes.schedule(bossId);
+  }
+
+  /** Forgets a report that is no news, or only one from after `after`. */
+  private dropReport(
+    bossId: string | undefined,
+    sessionId: string,
+    after = 0,
+  ): void {
+    if (!bossId) return;
+    const { reports, ...pending } = this.pending(bossId);
+    const report = reports?.find((entry) => entry.sessionId === sessionId);
+    if (!report || report.at < after) return;
+    // An earlier ending in the same report is still news.
+    const kept =
+      after && report.since < after ? [{ ...report, at: report.since }] : [];
+    void this.writePending(bossId, {
+      ...pending,
+      reports: [...withoutReport(reports, sessionId), ...kept],
+    });
+    this.wakes.schedule(bossId);
+  }
+
+  /** The boss has just read a session through the API, so it knows. */
+  looked(callerId: string, sessionId: string): void {
+    if (!this.leads(callerId) || this.bossOf(sessionId) !== callerId) return;
+    const ask = this.turns.ask(sessionId);
+    if (ask) this.toldOf.set(ask, callerId);
+    this.dropReport(callerId, sessionId);
+    this.wakes.schedule(callerId);
   }
 
   /** What a stopped server still had to say, once somebody looks. */
-  private resumeJoinNews(bossIds: Iterable<string>): void {
-    if (this.joinNewsResumed) return;
-    this.joinNewsResumed = true;
+  private resumeNews(bossIds: Iterable<string>): void {
+    if (this.newsResumed) return;
+    this.newsResumed = true;
     for (const id of bossIds) {
+      // Its wait began while this server ran.
+      if (this.joinedDue.has(id)) continue;
       const { joined, sent } = this.pending(id);
       // `sent` was on a message that the stop may have lost unread.
-      if ((joined?.length || sent?.joined?.length) && !this.joinNews.has(id))
+      if (joined?.length || sent?.joined?.length || sent?.start)
         this.tellJoinedSoon(id);
+      else this.wakes.schedule(id);
     }
   }
 
@@ -499,7 +636,7 @@ export class ProjectBossService {
     const { bosses, members, created } = this.relations();
     const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     if (relation?.role === "boss") {
-      this.dropJoinNews(sessionId);
+      this.wakes.takeBack(sessionId);
       const { start: owed, sent } = this.pending(sessionId);
       const saved = Promise.all([
         ...this.keepCreated(sessionId, relation.projectId),
@@ -525,12 +662,17 @@ export class ProjectBossService {
     ]);
   }
 
-  /** Takes back the starts that still wait; what is owed waits as well. */
-  turnedOff(): void {
+  /** Takes back what still waits when turned off; what is owed is kept. */
+  settingsChanged(): void {
+    if (this.enabled) {
+      for (const bossId of this.relations().bosses.values())
+        this.wakes.schedule(bossId);
+      return;
+    }
     for (const [sessionId, start] of this.starts)
       this.deps.cancel(sessionId, start);
     this.starts.clear();
-    for (const bossId of [...this.joinNews.keys()]) this.dropJoinNews(bossId);
+    this.wakes.stop();
   }
 
   /** The boss lost its instructions; send them again with its next message. */
@@ -545,9 +687,9 @@ export class ProjectBossService {
           "PROJECT_BOSS: listed sessions could not be described",
         ),
       );
-    const { start, sent } = this.pending(sessionId);
+    const { start, sent, reports } = this.pending(sessionId);
     if (!start && !sent?.start)
-      void this.writePending(sessionId, { start: "again", sent });
+      void this.writePending(sessionId, { start: "again", sent, reports });
   }
 
   private pending(sessionId: string): ProjectBossPending {
@@ -556,22 +698,34 @@ export class ProjectBossService {
 
   /** Forgets a note its provider read, and owes one it never will again. */
   noteSettled(sessionId: string, note: string, read: boolean): void {
-    if (this.held.get(sessionId) !== note) return;
+    const held = this.held.get(sessionId);
+    if (held?.id !== note) return;
     this.held.delete(sessionId);
     const { sent: _read, ...owed } = this.pending(sessionId);
-    void this.writePending(sessionId, read ? owed : this.unsent(sessionId));
+    if (!read) {
+      void this.writePending(sessionId, this.unsent(sessionId));
+      if (this.leads(sessionId)) this.wakes.lost(sessionId);
+      return;
+    }
+    for (const ask of held.asks) this.toldOf.set(ask, sessionId);
+    void this.writePending(sessionId, {
+      ...owed,
+      ...(held.api && this.isBoss(sessionId) && { api: held.api }),
+    });
     // Added while the boss had yet to read this note.
-    if (read && owed.joined?.length) this.tellJoinedSoon(sessionId);
+    if (owed.joined?.length) this.tellJoinedSoon(sessionId);
+    else this.wakes.schedule(sessionId);
   }
 
   /** What is owed once the note on an unread message is lost with it. */
-  private unsent(sessionId: string): ProjectBossPending {
-    const { sent, ...owed } = this.pending(sessionId);
+  private unsent(sessionId: string): Omit<ProjectBossPending, "sent" | "api"> {
+    const { sent, api: _api, ...owed } = this.pending(sessionId);
     if (!sent) return owed;
+    const reports = mergeReports(sent.reports, owed.reports);
     if (this.isBoss(sessionId)) {
       const start =
         sent.start ?? (sent.ended && owed.start ? "again" : owed.start);
-      if (start) return { start };
+      if (start) return { start, reports };
     } else if (sent.start === "first") {
       // Never told it was boss, so there is nothing to take back.
       return {};
@@ -590,6 +744,7 @@ export class ProjectBossService {
         ...without(sent.left, owed.joined),
         ...without(owed.left, sent.joined),
       ],
+      reports,
     };
   }
 
@@ -606,7 +761,7 @@ export class ProjectBossService {
     apiReach: () => AgentApiReach,
   ): UserMessage {
     const { heldNote: carried, ...rest } = input;
-    if (carried && carried.id === this.held.get(sessionId)) {
+    if (carried && carried.id === this.held.get(sessionId)?.id) {
       // Taken back unread by an interrupt, and sent again as it was.
       if (this.enabled) return input;
       this.noteSettled(sessionId, carried.id, false);
@@ -632,20 +787,25 @@ export class ProjectBossService {
     if (held) return plain;
     // One marked sent that nobody holds was lost when the server stopped.
     const owed = this.unsent(sessionId);
-    const note = this.compose(sessionId, projectId, owed, apiReach);
+    const { note, ...told } = this.compose(
+      sessionId,
+      projectId,
+      owed,
+      apiReach,
+    );
     if (!note) return plain;
     void this.writePending(sessionId, { sent: owed });
     const heldNote = {
       id: randomUUID(),
       block: wrapProjectBossNote(note, ""),
     };
-    this.held.set(sessionId, heldNote.id);
-    const news = this.joinNews.get(sessionId);
-    if (news && "tempId" in news && news.tempId === message.tempId)
-      this.joinNews.delete(sessionId);
-    // This message tells it, so its own is not needed. The queue that message
-    // may wait in is being read now.
-    else if (news) queueMicrotask(() => this.dropJoinNews(sessionId));
+    this.held.set(sessionId, { id: heldNote.id, ...told });
+    this.joinedDue.delete(sessionId);
+    this.leftSince.delete(sessionId);
+    // Any other message of YA's own is not needed, as this one tells it all.
+    // The queue that one may wait in is being read now.
+    if (!this.wakes.carries(sessionId, message.tempId))
+      queueMicrotask(() => this.wakes.schedule(sessionId));
     return { ...message, text: heldNote.block + text, heldNote };
   }
 
@@ -679,22 +839,78 @@ export class ProjectBossService {
     projectId: UrlProjectId,
     pending: ProjectBossPending,
     apiReach: () => AgentApiReach,
-  ): string {
+  ): Omit<HeldNews, "id"> & { note: string } {
     const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     const project = relation?.projectId ?? projectId;
+    const boss = relation?.role === "boss";
+    const api = boss
+      ? bossApiInstructions(apiReach(), project, this.deps.settings())
+      : "";
+    const apiDigest = api && digest(api);
+    const parts: string[] = [];
     if (pending.start) {
       const listed = this.membersOf(project);
       this.refreshCopies(listed);
-      return this.prompt("start", project, listed, apiReach());
+      parts.push(
+        this.prompt("start", project, this.list(listed, project), api),
+      );
+    } else {
+      this.refreshCopies(pending.joined ?? []);
+      const listed = (key: ProjectBossPromptKey, ids: string[] = []) =>
+        ids.length ? [this.prompt(key, project, this.list(ids, project))] : [];
+      parts.push(
+        ...(pending.ended ? [this.prompt("ended", project)] : []),
+        ...(boss && this.pending(sessionId).api !== apiDigest
+          ? [
+              `How you reach other sessions from here has changed. This replaces what you were told before:\n${api}`,
+            ]
+          : []),
+        ...listed("joined", pending.joined),
+        ...listed("left", pending.left),
+      );
     }
-    this.refreshCopies(pending.joined ?? []);
-    return [
-      pending.ended && this.prompt("ended", project),
-      pending.joined?.length && this.prompt("joined", project, pending.joined),
-      pending.left?.length && this.prompt("left", project, pending.left),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    // A new boss's roster says which sessions wait, and the rest is old.
+    const asks =
+      boss && pending.start !== "first" ? this.untoldAsks(sessionId) : [];
+    const news = this.news(
+      project,
+      asks,
+      pending.start === "first" ? [] : pending.reports,
+    );
+    if (boss && news) parts.push(this.prompt("news", project, news));
+    return { note: parts.join("\n\n"), api: apiDigest || undefined, asks };
+  }
+
+  /** One entry per session: what it waits for, or how its last turn ended. */
+  private news(
+    projectId: UrlProjectId,
+    asks: readonly PendingAsk[],
+    reports: readonly ProjectBossReport[] = [],
+  ): string {
+    const members = new Set(this.membersOf(projectId));
+    const waiting = new Set(asks.map(({ sessionId }) => sessionId));
+    const entries = [
+      ...asks.map(({ sessionId, text, since }) => ({
+        sessionId,
+        event: `${text} (waiting since ${ago(since)})`,
+      })),
+      ...reports
+        .filter(({ sessionId: id }) => members.has(id) && !waiting.has(id))
+        .map(({ sessionId, at, outcome, detail }) => ({
+          sessionId,
+          event: `${OUTCOMES[outcome]} ${ago(at)}${detail ? `: ${detail}` : ""}`,
+        })),
+    ];
+    this.refreshCopies(entries.map(({ sessionId }) => sessionId));
+    return entries
+      .map(({ sessionId, event }) => {
+        const conversation = this.facts.get(sessionId)?.conversation;
+        return [
+          `${this.heading(sessionId)}: ${event}`,
+          ...(conversation ? [`  conversation: ${conversation}`] : []),
+        ].join("\n");
+      })
+      .join("\n");
   }
 
   /** The boss opens them next, so they are read while it starts. */
@@ -708,51 +924,48 @@ export class ProjectBossService {
   private prompt(
     key: ProjectBossPromptKey,
     projectId: UrlProjectId,
-    sessionIds?: readonly string[],
-    apiReach?: AgentApiReach,
+    sessions = "",
+    api = "",
   ): string {
     const template =
       this.deps.settings()?.prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
-    const sessions = sessionIds ? this.list(sessionIds, projectId) : "";
     const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)}, projectId ${projectId})`;
-    const api = apiReach
-      ? bossApiInstructions(
-          apiReach,
-          projectId,
-          this.deps.settings()?.messagePrefix,
-        )
-      : "";
+    const values: Record<string, string> = { api, project, sessions };
     // An edited prompt without a placeholder still carries what it stands for.
     const missing = Object.entries({ api, sessions }).flatMap(([name, text]) =>
       text && !template.includes(`{{${name}}}`) ? [`{{${name}}}`] : [],
     );
     const addition =
       key === "start" ? this.deps.settings()?.promptAddition?.trim() : "";
-    return [
-      template,
-      ...missing,
-      ...(addition ? [`The user adds:\n${addition}`] : []),
-    ]
-      .join("\n\n")
-      .replaceAll("{{api}}", () => api)
-      .replaceAll("{{project}}", () => project)
-      .replaceAll("{{sessions}}", () => sessions);
+    return (
+      [
+        template,
+        ...missing,
+        ...(addition ? [`The user adds:\n${addition}`] : []),
+      ]
+        .join("\n\n")
+        // In one pass, so nothing inside a value is taken for a placeholder.
+        .replace(/\{\{(api|project|sessions)\}\}/g, (_, name) => values[name]!)
+    );
+  }
+
+  private heading(sessionId: string): string {
+    const title = (this.title(sessionId) ?? "Untitled")
+      .replace(/\s+/g, " ")
+      .slice(0, MAX_LISTED_TITLE);
+    const facts = [
+      `session ${sessionId}`,
+      this.deps.metadata.getMetadata(sessionId)?.provider ??
+        this.facts.get(sessionId)?.provider,
+      this.deps.liveState(sessionId) ?? "not running",
+    ];
+    return `- ${title} (${facts.filter(Boolean).join(", ")})`;
   }
 
   private list(sessionIds: readonly string[], projectId: UrlProjectId): string {
     if (!sessionIds.length) return "(none yet)";
     const lines = sessionIds.slice(0, MAX_LISTED_SESSIONS).map((id) => {
-      const title = (this.title(id) ?? "Untitled")
-        .replace(/\s+/g, " ")
-        .slice(0, MAX_LISTED_TITLE);
-      const provider =
-        this.deps.metadata.getMetadata(id)?.provider ??
-        this.facts.get(id)?.provider;
-      const facts = [
-        `session ${id}`,
-        provider,
-        this.deps.liveState(id) ?? "not running",
-      ];
+      const title = this.title(id)?.replace(/\s+/g, " ") ?? "";
       const known = this.facts.get(id);
       const prompt = this.deps.metadata
         .getMetadata(id)
@@ -760,8 +973,10 @@ export class ProjectBossService {
         .trim();
       const start = prompt?.slice(0, MAX_LISTED_PROMPT);
       return [
-        `- ${title} (${facts.filter(Boolean).join(", ")})`,
-        ...(prompt && start && !title.startsWith(start)
+        this.heading(id),
+        ...(prompt &&
+        start &&
+        !title.slice(0, MAX_LISTED_TITLE).startsWith(start)
           ? [
               `  first prompt: ${start}${prompt.length > start.length ? "…" : ""}`,
             ]
@@ -798,21 +1013,30 @@ export class ProjectBossService {
     };
     if (!pending[opposite]?.includes(sessionId))
       next[change] = [...(without(pending[change]) ?? []), sessionId];
-    await this.writePending(bossId, next);
-    // Read again: another addition may have come during the save.
-    if (!this.pending(bossId).joined?.length) this.dropJoinNews(bossId);
+    if (change === "left")
+      next.reports = withoutReport(pending.reports, sessionId);
+    const saved = this.writePending(bossId, next);
+    this.wakes.schedule(bossId);
+    await saved;
   }
 
   private async writePending(
     sessionId: string,
     pending: ProjectBossPending | null,
   ): Promise<void> {
+    const { api, ...before } = this.pending(sessionId);
     const saved = this.deps.metadata
-      .updateMetadata(sessionId, { projectBossPending: compact(pending) })
+      .updateMetadata(sessionId, {
+        projectBossPending: compact({ api, ...pending }),
+      })
       .catch(logFailure(sessionId));
     const projectBoss = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     // The relation is the same, but the roster says who the boss knows of.
-    if (projectBoss?.role === "boss") this.announce(sessionId, projectBoss);
+    if (
+      projectBoss?.role === "boss" &&
+      untoldKey(before) !== untoldKey(pending ?? {})
+    )
+      this.announce(sessionId, projectBoss);
     await saved;
   }
 
@@ -841,6 +1065,52 @@ export class ProjectBossService {
     await saved;
   }
 }
+
+const digest = (text: string) =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+const OUTCOMES = {
+  ended: "ended a turn",
+  failed: "failed",
+  stopped: "was stopped",
+} as const satisfies Record<ProjectBossReport["outcome"], string>;
+
+function ago(time: number): string {
+  const minutes = Math.round((Date.now() - time) / 60_000);
+  return minutes < 1
+    ? "just now"
+    : minutes < 120
+      ? `${minutes} min ago`
+      : `${Math.round(minutes / 60)} h ago`;
+}
+
+const withoutReport = (
+  reports: readonly ProjectBossReport[] = [],
+  sessionId: string,
+) => reports.filter((report) => report.sessionId !== sessionId);
+
+/** Later endings replace earlier ones, but keep how long they are news. */
+function mergeReports(
+  earlier: readonly ProjectBossReport[] = [],
+  later: readonly ProjectBossReport[] = [],
+): ProjectBossReport[] {
+  return [
+    ...earlier.filter(
+      ({ sessionId }) =>
+        !later.some((report) => report.sessionId === sessionId),
+    ),
+    ...later.map((report) => ({
+      ...report,
+      since:
+        earlier.find(({ sessionId }) => sessionId === report.sessionId)
+          ?.since ?? report.since,
+    })),
+  ];
+}
+
+/** What decides which rows of the roster say Pending. */
+const untoldKey = ({ start, joined, sent }: ProjectBossPending) =>
+  JSON.stringify([start, joined ?? [], sent?.start, sent?.joined ?? []]);
 
 /** The pending notes without empty parts, or null when nothing is left. */
 function compact(

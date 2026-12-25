@@ -179,6 +179,32 @@ describe("Settings Routes", () => {
     expect(settings.projectBoss).not.toHaveProperty("promptAddition");
   });
 
+  it("keeps a boss's waits, where null is never and the default is not stored", async () => {
+    const routes = createSettingsRoutes({
+      serverSettingsService: mockServerSettingsService,
+    });
+    const put = async (projectBoss: unknown) =>
+      (
+        await routes.request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectBoss }),
+        })
+      ).status;
+    const waits = () => {
+      const { askAfterMinutes, newsAfterMinutes } = settings.projectBoss ?? {};
+      return [askAfterMinutes, newsAfterMinutes];
+    };
+    expect(await put({ askAfterMinutes: 0 })).toBe(200);
+    expect(await put({ newsAfterMinutes: null })).toBe(200);
+    expect(waits()).toEqual([0, null]);
+    await put({ askAfterMinutes: 5, newsAfterMinutes: 1440 });
+    expect(waits()).toEqual([undefined, 1440]);
+    for (const wrong of [-1, 1.5, 1441, "5"])
+      expect(await put({ newsAfterMinutes: wrong })).toBe(400);
+    expect(waits()).toEqual([undefined, 1440]);
+  });
+
   it("rejects malformed media gallery patches without committing or notifying the runtime", async () => {
     const onMediaGallerySettingsChanged = vi.fn();
     const routes = createSettingsRoutes({
