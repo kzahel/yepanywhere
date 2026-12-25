@@ -79,6 +79,7 @@ entry serves all of them. It changes with the session's role:
 | The session | Entry | Effect |
 |---|---|---|
 | Project has no boss | **Make project boss** | Sends the boss instructions and roster as its next turn |
+| Project has no boss | **Assign boss…**, then **New session** | Starts a boss with this session on its roster ([more](#gathering-sessions-already-in-flight)) |
 | Project has a boss | **Add to boss**, naming it | Records the relation and queues the joining note |
 | Already added | **Remove from boss** | Ends the relation; the session keeps running |
 | Is the boss | **Stop being boss** | Sends the ending line; reports stop |
@@ -102,6 +103,55 @@ Rules:
 - A session the boss creates is on the roster from the start. Removing it ends
   the membership and leaves the `created_session` fact alone.
 - Sent prompts show in the transcript as YA actions, not as typed text.
+
+### Gathering sessions already in flight
+
+Raised by graehl, 2026-12-25, and left open: it needs more thought. The case is
+too many independent sessions in a project to track. The user wants a boss
+dropped in on top of them, with no goal of its own, to work out what is in
+flight and coordinate overlap, resources and priorities. Making a boss and then
+adding about four sessions one at a time is too many steps.
+
+Options, which can share one server operation that takes a list of sessions:
+
+- **Select, then assign a boss.** Select sessions and choose **Assign boss…**,
+  which offers the project's boss, or **New session** when it has none (graehl's
+  suggestion). **New session** opens the ordinary form with those sessions listed
+  and the prompt optional; Start creates the boss and records all of them. The
+  same entry works from one session's menu. All Sessions can already filter to a
+  project and select several, also on a phone;
+  [sidebar multi-select](sidebar-multi-select.md) would bring that beside the
+  open session. Preferred: it needs no separate flow, and the selection is
+  useful without a boss.
+- **Checklist in New Session.** Choosing boss lists the project's sessions,
+  starred first, with recent ones ticked. Fewest steps, and works on a phone. In
+  YA's own project, 12 of the latest 100 sessions changed within 3 days and only
+  3 had a live process, so recency is the better guess at what to tick.
+- **The sidebar as New Session's picker.** graehl's first idea: checkboxes and a
+  temporary project filter. It does not suit a phone, and it takes over
+  navigation while it is open.
+
+In each, the boss gets one first message with its instructions and the whole
+roster, not a note per session. A variant of the boss prompt for this case asks
+it to read the sessions, report what each is doing and where they collide, and
+message none of them until the user agrees.
+
+### Filing an added session under the boss's project
+
+An added session may belong to another project. When the boss is a project boss,
+offer to file it there too: a checkbox in the same step, shown only when the
+projects differ, so the user can decline. Removing it from the boss leaves the
+filing alone.
+
+Do not implement this by writing `workingProjectId`. That is the session's
+actual working directory, and resume and
+access checks for limited users read it. Filing needs its own field that affects
+grouping and filters only. Changing it must never widen who can open a session.
+
+A boss over all projects is a natural later experiment. It never refiles
+anything, so record on the boss whether it covers one project or all. The rules
+of one boss per project, and a roster owned by the project, then apply only to
+project bosses.
 
 ### Settings
 
