@@ -153,6 +153,6 @@ not a defect in what is there now.
   for showing classes and rates plainly, and reserving money to providers that
   really bill per token.
 - Codex, Grok, and OpenCode transcripts each report usage differently;
-  `packages/server/src/sdk/providers/opencode.ts` already aggregates a
-  four-class shape. Whether one normalized `SessionUsage` covers all of them is
-  unproven.
+  `packages/server/src/sdk/providers/opencode-event-conversion.ts` already
+  aggregates a four-class shape. Whether one normalized `SessionUsage` covers
+  all of them is unproven.

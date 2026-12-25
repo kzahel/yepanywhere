@@ -348,9 +348,12 @@ export function preparedNativeRecord(item: ToolCallItem) {
   };
 }
 
-import { OpenCodeProvider } from "../../src/sdk/providers/opencode.js";
 import { getLogger } from "../../src/logging/logger.js";
 import { convertUpdateToSDKMessage } from "../../src/sdk/providers/grok-acp-event-conversion.js";
+import {
+  convertSSEEventToSDKMessage,
+  type OpenCodeStreamState,
+} from "../../src/sdk/providers/opencode-event-conversion.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 
 const renamedCases = [
@@ -466,23 +469,21 @@ for (const [tool, nativeName, input] of [
 
 async function runOpenCodePair(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
-  const provider = new OpenCodeProvider();
-  const state: Parameters<OpenCodeProvider["convertSSEEventToSDKMessage"]>[2] =
-    {
-      messageRolesById: new Map(),
-      partMessageIdsById: new Map(),
-      partTypesById: new Map(),
-      partTextById: new Map(),
-      textPartIdsByMessageId: new Map(),
-      completedMessageIds: new Set(),
-      changedMessageIds: new Set(),
-      publishedStreamingByMessageId: new Map(),
-      toolUseEmitted: new Set(),
-      toolResultEmitted: new Set(),
-      stepUsageByPartId: new Map(),
-      sawAssistantContent: false,
-      usedPostBodyFallback: false,
-    };
+  const state: OpenCodeStreamState = {
+    messageRolesById: new Map(),
+    partMessageIdsById: new Map(),
+    partTypesById: new Map(),
+    partTextById: new Map(),
+    textPartIdsByMessageId: new Map(),
+    completedMessageIds: new Set(),
+    changedMessageIds: new Set(),
+    publishedStreamingByMessageId: new Map(),
+    toolUseEmitted: new Set(),
+    toolResultEmitted: new Set(),
+    stepUsageByPartId: new Map(),
+    sawAssistantContent: false,
+    usedPostBodyFallback: false,
+  };
   const part = {
     id: `${callId}-part`,
     messageID: `${callId}-message`,
@@ -497,7 +498,7 @@ async function runOpenCodePair(fixture: NativeDisplayCase) {
     },
   };
   const live = await runStreamPipeline(
-    provider["convertSSEEventToSDKMessage"](
+    convertSSEEventToSDKMessage(
       { type: "message.part.updated", properties: { part } },
       "display-corpus",
       state,

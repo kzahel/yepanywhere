@@ -103,7 +103,8 @@ Claude-style SDK iterator or the Codex app-server JSON-RPC surface. That makes
 the provider useful for local and alternate model backends, but the adapter must
 translate more provider-specific concepts itself:
 
-- live SSE events from `packages/server/src/sdk/providers/opencode.ts`;
+- live SSE events read by `packages/server/src/sdk/providers/opencode.ts` and
+  converted by `opencode-event-conversion.ts` beside it;
 - durable file or `opencode export` reads in
   `packages/server/src/sessions/opencode-reader.ts`, with the JSON file tree
   read by `opencode-file-storage.ts` and CLI output converted by

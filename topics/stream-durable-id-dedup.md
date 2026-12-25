@@ -206,8 +206,8 @@ key; live `message.part.updated` carries `part.messageID` == the durable
 `message.id`.
 
 - **Assistant: fixed deterministically.** Emit each streamed assistant
-  message under its own `part.messageId` (`opencode.ts`), not a
-  carried-over "current" id. Streamed uuid == durable id.
+  message under its own `part.messageId` (`opencode-event-conversion.ts`),
+  not a carried-over "current" id. Streamed uuid == durable id.
 - **User echo: on the backstop.** Streamed user uuid is YA's queue
   `message.uuid`; durable is OpenCode's `message.id`. They never match,
   so the 2s reconcile handles it (steer message + durable copy are
@@ -533,7 +533,8 @@ anyway (pi doesn't emit it, and YA no longer needs it; see above).
 - `packages/client/src/lib/linearMessageDedup.ts` — the shared backstop.
 - `packages/client/src/providers/types.ts` — `needsApproxMessageDedup`.
 - `packages/client/src/hooks/useSessionMessages.ts` — merge + dedup gates.
-- `packages/server/src/sdk/providers/opencode.ts` — OpenCode stream ids.
+- `packages/server/src/sdk/providers/opencode-event-conversion.ts` — OpenCode
+  stream ids.
 - `packages/server/src/sdk/providers/grok-message-identity.ts` — the shared
   Grok event-id uuid, used by `grok-acp.ts` (live) and `grok-reader.ts`
   (durable).
