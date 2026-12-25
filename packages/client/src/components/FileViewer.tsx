@@ -9,17 +9,18 @@ import {
   type ComponentType,
   memo,
   type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { projectRawFileApiPath } from "../api/fileClient";
-import { usePublicShareContext } from "../contexts/PublicShareContext";
+import {
+  type PublicShareContextValue,
+  usePublicShareContext,
+} from "../contexts/PublicShareContext";
 import { useQuoteReply } from "../contexts/QuoteReplyContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
 import { useSessionViewerComment } from "../contexts/SessionViewerCommentContext";
@@ -29,16 +30,17 @@ import {
   useFileViewerScrollMemory,
 } from "../hooks/useFileViewerScrollMemory";
 import { useFileViewerCommentMode } from "../hooks/useFileViewerCommentMode";
+import { useFileHeaderWindowPlacement } from "../hooks/useFileHeaderWindowPlacement";
+import { useFileViewerRawObjectUrl } from "../hooks/useFileViewerRawObjectUrl";
 import { useFileViewerReload } from "../hooks/useFileViewerReload";
 import { useCopiedFeedback } from "../hooks/useCopiedFeedback";
-import { useFileVersionControl } from "../hooks/useFileVersionControl";
+import { useFileViewSelection } from "../hooks/useFileViewSelection";
 import { useQuoteReplyButtonMode } from "../hooks/useQuoteReplyButtonMode";
 import { useRegisterQuoteableTextSource } from "../hooks/useQuoteableTextSource";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useSessionFileComments } from "../hooks/useSessionFileComments";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
-import { DuckDbCatalog } from "./DuckDbCatalog";
 import { useDuckDbPreview } from "../lib/duckDbPreview";
 import {
   writeClipboardRichText,
@@ -51,23 +53,21 @@ import {
   getProjectPath,
   isHtmlLikeFile,
   isImageFile,
-  versionedRawFileUrl,
 } from "../lib/fileViewerContent";
+import { fileViewerMediaUrls } from "../lib/fileViewerMediaUrls";
+import { fileViewerPreviews, opensAsPreview } from "../lib/fileViewerPreviews";
 import type {
   FileViewerModalProps,
   FileViewerMode,
   FileViewerSource,
   FileViewPresentation,
 } from "../lib/fileViewerTypes";
-import { isMarkdownLikeFile } from "../lib/markdownFiles";
 import { getRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import type { ViewerFindSource } from "../lib/viewerFind";
-import { ArtifactPreview } from "./ArtifactPreview";
 import { FileViewerHeaderActions } from "./FileViewerHeaderActions";
 import { buildPublicSharePlayUrl } from "../lib/publicSharePlay";
 import { ViewerWindowActions } from "./ViewerWindowActions";
-import { ShikiHtml } from "./ShikiHtml";
 import {
   SESSION_FILE_COMMENT_MODE_ATTR,
   sessionFileCommentDraftKey,
@@ -78,22 +78,17 @@ import {
   getPathBasename,
   makeDisplayPath,
 } from "../lib/text";
-import { GitDiffBody } from "../pages/GitStatusDiffPreview";
-import {
-  MarkdownInlineCommentHost,
-  SessionFileCommentEditor,
-} from "./SessionFileCommentEditor";
-import { ReviewCommentSplitLayout } from "../pages/ReviewCommentSplitLayout";
-import { FileViewerSourceText } from "./FileViewerSourceText";
 import { FileViewerNestedViewers } from "./FileViewerNestedViewers";
 import { useFileViewerLocalLinks } from "../hooks/useFileViewerLocalLinks";
 import { useLocalMediaInlinePreviews } from "./localMediaInlinePreviews";
-import { FileDiffViewLinks, type FileViewSelection } from "./FileDiffViewLinks";
+import { FileDiffViewLinks } from "./FileDiffViewLinks";
 import { useStandaloneFileViewerUrl } from "../hooks/useStandaloneFileViewerUrl";
 import { FileViewerHeader } from "./FileViewerHeader";
-import { FileViewerBinaryCard } from "./FileViewerBinaryCard";
-import { FileViewerImage } from "./FileViewerImage";
-import { getLanguageFromPath } from "./fileViewerLanguage";
+import {
+  clearViewerSelectionOnMouseDown,
+  focusViewerBodyOnPointerDown,
+} from "./fileViewerBodyPointer";
+import { FileViewerContent } from "./FileViewerContent";
 import { DEFAULT_FILE_VIEWER_SOURCE } from "./projectFileViewerSource";
 import { PublicFileShareModal } from "./PublicFileShareModal";
 import { FileViewerContextMenu } from "./FileViewerContextMenu";
@@ -113,11 +108,6 @@ import {
   useFileViewerDensity,
 } from "./MarkdownPreview";
 import { ParagraphQuoteRail } from "./ParagraphQuoteRail";
-import { fileViewerWindowControlsFit } from "./fileViewerHeaderLayout";
-import {
-  FileViewerEmbeddedMedia,
-  getEmbeddedMediaKind,
-} from "./FileViewerEmbeddedMedia";
 
 export interface FileViewerProps {
   projectId: string;
@@ -156,6 +146,22 @@ export interface FileViewerProps {
   initialFolder?: string;
 }
 
+/** Play mode's address for a file in a public project share. */
+function filePlayHref(
+  share: PublicShareContextValue | null,
+  basePath: string,
+  filePath: string,
+): string | null {
+  if (!share || share.projectId === null) return null;
+  return buildPublicSharePlayUrl(basePath, {
+    relayUsername: share.relayUsername,
+    relayUrl: share.relayUrl,
+    secret: share.secret,
+    projectId: share.projectId,
+    path: filePath,
+  });
+}
+
 /**
  * FileViewer component - displays file content with appropriate formatting.
  */
@@ -187,76 +193,44 @@ export const FileViewer = memo(function FileViewer({
   const sourceRuntime = useCurrentSourceRuntime();
   const transport = sourceRuntime.transport;
   const publicShareContext = usePublicShareContext();
-  const viewIdentity = `${projectId}\0${filePath}\0${diffMode ?? "source"}`;
-  const [showPreview, setShowPreview] = useState(false);
   const [modeControlsHost, setModeControlsHost] =
     useState<HTMLSpanElement | null>(null);
-  const [interactivePreviewIdentity, setInteractivePreviewIdentity] = useState<
-    string | null
-  >(null);
-  const explicitSourceIdentityRef = useRef<string | null>(null);
-  const [storedView, setStoredView] = useState<{
-    identity: string;
-    view: FileViewSelection;
-  }>(() => ({ identity: viewIdentity, view: diffMode ?? "source" }));
-  const activeView =
-    storedView.identity === viewIdentity
-      ? storedView.view
-      : (diffMode ?? "source");
-  const selectView = useCallback(
-    (view: FileViewSelection) => {
-      if (view === "source") {
-        explicitSourceIdentityRef.current = viewIdentity;
-        setShowPreview(false);
-        setInteractivePreviewIdentity(null);
-      }
-      setStoredView({ identity: viewIdentity, view });
-    },
-    [viewIdentity],
-  );
-  const diffActive = activeView !== "source";
-  const effectiveLineNumber = diffActive ? undefined : lineNumber;
-  const effectiveLineEnd = diffActive ? undefined : lineEnd;
-  const effectiveViewMode = diffActive ? "full" : viewMode;
-  const fileVersionControl = useFileVersionControl(
-    publicShareContext === null ? projectId : undefined,
+  const {
+    viewIdentity,
+    showPreview,
+    setShowPreview,
+    interactivePreviewIdentity,
+    setInteractivePreviewIdentity,
+    explicitSourceIdentityRef,
+    activeView,
+    selectView,
+    diffActive,
+    effectiveLineNumber,
+    effectiveLineEnd,
+    effectiveViewMode,
+    fileVersionControl,
+    activeDiffFile,
+  } = useFileViewSelection({
+    projectId,
     filePath,
-  );
-  const activeDiffFile =
-    activeView === "worktree"
-      ? fileVersionControl.worktreeFile
-      : activeView === "cumulative"
-        ? fileVersionControl.cumulativeFile
-        : null;
+    diffMode,
+    lineNumber,
+    lineEnd,
+    viewMode,
+    publicShare: publicShareContext !== null,
+  });
   const sameOriginUrls = transport.capabilities.sameOriginUrls;
   const basePath = useRemoteBasePath();
-  const publicSharePlayHref =
-    publicShareContext && publicShareContext.projectId !== null
-      ? buildPublicSharePlayUrl(basePath, {
-          relayUsername: publicShareContext.relayUsername,
-          relayUrl: publicShareContext.relayUrl,
-          secret: publicShareContext.secret,
-          projectId: publicShareContext.projectId,
-          path: filePath,
-        })
-      : null;
+  const publicSharePlayHref = filePlayHref(
+    publicShareContext,
+    basePath,
+    filePath,
+  );
   const [fileData, setFileData] = useState<FileContentResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, markCopied] = useCopiedFeedback();
   const [fullscreen, setFullscreen] = useState(false);
-  // A state-backed ref: the header mounts only after loading, so a one-shot
-  // effect over a plain ref would find nothing and never measure it.
-  const [fileHeaderElement, setFileHeaderElement] =
-    useState<HTMLDivElement | null>(null);
-  const fileHeaderContextRef = useRef<HTMLDivElement>(null);
-  const fileHeaderProvenanceRef = useRef<HTMLDivElement>(null);
-  const fileHeaderPathMeasureRef = useRef<HTMLSpanElement>(null);
-  // Also state-backed: the window controls remount when they move between
-  // the filename row and the top row, and the observer must follow them.
-  const [fileHeaderWindowElement, setFileHeaderWindowElement] =
-    useState<HTMLDivElement | null>(null);
-  const [windowActionsOnTop, setWindowActionsOnTop] = useState(false);
   const [fileShareAnchor, setFileShareAnchor] = useState<DOMRect | null>(null);
   const loadedSourceRef = useRef<{
     identity: string;
@@ -268,7 +242,6 @@ export const FileViewer = memo(function FileViewer({
     x: number;
     y: number;
   } | null>(null);
-  const [rawObjectUrl, setRawObjectUrl] = useState<string | null>(null);
   const [highlightedLineRef, setHighlightedLineRef] =
     useState<HTMLElement | null>(null);
   const viewerDensity = useFileViewerDensity();
@@ -319,46 +292,7 @@ export const FileViewer = memo(function FileViewer({
     sendComment: sendSessionViewerComment,
   });
   const fileViewerBodyRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const header = fileHeaderElement;
-    const context = fileHeaderContextRef.current;
-    const provenance = fileHeaderProvenanceRef.current;
-    const filename = fileHeaderPathMeasureRef.current;
-    const windows = fileHeaderWindowElement;
-    if (!header || !context || !provenance || !filename || !windows) return;
-
-    const measure = () => {
-      const headerStyle = getComputedStyle(header);
-      const horizontalPadding =
-        Number.parseFloat(headerStyle.paddingLeft) +
-        Number.parseFloat(headerStyle.paddingRight);
-      const next = fileViewerWindowControlsFit({
-        availableWidth: header.clientWidth - horizontalPadding,
-        contextWidth: context.getBoundingClientRect().width,
-        headerGap:
-          Number.parseFloat(
-            getComputedStyle(context.parentElement!).columnGap,
-          ) || 0,
-        filenameWidth: filename.getBoundingClientRect().width,
-        provenanceWidth: provenance.scrollWidth,
-        windowWidth: windows.getBoundingClientRect().width,
-      });
-      setWindowActionsOnTop((current) => (current === next ? current : next));
-    };
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(measure);
-    for (const element of [header, context, provenance, filename, windows]) {
-      resizeObserver?.observe(element);
-    }
-    measure();
-
-    return () => {
-      resizeObserver?.disconnect();
-    };
-  }, [fileHeaderElement, fileHeaderWindowElement]);
+  const headerWindow = useFileHeaderWindowPlacement();
   useRegisterQuoteableTextSource(
     fileViewerBodyRef,
     diffActive ? undefined : fileData?.content,
@@ -380,53 +314,11 @@ export const FileViewer = memo(function FileViewer({
     fileViewerBodyRef,
   });
   const {
-    handleLocalResourceClick,
-    handleLocalResourceContextMenu,
     handleLocalResourceKeyDown,
     handleMarkdownLocalResourceClick,
     handleMarkdownLocalResourceContextMenu,
-    handleHtmlPreviewLocalResourceLink,
     localResourceContextMenu,
   } = localLinks;
-  const handleViewerBodyPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (
-        event.button > 0 ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            "button, input, textarea, select, a[href], [contenteditable='true']",
-          ))
-      ) {
-        return;
-      }
-      event.currentTarget.focus({ preventScroll: true });
-    },
-    [],
-  );
-  const handleViewerBodyMouseDownCapture = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (
-        event.button !== 0 ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            "button, input, textarea, select, a[href], [contenteditable='true']",
-          ))
-      ) {
-        return;
-      }
-      const selection = event.currentTarget.ownerDocument.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-        return;
-      }
-      const selectionBelongsToViewer =
-        (selection.anchorNode !== null &&
-          event.currentTarget.contains(selection.anchorNode)) ||
-        (selection.focusNode !== null &&
-          event.currentTarget.contains(selection.focusNode));
-      if (selectionBelongsToViewer) selection.removeAllRanges();
-    },
-    [],
-  );
   const commentModeSupported = Boolean(
     sendSessionViewerComment &&
       sessionMetadata &&
@@ -521,12 +413,8 @@ export const FileViewer = memo(function FileViewer({
     !diffActive && showPreview ? renderedMarkdownHtml : null,
     mediaSource,
   );
-  const highlightRenderKey =
-    !diffActive && showPreview
-      ? renderedMarkdownHtml
-      : diffActive
-        ? null
-        : highlightedHtml;
+  const shownHtml = showPreview ? renderedMarkdownHtml : highlightedHtml;
+  const highlightRenderKey = diffActive ? null : shownHtml;
 
   const duckDbEnabled = useDuckDbPreview();
   const sourceIdentity = `${projectId}\0${filePath}\0${lineNumber ?? ""}\0${lineEnd ?? ""}\0${viewMode}\0${duckDbEnabled && /\.(duckdb|ddb)$/i.test(filePath)}`;
@@ -596,18 +484,9 @@ export const FileViewer = memo(function FileViewer({
             setLoading(false);
             return;
           }
-          const markdownPreviewAvailable =
-            isMarkdownLikeFile(filePath) && Boolean(data.renderedMarkdownHtml);
-          const htmlPreviewAvailable =
-            data.content !== undefined &&
-            isHtmlLikeFile(filePath, data.metadata.mimeType);
           setShowPreview(
-            explicitSourceIdentityRef.current === viewIdentity
-              ? false
-              : initialPresentation
-                ? initialPresentation === "preview" &&
-                  (markdownPreviewAvailable || htmlPreviewAvailable)
-                : markdownPreviewAvailable || htmlPreviewAvailable,
+            explicitSourceIdentityRef.current !== viewIdentity &&
+              opensAsPreview(filePath, data, initialPresentation),
           );
           setLoading(false);
         }
@@ -628,9 +507,11 @@ export const FileViewer = memo(function FileViewer({
     effectiveLineEnd,
     effectiveLineNumber,
     effectiveViewMode,
+    explicitSourceIdentityRef,
     filePath,
     initialPresentation,
     reloadRequest,
+    setShowPreview,
     source,
     sourceIdentity,
     t,
@@ -638,49 +519,13 @@ export const FileViewer = memo(function FileViewer({
     fileData,
   ]);
 
-  useEffect(() => {
-    const mimeType = fileData?.metadata.mimeType;
-    if (
-      !fileData ||
-      !mimeType ||
-      !(isImageFile(mimeType) || getEmbeddedMediaKind(mimeType))
-    ) {
-      setRawObjectUrl(null);
-      return;
-    }
-    // An addressable server lets the browser read the raw response itself,
-    // streaming and range-seeking it, instead of holding the file in a Blob.
-    if (!source.fetchRawFileBlob || sameOriginUrls) {
-      setRawObjectUrl(null);
-      return;
-    }
-
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    setRawObjectUrl(null);
-    void source
-      .fetchRawFileBlob(fileData, filePath, false)
-      .then((blob) => {
-        if (cancelled) return;
-        // PDF and media players key off the blob's type, which a relayed
-        // fetch may leave empty.
-        objectUrl = URL.createObjectURL(
-          blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }),
-        );
-        setRawObjectUrl(objectUrl);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
-      });
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [fileData, filePath, sameOriginUrls, source]);
+  const rawObjectUrl = useFileViewerRawObjectUrl({
+    source,
+    fileData,
+    filePath,
+    sameOriginUrls,
+    setError,
+  });
 
   // Handle Escape key to exit fullscreen
   useEffect(() => {
@@ -780,7 +625,6 @@ export const FileViewer = memo(function FileViewer({
     viewMode,
   });
   const fileName = getPathBasename(filePath);
-  const language = getLanguageFromPath(filePath);
   const loadedIsImage = fileData
     ? isImageFile(fileData.metadata.mimeType)
     : false;
@@ -789,20 +633,15 @@ export const FileViewer = memo(function FileViewer({
     () => (fileData?.content ? fileData.content.split("\n") : []),
     [fileData?.content],
   );
-  const rawFileUrl = fileData
-    ? (source.getRawFileUrl?.(projectId, filePath, false) ?? fileData.rawUrl)
-    : null;
-  // What a direct tab renders for images and embedded media: the raw
-  // response, keyed by file version so a reload after an edit refetches it.
-  const directMediaUrl =
-    sameOriginUrls && rawFileUrl && fileData
-      ? versionedRawFileUrl(rawFileUrl, fileData.metadata)
-      : null;
-  const imageOpenUrl = loadedIsImage
-    ? sameOriginUrls && rawFileUrl
-      ? rawFileUrl
-      : (rawObjectUrl ?? (!source.fetchRawFileBlob ? rawFileUrl : null))
-    : null;
+  const media = fileViewerMediaUrls({
+    source,
+    fileData,
+    projectId,
+    filePath,
+    sameOriginUrls,
+    rawObjectUrl,
+  });
+  const imageOpenUrl = loadedIsImage ? media.openUrl : null;
   const startNewSession = useStartNewSessionFromFile(projectId, filePath);
   const saveDownload = useSaveResourceDownload();
   const handleDownload = useCallback(() => {
@@ -877,12 +716,12 @@ export const FileViewer = memo(function FileViewer({
     fileViewerBodyRef.current = element;
     setFindBody(element);
   }, []);
-  const showsHtmlPreview =
-    !diffActive &&
-    showPreview &&
-    fileData?.content !== undefined &&
-    fileData.metadata !== undefined &&
-    isHtmlLikeFile(filePath, fileData.metadata.mimeType);
+  const { hasMarkdownPreview, hasHtmlPreview } = fileViewerPreviews(
+    filePath,
+    fileData,
+    renderedMarkdownHtml,
+  );
+  const showsHtmlPreview = !diffActive && showPreview && hasHtmlPreview;
   const showsText = diffActive || fileData?.content !== undefined;
   const find = useViewerFind(
     useMemo(
@@ -916,209 +755,11 @@ export const FileViewer = memo(function FileViewer({
 
   // A load error renders in the body below the header, so back, close, and
   // reload stay reachable.
-  const metadata = fileData?.metadata;
-  const content = fileData?.content;
-  const isImage = loadedIsImage;
-  const canDownload = Boolean(source.fetchRawFileBlob || rawFileUrl);
-  const hasMarkdownPreview =
-    content !== undefined &&
-    isMarkdownLikeFile(filePath) &&
-    !!renderedMarkdownHtml;
-  const hasHtmlPreview =
-    content !== undefined &&
-    metadata !== undefined &&
-    isHtmlLikeFile(filePath, metadata.mimeType);
+  const canDownload = Boolean(source.fetchRawFileBlob || media.rawFileUrl);
   const hasFilePreview = hasMarkdownPreview || hasHtmlPreview;
-  const activeCommentDraft = commentMode
-    ? sessionFileComments.activeDraft
-    : null;
-  const activeCommentSending = activeCommentDraft
-    ? sessionFileComments.sendingIds.has(activeCommentDraft.id)
-    : false;
-  const commentEditor = activeCommentDraft ? (
-    <SessionFileCommentEditor
-      key={activeCommentDraft.id}
-      draft={activeCommentDraft}
-      placeholder={t("fileViewerCommentPlaceholder" as never)}
-      error={
-        sessionFileComments.error
-          ? t("fileViewerCommentSendFailed" as never)
-          : null
-      }
-      busy={activeCommentSending}
-      cancelLabel={t("cancel")}
-      sendLabel={t("toolbarSend")}
-      onCancel={sessionFileComments.cancel}
-      onChange={sessionFileComments.update}
-      onPersist={sessionFileComments.persist}
-      onSend={(id) => void sessionFileComments.sendOne(id)}
-    />
-  ) : null;
-  const splitCommentAfterLine =
-    commentEditor && !showPreview ? activeCommentDraft?.afterLine : undefined;
-  const splitCommentAfterBlock =
-    commentEditor &&
-    showPreview &&
-    renderedMarkdownHtml &&
-    activeCommentDraft?.afterBlock !== undefined
-      ? activeCommentDraft.afterBlock
-      : undefined;
-
-  // Render content based on file type
-  const renderContent = () => {
-    if (diffActive) {
-      return activeDiffFile ? (
-        <div className={viewerStyles.diffBody}>
-          <GitDiffBody
-            file={activeDiffFile}
-            fileKey={`file-viewer:${activeView}:${activeDiffFile.path}`}
-            projectId={projectId}
-            source={{ kind: "file-projection", mode: activeView }}
-            captureReviewProjections
-            t={t}
-          />
-        </div>
-      ) : (
-        <div
-          className={viewerStyles.fileViewerLoading}
-          data-file-viewer-loading
-        >
-          {t("fileViewerLoading" as never, { name: fileName })}
-        </div>
-      );
-    }
-    if (error || !fileData || !metadata) {
-      return (
-        <div className={viewerStyles.fileViewerError} data-file-viewer-error>
-          {error || t("fileViewerNotFound" as never)}
-        </div>
-      );
-    }
-
-    // Image files
-    if (isImage) {
-      const imageUrl =
-        directMediaUrl ?? (source.fetchRawFileBlob ? rawObjectUrl : rawFileUrl);
-      const imageLinkUrl = imageOpenUrl ?? imageUrl;
-      return (
-        <FileViewerImage
-          fileName={fileName}
-          imageUrl={imageUrl}
-          imageLinkUrl={imageLinkUrl}
-          onContextMenu={imageActions.handleContextMenu}
-        />
-      );
-    }
-
-    const embeddedMediaKind = getEmbeddedMediaKind(metadata.mimeType);
-    if (embeddedMediaKind) {
-      const mediaUrl =
-        directMediaUrl ??
-        (!source.fetchRawFileBlob ? rawFileUrl : rawObjectUrl);
-      return mediaUrl ? (
-        <FileViewerEmbeddedMedia
-          kind={embeddedMediaKind}
-          url={mediaUrl}
-          fileName={fileName}
-          sampleText={t("fileViewerFontSample" as never)}
-          unsupported={binaryCard}
-          pdfjsAvailable={sameOriginUrls}
-        />
-      ) : (
-        <div
-          className={viewerStyles.fileViewerLoading}
-          data-file-viewer-loading
-        >
-          {t("fileViewerLoading" as never, { name: fileName })}
-        </div>
-      );
-    }
-
-    // Text files
-    if (content !== undefined) {
-      // Show rendered markdown preview
-      if (showPreview && hasMarkdownPreview && renderedMarkdownHtml) {
-        return (
-          <MarkdownInlineCommentHost
-            afterBlock={commentEditor ? splitCommentAfterBlock : undefined}
-            editor={commentEditor}
-            previewRef={markdownPreviewRef}
-          >
-            {renderedMarkdownPreview}
-          </MarkdownInlineCommentHost>
-        );
-      }
-
-      if (showPreview && hasHtmlPreview) {
-        return (
-          <ArtifactPreview
-            key={viewIdentity}
-            html={content}
-            path={filePath}
-            projectId={projectId}
-            className={viewerStyles.htmlPreviewFrame}
-            title={fileName}
-            autoStart={interactivePreviewIdentity === viewIdentity}
-            toolbarHost={modeControlsHost}
-            reloadKey={frameReloadKey}
-            onFindSource={setHtmlFindSource}
-            documentPath={absoluteCopyPath}
-            onLocalResourceLink={handleHtmlPreviewLocalResourceLink}
-          />
-        );
-      }
-
-      const highlightedPart = (html: string, source?: string) => (
-        <ShikiHtml
-          html={html}
-          source={source}
-          onClick={handleLocalResourceClick}
-          onContextMenu={handleLocalResourceContextMenu}
-          onKeyDown={handleLocalResourceKeyDown}
-        />
-      );
-      return (
-        <FileViewerSourceText
-          fileData={fileData}
-          contentLines={contentLines}
-          highlightedHtml={highlightedHtml}
-          highlightedPart={highlightedPart}
-          language={language}
-          sourceStyle={sourceStyle}
-          effectiveLineNumber={effectiveLineNumber}
-          effectiveLineEnd={effectiveLineEnd}
-          setHighlightedLineRef={setHighlightedLineRef}
-          commentEditor={commentEditor}
-          splitCommentAfterLine={splitCommentAfterLine}
-        />
-      );
-    }
-
-    if (duckDbEnabled && fileData.duckdbTables) {
-      return (
-        <DuckDbCatalog
-          key={viewIdentity}
-          projectId={projectId}
-          file={fileData}
-          tables={fileData.duckdbTables}
-        />
-      );
-    }
-    return binaryCard;
-  };
-
-  // Binary files, or media this browser cannot decode
-  const binaryCard = (
-    <FileViewerBinaryCard
-      metadata={metadata}
-      canDownload={canDownload}
-      onDownload={handleDownload}
-    />
-  );
-
   const windowActions = (
     <div
-      ref={setFileHeaderWindowElement}
+      ref={headerWindow.setFileHeaderWindowElement}
       className={viewerStyles.windowActions}
     >
       <ViewerWindowActions
@@ -1145,11 +786,11 @@ export const FileViewer = memo(function FileViewer({
 
   const header = (
     <FileViewerHeader
-      setFileHeaderElement={setFileHeaderElement}
-      fileHeaderContextRef={fileHeaderContextRef}
-      fileHeaderProvenanceRef={fileHeaderProvenanceRef}
-      fileHeaderPathMeasureRef={fileHeaderPathMeasureRef}
-      windowActionsOnTop={windowActionsOnTop}
+      setFileHeaderElement={headerWindow.setFileHeaderElement}
+      fileHeaderContextRef={headerWindow.fileHeaderContextRef}
+      fileHeaderProvenanceRef={headerWindow.fileHeaderProvenanceRef}
+      fileHeaderPathMeasureRef={headerWindow.fileHeaderPathMeasureRef}
+      windowActionsOnTop={headerWindow.windowActionsOnTop}
       windowActions={windowActions}
       headerLeading={headerLeading}
       onBack={onClose ? handleClose : undefined}
@@ -1197,7 +838,7 @@ export const FileViewer = memo(function FileViewer({
         setModeControlsHost={setModeControlsHost}
         reload={reload}
         viewerDensity={viewerDensity}
-        isImage={isImage}
+        isImage={loadedIsImage}
         fileViewerBodyRef={fileViewerBodyRef}
         copied={copied}
         handleCopy={handleCopy}
@@ -1210,7 +851,7 @@ export const FileViewer = memo(function FileViewer({
         fullscreen={fullscreen}
         setFullscreen={setFullscreen}
         absoluteViewerLink={absoluteViewerLink}
-        windowActions={!windowActionsOnTop && windowActions}
+        windowActions={!headerWindow.windowActionsOnTop && windowActions}
       />
     </FileViewerHeader>
   );
@@ -1280,19 +921,45 @@ export const FileViewer = memo(function FileViewer({
         tabIndex={-1}
         {...(commentMode ? { [SESSION_FILE_COMMENT_MODE_ATTR]: "true" } : {})}
         onClick={handleViewerBodyClick}
-        onMouseDownCapture={handleViewerBodyMouseDownCapture}
-        onPointerDown={handleViewerBodyPointerDown}
+        onMouseDownCapture={clearViewerSelectionOnMouseDown}
+        onPointerDown={focusViewerBodyOnPointerDown}
       >
-        {commentEditor &&
-        splitCommentAfterLine === undefined &&
-        splitCommentAfterBlock === undefined ? (
-          <ReviewCommentSplitLayout
-            before={renderContent()}
-            editor={commentEditor}
-          />
-        ) : (
-          renderContent()
-        )}
+        <FileViewerContent
+          projectId={projectId}
+          filePath={filePath}
+          viewIdentity={viewIdentity}
+          fileName={fileName}
+          fileData={fileData}
+          error={error}
+          activeView={activeView}
+          activeDiffFile={activeDiffFile}
+          displayUrl={media.displayUrl}
+          imageOpenUrl={imageOpenUrl}
+          onImageContextMenu={imageActions.handleContextMenu}
+          sameOriginUrls={sameOriginUrls}
+          canDownload={canDownload}
+          onDownload={handleDownload}
+          showPreview={showPreview}
+          hasHtmlPreview={hasHtmlPreview}
+          renderedMarkdownPreview={
+            hasMarkdownPreview ? renderedMarkdownPreview : null
+          }
+          markdownPreviewRef={markdownPreviewRef}
+          interactivePreview={interactivePreviewIdentity === viewIdentity}
+          modeControlsHost={modeControlsHost}
+          frameReloadKey={frameReloadKey}
+          onHtmlFindSource={setHtmlFindSource}
+          absoluteCopyPath={absoluteCopyPath}
+          links={localLinks}
+          contentLines={contentLines}
+          highlightedHtml={highlightedHtml}
+          sourceStyle={sourceStyle}
+          effectiveLineNumber={effectiveLineNumber}
+          effectiveLineEnd={effectiveLineEnd}
+          setHighlightedLineRef={setHighlightedLineRef}
+          comments={commentMode ? sessionFileComments : null}
+          duckDbEnabled={duckDbEnabled}
+        />
         {!commentMode && quoteTextBlock && showPreview && hasMarkdownPreview ? (
           <ParagraphQuoteRail
             alwaysShowQuoteCircle={quoteReplyButtonMode === "paragraph-always"}
