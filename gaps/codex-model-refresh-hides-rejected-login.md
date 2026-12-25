@@ -6,7 +6,7 @@ when Codex could not authenticate. `getAuthStatus` in
 `codex login status`, which confirms that a login is saved. Codex app-server's
 `model/list` can return bundled models after the authenticated catalog request
 fails. YA treats the nonempty response as live and shows the normal update
-timestamp in `NewSessionOptionsPanel.tsx`.
+timestamp in `NewSessionProviderSlot.tsx`.
 
 Reproduced with Codex CLI 0.169.0. `codex login status` reported a ChatGPT
 login, `account/read` returned `account: null` with `requiresOpenaiAuth: true`,
