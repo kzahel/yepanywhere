@@ -674,7 +674,10 @@ export class ProviderSessionLauncher {
       if (!access) return "off";
       if (
         !result.revokeAgentApiAccess ||
-        api.agentApiEpoch !== this.host.agentAccess.agentApiEpoch
+        api.agentApiEpoch !== this.host.agentAccess.agentApiEpoch ||
+        // Retiring a peer grant retires the whole lease it was part of.
+        (result.revokePeerAgentApiAccess &&
+          api.peerApiEpoch !== this.host.agentAccess.peerApiEpoch)
       )
         return plan.provider.name === "codex" &&
           plan.effectiveMode !== "bypassPermissions"

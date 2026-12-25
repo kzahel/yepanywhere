@@ -361,7 +361,12 @@ export class ProviderSessionOwner {
       providerActivity: this.providerActivity,
       providerRetention: this.providerRetention,
       capabilities: {
-        agentApi: Boolean(session.revokeAgentApiAccess),
+        // A lease already given up is not one this session can still use.
+        agentApi: Boolean(
+          session.revokeAgentApiAccess &&
+            !this.agentApiRevoked &&
+            !(this.peerAgentApiRevoked && session.revokePeerAgentApiAccess),
+        ),
         agentApiManagement: session.agentApiManagement === true,
         peerAgentApi: Boolean(session.revokePeerAgentApiAccess),
         publishAgentSelfSelection: Boolean(session.publishAgentSelfSelection),

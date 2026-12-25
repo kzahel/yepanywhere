@@ -159,6 +159,8 @@ function attachController(
     agentApiHttp?: boolean;
     peerAccess?: boolean;
     peerGrantId?: string;
+    /** The grant the server names when it attaches, if not the launch's. */
+    attachedGrantId?: string;
     read?: ApiReadPort;
   },
 ) {
@@ -219,7 +221,7 @@ function attachController(
       agentApiAllowed: true,
       agentApiHttp: options.agentApiHttp ?? true,
       agentApiPeersAllowed: true,
-      agentApiPeerGrantId: GRANT,
+      agentApiPeerGrantId: options.attachedGrantId ?? GRANT,
     },
   );
   return { seen };
@@ -277,6 +279,20 @@ it("serves the attached controller's current v0 contracts across detach, reattac
   // The legacy channel re-validates replies against startup-time schemas.
   expect((await call("/v0/servers/A/routers")).status).not.toBe(200);
   expect(legacy.seen).toEqual(["agentApiRead", "agentApiRead"]);
+});
+
+it("stops offering the API to a controller whose grant retired its lease", async () => {
+  if (process.platform === "win32") return; // Unix adapter fixture.
+  const owner = await startOwner();
+  attachController(owner, "same", { marker: "same" });
+  expect(owner.readyMetadata().capabilities.agentApi).toBe(true);
+  owner.detach("same");
+  attachController(owner, "other", {
+    marker: "other",
+    attachedGrantId: "0d9b0d51-2a10-4a55-9d63-3d1f2b8f6f10",
+  });
+  expect(owner.readyMetadata().capabilities.agentApi).toBe(false);
+  await expect(call("/v0/me")).rejects.toThrow();
 });
 
 it("keeps adapter authentication, bounds, launch authority and revocation over forwarded HTTP", async () => {

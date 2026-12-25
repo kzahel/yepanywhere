@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { PeerAccessManager } from "../../src/peer-api/manager.js";
 import { PeerAccessStore } from "../../src/peer-api/state.js";
 import { hashPeerToken } from "../../src/peer-api/directory.js";
 import {
@@ -15,6 +16,20 @@ import {
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
+});
+it("keeps the first agent grant across restarts of a server that never had a peer", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ya-peer-first-grant-"));
+  cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const id = randomUUID();
+  const grants: unknown[] = [];
+  for (let start = 0; start < 2; start++) {
+    const manager = new PeerAccessManager(id, directory, () => {});
+    await manager.initialize();
+    grants.push(manager.agentAccess());
+    await manager.close();
+  }
+  expect(grants[0]).toMatchObject({ enabled: true });
+  expect(grants[1]).toEqual(grants[0]);
 });
 it("durably replays refresh without sliding time, rejects stale operations and keeps policy unchanged across restart", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ya-peer-refresh-"));

@@ -668,15 +668,11 @@ export class PeerAccessStore {
             : stateSchema.parse(adoptTrustedControl(parsed));
         if (saved.serverId !== this.serverId)
           throw new Error("Peer state belongs to another logical server");
-        if (loaded.version !== 4)
-          await writeFileAtomically(this.path, JSON.stringify(saved), {
-            mode: 0o600,
-            durable: true,
-          });
+        if (loaded.version !== 4) await this.writeState(saved);
         this.state = saved;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        this.state = {
+        const initial: PeerAccessState = {
           version: 4,
           selected: {},
           fleet: { epoch: 0, enrollment: null, outbox: [] },
@@ -687,6 +683,11 @@ export class PeerAccessStore {
           outgoing: [],
           relay: null,
         };
+        // Kept workers compare their launch's grant with this one on reattach,
+        // so a grant that lasted one process would end their API access at
+        // every restart.
+        await this.writeState(initial);
+        this.state = initial;
       }
     } catch {
       this.failed = true;
@@ -697,6 +698,13 @@ export class PeerAccessStore {
         503,
       );
     }
+  }
+  private writeState(state: PeerAccessState | string) {
+    return writeFileAtomically(
+      this.path,
+      typeof state === "string" ? state : JSON.stringify(state),
+      { mode: 0o600, durable: true },
+    );
   }
   read() {
     if (!this.state || this.failed || this.closed)
@@ -787,10 +795,7 @@ export class PeerAccessStore {
           503,
         );
       try {
-        await writeFileAtomically(this.path, content, {
-          mode: 0o600,
-          durable: true,
-        });
+        await this.writeState(content);
         // The owner-only directory gives Windows staging files its private ACL;
         // Unix staging uses 0600. Rename preserves those rights and file owner.
         this.state = valid;

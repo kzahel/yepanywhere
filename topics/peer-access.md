@@ -307,7 +307,9 @@ Remote server, access and capability requests go through the live controller;
 private fallback context must not fabricate a peer catalog. Revoking peer use
 retires peer-enabled leases without reviving them when the option returns.
 A durable source grant generation also fences old leases across disable/re-enable,
-independently of a delayed hosted revocation acknowledgment. Existing local-only
+independently of a delayed hosted revocation acknowledgment. The first
+grant is saved when it is made, even on a server with no peers: a kept worker
+gives up its whole lease when a restarted server names another grant. Existing local-only
 leases retain their current lifecycle. Selective retirement
 covers hosted owners, in-process sessions and pending starts; a peer-specific
 epoch fences late lease creation. Do not reuse blanket local-API revocation. Models receive only
