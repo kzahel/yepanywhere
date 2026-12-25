@@ -1,8 +1,9 @@
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   STALL_LAZY_ARM_DURATION_MS,
   STALL_PROFILE_THRESHOLD_MS,
@@ -21,9 +22,17 @@ const logger = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../../src/logging/logger.js", () => ({ getLogger: () => logger }));
 beforeEach(() => logger.warn.mockClear());
 
-function blockEventLoopForTest(durationMs = 180) {
+/**
+ * Block for at least `durationMs`, and for enough CPU time that the sampling
+ * profiler sees the stack even when a loaded host deschedules this process.
+ */
+function blockEventLoopForTest(durationMs: number) {
   const until = performance.now() + durationMs;
-  while (performance.now() < until) {
+  const startedCpu = process.cpuUsage();
+  while (
+    performance.now() < until ||
+    process.cpuUsage(startedCpu).user < 20_000
+  ) {
     // Deliberately block only this test worker, never the shared YA server.
   }
 }
@@ -138,8 +147,8 @@ function createObservedRealProfilerFactory() {
       setSamplingInterval: (intervalUs) =>
         inner.setSamplingInterval(intervalUs),
       start: async () => {
-        counts.started += 1;
         await inner.start();
+        counts.started += 1;
       },
       stop: async () => {
         counts.stopped += 1;
@@ -619,166 +628,192 @@ describe("stall recording deterministic state machine", () => {
   });
 });
 
+/** Polls quickly, and tolerates a slow host within the 5 s test timeout. */
+const EVENTUALLY = { timeout: 4_000, interval: 5 };
+
+function warnings(event: string): Array<Record<string, unknown>> {
+  return logger.warn.mock.calls
+    .map(([record]) => record)
+    .filter((record) => record.event === event);
+}
+
+/**
+ * A loaded host can pause this process at any point, so no test here may
+ * assume that an unblocked stretch of real time contains no stall. Tests that
+ * count captures drive the watcher's clock and ticks and keep the inspector,
+ * stacks and files real. Tests that keep the real clock assert only what a
+ * longer pause cannot change.
+ */
 describe("stall recording real V8 inspector integration", () => {
-  it("classifies real blocks accurately on Node regardless of 100 ms timer phase", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "ya-stall-recording-"));
-    const stop = await startStallRecording({
-      dataDir,
-      mode: "off",
-      windowMs: 30_000,
-      checkIntervalMs: 100,
-      warnThresholdMs: 80,
-      thresholdMs: 200,
-      warnCooldownMs: 0,
-    });
-    try {
-      // Let Node's 10 ms ELDHistogram establish a warm baseline.
-      await delay(30);
+  let dataDir: string;
+  beforeEach(async () => {
+    dataDir = await mkdtemp(join(tmpdir(), "ya-stall-recording-"));
+  });
+  afterEach(() => rm(dataDir, { recursive: true }));
 
-      // A 150 ms block stays moderate (< 200 ms), never high.
-      await delay(5);
-      blockEventLoopForTest(150);
-      await vi.waitFor(() => {
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.objectContaining({
-            event: "server_event_loop_stall",
-            severity: "moderate",
-          }),
-          expect.any(String),
-        );
+  it("measures real blocks accurately on Node regardless of 100 ms timer phase", async () => {
+    for (const { severity, thresholdMs, blockMs, phasesMs } of [
+      // No host pause reaches this threshold, so 150 ms must stay moderate.
+      {
+        severity: "moderate",
+        thresholdMs: 60_000,
+        blockMs: 150,
+        phasesMs: [5],
+      },
+      // Raw timer lateness would undercount an early-phase block to ~135 ms
+      // and misclassify it as moderate.
+      {
+        severity: "high",
+        thresholdMs: 200,
+        blockMs: 230,
+        phasesMs: [5, 50, 95],
+      },
+    ]) {
+      const histogram = monitorEventLoopDelay({ resolution: 10 });
+      let tick = () => {};
+      const stop = await startStallRecording({
+        dataDir,
+        mode: "off",
+        checkIntervalMs: 100,
+        warnThresholdMs: 80,
+        thresholdMs,
+        warnCooldownMs: 0,
+        createDelayHistogram: () => histogram,
+        // Ticking by hand sets the exact phase of each block.
+        scheduleInterval: (callback) => {
+          tick = callback;
+          return () => {};
+        },
       });
-      expect(
-        logger.warn.mock.calls.filter(
-          ([record]) =>
-            record.event === "server_event_loop_stall" &&
-            record.severity === "high",
-        ),
-      ).toHaveLength(0);
+      try {
+        for (const phaseMs of phasesMs) {
+          const startedAt = performance.now();
+          // Start from a warm histogram holding no host pause, which would
+          // otherwise be the stall that the next tick reports and resets.
+          do {
+            histogram.reset();
+            while (histogram.count === 0) await delay(5);
+            tick();
+            await delay(phaseMs);
+          } while (histogram.count === 0 || histogram.max / 1e6 >= 80);
+          logger.warn.mockClear();
 
-      // A 230 ms block classifies as high (>= 200 ms) across early, mid, and
-      // late 100 ms timer phases (where raw timer lateness would undercount
-      // to ~135 ms and misclassify as moderate).
-      for (const [index, phaseMs] of [5, 50, 95].entries()) {
-        await delay(phaseMs);
-        blockEventLoopForTest(230);
-        await vi.waitFor(() => {
-          expect(
-            logger.warn.mock.calls.filter(
-              ([record]) =>
-                record.event === "server_event_loop_stall" &&
-                record.severity === "high",
-            ),
-          ).toHaveLength(index + 1);
-        });
+          blockEventLoopForTest(blockMs);
+          await vi.waitFor(() => {
+            tick();
+            expect(warnings("server_event_loop_stall")).toHaveLength(1);
+          }, EVENTUALLY);
+          const [stall] = warnings("server_event_loop_stall");
+          expect(stall?.loopDelayMaxMs).toBeGreaterThanOrEqual(blockMs - 20);
+          expect(stall?.loopDelayMaxMs).toBeLessThanOrEqual(
+            performance.now() - startedAt,
+          );
+          expect(stall?.severity).toBe(severity);
+        }
+      } finally {
+        await stop();
       }
-    } finally {
-      await stop();
-      await rm(dataDir, { recursive: true });
     }
   });
 
   it("lazy mode arms on first high stall, atomically writes follow-up stack cpuprofile, and disarms", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "ya-stall-recording-"));
+    const harness = createControlledHarness();
     const observed = createObservedRealProfilerFactory();
     const stop = await startStallRecording({
       dataDir,
       mode: "lazy",
-      windowMs: 120,
-      checkIntervalMs: 20,
-      warnThresholdMs: 40,
-      thresholdMs: 90,
-      lazyArmDurationMs: 5_000,
       samplingIntervalUs: 1_000,
+      clock: harness.clock,
+      scheduleInterval: harness.scheduleInterval,
       createProfilerSession: observed.createProfilerSession,
     });
     try {
-      expect(observed.counts.started).toBe(0);
+      harness.advanceHealthy(1_000);
+      expect(observed.counts.created).toBe(0);
 
       // First stall warns and arms lazy profiling; no .cpuprofile yet.
-      await delay(25);
-      blockEventLoopForTest(150);
-      await vi.waitFor(() => {
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.objectContaining({
-            event: "server_event_loop_stall",
-            severity: "high",
-            profileMode: "lazy",
-            profilerArmed: false,
-            lazyProfilerArming: true,
-          }),
-          expect.any(String),
-        );
-        expect(observed.counts.started).toBe(1);
-      });
+      harness.advanceAndTick(1_200);
+      expect(warnings("server_event_loop_stall")).toEqual([
+        expect.objectContaining({
+          severity: "high",
+          profileMode: "lazy",
+          profilerArmed: false,
+          lazyProfilerArming: true,
+        }),
+      ]);
+      await vi.waitFor(
+        () => expect(observed.counts.started).toBe(1),
+        EVENTUALLY,
+      );
+      harness.advanceHealthy(10_000);
       expect(await readdir(dataDir)).toEqual([]);
 
       // Follow-up stall captures a real V8 .cpuprofile and disarms back to watch mode.
-      await delay(30);
       await new Promise<void>((resolve) => {
         setImmediate(function lazyFollowUpStallFixture() {
-          blockEventLoopForTest(160);
+          blockEventLoopForTest(30);
           resolve();
         });
       });
+      harness.advanceAndTick(1_200);
 
       // Wait for server_stall_profile (logged strictly after atomic rename) before parsing.
       await vi.waitFor(() => {
-        expect(logger.warn).toHaveBeenCalledWith(
+        expect(warnings("server_stall_profile")).toEqual([
           expect.objectContaining({
-            event: "server_stall_profile",
             fileName: "event-loop-stall-0.cpuprofile",
           }),
-          expect.any(String),
-        );
-        expect(observed.counts.disconnected).toBe(1);
-      });
-
+        ]);
+      }, EVENTUALLY);
       const directory = join(dataDir, "logs", "stalls");
+      expect(await readdir(directory)).toEqual([
+        "event-loop-stall-0.cpuprofile",
+      ]);
       const profile = JSON.parse(
         await readFile(
           join(directory, "event-loop-stall-0.cpuprofile"),
           "utf8",
         ),
       );
-      expect(profile.yepStall.loopDelayMaxMs).toBeGreaterThanOrEqual(90);
+      expect(profile.yepStall.loopDelayMaxMs).toBe(1_100);
       expect(JSON.stringify(profile.nodes)).toContain(
         "lazyFollowUpStallFixture",
       );
       expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(dataDir);
 
       // Once disarmed, healthy windows do not restart or rotate the profiler.
-      const startedAfterCapture = observed.counts.started;
-      const stoppedAfterCapture = observed.counts.stopped;
-      await delay(180);
-      expect(observed.counts.started).toBe(startedAfterCapture);
-      expect(observed.counts.stopped).toBe(stoppedAfterCapture);
+      harness.advanceHealthy(2 * STALL_WINDOW_MS);
+      await flushMicrotasks();
+      expect(observed.counts).toEqual({
+        created: 1,
+        started: 1,
+        stopped: 1,
+        disconnected: 1,
+      });
     } finally {
       await stop();
-      await rm(dataDir, { recursive: true });
     }
   });
 
   it("always mode caps retained profiles at three files across repeated stalls", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "ya-stall-recording-"));
+    const harness = createControlledHarness();
     const stop = await startStallRecording({
       dataDir,
       mode: "always",
-      windowMs: 100,
-      checkIntervalMs: 25,
-      thresholdMs: 50,
+      windowMs: 1_000,
+      clock: harness.clock,
+      scheduleInterval: harness.scheduleInterval,
     });
     try {
       for (let capture = 1; capture <= 4; capture += 1) {
-        await delay(30);
-        blockEventLoopForTest(120);
+        harness.advanceAndTick(1_200);
         await vi.waitFor(() => {
-          expect(
-            logger.warn.mock.calls.filter(
-              ([record]) => record.event === "server_stall_profile",
-            ),
-          ).toHaveLength(capture);
-        });
+          expect(warnings("server_stall_profile")).toHaveLength(capture);
+        }, EVENTUALLY);
       }
+      expect(
+        warnings("server_stall_profile").map((record) => record.slot),
+      ).toEqual([0, 1, 2, 0]);
       await stop();
       expect((await readdir(join(dataDir, "logs", "stalls"))).sort()).toEqual([
         "event-loop-stall-0.cpuprofile",
@@ -787,79 +822,69 @@ describe("stall recording real V8 inspector integration", () => {
       ]);
     } finally {
       await stop();
-      await rm(dataDir, { recursive: true });
     }
   });
 
   it("always mode logs and skips a profile above the byte ceiling", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "ya-stall-recording-"));
+    const harness = createControlledHarness();
     const stop = await startStallRecording({
       dataDir,
       mode: "always",
-      windowMs: 100,
-      checkIntervalMs: 25,
-      thresholdMs: 50,
       maxProfileBytes: 1,
+      clock: harness.clock,
+      scheduleInterval: harness.scheduleInterval,
     });
     try {
-      await delay(30);
-      blockEventLoopForTest(120);
+      harness.advanceAndTick(1_200);
       await vi.waitFor(() => {
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.objectContaining({ event: "server_stall_profile_too_large" }),
-          expect.any(String),
-        );
-      });
+        expect(warnings("server_stall_profile_too_large")).toHaveLength(1);
+      }, EVENTUALLY);
       expect(await readdir(dataDir)).toEqual([]);
     } finally {
       await stop();
-      await rm(dataDir, { recursive: true });
     }
   });
 
+  // The one case with nothing injected: real clock, interval, delay histogram,
+  // inspector and files. A host pause may add a capture of its own, so this
+  // looks for the fixture's stack in any retained profile.
   it("always mode retains a first-stall blocking stack and stops writing after shutdown", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "ya-stall-recording-"));
+    const directory = join(dataDir, "logs", "stalls");
     const stop = await startStallRecording({
       dataDir,
       mode: "always",
-      windowMs: 100,
+      windowMs: 500,
       checkIntervalMs: 25,
-      thresholdMs: 50,
+      thresholdMs: 100,
       samplingIntervalUs: 1_000,
     });
     try {
       await delay(30);
       await new Promise<void>((resolve) => {
         setImmediate(function recordedStallFixture() {
-          blockEventLoopForTest(140);
+          blockEventLoopForTest(180);
           resolve();
         });
       });
-      await vi.waitFor(() => {
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.objectContaining({
-            event: "server_stall_profile",
-            fileName: "event-loop-stall-0.cpuprofile",
-          }),
-          expect.any(String),
-        );
-      });
+      const profile = await vi.waitFor(async () => {
+        for (const fileName of await readdir(directory)) {
+          const contents = await readFile(join(directory, fileName), "utf8");
+          if (contents.includes("recordedStallFixture"))
+            return JSON.parse(contents);
+        }
+        throw new Error("No retained profile contains the blocking stack");
+      }, EVENTUALLY);
+      expect(profile.yepStall.loopDelayMaxMs).toBeGreaterThanOrEqual(100);
       await stop();
-      const directory = join(dataDir, "logs", "stalls");
+
       const atShutdown = await readdir(directory);
-      const contents = await readFile(
-        join(directory, "event-loop-stall-0.cpuprofile"),
-        "utf8",
-      );
-      const profile = JSON.parse(contents);
-      expect(profile.yepStall.loopDelayMaxMs).toBeGreaterThanOrEqual(50);
-      expect(JSON.stringify(profile.nodes)).toContain("recordedStallFixture");
+      logger.warn.mockClear();
       blockEventLoopForTest(120);
-      await delay(120);
+      await delay(60);
       expect(await readdir(directory)).toEqual(atShutdown);
+      expect(logger.warn).not.toHaveBeenCalled();
     } finally {
       await stop();
-      await rm(dataDir, { recursive: true });
     }
   });
 });
