@@ -116,9 +116,11 @@ Options, which can share one server operation that takes a list of sessions:
 
 - **Select, then assign a boss.** Select sessions and choose **Assign boss…**,
   which offers the project's boss, or **New session** when it has none (graehl's
-  suggestion). **New session** opens the ordinary form with those sessions listed
-  and the prompt optional; Start creates the boss and records all of them. The
-  same entry works from one session's menu. All Sessions can already filter to a
+  suggestion). **New session** starts the boss at once with the
+  [saved boss launch settings](#settings) and records all of them, with no form.
+  **New session with options…** opens the ordinary form with those sessions
+  listed and the prompt optional; it is the only choice until launch settings
+  are saved. The same entry works from one session's menu. All Sessions can already filter to a
   project and select several, also on a phone;
   [sidebar multi-select](sidebar-multi-select.md) would bring that beside the
   open session. Preferred: it needs no separate flow, and the selection is
@@ -139,8 +141,9 @@ message none of them until the user agrees.
 ### Filing an added session under the boss's project
 
 An added session may belong to another project. When the boss is a project boss,
-offer to file it there too: a checkbox in the same step, shown only when the
-projects differ, so the user can decline. Removing it from the boss leaves the
+offer to file it there too: a checkbox shown only when the projects differ, so
+the user can decline. That is the one case where starting a boss without the
+form still asks something first. Removing it from the boss leaves the
 filing alone.
 
 Do not implement this by writing `workingProjectId`. That is the session's
@@ -160,6 +163,14 @@ switch, off by default ([vanilla defaults](../../topics/vanilla-defaults.md)),
 and the editable prompts, each with Reset: becoming boss, session joined,
 session removed, no longer boss. While it is off, no entry, badge or command
 appears. After a compaction YA sends the boss prompt and roster again.
+
+The section also holds the **boss launch settings**: provider, model, effort,
+permission mode and the rest of what New Session offers, because graehl expects
+to use the same ones every time. They have the shape of the existing
+[new session defaults](../../topics/session-defaults.md), and anything left
+unset follows those. They apply only to a session started as a boss; making a
+running session the boss leaves its settings alone. If the saved provider or
+model is unavailable, open the form instead of substituting another.
 
 ## How the boss learns who has joined
 
