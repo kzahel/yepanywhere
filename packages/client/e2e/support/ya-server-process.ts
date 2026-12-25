@@ -258,8 +258,12 @@ export async function startYaServerProcess(
     frontendEnv.CLIENT_DIST_PATH = clientDist;
   }
   const deadline = options.startupDeadline ?? Date.now() + 30_000;
+  // Standalone fixtures nest their own TMPDIR under tempDir; on macOS,
+  // os.tmpdir() is already ~50 bytes, pushing Agent API Unix socket paths
+  // past the 100-byte budget unless standalone profiles sit under /tmp.
+  const standaloneParent = process.platform === "darwin" ? "/tmp" : tmpdir();
   const parent = options.standalone
-    ? tmpdir()
+    ? standaloneParent
     : (getE2EProfileDirectory() ?? tmpdir());
   mkdirSync(parent, { recursive: true });
   const tempDir =
