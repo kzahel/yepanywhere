@@ -7,6 +7,7 @@ import {
   quoteReplyKey,
 } from "@yep-anywhere/shared/transcript/quoteReplies";
 import type { YaAskMode } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import type { YaDoneBlock } from "@yep-anywhere/shared/transcript/yaDoneBlocks";
 
 export type QuestionSummary = NonNullable<AppSessionSummary["asyncQuestions"]>;
 
@@ -24,12 +25,15 @@ interface AskingMessage {
   timestamp?: string;
   /** No mode for a harness's own asynchronous question. */
   questions: ReadonlyArray<{ title: string; mode?: YaAskMode }>;
+  /** Formal `[YA-DONE]` completion blocks in this message, in order. */
+  done?: readonly YaDoneBlock[];
 }
 
 /**
- * The questions still open near the end of a transcript, whatever provider
- * wrote it. The caller walks from the newest record to the oldest and says
- * what each one is; once `done`, older records cannot matter.
+ * The questions (and latest formal completion signal) still open near the end
+ * of a transcript, whatever provider wrote it. The caller walks from the newest
+ * record to the oldest and says what each one is; once `done`, older records
+ * cannot matter.
  *
  * A quote reply answers the latest question with its title. A blocking
  * question is also answered by any later user turn, since the agent stopped
@@ -39,6 +43,7 @@ export class OpenQuestionScan {
   private readonly questions: QuestionSummary["questions"] = [];
   private readonly seen = new Set<string>();
   private readonly replies = new Set<string>();
+  private latestDone: QuestionSummary["latestDone"];
   private age = 0;
   private full = false;
 
@@ -52,13 +57,24 @@ export class OpenQuestionScan {
     this.age += 1;
   }
 
-  message({ id, timestamp, questions }: AskingMessage): void {
-    if (!questions.length || this.seen.has(id)) return;
+  message({ id, timestamp, questions, done }: AskingMessage): void {
+    const hasDone = Boolean(done?.length);
+    if ((!questions.length && !hasDone) || this.seen.has(id)) return;
     this.seen.add(id);
     const askedAt =
       timestamp && Number.isFinite(Date.parse(timestamp))
         ? timestamp
         : undefined;
+    if (hasDone && !this.latestDone) {
+      const last = done![done!.length - 1]!;
+      this.latestDone = {
+        scope: last.scope,
+        summary: last.summary,
+        messageId: id,
+        age: this.age,
+        ...(askedAt ? { doneAt: askedAt } : {}),
+      };
+    }
     for (let index = questions.length - 1; index >= 0; index--) {
       const { title, mode } = questions[index]!;
       if (this.replies.delete(quoteReplyKey(title))) continue;
@@ -83,6 +99,7 @@ export class OpenQuestionScan {
     return {
       questions: [...this.questions].reverse(),
       omitted: this.full || (startOmitted && this.age < MAX_TURN_AGE),
+      ...(this.latestDone ? { latestDone: this.latestDone } : {}),
     };
   }
 }

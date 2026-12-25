@@ -3,6 +3,11 @@ import {
   openBlockingAsks,
   yaAskKey,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import {
+  latestOpenDone,
+  type YaDoneScope,
+  yaDoneKey,
+} from "@yep-anywhere/shared/transcript/yaDoneBlocks";
 import type { BusEvent, SessionUpdatedEvent } from "../watcher/EventBus.js";
 
 const MAX_ASK_TEXT = 300;
@@ -56,6 +61,12 @@ type Preview = NonNullable<
   SessionUpdatedEvent["asyncQuestions"]
 >["questions"][number];
 
+/** One formal `[YA-DONE]` completion signal emitted by a session's latest turn. */
+export interface PendingDone extends PendingAsk {
+  scope: YaDoneScope;
+  summary: string;
+}
+
 /** Questions in a session's text, told of as one, with the key of each. */
 interface TextAsk extends PendingAsk {
   keys: ReadonlySet<string>;
@@ -97,6 +108,8 @@ export class SessionTurns {
   private readonly resumed = new Set<string>();
   /** Questions a session goes on without an answer to. */
   private readonly asyncAsks = new Map<string, TextAsk>();
+  /** Formal `[YA-DONE]` completion signals from the session's latest turn. */
+  private readonly dones = new Map<string, PendingDone>();
 
   constructor(private readonly deps: SessionTurnsDeps) {}
 
@@ -111,6 +124,11 @@ export class SessionTurns {
   /** What the session would like answered while it goes on. */
   asyncAsk(sessionId: string): PendingAsk | undefined {
     return this.asyncAsks.get(sessionId);
+  }
+
+  /** Formal `[YA-DONE]` signal from the latest turn, if not yet resumed. */
+  done(sessionId: string): PendingDone | undefined {
+    return this.resumed.has(sessionId) ? undefined : this.dones.get(sessionId);
   }
 
   observe(event: BusEvent): void {
@@ -172,8 +190,31 @@ export class SessionTurns {
             (question.age === 0 || tracked?.keys.has(yaAskKey(question))),
         ),
       ),
+      this.rememberDone(sessionId, latestOpenDone(asyncQuestions)),
     ];
     if (changed.includes(true)) this.deps.askChanged(sessionId);
+  }
+
+  private rememberDone(
+    sessionId: string,
+    latest: ReturnType<typeof latestOpenDone>,
+  ): boolean {
+    const known = this.dones.get(sessionId);
+    if (!latest) return this.dones.delete(sessionId);
+    const requestId = yaDoneKey(latest);
+    const summary = oneLine(latest.summary);
+    const text = `done (${latest.scope}) — ${summary}`;
+    if (known && known.requestId === requestId && known.summary === summary)
+      return false;
+    this.dones.set(sessionId, {
+      sessionId,
+      requestId,
+      scope: latest.scope,
+      summary,
+      since: known?.requestId === requestId ? known.since : Date.now(),
+      text,
+    });
+    return true;
   }
 
   private remember(
@@ -198,7 +239,7 @@ export class SessionTurns {
       this.active.add(sessionId);
       this.outcomes.delete(sessionId);
       this.deps.turnStarted(sessionId);
-      if (this.textAsks.has(sessionId)) {
+      if (this.textAsks.has(sessionId) || this.dones.has(sessionId)) {
         this.resumed.add(sessionId);
         this.deps.askChanged(sessionId);
       }

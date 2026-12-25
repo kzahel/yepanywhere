@@ -6,6 +6,10 @@ import {
   parseYaAskBlocks,
   YA_ASK_MARKER,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import {
+  parseYaDoneBlocks,
+  YA_DONE_MARKER,
+} from "@yep-anywhere/shared/transcript/yaDoneBlocks";
 import { isCompressedCodexRolloutPath } from "../utils/codexRolloutFiles.js";
 import {
   codexUserMessageEventText,
@@ -33,13 +37,15 @@ function observeMessage(
   const message = getCodexAssistantText(entry);
   const id = native?.id ?? message?.id;
   if (!id) return;
+  const joined = message ? message.texts.join("\n") : undefined;
   scan.message({
     id,
     timestamp: entry.timestamp,
     questions: [
       ...(native?.questions?.map(({ title }) => ({ title })) ?? []),
-      ...(message ? parseYaAskBlocks(message.texts.join("\n")) : []),
+      ...(joined ? parseYaAskBlocks(joined) : []),
     ],
+    done: joined ? parseYaDoneBlocks(joined) : undefined,
   });
 }
 
@@ -60,7 +66,8 @@ const previews = createTailPointQuery<QuestionSummary>({
       if (
         !line.includes('"item_completed"') &&
         !line.includes('"user_message"') &&
-        !line.includes(YA_ASK_MARKER)
+        !line.includes(YA_ASK_MARKER) &&
+        !line.includes(YA_DONE_MARKER)
       )
         continue;
       const entry = parseCodexSessionEntry(line);

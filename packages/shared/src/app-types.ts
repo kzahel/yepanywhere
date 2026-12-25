@@ -714,6 +714,14 @@ export interface AppSessionSummary
       mode?: "async" | "blocking";
     }[];
     omitted: boolean;
+    /** Latest formal `[YA-DONE]` completion signal near the end of the session. */
+    latestDone?: {
+      scope: "all" | "step";
+      summary: string;
+      messageId: string;
+      age: number;
+      doneAt?: string;
+    };
   };
   id: string;
   projectId: UrlProjectId;

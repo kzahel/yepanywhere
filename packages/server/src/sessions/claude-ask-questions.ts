@@ -6,6 +6,10 @@ import {
   YA_ASK_MARKER,
   yaAskBlocksInContent,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import {
+  YA_DONE_MARKER,
+  yaDoneBlocksInContent,
+} from "@yep-anywhere/shared/transcript/yaDoneBlocks";
 import { convertClaudeMessage } from "./claude-message-conversion.js";
 import { claudeMidTurnUserEntry } from "./conversation-rows.js";
 import { visibleMessageText } from "./message-text.js";
@@ -25,6 +29,7 @@ function mayMatter(line: string): boolean {
   if (line.includes('"type":"tool_result"')) return false;
   return (
     line.includes(YA_ASK_MARKER) ||
+    line.includes(YA_DONE_MARKER) ||
     line.includes('"type":"user"') ||
     line.includes('"queued_command"')
   );
@@ -49,12 +54,12 @@ function observe(scan: OpenQuestionScan, entry: ClaudeSessionEntry): void {
   const visible = visibleMessageText(message);
   if (!visible) return;
   if (visible.role === "assistant") {
+    const content = message.message?.content ?? message.content;
     scan.message({
       id: visible.id,
       timestamp: visible.timestamp,
-      questions: yaAskBlocksInContent(
-        message.message?.content ?? message.content,
-      ),
+      questions: yaAskBlocksInContent(content),
+      done: yaDoneBlocksInContent(content),
     });
     return;
   }
@@ -76,7 +81,7 @@ export const readClaudeAskQuestions = createTailPointQuery<QuestionSummary>({
       filePath,
       size,
       QUESTION_PREVIEW_BYTES,
-      YA_ASK_MARKER,
+      [YA_ASK_MARKER, YA_DONE_MARKER],
     );
     const scan = new OpenQuestionScan();
     for (let index = lines.length - 1; index >= 0 && !scan.done; index--) {

@@ -185,6 +185,16 @@ export {
   yaAskKey,
 } from "./transcript/yaAskBlocks.js";
 export {
+  latestOpenDone,
+  parseYaDoneBlocks,
+  type SessionDonePreview,
+  YA_DONE_MARKER,
+  type YaDoneBlock,
+  type YaDoneScope,
+  yaDoneBlocksInContent,
+  yaDoneKey,
+} from "./transcript/yaDoneBlocks.js";
+export {
   DEFAULT_PROJECT_TEMPLATE_SOURCE,
   DEFAULT_PROJECT_TEMPLATE_SOURCES,
   type ProjectTemplateSourceConfig,

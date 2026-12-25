@@ -12,6 +12,8 @@ const ID = "c0ffee00-0000-4000-8000-000000000210";
 const at = "2026-12-20T08:00:00.000Z";
 const ask = (mode: "blocking" | "async", title: string) =>
   `Done so far.\n\n[YA-ASK mode=${mode}]\nQ: ${title}\nOptions: Yes | No\n[/YA-ASK]`;
+const doneBlock = (scope: "all" | "step", summary: string) =>
+  `Wrapped up.\n\n[YA-DONE scope=${scope}]\nSummary: ${summary}\n[/YA-DONE]`;
 
 interface Transcript {
   /** The transcript's own spelling of what each side said. */
@@ -219,3 +221,46 @@ it("does not take Claude's own rows for the user's answer", async () => {
   );
   expect((await readClaudeAskQuestions(path))?.questions).toEqual([]);
 });
+
+it.each(Object.entries(providers))(
+  "extracts latest [YA-DONE] from %s and ages it on real user turns only",
+  async (_name, provider) => {
+    const path = provider.path(root);
+    await mkdir(dirname(path), { recursive: true });
+    await mkdir(join(root, "conversations"), { recursive: true });
+    let step = 0;
+    const say = (role: "user" | "assistant", text: string) =>
+      appendFile(path, lines(provider.said(role, text, step++)));
+    await writeFile(path, provider.head ? lines([provider.head]) : "");
+
+    await say("user", "Run the migration.");
+    await say("assistant", doneBlock("step", "Schema drafted."));
+    expect((await provider.read(root))?.latestDone).toEqual({
+      scope: "step",
+      summary: "Schema drafted.",
+      messageId: provider.messageId(1),
+      age: 0,
+      doneAt: at,
+    });
+
+    await say("assistant", doneBlock("all", "Migration verified."));
+    expect((await provider.read(root))?.latestDone).toEqual({
+      scope: "all",
+      summary: "Migration verified.",
+      messageId: provider.messageId(2),
+      age: 0,
+      doneAt: at,
+    });
+
+    // Automatic boss wake does not age latestDone.
+    await say(
+      "user",
+      "<ya-boss>\nNews of the sessions.\n</ya-boss>\n\nNews of the sessions under you.",
+    );
+    expect((await provider.read(root))?.latestDone?.age).toBe(0);
+
+    // Real user turn ages latestDone to 1.
+    await say("user", "Great, now do step 2.");
+    expect((await provider.read(root))?.latestDone?.age).toBe(1);
+  },
+);

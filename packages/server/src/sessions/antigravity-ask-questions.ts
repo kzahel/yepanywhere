@@ -3,6 +3,10 @@ import {
   YA_ASK_MARKER,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import {
+  parseYaDoneBlocks,
+  YA_DONE_MARKER,
+} from "@yep-anywhere/shared/transcript/yaDoneBlocks";
+import {
   antigravityStepMessageId,
   parseAntigravityLogRecord,
 } from "./antigravity-log-projection.js";
@@ -27,13 +31,17 @@ const previews = createTailPointQuery<QuestionSummary>({
       logPath,
       size,
       QUESTION_PREVIEW_BYTES,
-      YA_ASK_MARKER,
+      [YA_ASK_MARKER, YA_DONE_MARKER],
     );
     const conversationId = conversationOf(logPath);
     const scan = new OpenQuestionScan();
     for (let index = lines.length - 1; index >= 0 && !scan.done; index--) {
       const line = lines[index]!;
-      if (!line.includes(YA_ASK_MARKER) && !line.includes('"USER_INPUT"'))
+      if (
+        !line.includes(YA_ASK_MARKER) &&
+        !line.includes(YA_DONE_MARKER) &&
+        !line.includes('"USER_INPUT"')
+      )
         continue;
       const record = parseAntigravityLogRecord(line);
       if ("unknown" in record) continue;
@@ -43,6 +51,7 @@ const previews = createTailPointQuery<QuestionSummary>({
           id: antigravityStepMessageId(conversationId, record.step, "text"),
           timestamp: record.createdAt,
           questions: parseYaAskBlocks(record.content),
+          done: parseYaDoneBlocks(record.content),
         });
     }
     return scan.result(startOmitted);

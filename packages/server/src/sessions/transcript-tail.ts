@@ -144,7 +144,7 @@ export async function readTranscriptTail(
   filePath: string,
   size: number,
   maxBytes: number,
-  needle?: string,
+  needle?: string | readonly string[],
 ): Promise<TranscriptTail> {
   const start = Math.max(0, size - maxBytes);
   const file = await open(filePath, "r");
@@ -162,8 +162,11 @@ export async function readTranscriptTail(
       offset += bytesRead;
     }
     const tail = buffer.subarray(0, offset);
-    if (needle && !tail.includes(needle))
-      return { lines: [], startOmitted: start > 0 };
+    if (needle !== undefined) {
+      const needles = typeof needle === "string" ? [needle] : needle;
+      if (needles.length > 0 && !needles.some((part) => tail.includes(part)))
+        return { lines: [], startOmitted: start > 0 };
+    }
     const lines = tail.toString("utf8").split("\n");
     // A tail that starts mid-file opens mid-line.
     if (start > 0) lines.shift();
