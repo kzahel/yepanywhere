@@ -169,7 +169,7 @@ describe("issue reference extraction", () => {
       visibleMessageText({
         uuid: "one",
         type: "user",
-        content: "# AGENTS.md instructions ABC-123",
+        content: "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nABC-123",
       }),
     ).toBeNull();
   });

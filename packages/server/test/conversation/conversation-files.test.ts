@@ -1,9 +1,12 @@
 import {
   appendFile,
+  lstat,
   mkdtemp,
   readFile,
+  rename,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -432,8 +435,12 @@ it("removes copies whose transcript is gone or that nobody asks for", async () =
   await refreshed(files);
   const note = join(dir, "conversations", "notes.md");
   await writeFile(note, "Someone's own note\n");
-  await writeFile(`${copy}.part`, "left by a server that stopped");
+  // Left by a server that stopped, beside a file that is not ours.
+  await writeFile(`${copy}.part`, await readFile(copy));
+  const notes = join(dir, "conversations", "notes.md.part");
+  await writeFile(notes, "someone's notes");
   await files.sweep();
+  expect(await readFile(notes, "utf8")).toBe("someone's notes");
   await stat(copy);
   await stat(note);
   await expect(stat(`${copy}.part`)).rejects.toThrow("ENOENT");
@@ -467,6 +474,46 @@ it("leaves the earlier copy whole until the new one is", async () => {
   const state = await refreshed(files);
   expect(state.complete).toBe(true);
   expect(await body(state)).toContain("Second");
+});
+
+it("never writes through a link put in the copy's place", async () => {
+  await writeFile(path, prose("first"));
+  const files = filesOf();
+  const { path: copy } = await refreshed(files);
+  const elsewhere = join(dir, "elsewhere.md");
+  const { atime, mtime } = await stat(copy);
+  await rename(copy, elsewhere);
+  await utimes(elsewhere, atime, mtime);
+  await symlink(elsewhere, copy);
+  const before = await readFile(elsewhere, "utf8");
+
+  await appendFile(path, prose("second"));
+  const state = await refreshed(files);
+  expect(await body(state)).toContain("second");
+  expect((await lstat(copy)).isSymbolicLink()).toBe(false);
+  expect(await readFile(elsewhere, "utf8")).toBe(before);
+});
+
+it("names a file for any session id", async () => {
+  await writeFile(path, prose("hello"));
+  const files = filesOf();
+  const state = await files.refresh("*".repeat(256), 10_000);
+  expect(await readFile(state!.path, "utf8")).toContain("hello");
+  expect(files.pathOf("a*b")).toBe(join(dir, "conversations", "a%2Ab.md"));
+});
+
+it("keeps what a user wrote about AGENTS.md, and drops the file itself", async () => {
+  await writeFile(
+    path,
+    row("user", "# AGENTS.md instructions are too long. Shorten them.") +
+      row(
+        "user",
+        "# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nBe brief",
+      ),
+  );
+  const text = await body(await refreshed(filesOf()));
+  expect(text).toContain("are too long");
+  expect(text).not.toContain("Be brief");
 });
 
 it("says a copy is behind while its turn has not come", async () => {

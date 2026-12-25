@@ -12,4 +12,9 @@ Search does not use it because the text already indexed would lack them: it
 needs a new index version and a rebuild for Claude transcripts, and a check
 that opening such a match lands on the message.
 
+Neither reader returns a prompt saved only as `queue-operation` records with no
+attachment, which the conversation view does show. Current Claude always writes
+the attachment (936 of 936 such prompts in the 174 newest transcripts here), so
+this matters only for old ones.
+
 Found 2026-12-25 while adding the scope read.

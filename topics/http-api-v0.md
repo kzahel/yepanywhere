@@ -400,9 +400,10 @@ is, so the reader opens or searches the parts it wants, and nothing long is sent
   still appear, and so can the reply to it. An error the harness reports as a
   reply stays, because it says why a session stopped. A message that is only an
   image has no text.
-- Claude, Codex and Pi sessions have a file. For another harness, or on a host
-  whose disk the caller cannot read, use `/conversation`. `conversationFile` is
-  null there, and also when the file could not be written, which the server logs.
+- Claude, Codex and Pi sessions have a file. `conversationFile` is null for
+  another harness, and when the file could not be written, which the server logs.
+  The path is on the server's own disk. A caller that cannot read that disk uses
+  `/conversation`, as for another harness.
 - A call waits at most 3.5 seconds and then answers `complete: false` with the
   copy there is; the writing goes on. Two files are written at a time and others
   wait. Later calls add what the transcript gained. The copy is made again after

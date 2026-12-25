@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import {
   type FileHandle,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -128,8 +130,13 @@ class ConversationFile {
 
   /** Someone else changed or removed the file. */
   async isStale(): Promise<boolean> {
-    const stats = await stat(this.path).catch(() => undefined);
-    return stats?.size !== this.bytes || stats.mtimeMs !== this.modifiedMs;
+    // Not through a link, which could lead the next write to another file.
+    const stats = await lstat(this.path).catch(() => undefined);
+    return (
+      !stats?.isFile() ||
+      stats.size !== this.bytes ||
+      stats.mtimeMs !== this.modifiedMs
+    );
   }
 
   state(): ConversationFileState | undefined {
@@ -338,7 +345,10 @@ export class ConversationFiles {
 
   /** Where the file is or will be. */
   pathOf(sessionId: string): string {
-    return join(this.dir, `${encodeURIComponent(sessionId)}.md`);
+    const name = encodeURIComponent(sessionId).replaceAll("*", "%2A");
+    // Longer than a file name may be, once the endings are added.
+    const fits = name.length <= 200;
+    return join(this.dir, `${fits ? name : sha256(name)}.md`);
   }
 
   /** Brings files up to date in the background, for a reader told of them. */
@@ -459,7 +469,7 @@ export class ConversationFiles {
       const copy = name.endsWith(PART) ? path.slice(0, -PART.length) : path;
       if (!copy.endsWith(".md")) continue;
       // A part nobody is writing was left by a server that stopped.
-      if (copy === path && (await isWanted(path))) continue;
+      if (await isWanted(path, copy !== path)) continue;
       const writing = [...this.active.keys()].some(
         (id) => this.pathOf(id) === copy,
       );
@@ -468,14 +478,19 @@ export class ConversationFiles {
   }
 }
 
-async function isWanted(path: string): Promise<boolean> {
+const sha256 = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
+
+/** Whether to keep a file: a current copy, or one YA did not make. */
+async function isWanted(path: string, isPart: boolean): Promise<boolean> {
   const file = await open(path, "r").catch(() => undefined);
   if (!file) return true;
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(8192), 0, 8192);
     const label = buffer.toString("utf8", 0, bytesRead).split("\n")[1];
     // Not a copy YA made, so not one to remove.
-    if (!label?.startsWith(TRANSCRIPT_LABEL)) return true;
+    if (!label?.startsWith(TRANSCRIPT_LABEL)) return !isPart || bytesRead > 0;
+    if (isPart) return false;
     const kept = await stat(label.slice(TRANSCRIPT_LABEL.length)).then(
       () => true,
       (error: NodeJS.ErrnoException) => error.code !== "ENOENT",

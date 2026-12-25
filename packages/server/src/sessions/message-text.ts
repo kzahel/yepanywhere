@@ -46,7 +46,7 @@ export function visibleMessageText(message: {
   if (
     !text ||
     (message.type === "user" &&
-      /^(?:# AGENTS\.md instructions|<environment_context>|<INSTRUCTIONS>)/.test(
+      /^(?:# AGENTS\.md instructions[^\n]*\s+<INSTRUCTIONS>|<environment_context>|<INSTRUCTIONS>)/.test(
         text.trim(),
       ))
   )
