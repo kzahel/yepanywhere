@@ -138,6 +138,8 @@ export interface UserMessage {
    * clear all delivered queued chips by identity, not by re-matching turn text.
    */
   tempIds?: string[];
+  /** YA-internal: the project boss note this text carries, until it is read. */
+  heldNote?: string;
   /** YA-internal submission timing and delivery-intent metadata. */
   metadata?: UserMessageMetadata;
   /**

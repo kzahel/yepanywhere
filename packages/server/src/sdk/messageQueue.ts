@@ -129,6 +129,8 @@ export function concatUserMessages(
     .map((msg) => msg.tempId)
     .filter((id): id is string => Boolean(id));
   if (tempIds.length) combined.tempIds = tempIds;
+  const heldNote = messages.find((message) => message.heldNote)?.heldNote;
+  if (heldNote) combined.heldNote = heldNote;
   const priority = mostUrgentPriority(messages);
   if (priority) combined.priority = priority;
   if (

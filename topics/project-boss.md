@@ -47,14 +47,18 @@ be installed.
 
 - What the boss is owed is stored, and goes ahead of the session's **next user
   message**, in a `<ya-boss>` block the transcript folds under that message.
+  A message the user starts with that same block is folded too.
   Adding or removing a session therefore never wakes the boss or spends a turn.
   Opposite changes made before then cancel out.
 - Making a session boss from its menu is the exception: it sends that session a
   short message right away, queued if it is working, so the prompt goes too. If
   that message cannot be delivered the prompt stays owed. Stopping the boss
-  before it reads that message takes the message back.
-- A note put on a message that is then cancelled or refused before the provider
-  reads it is owed again.
+  takes that message back while it still waits in YA's queue.
+- **A note stays owed until the provider reads the message that carries it.** If
+  that message is cancelled, refused or lost with its process or the server, the
+  note goes with a later one. Each session has at most one unread note, so notes
+  are read in order. After a server restart a note can arrive twice, never zero
+  times.
 - After a compaction the boss prompt and the current roster are owed again.
 - The block is not added to hidden or automatic messages, to messages sent
   through the API (whose receipts promise exact text), or to a message that
@@ -90,7 +94,8 @@ reported its commands; a session's first message goes out before that, so there
   metadata, read by the partial index of migration 049.
 - Rules and prompts: `packages/server/src/services/ProjectBossService.ts`,
   connected in `project-boss-runtime.ts`. `Supervisor.sessionInput` calls it
-  for each message on its way to a provider and after each compaction.
+  for each message on its way to a provider and after each compaction, and
+  `Process` reports when the provider reads or loses a message's `heldNote`.
 - Shared types, default prompts and the block format:
   `packages/shared/src/projectBoss.ts`.
 - API: `GET /api/project-bosses`; `PUT` and `DELETE

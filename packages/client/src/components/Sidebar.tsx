@@ -216,9 +216,11 @@ export function Sidebar({
   } = useSidebarSessionRecords();
 
   const { bosses } = useProjectBosses();
+  // Keyed by the ids: a change to who is under a boss reorders nothing here.
+  const bossIds = bosses.map(({ sessionId }) => sessionId).join(" ");
   const bossSessionIds = useMemo(
-    () => new Set(bosses.map(({ sessionId }) => sessionId)),
-    [bosses],
+    () => new Set(bossIds ? bossIds.split(" ") : []),
+    [bossIds],
   );
 
   // A limited user sees only their own sessions; grouping them under their
@@ -230,6 +232,19 @@ export function Sidebar({
     sidebarCategoriesSupported && !isLimitedUser,
     bossSessionIds,
   );
+
+  // A boss is listed however far back its row is.
+  const bossRowMissing = orderedSessions.bosses.length < bossSessionIds.size;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: New records without the row ask for the page after them.
+  useEffect(() => {
+    if (bossRowMissing && hasMoreCategorizedSessions)
+      void loadMoreCategorizedSessions();
+  }, [
+    bossRowMissing,
+    hasMoreCategorizedSessions,
+    loadMoreCategorizedSessions,
+    categorizedSessionRecords,
+  ]);
 
   const hasNewSessionDraft = useNewSessionDraft();
 

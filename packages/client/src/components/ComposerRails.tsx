@@ -60,10 +60,15 @@ function SessionRails(props: ComposerRailsProps) {
       isBoss
         ? {
             members: members.filter((member) => member.projectId === projectId),
-            removed: new Set(removed),
+            elsewhere: new Set([
+              ...(removed ?? []),
+              ...[...members, ...bosses]
+                .filter((entry) => entry.projectId !== projectId)
+                .map(({ sessionId }) => sessionId),
+            ]),
           }
         : undefined,
-    [isBoss, members, projectId, removed],
+    [bosses, isBoss, members, projectId, removed],
   );
   const { groups, runningChildren } = useSessionSubagents({
     underBoss,

@@ -28,6 +28,8 @@ export interface ProjectBossPending {
   ended?: true;
   joined?: string[];
   left?: string[];
+  /** What a message already carries that the provider has not read yet. */
+  sent?: Omit<ProjectBossPending, "sent">;
 }
 
 export const PROJECT_BOSS_PROMPT_KEYS = [
@@ -97,6 +99,8 @@ export interface ProjectBossRoster {
   members: ProjectBossMember[];
   /** Sessions a boss created that the user took off its roster. */
   removed?: string[];
+  /** Orders the server's answers; a lower one shows an older state. */
+  asOf: number;
 }
 
 const OPEN = "<ya-boss>";

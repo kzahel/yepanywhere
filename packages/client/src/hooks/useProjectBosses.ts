@@ -29,8 +29,8 @@ const REVALIDATE_EVENTS = [
 ] as const;
 
 /**
- * A changed relation alters the roster; so do a new title or an archive of a
- * session on it, and a restored session, which may return to it.
+ * A changed relation alters the roster, and so can any archive or restore. A
+ * new title does for a session on it.
  */
 function changesRoster(
   { eventType, data }: RetainedClientQueryEvent,
@@ -38,9 +38,11 @@ function changesRoster(
 ) {
   if (eventType !== "session-metadata-changed") return true;
   const event = data as SessionMetadataChangedEvent;
-  if (event.projectBoss !== undefined || event.archived === false) return true;
-  if (event.title === undefined && event.archived === undefined) return false;
-  return [...(roster?.bosses ?? []), ...(roster?.members ?? [])].some(
+  if (event.projectBoss !== undefined || event.archived !== undefined)
+    return true;
+  if (event.title === undefined) return false;
+  if (!roster) return true;
+  return [...roster.bosses, ...roster.members].some(
     ({ sessionId }) => sessionId === event.sessionId,
   );
 }

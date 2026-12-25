@@ -16,39 +16,37 @@ vi.mock("../sourceRuntime", () => ({
 }));
 
 const source = createClientSummaryHostSourceKey("boss-query");
-const empty: ProjectBossRoster = { enabled: true, bosses: [], members: [] };
+const empty: ProjectBossRoster = {
+  enabled: true,
+  bosses: [],
+  members: [],
+  asOf: 2,
+};
 const withWorker: ProjectBossRoster = {
   ...empty,
+  asOf: 1,
   members: [{ sessionId: "worker", projectId: "p" as never }],
 };
 
 it("ignores a change's reply that arrives after a later change's", async () => {
-  vi.useFakeTimers({ now: 1000 });
-  try {
-    let answerAdd!: (roster: ProjectBossRoster) => void;
-    fetch.mockReturnValueOnce(
-      new Promise((resolve) => {
-        answerAdd = resolve;
-      }),
-    );
-    const add = addToProjectBoss(source, "worker", "p");
-    vi.setSystemTime(2000);
-    fetch.mockResolvedValueOnce(empty);
-    await endProjectBossPart(source, "worker");
-    vi.setSystemTime(3000);
-    answerAdd(withWorker);
-    await add;
-    expect(getProjectBossRoster(source)).toEqual(empty);
-  } finally {
-    vi.useRealTimers();
-  }
+  let answerAdd!: (roster: ProjectBossRoster) => void;
+  fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answerAdd = resolve;
+    }),
+  );
+  const add = addToProjectBoss(source, "worker", "p");
+  fetch.mockResolvedValueOnce(empty);
+  await endProjectBossPart(source, "worker");
+  answerAdd(withWorker);
+  await add;
+  expect(getProjectBossRoster(source)).toEqual(empty);
 });
 
 it("keeps the same roster object for an equal reply", () => {
   const kept = getProjectBossRoster(source);
-  applyProjectBosses(structuredClone(empty), {
+  applyProjectBosses({ ...structuredClone(empty), asOf: 9 }, {
     sourceKey: source,
-    requestStartedAt: 5000,
   } as never);
   expect(getProjectBossRoster(source)).toBe(kept);
 });

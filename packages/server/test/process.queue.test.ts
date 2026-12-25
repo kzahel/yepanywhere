@@ -9,9 +9,10 @@ import {
 import type { SDKMessage, UrlProjectId } from "./process.test-support.js";
 
 describe("MessageQueue", () => {
-  it("reports prepared input the provider will never read", async () => {
+  it("reports whether the provider read a note put on its input", async () => {
     const controlled = createControllableIterator();
-    const dropped: string[] = [];
+    const queue = new MessageQueue();
+    const settled: string[] = [];
     let release!: () => void;
     const changing = new Promise<void>((done) => {
       release = done;
@@ -21,19 +22,20 @@ describe("MessageQueue", () => {
       projectId: "proj-1" as UrlProjectId,
       sessionId: "receiver",
       provider: "claude",
-      queue: new MessageQueue(),
+      queue,
       prepareInputFn: (_id, message) => ({
         ...message,
-        text: `note: ${message.text}`,
+        heldNote: `note ${message.text}`,
       }),
-      inputDroppedFn: (_id, { text }) => dropped.push(text),
+      noteSettledFn: (_id, note, read) =>
+        settled.push(`${note} ${read ? "read" : "lost"}`),
       setModelFn: () => changing,
       setEffortFn: async () => {},
     });
     try {
       process.queueMessage({ text: "a", tempId: "a" });
       expect(process.cancelUnconfirmedSteerMessage("a")).toBe(true);
-      expect(dropped).toEqual(["note: a"]);
+      expect(settled).toEqual(["note a lost"]);
 
       const change = process.setModelAndEffort({
         model: "m",
@@ -48,9 +50,23 @@ describe("MessageQueue", () => {
       expect(process.steerPatientDeferredMessagesThrough("c").success).toBe(
         false,
       );
-      expect(dropped).toEqual(["note: a", "note: b", "note: c"]);
+      expect(settled.splice(0)).toEqual([
+        "note a lost",
+        "note b lost",
+        "note c lost",
+      ]);
       release();
       await change;
+      process.cancelDeferredMessage("b");
+      process.cancelDeferredMessage("c");
+
+      process.queueMessage({ text: "d" });
+      await queue[Symbol.asyncIterator]().next();
+      expect(settled.splice(0)).toEqual(["note d read"]);
+      process.queueMessage({ text: "e" });
+      controlled.finish();
+      await process.abort();
+      expect(settled).toEqual(["note e lost"]);
     } finally {
       release();
       controlled.finish();

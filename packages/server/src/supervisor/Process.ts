@@ -516,8 +516,8 @@ export interface ProcessConstructorOptions extends ProcessOptions {
     message: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
   ) => UserMessage;
-  /** A prepared message was refused or cancelled before the provider. */
-  inputDroppedFn?: (sessionId: string, message: UserMessage) => void;
+  /** The provider read a message's `heldNote`, or never will. */
+  noteSettledFn?: (sessionId: string, note: string, read: boolean) => void;
   onCommandsObserved?: (
     sessionId: string,
     commands: SlashCommand[],
@@ -695,7 +695,9 @@ export class Process {
   /** How the user last chose to send while a turn was running. */
   private _lastBusySendAction: BusyComposerDefaultAction | undefined;
   private prepareInputFn: ProcessConstructorOptions["prepareInputFn"];
-  private inputDroppedFn: ProcessConstructorOptions["inputDroppedFn"];
+  private noteSettledFn: ProcessConstructorOptions["noteSettledFn"];
+  /** Carried by an input the provider has not read. */
+  private heldNote: string | undefined;
   private appendConversationContextFn: ProcessConstructorOptions["appendConversationContextFn"];
   private readonly mcpAppRequestFn: ProcessConstructorOptions["mcpAppRequestFn"];
 
@@ -907,7 +909,7 @@ export class Process {
     this.steerFn = options.steerFn ?? null;
     this.steerUsesMessageQueue = options.steerUsesMessageQueue ?? false;
     this.prepareInputFn = options.prepareInputFn;
-    this.inputDroppedFn = options.inputDroppedFn;
+    this.noteSettledFn = options.noteSettledFn;
     this.appendConversationContextFn = options.appendConversationContextFn;
     this.mcpAppRequestFn = options.mcpAppRequestFn;
     this.supportedModelsFn = options.supportedModelsFn ?? null;
@@ -980,6 +982,7 @@ export class Process {
 
     this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
       (messages) => {
+        for (const message of messages) this.settleNote(message, true);
         const compact = this.queuedCompaction;
         if (
           compact?.fallback &&
@@ -2434,6 +2437,7 @@ export class Process {
     this.completionEmitted = true;
     this.unsubscribeMessageQueueYielded?.();
     this.unsubscribeMessageQueueYielded = undefined;
+    this.settleNote({ text: "", heldNote: this.heldNote }, false);
     this.emit({ type: "complete" });
   }
 
@@ -2508,6 +2512,7 @@ export class Process {
     this.resolvePendingToolApprovals(`Process terminated: ${reason}`);
 
     this.setState({ type: "terminated", reason, error });
+    this.settleNote({ text: "", heldNote: this.heldNote }, false);
     this.failQueuedCompaction(
       "Provider ended before queued compaction completed",
     );
@@ -3204,7 +3209,15 @@ export class Process {
     const expanded = expandSlashCommandEmulation(message, commands);
     // Input about to be refused must not use up what the session is owed.
     if (!this.prepareInputFn || this.inputRejectionError()) return expanded;
-    return this.prepareInputFn(this._sessionId, expanded, commands);
+    const prepared = this.prepareInputFn(this._sessionId, expanded, commands);
+    if (prepared.heldNote) this.heldNote = prepared.heldNote;
+    return prepared;
+  }
+
+  private settleNote({ heldNote }: UserMessage, read: boolean): void {
+    if (!heldNote) return;
+    if (this.heldNote === heldNote) this.heldNote = undefined;
+    this.noteSettledFn?.(this._sessionId, heldNote, read);
   }
 
   /**
@@ -3361,7 +3374,7 @@ export class Process {
     const inputError =
       this.inputRejectionError() ?? this.configurationHold.reason;
     if (inputError) {
-      this.inputDroppedFn?.(this._sessionId, providerMessage);
+      this.settleNote(providerMessage, false);
       return { success: false, error: inputError };
     }
 
@@ -3441,6 +3454,7 @@ export class Process {
           if (!steered) {
             this.messageQueue.push(messageWithUuid);
           } else if (!this.steerUsesMessageQueue) {
+            this.settleNote(messageWithUuid, true);
             this.emitNonHumanUserTurn(messageWithUuid, uuid);
           }
         })
@@ -3467,6 +3481,9 @@ export class Process {
     }
     // Pass message with UUID so SDK uses the same UUID we emitted via SSE
     const position = this.messageQueue.push(messageWithUuid);
+    // A queue that cannot say when it is read counts as read.
+    if (!this.messageQueue.subscribeYielded)
+      this.settleNote(messageWithUuid, true);
     this.recordApiInput(messageWithUuid, uuid);
     return { success: true, position };
   }
@@ -3932,6 +3949,7 @@ export class Process {
     if (this.queuedCompaction?.entry === entry) return false;
     const [removed] = this.deferredQueue.splice(index, 1);
     if (removed) {
+      this.settleNote(removed.message, false);
       this.deletePersistedPatientDeferredEntries([removed], "cancelled");
     }
     this.emitDeferredQueueChange("cancelled", tempId);
@@ -3949,8 +3967,7 @@ export class Process {
   cancelUnconfirmedSteerMessage(tempId: string): boolean {
     const removed = this.messageQueue.removeByTempId(tempId);
     if (!removed.length) return false;
-    for (const message of removed)
-      this.inputDroppedFn?.(this._sessionId, message);
+    for (const message of removed) this.settleNote(message, false);
     for (const id of removed.flatMap(apiInputIds)) {
       this.acceptedApiInputs.delete(id);
       for (const listener of Array.from(this.apiInputCancelled)) {
@@ -5826,7 +5843,7 @@ export class Process {
       if (!result.success) {
         error = result.error;
         for (const { providerTurn } of turns.slice(index + 1))
-          this.inputDroppedFn?.(this._sessionId, providerTurn);
+          this.settleNote(providerTurn, false);
         break;
       }
       const sentEntries = new Set(turn.entries);

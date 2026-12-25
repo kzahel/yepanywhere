@@ -49,10 +49,10 @@ export interface SessionSubagentsOptions {
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
   processId: ChildProcessId;
-  /** For a boss session, its roster and what the user took off it. */
+  /** For a boss session, its roster and what the user took from it. */
   underBoss?: {
     members: readonly ProjectBossMember[];
-    removed: ReadonlySet<string>;
+    elsewhere: ReadonlySet<string>;
   };
   /** The session stream is open. */
   streamConnected: boolean;
@@ -337,8 +337,8 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     }
     const recordsById = new Map(records.map((record) => [record.id, record]));
     const ids = new Set([...recordsById.keys(), ...relationshipIds]);
-    // A boss created these, but the user took them off its roster.
-    for (const id of underBoss?.removed ?? []) ids.delete(id);
+    // The boss created these, but the user gave them another part or none.
+    for (const id of underBoss?.elsewhere ?? []) ids.delete(id);
     return { recordsById, ids };
   }, [isLimited, records, relationshipIds, underBoss]);
 

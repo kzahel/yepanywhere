@@ -22,7 +22,11 @@ let dir: string;
 let metadata: SessionMetadataService;
 let settings: ProjectBossSettings;
 let created: Record<string, string[]>;
-let delivered: Array<{ sessionId: string; message: UserMessage }>;
+let delivered: Array<{
+  sessionId: string;
+  message: UserMessage;
+  wanted: () => boolean;
+}>;
 let cancelled: string[];
 let bosses: ProjectBossService;
 
@@ -40,8 +44,8 @@ function connect(): ProjectBossService {
         ? undefined
         : { projectId: projectOf(id), provider: "claude", title: `T-${id}` },
     liveState: (id) => (id === "live" ? "working" : undefined),
-    deliver: async (sessionId, message) => {
-      delivered.push({ sessionId, message });
+    deliver: async (sessionId, message, wanted) => {
+      delivered.push({ sessionId, message, wanted });
       return { accepted: true };
     },
     cancel: (_sessionId, tempId) => {
@@ -50,8 +54,18 @@ function connect(): ProjectBossService {
   });
 }
 
-/** What the session's provider would be sent. */
+/** What the session's provider reads. */
 function send(
+  sessionId: string,
+  text: string,
+  extra: Partial<UserMessage> = {},
+) {
+  const message = prepare(sessionId, text, extra);
+  if (message.heldNote) bosses.noteSettled(sessionId, message.heldNote, true);
+  return message.text;
+}
+
+function prepare(
   sessionId: string,
   text: string,
   extra: Partial<UserMessage> = {},
@@ -61,8 +75,11 @@ function send(
     projectOf(sessionId),
     { text, ...extra },
     [],
-  ).text;
+  );
 }
+
+const lose = (sessionId: string, { heldNote }: UserMessage) =>
+  bosses.noteSettled(sessionId, heldNote!, false);
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "project-boss-"));
@@ -223,7 +240,7 @@ it("does nothing while turned off", async () => {
   settings = { enabled: false };
   expect(send("boss", "hi")).toBe("hi");
   expect(send("b", "/boss")).toBe("/boss");
-  expect(await bosses.roster()).toEqual({
+  expect(await bosses.roster()).toMatchObject({
     enabled: false,
     bosses: [],
     members: [],
@@ -231,17 +248,19 @@ it("does nothing while turned off", async () => {
   await expect(bosses.makeBoss("b")).rejects.toMatchObject({ status: 403 });
 });
 
-it("owes a note again when the message that carried it is never sent", async () => {
+it("owes a note again when the message that carried it is never read", async () => {
   await bosses.makeBoss("boss");
-  bosses.inputDropped("boss", send("boss", "never mind"));
+  lose("boss", prepare("boss", "never mind"));
   expect(send("boss", "hello")).toContain("You are the boss session");
 
   await bosses.addMember("a", project);
   await bosses.addMember("b", project);
-  const dropped = send("boss", "never mind");
+  const unread = prepare("boss", "never mind");
   await bosses.end("b");
   await bosses.addMember("c", project);
-  bosses.inputDropped("boss", dropped);
+  // Later news waits its turn behind the note not yet read.
+  expect(send("boss", "and this")).toBe("and this");
+  lose("boss", unread);
   const { note } = splitProjectBossNote(send("boss", "hello"));
   expect(note).toContain("session a");
   expect(note).toContain("session c");
@@ -250,14 +269,53 @@ it("owes a note again when the message that carried it is never sent", async () 
   expect(send("boss", "hello")).toBe("hello");
 });
 
+it("owes an unread note again after the server restarts", async () => {
+  await bosses.makeBoss("boss");
+  const unread = prepare("boss", "hello");
+  bosses = connect();
+  // Moved to a new process, the message gets one note, not two.
+  const again = prepare("boss", unread.text, { heldNote: unread.heldNote });
+  expect(again.text.match(/<ya-boss>/g)).toHaveLength(1);
+  expect(splitProjectBossNote(again.text).text).toBe("hello");
+  bosses.noteSettled("boss", again.heldNote!, true);
+  expect(send("boss", "next")).toBe("next");
+});
+
+it("keeps a note on a message an interrupt sends again", async () => {
+  await bosses.makeBoss("boss");
+  const unread = prepare("boss", "hello");
+  expect(prepare("boss", unread.text, { heldNote: unread.heldNote })).toEqual(
+    unread,
+  );
+});
+
 it("starts a boss once, and takes back a start it has not read", async () => {
   await Promise.all([bosses.makeBoss("boss"), bosses.makeBoss("boss")]);
   expect(delivered).toHaveLength(1);
-  const start = send("boss", delivered[0]!.message.text);
+  const start = prepare("boss", delivered[0]!.message.text);
   await bosses.end("boss");
   expect(cancelled).toEqual([delivered[0]!.message.tempId]);
-  bosses.inputDropped("boss", start);
+  expect(delivered[0]!.wanted()).toBe(false);
+  lose("boss", start);
   expect(send("boss", "hello")).toBe("hello");
+});
+
+it("says only that it is over, once stopped", async () => {
+  await bosses.makeBoss("boss");
+  send("boss", "hi");
+  await bosses.addMember("a", project);
+  const joined = prepare("boss", "never mind");
+  await bosses.end("boss");
+  lose("boss", joined);
+  const { note } = splitProjectBossNote(send("boss", "hi"));
+  expect(note).toContain("no longer the boss session");
+  expect(note).not.toContain("session a");
+
+  // Asked again with /boss, a boss was already told, so stopping is news.
+  send("again", "/boss");
+  lose("again", prepare("again", "/boss"));
+  await bosses.end("again");
+  expect(send("again", "hi")).toContain("no longer the boss session");
 });
 
 it("tells only the last of two bosses asked for the same session", async () => {
@@ -285,6 +343,19 @@ it("keeps an archived boss's created sessions for the next boss", async () => {
     "worker",
   ]);
   expect(send("second", "hi")).toContain("session worker");
+});
+
+it("counts an archived boss's sessions while they or it are archived", async () => {
+  created = { boss: ["worker", "other"] };
+  await bosses.makeBoss("boss");
+  await metadata.updateMetadata("boss", { archived: true });
+  await bosses.end("other");
+  await metadata.updateMetadata("worker", { archived: true });
+  await bosses.makeBoss("second");
+  await metadata.updateMetadata("worker", { archived: false });
+  expect((await bosses.roster()).members.map((m) => m.sessionId)).toEqual([
+    "worker",
+  ]);
 });
 
 it("still says it is over when stopped after a compaction", async () => {

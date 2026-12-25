@@ -10,6 +10,7 @@ import {
   type ProjectBossRoster,
   type ProjectBossSettings,
   type SlashCommand,
+  splitProjectBossNote,
   type UrlProjectId,
   wrapProjectBossNote,
 } from "@yep-anywhere/shared";
@@ -28,8 +29,6 @@ const MAX_LISTED_SESSIONS = 60;
 const MAX_LISTED_TITLE = 120;
 /** What a session made boss from its menu, or by a bare `/boss`, is asked. */
 const START_TEXT = "Start as this project's boss session.";
-/** How many sent notes per session can still come back unread. */
-const MAX_SENT_NOTES = 8;
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
@@ -53,8 +52,10 @@ export interface ProjectBossServiceDeps {
   deliver(
     sessionId: string,
     message: UserMessage,
+    /** Asked last thing before the message is queued. */
+    wanted: () => boolean,
   ): Promise<SessionWakeDeliveryResult>;
-  /** Takes back a delivered message its provider has not read yet. */
+  /** Takes back a delivered message that still waits in YA's queue. */
   cancel(sessionId: string, tempId: string): void;
 }
 
@@ -77,11 +78,9 @@ export class ProjectBossService {
   private readonly facts = new Map<string, BossSessionFacts>();
   /** The message each menu-made boss was started with, to take it back. */
   private readonly starts = new Map<string, string>();
-  /** Notes put on messages, so one that is never sent is owed again. */
-  private readonly sent = new Map<
-    string,
-    { note: string; pending: ProjectBossPending }[]
-  >();
+  /** The one note per session on a message its provider has not read. */
+  private readonly held = new Map<string, string>();
+  private lastRead = 0;
 
   constructor(private readonly deps: ProjectBossServiceDeps) {}
 
@@ -100,29 +99,29 @@ export class ProjectBossService {
     const members = new Map<string, UrlProjectId>();
     const claimed = new Set<string>();
     const removed: string[] = [];
-    // An archived boss still brings the project the sessions it created.
-    const creators: [string, UrlProjectId][] = [];
+    // Created by a project's boss, which counts even while it is archived.
+    const created = new Map<string, UrlProjectId>();
     for (const sessionId of this.deps.metadata.getProjectBossSessionIds()) {
       const metadata = this.deps.metadata.getMetadata(sessionId);
       const relation = metadata?.projectBoss;
       if (!relation) continue;
       claimed.add(sessionId);
       if (relation.role === "boss")
-        creators.push([sessionId, relation.projectId]);
+        for (const child of this.deps.createdSessions(sessionId))
+          created.set(child, relation.projectId);
       if (relation.role === "removed") removed.push(sessionId);
       if (metadata.isArchived) continue;
       if (relation.role === "boss") bosses.set(relation.projectId, sessionId);
       else if (relation.role === "member")
         members.set(sessionId, relation.projectId);
     }
-    for (const [creatorId, projectId] of creators)
-      for (const child of this.deps.createdSessions(creatorId))
-        if (
-          !claimed.has(child) &&
-          !this.deps.metadata.getMetadata(child)?.isArchived
-        )
-          members.set(child, projectId);
-    return { bosses, members, removed };
+    for (const [child, projectId] of created)
+      if (
+        !claimed.has(child) &&
+        !this.deps.metadata.getMetadata(child)?.isArchived
+      )
+        members.set(child, projectId);
+    return { bosses, members, removed, created };
   }
 
   /** The session's facts, once it is known that its part may change. */
@@ -154,7 +153,9 @@ export class ProjectBossService {
   }
 
   async roster(): Promise<ProjectBossRoster> {
-    if (!this.enabled) return { enabled: false, bosses: [], members: [] };
+    this.lastRead = Math.max(this.lastRead + 1, Date.now());
+    const asOf = this.lastRead;
+    if (!this.enabled) return { enabled: false, bosses: [], members: [], asOf };
     const { bosses, members, removed } = this.relations();
     await Promise.all(
       [...bosses.values(), ...members.keys()]
@@ -177,6 +178,7 @@ export class ProjectBossService {
         }),
       ),
       removed,
+      asOf,
     };
   }
 
@@ -191,29 +193,35 @@ export class ProjectBossService {
     await this.recordBoss(sessionId, facts.projectId);
     const tempId = `project-boss-${randomUUID()}`;
     this.starts.set(sessionId, tempId);
+    const wanted = () =>
+      this.enabled &&
+      this.isBoss(sessionId) &&
+      this.starts.get(sessionId) === tempId;
     // The boss prompt stays owed if this fails, and goes with whatever
     // message the session gets next.
     const result = await this.deps
-      .deliver(sessionId, {
-        text: START_TEXT,
-        tempId,
-        metadata: {
-          deliveryIntent: "deferred",
-          origin: "user",
-          serverReceivedAt: new Date().toISOString(),
+      .deliver(
+        sessionId,
+        {
+          text: START_TEXT,
+          tempId,
+          metadata: {
+            deliveryIntent: "deferred",
+            origin: "user",
+            serverReceivedAt: new Date().toISOString(),
+          },
         },
-      })
+        wanted,
+      )
       .catch((error: unknown) => ({
         accepted: false as const,
         error: error instanceof Error ? error.message : String(error),
       }));
-    if (!result.accepted)
+    if (!result.accepted && wanted())
       getLogger().warn(
         { sessionId, reason: result.error },
         "PROJECT_BOSS: start message was not delivered; it goes with the next one",
       );
-    // Stopped while the message was on its way.
-    else if (!this.isBoss(sessionId)) this.deps.cancel(sessionId, tempId);
   }
 
   private isBoss(sessionId: string): boolean {
@@ -231,14 +239,11 @@ export class ProjectBossService {
     projectId: UrlProjectId,
     except?: string,
   ): Promise<void>[] {
-    const { members } = this.relations();
     return this.deps
       .createdSessions(bossId)
       .filter(
         (id) =>
-          id !== except &&
-          members.get(id) === projectId &&
-          !this.deps.metadata.getMetadata(id)?.projectBoss,
+          id !== except && !this.deps.metadata.getMetadata(id)?.projectBoss,
       )
       .map((id) => this.write(id, { role: "member", projectId }));
   }
@@ -259,8 +264,9 @@ export class ProjectBossService {
           relation.projectId === projectId
         );
       });
-    const { projectBossPending } =
-      this.deps.metadata.getMetadata(sessionId) ?? {};
+    const { start, ended, sent } = this.pending(sessionId);
+    // Told before: it is boss already, or has yet to hear that it stopped.
+    const before = this.isBoss(sessionId) || ended || sent?.ended;
     await Promise.all([
       ...former.flatMap((id) => [
         ...this.keepCreated(id, projectId, sessionId),
@@ -269,7 +275,7 @@ export class ProjectBossService {
       this.write(
         sessionId,
         { role: "boss", projectId },
-        { start: projectBossPending?.ended ? "again" : "first" },
+        { start: start ?? (before ? "again" : "first"), sent },
       ),
     ]);
   }
@@ -293,16 +299,16 @@ export class ProjectBossService {
   /** Ends whichever part this session has; every session keeps running. */
   async end(sessionId: string): Promise<void> {
     this.assertEnabled();
-    const { bosses, members } = this.relations();
-    const { projectBoss: relation, projectBossPending: owed } =
-      this.deps.metadata.getMetadata(sessionId) ?? {};
+    const { bosses, members, created } = this.relations();
+    const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     if (relation?.role === "boss") {
+      const { start: owed, sent } = this.pending(sessionId);
       const saved = Promise.all([
         ...this.keepCreated(sessionId, relation.projectId),
         this.write(
           sessionId,
           null,
-          owed?.start === "first" ? null : { ended: true },
+          owed === "first" ? { sent } : { ended: true, sent },
         ),
       ]);
       const start = this.starts.get(sessionId);
@@ -312,63 +318,60 @@ export class ProjectBossService {
     }
     const projectId = members.get(sessionId);
     if (!projectId) return;
-    const boss = bosses.get(projectId);
-    const createdByBoss =
-      boss !== undefined && this.deps.createdSessions(boss).includes(sessionId);
     await Promise.all([
       this.write(
         sessionId,
-        createdByBoss ? { role: "removed", projectId } : null,
+        created.has(sessionId) ? { role: "removed", projectId } : null,
       ),
-      this.tell(boss, "left", "joined", sessionId),
+      this.tell(bosses.get(projectId), "left", "joined", sessionId),
     ]);
   }
 
   /** The boss lost its instructions; send them again with its next message. */
   compacted(sessionId: string): void {
     if (!this.isBoss(sessionId)) return;
-    const owed = this.deps.metadata.getMetadata(sessionId)?.projectBossPending;
-    if (!owed?.start) void this.writePending(sessionId, { start: "again" });
+    const { start, sent } = this.pending(sessionId);
+    if (!start && !sent?.start)
+      void this.writePending(sessionId, { start: "again", sent });
   }
 
-  /** Owes the note again when the message that carried it is never sent. */
-  inputDropped(sessionId: string, text: string): void {
-    const notes = this.sent.get(sessionId) ?? [];
-    for (const dropped of notes.filter(({ note }) => text.includes(note))) {
-      notes.splice(notes.indexOf(dropped), 1);
-      const owed =
-        this.deps.metadata.getMetadata(sessionId)?.projectBossPending ?? {};
-      void this.writePending(
-        sessionId,
-        this.combine(sessionId, dropped.pending, owed),
-      );
-    }
+  private pending(sessionId: string): ProjectBossPending {
+    return this.deps.metadata.getMetadata(sessionId)?.projectBossPending ?? {};
   }
 
-  /** What is owed when `earlier` was never heard and `later` came after. */
-  private combine(
-    sessionId: string,
-    earlier: ProjectBossPending,
-    later: ProjectBossPending,
-  ): ProjectBossPending | null {
+  /** Forgets a note its provider read, and owes one it never will again. */
+  noteSettled(sessionId: string, note: string, read: boolean): void {
+    if (this.held.get(sessionId) !== note) return;
+    this.held.delete(sessionId);
+    const { sent: _read, ...owed } = this.pending(sessionId);
+    void this.writePending(sessionId, read ? owed : this.unsent(sessionId));
+  }
+
+  /** What is owed once the note on an unread message is lost with it. */
+  private unsent(sessionId: string): ProjectBossPending {
+    const { sent, ...owed } = this.pending(sessionId);
+    if (!sent) return owed;
     if (this.isBoss(sessionId)) {
-      if (earlier.start) return { start: earlier.start };
-      if (later.start) return { start: earlier.ended ? "again" : later.start };
-    } else if (earlier.start) {
+      const start =
+        sent.start ?? (sent.ended && owed.start ? "again" : owed.start);
+      if (start) return { start };
+    } else if (sent.start === "first") {
       // Never told it was boss, so there is nothing to take back.
-      return earlier.start === "first" ? null : { ended: true };
+      return {};
+    } else if (sent.start || sent.ended || owed.ended) {
+      return { ended: true };
     }
     const without = (list: string[] = [], other: string[] = []) =>
       list.filter((id) => !other.includes(id));
     return {
-      ended: earlier.ended ?? later.ended,
+      ended: sent.ended,
       joined: [
-        ...without(earlier.joined, later.left),
-        ...without(later.joined, earlier.left),
+        ...without(sent.joined, owed.left),
+        ...without(owed.joined, sent.left),
       ],
       left: [
-        ...without(earlier.left, later.joined),
-        ...without(later.left, earlier.joined),
+        ...without(sent.left, owed.joined),
+        ...without(owed.left, sent.joined),
       ],
     };
   }
@@ -381,9 +384,20 @@ export class ProjectBossService {
   prepareInput(
     sessionId: string,
     projectId: UrlProjectId,
-    message: UserMessage,
+    input: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
   ): UserMessage {
+    const held = this.held.get(sessionId);
+    // Taken back unread by an interrupt, and sent again as it was.
+    if (input.heldNote && input.heldNote === held) return input;
+    // Moved here from a process that ended; its note is owed again.
+    const message = input.heldNote
+      ? {
+          ...input,
+          text: splitProjectBossNote(input.text).text,
+          heldNote: undefined,
+        }
+      : input;
     if (
       !this.enabled ||
       message.automaticSource ||
@@ -395,16 +409,17 @@ export class ProjectBossService {
     const text = this.startFromCommand(sessionId, projectId, message, commands);
     // A provider command has to stay the first thing in its message.
     if (text.startsWith("/") || message.queuedCompact) return message;
-    const pending =
-      this.deps.metadata.getMetadata(sessionId)?.projectBossPending;
-    const note = pending && this.compose(sessionId, projectId, pending);
-    if (!note) return text === message.text ? message : { ...message, text };
-    void this.writePending(sessionId, null);
-    this.sent.set(sessionId, [
-      ...(this.sent.get(sessionId) ?? []).slice(1 - MAX_SENT_NOTES),
-      { note: wrapProjectBossNote(note, ""), pending },
-    ]);
-    return { ...message, text: wrapProjectBossNote(note, text) };
+    const plain = text === message.text ? message : { ...message, text };
+    // One note at a time, so they are heard in order.
+    if (held) return plain;
+    // One marked sent that nobody holds was lost when the server stopped.
+    const owed = this.unsent(sessionId);
+    const note = this.compose(sessionId, projectId, owed);
+    if (!note) return plain;
+    void this.writePending(sessionId, { sent: owed });
+    const heldNote = randomUUID();
+    this.held.set(sessionId, heldNote);
+    return { ...message, text: wrapProjectBossNote(note, text), heldNote };
   }
 
   /** The message text, with `/boss` applied when this one starts a boss. */
@@ -504,8 +519,7 @@ export class ProjectBossService {
     sessionId: string,
   ): Promise<void> {
     if (!bossId) return;
-    const pending =
-      this.deps.metadata.getMetadata(bossId)?.projectBossPending ?? {};
+    const pending = this.pending(bossId);
     // A start still owed lists the roster as it is when it is sent.
     if (pending.start) return;
     const without = (list?: string[]) => list?.filter((id) => id !== sessionId);
@@ -522,13 +536,8 @@ export class ProjectBossService {
     sessionId: string,
     pending: ProjectBossPending | null,
   ): Promise<void> {
-    const kept = Object.entries(pending ?? {}).filter(([, value]) =>
-      Array.isArray(value) ? value.length : value,
-    );
     await this.deps.metadata
-      .updateMetadata(sessionId, {
-        projectBossPending: kept.length ? Object.fromEntries(kept) : null,
-      })
+      .updateMetadata(sessionId, { projectBossPending: compact(pending) })
       .catch(logFailure(sessionId));
   }
 
@@ -539,7 +548,7 @@ export class ProjectBossService {
   ): Promise<void> {
     const saved = this.deps.metadata.updateMetadata(sessionId, {
       projectBoss,
-      projectBossPending,
+      projectBossPending: projectBossPending && compact(projectBossPending),
     });
     this.deps.eventBus?.emit({
       type: "session-metadata-changed",
@@ -549,6 +558,16 @@ export class ProjectBossService {
     });
     await saved;
   }
+}
+
+/** The pending notes without empty parts, or null when nothing is left. */
+function compact(
+  pending: ProjectBossPending | null,
+): ProjectBossPending | null {
+  const kept = Object.entries(pending ?? {}).filter(([, value]) =>
+    Array.isArray(value) ? value.length : value,
+  );
+  return kept.length ? Object.fromEntries(kept) : null;
 }
 
 const logFailure = (sessionId: string) => (error: unknown) => {

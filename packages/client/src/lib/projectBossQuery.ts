@@ -16,12 +16,10 @@ export const NO_PROJECT_BOSSES: ProjectBossRoster = {
   enabled: false,
   bosses: [],
   members: [],
+  asOf: 0,
 };
 
-const rosters = new Map<
-  ClientSummarySourceKey,
-  { roster: ProjectBossRoster; observedAt: number }
->();
+const rosters = new Map<ClientSummarySourceKey, ProjectBossRoster>();
 const listeners = new Set<() => void>();
 
 export function subscribeProjectBosses(listener: () => void): () => void {
@@ -34,24 +32,25 @@ export function subscribeProjectBosses(listener: () => void): () => void {
 export function getProjectBossRoster(
   sourceKey: ClientSummarySourceKey,
 ): ProjectBossRoster | undefined {
-  return rosters.get(sourceKey)?.roster;
+  return rosters.get(sourceKey);
 }
 
 function accept(
   sourceKey: ClientSummarySourceKey,
   roster: ProjectBossRoster,
-  observedAt: number,
 ): void {
   const current = rosters.get(sourceKey);
-  if (current && current.observedAt > observedAt) return;
-  // An equal reply keeps the roster it had, so nothing renders for it.
-  const same =
-    current && JSON.stringify(current.roster) === JSON.stringify(roster);
-  rosters.set(sourceKey, {
-    roster: same ? current.roster : roster,
-    observedAt,
-  });
-  if (same) return;
+  // Replies can arrive out of order; the server says which state is newer.
+  if (current && current.asOf > roster.asOf) return;
+  // Nothing renders for a reply that changes nothing.
+  if (
+    current &&
+    JSON.stringify({ ...current, asOf: roster.asOf }) === JSON.stringify(roster)
+  ) {
+    current.asOf = roster.asOf;
+    return;
+  }
+  rosters.set(sourceKey, roster);
   for (const listener of [...listeners]) listener();
 }
 
@@ -68,7 +67,7 @@ export function applyProjectBosses(
   roster: ProjectBossRoster,
   context: ClientQueryRequestContext,
 ): void {
-  accept(context.sourceKey, roster, context.requestStartedAt);
+  accept(context.sourceKey, roster);
 }
 
 /** Changes one session's part; the reply is the whole roster after it. */
@@ -77,15 +76,12 @@ async function change(
   sessionId: string,
   init: { method: "PUT" | "DELETE"; body?: string },
 ): Promise<void> {
-  // Dated by its start, like a read: a late reply must not undo a newer one.
-  const startedAt = Date.now();
   const roster = await transportFor(sourceKey).fetch<ProjectBossRoster>(
     `/sessions/${encodeURIComponent(sessionId)}/project-boss`,
     init,
   );
-  // A read that began before this change must not put the old roster back.
   invalidateClientQuery(sourceKey, PROJECT_BOSS_QUERY_KEY);
-  accept(sourceKey, roster, startedAt);
+  accept(sourceKey, roster);
 }
 
 export const makeProjectBoss = (

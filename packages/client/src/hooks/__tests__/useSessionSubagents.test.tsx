@@ -271,7 +271,7 @@ describe("useSessionSubagents", () => {
       members: [
         { projectId: PROJECT, sessionId: "added", sessionProjectId: OTHER },
       ],
-      removed: new Set(["taken-off"]),
+      elsewhere: new Set(["taken-off"]),
     };
     const { result } = renderHook(() =>
       useSessionSubagents({ ...props, underBoss }),

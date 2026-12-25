@@ -292,6 +292,10 @@ function Prompts({
   const dirty = PROJECT_BOSS_PROMPT_KEYS.some(
     (key) => textOf(key) !== savedText(key),
   );
+  const edit = (key: ProjectBossPromptKey, text: string) =>
+    setEdits(({ [key]: _previous, ...rest }) =>
+      text === savedText(key) ? rest : { ...rest, [key]: text },
+    );
   const save = async () => {
     setSaving(true);
     const sent = Object.fromEntries(
@@ -343,9 +347,7 @@ function Prompts({
                 rows={key === "start" ? 12 : 3}
                 maxLength={MAX_PROJECT_BOSS_PROMPT_LENGTH}
                 value={text}
-                onChange={({ target }) =>
-                  setEdits((current) => ({ ...current, [key]: target.value }))
-                }
+                onChange={({ target }) => edit(key, target.value)}
               />
             </Field>
             {text !== DEFAULT_PROJECT_BOSS_PROMPTS[key] && (
@@ -353,12 +355,7 @@ function Prompts({
                 variant="ghost"
                 size="small"
                 className={styles.reset}
-                onClick={() =>
-                  setEdits((current) => ({
-                    ...current,
-                    [key]: DEFAULT_PROJECT_BOSS_PROMPTS[key],
-                  }))
-                }
+                onClick={() => edit(key, DEFAULT_PROJECT_BOSS_PROMPTS[key])}
               >
                 {t("projectBossPromptReset")}
               </Button>

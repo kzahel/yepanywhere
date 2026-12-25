@@ -60,6 +60,7 @@ export function createProjectBossService(
   const deliver = async (
     sessionId: string,
     message: UserMessage,
+    wanted: () => boolean,
   ): Promise<SessionWakeDeliveryResult> => {
     const refused = (error: string): SessionWakeDeliveryResult => ({
       accepted: false,
@@ -69,7 +70,9 @@ export function createProjectBossService(
     const live = deps.supervisor().getProcessForSession(sessionId);
     if (live && !live.isTerminated) {
       live.noteInputIntent();
-      const queued = await deferSessionInput(live, message);
+      const queued = await deferSessionInput(live, message, {
+        beforeDefer: wanted,
+      });
       return queued.success
         ? { accepted: true }
         : refused(queued.error ?? "The session refused the message");
@@ -77,6 +80,7 @@ export function createProjectBossService(
     const facts = await describe(sessionId);
     const path = facts && (await deps.projectPath(facts.projectId));
     if (!path) return refused("Session project could not be resolved");
+    if (!wanted()) return refused("No longer wanted");
     const resumed = await deps
       .supervisor()
       .resumeSession(sessionId, path, message);
@@ -107,9 +111,11 @@ export function createProjectBossService(
     },
     deliver,
     cancel(sessionId, tempId) {
-      const process = deps.supervisor().getProcessForSession(sessionId);
-      if (!process?.cancelDeferredMessage(tempId))
-        process?.cancelUnconfirmedSteerMessage(tempId);
+      // Not from the provider's queue, where it may be joined to user input.
+      deps
+        .supervisor()
+        .getProcessForSession(sessionId)
+        ?.cancelDeferredMessage(tempId);
     },
   });
 }
