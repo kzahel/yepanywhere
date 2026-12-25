@@ -20,10 +20,6 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
-  detectScopedNestedHarnessLaunch,
-  detectExplicitScopedNestedHarnessLaunch,
-  getCodexToolCorrelation,
-  unwrapCodexCommandExecutionShell,
   nativeSessionFamily,
   isYaSessionId,
   nativeSessionRef,
@@ -34,9 +30,14 @@ import {
 } from "@yep-anywhere/shared";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.js";
-import type { SDKMessage } from "../sdk/types.js";
+import type { ContentBlock, SDKMessage } from "../sdk/types.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import type { FileChangeEvent } from "../watcher/EventBus.js";
+import {
+  harnessCommandSucceeded,
+  isToolCallId,
+  observedHarnessLaunch,
+} from "./nested-harness-launch-evidence.js";
 import type { SessionIdentityStore } from "./SessionIdentityStore.js";
 import { relationshipResourceKey } from "./SessionRelationshipStore.js";
 import type { SessionRelationshipWriter } from "./SessionRelationshipWriter.js";
@@ -71,14 +72,15 @@ interface Pending {
   directory: string;
   hints: Hint[];
 }
+interface ObserveEvent {
+  kind: "observe";
+  hint: Hint;
+  directory: string;
+  projectPath?: string;
+  configDirectory?: string;
+}
 type Event =
-  | {
-      kind: "observe";
-      hint: Hint;
-      directory: string;
-      projectPath?: string;
-      configDirectory?: string;
-    }
+  | ObserveEvent
   | { kind: "finish"; id: string; success: boolean }
   | { kind: "probe" }
   | { kind: "end" };
@@ -89,6 +91,19 @@ interface HistoryView {
   version?: HarnessHistoryVersion;
   state?: HarnessHistoryState;
   revision?: number | null;
+}
+/** One historical batch, committed only after its hints are handed off. */
+interface StagedHistory {
+  view: HistoryView;
+  state: HarnessHistoryState;
+  hints: ReturnType<typeof collectHarnessHistory>["hints"];
+}
+/** What became of a batch's historical hints, by tool call id. */
+interface HistoryHandoff {
+  /** Durably queued for a target probe. */
+  handed: Set<string>;
+  /** Refused for good; no retry can qualify them. */
+  terminal: Set<string>;
 }
 interface Work {
   context: HarnessProcessContext;
@@ -112,11 +127,6 @@ const MAX_SOURCES = 128,
   CONCURRENCY = 2,
   MAX_PROBES = 3,
   MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const validId = (value: unknown): value is string =>
-  typeof value === "string" &&
-  value.length > 0 &&
-  value.length <= 1024 &&
-  ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
 const sameNative = (a: NativeSessionRef, b: NativeSessionRef) =>
   a.family === b.family && a.storageScope === b.storageScope && a.id === b.id;
 const callKey = (sessionId: string, id: string) =>
@@ -239,7 +249,7 @@ export class NestedHarnessRelationshipService
     );
     for (const h of p.hints) {
       if (
-        !validId(h.id) ||
+        !isToolCallId(h.id) ||
         !/^[a-f0-9-]{36}$/i.test(h.targetId) ||
         !Number.isFinite(Date.parse(h.observedAt)) ||
         typeof h.ready !== "boolean" ||
@@ -400,123 +410,86 @@ export class NestedHarnessRelationshipService
       return;
     if (message.type !== "assistant" && message.type !== "user") return;
     for (const block of message.message.content) {
-      if (
-        message.type === "assistant" &&
-        block.type === "tool_use" &&
-        block.name === "Bash" &&
-        validId(block.id)
-      ) {
-        const input = block.input;
-        if (
-          !input ||
-          typeof input !== "object" ||
-          !("command" in input) ||
-          typeof input.command !== "string" ||
-          ("run_in_background" in input && input.run_in_background === true)
-        )
-          continue;
-        let command = input.command;
-        const codex = context.provider === "codex";
-        if (codex) {
-          // Pinned native commandExecution is a redacted shlex argv presentation.
-          // Decode only unchanged, provider-tagged literal shell argv; the
-          // explicit inner env binding, result and target header supply evidence.
-          if (
-            getCodexToolCorrelation(message)?.origin !== "command_execution" ||
-            command.includes("[REDACTED_SECRET]")
-          )
-            continue;
-          const decoded = unwrapCodexCommandExecutionShell(command);
-          if (decoded === null) continue;
-          command = decoded;
-        }
-        const explicit = ["darwin", "linux"].includes(process.platform)
-          ? detectExplicitScopedNestedHarnessLaunch(command)
-          : undefined;
-        const launch =
-          explicit ??
-          (!codex ? detectScopedNestedHarnessLaunch(command) : undefined);
-        if (
-          !launch?.sessionId ||
-          !launch.workingDirectory ||
-          !isAbsolute(launch.workingDirectory) ||
-          launch.workingDirectory.length > 4096
-        )
-          continue;
-        this.registerProcess(context);
-        const work = this.sources.get(context.sessionId);
-        if (
-          !work ||
-          work.failed ||
-          work.detached ||
-          work.context.id !== context.id ||
-          work.known.has(block.id) ||
-          work.known.size >= MAX_PENDING
-        )
-          continue;
-        if (
-          this.writer.index.checkpoint(
-            COMPLETE,
-            callKey(context.sessionId, block.id),
-          )
-        )
-          continue;
-        const observedAt =
-          typeof message.timestamp === "string" &&
-          Number.isFinite(Date.parse(message.timestamp))
-            ? new Date(
-                Math.min(Date.parse(message.timestamp), Date.now()),
-              ).toISOString()
-            : new Date().toISOString();
-        work.known.add(block.id);
-        this.enqueue(work, {
-          kind: "observe",
-          directory: launch.workingDirectory,
-          ...(explicit ? { configDirectory: explicit.configDirectory } : {}),
-          hint: {
-            id: block.id,
-            targetId: launch.sessionId,
-            observedAt,
-            ready: false,
-          },
-        });
-      } else if (
-        message.type === "user" &&
-        message._isStreaming !== true &&
-        block.type === "tool_result" &&
-        validId(block.tool_use_id)
-      ) {
-        this.registerProcess(context);
-        const work = this.sources.get(context.sessionId);
-        if (
-          !work ||
-          work.failed ||
-          work.detached ||
-          work.context.id !== context.id ||
-          !work.known.has(block.tool_use_id)
-        )
-          continue;
-        this.enqueue(work, {
-          kind: "finish",
-          id: block.tool_use_id,
-          success:
-            block.is_error !== true &&
-            (context.provider !== "codex" ||
-              (getCodexToolCorrelation(message)?.origin ===
-                "command_execution" &&
-                getCodexToolCorrelation(message)?.itemId ===
-                  block.tool_use_id &&
-                !!message.toolUseResult &&
-                typeof message.toolUseResult === "object" &&
-                "exitCode" in message.toolUseResult &&
-                message.toolUseResult.exitCode === 0 &&
-                !(
-                  "interrupted" in message.toolUseResult &&
-                  message.toolUseResult.interrupted === true
-                ))),
-        });
-      }
+      if (message.type === "assistant")
+        this.observeToolCall(context, message, block);
+      else if (message._isStreaming !== true)
+        this.observeToolResult(context, message, block);
     }
+  }
+  /** The registered source that may still take live evidence from `context`. */
+  private observingWork(context: HarnessProcessContext): Work | undefined {
+    this.registerProcess(context);
+    const work = this.sources.get(context.sessionId);
+    return work &&
+      !work.failed &&
+      !work.detached &&
+      work.context.id === context.id
+      ? work
+      : undefined;
+  }
+  private observeToolCall(
+    context: HarnessProcessContext,
+    message: SDKMessage,
+    block: ContentBlock,
+  ): void {
+    if (
+      block.type !== "tool_use" ||
+      block.name !== "Bash" ||
+      !isToolCallId(block.id)
+    )
+      return;
+    const launch = observedHarnessLaunch(
+      context.provider,
+      message,
+      block.input,
+    );
+    if (!launch) return;
+    const work = this.observingWork(context);
+    if (!work || work.known.has(block.id) || work.known.size >= MAX_PENDING)
+      return;
+    if (
+      this.writer.index.checkpoint(
+        COMPLETE,
+        callKey(context.sessionId, block.id),
+      )
+    )
+      return;
+    const observedAt =
+      typeof message.timestamp === "string" &&
+      Number.isFinite(Date.parse(message.timestamp))
+        ? new Date(
+            Math.min(Date.parse(message.timestamp), Date.now()),
+          ).toISOString()
+        : new Date().toISOString();
+    work.known.add(block.id);
+    this.enqueue(work, {
+      kind: "observe",
+      directory: launch.workingDirectory,
+      ...(launch.configDirectory !== undefined
+        ? { configDirectory: launch.configDirectory }
+        : {}),
+      hint: {
+        id: block.id,
+        targetId: launch.sessionId,
+        observedAt,
+        ready: false,
+      },
+    });
+  }
+  private observeToolResult(
+    context: HarnessProcessContext,
+    message: SDKMessage,
+    block: ContentBlock,
+  ): void {
+    if (block.type !== "tool_result" || !isToolCallId(block.tool_use_id))
+      return;
+    const work = this.observingWork(context);
+    if (!work?.known.has(block.tool_use_id)) return;
+    this.enqueue(work, {
+      kind: "finish",
+      id: block.tool_use_id,
+      success: harnessCommandSucceeded(context.provider, message, block),
+    });
   }
   notifyFileChange(event: FileChangeEvent): void {
     if (this.retired || event.provider !== "claude") return;
@@ -748,13 +721,7 @@ export class NestedHarnessRelationshipService
       ? JSON.stringify([work.context.sessionId, hint.id, "history"])
       : callKey(work.context.sessionId, hint.id);
   }
-  private stageHistory(work: Work):
-    | {
-        view: HistoryView;
-        state: HarnessHistoryState;
-        hints: ReturnType<typeof collectHarnessHistory>["hints"];
-      }
-    | undefined {
+  private stageHistory(work: Work): StagedHistory | undefined {
     const view = work.history;
     if (!view) return;
     const rows = view.rows.deref(),
@@ -853,19 +820,10 @@ export class NestedHarnessRelationshipService
         observedAt: new Date().toISOString(),
         ready: true,
       };
-      const live = this.writer.index.checkpoint(
-        COMPLETE,
-        callKey(work.context.sessionId, h.id),
-      );
-      if (live && JSON.parse(live.cursor).observed === true) {
-        result.state.pending.delete(h.id);
-        continue;
-      }
-      const done = this.writer.index.checkpoint(
-        COMPLETE,
-        this.completionKey(work, hint),
-      );
-      if (done && JSON.parse(done.cursor).observed === true) {
+      if (
+        this.launchRecorded(callKey(work.context.sessionId, h.id)) ||
+        this.launchRecorded(this.completionKey(work, hint))
+      ) {
         result.state.pending.delete(h.id);
         continue;
       }
@@ -894,105 +852,17 @@ export class NestedHarnessRelationshipService
     const history = historyTurn ? this.stageHistory(work) : undefined;
     // Finite turn; another source gets a worker before the next event batch.
     const events = work.events.splice(0, MAX_EVENTS);
-    const handed = new Set<string>(),
-      terminal = new Set<string>();
+    const handoff: HistoryHandoff = { handed: new Set(), terminal: new Set() };
     for (const event of events) {
       if (!this.current(work, generation)) return;
       try {
-        if (event.kind === "observe") {
-          const source = this.source(work);
-          if (
-            !source ||
-            (!event.configDirectory && source.family !== "claude")
-          ) {
-            work.known.delete(event.hint.id);
-            if (event.hint.sourceTimestamp) terminal.add(event.hint.id);
-            continue;
-          }
-          const directory = await realpath(event.directory);
-          if (
-            directory !==
-              (await realpath(event.projectPath ?? work.context.projectPath)) ||
-            (!event.configDirectory &&
-              (basename(source.storageScope) !==
-                claudeCwdProjectDirectory(directory) ||
-                (await realpath(source.storageScope)) !==
-                  source.storageScope)) ||
-            !this.current(work, generation)
-          ) {
-            work.known.delete(event.hint.id);
-            if (event.hint.sourceTimestamp) terminal.add(event.hint.id);
-            continue;
-          }
-          const targetScope = event.configDirectory
-            ? resolve(
-                event.configDirectory,
-                "projects",
-                claudeCwdProjectDirectory(directory),
-              )
-            : source.storageScope;
-          if (targetScope.length > 4096) {
-            work.known.delete(event.hint.id);
-            if (event.hint.sourceTimestamp) terminal.add(event.hint.id);
-            continue;
-          }
-          event.hint.target = nativeSessionRef(
-            "claude",
-            targetScope,
-            parseNativeSessionId(event.hint.targetId),
-          );
-          if (sameNative(source, event.hint.target)) {
-            work.known.delete(event.hint.id);
-            if (event.hint.sourceTimestamp) terminal.add(event.hint.id);
-            continue;
-          }
-          const saved = this.save(
-            work,
-            (p) => {
-              const old = p.hints.find((h) => h.id === event.hint.id);
-              if (
-                old &&
-                event.hint.sourceTimestamp &&
-                old.targetId === event.hint.targetId &&
-                old.sourceTimestamp
-              )
-                Object.assign(old, event.hint);
-              else if (!old && p.hints.length < MAX_PENDING)
-                p.hints.push(event.hint);
-            },
-            { v: 2, native: source, directory, hints: [] },
-          );
-          if (
-            saved &&
-            event.hint.sourceTimestamp &&
-            work.pending?.hints.some(
-              (h) =>
-                h.id === event.hint.id &&
-                h.targetId === event.hint.targetId &&
-                h.sourceTimestamp,
-            )
-          )
-            handed.add(event.hint.id);
-          if (!saved) work.known.delete(event.hint.id);
-        } else if (event.kind === "end") {
+        if (event.kind === "observe")
+          await this.acceptHint(work, generation, event, handoff);
+        else if (event.kind === "end") {
           for (const hint of work.pending?.hints ?? [])
             if (!hint.ready) this.abandon(work, hint);
-        } else if (event.kind === "finish") {
-          const hint = work.pending?.hints.find((h) => h.id === event.id);
-          if (!hint) continue;
-          const saved = this.save(
-            work,
-            (p) => {
-              if (event.success) {
-                const h = p.hints.find((h) => h.id === event.id);
-                if (h) h.ready = true;
-              } else p.hints = p.hints.filter((h) => h.id !== event.id);
-            },
-            undefined,
-            event.success ? undefined : { hint, observed: false },
-          );
-          if (saved && !event.success) work.known.delete(event.id);
-        }
+        } else if (event.kind === "finish")
+          this.finishHint(work, event.id, event.success);
       } catch (error) {
         // One inaccessible candidate must not discard other already-observed events.
         if (event.kind === "observe") work.known.delete(event.hint.id);
@@ -1003,100 +873,221 @@ export class NestedHarnessRelationshipService
     }
     if (await this.probe(work, generation, historyTurn))
       this.onCommitted(work.context.sessionId);
-    if (history && this.current(work, generation)) {
-      const rows = history.view.rows.deref(),
-        native = this.source(work);
-      if (!rows || !currentClaudeHistoryRows(rows) || !native) {
-        if (work.history === history.view) work.history = undefined;
-        return;
-      }
-      for (const hint of history.hints) {
-        const queued = work.pending?.hints.find(
-          (h) =>
-            h.id === hint.id &&
-            h.targetId === hint.targetId &&
-            h.sourceTimestamp,
-        );
-
-        const live = this.writer.index.checkpoint(
-          COMPLETE,
-          callKey(work.context.sessionId, hint.id),
-        );
-        const old = this.writer.index.checkpoint(
-          COMPLETE,
-          JSON.stringify([work.context.sessionId, hint.id, "history"]),
-        );
-        if (
-          queued ||
-          handed.has(hint.id) ||
-          terminal.has(hint.id) ||
-          (old && JSON.parse(old.cursor).observed === true) ||
-          (live && JSON.parse(live.cursor).observed === true)
+    if (history && this.current(work, generation))
+      this.commitHistory(work, history, handoff);
+  }
+  /**
+   * The native target an observed launch names, or undefined when it cannot
+   * belong to this source: another folder, a moved store, or the source itself.
+   */
+  private async destination(
+    work: Work,
+    generation: number,
+    event: ObserveEvent,
+  ): Promise<
+    | { source: NativeSessionRef; directory: string; target: NativeSessionRef }
+    | undefined
+  > {
+    const source = this.source(work);
+    if (!source || (!event.configDirectory && source.family !== "claude"))
+      return;
+    const directory = await realpath(event.directory);
+    if (
+      directory !==
+        (await realpath(event.projectPath ?? work.context.projectPath)) ||
+      (!event.configDirectory &&
+        (basename(source.storageScope) !==
+          claudeCwdProjectDirectory(directory) ||
+          (await realpath(source.storageScope)) !== source.storageScope)) ||
+      !this.current(work, generation)
+    )
+      return;
+    const targetScope = event.configDirectory
+      ? resolve(
+          event.configDirectory,
+          "projects",
+          claudeCwdProjectDirectory(directory),
         )
-          history.state.pending.delete(hint.id);
-        if (
-          (terminal.has(hint.id) || (handed.has(hint.id) && !queued)) &&
-          (!live || JSON.parse(live.cursor).observed !== true) &&
-          (!old || JSON.parse(old.cursor).observed !== true)
-        )
-          history.state.partial = true;
-      }
-      const waitingForHandoff = [...history.state.pending.values()].some(
-        (h) =>
-          h.ready &&
-          !work.pending?.hints.some(
-            (live) => live.id === h.id && !live.sourceTimestamp,
-          ),
-      );
-      if (waitingForHandoff) history.state.retryAfter = Date.now() + 1000;
-      const saved = this.database.transaction(() =>
-        this.writer.index.publishWithinTransaction({
-          observation: {
-            producer: HISTORY_SCAN,
-            sourceKey: work.context.sessionId,
-            sourceVersion: createHash("sha256")
-              .update(
-                relationshipResourceKey({
-                  kind: "native",
-                  serverId: this.writer.serverId,
-                  native,
-                }),
-              )
-              .digest("hex"),
-            extractorVersion: 1,
-            observedAt: new Date().toISOString(),
-          },
-          expectedRevision: history.view.revision ?? null,
-          facts: [],
-          progress: {
-            state:
-              history.state.partial ||
-              history.state.pending.size ||
-              history.state.entry < history.view.committed
-                ? "partial"
-                : "complete",
-            cursor: encodeHarnessHistory(
-              history.state,
-              rows,
-              native,
-              history.view.version,
-            ),
-          },
-        }),
-      );
-      if (saved) {
-        history.state.needsCommit = false;
-        history.view.state = history.state;
-        history.view.revision = (history.view.revision ?? 0) + 1;
-      }
-      if (
-        work.history === history.view &&
-        (!saved ||
-          history.state.entry >= history.view.committed ||
-          waitingForHandoff)
-      )
-        work.history = undefined;
+      : source.storageScope;
+    if (targetScope.length > 4096) return;
+    const target = nativeSessionRef(
+      "claude",
+      targetScope,
+      parseNativeSessionId(event.hint.targetId),
+    );
+    return sameNative(source, target)
+      ? undefined
+      : { source, directory, target };
+  }
+  /** Queue one observed launch durably, or drop it for good. */
+  private async acceptHint(
+    work: Work,
+    generation: number,
+    event: ObserveEvent,
+    { handed, terminal }: HistoryHandoff,
+  ): Promise<void> {
+    const { hint } = event;
+    const destination = await this.destination(work, generation, event);
+    if (!destination) {
+      work.known.delete(hint.id);
+      if (hint.sourceTimestamp) terminal.add(hint.id);
+      return;
     }
+    hint.target = destination.target;
+    const saved = this.save(
+      work,
+      (p) => {
+        const old = p.hints.find((h) => h.id === hint.id);
+        if (
+          old &&
+          hint.sourceTimestamp &&
+          old.targetId === hint.targetId &&
+          old.sourceTimestamp
+        )
+          Object.assign(old, hint);
+        else if (!old && p.hints.length < MAX_PENDING) p.hints.push(hint);
+      },
+      {
+        v: 2,
+        native: destination.source,
+        directory: destination.directory,
+        hints: [],
+      },
+    );
+    if (
+      saved &&
+      hint.sourceTimestamp &&
+      this.queuedHistoryHint(work, hint) !== undefined
+    )
+      handed.add(hint.id);
+    if (!saved) work.known.delete(hint.id);
+  }
+  private queuedHistoryHint(
+    work: Work,
+    hint: { id: string; targetId: string },
+  ): Hint | undefined {
+    return work.pending?.hints.find(
+      (h) =>
+        h.id === hint.id && h.targetId === hint.targetId && h.sourceTimestamp,
+    );
+  }
+  private finishHint(work: Work, id: string, success: boolean): void {
+    const hint = work.pending?.hints.find((h) => h.id === id);
+    if (!hint) return;
+    const saved = this.save(
+      work,
+      (p) => {
+        if (success) {
+          const h = p.hints.find((h) => h.id === id);
+          if (h) h.ready = true;
+        } else p.hints = p.hints.filter((h) => h.id !== id);
+      },
+      undefined,
+      success ? undefined : { hint, observed: false },
+    );
+    if (saved && !success) work.known.delete(id);
+  }
+  /** Whether a completion record holds an accepted launch, not an abandoned one. */
+  private launchRecorded(key: string): boolean {
+    const done = this.writer.index.checkpoint(COMPLETE, key);
+    return !!done && JSON.parse(done.cursor).observed === true;
+  }
+  /** Drop a staged hint once something durable answers for it. */
+  private settleHistoryHint(
+    work: Work,
+    state: HarnessHistoryState,
+    hint: StagedHistory["hints"][number],
+    { handed, terminal }: HistoryHandoff,
+  ): void {
+    const { sessionId } = work.context;
+    const queued = this.queuedHistoryHint(work, hint) !== undefined;
+    const live = this.launchRecorded(callKey(sessionId, hint.id));
+    const old = this.launchRecorded(
+      JSON.stringify([sessionId, hint.id, "history"]),
+    );
+    const refused = terminal.has(hint.id),
+      accepted = handed.has(hint.id);
+    if (queued || accepted || refused || old || live)
+      state.pending.delete(hint.id);
+    if ((refused || (accepted && !queued)) && !live && !old)
+      state.partial = true;
+  }
+  private commitHistory(
+    work: Work,
+    history: StagedHistory,
+    handoff: HistoryHandoff,
+  ): void {
+    const rows = history.view.rows.deref(),
+      native = this.source(work);
+    if (!rows || !currentClaudeHistoryRows(rows) || !native) {
+      if (work.history === history.view) work.history = undefined;
+      return;
+    }
+    for (const hint of history.hints)
+      this.settleHistoryHint(work, history.state, hint, handoff);
+    const waitingForHandoff = [...history.state.pending.values()].some(
+      (h) =>
+        h.ready &&
+        !work.pending?.hints.some(
+          (live) => live.id === h.id && !live.sourceTimestamp,
+        ),
+    );
+    if (waitingForHandoff) history.state.retryAfter = Date.now() + 1000;
+    const saved = this.publishHistory(work, history, rows, native);
+    if (saved) {
+      history.state.needsCommit = false;
+      history.view.state = history.state;
+      history.view.revision = (history.view.revision ?? 0) + 1;
+    }
+    if (
+      work.history === history.view &&
+      (!saved ||
+        history.state.entry >= history.view.committed ||
+        waitingForHandoff)
+    )
+      work.history = undefined;
+  }
+  private publishHistory(
+    work: Work,
+    history: StagedHistory,
+    rows: ClaudeHistoryRows,
+    native: NativeSessionRef,
+  ): boolean {
+    return this.database.transaction(() =>
+      this.writer.index.publishWithinTransaction({
+        observation: {
+          producer: HISTORY_SCAN,
+          sourceKey: work.context.sessionId,
+          sourceVersion: createHash("sha256")
+            .update(
+              relationshipResourceKey({
+                kind: "native",
+                serverId: this.writer.serverId,
+                native,
+              }),
+            )
+            .digest("hex"),
+          extractorVersion: 1,
+          observedAt: new Date().toISOString(),
+        },
+        expectedRevision: history.view.revision ?? null,
+        facts: [],
+        progress: {
+          state:
+            history.state.partial ||
+            history.state.pending.size ||
+            history.state.entry < history.view.committed
+              ? "partial"
+              : "complete",
+          cursor: encodeHarnessHistory(
+            history.state,
+            rows,
+            native,
+            history.view.version,
+          ),
+        },
+      }),
+    );
   }
   /** Unknown terminal outcome, never a statement that no launch occurred. */
   private abandon(work: Work, hint: Hint): void {
