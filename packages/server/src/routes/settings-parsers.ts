@@ -676,6 +676,109 @@ function parseSteerNowDefaultByProvider(
   return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
 
+/** Returns null for an invalid value and undefined for one that clears. */
+function parseSpeechClientDefaults(
+  raw: unknown,
+): ClientDefaults["speech"] | null {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (!isRecord(raw)) return null;
+
+  const allowedKeys = new Set<string>(SPEECH_CLIENT_DEFAULT_KEYS);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) return null;
+  }
+
+  const speech: NonNullable<ClientDefaults["speech"]> = {};
+  if ("voiceInputEnabled" in raw) {
+    if (typeof raw.voiceInputEnabled !== "boolean") return null;
+    speech.voiceInputEnabled = raw.voiceInputEnabled;
+  }
+  if ("speechMethod" in raw) {
+    if (
+      typeof raw.speechMethod !== "string" ||
+      raw.speechMethod.trim().length === 0
+    ) {
+      return null;
+    }
+    speech.speechMethod = raw.speechMethod.trim().slice(0, 120);
+  }
+  if ("speechSmartTurnSettings" in raw) {
+    const parsedSmartTurn = parseSpeechSmartTurnClientDefault(
+      raw.speechSmartTurnSettings,
+    );
+    if (!parsedSmartTurn) return null;
+    speech.speechSmartTurnSettings = parsedSmartTurn;
+  }
+  if ("grokSpeechAudioSettings" in raw) {
+    const parsedGrokAudio = parseGrokSpeechAudioClientDefault(
+      raw.grokSpeechAudioSettings,
+    );
+    if (!parsedGrokAudio) return null;
+    speech.grokSpeechAudioSettings = parsedGrokAudio;
+  }
+  return Object.keys(speech).length > 0 ? speech : null;
+}
+
+function parseClearableBoolean(raw: unknown): boolean | undefined | null {
+  if (raw === undefined || raw === null) return undefined;
+  return typeof raw === "boolean" ? raw : null;
+}
+
+function parseClearablePercent(raw: unknown): number | undefined | null {
+  if (raw === undefined || raw === null) return undefined;
+  return typeof raw === "number" &&
+    Number.isInteger(raw) &&
+    raw >= 1 &&
+    raw <= 100
+    ? raw
+    : null;
+}
+
+function parseClearableChoice<T extends string>(
+  raw: unknown,
+  choices: readonly T[],
+): T | undefined | null {
+  if (raw === undefined || raw === null) return undefined;
+  return choices.includes(raw as T) ? (raw as T) : null;
+}
+
+/**
+ * Each parser returns null for an invalid value and undefined for one that
+ * clears the default.
+ */
+const CLIENT_DEFAULT_PARSERS: {
+  readonly [K in (typeof CLIENT_DEFAULT_KEYS)[number]]: (
+    raw: unknown,
+  ) => ClientDefaults[K] | null;
+} = {
+  speech: parseSpeechClientDefaults,
+  bangCommandsEnabled: parseClearableBoolean,
+  busyComposerDefaultAction: (raw) =>
+    parseClearableChoice(raw, BUSY_COMPOSER_DEFAULT_ACTIONS),
+  collapsedComposerButton: (raw) =>
+    parseClearableChoice(raw, COLLAPSED_COMPOSER_BUTTON_PREFERENCES),
+  sessionToolbarPresence: parseSessionToolbarPresenceClientDefaults,
+  steerNowDefault: parseClearableBoolean,
+  steerNowDefaultByProvider: parseSteerNowDefaultByProvider,
+  patientQueueDefault: parseClearableBoolean,
+  patientQueueCompactAtPercent: parseClearablePercent,
+  topicShiftCompactAtPercent: parseClearablePercent,
+  projectQueueCtrlEnterEnabled: parseClearableBoolean,
+  compactAtContextPercent: parseCompactAtContextPercent,
+  forceYaOrchestratedCompaction: parseClearableBoolean,
+};
+
+function assignClientDefault<K extends (typeof CLIENT_DEFAULT_KEYS)[number]>(
+  parsed: ClientDefaults,
+  key: K,
+  raw: unknown,
+): boolean {
+  const value = CLIENT_DEFAULT_PARSERS[key](raw);
+  if (value === null) return false;
+  parsed[key] = value;
+  return true;
+}
+
 export function parseClientDefaults(
   raw: unknown,
 ): ClientDefaults | undefined | null {
@@ -690,179 +793,8 @@ export function parseClientDefaults(
   if (Object.keys(raw).length === 0) return null;
 
   const parsed: ClientDefaults = {};
-  if ("bangCommandsEnabled" in raw) {
-    if (
-      raw.bangCommandsEnabled === undefined ||
-      raw.bangCommandsEnabled === null
-    ) {
-      parsed.bangCommandsEnabled = undefined;
-    } else if (typeof raw.bangCommandsEnabled !== "boolean") {
-      return null;
-    } else {
-      parsed.bangCommandsEnabled = raw.bangCommandsEnabled;
-    }
-  }
-  if ("speech" in raw) {
-    if (raw.speech === undefined || raw.speech === null || raw.speech === "") {
-      parsed.speech = undefined;
-    } else if (!isRecord(raw.speech)) {
-      return null;
-    } else {
-      const allowedSpeechKeys = new Set<string>(SPEECH_CLIENT_DEFAULT_KEYS);
-      for (const key of Object.keys(raw.speech)) {
-        if (!allowedSpeechKeys.has(key)) return null;
-      }
-
-      const speech: NonNullable<ClientDefaults["speech"]> = {};
-      if ("voiceInputEnabled" in raw.speech) {
-        if (typeof raw.speech.voiceInputEnabled !== "boolean") return null;
-        speech.voiceInputEnabled = raw.speech.voiceInputEnabled;
-      }
-      if ("speechMethod" in raw.speech) {
-        if (
-          typeof raw.speech.speechMethod !== "string" ||
-          raw.speech.speechMethod.trim().length === 0
-        ) {
-          return null;
-        }
-        speech.speechMethod = raw.speech.speechMethod.trim().slice(0, 120);
-      }
-      if ("speechSmartTurnSettings" in raw.speech) {
-        const parsedSmartTurn = parseSpeechSmartTurnClientDefault(
-          raw.speech.speechSmartTurnSettings,
-        );
-        if (!parsedSmartTurn) return null;
-        speech.speechSmartTurnSettings = parsedSmartTurn;
-      }
-      if ("grokSpeechAudioSettings" in raw.speech) {
-        const parsedGrokAudio = parseGrokSpeechAudioClientDefault(
-          raw.speech.grokSpeechAudioSettings,
-        );
-        if (!parsedGrokAudio) return null;
-        speech.grokSpeechAudioSettings = parsedGrokAudio;
-      }
-      if (Object.keys(speech).length === 0) return null;
-      parsed.speech = speech;
-    }
-  }
-  if ("busyComposerDefaultAction" in raw) {
-    if (
-      raw.busyComposerDefaultAction === undefined ||
-      raw.busyComposerDefaultAction === null
-    ) {
-      parsed.busyComposerDefaultAction = undefined;
-    } else if (
-      !BUSY_COMPOSER_DEFAULT_ACTIONS.includes(
-        raw.busyComposerDefaultAction as BusyComposerDefaultAction,
-      )
-    ) {
-      return null;
-    } else {
-      parsed.busyComposerDefaultAction =
-        raw.busyComposerDefaultAction as BusyComposerDefaultAction;
-    }
-  }
-  if ("collapsedComposerButton" in raw) {
-    if (
-      raw.collapsedComposerButton === undefined ||
-      raw.collapsedComposerButton === null
-    ) {
-      parsed.collapsedComposerButton = undefined;
-    } else if (
-      !COLLAPSED_COMPOSER_BUTTON_PREFERENCES.includes(
-        raw.collapsedComposerButton as CollapsedComposerButtonPreference,
-      )
-    ) {
-      return null;
-    } else {
-      parsed.collapsedComposerButton =
-        raw.collapsedComposerButton as CollapsedComposerButtonPreference;
-    }
-  }
-  if ("steerNowDefault" in raw) {
-    if (raw.steerNowDefault === undefined || raw.steerNowDefault === null) {
-      parsed.steerNowDefault = undefined;
-    } else if (typeof raw.steerNowDefault !== "boolean") {
-      return null;
-    } else {
-      parsed.steerNowDefault = raw.steerNowDefault;
-    }
-  }
-  if ("steerNowDefaultByProvider" in raw) {
-    const byProvider = parseSteerNowDefaultByProvider(
-      raw.steerNowDefaultByProvider,
-    );
-    if (byProvider === null) return null;
-    parsed.steerNowDefaultByProvider = byProvider;
-  }
-  if ("patientQueueDefault" in raw) {
-    if (
-      raw.patientQueueDefault === undefined ||
-      raw.patientQueueDefault === null
-    ) {
-      parsed.patientQueueDefault = undefined;
-    } else if (typeof raw.patientQueueDefault !== "boolean") {
-      return null;
-    } else {
-      parsed.patientQueueDefault = raw.patientQueueDefault;
-    }
-  }
-  for (const key of [
-    "patientQueueCompactAtPercent",
-    "topicShiftCompactAtPercent",
-  ] as const) {
-    if (!(key in raw)) continue;
-    const value = raw[key];
-    if (value === undefined || value === null) {
-      parsed[key] = undefined;
-    } else if (
-      typeof value !== "number" ||
-      !Number.isInteger(value) ||
-      value < 1 ||
-      value > 100
-    ) {
-      return null;
-    } else {
-      parsed[key] = value;
-    }
-  }
-  if ("projectQueueCtrlEnterEnabled" in raw) {
-    if (
-      raw.projectQueueCtrlEnterEnabled === undefined ||
-      raw.projectQueueCtrlEnterEnabled === null
-    ) {
-      parsed.projectQueueCtrlEnterEnabled = undefined;
-    } else if (typeof raw.projectQueueCtrlEnterEnabled !== "boolean") {
-      return null;
-    } else {
-      parsed.projectQueueCtrlEnterEnabled = raw.projectQueueCtrlEnterEnabled;
-    }
-  }
-  if ("sessionToolbarPresence" in raw) {
-    const parsedPresence = parseSessionToolbarPresenceClientDefaults(
-      raw.sessionToolbarPresence,
-    );
-    if (parsedPresence === null) return null;
-    parsed.sessionToolbarPresence = parsedPresence;
-  }
-  if ("compactAtContextPercent" in raw) {
-    const parsedCompact = parseCompactAtContextPercent(
-      raw.compactAtContextPercent,
-    );
-    if (parsedCompact === null) return null;
-    parsed.compactAtContextPercent = parsedCompact;
-  }
-  if ("forceYaOrchestratedCompaction" in raw) {
-    if (
-      raw.forceYaOrchestratedCompaction === undefined ||
-      raw.forceYaOrchestratedCompaction === null
-    ) {
-      parsed.forceYaOrchestratedCompaction = undefined;
-    } else if (typeof raw.forceYaOrchestratedCompaction !== "boolean") {
-      return null;
-    } else {
-      parsed.forceYaOrchestratedCompaction = raw.forceYaOrchestratedCompaction;
-    }
+  for (const key of CLIENT_DEFAULT_KEYS) {
+    if (key in raw && !assignClientDefault(parsed, key, raw[key])) return null;
   }
 
   return Object.keys(parsed).length > 0 ? parsed : undefined;
