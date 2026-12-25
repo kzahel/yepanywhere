@@ -8,7 +8,7 @@ import type {
   SessionMetadataService,
 } from "../metadata/index.js";
 import type { ForkOrdinalClaim } from "../metadata/SessionMetadataService.js";
-import { ForkSettingsPersistenceError } from "../supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { EventBus } from "../watcher/index.js";
 
 /** The sandbox a launched session records for later resumes. */

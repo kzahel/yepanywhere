@@ -12,7 +12,7 @@ import {
   clampRecapAfterSeconds,
   isTurnEffort,
 } from "@yep-anywhere/shared";
-import type { ResumeMode } from "../supervisor/Supervisor.js";
+import type { ResumeMode } from "../supervisor/resume-compaction.js";
 import { HTTPException } from "hono/http-exception";
 
 export function normalizeOptionalServiceTier(

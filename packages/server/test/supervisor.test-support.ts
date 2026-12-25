@@ -6,7 +6,7 @@ import type {
   SessionMetadataService,
 } from "../src/metadata/index.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
-import type { QueueFullResponse } from "../src/supervisor/Supervisor.js";
+import type { QueueFullResponse } from "../src/supervisor/session-launch-contract.js";
 import type { Process } from "../src/supervisor/Process.js";
 import type { QueuedResponse } from "../src/supervisor/WorkerQueue.js";
 

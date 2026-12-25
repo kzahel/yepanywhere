@@ -44,10 +44,10 @@ import type {
   LoadedSession,
 } from "../../src/sessions/types.js";
 import {
-  ResumeCompactionError,
   RetryableSessionLaunchError,
   SessionConfigurationConflictError,
 } from "../../src/supervisor/Supervisor.js";
+import { ResumeCompactionError } from "../../src/supervisor/resume-compaction.js";
 import type {
   Message,
   Project,

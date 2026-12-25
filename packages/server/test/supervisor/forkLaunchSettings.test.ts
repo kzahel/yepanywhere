@@ -23,11 +23,9 @@ import type { SessionMetadataService } from "../../src/metadata/SessionMetadataS
 import { getLogger } from "../../src/logging/logger.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
-import {
-  ForkSettingsPersistenceError,
-  Supervisor,
-  type SupervisorOptions,
-} from "../../src/supervisor/Supervisor.js";
+import { Supervisor } from "../../src/supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../../src/supervisor/session-copy-types.js";
+import type { SupervisorOptions } from "../../src/supervisor/supervisor-options.js";
 import {
   createSessionsRoutes,
   type SessionsDeps,

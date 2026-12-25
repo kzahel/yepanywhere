@@ -15,7 +15,7 @@ import {
 } from "@yep-anywhere/shared";
 import { getProvider } from "../sdk/providers/index.js";
 import type { PermissionMode } from "../sdk/types.js";
-import type { ResumeMode } from "../supervisor/Supervisor.js";
+import type { ResumeMode } from "../supervisor/resume-compaction.js";
 
 export function permissionModeError(mode: unknown): string | undefined {
   if (

@@ -10,10 +10,8 @@ import {
 import type { UserMessage } from "../sdk/types.js";
 import { RouterRefusedBeforeProvider } from "../services/agent-auth-router-control.js";
 import type { Process } from "../supervisor/Process.js";
-import {
-  SessionMessageRejectedError,
-  type Supervisor,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import { SessionMessageRejectedError } from "../supervisor/session-launch-contract.js";
 import {
   assertStoppedResume,
   ResumeWorkerCapacityError,

@@ -29,9 +29,9 @@ import type { AgentProvider } from "../src/sdk/providers/types.js";
 import { createControllableIterator, waitFor } from "./process.test-support.js";
 import {
   RetryableSessionLaunchError,
-  type ResumeCompactionError,
   Supervisor,
 } from "../src/supervisor/Supervisor.js";
+import type { ResumeCompactionError } from "../src/supervisor/resume-compaction.js";
 import { createSessionSubscription } from "../src/subscriptions.js";
 import type { Process } from "../src/supervisor/Process.js";
 import type { UserMessage } from "../src/sdk/types.js";

@@ -26,10 +26,8 @@ import {
 import { findSessionListSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { ProviderForkBoundary } from "../sdk/providers/types.js";
-import {
-  type Supervisor,
-  ForkSettingsPersistenceError,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { Message } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import {

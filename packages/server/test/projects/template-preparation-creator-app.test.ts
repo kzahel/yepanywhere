@@ -21,7 +21,7 @@ import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import { probeSessionSandboxAvailability } from "../../src/session-sandbox.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import type { Process } from "../../src/supervisor/Process.js";
-import type { SessionLaunchOptions } from "../../src/supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../../src/supervisor/session-launch-contract.js";
 import { createApp } from "../setup/create-app.js";
 import {
   closeTestDiscoveryDatabases,

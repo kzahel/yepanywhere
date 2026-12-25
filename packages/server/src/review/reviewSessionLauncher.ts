@@ -1,7 +1,7 @@
 import { HttpError } from "../middleware/error-handler.js";
 import { sessionCreationSubmissionHash } from "../sessions/session-creation-acceptance.js";
 import { createHash } from "node:crypto";
-import type { SessionLaunchOptions } from "../supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
 import type {
   SessionCreationStore,
   SavedSessionCreation,

@@ -20,7 +20,7 @@ import { CreationAttachments } from "../../src/sessions/creation-attachments.js"
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { snapshotCreationLaunch } from "../../src/sessions/session-creation-launch.js";
 import type { SessionCreationStore } from "../../src/sessions/SessionCreationStore.js";
-import type { SessionLaunchOptions } from "../../src/supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../../src/supervisor/session-launch-contract.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,

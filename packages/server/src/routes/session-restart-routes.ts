@@ -45,9 +45,9 @@ import type { SDKMessage, UserMessage } from "../sdk/types.js";
 import type { Process } from "../supervisor/Process.js";
 import {
   type Supervisor,
-  ForkSettingsPersistenceError,
   routedSessionUnsupportedMessage,
 } from "../supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import type { Project, Session } from "../supervisor/types.js";
 import {

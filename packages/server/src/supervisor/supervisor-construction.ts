@@ -36,7 +36,8 @@ import {
 } from "../sessions/supervisor-session-sources.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type { EventBus } from "../watcher/index.js";
-import { Supervisor, type SupervisorOptions } from "./Supervisor.js";
+import { Supervisor } from "./Supervisor.js";
+import type { SupervisorOptions } from "./supervisor-options.js";
 
 /** The AppOptions values the supervisor is constructed from. */
 interface SupervisorConstructionOptions

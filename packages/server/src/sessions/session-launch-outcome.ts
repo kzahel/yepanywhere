@@ -1,8 +1,6 @@
 import type { Process } from "../supervisor/Process.js";
-import type {
-  QueueFullResponse,
-  Supervisor,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { QueueFullResponse } from "../supervisor/session-launch-contract.js";
 import type { QueuedResponse } from "../supervisor/WorkerQueue.js";
 
 /** What a Supervisor start or resume answered. */

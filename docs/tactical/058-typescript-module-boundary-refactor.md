@@ -493,6 +493,7 @@ heartbeat behavior.
 | 5.4a | Done 2026-11-21 | Supervisor launch model validation | Move Claude Gateway catalog validation to `providerLaunchModel.ts`. | Retains the new-session-only gateway check; no routing change in the move. |
 | 5.4b | Done 2026-12-16 | Worker launch dispatch | Move cold worker admission and queue dispatch into `session-worker-launches.ts`. | Supervisor supplies the existing worker-pool, activation, and launch dependencies. |
 | 5.4c | Done 2026-12-23 | Compaction threshold helpers | Move the pure threshold, native limit and launch override helpers to `compact-threshold.ts`. | Pure functions; `compactThreshold.test.ts` covers them unchanged. |
+| 5.4d | Done 2026-12-25 | Supervisor compaction, recaps and boundary stop | Move resume/idle/patient compaction to `resume-compaction.ts` and `SessionCompactionCoordinator.ts`, recaps to `SessionRecapCoordinator.ts` and `helper-fork-archive.ts`, and boundary stop to `session-boundary-stop.ts`. | Each coordinator owns its per-process records and drops them in `forgetProcess`. The option, launch and copy types moved to `supervisor-options.ts`, `session-launch-contract.ts` and `session-copy-types.ts` first, so no extracted module imports `Supervisor.ts`. `Supervisor.ts` 6,676 -> 5,320. |
 
 ## Phase 6: Tests And Fixtures Organization
 

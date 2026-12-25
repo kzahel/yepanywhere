@@ -7,7 +7,7 @@ import type { SessionMetadataService } from "../metadata/index.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { resolveExistingSessionIdentity } from "../routes/session-existing-identity.js";
-import type { SupervisorOptions } from "../supervisor/Supervisor.js";
+import type { SupervisorOptions } from "../supervisor/supervisor-options.js";
 import { normalizeSession } from "./normalization.js";
 import {
   boundSessionSource,

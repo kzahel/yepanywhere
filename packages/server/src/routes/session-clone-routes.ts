@@ -17,10 +17,8 @@ import {
 } from "../sessions/session-sandbox-inheritance.js";
 import { CodexSessionReader } from "../sessions/codex-reader.js";
 import { findSessionListSummaryAcrossProviders } from "../sessions/provider-resolution.js";
-import {
-  type Supervisor,
-  ForkSettingsPersistenceError,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { Project } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import {

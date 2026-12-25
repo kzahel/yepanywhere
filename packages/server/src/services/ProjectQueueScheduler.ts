@@ -36,10 +36,8 @@ import { getLogger } from "../logging/logger.js";
 import type { UserMessage } from "../sdk/types.js";
 import { RouterRefusedBeforeProvider } from "./AgentAuthRouter.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
-import {
-  RetryableSessionLaunchError,
-  type SessionLaunchOptions,
-} from "../supervisor/Supervisor.js";
+import { RetryableSessionLaunchError } from "../supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import { queuedYaCommandToRun } from "./project-queue-message.js";
 import {

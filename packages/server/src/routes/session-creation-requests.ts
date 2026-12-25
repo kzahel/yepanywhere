@@ -19,7 +19,7 @@ import {
   SessionCreationConflict,
   type SavedSessionCreation,
 } from "../sessions/SessionCreationStore.js";
-import type { SessionLaunchOptions } from "../supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
 import type { StartSessionBody } from "./session-launch-request.js";
 
 function requestCreationProvenance(

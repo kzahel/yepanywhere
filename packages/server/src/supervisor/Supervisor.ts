@@ -1,4 +1,3 @@
-import type { AgentApiReach } from "../agent-api/command-instructions.js";
 import {
   assertStoppedResume,
   processWorkerLaunchQueue,
@@ -18,10 +17,7 @@ import { assertProviderSupported } from "../sdk/providers/unsupported-provider.j
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
 import { assertClaudeCopyRoot, cloneClaudeSession } from "../sessions/fork.js";
 import type { AuthorizeSessionCreation } from "../sessions/session-creation-authority.js";
-import type {
-  CreationAttachments,
-  CreationAttachmentSource,
-} from "../sessions/creation-attachments.js";
+import type { CreationAttachments } from "../sessions/creation-attachments.js";
 import { observeAntigravitySummaries } from "../sessions/antigravity-summary-observation.js";
 import {
   countInterruptibleRestartWorkers,
@@ -80,7 +76,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
-  type CacheMissBillingSettings,
   type ClaudeSteerBackgroundBashSettings,
   type DurableSyntheticDoneMessage,
   type PromptSuggestionMode,
@@ -89,7 +84,6 @@ import {
   type RecapMode,
   type SessionLivenessProbeStatus,
   type SessionLivenessSnapshot,
-  type SessionSandboxLevel,
   type SyntheticSessionBoundaryCommand,
   type UrlProjectId,
   isYaSessionId,
@@ -98,7 +92,8 @@ import {
   parseYaSessionId,
   readGoalDetails,
   truncateSessionTitle,
-  type SlashCommand,
+  type AgentActivity,
+  type PendingInputType,
 } from "@yep-anywhere/shared";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import type { ClaudeGoalSnapshot } from "../sdk/providers/claude-goal.js";
@@ -109,7 +104,6 @@ import {
   type ResumeTruncation,
   resolveResumeTruncation,
 } from "./resume-truncation.js";
-import type { AgentActivity, PendingInputType } from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
@@ -129,31 +123,22 @@ import {
   type PrepareSessionSandboxOptions,
 } from "../session-sandbox.js";
 import { getProvider } from "../sdk/providers/index.js";
-import {
-  SessionTokenUsageRecorder,
-  type SessionTokenUsageRecord,
-} from "../auth/SessionTokenUsageRecorder.js";
+import { SessionTokenUsageRecorder } from "../auth/SessionTokenUsageRecorder.js";
 import { CacheMissBillingMonitor } from "../services/CacheMissBillingMonitor.js";
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { SessionViewRegistry } from "../services/SessionViewRegistry.js";
 import {
   type AgentProvider,
-  type ProviderForkBoundary,
   type ProviderForkResult,
   type ProviderForkSource,
-  type ProviderSessionSource,
   resolveInheritedForkModel,
   type StartSessionOptions,
   type SummaryGenerationRequest,
   type SummaryGenerationResult,
 } from "../sdk/providers/types.js";
-import { forkSummarySource } from "./fork-summary-source.js";
-import { formatAgentRecapExcerpt } from "../sessions/agent-excerpt.js";
 import {
   isAwaySummaryMessage,
-  latestRecapMessage,
-  messageTimestampMs,
   toDurableRecapMessage,
 } from "../sessions/recap-overlays.js";
 import { publishProviderPhaseChange } from "../sessions/session-provider-phase.js";
@@ -162,13 +147,8 @@ import {
   sessionOwnershipAfterProcess,
   sessionOwnershipFromProcess,
 } from "../sessions/session-runtime-overlay.js";
-import type {
-  GetSessionSummaryOptions,
-  RecoveredSessionLaunchSettings,
-} from "../sessions/types.js";
 import type { ResumeExemptionResult } from "../sessions/resume-exemption.js";
-import { normalizeSlashCommandName } from "../sdk/slashCommandEmulation.js";
-import type { PermissionMode, SDKMessage, UserMessage } from "../sdk/types.js";
+import type { PermissionMode, UserMessage } from "../sdk/types.js";
 import type {
   EventBus,
   ProcessStateEvent,
@@ -183,24 +163,19 @@ import type {
   WorkerActivityEvent,
 } from "../watcher/EventBus.js";
 import {
-  NATIVE_RECAP_FALLBACK_GRACE_MS,
   Process,
   type ProcessConstructorOptions,
   type ManagedProcessIdentity,
-  type RecapRequestResult,
 } from "./Process.js";
 import {
-  crossesCompactThreshold,
   resolveLaunchCompactPercentOverride,
   resolveNativeCompactTokenLimit,
-  shouldYaOrchestrateCompactThreshold,
 } from "./compact-threshold.js";
 import {
   SessionDoneCoordinator,
   type SessionDoneResult,
 } from "./SessionDoneCoordinator.js";
 import {
-  type ReadSessionProvider,
   SessionActivationCoordinator,
   type SessionReactivationOptions,
   canApplyThinkingConfigDynamically,
@@ -213,7 +188,6 @@ import {
   earliestDueAt,
 } from "./sessionMaintenanceSchedule.js";
 import { sessionLaunchPlace } from "./session-launch-folder.js";
-import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
 import {
   inheritSuccessorLaunchSettings,
   type SuccessorLaunchOverrides,
@@ -226,7 +200,6 @@ import {
   type QueuedRequestInfo,
   type QueuedResponse,
   type SessionStartedCallback,
-  type WorkerLaunchOptions,
   WorkerQueue,
   isQueueFullError,
 } from "./WorkerQueue.js";
@@ -234,13 +207,46 @@ import {
   DEFAULT_IDLE_PREEMPT_THRESHOLD_MS,
   type ProcessAbortResult,
   type ProcessInfo,
-  type ProcessEvent,
   type SessionOwnership,
   type SessionSummary,
   encodeProjectId,
 } from "./types.js";
 import type { ModelSettings } from "./model-settings.js";
-import type { SessionCopyResult } from "./session-copy-types.js";
+import {
+  type SessionCopyResult,
+  ForkSettingsPersistenceError,
+  type SessionCopyOptions,
+} from "./session-copy-types.js";
+import { SessionCompactionCoordinator } from "./SessionCompactionCoordinator.js";
+import {
+  SessionRecapCoordinator,
+  type RecapOutcome,
+} from "./SessionRecapCoordinator.js";
+import {
+  isCompactBoundaryMessage,
+  isCompactSuccessStatus,
+  queueAfterResumeCompaction,
+} from "./resume-compaction.js";
+import {
+  disableSessionAutoResume,
+  requestSessionBoundaryAndAbort,
+  type SessionBoundaryStopResult,
+} from "./session-boundary-stop.js";
+import {
+  STARTUP_INCOMPLETE,
+  SessionMessageRejectedError,
+  type QueueFullResponse,
+  type SessionLaunchOptions,
+} from "./session-launch-contract.js";
+import type {
+  OnSessionSummaryCallback,
+  OnSuccessfulProviderSessionCallback,
+  PromptCacheKeepaliveSettings,
+  RecoverSessionLaunchSettingsCallback,
+  SessionInputPreparation,
+  SupervisorOptions,
+} from "./supervisor-options.js";
+import { persistProcessSandboxOrAbort } from "./session-sandbox-persistence.js";
 
 export type { SessionCopyResult } from "./session-copy-types.js";
 
@@ -278,79 +284,6 @@ const LIVENESS_PROBE_REFRESH_MS = 60 * 1000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 2000;
 const QUIET_RESET_PROBE_STATUSES: ReadonlySet<SessionLivenessProbeStatus> =
   new Set(["active", "idle", "waiting-input"]);
-const RESUME_COMPACT_WAIT_MS = 3 * 60 * 1000;
-
-export type ResumeMode = "full" | "compact-first";
-
-export type ResumeCompactionAttempt =
-  | { status: "completed"; command: string }
-  | { status: "timed-out"; command: string; timeoutMs: number }
-  | { status: "failed"; command?: string; reason: string }
-  | { status: "unavailable"; reason: string }
-  | { status: "skipped"; reason: string };
-
-export class ResumeCompactionError extends Error {
-  readonly sessionId: string;
-  readonly provider: ProviderName;
-  readonly attempt: ResumeCompactionAttempt;
-  readonly recovery = "full-resume" as const;
-
-  constructor(params: {
-    sessionId: string;
-    provider: ProviderName;
-    attempt: ResumeCompactionAttempt;
-  }) {
-    super(describeResumeCompactionAttempt(params.attempt));
-    this.name = "ResumeCompactionError";
-    this.sessionId = params.sessionId;
-    this.provider = params.provider;
-    this.attempt = params.attempt;
-  }
-}
-
-function describeResumeCompactionAttempt(
-  attempt: ResumeCompactionAttempt,
-): string {
-  switch (attempt.status) {
-    case "completed":
-      return `Compact-first resume completed with /${attempt.command}`;
-    case "timed-out":
-      return `Compact-first resume timed out after ${attempt.timeoutMs}ms waiting for /${attempt.command}`;
-    case "failed":
-      return attempt.command
-        ? `Compact-first resume failed after /${attempt.command}: ${attempt.reason}`
-        : `Compact-first resume failed: ${attempt.reason}`;
-    case "unavailable":
-      return `Compact-first resume unavailable: ${attempt.reason}`;
-    case "skipped":
-      return `Compact-first resume skipped: ${attempt.reason}`;
-  }
-}
-
-function isCompactBoundaryMessage(message: SDKMessage): boolean {
-  return message.type === "system" && message.subtype === "compact_boundary";
-}
-
-function compactFailureReason(message: SDKMessage): string | null {
-  if (
-    message.type !== "system" ||
-    message.subtype !== "status" ||
-    message.compact_result !== "failed"
-  ) {
-    return null;
-  }
-  return typeof message.compact_error === "string" && message.compact_error
-    ? message.compact_error
-    : "provider reported compaction failure";
-}
-
-function isCompactSuccessStatus(message: SDKMessage): boolean {
-  return (
-    message.type === "system" &&
-    message.subtype === "status" &&
-    message.compact_result === "success"
-  );
-}
 
 function getStaleInTurnThresholdMs(provider: ProviderName): number {
   return provider === "codex" || provider === "codex-oss"
@@ -386,171 +319,10 @@ function getQuietResetAtMs(
     : fallbackMs;
 }
 
-export class SessionMessageRejectedError extends Error {}
-const STARTUP_INCOMPLETE =
-  "Session startup has not completed; use creation recovery";
-
 export { RetryableSessionLaunchError } from "./session-worker-launches.js";
-
-export interface SessionLaunchOptions extends WorkerLaunchOptions {
-  /** Trusted request admission; retained callers migrate explicitly. */
-  creation?: {
-    context: CreationContext;
-    requestId?: string;
-    submissionHash?: string;
-    attachments?: CreationAttachmentSource;
-    intent?: "prepare";
-    nativeReceiptId?: string;
-    lineage?: import("../sessions/SessionRelationshipWriter.js").CreationLineage;
-    onAccepted?: (saved: SavedSessionCreation) => void | Promise<void>;
-    authorize: AuthorizeSessionCreation;
-  };
-  /** Canonical YA project id when it differs from the provider cwd. */
-  projectId?: UrlProjectId;
-}
-
-/** Error response when queue is full */
-export interface QueueFullResponse {
-  error: "queue_full";
-  maxQueueSize: number;
-}
-
-export interface PromptCacheKeepaliveSettings {
-  enabled: boolean;
-  inactivityMinutes: number;
-}
-
-export type OnSuccessfulProviderSessionCallback = (
-  sessionId: string,
-  provider: ProviderName,
-) => Promise<void>;
-
-/** Optional callback to fetch authoritative session summary for reconciliation */
-export type OnSessionSummaryCallback = (
-  sessionId: string,
-  projectId: UrlProjectId,
-  options?: GetSessionSummaryOptions,
-) => Promise<SessionSummary | null>;
-
-export type RecoverSessionLaunchSettingsCallback = (
-  sessionId: string,
-  projectId: UrlProjectId,
-  provider: ProviderName | undefined,
-) => Promise<RecoveredSessionLaunchSettings | null | undefined>;
 
 /** Delays for initial title/messageCount reconciliation after session creation */
 const INITIAL_RECONCILE_DELAYS_MS = [1000, 3000] as const;
-
-export interface SupervisorOptions extends InstructionLaunchDeps {
-  getLimitedUserInstructions?: (
-    username: string,
-  ) => import("@yep-anywhere/shared").ResolvedLimitedUserInstructions;
-  /** Agent provider interface; null disables registry-backed provider discovery. */
-  provider?: AgentProvider | null;
-  idleTimeoutMs?: number;
-  /** Names a process's project; defaults to the path's name. */
-  projectDisplayName?: ProjectDisplayNameResolver;
-  /** Default permission mode for new sessions */
-  defaultPermissionMode?: PermissionMode;
-  /** EventBus for emitting session status changes */
-  eventBus?: EventBus;
-  /** Maximum concurrent workers. 0 = unlimited (default for backward compat) */
-  maxWorkers?: number;
-  /** Idle threshold in milliseconds for preemption. Workers idle longer than this can be preempted. */
-  idlePreemptThresholdMs?: number;
-  /** Maximum queue size. 0 = unlimited (default) */
-  maxQueueSize?: number;
-  /** Persist install-wide provider use before a live process is registered. */
-  onSuccessfulProviderSession?: OnSuccessfulProviderSessionCallback;
-  /** Child environment derived from a canonical session id. */
-  getSessionChildEnv?: (sessionId: string) => Record<string, string>;
-  /**
-   * Mint an operator API token for one launch, or nothing while the setting
-   * is off. Called only for unsandboxed local launches.
-   */
-  mintAgentServerAccess?: () => AgentServerAccess | undefined;
-  getAgentApiAccess?: () =>
-    | {
-        serverId: string;
-        management?: boolean;
-        peerAccess?: boolean;
-        peerGrantId?: string;
-        read: import("../core-api/read-port.js").ApiReadPort;
-      }
-    | undefined;
-  /** Callback invoked when a process observes a model's real context window. */
-  onContextWindowObserved?: (
-    model: string,
-    contextWindow: number,
-    provider: ProviderName,
-  ) => void;
-  /**
-   * Called after a process joins or leaves the live inventory. Consumers that
-   * track "is anything still using X" — gateway service auto-stop, for one —
-   * recompute from the current process list here rather than polling.
-   */
-  onProcessInventoryChanged?: () => void;
-  /** Callback to fetch session summary for initial metadata reconciliation */
-  onSessionSummary?: OnSessionSummaryCallback;
-  readSessionSummaryForResume?: ReadSessionProvider;
-  /** Best-effort transcript recovery for sessions without a launch snapshot. */
-  recoverSessionLaunchSettings?: RecoverSessionLaunchSettingsCallback;
-  /** Resolve native I/O once; settings, routing and lineage keep the public id. */
-  resolveNativeSessionSource?: (
-    sessionId: string,
-    projectPath: string,
-    provider: ProviderName,
-  ) => Promise<ProviderSessionSource>;
-  /** Callback to read the current provider-scoped prompt-cache keepalive setting. */
-  getPromptCacheKeepaliveSettings?: (
-    provider: ProviderName,
-  ) => PromptCacheKeepaliveSettings | undefined;
-  /** Optional runtime-owned message action after compaction settles safely. */
-  postCompactAction?: (process: Process) => UserMessage | undefined;
-  /** What this server adds to a session's input, and when it is owed again. */
-  sessionInput?: SessionInputPreparation;
-  /** Callback to read live cache-miss billing monitor settings. */
-  getCacheMissBillingSettings?: () => CacheMissBillingSettings | undefined;
-  /**
-   * Append a settled provider token charge to the per-user usage ledger.
-   * Absent on a server built without the ledger, which then records no tokens.
-   */
-  recordTokenUsage?: (record: SessionTokenUsageRecord) => void;
-  /** Current install-wide Claude Bash re-foregrounding policy. */
-  getClaudeSteerBackgroundBashSettings?: () =>
-    | ClaudeSteerBackgroundBashSettings
-    | undefined;
-  /** Maximum time to wait for a graceful provider interrupt before hard abort. */
-  interruptTimeoutMs?: number;
-  /** Optional private router connection for manually pinned native sessions. */
-  agentAuthRouter?: AgentAuthRouter;
-  /** Metadata service used to hide/archive server-owned helper forks. */
-  sessionMetadataService?: SessionMetadataService;
-  creationAttachments?: CreationAttachments;
-  /** Read-state service updated when a synthetic done boundary commits. */
-  notificationService?: NotificationService;
-  /** Durable store for long-lived patient queued messages. */
-  sessionQueuePersistenceService?: SessionQueuePersistenceService;
-  /** Durable store for image-bearing tool results. */
-  toolResultMediaStore?: ToolResultMediaStore;
-  /** Tracks the last YA session to mutate each still-dirty project file. */
-  dirtyFileEditorService?: DirtyFileEditorService;
-  harnessRelationships?: HarnessRelationshipObserver;
-}
-
-/** Implemented by ProjectBossService. */
-export interface SessionInputPreparation {
-  prepareInput(
-    sessionId: string,
-    projectId: UrlProjectId,
-    message: UserMessage,
-    commands: readonly SlashCommand[] | null | undefined,
-    apiReach: () => AgentApiReach,
-  ): UserMessage;
-  /** The provider read a message holding this note, or never will. */
-  noteSettled(sessionId: string, note: string, read: boolean): void;
-  compacted(sessionId: string): void;
-}
 
 export type { SessionDoneResult };
 
@@ -568,40 +340,6 @@ function agentServerEnvironment(
  */
 export function routedSessionUnsupportedMessage(action: string): string {
   return `${action} is not available for sessions that use an Agent Auth Router account yet: a new session cannot inherit this session's account pin. Start a new session instead.`;
-}
-
-export class ForkSettingsPersistenceError extends Error {
-  readonly status: number;
-  constructor(
-    readonly sessionId: string,
-    cause: unknown,
-    message = "A transcript child was created, but its settings could not be saved. The source is unchanged.",
-  ) {
-    super(message, { cause });
-    this.name = "ForkSettingsPersistenceError";
-    this.status = cause instanceof RouterUnavailable ? 409 : 500;
-  }
-}
-
-export interface SessionCopyOptions {
-  sessionId: string;
-  /** Recoverable planned continuation; copy itself sends no native user turn. */
-  initialPrompt?: string;
-  creation?: NonNullable<SessionLaunchOptions["creation"]>;
-  projectPath: string;
-  /** Project to list the copy under; also saves its record at any level. */
-  workingProjectId?: UrlProjectId;
-  providerName?: ProviderName;
-  upToMessageId?: string;
-  boundary?: ProviderForkBoundary;
-  title?: string;
-  /** Explicit helper/successor choices; all other fields inherit. */
-  launchOverrides?: SuccessorLaunchOverrides;
-  /** Frozen source settings for a multi-stage fork job. */
-  launchSettings?: EffectiveSessionLaunchSettingsValue;
-  sandboxLevel?: SessionSandboxLevel;
-  sandboxNetworkFirewall?: boolean;
-  sandboxStateKey?: string;
 }
 
 interface ManagedProviderLaunch {
@@ -629,6 +367,8 @@ export class Supervisor {
   >();
   private readonly activationCoordinator: SessionActivationCoordinator;
   private readonly sessionDone: SessionDoneCoordinator;
+  private readonly compaction: SessionCompactionCoordinator;
+  private readonly recaps: SessionRecapCoordinator;
   private observedProcessIds: Set<string> = new Set();
   /**
    * Sessions we've ever owned, for orphan detection. Semantic: one session ID
@@ -683,7 +423,6 @@ export class Supervisor {
     provider: ProviderName,
   ) => PromptCacheKeepaliveSettings | undefined;
   private sessionInput?: SessionInputPreparation;
-  private postCompactAction?: (process: Process) => UserMessage | undefined;
   private getClaudeSteerBackgroundBashSettings?: () =>
     | ClaudeSteerBackgroundBashSettings
     | undefined;
@@ -696,35 +435,6 @@ export class Supervisor {
    * while a process holds patient deferred entries; cleared on unregister.
    */
   private patientCheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  /**
-   * Last assistant-output version considered for YA-owned threshold compaction,
-   * keyed by process id. One bounded check per completed assistant turn avoids
-   * retriggering on the idle boundary produced by compaction itself.
-   */
-  private compactThresholdCheckedAssistantVersion = new Map<string, number>();
-  /**
-   * Assistant-output version observed when a compaction last settled, keyed by
-   * process id. Compaction rewrites the context, but the durable usage summary
-   * still reports the pre-compaction token count until the next real turn is
-   * recorded, so the true size is unknown until then.
-   */
-  private compactionSettledAtAssistantVersion = new Map<string, number>();
-  /**
-   * Processes with a threshold compaction already started. Each attempt holds a
-   * message subscription until the provider answers or the wait expires, so a
-   * second attempt must never start while the first is outstanding.
-   */
-  private thresholdCompactionInFlight = new Set<string>();
-  /**
-   * Compact boundaries waiting for idle so a runtime-owned action can run
-   * without interrupting in-flight compact work. No default action is installed.
-   */
-  private pendingPostCompactAction = new Map<
-    string,
-    {
-      inputIntentVersion: number;
-    }
-  >();
   private interruptTimeoutMs: number;
   private agentAuthRouter?: AgentAuthRouter;
   private creationAttachments?: CreationAttachments;
@@ -736,13 +446,6 @@ export class Supervisor {
   private harnessRelationships?: HarnessRelationshipObserver;
   private sandboxStateRoot?: string;
   private getLimitedUserInstructions?: SupervisorOptions["getLimitedUserInstructions"];
-  // In-flight forked recaps, keyed by process id. The AbortController cancels
-  // the generator-fork helper turn when the parent becomes active again, so a
-  // returning user's new turn is never shadowed by a stale recap. See
-  // topics/recaps.md.
-  private forkedRecapInFlight = new Map<string, AbortController>();
-  private pendingForkedRecapRequests = new Map<string, number | null>();
-  private recapPausedSessionIds = new Set<string>();
 
   constructor(options: SupervisorOptions) {
     if (options.provider === undefined)
@@ -777,7 +480,6 @@ export class Supervisor {
     this.getPromptCacheKeepaliveSettings =
       options.getPromptCacheKeepaliveSettings;
     this.sessionInput = options.sessionInput;
-    this.postCompactAction = options.postCompactAction;
     this.getClaudeSteerBackgroundBashSettings =
       options.getClaudeSteerBackgroundBashSettings;
     this.cacheMissBillingMonitor = new CacheMissBillingMonitor({
@@ -879,12 +581,33 @@ export class Supervisor {
       sweep: (now) => this.runMaintenanceSweep(now),
       errorRetryMs: MAINTENANCE_RECHECK_MS,
     });
+    this.compaction = new SessionCompactionCoordinator({
+      sessionMetadataService: this.sessionMetadataService,
+      onSessionSummary: this.onSessionSummary,
+      postCompactAction: options.postCompactAction,
+      isAutomationPausedUntilUserTurn: (sessionId) =>
+        this.isAutomationPausedUntilUserTurn(sessionId),
+      resolveProvider: (settings) => this.resolveProvider(settings),
+      schedulePatientDeferredCheck: (process, delayMs) =>
+        this.schedulePatientDeferredCheck(process, delayMs),
+    });
+    this.recaps = new SessionRecapCoordinator({
+      sessionMetadataService: this.sessionMetadataService,
+      eventBus: this.eventBus,
+      getProcess: (processId) => this.getProcess(processId),
+      isAutomationPausedUntilUserTurn: (sessionId) =>
+        this.isAutomationPausedUntilUserTurn(sessionId),
+      resolveProvider: (settings) => this.resolveProvider(settings),
+      forkSession: (copy) => this.forkSession(copy),
+      generateSummary: (providerName, request) =>
+        this.generateSummary(providerName, request),
+    });
     this.sessionDone = new SessionDoneCoordinator({
       sessionMetadataService: this.sessionMetadataService,
       notificationService: this.notificationService,
       getProcessForSession: (sessionId) => this.getProcessForSession(sessionId),
       cancelInFlightForkedRecap: (process) =>
-        this.cancelInFlightForkedRecap(process),
+        this.recaps.cancelInFlightForkedRecap(process),
       requestMaintenanceSweep: () =>
         this.maintenanceScheduler.requestSweepWithin(MAINTENANCE_RECHECK_MS),
     });
@@ -1936,550 +1659,6 @@ export class Supervisor {
     }
   }
 
-  private watchResumeCompaction(
-    process: Process,
-    command: string,
-    timeoutMs = RESUME_COMPACT_WAIT_MS,
-  ): {
-    promise: Promise<ResumeCompactionAttempt>;
-    cancel: () => void;
-  } {
-    let finished = false;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    let unsubscribe: (() => void) | undefined;
-
-    const finish = (attempt: ResumeCompactionAttempt) => {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-      unsubscribe?.();
-      resolve(attempt);
-    };
-
-    let resolve!: (attempt: ResumeCompactionAttempt) => void;
-    const promise = new Promise<ResumeCompactionAttempt>((innerResolve) => {
-      resolve = innerResolve;
-    });
-
-    timeout = setTimeout(
-      () => finish({ status: "timed-out", command, timeoutMs }),
-      timeoutMs,
-    );
-    timeout.unref?.();
-
-    unsubscribe = process.subscribe((event: ProcessEvent) => {
-      if (event.type === "message") {
-        const failedReason = compactFailureReason(event.message);
-        if (failedReason) {
-          finish({ status: "failed", command, reason: failedReason });
-          return;
-        }
-        if (
-          isCompactBoundaryMessage(event.message) ||
-          isCompactSuccessStatus(event.message)
-        ) {
-          finish({ status: "completed", command });
-        }
-        return;
-      }
-      if (event.type === "error") {
-        finish({
-          status: "failed",
-          command,
-          reason: event.error.message,
-        });
-        return;
-      }
-      if (event.type === "terminated") {
-        finish({
-          status: "failed",
-          command,
-          reason: event.reason,
-        });
-      }
-    });
-
-    return {
-      promise,
-      cancel: () =>
-        finish({
-          status: "failed",
-          command,
-          reason: "compact command was not queued",
-        }),
-    };
-  }
-
-  private async findResumeCompactCommand(
-    process: Process,
-  ): Promise<
-    | { ok: true; command: string }
-    | { ok: false; attempt: ResumeCompactionAttempt }
-  > {
-    if (!process.supportsDynamicCommands) {
-      return {
-        ok: false,
-        attempt: {
-          status: "unavailable",
-          reason: "provider process does not advertise slash commands",
-        },
-      };
-    }
-
-    let commands: Awaited<ReturnType<Process["supportedCommands"]>>;
-    try {
-      commands = await process.supportedCommands();
-    } catch (error) {
-      return {
-        ok: false,
-        attempt: {
-          status: "failed",
-          reason: error instanceof Error ? error.message : String(error),
-        },
-      };
-    }
-
-    const command = commands
-      ?.map((candidate) => normalizeSlashCommandName(candidate.name))
-      .find((name) => name === "compact" || name === "compress");
-
-    if (!command) {
-      return {
-        ok: false,
-        attempt: {
-          status: "unavailable",
-          reason: "no compact/compress slash command advertised",
-        },
-      };
-    }
-
-    return { ok: true, command };
-  }
-
-  private async tryResumeCompaction(
-    process: Process,
-    options?: {
-      allowNonIdleStart?: boolean;
-      expectedInputIntentVersion?: number;
-    },
-  ): Promise<ResumeCompactionAttempt> {
-    if (
-      options?.expectedInputIntentVersion !== undefined &&
-      process.inputIntentVersion !== options.expectedInputIntentVersion
-    ) {
-      return {
-        status: "skipped",
-        reason: "new input arrived before compaction started",
-      };
-    }
-    if (!options?.allowNonIdleStart && process.state.type !== "idle") {
-      return {
-        status: "skipped",
-        reason: `process was ${process.state.type}`,
-      };
-    }
-
-    const command = await this.findResumeCompactCommand(process);
-    if (!command.ok) {
-      return command.attempt;
-    }
-    if (
-      options?.expectedInputIntentVersion !== undefined &&
-      process.inputIntentVersion !== options.expectedInputIntentVersion
-    ) {
-      return {
-        status: "skipped",
-        reason: "new input arrived before compaction started",
-      };
-    }
-    if (!options?.allowNonIdleStart && process.state.type !== "idle") {
-      return {
-        status: "skipped",
-        reason: `process became ${process.state.type}`,
-      };
-    }
-
-    const watcher = this.watchResumeCompaction(process, command.command);
-    const providerResult = await process.runProviderCommand(command.command);
-    if (providerResult.handled) {
-      if (providerResult.error) {
-        watcher.cancel();
-        return {
-          status: "failed",
-          command: command.command,
-          reason: providerResult.error,
-        };
-      }
-      return watcher.promise;
-    }
-
-    const queued = process.queueMessage(
-      // Hidden: native compaction shows no `/compact` user turn, so neither
-      // should YA-initiated compaction (resume-time or threshold-triggered).
-      { text: `/${command.command}`, metadata: { hidden: true } },
-      { allowSteer: false },
-    );
-    if (!queued.success) {
-      watcher.cancel();
-      return {
-        status: "failed",
-        command: command.command,
-        reason: queued.error ?? "compact command was not accepted",
-      };
-    }
-
-    return watcher.promise;
-  }
-
-  /**
-   * Threshold-triggered speculative compaction (task 029). At the first idle
-   * boundary after assistant output, check live usage and start the provider's
-   * compact command immediately when the configured YA-owned threshold has
-   * been crossed. This deliberately spends occasional unnecessary provider
-   * compute so a later user request never has to initiate and await compaction.
-   *
-   * One assistant-output version is considered once, and nothing is
-   * reconsidered until a real turn follows the last settled compaction. The
-   * compact operation's own idle boundary therefore cannot recursively trigger
-   * another compact, even though the durable usage summary keeps reporting the
-   * pre-compaction token count until that next turn is recorded.
-   */
-  private async maybeCompactAfterIdle(process: Process): Promise<void> {
-    if (this.isAutomationPausedUntilUserTurn(process.sessionId)) return;
-    const percent = process.compactAtContextPercent;
-    if (typeof percent !== "number" || percent <= 0 || percent >= 100) return;
-    if (process.state.type !== "idle") return;
-    if (process.isRetainingProviderWork()) return;
-    if (this.thresholdCompactionInFlight.has(process.id)) return;
-    const provider = this.resolveProvider({ providerName: process.provider });
-    if (
-      !shouldYaOrchestrateCompactThreshold(
-        provider,
-        process.forceYaOrchestratedCompaction,
-      )
-    ) {
-      return;
-    }
-    const assistantActivityVersion = process.assistantActivityVersion;
-    const inputIntentVersion = process.inputIntentVersion;
-    if (
-      assistantActivityVersion <= 0 ||
-      this.compactThresholdCheckedAssistantVersion.get(process.id) ===
-        assistantActivityVersion
-    ) {
-      return;
-    }
-    // Context size after a compaction is unknown until the session produces a
-    // turn under the rewritten context. Reading the pre-compaction total back
-    // and acting on it is what turned one threshold compaction into thousands.
-    const compactedAtVersion = this.compactionSettledAtAssistantVersion.get(
-      process.id,
-    );
-    if (
-      compactedAtVersion !== undefined &&
-      assistantActivityVersion <= compactedAtVersion
-    ) {
-      return;
-    }
-    this.compactThresholdCheckedAssistantVersion.set(
-      process.id,
-      assistantActivityVersion,
-    );
-
-    // Prefer the route-resolved window; process.contextWindow can be undefined.
-    const contextWindow =
-      process.compactAtContextWindow ?? process.contextWindow;
-    if (!contextWindow || contextWindow <= 0) return;
-
-    let inputTokens: number | undefined;
-    try {
-      const summary = await this.onSessionSummary?.(
-        process.sessionId,
-        process.projectId,
-        { contextUsageMode: "manual-compaction" },
-      );
-      inputTokens = summary?.contextUsage?.inputTokens;
-    } catch {
-      // Usage unavailable → never block the turn.
-      return;
-    }
-    // A user turn that arrived while the summary was loading wins immediately;
-    // do not interrupt it or make it wait for speculative work.
-    if (
-      process.state.type !== "idle" ||
-      process.assistantActivityVersion !== assistantActivityVersion ||
-      process.inputIntentVersion !== inputIntentVersion
-    ) {
-      return;
-    }
-    if (!crossesCompactThreshold(percent, contextWindow, inputTokens)) return;
-    // A patient compaction gate may have claimed the process meanwhile.
-    if (this.thresholdCompactionInFlight.has(process.id)) return;
-
-    this.thresholdCompactionInFlight.add(process.id);
-    try {
-      const attempt = await this.tryResumeCompaction(process, {
-        expectedInputIntentVersion: inputIntentVersion,
-      });
-      if (attempt.status !== "completed") {
-        getLogger().info(
-          {
-            event: "threshold_compaction_skipped",
-            sessionId: process.sessionId,
-            processId: process.id,
-            status: attempt.status,
-            percent,
-            inputTokens,
-            thresholdTokens: Math.round((percent / 100) * contextWindow),
-          },
-          "Idle threshold compaction did not complete",
-        );
-      }
-    } catch (error) {
-      getLogger().warn(
-        {
-          event: "threshold_compaction_failed",
-          sessionId: process.sessionId,
-          processId: process.id,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Idle threshold compaction errored",
-      );
-    } finally {
-      this.thresholdCompactionInFlight.delete(process.id);
-      // A gate that came due while this ran was turned away; revisit it.
-      void this.maybeRunPatientCompactionGate(process);
-    }
-  }
-
-  /**
-   * Compact-first delivery for a patient item that reached its delivery
-   * boundary with a threshold (topics/patient-topic-shift.md). Usage is read
-   * at this boundary, not at queue time. Unknown or post-compaction usage is
-   * never treated as above threshold. A completed compaction, or a provider
-   * with no compact command, releases the item to deliver once; a failure
-   * keeps it visibly queued until the user chooses what to do.
-   */
-  private async maybeRunPatientCompactionGate(process: Process): Promise<void> {
-    const due = process.dueCompactionGate;
-    if (!due) return;
-    if (this.isAutomationPausedUntilUserTurn(process.sessionId)) return;
-    if (process.state.type !== "idle" || process.queueDepth > 0) return;
-    if (this.thresholdCompactionInFlight.has(process.id)) return;
-    this.thresholdCompactionInFlight.add(process.id);
-    const log = getLogger();
-    try {
-      const inputIntentVersion = process.inputIntentVersion;
-      const inputTokens = await this.readUsageForPatientCompactionGate(process);
-      if (process.dueCompactionGate?.tempId !== due.tempId) return;
-      if (process.state.type !== "idle") return;
-      const contextWindow =
-        process.compactAtContextWindow ?? process.contextWindow;
-      if (!crossesCompactThreshold(due.percent, contextWindow, inputTokens)) {
-        process.setCompactionGate(due.tempId, "cleared");
-        this.deliverAfterPatientCompactionGate(process);
-        return;
-      }
-
-      process.setCompactionGate(due.tempId, "compacting");
-      const attempt = await this.tryResumeCompaction(process, {
-        expectedInputIntentVersion: inputIntentVersion,
-      });
-      log.info(
-        {
-          event: "patient_compaction_gate",
-          sessionId: process.sessionId,
-          processId: process.id,
-          tempId: due.tempId,
-          status: attempt.status,
-          percent: due.percent,
-          inputTokens,
-        },
-        "Patient item compact-first attempt settled",
-      );
-      switch (attempt.status) {
-        case "completed":
-        case "unavailable":
-          process.setCompactionGate(due.tempId, "cleared");
-          this.deliverAfterPatientCompactionGate(process);
-          return;
-        case "skipped":
-          // New input or a turn won the race; the next boundary re-evaluates.
-          process.setCompactionGate(due.tempId, "pending");
-          return;
-        case "failed":
-          process.setCompactionGate(due.tempId, "failed", attempt.reason);
-          return;
-        case "timed-out":
-          process.setCompactionGate(
-            due.tempId,
-            "failed",
-            `compaction did not finish within ${Math.round(attempt.timeoutMs / 1000)}s`,
-          );
-          return;
-      }
-    } catch (error) {
-      process.setCompactionGate(
-        due.tempId,
-        "failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    } finally {
-      this.thresholdCompactionInFlight.delete(process.id);
-    }
-  }
-
-  private async readUsageForPatientCompactionGate(
-    process: Process,
-  ): Promise<number | undefined> {
-    // After a compaction, the durable summary still reports the old size
-    // until a turn runs under the rewritten context; that is unknown usage.
-    const compactedAtVersion = this.compactionSettledAtAssistantVersion.get(
-      process.id,
-    );
-    if (
-      compactedAtVersion !== undefined &&
-      process.assistantActivityVersion <= compactedAtVersion
-    ) {
-      return undefined;
-    }
-    try {
-      const summary = await this.onSessionSummary?.(
-        process.sessionId,
-        process.projectId,
-        { contextUsageMode: "manual-compaction" },
-      );
-      return summary?.contextUsage?.inputTokens;
-    } catch {
-      return undefined;
-    }
-  }
-
-  private deliverAfterPatientCompactionGate(process: Process): void {
-    if (process.promoteDeferredAfterCompactionGate()) return;
-    if (process.hasPatientDeferredMessages()) {
-      this.schedulePatientDeferredCheck(process, 250);
-    }
-  }
-
-  /**
-   * The user's explicit choice for an item whose compact-first attempt
-   * failed: deliver it at its ordinary boundary without compacting.
-   */
-  deliverPatientWithoutCompaction(process: Process, tempId: string): boolean {
-    if (!process.setCompactionGate(tempId, "cleared")) return false;
-    this.deliverAfterPatientCompactionGate(process);
-    return true;
-  }
-
-  private notePostCompactAction(process: Process): void {
-    if (!this.postCompactAction) {
-      this.pendingPostCompactAction.delete(process.id);
-      return;
-    }
-    this.pendingPostCompactAction.set(process.id, {
-      inputIntentVersion: process.inputIntentVersion,
-    });
-  }
-
-  private async maybePostCompactAction(process: Process): Promise<void> {
-    const pending = this.pendingPostCompactAction.get(process.id);
-    if (!pending) return;
-    if (this.isAutomationPausedUntilUserTurn(process.sessionId)) {
-      this.pendingPostCompactAction.delete(process.id);
-      return;
-    }
-    if (!this.postCompactAction) {
-      this.pendingPostCompactAction.delete(process.id);
-      return;
-    }
-    if (process.state.type !== "idle") return;
-    if (process.isRetainingProviderWork()) return;
-    if (process.isTerminated) {
-      this.pendingPostCompactAction.delete(process.id);
-      return;
-    }
-    if (
-      process.queueDepth > 0 ||
-      process.hasPatientDeferredMessages() ||
-      process.hasVolatileDeferredMessages()
-    ) {
-      this.pendingPostCompactAction.delete(process.id);
-      return;
-    }
-    if (process.inputIntentVersion !== pending.inputIntentVersion) {
-      this.pendingPostCompactAction.delete(process.id);
-      return;
-    }
-
-    this.pendingPostCompactAction.delete(process.id);
-    try {
-      const message = this.postCompactAction(process);
-      if (!message) return;
-      const queued = await queueProcessMessage(
-        process,
-        message,
-        this.sessionMetadataService,
-        { allowSteer: false },
-      );
-      if (!queued.success) {
-        getLogger().info(
-          {
-            event: "post_compact_action_skipped",
-            sessionId: process.sessionId,
-            processId: process.id,
-            provider: process.provider,
-            error: queued.error,
-          },
-          "Post-compact action was not accepted",
-        );
-      }
-    } catch (error) {
-      getLogger().info(
-        {
-          event: "post_compact_action_failed",
-          sessionId: process.sessionId,
-          processId: process.id,
-          provider: process.provider,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Post-compact action failed",
-      );
-    }
-  }
-
-  private async queueAfterResumeCompaction(params: {
-    process: Process;
-    sessionId: string;
-    message: UserMessage;
-    allowNonIdleStart?: boolean;
-  }): Promise<void> {
-    const attempt = await this.tryResumeCompaction(params.process, {
-      allowNonIdleStart: params.allowNonIdleStart,
-    });
-    if (attempt.status !== "completed") {
-      throw new ResumeCompactionError({
-        sessionId: params.sessionId,
-        provider: params.process.provider,
-        attempt,
-      });
-    }
-
-    const queued = await queueProcessMessage(
-      params.process,
-      params.message,
-      this.sessionMetadataService,
-      { allowSteer: false },
-    );
-    if (!queued.success) {
-      throw new Error(queued.error ?? "Failed to queue message after compact");
-    }
-  }
-
   private async startCompactFirstProviderResume(
     projectPath: string,
     projectId: UrlProjectId,
@@ -2499,7 +1678,8 @@ export class Supervisor {
     );
 
     try {
-      await this.queueAfterResumeCompaction({
+      await queueAfterResumeCompaction({
+        sessionMetadataService: this.sessionMetadataService,
         process,
         sessionId: resumeSessionId,
         message,
@@ -3024,7 +2204,11 @@ export class Supervisor {
       // (empty preparation exposes its incumbent without a first turn).
       if (queueBeforeProviderSettlement)
         await this.settleProviderSessionId(process);
-      if (sessionSandbox) await this.persistProcessSandboxOrAbort(process);
+      if (sessionSandbox)
+        await persistProcessSandboxOrAbort(
+          this.sessionMetadataService,
+          process,
+        );
 
       if (!queueBeforeProviderSettlement && message) {
         await this.queueInitialProcessMessage(
@@ -3284,7 +2468,8 @@ export class Supervisor {
               ));
             if (moved) return moved.result;
             if (modelSettings?.resumeMode === "compact-first") {
-              await this.queueAfterResumeCompaction({
+              await queueAfterResumeCompaction({
+                sessionMetadataService: this.sessionMetadataService,
                 process: existingProcess,
                 sessionId,
                 message,
@@ -3900,343 +3085,56 @@ export class Supervisor {
     });
   }
 
-  private async archiveHelperFork(
-    childSessionId: string,
-    sourceSessionId: string,
-    title: string,
-    providerName: ProviderName,
-    process: Process,
-  ): Promise<void> {
-    if (!this.sessionMetadataService) {
-      return;
-    }
-    await this.sessionMetadataService.updateMetadata(childSessionId, {
-      title,
-      archived: true,
-      forkedFromSessionId: sourceSessionId,
-    });
-    this.eventBus?.emit({
-      type: "session-metadata-changed",
-      sessionId: childSessionId,
-      title,
-      archived: true,
-      forkedFromSessionId: sourceSessionId,
-      projectId: process.projectId,
-      timestamp: new Date().toISOString(),
-    });
-    await this.sessionMetadataService.setProvider(childSessionId, providerName);
-    await this.sessionMetadataService.setRequestedModel(
-      childSessionId,
-      process.requestedModel,
-    );
-    if (
-      process.sandboxEnforcement?.effective === "project-write" &&
-      process.sandboxStateKey
-    ) {
-      await this.sessionMetadataService.setSessionSandbox(childSessionId, {
-        ...persistedSandboxFromProcess(process, providerName),
-        level: "project-write",
-      });
-    }
+  isAutomationPausedUntilUserTurn(sessionId: string): boolean {
+    return this.sessionDone.isAutomationPausedUntilUserTurn(sessionId);
   }
 
-  private publishRecapListUpdate(
-    process: Process,
-    text: string,
-    timestamp = new Date().toISOString(),
-  ): void {
-    if (!this.eventBus) {
-      return;
-    }
-    const lastAgentText = formatAgentRecapExcerpt(text);
-    if (!lastAgentText) {
-      return;
-    }
-    const event: SessionUpdatedEvent = {
-      type: "session-updated",
-      sessionId: process.sessionId,
-      projectId: process.projectId,
-      updatedAt: timestamp,
-      lastAgentText,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private async persistRecapOverlay(
-    process: Process,
-    message: NonNullable<RecapRequestResult["syntheticMessage"]>,
-  ): Promise<void> {
-    if (!this.sessionMetadataService) {
-      return;
-    }
-    try {
-      await this.sessionMetadataService.addRecapMessage(
-        process.sessionId,
-        message,
-      );
-    } catch (error) {
-      getLogger().warn(
-        {
-          event: "session_recap_overlay_persist_failed",
-          sessionId: process.sessionId,
-          processId: process.id,
-          projectId: process.projectId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        `Failed to persist recap overlay: ${process.sessionId}`,
-      );
-    }
-  }
-
-  private async handleRecapResult(
-    process: Process,
-    result: RecapRequestResult,
-  ): Promise<void> {
-    if (result.syntheticMessage) {
-      await this.persistRecapOverlay(process, result.syntheticMessage);
-    }
-    if (result.emitted && result.text) {
-      this.publishRecapListUpdate(
-        process,
-        result.text,
-        result.syntheticMessage?.timestamp,
-      );
-    }
-  }
-
-  /**
-   * Raise a recap's "summarize since" floor to the latest already-emitted
-   * recap for the session. A recap covers the transcript through (about) its
-   * own timestamp, so a second return event with no assistant output after
-   * the last recap has nothing new to say — regenerating the same summary
-   * from the same context is wasted work and stacks duplicate recap rows.
-   */
-  private recapFloorMs(
-    sessionId: string,
-    sinceMs: number | null,
-  ): number | null {
-    const recaps = this.sessionMetadataService?.getRecapMessages(sessionId);
-    const latest = recaps ? latestRecapMessage(recaps) : undefined;
-    const lastRecapMs = latest ? messageTimestampMs(latest) : null;
-    if (lastRecapMs === null) {
-      return sinceMs;
-    }
-    return sinceMs === null ? lastRecapMs : Math.max(sinceMs, lastRecapMs);
-  }
-
-  private async requestForkedRecap(
-    process: Process,
-    provider: AgentProvider,
-    sinceMs: number | null,
-    options?: { revived?: boolean },
-  ): Promise<RecapRequestResult> {
-    if (!provider.supportsRecaps || !provider.generateSummary) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: "provider does not support recaps",
-      };
-    }
-    sinceMs = this.recapFloorMs(process.sessionId, sinceMs);
-    if (
-      this.sessionMetadataService?.getMetadata(process.sessionId)?.routerBinding
-    )
-      return {
-        supported: false,
-        emitted: false,
-        reason: "Separate helpers are unavailable for routed sessions",
-      };
-    if (typeof provider.forkSession !== "function") {
-      return process.requestTailedRecapFallback(provider, { sinceMs });
-    }
-    if (this.forkedRecapInFlight.has(process.id)) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recap already in flight",
-      };
-    }
-    if (process.state.type === "in-turn") {
-      this.pendingForkedRecapRequests.set(process.id, sinceMs);
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recap deferred until turn completes",
-      };
-    }
-
-    // A process freshly revived for this recap has an empty in-memory recap
-    // buffer (it never streamed) and will not emit a native away_summary on its
-    // own, so the native wait and the recent-text emptiness gate below would
-    // both wrongly suppress. Skip them: the fork reads the transcript from disk,
-    // and its own empty-text fallback handles a genuinely empty transcript.
-    if (options?.revived !== true) {
-      const nativeRecap = await process.waitForNativeRecapSince(
-        sinceMs,
-        provider.supportsNativeRecaps ? NATIVE_RECAP_FALLBACK_GRACE_MS : 0,
-      );
-      if (nativeRecap) {
-        return {
-          supported: true,
-          emitted: true,
-          reason: "native recap emitted",
-          text: nativeRecap.text,
-        };
-      }
-
-      const recent = process.getRecentAssistantText(sinceMs);
-      if (recent.length === 0) {
-        return {
-          supported: true,
-          emitted: false,
-          reason: "no recent assistant activity to summarize",
-        };
-      }
-    }
-
-    const abortController = new AbortController();
-    this.forkedRecapInFlight.set(process.id, abortController);
-    let generatorSessionId: string | undefined;
-    try {
-      const generator = await this.forkSession({
-        sessionId: process.sessionId,
-        projectPath: process.sandboxProjectPath ?? process.projectPath,
-        providerName: process.provider,
-        title: "Recap generator",
-        creation: {
-          context: {
-            owner: { kind: "superuser" },
-            source: { kind: "internal", reason: "recap" },
-          },
-          authorize: async () => {},
-        },
-        sandboxLevel: process.sandboxEnforcement?.effective,
-        sandboxStateKey: process.sandboxStateKey,
-      });
-      generatorSessionId = generator.sessionId;
-      await this.archiveHelperFork(
-        generator.sessionId,
-        process.sessionId,
-        "Recap generator",
-        process.provider,
-        process,
-      );
-      const text = (
-        await this.generateSummary(process.provider, {
-          purpose: "recap",
-          strategy: "fork",
-          ...forkSummarySource(generator),
-          cwd: process.projectPath,
-          model:
-            generator.launchSettings.requestedModel ??
-            resolveInheritedForkModel(
-              process.requestedModel,
-              process.resolvedModel,
-              process.model,
-            ),
-          signal: abortController.signal,
-        })
-      ).text.trim();
-      if (!text) {
-        return process.requestTailedRecapFallback(provider, { sinceMs });
-      }
-      const lateNativeRecap = process.getNativeRecapSince(sinceMs);
-      if (lateNativeRecap) {
-        return {
-          supported: true,
-          emitted: true,
-          reason: "native recap emitted",
-          text: lateNativeRecap.text,
-        };
-      }
-      const syntheticMessage = process.emitSyntheticSystemMessage(
-        "away_summary",
-        text,
-      );
-      return { supported: true, emitted: true, text, syntheticMessage };
-    } catch (error) {
-      // Cancellation on parent activity is expected, not a failure.
-      if (abortController.signal.aborted) {
-        const nativeRecap = process.getNativeRecapSince(sinceMs);
-        if (nativeRecap) {
-          return {
-            supported: true,
-            emitted: true,
-            reason: "native recap emitted",
-            text: nativeRecap.text,
-          };
-        }
-        return {
-          supported: true,
-          emitted: false,
-          reason: "recap cancelled by new activity",
-        };
-      }
-      const reason = error instanceof Error ? error.message : String(error);
-      getLogger().warn(
-        {
-          event: "session_forked_recap_failed",
-          sessionId: process.sessionId,
-          processId: process.id,
-          projectId: process.projectId,
-          providerName: process.provider,
-          generatorSessionId,
-          error: reason,
-        },
-        `Forked recap generation failed: ${reason}`,
-      );
-      return process.requestTailedRecapFallback(provider, { sinceMs });
-    } finally {
-      this.forkedRecapInFlight.delete(process.id);
-    }
-  }
-
-  /**
-   * Parent became active again: abort any in-flight forked recap (cancelling
-   * the generator-fork helper turn) and drop a not-yet-started deferred
-   * request, so a returning user's new turn is never shadowed by a stale
-   * recap. See topics/fork-recap.md.
-   */
-  private cancelInFlightForkedRecap(process: Process): void {
-    const abortController = this.forkedRecapInFlight.get(process.id);
-    if (abortController && !abortController.signal.aborted) {
-      abortController.abort();
-    }
-    this.pendingForkedRecapRequests.delete(process.id);
-  }
-
-  private flushPendingForkedRecapRequest(process: Process): void {
-    if (
-      this.isAutomationPausedUntilUserTurn(process.sessionId) ||
-      process.recapMode !== "fork" ||
-      process.state.type !== "idle" ||
-      this.forkedRecapInFlight.has(process.id) ||
-      !this.pendingForkedRecapRequests.has(process.id)
-    ) {
-      return;
-    }
-    const sinceMs = this.pendingForkedRecapRequests.get(process.id) ?? null;
-    this.pendingForkedRecapRequests.delete(process.id);
-    const provider = this.resolveProvider({ providerName: process.provider });
-    if (!provider) {
-      return;
-    }
-    void this.requestForkedRecap(process, provider, sinceMs).then((result) =>
-      this.handleRecapResult(process, result),
-    );
+  /** Pause recaps and abort a running one until the next user turn. */
+  pauseRecapsUntilUserTurn(processId: string): Promise<boolean> {
+    return this.recaps.pauseRecapsUntilUserTurn(processId);
   }
 
   isRecapPausedUntilUserTurn(sessionId: string): boolean {
-    return (
-      this.recapPausedSessionIds.has(sessionId) ||
-      this.sessionMetadataService?.getMetadata(sessionId)
-        ?.recapPausedUntilUserTurn === true
+    return this.recaps.isRecapPausedUntilUserTurn(sessionId);
+  }
+
+  requestRecap(
+    processId: string,
+    options?: { sinceMs?: number | null; revived?: boolean },
+  ): Promise<RecapOutcome> {
+    return this.recaps.requestRecap(processId, options);
+  }
+
+  /**
+   * The user's explicit choice for an item whose compact-first attempt
+   * failed: deliver it at its ordinary boundary without compacting.
+   */
+  deliverPatientWithoutCompaction(process: Process, tempId: string): boolean {
+    return this.compaction.deliverPatientWithoutCompaction(process, tempId);
+  }
+
+  requestSessionBoundaryAndAbort(
+    sessionId: string,
+    command: SyntheticSessionBoundaryCommand = "/done",
+  ): Promise<SessionBoundaryStopResult> {
+    return requestSessionBoundaryAndAbort(
+      {
+        sessionMetadataService: this.sessionMetadataService,
+        sessionDone: this.sessionDone,
+        disableSessionAutoResume: (id) => this.disableSessionAutoResume(id),
+        abortSessionWithVerification: (id) =>
+          this.abortSessionWithVerification(id),
+      },
+      sessionId,
+      command,
     );
   }
 
-  isAutomationPausedUntilUserTurn(sessionId: string): boolean {
-    return this.sessionDone.isAutomationPausedUntilUserTurn(sessionId);
+  disableSessionAutoResume(sessionId: string): Promise<ResumeExemptionResult> {
+    return disableSessionAutoResume(
+      { sessionMetadataService: this.sessionMetadataService },
+      sessionId,
+    );
   }
 
   async requestSessionDone(
@@ -4244,94 +3142,6 @@ export class Supervisor {
     command: SyntheticSessionBoundaryCommand = "/done",
   ): Promise<SessionDoneResult> {
     return this.sessionDone.requestSessionDone(sessionId, command);
-  }
-
-  async requestSessionBoundaryAndAbort(
-    sessionId: string,
-    command: SyntheticSessionBoundaryCommand = "/done",
-  ): Promise<
-    SessionDoneResult & {
-      termination: ProcessAbortResult | null;
-      resumeExemption?: ResumeExemptionResult;
-    }
-  > {
-    let boundary: SessionDoneResult;
-    try {
-      boundary = await this.sessionDone.requestSessionBoundaryForStop(
-        sessionId,
-        command,
-      );
-    } catch (error) {
-      // Once the pending boundary is durable, stop still owns process cleanup
-      // even if transcript promotion or read-state persistence failed.
-      const hasDurableBoundary =
-        this.sessionMetadataService?.getMetadata(sessionId)
-          ?.pendingSyntheticDone !== undefined;
-      if (hasDurableBoundary) {
-        try {
-          await this.stopBoundaryProcess(sessionId, command);
-        } catch (shutdownError) {
-          throw new AggregateError(
-            [error, shutdownError],
-            `Failed to finalize and stop ${command} for session ${sessionId}`,
-          );
-        }
-      }
-      throw error;
-    }
-    const { termination, resumeExemption } = await this.stopBoundaryProcess(
-      sessionId,
-      command,
-    );
-    return {
-      message: boundary.message,
-      paused: true,
-      queued: false,
-      termination,
-      ...(resumeExemption ? { resumeExemption } : {}),
-    };
-  }
-
-  private async stopBoundaryProcess(
-    sessionId: string,
-    command: SyntheticSessionBoundaryCommand,
-  ): Promise<{
-    termination: ProcessAbortResult | null;
-    resumeExemption?: ResumeExemptionResult;
-  }> {
-    let resumeExemption: ResumeExemptionResult | undefined;
-    if (command === "/terminate") {
-      try {
-        resumeExemption = await this.disableSessionAutoResume(sessionId);
-      } catch (error) {
-        resumeExemption = {
-          heartbeatDisabled: false,
-          autoResumeDisabled: false,
-          error: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-    const termination = await this.abortSessionWithVerification(sessionId);
-    return {
-      termination,
-      ...(resumeExemption ? { resumeExemption } : {}),
-    };
-  }
-
-  async disableSessionAutoResume(
-    sessionId: string,
-  ): Promise<ResumeExemptionResult> {
-    const metadata = this.sessionMetadataService;
-    if (!metadata) {
-      throw new Error("Session metadata service is unavailable");
-    }
-    await metadata.updateMetadata(sessionId, {
-      autoResumeDisabled: true,
-    });
-    return {
-      heartbeatDisabled: false,
-      autoResumeDisabled: true,
-    };
   }
 
   private async finalizePendingDone(
@@ -4350,58 +3160,6 @@ export class Supervisor {
   private resumeAutomationAfterUserTurn(process: Process): void {
     this.sessionDone.resumeAfterUserTurn(process);
     void this.refreshInstructionRestoration(process);
-  }
-
-  async pauseRecapsUntilUserTurn(processId: string): Promise<boolean> {
-    const process = this.processes.get(processId);
-    if (!process) {
-      return false;
-    }
-
-    process.pauseRecapsUntilUserTurn();
-    this.cancelInFlightForkedRecap(process);
-    this.recapPausedSessionIds.add(process.sessionId);
-    try {
-      await this.sessionMetadataService?.updateMetadata(process.sessionId, {
-        recapPausedUntilUserTurn: true,
-      });
-    } catch (error) {
-      getLogger().warn(
-        {
-          event: "session_recap_pause_persistence_failed",
-          sessionId: process.sessionId,
-          processId: process.id,
-          projectId: process.projectId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Failed to persist recap pause",
-      );
-    }
-    return true;
-  }
-
-  private resumeRecapsAfterUserTurn(process: Process): void {
-    if (!this.isRecapPausedUntilUserTurn(process.sessionId)) {
-      return;
-    }
-
-    this.recapPausedSessionIds.delete(process.sessionId);
-    void this.sessionMetadataService
-      ?.updateMetadata(process.sessionId, {
-        recapPausedUntilUserTurn: false,
-      })
-      .catch((error) => {
-        getLogger().warn(
-          {
-            event: "session_recap_resume_persistence_failed",
-            sessionId: process.sessionId,
-            processId: process.id,
-            projectId: process.projectId,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          "Failed to persist recap resume",
-        );
-      });
   }
 
   getProcess(processId: string): Process | undefined {
@@ -4912,7 +3670,7 @@ export class Supervisor {
     }
 
     if (!promoted) {
-      void this.maybeRunPatientCompactionGate(process);
+      void this.compaction.maybeRunPatientCompactionGate(process);
       // The remaining entries own a precise one-shot re-check of their own.
       return {
         promoted: false,
@@ -5247,86 +4005,6 @@ export class Supervisor {
     return { success: false, supported: true, hardAborted: true };
   }
 
-  async requestRecap(
-    processId: string,
-    options?: { sinceMs?: number | null; revived?: boolean },
-  ): Promise<{
-    supported: boolean;
-    emitted: boolean;
-    reason?: string;
-    text?: string;
-  }> {
-    const process = this.processes.get(processId);
-    if (!process) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: "process not found",
-      };
-    }
-    if (
-      this.sessionMetadataService?.getMetadata(process.sessionId)?.routerBinding
-    )
-      return {
-        supported: false,
-        emitted: false,
-        reason: "Separate recap helpers are unavailable for routed sessions",
-      };
-    if (this.isRecapPausedUntilUserTurn(process.sessionId)) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recaps paused until next user turn",
-      };
-    }
-    if (this.isAutomationPausedUntilUserTurn(process.sessionId)) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "automation paused until next user turn",
-      };
-    }
-    const sandboxError = getSessionSandboxSettingsError(
-      process.sandboxEnforcement?.effective,
-      process.recapMode,
-    );
-    if (sandboxError) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: sandboxError,
-      };
-    }
-
-    const provider = this.resolveProvider({ providerName: process.provider });
-    if (!provider) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: "provider not found",
-      };
-    }
-
-    const result =
-      process.recapMode === "fork"
-        ? await this.requestForkedRecap(
-            process,
-            provider,
-            options?.sinceMs ?? null,
-            { revived: options?.revived === true },
-          )
-        : await process.requestRecap(provider, {
-            ...options,
-            sinceMs: this.recapFloorMs(
-              process.sessionId,
-              options?.sinceMs ?? null,
-            ),
-          });
-    await this.handleRecapResult(process, result);
-    const { syntheticMessage: _syntheticMessage, ...publicResult } = result;
-    return publicResult;
-  }
-
   private async interruptProcessWithTimeout(
     process: Process,
     source: string,
@@ -5604,7 +4282,7 @@ export class Supervisor {
           process,
           event.startedAtMs,
         );
-        this.resumeRecapsAfterUserTurn(process);
+        this.recaps.resumeRecapsAfterUserTurn(process);
         this.resumeAutomationAfterUserTurn(process);
       } else if (
         event.type === "mode-change" ||
@@ -5655,14 +4333,11 @@ export class Supervisor {
           isCompactBoundaryMessage(event.message) ||
           isCompactSuccessStatus(event.message)
         ) {
-          this.compactionSettledAtAssistantVersion.set(
-            process.id,
-            process.assistantActivityVersion,
-          );
+          this.compaction.noteCompactionSettled(process);
           this.sessionInput?.compacted(process.sessionId);
-          this.notePostCompactAction(process);
+          this.compaction.notePostCompactAction(process);
           if (process.state.type === "idle") {
-            void this.maybePostCompactAction(process);
+            void this.compaction.maybePostCompactAction(process);
           }
         }
         if (event.message.type === "user") {
@@ -5693,17 +4368,17 @@ export class Supervisor {
             "provider-native",
           );
           if (durable) {
-            void this.persistRecapOverlay(process, durable);
-            this.publishRecapListUpdate(
+            void this.recaps.persistRecapOverlay(process, durable);
+            this.recaps.publishRecapListUpdate(
               process,
               durable.content,
               durable.timestamp,
             );
-            this.cancelInFlightForkedRecap(process);
+            this.recaps.cancelInFlightForkedRecap(process);
           }
         }
       } else if (event.type === "recap-result") {
-        void this.handleRecapResult(process, event.result);
+        void this.recaps.handleRecapResult(process, event.result);
       } else if (event.type === "context-window-observed") {
         this.onContextWindowObserved?.(
           event.model,
@@ -5734,17 +4409,17 @@ export class Supervisor {
           if (!process.isRetainingProviderWork()) {
             void this.finalizePendingDone(process);
           }
-          this.flushPendingForkedRecapRequest(process);
+          this.recaps.flushPendingForkedRecapRequest(process);
           // A held topic shift is delivery-bound; let it claim compaction
           // before speculative threshold compaction does.
-          void this.maybeRunPatientCompactionGate(process);
-          void this.maybeCompactAfterIdle(process);
-          void this.maybePostCompactAction(process);
+          void this.compaction.maybeRunPatientCompactionGate(process);
+          void this.compaction.maybeCompactAfterIdle(process);
+          void this.compaction.maybePostCompactAction(process);
         }
         // Parent started a new turn: cancel any in-flight/deferred forked recap
         // so a returning user's live turn is not shadowed by a stale recap.
         if (event.state.type === "in-turn") {
-          this.cancelInFlightForkedRecap(process);
+          this.recaps.cancelInFlightForkedRecap(process);
         }
       } else if (event.type === "deferred-queue" && !event.republished) {
         // A republished entry moved no queue, so it is not worker activity:
@@ -5857,32 +4532,6 @@ export class Supervisor {
 
     // Emit worker activity after registering (new worker added)
     this.emitWorkerActivity();
-  }
-
-  private async persistProcessSandboxOrAbort(process: Process): Promise<void> {
-    if (process.sandboxEnforcement?.effective !== "project-write") {
-      return;
-    }
-    if (!process.sandboxStateKey || !this.sessionMetadataService) {
-      await process.abort();
-      throw new Error(
-        "Sandboxed sessions require durable session metadata before provider work begins.",
-      );
-    }
-    try {
-      await this.sessionMetadataService.setSessionSandbox(process.sessionId, {
-        ...persistedSandboxFromProcess(process),
-        level: "project-write",
-      });
-    } catch (error) {
-      await process.abort();
-      throw new Error(
-        `Failed to persist session sandbox metadata: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        { cause: error },
-      );
-    }
   }
 
   private assertSessionSandboxSettings(
@@ -6021,16 +4670,11 @@ export class Supervisor {
     this.agentServerAccessByProcess.delete(process.id);
     this.assertProviderOwnershipSettled(process, "unregister");
     this.observedProcessIds.delete(process.id);
-    this.compactThresholdCheckedAssistantVersion.delete(process.id);
-    this.compactionSettledAtAssistantVersion.delete(process.id);
-    this.thresholdCompactionInFlight.delete(process.id);
-    this.pendingPostCompactAction.delete(process.id);
+    this.compaction.forgetProcess(process.id);
     this.cacheMissBillingMonitor.forgetProcess(process.id);
     this.tokenUsageRecorder.forgetProcess(process);
     this.activationCoordinator.discardProcess(process);
-    this.pendingForkedRecapRequests.delete(process.id);
-    this.forkedRecapInFlight.get(process.id)?.abort();
-    this.forkedRecapInFlight.delete(process.id);
+    this.recaps.forgetProcess(process.id);
     const patientTimer = this.patientCheckTimers.get(process.id);
     if (patientTimer) {
       clearTimeout(patientTimer);
@@ -6341,8 +4985,8 @@ export class Supervisor {
           this.schedulePatientDeferredCheck(process, 250);
         void this.finalizePendingDone(process);
         process.promoteDeferredAfterCompactionGate();
-        void this.maybeCompactAfterIdle(process);
-        void this.maybePostCompactAction(process);
+        void this.compaction.maybeCompactAfterIdle(process);
+        void this.compaction.maybePostCompactAction(process);
       }
     }
   }

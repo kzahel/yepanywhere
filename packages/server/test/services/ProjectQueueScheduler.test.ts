@@ -21,10 +21,8 @@ import { getLogger } from "../../src/logging/logger.js";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
 import type { UserMessage } from "../../src/sdk/types.js";
 import { ClearloopService } from "../../src/services/ClearloopService.js";
-import type {
-  SessionLaunchOptions,
-  Supervisor,
-} from "../../src/supervisor/Supervisor.js";
+import type { Supervisor } from "../../src/supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../../src/supervisor/session-launch-contract.js";
 import {
   ProjectQueueScheduler,
   type ProjectQueueDispatchResult,

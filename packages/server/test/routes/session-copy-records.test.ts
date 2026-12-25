@@ -13,7 +13,7 @@ import {
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
-import { ForkSettingsPersistenceError } from "../../src/supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../../src/supervisor/session-copy-types.js";
 import type { Project } from "../../src/supervisor/types.js";
 
 // Characterization for the session-launch service plan (doc 177, steps 4

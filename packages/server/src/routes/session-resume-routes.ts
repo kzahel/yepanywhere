@@ -51,16 +51,16 @@ import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
 import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
 import type {
-  ResumeMode,
   SessionReactivationOverrides,
   Supervisor,
 } from "../supervisor/Supervisor.js";
+import type { ResumeMode } from "../supervisor/resume-compaction.js";
 import {
-  ResumeCompactionError,
   RetryableSessionLaunchError,
   SessionConfigurationConflictError,
-  SessionMessageRejectedError,
 } from "../supervisor/Supervisor.js";
+import { ResumeCompactionError } from "../supervisor/resume-compaction.js";
+import { SessionMessageRejectedError } from "../supervisor/session-launch-contract.js";
 import {
   buildUserMessageMetadata,
   normalizeOptionalServiceTier,

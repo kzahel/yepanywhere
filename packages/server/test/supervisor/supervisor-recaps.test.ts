@@ -10,6 +10,8 @@ import {
   createLaunchSettingsMetadata,
   testProvider,
 } from "../supervisor.test-support.js";
+import { archiveHelperFork } from "../../src/supervisor/helper-fork-archive.js";
+import { persistProcessSandboxOrAbort } from "../../src/supervisor/session-sandbox-persistence.js";
 
 describe("Supervisor", () => {
   afterEach(() => {
@@ -860,26 +862,7 @@ describe("Supervisor", () => {
       expect(process.getRecentAssistantText(null)).toEqual([]);
 
       const callForked = (revived?: boolean) =>
-        (
-          supervisor as unknown as {
-            requestForkedRecap: (
-              p: typeof process,
-              prov: AgentProvider,
-              since: number | null,
-              opts?: { revived?: boolean },
-            ) => Promise<{
-              supported: boolean;
-              emitted: boolean;
-              reason?: string;
-              text?: string;
-            }>;
-          }
-        ).requestForkedRecap(
-          process,
-          provider,
-          null,
-          revived === undefined ? undefined : { revived },
-        );
+        supervisor.requestRecap(process.id, { sinceMs: null, revived });
 
       // Without the flag, the empty buffer suppresses the recap.
       await expect(callForked()).resolves.toMatchObject({ emitted: false });
@@ -1001,20 +984,7 @@ describe("Supervisor", () => {
       }
       await vi.waitFor(() => expect(process.state.type).toBe("idle"));
 
-      const callForked = () =>
-        (
-          supervisorWithMetadata as unknown as {
-            requestForkedRecap: (
-              p: typeof process,
-              prov: AgentProvider,
-              since: number | null,
-            ) => Promise<{
-              supported: boolean;
-              emitted: boolean;
-              reason?: string;
-            }>;
-          }
-        ).requestForkedRecap(process, provider, null);
+      const callForked = () => supervisorWithMetadata.requestRecap(process.id);
 
       // A persisted recap newer than all buffered assistant text raises the
       // floor past the buffer: nothing new to say, so no second recap.
@@ -1065,18 +1035,9 @@ describe("Supervisor", () => {
         sandboxStateKey: "project-sandbox",
         sandboxProjectPath: "/tmp/test",
       });
-      const sandboxPersistence = supervisorWithMetadata as unknown as {
-        persistProcessSandboxOrAbort: (p: typeof process) => Promise<void>;
-        archiveHelperFork: (
-          childSessionId: string,
-          sourceSessionId: string,
-          title: string,
-          providerName: "claude",
-          p: typeof process,
-        ) => Promise<void>;
-      };
-      await sandboxPersistence.persistProcessSandboxOrAbort(process);
-      await sandboxPersistence.archiveHelperFork(
+      await persistProcessSandboxOrAbort(metadataStub, process);
+      await archiveHelperFork(
+        { sessionMetadataService: metadataStub, eventBus },
         "sandbox-helper-fork",
         process.sessionId,
         "Sandbox helper",
