@@ -998,6 +998,10 @@ it("lets a trusted pairing use operations added after it was paired, on both end
   expect(paired.outcome, paired.issue).toBe("connected");
   expect(a.manager.store.read().outgoing[0]!.allOperations).toBe(true);
   expect(b.manager.store.read().incoming[0]!.allOperations).toBe(true);
+  // Pairing schedules a's automatic sign-in. Finish it first: b closes that
+  // credential's channels when its grant is edited, and a sign-in caught there
+  // fails the next request that waits for it.
+  await a.manager.authentication.token(a.manager.store.read().outgoing[0]!);
   // Both ends hold an older release's list; only the marker grants the rest.
   await a.manager.store.mutate((next) => {
     next.outgoing[0]!.operations = [...releasedBeforeInputs];
