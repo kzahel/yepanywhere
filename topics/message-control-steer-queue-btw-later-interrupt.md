@@ -344,6 +344,22 @@ adapter adopts Codex's reported actual ID and retries once. Only a successful
 retry counts as provider steering; otherwise the already accepted message must
 remain queued for a later delivery boundary.
 
+A turn can end while a steer is still unanswered, or after the provider
+refused it: Codex stops taking steers before it reports the completed turn. The
+refused message is then the next turn, so the session stays `in-turn` and
+publishes no `idle` between the two. An `idle` there would invite the user to
+resume, send a finished notification and start work that waits for the session.
+If the ended turn did take the steer, or the user cancels the refused message,
+the session goes `idle` then. An interrupt that drains the message also settles
+the held turn end: the session continues with whatever the interrupt queued.
+
+Only the queue's own reports say whether such a message still waits. A queue
+depth of zero does not, because a hosted worker's depth can predate the message.
+A provider that steers through its queue (Claude) accepts a steer before any
+turn reads it, so the steer waits until it is read. Reading queued input begins
+the next turn; a provider's report that its turn took a native steer (Pi,
+Antigravity) does not.
+
 Hard-abort recovery owns the same accepted-message obligation. YA may drain
 pending user messages from the failed process for transfer, but it must keep
 the prior provider ownership claimed until shutdown is verified. A replacement

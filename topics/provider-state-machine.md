@@ -52,6 +52,11 @@ missed event.
 shown through liveness status (`needs-attention`) and server recovery workflows
 rather than as a first-class interactive state.
 
+`idle` means that no accepted Send still waits to run. A turn that ends around
+an unanswered or refused steer keeps the process `in-turn` until that message
+has its own turn; see
+[message control](message-control-steer-queue-btw-later-interrupt.md).
+
 ## Primary UI-advertised model text
 
 In `SessionPage`, the model selector title is computed from:

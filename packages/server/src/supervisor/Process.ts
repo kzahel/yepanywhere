@@ -147,6 +147,7 @@ import { providerInput, providerUserEchoContent } from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
 import { ReplayBuffer } from "./replay-buffer.js";
+import { SteerHandoff } from "./steer-handoff.js";
 import type {
   AgentActivity,
   InputRequest,
@@ -693,6 +694,7 @@ export class Process {
   /** Function to steer an active turn (provider-specific, currently Codex app-server) */
   private steerFn: ((message: UserMessage) => Promise<boolean>) | null;
   private readonly steerUsesMessageQueue: boolean;
+  private readonly steerHandoff = new SteerHandoff();
   /** How the user last chose to send while a turn was running. */
   private _lastBusySendAction: BusyComposerDefaultAction | undefined;
   private prepareInputFn: ProcessConstructorOptions["prepareInputFn"];
@@ -986,6 +988,7 @@ export class Process {
     this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
       (messages) => {
         for (const message of messages) this.settleNote(message, true);
+        this.steerHandoff.taken(messages);
         // A queue is read in order, so the message with the note was refused.
         if (messages.some(({ uuid }) => uuid && this.behindNote?.has(uuid)))
           this.settleNote({ text: "", heldNote: this.heldNote }, false);
@@ -1831,6 +1834,7 @@ export class Process {
       const directDrained = this.messageQueue.drainAsync
         ? await this.messageQueue.drainAsync()
         : this.messageQueue.drain();
+      this.steerHandoff.dequeued(directDrained);
       const deferredEntries = this.deferredQueue;
       const deferredDrained = deferredEntries.map((e) => e.message);
       this.deferredQueue = [];
@@ -1863,6 +1867,7 @@ export class Process {
           }
           if (this._state.type === "idle")
             this.promoteEligibleDeferredAfterTurn();
+          this.releaseHeldTurnBoundary();
           return true;
         }
         const combined = this.concatMessages(all, {
@@ -1871,6 +1876,7 @@ export class Process {
         });
         this.queueMessage(combined, { allowSteer: false });
       }
+      this.releaseHeldTurnBoundary();
     }
 
     return interrupted !== false;
@@ -3221,10 +3227,81 @@ export class Process {
     return prepared;
   }
 
-  private pushInput(message: UserMessage): number {
+  private pushInput(message: UserMessage, isSteer = false): number {
     if (message.heldNote) this.behindNote = new Set();
     else if (message.uuid) this.behindNote?.add(message.uuid);
-    return this.messageQueue.push(message);
+    this.steerHandoff.enqueued(message, isSteer);
+    try {
+      const position = this.messageQueue.push(message);
+      // A queue that cannot say when it is read counts as read.
+      if (!this.messageQueue.subscribeYielded)
+        this.steerHandoff.taken([message]);
+      return position;
+    } catch (error) {
+      this.steerHandoff.dequeued([message]);
+      throw error;
+    }
+  }
+
+  /** Offers a steer to the running turn; a refused one is the next turn. */
+  private async sendSteer(
+    steerFn: NonNullable<ProcessConstructorOptions["steerFn"]>,
+    steerMessage: UserMessage,
+    message: UserMessage,
+    uuid: string,
+  ): Promise<void> {
+    // Acceptance into a queue does not say that the running turn takes it.
+    const viaQueue =
+      this.steerUsesMessageQueue && !!this.messageQueue.subscribeYielded;
+    if (viaQueue) this.steerHandoff.enqueued(message, true);
+    else this.steerHandoff.offered(uuid);
+    let steered = false;
+    try {
+      steered = await steerFn(steerMessage);
+    } catch (error) {
+      this.logSteerFailure(
+        "process_steer_failed",
+        error,
+        "Steer failed; falling back to queued message",
+      );
+    }
+    this.steerHandoff.answered(uuid);
+    if (!steered) {
+      if (viaQueue) this.steerHandoff.dequeued([message]);
+      this.queueRefusedSteer(message);
+    } else if (!this.steerUsesMessageQueue) {
+      this.settleNote(message, true);
+      this.emitNonHumanUserTurn(message, uuid);
+    }
+    this.releaseHeldTurnBoundary();
+  }
+
+  private queueRefusedSteer(message: UserMessage): void {
+    try {
+      const inputError = this.inputRejectionError();
+      if (inputError) throw new Error(inputError);
+      this.pushInput(message, true);
+    } catch (error) {
+      this.settleNote(message, false);
+      this.logSteerFailure(
+        "process_steer_lost",
+        error,
+        "Refused steer could not be queued",
+      );
+    }
+  }
+
+  private logSteerFailure(event: string, error: unknown, text: string): void {
+    getLogger().warn(
+      {
+        event,
+        sessionId: this._sessionId,
+        processId: this.id,
+        provider: this.provider,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      text,
+    );
   }
 
   private settleNote({ heldNote }: UserMessage, read: boolean): void {
@@ -3465,29 +3542,14 @@ export class Process {
         text,
         attachments: undefined,
       };
-      void steerFn(steerMessage)
-        .then((steered) => {
-          if (!steered) {
-            this.pushInput(messageWithUuid);
-          } else if (!this.steerUsesMessageQueue) {
-            this.settleNote(messageWithUuid, true);
-            this.emitNonHumanUserTurn(messageWithUuid, uuid);
-          }
-        })
-        .catch((error) => {
-          const log = getLogger();
-          log.warn(
-            {
-              event: "process_steer_failed",
-              sessionId: this._sessionId,
-              processId: this.id,
-              provider: this.provider,
-              error: error instanceof Error ? error.message : String(error),
-            },
-            "Steer failed; falling back to queued message",
-          );
-          this.pushInput(messageWithUuid);
-        });
+      void this.sendSteer(steerFn, steerMessage, messageWithUuid, uuid).catch(
+        (error) =>
+          this.logSteerFailure(
+            "process_steer_settle_failed",
+            error,
+            "Could not deliver queued work after a steer",
+          ),
+      );
       return { success: true, position: 0 };
     }
 
@@ -4002,6 +4064,8 @@ export class Process {
     const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
     for (const id of ids) this.inputOrder.forget(id);
     this.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
+    this.steerHandoff.dequeued(removed);
+    this.releaseHeldTurnBoundary();
     return true;
   }
 
@@ -4112,6 +4176,9 @@ export class Process {
     const queuedMessages = this.messageQueue.drainAsync
       ? await this.messageQueue.drainAsync()
       : this.messageQueue.drain();
+    // A held turn end stays held: the caller stops this process and moves its
+    // messages, so the session is not idle.
+    this.steerHandoff.dequeued(queuedMessages);
     return [...queuedMessages, ...this.drainDeferredMessages(reason)];
   }
 
@@ -5107,6 +5174,8 @@ export class Process {
         return;
       }
 
+      // The loop has left the iterator, so no queued steer can run.
+      this.iteratorDone = true;
       // Don't transition to idle if we're waiting for input
       if (this._state.type !== "waiting-input" && !this.effortBoundaryBlocked) {
         const effortUpdate = this.transitionToIdle();
@@ -5209,6 +5278,7 @@ export class Process {
         break;
 
       case "running":
+        this.steerHandoff.turnStarted();
         if (
           this._state.type === "waiting-input" &&
           this.pendingToolApprovals.size > 0
@@ -5281,7 +5351,20 @@ export class Process {
     this.finishTransitionToIdle();
   }
 
+  /** Ends a turn that waited for a steer which no longer needs one. */
+  private releaseHeldTurnBoundary(): void {
+    // A reload detaches this process while the provider's turn may go on.
+    if (this._state.type !== "in-turn" || this.isDetachingForServerReload)
+      return;
+    // From the start of the turn end: settings can change while it is held.
+    if (this.steerHandoff.releaseBoundary()) void this.transitionToIdle();
+  }
+
   private finishTransitionToIdle(): void {
+    if (!this.iteratorDone && this.steerHandoff.holdBoundary()) {
+      this.transitionToInTurnForWake("user-message");
+      return;
+    }
     if (this.pendingYaCommands.length > 0) {
       this.setState({ type: "idle", since: new Date() });
       return;
