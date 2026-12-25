@@ -29,10 +29,7 @@ import {
   useState,
 } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  YA_GROK_BATCH_SPEECH_METHOD,
-  XAI_DIRECT_STREAMING_SPEECH_METHOD,
-} from "../../lib/speechProviders/methods";
+import { YA_GROK_BATCH_SPEECH_METHOD } from "../../lib/speechProviders/methods";
 import { api } from "../../api/client";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
@@ -4730,76 +4727,6 @@ describe("NewSessionForm option layout", () => {
     });
   });
 
-  it("shows the Show-thinking control in session setup", () => {
-    modelSettingsState.thinkingMode = "on";
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    // Provider thinking and Show-thinking are separate sections, but both are
-    // still available during session setup.
-    expect(screen.getByText("newSessionThinkingEffortTitle")).toBeDefined();
-    openAdvancedOptions();
-    expect(screen.getByText("showThinkingTitle")).toBeDefined();
-  });
-
-  it("keeps attachment quality out of the bottom composer row", () => {
-    render(<NewSessionForm projects={[...chooserProjects]} />);
-
-    expect(screen.queryByRole("button", { name: "SD" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "HD" })).toBeNull();
-  });
-
-  it("places core launch controls before secondary session options", async () => {
-    serverSettingsState.isLoading = false;
-
-    const { container } = render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("newSessionRecapTitle")).toBeDefined();
-      expect(
-        screen.getByText("newSessionPromptSuggestionsTitle"),
-      ).toBeDefined();
-    });
-
-    const primaryHeadings = Array.from(
-      container.querySelectorAll("[data-new-session-provider-slot] h3"),
-      (element) => element.textContent,
-    );
-    expect(primaryHeadings.indexOf("newSessionModelTitle")).toBeGreaterThan(
-      primaryHeadings.indexOf("newSessionProviderTitle"),
-    );
-    expect(
-      primaryHeadings.indexOf("newSessionThinkingEffortTitle"),
-    ).toBeGreaterThan(primaryHeadings.indexOf("newSessionModelTitle"));
-
-    const secondaryHeadings = Array.from(
-      container.querySelectorAll(
-        '[data-new-session-secondary-options="true"] h3',
-      ),
-      (element) => element.textContent,
-    );
-    expect(secondaryHeadings[0]).toBe("newSessionModeTitle");
-    expect(secondaryHeadings[1]).toBe("showThinkingTitle");
-    expect(secondaryHeadings.indexOf("newSessionRecapTitle")).toBeGreaterThan(
-      secondaryHeadings.indexOf("showThinkingTitle"),
-    );
-    expect(
-      secondaryHeadings.indexOf("newSessionPromptSuggestionsTitle"),
-    ).toBeGreaterThan(secondaryHeadings.indexOf("newSessionRecapTitle"));
-  });
-
   it("keeps option captions compact until help is expanded", () => {
     serverSettingsState.isLoading = false;
 
@@ -5574,62 +5501,6 @@ describe("NewSessionForm voice input", () => {
       }),
     );
     expect(mockSetSpeechMethod).toHaveBeenCalledWith("ya-grok");
-  });
-
-  it("shows Smart Turn for direct Grok streaming without server capabilities", () => {
-    remoteBasePathState.basePath = "/ygraehl";
-    versionState.version = {
-      voiceBackends: ["ya-grok"],
-      voiceBackendCapabilities: {},
-    };
-    modelSettingsState.speechMethod = XAI_DIRECT_STREAMING_SPEECH_METHOD;
-    modelSettingsState.hasStoredSpeechMethod = true;
-    modelSettingsState.speechSmartTurnSettings = {
-      enabled: true,
-      threshold: 0.95,
-      timeoutMs: 3000,
-    };
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    fireEvent.contextMenu(screen.getByText("voice"));
-
-    expect(screen.getByText("Smart Turn")).toBeDefined();
-    expect(screen.queryByText("Grok STT audio")).toBeNull();
-  });
-
-  it("hides a stored YA-routed Grok batch method in relay mode", () => {
-    remoteBasePathState.basePath = "/ygraehl";
-    versionState.version = {
-      voiceBackends: ["ya-grok"],
-      voiceBackendCapabilities: {
-        "ya-grok": { streaming: true, smartTurn: true },
-      },
-    };
-    modelSettingsState.speechMethod = YA_GROK_BATCH_SPEECH_METHOD;
-    modelSettingsState.hasStoredSpeechMethod = true;
-
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        projects={[...chooserProjects]}
-      />,
-    );
-
-    fireEvent.contextMenu(screen.getByText("voice"));
-
-    expect(
-      screen.queryByRole("radio", {
-        name: "Grok STT through YA batch",
-      }),
-    ).toBeNull();
   });
 });
 

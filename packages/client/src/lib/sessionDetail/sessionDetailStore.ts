@@ -16,10 +16,6 @@ export function createSessionDetailMemoryCache(): SessionDetailCache {
   return new SessionDetailCache();
 }
 
-export function createSessionDetailStore(): SessionDetailCache {
-  return createSessionDetailMemoryCache();
-}
-
 export const defaultSessionDetailMemoryCache: SessionDetailCache =
   createSessionDetailMemoryCache();
 

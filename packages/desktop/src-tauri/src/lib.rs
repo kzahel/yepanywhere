@@ -45,16 +45,6 @@ fn hide_closing_window(window: &tauri::Window) {
 }
 
 #[tauri::command]
-fn get_config() -> Result<config::AppConfig, String> {
-    Ok(config::load_config())
-}
-
-#[tauri::command]
-fn save_app_config(cfg: config::AppConfig) -> Result<(), String> {
-    config::save_config(&cfg)
-}
-
-#[tauri::command]
 fn get_data_dir() -> String {
     config::data_dir().to_string_lossy().to_string()
 }
@@ -106,8 +96,6 @@ pub fn run() {
         .manage(server::ServerState::new())
         .manage(windows::DashboardWindowState::new())
         .invoke_handler(tauri::generate_handler![
-            get_config,
-            save_app_config,
             get_data_dir,
             is_dev_mode,
             server::start_server,
@@ -119,7 +107,6 @@ pub fn run() {
             windows::open_dashboard_window,
             windows::open_server_output_window,
             windows::open_diagnostics_window,
-            windows::open_updater_window,
             quit_app,
         ])
         .setup(|app| {
@@ -272,17 +259,15 @@ mod tests {
     }
 
     #[test]
-    fn updater_uses_a_narrow_native_window_activation_command() {
+    fn updater_grants_no_webview_permissions() {
         let capability: Value = serde_json::from_str(include_str!("../capabilities/default.json"))
             .expect("default capability should be valid JSON");
         let permissions = capability["permissions"]
             .as_array()
             .expect("capability permissions must be an array");
 
-        assert!(permissions
-            .iter()
-            .any(|permission| permission == "allow-open-updater-window"));
         for permission in [
+            "allow-open-updater-window",
             "allow-check-update",
             "allow-install-update",
             "allow-set-update-channel",

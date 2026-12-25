@@ -10,7 +10,7 @@ import { SessionRouterAccountPane } from "./SessionRouterAccountPane";
 import type { SessionModelPanelTab } from "./ModelSwitchModal";
 import type { DraftControls } from "../hooks/useDraftPersistence";
 import { ModelSwitchModal } from "./ModelSwitchModal";
-import { ProcessInfoBody } from "./ProcessInfoModal";
+import { ProcessInfoBody } from "./ProcessInfoBody";
 import { ProjectSessionDefaultsModal } from "./ProjectSessionDefaultsModal";
 import { RestartSessionModal } from "./RestartSessionModal";
 import { SessionRecapModal } from "./SessionRecapModal";

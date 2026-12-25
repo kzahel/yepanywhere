@@ -198,6 +198,31 @@ describe("ConnectionManager", () => {
       expect(callTimes).toEqual([1000, 3000, 7000, 15000, 31000, 61000]);
       expect(reconnectFn).toHaveBeenCalledTimes(6);
     });
+
+    it("restarts from the base delay after a successful reconnect", async () => {
+      const { cm, reconnectFn, timers } = setup();
+      const callTimes: number[] = [];
+      reconnectFn.mockImplementation(async () => {
+        callTimes.push(timers.now());
+        if (callTimes.length !== 4) throw new Error("fail");
+      });
+      cm.start(reconnectFn);
+
+      cm.handleClose();
+      for (const delay of [1000, 2000, 4000, 8000]) {
+        timers.advance(delay);
+        await flush();
+      }
+      cm.markConnected();
+      expect(cm.state).toBe("connected");
+      expect(cm.reconnectAttempts).toBe(0);
+
+      cm.handleClose();
+      timers.advance(1000);
+      await flush();
+
+      expect(callTimes).toEqual([1000, 3000, 7000, 15000, 16000]);
+    });
   });
 
   describe("non-retryable errors", () => {
@@ -770,6 +795,12 @@ describe("ConnectionManager", () => {
       cm.handleClose();
 
       timers.advance(1000);
+      expect(reconnectFn).toHaveBeenCalledTimes(1);
+
+      // A second close while the attempt is in flight must not start another,
+      // however long the backoff it would have been given.
+      cm.handleClose();
+      timers.advance(60000);
       expect(reconnectFn).toHaveBeenCalledTimes(1);
 
       resolveReconnect();

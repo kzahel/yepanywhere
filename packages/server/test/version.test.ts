@@ -1,14 +1,19 @@
 import {
+  BROWSER_SETTINGS_BACKUP_CAPABILITY,
   CAPABILITY_ID_ENCODING_VERSION,
   CLAUDE_ADDITIONAL_MODELS_CAPABILITY,
   CODEX_STREAM_DURABLE_ID_ALIGNMENT_CAPABILITY,
   DEVICE_BRIDGE_CAPABILITY,
   DEVICE_BRIDGE_DOWNLOAD_CAPABILITY,
   DEVICE_BRIDGE_UPDATE_CAPABILITY,
+  GIT_WORKING_TREE_COMPLETE_SCAN_CAPABILITY,
+  GIT_WORKING_TREE_SECTIONS_CAPABILITY,
   PROJECT_QUEUE_CAPABILITY,
   PROJECT_QUEUE_ATTACHMENT_EDITING_CAPABILITY,
   PROJECT_QUEUE_NEW_SESSION_SHORTCUT_SETTING_CAPABILITY,
   PROJECT_SESSION_DEFAULTS_CAPABILITY,
+  PROVIDER_HOST_CONTROL_CAPABILITY,
+  SECURITY_CLIENT_AUDIT_CAPABILITY,
   SERVER_CAPABILITIES,
   SESSION_SANDBOXING_CAPABILITY,
   SESSION_SANDBOXING_STATUS_CAPABILITY,
@@ -20,6 +25,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  getServerCapabilities,
+  type VersionRouteOptions,
+} from "../src/routes/version.js";
 
 // Dynamic import so vi.resetModules() gives us fresh module state (clears cache)
 async function importVersion() {
@@ -36,6 +45,108 @@ const SQLITE_GATED_CAPABILITY_NAMES: ReadonlySet<string> = new Set([
   SERVER_CAPABILITIES.speechVocabulary.name,
   SERVER_CAPABILITIES.speechVocabularySessionTerms.name,
 ]);
+
+describe("getServerCapabilities", () => {
+  const nativePush = {
+    protocolVersion: 1 as const,
+    brokerUrl: "https://push.example.test",
+    privacyModes: ["generic"] as ["generic"],
+  };
+  const gated: {
+    name: string;
+    enabled: VersionRouteOptions;
+    /** Options near the gate that must not open it. */
+    disabled?: VersionRouteOptions;
+  }[] = [
+    {
+      name: SERVER_CAPABILITIES.installedMachineControl.name,
+      enabled: { installedMachineControlAvailable: true },
+    },
+    {
+      name: SERVER_CAPABILITIES.nativePushSubscriptions.name,
+      enabled: { nativePush },
+      disabled: { securityClientAuditAvailable: true },
+    },
+    {
+      name: SERVER_CAPABILITIES.sidebarSessionSnapshot.name,
+      enabled: { collectionQueryUpdatesAvailable: true },
+    },
+    {
+      name: SERVER_CAPABILITIES.collectionMetadataFields.name,
+      enabled: { collectionQueryUpdatesAvailable: true },
+    },
+    {
+      name: BROWSER_SETTINGS_BACKUP_CAPABILITY,
+      enabled: { browserSettingsBackupAvailable: true },
+    },
+    {
+      name: SECURITY_CLIENT_AUDIT_CAPABILITY,
+      enabled: { securityClientAuditAvailable: true },
+    },
+    {
+      name: SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch.name,
+      enabled: { agentAuthRouterAvailable: true },
+    },
+    {
+      name: GIT_WORKING_TREE_COMPLETE_SCAN_CAPABILITY,
+      enabled: { isLiveWorktreeMonitoringEnabled: () => true },
+      disabled: { isLiveWorktreeMonitoringEnabled: () => false },
+    },
+    {
+      name: GIT_WORKING_TREE_SECTIONS_CAPABILITY,
+      enabled: { isLiveWorktreeMonitoringEnabled: () => true },
+      disabled: { isLiveWorktreeMonitoringEnabled: () => false },
+    },
+    {
+      name: PROVIDER_HOST_CONTROL_CAPABILITY,
+      enabled: { providerHostControlAvailable: true },
+    },
+    {
+      name: SERVER_CAPABILITIES.draftSync.name,
+      enabled: { getDraftSyncAvailable: () => true },
+      disabled: { getDraftSyncAvailable: () => false },
+    },
+  ];
+
+  it.each(gated)(
+    "advertises $name only while its owner is available and it is not denied",
+    ({ name, enabled, disabled }) => {
+      expect(getServerCapabilities()).not.toContain(name);
+      expect(getServerCapabilities(disabled)).not.toContain(name);
+      expect(getServerCapabilities(enabled)).toContain(name);
+      expect(
+        getServerCapabilities({ ...enabled, deniedCapabilities: [name] }),
+      ).not.toContain(name);
+    },
+  );
+
+  // A version-implied capability is inferred only from a release at least
+  // its introducedIn. A source build between releases reports the previous
+  // tag's version, so a capability left out of this list is invisible to the
+  // client until that release ships; three went unseen this way on
+  // 2026-09-28. Listing one a release already implies costs nothing: the
+  // versioned encoding drops it.
+  it("advertises every version-implied capability explicitly when available", () => {
+    const advertised = new Set(
+      getServerCapabilities({ collectionQueryUpdatesAvailable: true }),
+    );
+    const missing = Object.values(SERVER_CAPABILITIES)
+      .filter(
+        (definition) =>
+          definition.advertisement.kind === "version-implied" &&
+          definition.name !== PROJECT_SESSION_DEFAULTS_CAPABILITY &&
+          !advertised.has(definition.name),
+      )
+      .map((definition) => definition.name);
+    expect(missing).toEqual([]);
+  });
+
+  it("withdraws retired project heartbeat defaults", () => {
+    expect(getServerCapabilities()).not.toContain(
+      PROJECT_SESSION_DEFAULTS_CAPABILITY,
+    );
+  });
+});
 
 describe("GET /version", () => {
   it("advertises router administration only when router support is available", async () => {

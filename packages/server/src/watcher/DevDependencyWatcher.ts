@@ -1,6 +1,15 @@
+import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { posix, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { DevDependencyDrift } from "@yep-anywhere/shared/safe-restart";
+import {
+  getDevDependencyDrift,
+  isDevReloadPreflightSkipped,
+} from "../dev-reload-dependencies.js";
 import { watchSharedDirectory } from "./SharedDirectoryWatcher.js";
+import { readFileFingerprint } from "./SourceTreeBaseline.js";
 
 const inputs = [
   ".env",
@@ -18,8 +27,86 @@ const inputs = [
 export function watchDevDependencies(
   root: string,
   onChange: (file: string) => void,
+  onGap?: () => void,
 ): () => void {
-  return watchDevInputs(root, inputs, onChange);
+  return watchDevInputs(root, inputs, onChange, onGap);
+}
+
+interface InputState {
+  metadata?: string;
+  sha256?: string;
+}
+
+async function readInput(
+  path: string,
+  previous: InputState = {},
+): Promise<InputState> {
+  try {
+    const metadata = await readFileFingerprint(path);
+    if (metadata === previous.metadata) return previous;
+    if (!metadata) return {};
+    const contents = await readFile(path);
+    return {
+      metadata,
+      sha256: createHash("sha256").update(contents).digest("hex"),
+    };
+  } catch {
+    // Unreadable for now is not evidence of a change.
+    return previous;
+  }
+}
+
+/**
+ * The dependency inputs as last reported, or as first read.
+ *
+ * Callers must not overlap `takeChanges` calls.
+ */
+export class DevDependencyBaseline {
+  /** One entry per fixed input. */
+  private readonly contents = new Map<string, InputState>();
+  private skipPreflight = false;
+  private drift: DevDependencyDrift | undefined;
+
+  constructor(
+    private readonly root: string,
+    private readonly signal: AbortSignal,
+  ) {}
+
+  /** `.env` matters only for its preflight override. */
+  isAffectedBy(file: string): boolean {
+    return (
+      file !== ".env" ||
+      isDevReloadPreflightSkipped(this.root) !== this.skipPreflight
+    );
+  }
+
+  /**
+   * Adopts the current state and resolves to the inputs that differed. The
+   * result is incomplete after an abort.
+   */
+  async takeChanges(): Promise<string[]> {
+    const changed: string[] = [];
+    const previousDrift = this.drift;
+    this.drift = getDevDependencyDrift();
+    if (this.isAffectedBy(".env")) {
+      this.skipPreflight = !this.skipPreflight;
+      changed.push(".env");
+    }
+    for (const file of inputs) {
+      if (file === ".env") continue;
+      const previous = this.contents.get(file);
+      const next = await readInput(join(this.root, file), previous);
+      if (this.signal.aborted) return changed;
+      this.contents.set(file, next);
+      if (next.sha256 !== previous?.sha256) changed.push(file);
+    }
+    // Drift also reads the installed lockfile, which Windows does not watch.
+    if (!changed.length && !isDeepStrictEqual(this.drift, previousDrift)) {
+      const issues = (this.drift ?? previousDrift)?.issues ?? [];
+      changed.push(...issues.map(({ path }) => path));
+    }
+    return changed;
+  }
 }
 
 export function watchDevInputs(

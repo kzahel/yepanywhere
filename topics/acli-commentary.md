@@ -217,8 +217,9 @@ Markdown/math/link/media rendering and request bounds.
 
 `pnpm --filter @yep-anywhere/client exec playwright test --config
 playwright.commentary.config.ts` starts a fresh isolated Vite server and the
-real commentary endpoint. It verifies desktop and phone rendering, unchanged
-transcript dimensions when opening context, no horizontal overflow, the
-minimizable viewer, and no rendering requests when disabled. Set
-`ACLI_FIXTURE_JSON` to a JSON file with `stdout` and `stderr` strings to repeat
-the check using actual producer output.
+real commentary endpoint. Its one desktop case verifies rendered Markdown, math
+and side-by-side images, unchanged transcript dimensions when opening context,
+no horizontal overflow, the minimizable viewer, and no rendering requests when
+disabled. The encodings, workflow composition and the capture command's own
+output are covered by the unit and component tests above and
+`packages/client/scripts/capture-artifact.test.ts`.

@@ -3,7 +3,7 @@ import { useI18n } from "../i18n";
 import styles from "./ProviderHostDegradedBanner.module.css";
 import { Banner } from "./ui/Banner";
 
-export function shouldShowProviderHostDegradedBanner(
+function shouldShowProviderHostDegradedBanner(
   version: { providerHostDegraded?: boolean } | null | undefined,
 ): boolean {
   return version?.providerHostDegraded === true;

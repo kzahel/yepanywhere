@@ -2,7 +2,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../../types";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
+import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { getCachedTranscriptProjection } from "../transcriptProjection/cache";
+import { getCachedWebTranscriptProjection } from "../webTranscriptProjection";
 
 describe("transcript projection cache", () => {
   it("preserves identity for matching message and augment identities", () => {
@@ -17,6 +19,18 @@ describe("transcript projection cache", () => {
     expect(second).toBe(first);
     expect(compile).toHaveBeenCalledOnce();
     expect(compile).toHaveBeenCalledWith(messages, augments);
+  });
+
+  it("keeps the web adapter equal to pure compilation and stable by input", () => {
+    const messages: Message[] = [
+      { id: "web-user", role: "user", content: "Hi" },
+      { id: "web-assistant", role: "assistant", content: "Hello" },
+    ];
+
+    const cached = getCachedWebTranscriptProjection(messages);
+
+    expect(cached).toEqual(compileTranscriptProjection(messages));
+    expect(getCachedWebTranscriptProjection(messages)).toBe(cached);
   });
 
   it("separates results produced by different compiler identities", () => {

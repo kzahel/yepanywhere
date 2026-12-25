@@ -413,12 +413,6 @@ pub async fn open_diagnostics_window(app: AppHandle) -> Result<(), String> {
     show_diagnostics_window(&app)
 }
 
-#[tauri::command]
-pub fn open_updater_window(app: AppHandle) -> Result<(), String> {
-    crate::updater::check(&app, "manual");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

@@ -3962,7 +3962,7 @@ Verification:
 - Tier 3 (`pnpm --filter client test:e2e --grep-invert "physical
   Android"`) at the same tree, in a worktree: 514 passed, 13 skipped, 4
   failed, all `acli-commentary.spec.ts`, which fails from a worktree
-  ([gap](../../gaps/acli-commentary-e2e-fails-from-worktree.md)).
+  (gap closed 2026-12-25).
 
 Follow-ups recorded:
 - None.
@@ -4017,7 +4017,7 @@ Verification:
 - Tier 3 (`pnpm --filter client test:e2e --grep-invert "physical
   Android"`) at the same tree, in a worktree: 513 passed, 13 skipped, 5
   failed. Four are `acli-commentary.spec.ts`, which fails from a worktree
-  ([gap](../../gaps/acli-commentary-e2e-fails-from-worktree.md));
+  (gap closed 2026-12-25);
   `provider-steering.spec.ts:12` passed when rerun alone.
 
 Follow-ups recorded:
@@ -4079,7 +4079,7 @@ Verification:
 - Tier 3 (`pnpm --filter client test:e2e --grep-invert "physical
   Android"`) at the same tree, in a worktree: 513 passed, 13 skipped, 5
   failed. Four are `acli-commentary.spec.ts`, which fails from a worktree
-  ([gap](../../gaps/acli-commentary-e2e-fails-from-worktree.md));
+  (gap closed 2026-12-25);
   `session-header-responsive.spec.ts:29` passed when rerun alone.
 
 Follow-ups recorded:
@@ -4153,7 +4153,7 @@ Verification:
 - Tier 3 (`pnpm --filter client test:e2e --grep-invert "physical
   Android"`) at the same tree, in a worktree: 514 passed, 13 skipped, 4
   failed, all `acli-commentary.spec.ts`, which fails from a worktree
-  ([gap](../../gaps/acli-commentary-e2e-fails-from-worktree.md)).
+  (gap closed 2026-12-25).
 
 Follow-ups recorded:
 - None.
@@ -4212,7 +4212,7 @@ Verification:
 - Tier 3 (`pnpm --filter client test:e2e --grep-invert "physical
   Android"`) at the same tree, in a worktree: 514 passed, 13 skipped, 4
   failed, all `acli-commentary.spec.ts`, which fails from a worktree
-  ([gap](../../gaps/acli-commentary-e2e-fails-from-worktree.md)).
+  (gap closed 2026-12-25).
 
 Follow-ups recorded:
 - None.

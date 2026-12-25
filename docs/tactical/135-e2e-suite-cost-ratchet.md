@@ -249,13 +249,13 @@ The numbered cost work below remains in the plan after this immediate priority.
 
 - Move the request-only cases in `file-browser.spec.ts` to server route tests;
   retain browser download, iframe, and active-content checks.
-- Compare `settings-unsupported-category.spec.ts` and
-  `project-new-session-cta.spec.ts` with their existing component/page tests.
-  Keep only browser-specific navigation or network behavior not covered there.
+- Done 2026-12-25: `settings-unsupported-category.spec.ts`,
+  `project-new-session-cta.spec.ts` and `tool-display-contracts.spec.ts`
+  repeated their component tests and were removed. The running-ring geometry
+  check moved to `control-reveal.spec.ts`.
 - Put `route-lifetime.spec.ts` with Playwright harness checks. Evaluate a
-  lightweight browser configuration for `glossary-term-metrics.spec.ts`,
-  `tool-display-contracts.spec.ts`, and layout-only cases that do not need the
-  full YA server. Keep real browser layout checks where CSS geometry matters.
+  lightweight browser configuration for `glossary-term-metrics.spec.ts` and
+  layout-only cases that do not need the full YA server. Keep real browser layout checks where CSS geometry matters.
 - Review `session-defaults-layout.spec.ts` and
   `settings-provider-layout.spec.ts` for repeated option-state or viewport
   assertions. Keep the actual breakpoint and browser-geometry contracts.

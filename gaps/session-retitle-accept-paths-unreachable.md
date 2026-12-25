@@ -13,9 +13,9 @@ while generating and saves the suggestion as soon as it arrives, so the
 be reached from the UI and have no test.
 
 One retitle path is reachable: when the proposal fails, the field becomes
-editable in retitle mode. Ctrl+Enter then saves the typed title, but plain
-Enter silently does nothing (the accept handler finds no suggestion). The
-pins in `e2e/session-page-title-attachment-paths.spec.ts` record both.
+editable in retitle mode. Ctrl+Enter then saves the typed title, which
+`e2e/session-header-responsive.spec.ts` exercises, but plain Enter silently
+does nothing (the accept handler finds no suggestion).
 
 Either restore an entry point that opens the editor with a suggestion to
 review (if the feature is wanted), or remove the unreachable branches and

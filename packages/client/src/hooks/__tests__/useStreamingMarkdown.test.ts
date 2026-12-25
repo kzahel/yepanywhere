@@ -158,10 +158,17 @@ describe("useStreamingMarkdown", () => {
     expect(result.current.isStreaming).toBe(true);
     expect(pending.innerHTML).toBe("pending...");
 
+    // The final block is still buffered when the stream ends.
     act(() => {
+      result.current.onAugment({
+        blockIndex: 0,
+        html: "<p>Last block</p>",
+        type: "paragraph",
+      });
       result.current.onStreamEnd();
     });
 
+    expect(container.children[0]?.innerHTML).toBe("<p>Last block</p>");
     expect(result.current.isStreaming).toBe(false);
     expect(pending.innerHTML).toBe("");
   });
@@ -191,6 +198,18 @@ describe("useStreamingMarkdown", () => {
     expect(container.innerHTML).toBe("");
     expect(pending.innerHTML).toBe("");
     expect(result.current.isStreaming).toBe(false);
+
+    // The next stream reuses block 0; stale tracking would lose it.
+    act(() => {
+      result.current.onAugment({
+        blockIndex: 0,
+        html: "<p>Fresh start</p>",
+        type: "paragraph",
+      });
+    });
+    flushBufferedUpdates();
+    expect(container.children.length).toBe(1);
+    expect(container.children[0]?.innerHTML).toBe("<p>Fresh start</p>");
   });
 
   it("handles augment without attached refs gracefully", () => {

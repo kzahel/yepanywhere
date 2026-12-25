@@ -182,7 +182,7 @@ it("recovers from an initial read error and preserves a published notice through
     inspectRuntime.mock.settledResults.filter(({ type }) => type === "rejected")
       .length;
   makeUnreadable();
-  watcher.start(false);
+  await watcher.start(false);
   try {
     await poll(failures).toBeGreaterThan(0);
     await rm(helperPath, { recursive: true });
@@ -448,7 +448,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       const routes = createDevRoutes({ eventBus });
       const status = async () => (await routes.request("/status")).json();
       const watcher = new SourceWatcher({ eventBus, debounceMs: 20 });
-      watcher.start();
+      await watcher.start();
       try {
         expect(await status()).toMatchObject({ backendDirty: false });
         await write("scripts/new.mjs", "export {};");

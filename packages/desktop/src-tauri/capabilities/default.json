@@ -10,8 +10,6 @@
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
     "window-state:default",
-    "allow-get-config",
-    "allow-save-app-config",
     "allow-get-data-dir",
     "allow-is-dev-mode",
     "allow-start-server",
@@ -23,7 +21,6 @@
     "allow-open-dashboard-window",
     "allow-open-server-output-window",
     "allow-open-diagnostics-window",
-    "allow-open-updater-window",
     "allow-quit-app"
   ]
 }

@@ -1344,7 +1344,10 @@ the install is out of date. Lockfile and core manifest changes mark the
 backend dirty. Filesystem events report the current dependency state to
 connected tabs when an install replaces the installed lockfile. On Windows,
 the watcher uses pnpm's `.modules.yaml` to observe installs without holding a
-handle on the virtual store. The reload
+handle on the virtual store. Backend source and dependency changes that the
+operating system does not report while watches start or restart are still
+announced: YA compares the files with their last reported state until the
+watches settle, and an unchanged comparison announces nothing. The reload
 banner and Development settings disable immediate restart while dependencies
 are stale and re-enable it without requiring a browser refresh. While the
 backend is blocked, Ctrl+Shift+R reloads a pending frontend or falls through
@@ -1393,7 +1396,6 @@ pnpm --filter @yep-anywhere/server exec vitest run \
   test/scripts/provider-host-ownership.test.mjs \
   test/scripts/provider-host-system.test.mjs \
   test/sdk/providers/provider-runtime-host.test.ts \
-  test/sdk/providers/provider-host-status.test.ts \
   test/sdk/providers/managed-runner.test.ts \
   test/supervisor/sessionActivationCoordinator.test.ts \
   --maxWorkers=1 --testTimeout=20000

@@ -104,6 +104,32 @@ describe("CodexSessionEntrySchema", () => {
     expect(CodexSessionEntrySchema.safeParse(entry).success).toBe(true);
   });
 
+  it("retains paginated lineage metadata and entry ordinals", () => {
+    const entry = {
+      timestamp: "2026-09-03T00:00:00.000Z",
+      ordinal: 42,
+      type: "session_meta",
+      payload: {
+        id: "22222222-2222-7222-8222-222222222222",
+        session_id: "22222222-2222-7222-8222-222222222222",
+        timestamp: "2026-09-03T00:00:00.000Z",
+        cwd: "/test/project",
+        forked_from_id: "11111111-1111-7111-8111-111111111111",
+        forked_from_ordinal_exclusive: 42,
+        history_mode: "paginated",
+        history_base: {
+          thread_id: "11111111-1111-7111-8111-111111111111",
+          end_ordinal_exclusive: 42,
+          end_byte_offset: 4096,
+        },
+      },
+    };
+
+    // parseCodexSessionEntry returns the raw line when the schema rejects it,
+    // so only the strict parse shows that the schema knows these fields.
+    expect(CodexSessionEntrySchema.parse(entry)).toEqual(entry);
+  });
+
   it("preserves response item and turn identity used by server fork resolution", () => {
     const parsed = CodexSessionEntrySchema.parse({
       timestamp: "2026-08-01T07:38:02.999Z",

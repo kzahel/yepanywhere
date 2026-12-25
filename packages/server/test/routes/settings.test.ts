@@ -385,7 +385,25 @@ describe("Settings Routes", () => {
       expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
     });
 
-    it("persists the default-off session wake gate", async () => {
+    it.each<[Partial<ServerSettings>]>([
+      [{ wakeTurnsEnabled: true }],
+      [{ codexReloadSafeSessions: true }],
+      [{ hostProcessObservabilityEnabled: false }],
+      [{ providerHostAutoRollover: true }],
+      [{ liveWorktreeMonitoringEnabled: true }],
+      [{ clientLogCollectionRequested: true }],
+      [{ approvalAuditLogEnabled: true }],
+      [{ publicSharesEnabled: true }],
+      [
+        {
+          lifecycleWebhooksEnabled: true,
+          lifecycleWebhookUrl: "https://example.com/hook",
+          lifecycleWebhookToken: "secret",
+          lifecycleWebhookDryRun: false,
+        },
+      ],
+      [{ clientDefaults: { forceYaOrchestratedCompaction: true } }],
+    ])("persists plain fields %j", async (body) => {
       const routes = createSettingsRoutes({
         serverSettingsService: mockServerSettingsService,
       });
@@ -393,13 +411,63 @@ describe("Settings Routes", () => {
       const response = await routes.request("/", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wakeTurnsEnabled: true }),
+        body: JSON.stringify(body),
       });
 
       expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        wakeTurnsEnabled: true,
+      expect(
+        mockServerSettingsService.updateSettings,
+      ).toHaveBeenCalledExactlyOnceWith(body);
+    });
+
+    it.each([
+      [{ codexReloadSafeSessions: "yes" }, "codexReloadSafeSessions"],
+      [
+        { hostProcessObservabilityEnabled: "yes" },
+        "hostProcessObservabilityEnabled",
+      ],
+      [{ providerHostAutoRollover: "false" }, "providerHostAutoRollover"],
+      [
+        { liveWorktreeMonitoringEnabled: "yes" },
+        "liveWorktreeMonitoringEnabled",
+      ],
+      [
+        { clientDefaults: { forceYaOrchestratedCompaction: "yes" } },
+        "clientDefaults",
+      ],
+    ])("rejects non-boolean flags %j", async (body, errorField) => {
+      const routes = createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
       });
+
+      const response = await routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain(errorField);
+      expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
+    });
+
+    it("clears existing text when sent null", async () => {
+      settings = { ...settings, globalInstructions: "Existing instructions" };
+      const routes = createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+      });
+
+      const response = await routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ globalInstructions: null }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(
+        (await response.json()).settings.globalInstructions,
+      ).toBeUndefined();
+      expect(settings.globalInstructions).toBeUndefined();
     });
 
     it.each([null, 0, 1, 4])(
@@ -742,41 +810,6 @@ describe("Settings Routes", () => {
       },
     );
 
-    it("persists the reload-safe Codex opt-in", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ codexReloadSafeSessions: true }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        codexReloadSafeSessions: true,
-      });
-    });
-
-    it("rejects a non-boolean reload-safe Codex setting", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ codexReloadSafeSessions: "yes" }),
-      });
-
-      expect(response.status).toBe(400);
-      expect((await response.json()).error).toContain(
-        "codexReloadSafeSessions",
-      );
-      expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
-    });
-
     it.each(["off", "before", "after"] as const)(
       "persists the %s turn-timestamp placement",
       async (turnTimestamps) => {
@@ -817,41 +850,6 @@ describe("Settings Routes", () => {
         expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
       },
     );
-
-    it("persists a host process observability opt-out", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hostProcessObservabilityEnabled: false }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        hostProcessObservabilityEnabled: false,
-      });
-    });
-
-    it("rejects a non-boolean host process observability setting", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hostProcessObservabilityEnabled: "yes" }),
-      });
-
-      expect(response.status).toBe(400);
-      expect((await response.json()).error).toContain(
-        "hostProcessObservabilityEnabled",
-      );
-      expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
-    });
 
     it.each([
       [{ hostAwakeMode: "always" }, "hostAwakeMode"],
@@ -998,32 +996,6 @@ describe("Settings Routes", () => {
       expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
     });
 
-    it("accepts clearing globalInstructions with null", async () => {
-      settings = {
-        ...settings,
-        globalInstructions: "Existing instructions",
-      };
-
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          globalInstructions: null,
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      const json = await response.json();
-      expect(json.settings.globalInstructions).toBeUndefined();
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        globalInstructions: undefined,
-      });
-    });
-
     it("accepts agent context hint settings", async () => {
       const routes = createSettingsRoutes({
         serverSettingsService: mockServerSettingsService,
@@ -1103,116 +1075,6 @@ describe("Settings Routes", () => {
       expect(response.status).toBe(400);
       const json = await response.json();
       expect(json.error).toContain("Invalid ChromeOS host alias");
-      expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
-    });
-
-    it("accepts lifecycle webhook settings", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lifecycleWebhooksEnabled: true,
-          lifecycleWebhookUrl: "https://example.com/hook",
-          lifecycleWebhookToken: "secret",
-          lifecycleWebhookDryRun: false,
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        lifecycleWebhooksEnabled: true,
-        lifecycleWebhookUrl: "https://example.com/hook",
-        lifecycleWebhookToken: "secret",
-        lifecycleWebhookDryRun: false,
-      });
-    });
-
-    it("accepts server-requested client log collection", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clientLogCollectionRequested: true,
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        clientLogCollectionRequested: true,
-      });
-    });
-
-    it("accepts approval audit log settings", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          approvalAuditLogEnabled: true,
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        approvalAuditLogEnabled: true,
-      });
-    });
-
-    it("only accepts boolean provider host rollover settings", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-      const update = (providerHostAutoRollover: unknown) =>
-        routes.request("/", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ providerHostAutoRollover }),
-        });
-      expect((await update("false")).status).toBe(400);
-      expect((await update(true)).status).toBe(200);
-      expect(settings.providerHostAutoRollover).toBe(true);
-    });
-
-    it("accepts the experimental live worktree monitoring gate", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ liveWorktreeMonitoringEnabled: true }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        liveWorktreeMonitoringEnabled: true,
-      });
-    });
-
-    it("rejects a non-boolean live worktree monitoring gate", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ liveWorktreeMonitoringEnabled: "yes" }),
-      });
-
-      expect(response.status).toBe(400);
       expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
     });
 
@@ -2063,49 +1925,6 @@ describe("Settings Routes", () => {
       expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
     });
 
-    it("persists the global YA-orchestrated compaction override", async () => {
-      settings = {
-        ...settings,
-        clientDefaults: { compactAtContextPercent: { opus: 20 } },
-      };
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clientDefaults: { forceYaOrchestratedCompaction: true },
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        clientDefaults: {
-          compactAtContextPercent: { opus: 20 },
-          forceYaOrchestratedCompaction: true,
-        },
-      });
-    });
-
-    it("rejects a non-boolean YA compaction override", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clientDefaults: { forceYaOrchestratedCompaction: "yes" },
-        }),
-      });
-
-      expect(response.status).toBe(400);
-      expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
-    });
-
     it("accepts provider-scoped prompt-cache keepalive settings", async () => {
       const routes = createSettingsRoutes({
         serverSettingsService: mockServerSettingsService,
@@ -2619,25 +2438,6 @@ describe("Settings Routes", () => {
       const json = await response.json();
       expect(json.error).toContain("promptCacheKeepalive must configure");
       expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
-    });
-
-    it("accepts public share feature gating", async () => {
-      const routes = createSettingsRoutes({
-        serverSettingsService: mockServerSettingsService,
-      });
-
-      const response = await routes.request("/", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          publicSharesEnabled: true,
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        publicSharesEnabled: true,
-      });
     });
 
     it("accepts and normalizes bare YA client hosts", async () => {
