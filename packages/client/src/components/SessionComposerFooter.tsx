@@ -2,10 +2,11 @@ import chromeSessionComposerFooterStyles from "./SessionComposerFooter.module.cs
 import { type ComponentProps, lazy, Suspense } from "react";
 import { loadMessageInputModule } from "../lib/sessionRouteModules";
 import { SessionRouteModuleFallback } from "./SessionRouteModuleFallback";
-import { useI18n } from "../i18n";
+import { type TranslationFn, useI18n } from "../i18n";
 import { useMobileComposerReply } from "../contexts/MobileSelectionReplyContext";
 import {
   getSessionCreation,
+  type PendingCreation,
   pendingSessionCreationPrompt,
   settleSessionCreation,
 } from "../lib/sessionCreation";
@@ -58,6 +59,7 @@ import type { VoiceInputButtonRef } from "./VoiceInputButton";
 import type {
   EffortLevel,
   FileViewLineTarget,
+  InputRequest,
   PermissionMode,
   ProviderName,
   SlashCommand,
@@ -74,7 +76,9 @@ const LazyMessageInput = lazy(() =>
   })),
 );
 
-function MessageInput(props: ComponentProps<typeof LazyMessageInput>) {
+type MessageInputProps = ComponentProps<typeof LazyMessageInput>;
+
+function MessageInput(props: MessageInputProps) {
   return (
     <Suspense fallback={<SessionRouteModuleFallback label="loading" />}>
       <LazyMessageInput {...props} />
@@ -275,6 +279,510 @@ export interface SessionComposerFooterProps {
   uploadProgress: UploadProgress[];
 }
 
+type SelectionReply = ReturnType<typeof useMobileComposerReply>;
+
+/** The saved-request notice, which also settles the draft it was sent from. */
+function FooterCreationRecovery({
+  attachmentsRef,
+  basePath,
+  captureCreationView,
+  creationKey,
+  draftControlsRef,
+  navigate,
+  ownsCreationView,
+  pendingUploadsRef,
+  setComposerAttachments,
+  setCreationRecovery,
+  sourceTransport,
+}: SessionComposerFooterProps) {
+  const { t } = useI18n();
+  /** Whether the composer still holds exactly what the pending request sent. */
+  const composerHoldsRequest = (
+    controls: DraftControls | null,
+    pending: PendingCreation,
+  ) =>
+    !pendingUploadsRef.current.size &&
+    attachmentsRef.current.map((file) => file.id).join("\0") ===
+      (pending.draftFileIds ?? []).join("\0") &&
+    controls?.getDraft() === pending.draftText &&
+    JSON.stringify(controls?.getAttachmentState()?.refs ?? []) ===
+      (pending.draftAttachments ?? "[]");
+
+  return (
+    <SessionCreationRecovery
+      storageKey={creationKey}
+      className={chromeSessionComposerFooterStyles["session-creation-recovery"]}
+      checkLabel={t("sessionCreationOpenSaved")}
+      onStartFresh={(pending) => {
+        setCreationRecovery(null);
+        const controls = draftControlsRef.current;
+        const saved = pendingSessionCreationPrompt(pending);
+        if (controls && !controls.getDraft() && saved) controls.setDraft(saved);
+      }}
+      onCheck={async (pending) => {
+        const view = captureCreationView();
+        const controls = draftControlsRef.current;
+        const captured = composerHoldsRequest(controls, pending)
+          ? controls?.captureSubmission?.()
+          : undefined;
+        // A check that finds nothing must leave the draft as an ordinary
+        // unsent draft, not as a copy awaiting delivery.
+        const receipt = await getSessionCreation(
+          sourceTransport,
+          pending.requestId,
+        ).catch((error: unknown) => {
+          captured?.cancel();
+          throw error;
+        });
+        if (!ownsCreationView(view)) return;
+        const stillMatches = composerHoldsRequest(controls, pending);
+        const cleared = stillMatches && (captured?.confirm() ?? false);
+        if (cleared)
+          setComposerAttachments([], {
+            persistDraft: false,
+            revokeRemovedPreviewUrls: true,
+          });
+        if (cleared || !stillMatches) {
+          settleSessionCreation(creationKey, receipt.requestId);
+          setCreationRecovery(null);
+        }
+        navigate(
+          `${basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
+        );
+      }}
+    />
+  );
+}
+
+function composerThinkingSelection({
+  handleSetLiveThinkingEffort,
+  handleSetLiveThinkingMode,
+  liveThinkingSelection,
+}: SessionComposerFooterProps) {
+  return liveThinkingSelection
+    ? {
+        mode: liveThinkingSelection.mode,
+        level: liveThinkingSelection.effortLevel,
+        onSetMode: handleSetLiveThinkingMode,
+        onSetEffort: handleSetLiveThinkingEffort,
+      }
+    : undefined;
+}
+
+/** The tool approval panel over the toolbar the composer would have shown. */
+function FooterToolApproval(
+  props: SessionComposerFooterProps & { request: InputRequest },
+) {
+  const {
+    request,
+    activityAt,
+    actualSessionId,
+    allSlashCommands,
+    approvalCollapsed,
+    canStopOwnedProcess,
+    codexPermissionModeChangePending,
+    effectiveModelConfig,
+    effectiveProvider,
+    handleAbort,
+    handleApprove,
+    handleApproveAcceptEdits,
+    handleDeny,
+    handleDenyWithFeedback,
+    handleDoneAction,
+    handleToolbarSlashCommand,
+    liveBadgeModel,
+    mainComposerForAside,
+    permissionMode,
+    project,
+    providerRuntimeStatus,
+    session,
+    sessionLiveness,
+    setApprovalCollapsed,
+    setPermissionMode,
+    shouldDeferMessages,
+    status,
+    supportsPermissionMode,
+    supportsThinkingToggle,
+    syntheticDoneEnabled,
+    transcriptPositionStore,
+  } = props;
+  const { t } = useI18n();
+  return (
+    <>
+      <ToolApprovalPanel
+        request={request}
+        sessionId={actualSessionId}
+        onApprove={handleApprove}
+        onDeny={handleDeny}
+        onApproveAcceptEdits={handleApproveAcceptEdits}
+        onDenyWithFeedback={handleDenyWithFeedback}
+        collapsed={approvalCollapsed}
+        onCollapsedChange={setApprovalCollapsed}
+        projectPath={project?.path ?? null}
+      />
+      <MessageInputToolbar
+        sessionId={actualSessionId}
+        mode={permissionMode}
+        onModeChange={setPermissionMode}
+        modeChangesApplyNextTurn={
+          effectiveProvider === "codex" && shouldDeferMessages
+        }
+        modeChangePending={codexPermissionModeChangePending}
+        supportsPermissionMode={supportsPermissionMode}
+        supportsThinkingToggle={supportsThinkingToggle}
+        slashCommands={allSlashCommands}
+        onSelectSlashCommand={handleToolbarSlashCommand}
+        thinkingProvider={effectiveProvider}
+        thinkingModel={liveBadgeModel}
+        liveThinkingSelection={composerThinkingSelection(props)}
+        contextRequestedModel={effectiveModelConfig?.requestedModel}
+        contextUsage={session?.contextUsage}
+        lastActivityAt={activityAt}
+        positionTimestampStore={transcriptPositionStore}
+        sessionLiveness={sessionLiveness}
+        providerRuntimeStatus={providerRuntimeStatus}
+        isRunning={status.owner === "self"}
+        isThinking={canStopOwnedProcess}
+        onStop={handleAbort}
+        onDone={
+          syntheticDoneEnabled || mainComposerForAside
+            ? handleDoneAction
+            : undefined
+        }
+        doneTitle={mainComposerForAside ? t("btwAsideDoneTitle") : undefined}
+        pendingApproval={
+          approvalCollapsed
+            ? {
+                type: "tool-approval",
+                onExpand: () => setApprovalCollapsed(false),
+              }
+            : undefined
+        }
+      />
+    </>
+  );
+}
+
+function composerPlaceholder(
+  {
+    mainComposerForAside,
+    processState,
+    session,
+    shouldDeferMessages,
+    status,
+  }: SessionComposerFooterProps,
+  selectionReply: SelectionReply,
+  t: TranslationFn,
+): string {
+  const creation = session?.creation;
+  if (isSessionCreationPending(creation)) {
+    if (creation?.state === "failed" || creation?.state === "uncertain")
+      return t("sessionCreationBlocked");
+    return t(
+      creation?.state === "queued"
+        ? "sessionCreationQueueProgress"
+        : "sessionCreationProgress",
+    );
+  }
+  if (selectionReply.placeholder != null) return selectionReply.placeholder;
+  if (mainComposerForAside) return "/btw follow-up";
+  if (status.owner === "external") return t("sessionPlaceholderExternal");
+  return t(
+    processState === "idle" && !shouldDeferMessages
+      ? "sessionPlaceholderResume"
+      : "sessionPlaceholderQueue",
+  );
+}
+
+/** Asking a question aside while the main composer has a turn under way. */
+function composerQuestionAside({
+  forkSummaryDraft,
+  mainComposerForAside,
+  processState,
+  questionAside,
+  questionAsidesEnabled,
+  supportsBtwAsides,
+}: SessionComposerFooterProps): MessageInputProps["questionAside"] {
+  if (mainComposerForAside || forkSummaryDraft) return undefined;
+  const turnOpen =
+    processState === "in-turn" || processState === "waiting-input";
+  return {
+    canAsk:
+      questionAsidesEnabled &&
+      supportsBtwAsides &&
+      !questionAside.aside &&
+      turnOpen,
+    onAsk: (rawText) => turnOpen && questionAside.ask(rawText),
+    onSave:
+      questionAside.aside?.status === "complete"
+        ? () => {
+            void questionAside.save();
+          }
+        : undefined,
+    onDismiss: questionAside.aside ? questionAside.discard : undefined,
+  };
+}
+
+function composerSendAction({
+  handleFocusedBtwSend,
+  handleSemanticComposerDefer,
+  handleSemanticComposerSend,
+  mainComposerForAside,
+  primaryComposerAction,
+  shouldDeferMessages,
+}: SessionComposerFooterProps): MessageInputProps["onSend"] {
+  if (mainComposerForAside) return (text) => handleFocusedBtwSend(text, "main");
+  return shouldDeferMessages && primaryComposerAction !== "steer"
+    ? handleSemanticComposerDefer
+    : handleSemanticComposerSend;
+}
+
+function composerForkSummary(
+  {
+    forkSummaryDraft,
+    mainComposerForAside,
+    setForkSummaryDraft,
+    submitForkAfterSummary,
+    submitForkAfterWithoutSummary,
+  }: SessionComposerFooterProps,
+  t: TranslationFn,
+): MessageInputProps["forkSummaryMode"] {
+  if (mainComposerForAside || !forkSummaryDraft) return undefined;
+  return {
+    title: t("forkSummaryComposerTitle"),
+    description: t("forkSummaryComposerDescription"),
+    placeholder: t("forkSummaryComposerPlaceholder"),
+    submitLabel: t("forkSummarySubmit"),
+    tooltip: t("forkSummaryTooltip"),
+    icon: "⑂",
+    noSummarySubmitLabel: t("forkSummaryNoSummarySubmit"),
+    noSummaryTooltip: t("forkSummaryNoSummaryTooltip"),
+    noSummaryIcon: "↱",
+    // The composer fork mode is dismissed the moment we
+    // submit (generation backgrounds into the indicator),
+    // so it never sits in a submitting state.
+    submitting: false,
+    onCancel: () => setForkSummaryDraft(null),
+    onSubmit: (instructions) => {
+      void submitForkAfterSummary(
+        forkSummaryDraft.sourceMessageId,
+        instructions,
+      );
+    },
+    onSubmitWithoutSummary: (nextTurnText) => {
+      void submitForkAfterWithoutSummary(
+        forkSummaryDraft.sourceMessageId,
+        nextTurnText,
+      );
+    },
+  };
+}
+
+/** The composer itself, sending to the session or to a focused aside. */
+function FooterMessageInput(
+  props: SessionComposerFooterProps & {
+    selectionReply: SelectionReply;
+    showHardwareKeyNotice: boolean;
+  },
+) {
+  const {
+    selectionReply,
+    showHardwareKeyNotice,
+    activityAt,
+    activityRenderItems,
+    actualSessionId,
+    allSlashCommands,
+    attachments,
+    beginForkAfterInitialTurn,
+    btwToolbarMode,
+    canStopOwnedProcess,
+    childSessionParentHref,
+    codexPermissionModeChangePending,
+    composerBangSupport,
+    composerTurnRecall,
+    correctionDraft,
+    dismissPromptSuggestion,
+    effectiveModelConfig,
+    effectiveProvider,
+    fileViewCommandOptions,
+    focusedBtwAside,
+    generallySupportsSteering,
+    handleAbort,
+    handleAttach,
+    handleBtwShortcut,
+    handleCancelCorrection,
+    handleCancelLatestDeferred,
+    handleComposerDraftTextChange,
+    handleCustomCommand,
+    handleDoneAction,
+    handleDraftControlsReady,
+    handleFullPaneControlsReady,
+    handleProjectQueue,
+    handleProjectQueueNewSession,
+    handleRecallLastSubmission,
+    handleRemoveAttachment,
+    handleSemanticComposerDefer,
+    liveBadgeModel,
+    mainComposerForAside,
+    pendingInputRequest,
+    permissionMode,
+    primaryComposerAction,
+    projectId,
+    projectQueueNewSessionTarget,
+    promptSuggestion,
+    providerRuntimeStatus,
+    session,
+    sessionDraftKey,
+    sessionDraftReference,
+    sessionId,
+    sessionLiveness,
+    setPermissionMode,
+    setProjectAppVoice,
+    shouldDeferMessages,
+    showProjectQueueAction,
+    speechVocabulary,
+    status,
+    steerNowDefault,
+    stickyBtwAsides,
+    supportsBtwAsides,
+    supportsFileViewCommand,
+    supportsForkFromTurn,
+    supportsPermissionMode,
+    supportsSteerNow,
+    supportsThinkingToggle,
+    syntheticDoneEnabled,
+    transcriptPositionStore,
+    uploadAttachedFiles,
+    uploadProgress,
+  } = props;
+  const { t } = useI18n();
+  return (
+    <MessageInput
+      onVoiceControl={setProjectAppVoice}
+      questionAside={composerQuestionAside(props)}
+      completionRenderItems={activityRenderItems}
+      speechVocabulary={speechVocabulary}
+      onSend={composerSendAction(props)}
+      onQueue={
+        !mainComposerForAside && shouldDeferMessages
+          ? handleSemanticComposerDefer
+          : undefined
+      }
+      onProjectQueue={
+        !mainComposerForAside && showProjectQueueAction
+          ? handleProjectQueue
+          : undefined
+      }
+      onProjectQueueNewSession={
+        !mainComposerForAside && effectiveProvider
+          ? handleProjectQueueNewSession
+          : undefined
+      }
+      projectQueueNewSessionTarget={projectQueueNewSessionTarget}
+      primaryActionKind={mainComposerForAside ? "send" : primaryComposerAction}
+      disabled={isSessionCreationPending(session?.creation)}
+      placeholder={composerPlaceholder(props, selectionReply, t)}
+      mode={permissionMode}
+      onModeChange={setPermissionMode}
+      modeChangesApplyNextTurn={
+        effectiveProvider === "codex" && shouldDeferMessages
+      }
+      modeChangePending={codexPermissionModeChangePending}
+      supportsPermissionMode={supportsPermissionMode}
+      supportsThinkingToggle={supportsThinkingToggle}
+      supportsSteering={generallySupportsSteering}
+      supportsSteerNow={supportsSteerNow}
+      steerNowDefault={steerNowDefault}
+      isRunning={status.owner === "self"}
+      isThinking={canStopOwnedProcess}
+      onStop={handleAbort}
+      onDone={
+        syntheticDoneEnabled || mainComposerForAside
+          ? handleDoneAction
+          : undefined
+      }
+      doneTitle={mainComposerForAside ? t("btwAsideDoneTitle") : undefined}
+      draftKey={
+        mainComposerForAside && focusedBtwAside
+          ? `draft-btw-${focusedBtwAside.sessionId ?? focusedBtwAside.id}`
+          : sessionDraftKey
+      }
+      draftIndex={
+        mainComposerForAside && focusedBtwAside
+          ? undefined
+          : sessionDraftReference
+      }
+      onDraftControlsReady={handleDraftControlsReady}
+      onDraftTextChange={handleComposerDraftTextChange}
+      bangSupport={mainComposerForAside ? undefined : composerBangSupport}
+      turnRecall={composerTurnRecall}
+      correctionActive={!mainComposerForAside && correctionDraft !== null}
+      onCancelCorrection={
+        mainComposerForAside ? undefined : handleCancelCorrection
+      }
+      onRecallLastSubmission={handleRecallLastSubmission}
+      onCancelLatestDeferred={handleCancelLatestDeferred}
+      collapsed={
+        !!pendingInputRequest &&
+        pendingInputRequest.sessionId === actualSessionId
+      }
+      onFullPaneControlsReady={handleFullPaneControlsReady}
+      contextUsage={session?.contextUsage}
+      lastActivityAt={activityAt}
+      positionTimestampStore={transcriptPositionStore}
+      sessionLiveness={sessionLiveness}
+      providerRuntimeStatus={
+        showHardwareKeyNotice ? null : providerRuntimeStatus
+      }
+      projectId={projectId}
+      sessionId={sessionId}
+      attachments={mainComposerForAside ? [] : attachments}
+      onAttach={mainComposerForAside ? undefined : handleAttach}
+      onAttachAudioMemo={
+        mainComposerForAside
+          ? undefined
+          : async (file) => {
+              const uploaded = await uploadAttachedFiles([file]);
+              if (!uploaded[0]) throw new Error(t("audioMemoUploadFailed"));
+            }
+      }
+      onRemoveAttachment={
+        mainComposerForAside ? undefined : handleRemoveAttachment
+      }
+      uploadProgress={mainComposerForAside ? [] : uploadProgress}
+      slashCommands={allSlashCommands}
+      onCustomCommand={handleCustomCommand}
+      fileViewCommand={
+        supportsFileViewCommand ? fileViewCommandOptions : undefined
+      }
+      onBtwShortcut={
+        childSessionParentHref || supportsBtwAsides
+          ? handleBtwShortcut
+          : undefined
+      }
+      btwActive={!!mainComposerForAside || !!childSessionParentHref}
+      btwHasAsides={stickyBtwAsides.length > 0 || !!childSessionParentHref}
+      btwToolbarMode={btwToolbarMode}
+      thinkingProvider={effectiveProvider}
+      thinkingModel={liveBadgeModel}
+      liveThinkingSelection={composerThinkingSelection(props)}
+      contextRequestedModel={effectiveModelConfig?.requestedModel}
+      promptSuggestion={
+        mainComposerForAside ? undefined : (promptSuggestion ?? undefined)
+      }
+      onDismissPromptSuggestion={
+        mainComposerForAside ? undefined : dismissPromptSuggestion
+      }
+      forkSummaryMode={composerForkSummary(props, t)}
+      onForkSummaryShortcut={
+        !mainComposerForAside && supportsForkFromTurn
+          ? beginForkAfterInitialTurn
+          : undefined
+      }
+    />
+  );
+}
+
 /**
  * The session page's composer footer: the creation recovery notice, the
  * connection bar, the btw sticky cards, the question and tool approval
@@ -283,118 +791,38 @@ export interface SessionComposerFooterProps {
  * Moved verbatim from `SessionPage.tsx`
  * (docs/tactical/182-session-page-header-and-footer.md slice 5).
  */
-export function SessionComposerFooter({
-  activityAt,
-  activityRenderItems,
-  actualSessionId,
-  allSlashCommands,
-  approvalCollapsed,
-  attachments,
-  attachmentsRef,
-  basePath,
-  beginForkAfterInitialTurn,
-  btwToolbarMode,
-  canStopOwnedProcess,
-  captureCreationView,
-  childSessionParentHref,
-  codexPermissionModeChangePending,
-  composerBangSupport,
-  composerStickyBtwAsides,
-  composerTurnRecall,
-  correctionDraft,
-  creationKey,
-  creationRecovery,
-  dismissPromptSuggestion,
-  draftControlsRef,
-  effectiveModelConfig,
-  effectiveProvider,
-  fileViewCommandOptions,
-  focusedBtwAside,
-  focusedBtwAsideId,
-  forkSummaryDraft,
-  generallySupportsSteering,
-  handleAbort,
-  handleApprove,
-  handleApproveAcceptEdits,
-  handleAttach,
-  handleBtwShortcut,
-  handleCancelCorrection,
-  handleCancelLatestDeferred,
-  handleComposerDraftTextChange,
-  handleCustomCommand,
-  handleDeny,
-  handleDenyWithFeedback,
-  handleDoneAction,
-  handleDraftControlsReady,
-  handleFocusedBtwSend,
-  handleFullPaneControlsReady,
-  handleProjectQueue,
-  handleProjectQueueNewSession,
-  handleQuestionSubmit,
-  handleRecallLastSubmission,
-  handleRemoveAttachment,
-  handleSemanticComposerDefer,
-  handleSemanticComposerSend,
-  handleSetLiveThinkingEffort,
-  handleSetLiveThinkingMode,
-  handleStopBtwAside,
-  handleToolbarSlashCommand,
-  hideBtwAside,
-  isAskUserQuestion,
-  liveBadgeModel,
-  liveThinkingSelection,
-  mainComposerForAside,
-  navigate,
-  ownsCreationView,
-  pendingInputRequest,
-  pendingUploadsRef,
-  permissionMode,
-  primaryComposerAction,
-  processState,
-  project,
-  projectId,
-  projectQueueNewSessionTarget,
-  promptSuggestion,
-  providerRuntimeStatus,
-  readOnly,
-  questionAside,
-  questionAsidesEnabled,
-  session,
-  sessionDraftKey,
-  sessionDraftReference,
-  sessionId,
-  sessionLiveness,
-  sessionUpdatesConnected,
-  sessionUpdatesResubscribing,
-  setApprovalCollapsed,
-  setComposerAttachments,
-  setCreationRecovery,
-  setFocusedBtwAsideId,
-  setForkSummaryDraft,
-  setPermissionMode,
-  setProjectAppVoice,
-  shouldDeferMessages,
-  showProjectQueueAction,
-  sourceTransport,
-  speechVocabulary,
-  status,
-  steerNowDefault,
-  stickyBtwAsides,
-  submitForkAfterSummary,
-  submitForkAfterWithoutSummary,
-  supportsBtwAsides,
-  supportsFileViewCommand,
-  supportsForkFromTurn,
-  supportsPermissionMode,
-  supportsSteerNow,
-  supportsThinkingToggle,
-  syntheticDoneEnabled,
-  toggleBtwAsideExpanded,
-  transcriptPositionStore,
-  transferBtwTurnToMotherComposer,
-  uploadAttachedFiles,
-  uploadProgress,
-}: SessionComposerFooterProps) {
+export function SessionComposerFooter(props: SessionComposerFooterProps) {
+  const {
+    activityRenderItems,
+    actualSessionId,
+    basePath,
+    canStopOwnedProcess,
+    composerStickyBtwAsides,
+    creationKey,
+    creationRecovery,
+    focusedBtwAsideId,
+    forkSummaryDraft,
+    handleDeny,
+    handleQuestionSubmit,
+    handleStopBtwAside,
+    hideBtwAside,
+    isAskUserQuestion,
+    mainComposerForAside,
+    pendingInputRequest,
+    processState,
+    projectId,
+    providerRuntimeStatus,
+    readOnly,
+    questionAside,
+    session,
+    sessionLiveness,
+    sessionUpdatesConnected,
+    sessionUpdatesResubscribing,
+    setFocusedBtwAsideId,
+    status,
+    toggleBtwAsideExpanded,
+    transferBtwTurnToMotherComposer,
+  } = props;
   const { t } = useI18n();
   const selectionReply = useMobileComposerReply(
     !mainComposerForAside && !forkSummaryDraft,
@@ -417,6 +845,13 @@ export function SessionComposerFooter({
     session &&
     !pendingInputRequest &&
     needsCodexHardwareKey(providerRuntimeStatus);
+  // The panels show only this session's own request.
+  const ownRequest =
+    pendingInputRequest?.sessionId === actualSessionId
+      ? pendingInputRequest
+      : null;
+  const questionRequest = isAskUserQuestion ? ownRequest : null;
+  const approvalRequest = isAskUserQuestion ? null : ownRequest;
   if (session && readOnly) {
     return (
       <footer className={footerClassName} data-session-input>
@@ -438,66 +873,7 @@ export function SessionComposerFooter({
       {...selectionReply.handlers}
     >
       {creationRecovery?.key === creationKey && (
-        <SessionCreationRecovery
-          storageKey={creationKey}
-          className={
-            chromeSessionComposerFooterStyles["session-creation-recovery"]
-          }
-          checkLabel={t("sessionCreationOpenSaved")}
-          onStartFresh={(pending) => {
-            setCreationRecovery(null);
-            const controls = draftControlsRef.current;
-            const saved = pendingSessionCreationPrompt(pending);
-            if (controls && !controls.getDraft() && saved)
-              controls.setDraft(saved);
-          }}
-          onCheck={async (pending) => {
-            const view = captureCreationView();
-            const controls = draftControlsRef.current;
-            const filesMatch =
-              !pendingUploadsRef.current.size &&
-              attachmentsRef.current.map((file) => file.id).join("\0") ===
-                (pending.draftFileIds ?? []).join("\0");
-            const draftMatches =
-              filesMatch &&
-              controls?.getDraft() === pending.draftText &&
-              JSON.stringify(controls?.getAttachmentState()?.refs ?? []) ===
-                (pending.draftAttachments ?? "[]");
-            const captured = draftMatches
-              ? controls?.captureSubmission?.()
-              : undefined;
-            // A check that finds nothing must leave the draft as an ordinary
-            // unsent draft, not as a copy awaiting delivery.
-            const receipt = await getSessionCreation(
-              sourceTransport,
-              pending.requestId,
-            ).catch((error: unknown) => {
-              captured?.cancel();
-              throw error;
-            });
-            if (!ownsCreationView(view)) return;
-            const stillMatches =
-              !pendingUploadsRef.current.size &&
-              attachmentsRef.current.map((file) => file.id).join("\0") ===
-                (pending.draftFileIds ?? []).join("\0") &&
-              controls?.getDraft() === pending.draftText &&
-              JSON.stringify(controls?.getAttachmentState()?.refs ?? []) ===
-                (pending.draftAttachments ?? "[]");
-            const cleared = stillMatches && (captured?.confirm() ?? false);
-            if (cleared)
-              setComposerAttachments([], {
-                persistDraft: false,
-                revokeRemovedPreviewUrls: true,
-              });
-            if (cleared || !stillMatches) {
-              settleSessionCreation(creationKey, receipt.requestId);
-              setCreationRecovery(null);
-            }
-            navigate(
-              `${basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
-            );
-          }}
-        />
+        <FooterCreationRecovery {...props} />
       )}
       <div
         className={`${chromeSessionComposerFooterStyles["session-connection-bar"]} ${{ connected: chromeSessionComposerFooterStyles["session-connection-connected"], connecting: chromeSessionComposerFooterStyles["session-connection-connecting"], disconnected: chromeSessionComposerFooterStyles["session-connection-disconnected"], idle: chromeSessionComposerFooterStyles["session-connection-idle"] }[sessionConnectionStatus]}`}
@@ -527,85 +903,19 @@ export function SessionComposerFooter({
         )}
 
         {/* User question panel */}
-        {pendingInputRequest &&
-          pendingInputRequest.sessionId === actualSessionId &&
-          isAskUserQuestion && (
-            <QuestionAnswerPanel
-              request={pendingInputRequest}
-              sessionId={actualSessionId}
-              onSubmit={handleQuestionSubmit}
-              onDeny={handleDeny}
-            />
-          )}
+        {questionRequest && (
+          <QuestionAnswerPanel
+            request={questionRequest}
+            sessionId={actualSessionId}
+            onSubmit={handleQuestionSubmit}
+            onDeny={handleDeny}
+          />
+        )}
 
         {/* Tool approval: show panel + always-visible toolbar */}
-        {pendingInputRequest &&
-          pendingInputRequest.sessionId === actualSessionId &&
-          !isAskUserQuestion && (
-            <>
-              <ToolApprovalPanel
-                request={pendingInputRequest}
-                sessionId={actualSessionId}
-                onApprove={handleApprove}
-                onDeny={handleDeny}
-                onApproveAcceptEdits={handleApproveAcceptEdits}
-                onDenyWithFeedback={handleDenyWithFeedback}
-                collapsed={approvalCollapsed}
-                onCollapsedChange={setApprovalCollapsed}
-                projectPath={project?.path ?? null}
-              />
-              <MessageInputToolbar
-                sessionId={actualSessionId}
-                mode={permissionMode}
-                onModeChange={setPermissionMode}
-                modeChangesApplyNextTurn={
-                  effectiveProvider === "codex" && shouldDeferMessages
-                }
-                modeChangePending={codexPermissionModeChangePending}
-                supportsPermissionMode={supportsPermissionMode}
-                supportsThinkingToggle={supportsThinkingToggle}
-                slashCommands={allSlashCommands}
-                onSelectSlashCommand={handleToolbarSlashCommand}
-                thinkingProvider={effectiveProvider}
-                thinkingModel={liveBadgeModel}
-                liveThinkingSelection={
-                  liveThinkingSelection
-                    ? {
-                        mode: liveThinkingSelection.mode,
-                        level: liveThinkingSelection.effortLevel,
-                        onSetMode: handleSetLiveThinkingMode,
-                        onSetEffort: handleSetLiveThinkingEffort,
-                      }
-                    : undefined
-                }
-                contextRequestedModel={effectiveModelConfig?.requestedModel}
-                contextUsage={session?.contextUsage}
-                lastActivityAt={activityAt}
-                positionTimestampStore={transcriptPositionStore}
-                sessionLiveness={sessionLiveness}
-                providerRuntimeStatus={providerRuntimeStatus}
-                isRunning={status.owner === "self"}
-                isThinking={canStopOwnedProcess}
-                onStop={handleAbort}
-                onDone={
-                  syntheticDoneEnabled || mainComposerForAside
-                    ? handleDoneAction
-                    : undefined
-                }
-                doneTitle={
-                  mainComposerForAside ? t("btwAsideDoneTitle") : undefined
-                }
-                pendingApproval={
-                  approvalCollapsed
-                    ? {
-                        type: "tool-approval",
-                        onExpand: () => setApprovalCollapsed(false),
-                      }
-                    : undefined
-                }
-              />
-            </>
-          )}
+        {approvalRequest && (
+          <FooterToolApproval {...props} request={approvalRequest} />
+        )}
 
         {questionAside.aside && (
           <QuestionAsideCard
@@ -638,234 +948,11 @@ export function SessionComposerFooter({
         />
 
         {/* No pending approval: show full message input */}
-        {!(
-          pendingInputRequest &&
-          pendingInputRequest.sessionId === actualSessionId &&
-          !isAskUserQuestion
-        ) && (
-          <MessageInput
-            onVoiceControl={setProjectAppVoice}
-            questionAside={
-              !mainComposerForAside && !forkSummaryDraft
-                ? {
-                    canAsk:
-                      questionAsidesEnabled &&
-                      supportsBtwAsides &&
-                      !questionAside.aside &&
-                      (processState === "in-turn" ||
-                        processState === "waiting-input"),
-                    onAsk: (rawText) =>
-                      (processState === "in-turn" ||
-                        processState === "waiting-input") &&
-                      questionAside.ask(rawText),
-                    onSave:
-                      questionAside.aside?.status === "complete"
-                        ? () => {
-                            void questionAside.save();
-                          }
-                        : undefined,
-                    onDismiss: questionAside.aside
-                      ? questionAside.discard
-                      : undefined,
-                  }
-                : undefined
-            }
-            completionRenderItems={activityRenderItems}
-            speechVocabulary={speechVocabulary}
-            onSend={
-              mainComposerForAside
-                ? (text) => handleFocusedBtwSend(text, "main")
-                : primaryComposerAction === "steer"
-                  ? handleSemanticComposerSend
-                  : shouldDeferMessages
-                    ? handleSemanticComposerDefer
-                    : handleSemanticComposerSend
-            }
-            onQueue={
-              !mainComposerForAside && shouldDeferMessages
-                ? handleSemanticComposerDefer
-                : undefined
-            }
-            onProjectQueue={
-              !mainComposerForAside && showProjectQueueAction
-                ? handleProjectQueue
-                : undefined
-            }
-            onProjectQueueNewSession={
-              !mainComposerForAside && effectiveProvider
-                ? handleProjectQueueNewSession
-                : undefined
-            }
-            projectQueueNewSessionTarget={projectQueueNewSessionTarget}
-            primaryActionKind={
-              mainComposerForAside ? "send" : primaryComposerAction
-            }
-            disabled={isSessionCreationPending(session?.creation)}
-            placeholder={
-              isSessionCreationPending(session?.creation)
-                ? t(
-                    session?.creation?.state === "failed" ||
-                      session?.creation?.state === "uncertain"
-                      ? "sessionCreationBlocked"
-                      : session?.creation?.state === "queued"
-                        ? "sessionCreationQueueProgress"
-                        : "sessionCreationProgress",
-                  )
-                : (selectionReply.placeholder ??
-                  (mainComposerForAside
-                    ? "/btw follow-up"
-                    : status.owner === "external"
-                      ? t("sessionPlaceholderExternal")
-                      : processState === "idle"
-                        ? shouldDeferMessages
-                          ? t("sessionPlaceholderQueue")
-                          : t("sessionPlaceholderResume")
-                        : t("sessionPlaceholderQueue")))
-            }
-            mode={permissionMode}
-            onModeChange={setPermissionMode}
-            modeChangesApplyNextTurn={
-              effectiveProvider === "codex" && shouldDeferMessages
-            }
-            modeChangePending={codexPermissionModeChangePending}
-            supportsPermissionMode={supportsPermissionMode}
-            supportsThinkingToggle={supportsThinkingToggle}
-            supportsSteering={generallySupportsSteering}
-            supportsSteerNow={supportsSteerNow}
-            steerNowDefault={steerNowDefault}
-            isRunning={status.owner === "self"}
-            isThinking={canStopOwnedProcess}
-            onStop={handleAbort}
-            onDone={
-              syntheticDoneEnabled || mainComposerForAside
-                ? handleDoneAction
-                : undefined
-            }
-            doneTitle={
-              mainComposerForAside ? t("btwAsideDoneTitle") : undefined
-            }
-            draftKey={
-              mainComposerForAside && focusedBtwAside
-                ? `draft-btw-${focusedBtwAside.sessionId ?? focusedBtwAside.id}`
-                : sessionDraftKey
-            }
-            draftIndex={
-              mainComposerForAside && focusedBtwAside
-                ? undefined
-                : sessionDraftReference
-            }
-            onDraftControlsReady={handleDraftControlsReady}
-            onDraftTextChange={handleComposerDraftTextChange}
-            bangSupport={mainComposerForAside ? undefined : composerBangSupport}
-            turnRecall={composerTurnRecall}
-            correctionActive={!mainComposerForAside && correctionDraft !== null}
-            onCancelCorrection={
-              mainComposerForAside ? undefined : handleCancelCorrection
-            }
-            onRecallLastSubmission={handleRecallLastSubmission}
-            onCancelLatestDeferred={handleCancelLatestDeferred}
-            collapsed={
-              !!(
-                pendingInputRequest &&
-                pendingInputRequest.sessionId === actualSessionId
-              )
-            }
-            onFullPaneControlsReady={handleFullPaneControlsReady}
-            contextUsage={session?.contextUsage}
-            lastActivityAt={activityAt}
-            positionTimestampStore={transcriptPositionStore}
-            sessionLiveness={sessionLiveness}
-            providerRuntimeStatus={
-              showHardwareKeyNotice ? null : providerRuntimeStatus
-            }
-            projectId={projectId}
-            sessionId={sessionId}
-            attachments={mainComposerForAside ? [] : attachments}
-            onAttach={mainComposerForAside ? undefined : handleAttach}
-            onAttachAudioMemo={
-              mainComposerForAside
-                ? undefined
-                : async (file) => {
-                    const uploaded = await uploadAttachedFiles([file]);
-                    if (!uploaded[0])
-                      throw new Error(t("audioMemoUploadFailed"));
-                  }
-            }
-            onRemoveAttachment={
-              mainComposerForAside ? undefined : handleRemoveAttachment
-            }
-            uploadProgress={mainComposerForAside ? [] : uploadProgress}
-            slashCommands={allSlashCommands}
-            onCustomCommand={handleCustomCommand}
-            fileViewCommand={
-              supportsFileViewCommand ? fileViewCommandOptions : undefined
-            }
-            onBtwShortcut={
-              childSessionParentHref || supportsBtwAsides
-                ? handleBtwShortcut
-                : undefined
-            }
-            btwActive={!!mainComposerForAside || !!childSessionParentHref}
-            btwHasAsides={
-              stickyBtwAsides.length > 0 || !!childSessionParentHref
-            }
-            btwToolbarMode={btwToolbarMode}
-            thinkingProvider={effectiveProvider}
-            thinkingModel={liveBadgeModel}
-            liveThinkingSelection={
-              liveThinkingSelection
-                ? {
-                    mode: liveThinkingSelection.mode,
-                    level: liveThinkingSelection.effortLevel,
-                    onSetMode: handleSetLiveThinkingMode,
-                    onSetEffort: handleSetLiveThinkingEffort,
-                  }
-                : undefined
-            }
-            contextRequestedModel={effectiveModelConfig?.requestedModel}
-            promptSuggestion={
-              mainComposerForAside ? undefined : (promptSuggestion ?? undefined)
-            }
-            onDismissPromptSuggestion={
-              mainComposerForAside ? undefined : dismissPromptSuggestion
-            }
-            forkSummaryMode={
-              !mainComposerForAside && forkSummaryDraft
-                ? {
-                    title: t("forkSummaryComposerTitle"),
-                    description: t("forkSummaryComposerDescription"),
-                    placeholder: t("forkSummaryComposerPlaceholder"),
-                    submitLabel: t("forkSummarySubmit"),
-                    tooltip: t("forkSummaryTooltip"),
-                    icon: "⑂",
-                    noSummarySubmitLabel: t("forkSummaryNoSummarySubmit"),
-                    noSummaryTooltip: t("forkSummaryNoSummaryTooltip"),
-                    noSummaryIcon: "↱",
-                    // The composer fork mode is dismissed the moment we
-                    // submit (generation backgrounds into the indicator),
-                    // so it never sits in a submitting state.
-                    submitting: false,
-                    onCancel: () => setForkSummaryDraft(null),
-                    onSubmit: (instructions) => {
-                      void submitForkAfterSummary(
-                        forkSummaryDraft.sourceMessageId,
-                        instructions,
-                      );
-                    },
-                    onSubmitWithoutSummary: (nextTurnText) => {
-                      void submitForkAfterWithoutSummary(
-                        forkSummaryDraft.sourceMessageId,
-                        nextTurnText,
-                      );
-                    },
-                  }
-                : undefined
-            }
-            onForkSummaryShortcut={
-              !mainComposerForAside && supportsForkFromTurn
-                ? beginForkAfterInitialTurn
-                : undefined
-            }
+        {!approvalRequest && (
+          <FooterMessageInput
+            {...props}
+            selectionReply={selectionReply}
+            showHardwareKeyNotice={Boolean(showHardwareKeyNotice)}
           />
         )}
       </div>
