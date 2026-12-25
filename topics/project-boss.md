@@ -7,7 +7,7 @@
 
 Topic: project-boss
 
-Status: shipped default-off, 2026-12-25 (directed by graehl).
+Status: shipped, on by default, 2026-12-25 (directed by graehl).
 
 See also:
 [`boss-mode.md`](boss-mode.md) — the general working mode this serves;
@@ -15,7 +15,8 @@ See also:
 [`sidebar-session-ordering.md`](sidebar-session-ordering.md#sections);
 [`emulated-slash-commands.md`](emulated-slash-commands.md);
 [`session-defaults.md`](session-defaults.md);
-[remaining ideas](../gaps/sketches/project-boss-session.md).
+[remaining ideas](../gaps/sketches/project-boss-session.md);
+[bosses that know of each other](../gaps/sketches/boss-directory.md).
 
 ## Contract
 
@@ -35,7 +36,9 @@ See also:
 - **Relations are not authority.** The boss reaches other sessions only through
   the API access it already has. Approvals stay with the user.
 - **Starting sessions needs the API.** The boss can start sessions only with
-  Agent session commands on, and only if it was launched after that.
+  Agent session commands on, and only if it was launched after that. Codex
+  gets the connection only in Bypass permissions mode
+  ([gap](../gaps/project-boss-without-api-connection.md)).
 - **Superuser only.** The routes are not in the limited-user policy, a limited
   user's activity stream carries no change of a relation, since a boss can be in
   a project hidden from them, and a message they sent never starts a boss.
@@ -79,11 +82,20 @@ receipt says was used.
 
 - What the boss is owed is stored, and goes ahead of the session's **next user
   message**, in a `<ya-boss>` block the transcript folds under that message.
-  A message the user starts with that same block is folded too.
-  Adding or removing a session therefore never wakes the boss or spends a turn.
-  Opposite changes made before then cancel out.
-- Making a session boss from its menu is the exception: it sends that session a
-  short message right away, queued if it is working, so the prompt goes too. If
+  A message the user starts with that same block is folded too. Opposite changes
+  made before then cancel out.
+- **Adding a session asks something of the boss, so YA does not wait for the
+  user to write** (graehl, 2026-12-25). After 20 seconds without another
+  addition (`JOINED_QUIET_MS`) it sends the boss one short message that carries
+  the note on all of them. A working boss gets it when its turn ends, and an
+  ended one is resumed. If the user writes first, that message carries the note
+  and YA's own is dropped. An addition made while YA's message is still queued
+  starts the wait again. A wait cut off by a server restart starts over when a
+  client next reads the roster. If YA's message is cancelled or cannot be
+  delivered, the note goes with the next one. Removing a session is only news,
+  so it does wait for the next message.
+- Making a session boss from its menu sends that session a short message right
+  away, queued if it is working, so the prompt goes too. If
   that message cannot be delivered, or no worker is free to resume the session,
   the prompt stays owed. Stopping the boss, or turning the feature off, takes
   that message back while it still waits in YA's queue.
@@ -118,6 +130,9 @@ reported its commands; a session's first message goes out before that, so there
   options…** always opens the form, with `/boss ` in the composer.
 - **The boss's composer rail** lists the sessions under it, and ends with **Add
   session…**, a list of the project's latest sessions to tick.
+  A row says **Pending** ahead of the session's own status until the boss has
+  read about it. The roster reports that as `members[].pending`; an older server
+  omits it and the row shows only the status.
 - **An added session** shows **Boss:** in its header, with a link and Remove.
 - **The sidebar** has a collapsible **Boss sessions** section above Starred. A
   boss is listed there only, however old it is. Its row is a folder: it opens to

@@ -58,6 +58,14 @@ describe("ComposerSubagentsBar", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("marks a session its boss has not read about yet", () => {
+    renderRail({ ...v0, bossPending: true }, { ...v0, id: "b", title: "B" });
+    fireEvent.click(screen.getByRole("button"));
+    const [first, second] = screen.getAllByRole("listitem");
+    expect(first!.textContent).toContain("Pending · Generating");
+    expect(second!.textContent).not.toContain("Pending");
+  });
+
   it("counts mixed states and names each one in words", () => {
     const child = (
       id: string,

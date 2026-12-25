@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { resolveClaudeSdkNativeExecutable } from "../../server/src/sdk/providers/claude-executable.js";
 import { InstallService } from "../../server/src/services/InstallService.js";
-import { toUrlProjectId } from "../../shared/src/index.js";
+import {
+  PROJECT_BOSS_JOINED_TEXT,
+  toUrlProjectId,
+} from "../../shared/src/index.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 import {
   disposeYaServerProcess,
@@ -14,8 +17,8 @@ import {
 } from "./support/ya-server-process.js";
 
 const nativeCli = resolveClaudeSdkNativeExecutable();
-// Owns server and native CLI startup and five short provider turns.
-test.setTimeout(90_000);
+// Owns server and native CLI startup, six short provider turns and a quiet time.
+test.setTimeout(150_000);
 test.skip(!nativeCli, "Requires the pinned native Claude CLI");
 
 const LOGIN = "Fix the login redirect loop";
@@ -361,6 +364,24 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     ).toHaveAttribute("aria-checked", "true");
     await capture(page, "add");
     await page.keyboard.press("Escape");
+    const pendingRow = page
+      .getByRole("region", { name: "Boss of" })
+      .getByText("Pending", { exact: false });
+    await expect(pendingRow).toHaveCount(1);
+    await capture(page, "pending");
+    // Nobody writes: YA tells the boss itself after a quiet time.
+    await expect
+      .poll(
+        () =>
+          model.requests.some(
+            (body) =>
+              body.includes(PROJECT_BOSS_JOINED_TEXT) &&
+              body.includes(ids[QUERY]!),
+          ),
+        { timeout: 45_000 },
+      )
+      .toBe(true);
+    await expect(pendingRow).toHaveCount(0);
 
     // The boss row holds what is under it; a starred session stays put.
     const recent = sidebar.getByRole("button", { name: /: Last 24 Hours$/ });
@@ -389,7 +410,6 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // Joining says nothing until the user writes.
     const before = model.requests.length;
     const composer = page.locator("textarea").first();
     await composer.pressSequentially("What is in flight?");

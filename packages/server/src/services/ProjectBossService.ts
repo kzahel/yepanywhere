@@ -3,6 +3,7 @@ import {
   DEFAULT_PROJECT_BOSS_PROMPTS,
   fromUrlProjectId,
   PROJECT_BOSS_COMMAND,
+  PROJECT_BOSS_JOINED_TEXT,
   PROJECT_BOSS_START_TEXT,
   type ProjectBossMember,
   type ProjectBossMembership,
@@ -28,7 +29,8 @@ import type { SessionWakeDeliveryResult } from "./SessionWakeService.js";
 const MAX_LISTED_SESSIONS = 60;
 const MAX_LISTED_TITLE = 120;
 const MAX_LISTED_PROMPT = 240;
-/** What a session made boss from its menu, or by a bare `/boss`, is asked. */
+/** Without another addition for this long, the boss is told of them all. */
+export const JOINED_QUIET_MS = 20_000;
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
@@ -86,6 +88,12 @@ export class ProjectBossService {
   private readonly starts = new Map<string, string>();
   /** The one note per session on a message its provider has not read. */
   private readonly held = new Map<string, string>();
+  /** Per boss, the wait before it is told who joined, then that message. */
+  private readonly joinNews = new Map<
+    string,
+    { timer: NodeJS.Timeout } | { tempId: string }
+  >();
+  private joinNewsResumed = false;
   private lastRead = 0;
 
   constructor(private readonly deps: ProjectBossServiceDeps) {}
@@ -188,6 +196,7 @@ export class ProjectBossService {
     const asOf = this.lastRead;
     if (!this.enabled) return { enabled: false, bosses: [], members: [], asOf };
     const { bosses, members, removed } = this.relations();
+    this.resumeJoinNews(bosses.values());
     await this.learn([...bosses.values(), ...members.keys()]);
     return {
       enabled: true,
@@ -202,6 +211,9 @@ export class ProjectBossService {
           sessionId,
           sessionProjectId: this.facts.get(sessionId)?.projectId,
           title: this.title(sessionId),
+          ...(this.isUntold(bosses.get(projectId), sessionId) && {
+            pending: true as const,
+          }),
         }),
       ),
       removed,
@@ -225,13 +237,23 @@ export class ProjectBossService {
       this.enabled &&
       this.isBoss(sessionId) &&
       this.starts.get(sessionId) === tempId;
-    // The boss prompt stays owed if this fails, and goes with whatever
-    // message the session gets next.
+    await this.post(sessionId, PROJECT_BOSS_START_TEXT, tempId, wanted);
+  }
+
+  /** Sends a boss a short message of its own, for its note to go with. */
+  private async post(
+    sessionId: string,
+    text: string,
+    tempId: string,
+    wanted: () => boolean,
+  ): Promise<void> {
+    // The note stays owed if this fails, and goes with whatever message the
+    // session gets next.
     const result = await this.deps
       .deliver(
         sessionId,
         {
-          text: PROJECT_BOSS_START_TEXT,
+          text,
           tempId,
           metadata: {
             deliveryIntent: "deferred",
@@ -248,7 +270,7 @@ export class ProjectBossService {
     if (!result.accepted && wanted())
       getLogger().warn(
         { sessionId, reason: result.error },
-        "PROJECT_BOSS: start message was not delivered; it goes with the next one",
+        "PROJECT_BOSS: message was not delivered; its note goes with the next one",
       );
   }
 
@@ -341,6 +363,68 @@ export class ProjectBossService {
       this.write(sessionId, { role: "member", projectId }),
       this.tell(bosses.get(projectId), "joined", "left", sessionId),
     ]);
+    const boss = bosses.get(projectId);
+    if (boss) this.tellJoinedSoon(boss);
+  }
+
+  /**
+   * Being put under a boss asks something of it, so it is told without waiting
+   * for the user to write; the quiet time makes several additions one message.
+   */
+  private tellJoinedSoon(bossId: string): void {
+    this.dropJoinNews(bossId);
+    const timer = setTimeout(() => {
+      this.joinNews.delete(bossId);
+      void this.tellJoined(bossId);
+    }, JOINED_QUIET_MS);
+    timer.unref();
+    this.joinNews.set(bossId, { timer });
+  }
+
+  private async tellJoined(bossId: string): Promise<void> {
+    // Behind an unread note this starts over once that one is read.
+    if (!this.leads(bossId) || this.held.has(bossId)) return;
+    const { start, joined } = this.unsent(bossId);
+    // A new boss has its own first message.
+    if (start === "first" || (!start && !joined?.length)) return;
+    const tempId = `project-boss-${randomUUID()}`;
+    this.joinNews.set(bossId, { tempId });
+    await this.post(bossId, PROJECT_BOSS_JOINED_TEXT, tempId, () => {
+      const news = this.joinNews.get(bossId);
+      return (
+        this.leads(bossId) &&
+        news !== undefined &&
+        "tempId" in news &&
+        news.tempId === tempId
+      );
+    });
+  }
+
+  /** Stops the wait, or takes back the message while it is in YA's queue. */
+  private dropJoinNews(bossId: string): void {
+    const news = this.joinNews.get(bossId);
+    if (!news) return;
+    this.joinNews.delete(bossId);
+    if ("timer" in news) clearTimeout(news.timer);
+    else this.deps.cancel(bossId, news.tempId);
+  }
+
+  /** What a stopped server still had to say, once somebody looks. */
+  private resumeJoinNews(bossIds: Iterable<string>): void {
+    if (this.joinNewsResumed) return;
+    this.joinNewsResumed = true;
+    for (const id of bossIds)
+      if (this.pending(id).joined?.length && !this.joinNews.has(id))
+        this.tellJoinedSoon(id);
+  }
+
+  /** The boss has not yet read a note that names this session. */
+  private isUntold(bossId: string | undefined, sessionId: string): boolean {
+    if (!bossId) return false;
+    const { sent, ...owed } = this.pending(bossId);
+    return [owed, sent].some(
+      (note) => note?.start === "first" || note?.joined?.includes(sessionId),
+    );
   }
 
   /** Ends whichever part this session has; every session keeps running. */
@@ -349,6 +433,7 @@ export class ProjectBossService {
     const { bosses, members, created } = this.relations();
     const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
     if (relation?.role === "boss") {
+      this.dropJoinNews(sessionId);
       const { start: owed, sent } = this.pending(sessionId);
       const saved = Promise.all([
         ...this.keepCreated(sessionId, relation.projectId),
@@ -379,6 +464,7 @@ export class ProjectBossService {
     for (const [sessionId, start] of this.starts)
       this.deps.cancel(sessionId, start);
     this.starts.clear();
+    for (const bossId of [...this.joinNews.keys()]) this.dropJoinNews(bossId);
   }
 
   /** The boss lost its instructions; send them again with its next message. */
@@ -408,6 +494,8 @@ export class ProjectBossService {
     this.held.delete(sessionId);
     const { sent: _read, ...owed } = this.pending(sessionId);
     void this.writePending(sessionId, read ? owed : this.unsent(sessionId));
+    // Added while the boss had yet to read this note.
+    if (read && owed.joined?.length) this.tellJoinedSoon(sessionId);
   }
 
   /** What is owed once the note on an unread message is lost with it. */
@@ -485,6 +573,12 @@ export class ProjectBossService {
       block: wrapProjectBossNote(note, ""),
     };
     this.held.set(sessionId, heldNote.id);
+    const news = this.joinNews.get(sessionId);
+    if (news && "tempId" in news && news.tempId === message.tempId)
+      this.joinNews.delete(sessionId);
+    // This message tells it, so its own is not needed. The queue that message
+    // may wait in is being read now.
+    else if (news) queueMicrotask(() => this.dropJoinNews(sessionId));
     return { ...message, text: heldNote.block + text, heldNote };
   }
 
@@ -624,15 +718,33 @@ export class ProjectBossService {
     if (!pending[opposite]?.includes(sessionId))
       next[change] = [...(without(pending[change]) ?? []), sessionId];
     await this.writePending(bossId, next);
+    // Read again: another addition may have come during the save.
+    if (!this.pending(bossId).joined?.length) this.dropJoinNews(bossId);
   }
 
   private async writePending(
     sessionId: string,
     pending: ProjectBossPending | null,
   ): Promise<void> {
-    await this.deps.metadata
+    const saved = this.deps.metadata
       .updateMetadata(sessionId, { projectBossPending: compact(pending) })
       .catch(logFailure(sessionId));
+    const projectBoss = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
+    // The relation is the same, but the roster says who the boss knows of.
+    if (projectBoss?.role === "boss") this.announce(sessionId, projectBoss);
+    await saved;
+  }
+
+  private announce(
+    sessionId: string,
+    projectBoss: ProjectBossMembership | null,
+  ): void {
+    this.deps.eventBus?.emit({
+      type: "session-metadata-changed",
+      sessionId,
+      projectBoss,
+      timestamp: new Date().toISOString(),
+    });
   }
 
   private async write(
@@ -644,12 +756,7 @@ export class ProjectBossService {
       projectBoss,
       projectBossPending: projectBossPending && compact(projectBossPending),
     });
-    this.deps.eventBus?.emit({
-      type: "session-metadata-changed",
-      sessionId,
-      projectBoss,
-      timestamp: new Date().toISOString(),
-    });
+    this.announce(sessionId, projectBoss);
     await saved;
   }
 }

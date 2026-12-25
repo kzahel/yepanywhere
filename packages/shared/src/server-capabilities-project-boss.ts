@@ -29,6 +29,7 @@ export const projectBoss = {
       "enabled",
       "bosses",
       "members",
+      "members[].pending",
       "settings.projectBoss",
       "settings.launchModelNames",
     ],

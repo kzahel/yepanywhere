@@ -8,6 +8,7 @@ Scope is one project on one host. Out of scope: Kyle's single principal session
 across everything ([his framing](../../docs/ecosystem/gas-city.md#the-useful-tension))
 and moving one session between hosts
 ([federated super sessions](../../topics/federated-super-sessions.md)).
+[Several bosses that know of each other](boss-directory.md) is its own sketch.
 [Inbox rows that say what each session wants](inbox-what-sessions-want.md) helps
 with no boss at all.
 

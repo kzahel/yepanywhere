@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  PROJECT_BOSS_JOINED_TEXT,
   PROJECT_BOSS_START_TEXT,
   type ProviderName,
   stripIdeMetadata,
@@ -67,7 +68,12 @@ function authoredText(saved: string): string | undefined {
     .replace(SENT_STAMP, "$1")
     .replace(/^<bash-input>([\s\S]*)<\/bash-input>$/, "! $1")
     .trim();
-  return typed && typed !== PROJECT_BOSS_START_TEXT ? typed : undefined;
+  // Sent by YA, not typed.
+  return typed &&
+    typed !== PROJECT_BOSS_START_TEXT &&
+    typed !== PROJECT_BOSS_JOINED_TEXT
+    ? typed
+    : undefined;
 }
 
 interface UserExcerpt {

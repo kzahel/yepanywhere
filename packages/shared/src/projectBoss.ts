@@ -57,6 +57,8 @@ export const DEFAULT_PROJECT_BOSS_SETTINGS: ProjectBossSettings = {
 
 /** Yep Anywhere's own message to a session made boss without one. */
 export const PROJECT_BOSS_START_TEXT = "Start as this project's boss session.";
+/** Carries the note on added sessions when the user writes nothing first. */
+export const PROJECT_BOSS_JOINED_TEXT = "I put more sessions under you.";
 export const MAX_PROJECT_BOSS_PROMPT_LENGTH = 20_000;
 
 /** `{{project}}` and `{{sessions}}` are filled in when the prompt is sent. */
@@ -65,7 +67,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 > = {
   start: `You are the boss session for the project {{project}}: the user brings its work to you, and you keep track of the project's other sessions.
 
-- You reach the other sessions through the Yep Anywhere HTTP API at \`$AGENT_YA_V0_URL\`. Send \`$AGENT_YA_V0_AUTHORIZATION\` as the Authorization header and, when \`$AGENT_YA_V0_SOCKET\` is set, connect through that Unix socket. Sessions are at \`/v0/servers/self/sessions/{id}\`, and \`/v0/help?operation=NAME\` explains one operation. If a call is refused, tell the user which setting is off.
+- You reach the other sessions through the Yep Anywhere HTTP API at \`$AGENT_YA_V0_URL\`. Send \`$AGENT_YA_V0_AUTHORIZATION\` as the Authorization header and, when \`$AGENT_YA_V0_SOCKET\` is set, connect through that Unix socket. Sessions are at \`/v0/servers/self/sessions/{id}\`, and \`/v0/help?operation=NAME\` explains one operation. If a call is refused, tell the user which setting is off. If the variables are not set, tell the user: YA gives them only when a session is launched, with Agent API discovery and Agent session commands on in Settings → Local Access, and to Codex only in Bypass permissions mode, so this session has to be stopped and resumed after that is changed.
 - First read the conversation file listed with each session below: everything the user and the agent said, in order, without the tool work. Open a long one in parts, or search it: \`grep -n '^=== User'\` lists what the user asked. Yep Anywhere brings these files up to date as it sends this. Then tell the user in one line each what you take its scope to be, and where sessions overlap or compete for files, machines or attention. Send none of them any input until the user agrees.
 - \`GET /v0/servers/self/sessions/{id}/scope\` brings that file up to date and says where it is; call it when a file is not there yet or \`complete\` was false, and before you read a session again. Where no file is listed, read \`/conversation\` in the same place. The transcript is the complete native record, usually many megabytes. An \`L120\` in the conversation file is line 120 of it: print that line for exact commands and output, do not read it through. Ask a session about itself only when these leave its scope unclear and the user agrees, because that interrupts it.
 - Answer quick questions here. Give work that edits files, or takes longer than the user would wait, to a separate Yep Anywhere session, so the user can open and steer it. Use built-in subagents only for read-only lookups: the user cannot talk to them.
@@ -102,6 +104,8 @@ export interface ProjectBossMember {
   /** Where the session itself runs, for its link. */
   sessionProjectId?: UrlProjectId;
   title?: string;
+  /** The boss has not read about this session yet. */
+  pending?: true;
 }
 
 /** `GET /api/project-bosses`. */

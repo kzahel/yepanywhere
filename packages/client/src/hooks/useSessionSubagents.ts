@@ -82,6 +82,8 @@ export type SessionSubagent = SubagentDetails &
         model?: string;
         pendingInputType?: PendingInputType;
         unread: boolean;
+        /** Under this boss, which has not read about it yet. */
+        bossPending?: boolean;
       }
     | {
         kind: "provider_child";
@@ -328,6 +330,15 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     isLimited ? "" : sessionId,
     isLimited ? EMPTY_IDS : relationshipIds,
   );
+  const bossPending = useMemo(
+    () =>
+      new Set(
+        underBoss?.members.flatMap(({ sessionId: id, pending }) =>
+          pending ? [id] : [],
+        ),
+      ),
+    [underBoss],
+  );
   const children = useMemo(() => {
     if (isLimited) {
       return {
@@ -401,7 +412,12 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
           relationships.get(id),
           basePath,
         );
-        if (row) created.push(row);
+        if (row)
+          created.push(
+            bossPending.has(id) && row.kind === "created_session"
+              ? { ...row, bossPending: true }
+              : row,
+          );
       }
       return {
         created,
@@ -419,6 +435,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       children,
       livePhaseById,
       relationships,
+      bossPending,
       basePath,
       sessionId,
       providerChildrenFromSession,

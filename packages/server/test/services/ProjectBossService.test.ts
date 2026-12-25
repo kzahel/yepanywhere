@@ -6,10 +6,13 @@ import {
   splitProjectBossNote,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import type { UserMessage } from "../../src/sdk/types.js";
-import { ProjectBossService } from "../../src/services/ProjectBossService.js";
+import {
+  JOINED_QUIET_MS,
+  ProjectBossService,
+} from "../../src/services/ProjectBossService.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
@@ -103,6 +106,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   closeTestDiscoveryDatabases();
   await rm(dir, { recursive: true, force: true });
 });
@@ -140,6 +144,104 @@ it("tells the boss who joined or left with the user's next message", async () =>
   expect(left).toContain("took these sessions out");
   expect(left).toContain("session a");
   expect((await bosses.roster()).members).toEqual([]);
+});
+
+const quiet = (ms = JOINED_QUIET_MS) => vi.advanceTimersByTimeAsync(ms);
+const untold = async () =>
+  (await bosses.roster()).members.flatMap(({ sessionId, pending }) =>
+    pending ? [sessionId] : [],
+  );
+async function tellableBoss() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await bosses.makeBoss("boss");
+  send("boss", "hello");
+  delivered = [];
+}
+
+it("tells the boss of several additions in one message of its own", async () => {
+  await tellableBoss();
+  await bosses.addMember("a", project);
+  await quiet(JOINED_QUIET_MS - 1);
+  await bosses.addMember("b", project);
+  await quiet(JOINED_QUIET_MS - 1);
+  expect(delivered).toEqual([]);
+  expect(await untold()).toEqual(["a", "b"]);
+  await quiet(1);
+  expect(delivered.map(({ sessionId }) => sessionId)).toEqual(["boss"]);
+  const { message, wanted } = delivered[0]!;
+  expect(wanted()).toBe(true);
+
+  // Added while that message waits for the turn to end: it starts over.
+  await bosses.addMember("c", project);
+  expect(cancelled).toEqual([message.tempId]);
+  expect(wanted()).toBe(false);
+  await quiet();
+  const second = delivered[1]!.message;
+  const read = prepare("boss", second.text, second);
+  for (const id of ["a", "b", "c"])
+    expect(read.text).toContain(`session ${id}`);
+  expect(await untold()).toEqual(["a", "b", "c"]);
+  bosses.noteSettled("boss", read.heldNote!.id, true);
+  expect(await untold()).toEqual([]);
+  await quiet();
+  expect(delivered).toHaveLength(2);
+});
+
+it("sends no message of its own once there is nothing left to tell", async () => {
+  await tellableBoss();
+  await bosses.addMember("a", project);
+  expect(send("boss", "next")).toContain("session a");
+  await bosses.addMember("b", project);
+  await bosses.end("b");
+  await bosses.end("a");
+  await quiet();
+  expect(delivered).toEqual([]);
+
+  // The user writes while it waits in the queue.
+  await bosses.addMember("c", project);
+  await quiet();
+  expect(send("boss", "next")).toContain("session c");
+  await quiet();
+  expect(cancelled).toEqual([delivered[0]!.message.tempId]);
+
+  await bosses.addMember("d", project);
+  await bosses.end("boss");
+  await quiet();
+  expect(delivered).toHaveLength(1);
+});
+
+it("tells of a session added behind an unread note once that is read", async () => {
+  await tellableBoss();
+  await bosses.addMember("a", project);
+  const unread = prepare("boss", "next");
+  await bosses.addMember("b", project);
+  await quiet();
+  expect(delivered).toEqual([]);
+  bosses.noteSettled("boss", unread.heldNote!.id, true);
+  expect(await untold()).toEqual(["b"]);
+  await quiet();
+  expect(delivered).toHaveLength(1);
+});
+
+it("tells the boss after a restart, when the roster is next read", async () => {
+  await tellableBoss();
+  await bosses.addMember("a", project);
+  vi.clearAllTimers();
+  bosses = connect();
+  await quiet();
+  expect(delivered).toEqual([]);
+  await bosses.roster();
+  await quiet();
+  expect(delivered).toHaveLength(1);
+});
+
+it("counts every session as pending until a new boss reads its start", async () => {
+  await bosses.addMember("a", project);
+  expect(await untold()).toEqual([]);
+  await bosses.makeBoss("boss");
+  expect(await untold()).toEqual(["a"]);
+  send("boss", "hello");
+  expect(await untold()).toEqual([]);
 });
 
 it("says where each session is saved, how it began and where else it runs", async () => {

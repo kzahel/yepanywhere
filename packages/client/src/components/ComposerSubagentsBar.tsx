@@ -276,6 +276,11 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
                   : styles.status
             }
           >
+            {row.kind === "created_session" && row.bossPending && (
+              <span title={t("projectBossPendingHint")}>
+                {t("projectBossPending")} ·{" "}
+              </span>
+            )}
             {status}
           </span>
         </span>
