@@ -1,8 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer as createSocketServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer, type InlineConfig } from "vite";
+
+const workspaceRoot = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../..",
+);
 
 /**
  * Vite discards a configured port of 0: `startServer` tests it with `!port`,
@@ -28,6 +34,26 @@ async function reserveEphemeralPort(host: string): Promise<number> {
   });
 }
 
+/**
+ * A git worktree may link node_modules from another checkout. Vite resolves
+ * the link and answers 403 for files outside its allow list, such as KaTeX's
+ * fonts, so list real paths too and skip any that do not exist.
+ */
+async function allowedDirectories(extra: string[] = []): Promise<string[]> {
+  const realPaths = await Promise.all(
+    [workspaceRoot, join(workspaceRoot, "node_modules")].map((path) =>
+      realpath(path).catch(() => undefined),
+    ),
+  );
+  return [
+    ...new Set([
+      workspaceRoot,
+      ...realPaths.filter((path) => path !== undefined),
+      ...extra,
+    ]),
+  ];
+}
+
 /** Concurrent fixture servers must not invalidate each other's optimized modules. */
 export async function createTestViteServer(config: InlineConfig) {
   const requestedPort = config.server?.port;
@@ -50,7 +76,13 @@ export async function createTestViteServer(config: InlineConfig) {
   try {
     const server = await createServer({
       ...config,
-      server: serverOverrides,
+      server: {
+        ...serverOverrides,
+        fs: {
+          ...serverOverrides?.fs,
+          allow: await allowedDirectories(serverOverrides?.fs?.allow),
+        },
+      },
       cacheDir,
       define: {
         "import.meta.env.VITE_DISABLE_ONBOARDING": JSON.stringify("true"),
