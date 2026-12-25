@@ -3,9 +3,12 @@ import * as compiler from "@yep-anywhere/shared/transcript/compiler";
 import type { ConversationQuery } from "@yep-anywhere/shared/conversation-snapshot";
 import { decodeSnapshot } from "../utils/conversation-snapshot.js";
 import {
+  CONVERSATION_LINGER_MS,
   ConversationSubscriptions,
+  FIRST_VIEW_PATIENCE_MS,
   MAX_CONVERSATION_SOURCES,
   MAX_CONVERSATION_SUBSCRIPTIONS,
+  MAX_LINGERING_CONVERSATIONS,
   type ConversationConsumer,
   type ConversationSource,
 } from "../../src/conversation/conversation-subscriptions.js";
@@ -304,6 +307,139 @@ describe("shared Conversation subscriptions", () => {
     expect(() => h.service.subscribe(query, "extra", consumer())).toThrow(
       "subscription capacity",
     );
+    h.service.close();
+  });
+
+  it("finishes a first view its caller ran out of time for, and gives it to the retry", async () => {
+    const h = harness();
+    const opened = deferred<ConversationSource>();
+    h.open.mockImplementationOnce(async () => opened.promise as never);
+    const stop = h.service.subscribe(query, "first", consumer());
+    stop("expired");
+    // It had not even opened: the read still has to happen.
+    opened.resolve(h.source);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.source.read).toHaveBeenCalledTimes(1);
+    const retry = consumer();
+    const stopRetry = h.service.subscribe(query, "retry", retry);
+    expect(retry.frames[0]).toMatchObject({ view: { kind: "conversation" } });
+    expect(h.open).toHaveBeenCalledTimes(1);
+    expect(h.source.read).toHaveBeenCalledTimes(1);
+    stopRetry();
+    expect(h.source.close).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reads nothing more for a caller that left, and never hands on an outdated view", async () => {
+    const h = harness();
+    const reading = deferred<ConversationInput>();
+    h.source.read.mockImplementationOnce(() => reading.promise);
+    const stop = h.service.subscribe(query, "first", consumer());
+    await vi.advanceTimersByTimeAsync(0);
+    stop("expired");
+    reading.resolve(input("Old"));
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 20; i++) h.change(input("New"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.source.read).toHaveBeenCalledTimes(1);
+    const retry = consumer();
+    h.service.subscribe(query, "retry", retry);
+    expect(retry.frames).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(retry.frames).toHaveLength(1);
+    expect(JSON.stringify(retry.frames[0])).toContain("New");
+    h.service.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds how long and how many unclaimed acquisitions stay", async () => {
+    const signals: AbortSignal[] = [];
+    const service = new ConversationSubscriptions(
+      async (_id, _notify, signal) => {
+        signals.push(signal);
+        return { read: () => new Promise(() => {}), close() {} };
+      },
+    );
+    const lingering = () => signals.filter((signal) => !signal.aborted).length;
+    for (let i = 0; i <= MAX_LINGERING_CONVERSATIONS; i++)
+      service.subscribe(
+        { ...query, sessionId: `session:${i}` },
+        `binding:${i}`,
+        consumer(),
+      )("expired");
+    expect(lingering()).toBe(MAX_LINGERING_CONVERSATIONS);
+    expect(signals[0]!.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(CONVERSATION_LINGER_MS);
+    expect(lingering()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives an unclaimed acquisition's place to a new session", async () => {
+    const h = harness();
+    const stops = Array.from({ length: MAX_CONVERSATION_SOURCES }, (_, i) =>
+      h.service.subscribe(
+        { ...query, sessionId: `session:${i}` },
+        `binding:${i}`,
+        consumer(),
+      ),
+    );
+    stops[0]!("expired");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(() => h.service.subscribe(query, "new", consumer())).not.toThrow();
+    h.service.close();
+  });
+
+  /** Every read takes a second, and the transcript changes during each. */
+  function outrun(
+    h: ReturnType<typeof harness>,
+    readStillHolds?: () => boolean,
+  ) {
+    let reads = 0;
+    h.source.read.mockImplementation(async () => {
+      const text = `Read ${++reads}`;
+      await new Promise((done) => setTimeout(done, 500));
+      h.change(input(text));
+      await new Promise((done) => setTimeout(done, 500));
+      return input(text);
+    });
+    Object.assign(h.source, { readStillHolds });
+  }
+
+  it("shows an overtaken read as incomplete when no read can keep up", async () => {
+    const h = harness();
+    outrun(h);
+    const client = consumer();
+    h.service.subscribe(query, "binding", client);
+    await vi.advanceTimersByTimeAsync(FIRST_VIEW_PATIENCE_MS - 1);
+    expect(client.frames).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(client.frames[0]).toMatchObject({
+      sequence: 0,
+      view: {
+        kind: "conversation",
+        coverage: {
+          completeForRequest: false,
+          limitedBy: expect.arrayContaining(["unavailable"]),
+        },
+      },
+    });
+    // The current view still follows once a read is not overtaken.
+    h.source.read.mockImplementation(async () => input("Settled"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(client.frames.at(-1)).toMatchObject({
+      view: { coverage: { completeForRequest: true } },
+    });
+    expect(JSON.stringify(client.frames.at(-1))).toContain("Settled");
+    h.service.close();
+  });
+
+  it("does not show an overtaken read its source disowns", async () => {
+    const h = harness();
+    outrun(h, () => false);
+    const client = consumer();
+    h.service.subscribe(query, "binding", client);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(client.frames).toHaveLength(0);
     h.service.close();
   });
 

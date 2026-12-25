@@ -8,8 +8,11 @@ import { backingStoreSchema } from "./backing-store.js";
  * Contract: topics/http-api-v0.md#session-scope.
  */
 
-/** How long a call waits for the copy to be up to date. */
-export const SCOPE_WAIT_MS = 3_500;
+/**
+ * How long a call waits for the copy to be up to date. Below
+ * `AGENT_CATALOG_TIMEOUT_MS`, which ends the request at the controller bridge.
+ */
+export const SCOPE_WAIT_MS = 8_000;
 
 const userExcerptSchema = z.object({
   createdAt: z.string().nullable(),
@@ -33,7 +36,7 @@ export const sessionScopeSchema = z.object({
       complete: z
         .boolean()
         .describe(
-          "False while the file is not there yet or is behind the transcript. Ask again: the writing goes on.",
+          "False while the file is not there yet or is behind the transcript, which updatedAt then dates. Ask again: the writing goes on.",
         ),
       skippedRecords: z
         .boolean()

@@ -15,6 +15,11 @@ import {
 const CONVERSATION_COALESCE_MS = 200;
 export const MAX_CONVERSATION_SOURCES = 16;
 export const MAX_CONVERSATION_SUBSCRIPTIONS = 128;
+/** How long an acquisition nobody could wait for stays for their next try. */
+export const CONVERSATION_LINGER_MS = 30_000;
+export const MAX_LINGERING_CONVERSATIONS = 4;
+/** After this long without a first view, an overtaken read is worth showing. */
+export const FIRST_VIEW_PATIENCE_MS = 2_000;
 
 /**
  * The adapter registers invalidations before returning this lease. read() must
@@ -24,8 +29,20 @@ export const MAX_CONVERSATION_SUBSCRIPTIONS = 128;
  */
 export interface ConversationSource {
   read(signal: AbortSignal): Promise<ConversationInput>;
+  /**
+   * False when what overtook the last read also made it wrong, not only old.
+   * Absent: an overtaken read is still a true earlier state.
+   */
+  readStillHolds?(): boolean;
   close(): void;
 }
+
+/**
+ * Ends one consumer's demand. `expired` says it ran out of time and will likely
+ * ask again: a first view still being acquired is then finished and kept for
+ * `CONVERSATION_LINGER_MS`.
+ */
+export type ReleaseConversation = (reason?: "expired") => void;
 
 export type OpenConversationSource = (
   sessionId: string,
@@ -61,6 +78,9 @@ interface Owner {
   opening: boolean;
   lastReadAt: number;
   timer?: ReturnType<typeof setTimeout>;
+  openedAt: number;
+  /** Set while no consumer is left but the acquisition is kept for the next. */
+  linger?: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -80,7 +100,7 @@ export class ConversationSubscriptions {
     subscriptionId: string,
     consumer: ConversationConsumer,
     compactions = 2,
-  ): () => void {
+  ): ReleaseConversation {
     if (!Number.isInteger(compactions) || compactions < 1 || compactions > 20)
       throw new Error("Invalid compaction scope");
     const parsedQuery = ConversationQuerySchema.parse(query);
@@ -92,6 +112,8 @@ export class ConversationSubscriptions {
     let owner = this.owners.get(key);
     const opening = !owner;
     if (!owner) {
+      if (this.sourceSlots.size >= MAX_CONVERSATION_SOURCES)
+        this.releaseOldestLingering();
       if (this.sourceSlots.size >= MAX_CONVERSATION_SOURCES)
         throw new Error("Conversation source capacity reached");
       owner = {
@@ -105,6 +127,7 @@ export class ConversationSubscriptions {
         reading: false,
         opening: true,
         lastReadAt: -Infinity,
+        openedAt: Date.now(),
       };
       this.owners.set(key, owner);
       this.sourceSlots.add(owner);
@@ -115,6 +138,8 @@ export class ConversationSubscriptions {
       sequence: 0,
       consumer,
     };
+    clearTimeout(owner.linger);
+    owner.linger = undefined;
     owner.subscribers.add(subscriber);
     this.subscriberCount++;
     if (opening) void this.open(owner);
@@ -122,8 +147,10 @@ export class ConversationSubscriptions {
     // invalidation. It joins the already scheduled shared read instead.
     else if (owner.preparedRevision === owner.revision)
       this.publish(owner, subscriber);
+    // Without a consumer, an invalidated owner had nobody to read for.
+    else this.schedule(owner);
     const acquired = owner;
-    return () => this.remove(acquired, subscriber);
+    return (reason) => this.remove(acquired, subscriber, reason === "expired");
   }
 
   close(): void {
@@ -166,6 +193,8 @@ export class ConversationSubscriptions {
       owner.abort.signal.aborted ||
       !owner.source ||
       owner.reading ||
+      // Nobody is waiting: finish the first read, start no other.
+      (owner.linger !== undefined && owner.lastReadAt !== -Infinity) ||
       owner.timer !== undefined
     )
       return;
@@ -186,11 +215,18 @@ export class ConversationSubscriptions {
     const revision = owner.revision;
     try {
       const input = await owner.source.read(owner.abort.signal);
-      if (owner.abort.signal.aborted || revision !== owner.revision) return;
-      owner.prepared =
+      if (owner.abort.signal.aborted) return;
+      const overtaken = revision !== owner.revision;
+      if (overtaken && !this.showsOvertaken(owner)) return;
+      const prepared =
         input.sessionId === owner.sessionId
           ? prepareConversation(input, owner.compactions)
           : this.unavailable();
+      if (overtaken) {
+        this.publishOvertaken(owner, prepared);
+        return;
+      }
+      owner.prepared = prepared;
       owner.preparedRevision = revision;
       this.publishAll(owner);
     } catch {
@@ -207,6 +243,34 @@ export class ConversationSubscriptions {
       // A failed read with no new evidence does not create a retry loop.
       if (revision !== owner.revision) this.schedule(owner);
     }
+  }
+
+  /**
+   * A transcript that grows faster than it is read would otherwise never give
+   * its readers a first view.
+   */
+  private showsOvertaken(owner: Owner): boolean {
+    return (
+      owner.subscribers.size > 0 &&
+      owner.prepared === undefined &&
+      Date.now() - owner.openedAt >= FIRST_VIEW_PATIENCE_MS &&
+      (owner.source?.readStillHolds?.() ?? true)
+    );
+  }
+
+  /** Never kept: the read already queued replaces it for these consumers. */
+  private publishOvertaken(owner: Owner, prepared: Prepared): void {
+    if (prepared.kind === "error") return;
+    const view: PreparedConversation = {
+      ...prepared,
+      sourceComplete: false,
+      sourceLimits: [
+        ...new Set([...prepared.sourceLimits, "unavailable"] as const),
+      ],
+    };
+    for (const subscriber of [...owner.subscribers])
+      if (subscriber.previousView === undefined)
+        this.send(owner, subscriber, view);
   }
 
   private unavailable(): ApiError {
@@ -228,12 +292,17 @@ export class ConversationSubscriptions {
     if (
       owner.abort.signal.aborted ||
       !owner.prepared ||
-      owner.preparedRevision !== owner.revision ||
-      !owner.subscribers.has(subscriber)
+      owner.preparedRevision !== owner.revision
     )
       return;
+    this.send(owner, subscriber, owner.prepared);
+  }
+
+  private send(owner: Owner, subscriber: Subscriber, prepared: Prepared): void {
+    if (owner.abort.signal.aborted || !owner.subscribers.has(subscriber))
+      return;
     try {
-      const snapshot = selectConversation(owner.prepared, subscriber.query, {
+      const snapshot = selectConversation(prepared, subscriber.query, {
         subscriptionId: subscriber.subscriptionId,
         sequence: subscriber.sequence,
       });
@@ -252,11 +321,38 @@ export class ConversationSubscriptions {
     }
   }
 
-  private remove(owner: Owner, subscriber: Subscriber): void {
+  private remove(owner: Owner, subscriber: Subscriber, expired = false): void {
     if (!owner.subscribers.delete(subscriber)) return;
     this.subscriberCount--;
     this.closeConsumer(subscriber);
-    if (owner.subscribers.size === 0) this.release(owner);
+    if (owner.subscribers.size > 0 || owner.abort.signal.aborted) return;
+    if (expired && owner.prepared === undefined) this.keepForRetry(owner);
+    else this.release(owner);
+  }
+
+  private keepForRetry(owner: Owner): void {
+    if (this.lingering().length >= MAX_LINGERING_CONVERSATIONS)
+      this.releaseOldestLingering();
+    if (owner.lastReadAt !== -Infinity) {
+      clearTimeout(owner.timer);
+      owner.timer = undefined;
+    }
+    owner.linger = setTimeout(
+      () => this.release(owner),
+      CONVERSATION_LINGER_MS,
+    );
+    owner.linger.unref?.();
+  }
+
+  private lingering(): Owner[] {
+    return [...this.owners.values()].filter(
+      (owner) => owner.linger !== undefined,
+    );
+  }
+
+  private releaseOldestLingering(): void {
+    const oldest = this.lingering()[0];
+    if (oldest) this.release(oldest);
   }
 
   private closeConsumer(subscriber: Subscriber): void {
@@ -277,7 +373,8 @@ export class ConversationSubscriptions {
 
   private release(owner: Owner): void {
     if (owner.abort.signal.aborted) return;
-    if (owner.timer !== undefined) clearTimeout(owner.timer);
+    clearTimeout(owner.timer);
+    clearTimeout(owner.linger);
     this.subscriberCount -= owner.subscribers.size;
     const subscribers = [...owner.subscribers];
     owner.subscribers.clear();

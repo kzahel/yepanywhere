@@ -24,6 +24,7 @@ import {
   createConversationSource,
   type ConversationSourceDependencies,
 } from "./conversation-source.js";
+import { withoutUnreturnedContent } from "./conversation-payload.js";
 import { placeQueuedInputsAtDelivery } from "./live-rows.js";
 
 type ConversationSourceRow = NonNullable<
@@ -160,6 +161,8 @@ export function createProviderConversationSource(
           maxBytes: MAX_PROJECTION_INPUT_BYTES,
           maxRecords: MAX_PROJECTION_RECORDS,
           signal,
+          // What v0 never returns must not push prose out of the window.
+          reduce: withoutUnreturnedContent,
         },
       );
       // A provider page cut by bytes left earlier records of the requested

@@ -11,6 +11,33 @@ export interface ConversationWindowRequest {
   maxBytes: number;
   maxRecords: number;
   signal: AbortSignal;
+  /**
+   * Drops content the reader's response excludes, keeping every message and its
+   * ID. It runs only when `maxBytes` would otherwise cut history, on messages
+   * not reduced before, and sees at most `MAX_REDUCED_INPUT_FACTOR` budgets.
+   */
+  reduce?(messages: Message[]): readonly Message[];
+}
+
+/** Bounds what one over-budget window may hand to `reduce`. */
+const MAX_REDUCED_INPUT_FACTOR = 4;
+
+/** Index of the oldest message of the newest suffix within the budget. */
+function suffixStart(
+  messages: readonly Message[],
+  maxBytes: number,
+  maxRecords: number,
+  signal: AbortSignal,
+): number {
+  let bytes = 0;
+  let index = messages.length;
+  while (index > 0 && messages.length - index < maxRecords) {
+    signal.throwIfAborted();
+    bytes += Buffer.byteLength(JSON.stringify(messages[index - 1]));
+    if (bytes > maxBytes) break;
+    index--;
+  }
+  return index;
 }
 
 /** Select only after native branch/lineage normalization. Indexing is optional. */
@@ -23,20 +50,52 @@ export function selectConversationWindow(
     messages as ServerMessage[],
     request.tailCompactions,
   );
+  const whole = scoped.messages as Message[];
+  const window = selectSuffix(whole, request);
+  if (!request.reduce || !window.limitedBy.has("bytes"))
+    return withCoverage(messages, scoped, window);
+  const start = suffixStart(
+    whole,
+    request.maxBytes * MAX_REDUCED_INPUT_FACTOR,
+    request.maxRecords,
+    request.signal,
+  );
+  // The newest record alone is over the wider bound; its omission stands.
+  if (start === whole.length) return withCoverage(messages, scoped, window);
+  const reduced = selectSuffix(request.reduce(whole.slice(start)), request);
+  if (start > 0 && reduced.first === 0)
+    reduced.limitedBy.add(
+      whole.length - start >= request.maxRecords ? "records" : "bytes",
+    );
+  return withCoverage(messages, scoped, {
+    ...reduced,
+    first: start + reduced.first,
+  });
+}
+
+interface SelectedSuffix {
+  messages: Message[];
+  first: number;
+  limitedBy: Set<"bytes" | "records">;
+}
+
+/** The newest whole records within the budget. */
+function selectSuffix(
+  messages: readonly Message[],
+  request: ConversationWindowRequest,
+): SelectedSuffix {
   const selected: Message[] = [];
   let bytes = 2;
-  let first = scoped.messages.length;
-  let limited = false;
+  let first = messages.length;
   const limitedBy = new Set<"bytes" | "records">();
-  for (let index = scoped.messages.length - 1; index >= 0; index--) {
+  for (let index = messages.length - 1; index >= 0; index--) {
     request.signal.throwIfAborted();
-    const message = scoped.messages[index]! as Message;
+    const message = messages[index]!;
     const size = Buffer.byteLength(JSON.stringify(message));
     if (
       selected.length >= request.maxRecords ||
       (selected.length > 0 && bytes + size + 1 > request.maxBytes)
     ) {
-      limited = true;
       limitedBy.add(
         selected.length >= request.maxRecords ? "records" : "bytes",
       );
@@ -57,10 +116,16 @@ export function selectConversationWindow(
     bytes +=
       (fits ? size : Buffer.byteLength(JSON.stringify(selectedMessage))) + 1;
     first = index;
-    limited ||= !fits;
     if (!fits) limitedBy.add("bytes");
   }
-  selected.reverse();
+  return { messages: selected.reverse(), first, limitedBy };
+}
+
+function withCoverage(
+  messages: Message[],
+  scoped: ReturnType<typeof sliceAtCompactBoundaries>,
+  { messages: selected, first, limitedBy }: SelectedSuffix,
+) {
   const absoluteStart = messages.length - scoped.messages.length + first;
   let leadingUserMessageId: string | null = null;
   for (let index = absoluteStart - 1; index >= 0; index--) {
@@ -73,7 +138,7 @@ export function selectConversationWindow(
   return {
     messages: selected,
     sourceCoverage: {
-      complete: !limited,
+      complete: limitedBy.size === 0,
       earlierOutsideScope: scoped.pagination.hasOlderMessages
         ? ("yes" as const)
         : ("no" as const),

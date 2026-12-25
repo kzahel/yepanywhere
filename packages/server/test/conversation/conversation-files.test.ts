@@ -19,6 +19,7 @@ import {
   ConversationFiles,
   hasConversationFile,
 } from "../../src/conversation/conversation-files.js";
+import { SCOPE_WAIT_MS } from "../../src/core-api/session-scope.js";
 import {
   type ConversationRowBatch,
   type ConversationRowQuery,
@@ -542,6 +543,43 @@ it("says a copy is behind while its turn has not come", async () => {
     complete: true,
     latestUserMessage: { text: "Second" },
   });
+});
+
+it("brings an old copy up to date when a loaded host needs over four seconds", async () => {
+  await writeFile(path, row("user", "First"));
+  const claude = readerOf("claude");
+  let slow = false;
+  let reading!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>((done) => {
+    reading = done;
+  });
+  const finished = new Promise<void>((done) => {
+    finish = done;
+  });
+  const files = filesOf(async (query) => {
+    if (slow) {
+      reading();
+      await finished;
+    }
+    return claude(query);
+  });
+  await refreshed(files);
+  await appendFile(path, row("user", "Second"));
+  slow = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const scope = files.refresh("s", SCOPE_WAIT_MS);
+    await started;
+    await vi.advanceTimersByTimeAsync(6_000);
+    finish();
+    expect(await scope).toMatchObject({
+      complete: true,
+      latestUserMessage: { text: "Second" },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("starts over after a failure, with nothing lost", async () => {

@@ -17,6 +17,7 @@ import {
   replayNative,
 } from "../utils/captured-provider-replay.js";
 import {
+  MAX_PROJECTION_INPUT_BYTES,
   prepareConversation,
   selectConversation,
 } from "../../src/conversation/conversation-projection.js";
@@ -187,6 +188,103 @@ it("reads the recent prose of a long Claude history and reports byte-limited acq
       limitedBy: expect.arrayContaining(["bytes"]),
     });
     expect(live.messages.at(-1)?.truncated).toBe(true);
+  } finally {
+    subscriptions.close();
+    await reader.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("does not let tool output and images it leaves out push prose out of the window", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ya-v0-tool-window-"));
+  const path = join(dir, "session.jsonl");
+  const reader = new ClaudeSessionReader({ sessionDir: dir });
+  const records: Record<string, unknown>[] = [];
+  const add = (type: string, content: unknown, extra = {}) =>
+    records.push({
+      type,
+      uuid: `row-${records.length}`,
+      parentUuid: records.length ? `row-${records.length - 1}` : null,
+      sessionId: "session",
+      timestamp: "2026-12-25T00:00:00.000Z",
+      message: { role: type, content },
+      ...extra,
+    });
+  const call = (id: string, name: string, content: unknown, extra = {}) => {
+    add("assistant", [
+      { type: "tool_use", id, name, input: { file_path: "/x" } },
+    ]);
+    add(
+      "user",
+      [{ type: "tool_result", tool_use_id: id, content, ...extra }],
+      // Claude saves each result a second time.
+      { toolUseResult: { type: "text", file: { content } } },
+    );
+  };
+  const image = (data: string) => [
+    {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data },
+    },
+  ];
+  for (let turn = 0; turn < 8; turn++) {
+    add("user", `Question ${turn}`);
+    call(`read-${turn}`, "Read", "routine output ".repeat(30_000));
+    call(`image-${turn}`, "Read", image("QUJD".repeat(100_000)));
+    if (turn === 0)
+      call("failed", "Bash", "Exit code 7\nthe disk is full", {
+        is_error: true,
+      });
+    add("assistant", [{ type: "text", text: `Answer ${turn}` }]);
+  }
+  const saved = records.map((entry) => JSON.stringify(entry)).join("\n");
+  expect(saved.length).toBeGreaterThan(MAX_PROJECTION_INPUT_BYTES);
+  const subscriptions = new ConversationSubscriptions(
+    createProviderConversationSource({
+      resolve: async () => ({
+        sessionId: "session",
+        nativeStorageScope: dir,
+        catalogFamily: "claude",
+        storeKey: dir,
+        projectId: toUrlProjectId(dir),
+        projectPath: dir,
+        projectIdentityKey: dir,
+        updatedAt: "2026-12-25T00:00:00.000Z",
+        fidelity: "tail",
+        sourceVersion: "fixture",
+        location: { kind: "file", path },
+      }),
+      getProcess: () => undefined,
+      readerFactory: () => reader,
+    }),
+  );
+  try {
+    await writeFile(path, `${saved}\n`);
+    const result = await createConversationRead(subscriptions)("session", {
+      maxMessages: "100",
+    });
+    expect(result.messages).toHaveLength(16);
+    expect(result.coverage).toMatchObject({
+      completeForRequest: true,
+      earlierInScope: false,
+      limitedBy: [],
+    });
+    expect(result.messages[0]?.content).toEqual([
+      { kind: "text", format: "plain", text: "Question 0" },
+    ]);
+    expect(result.messages[1]?.content).toEqual([
+      expect.objectContaining({
+        kind: "activity",
+        toolCount: 3,
+        failedToolCount: 1,
+      }),
+      expect.objectContaining({
+        kind: "failure",
+        toolName: "Bash",
+        message: expect.stringContaining("the disk is full"),
+      }),
+      { kind: "text", format: "markdown", text: "Answer 0" },
+    ]);
   } finally {
     subscriptions.close();
     await reader.close();

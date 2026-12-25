@@ -594,6 +594,9 @@ export function createConversationSource(
         if (failed) throw new Error("Unreconciled live conversation");
         return compose(readSignal);
       },
+      // An owner that came or went during the read changed which IDs its
+      // rows have, so that read can name one step twice.
+      readStillHolds: () => !ownerChanged,
       close,
     };
   };

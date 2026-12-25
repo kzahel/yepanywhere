@@ -8,11 +8,18 @@ import {
   MediaContentSchema,
   SnapshotEnvelopeSchema,
 } from "@yep-anywhere/shared/conversation-snapshot";
-import type { ConversationSubscriptions } from "../conversation/conversation-subscriptions.js";
+import type {
+  ConversationSubscriptions,
+  ReleaseConversation,
+} from "../conversation/conversation-subscriptions.js";
 import { getLogger } from "../logging/logger.js";
 import { CoreApiError } from "./errors.js";
 
-const ACQUISITION_DEADLINE_MS = 4000;
+/**
+ * One request's whole life, first view and following wait together. Below
+ * `AGENT_CATALOG_TIMEOUT_MS`, which ends the request at the controller bridge.
+ */
+export const CONVERSATION_REQUEST_MS = 8000;
 
 export const conversationQuery = z
   .object({
@@ -54,7 +61,7 @@ export const followQuery = conversationQuery
       .regex(/^(?:0|[1-9][0-9]{0,2}|[1-3][0-9]{3}|4000)$/)
       .optional()
       .describe(
-        "Hold for a visible change after the initial observation: 0–4000 milliseconds, default 4000. No retry loop is created.",
+        "Hold for a visible change after the initial observation: 0–4000 milliseconds, default 4000, less when that observation took over four of the request's eight seconds. No retry loop is created.",
       ),
   })
   .strict();
@@ -251,14 +258,16 @@ function observeConversation(
     const compactions = Math.min(requestedCompactions, 20);
     const clamped =
       maxMessages !== requestedMessages || compactions !== requestedCompactions;
-    let release: (() => void) | undefined;
+    const startedAt = Date.now();
+    let release: ReleaseConversation | undefined;
     let finished = false;
+    let expired = false;
     const finish = (value?: ApiConversation | null, error?: unknown) => {
       if (finished) return;
       finished = true;
       clearTimeout(deadline);
       signal?.removeEventListener("abort", abort);
-      queueMicrotask(() => release?.());
+      queueMicrotask(() => release?.(expired ? "expired" : undefined));
       if (error) reject(error);
       else resolve(value!);
     };
@@ -267,7 +276,9 @@ function observeConversation(
         undefined,
         new CoreApiError(
           "conversation_unavailable",
-          "Conversation history is unavailable or could not be acquired before its deadline",
+          expired
+            ? "Conversation history could not be acquired before its deadline. The server keeps reading it for a short time, so ask again; the session's scope has a file to read meanwhile"
+            : "Conversation history is unavailable",
           503,
         ),
       );
@@ -276,14 +287,14 @@ function observeConversation(
         undefined,
         signal?.reason ?? new Error("Conversation read aborted"),
       );
-    // Below the controller bridge deadline; stalled sources release all demand.
     let deadline = setTimeout(() => {
+      expired = true;
       getLogger().warn(
         {
           event: "conversation_unavailable",
           reason: "acquisition_timeout",
           sessionId,
-          deadlineMs: ACQUISITION_DEADLINE_MS,
+          deadlineMs: CONVERSATION_REQUEST_MS,
           follow: follow !== undefined,
           anchored: query.anchorMessageId !== undefined,
           maxMessages,
@@ -292,7 +303,7 @@ function observeConversation(
         "CONVERSATION: history was not acquired before its deadline",
       );
       unavailable();
-    }, ACQUISITION_DEADLINE_MS);
+    }, CONVERSATION_REQUEST_MS);
     let waiting = false;
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) {
@@ -386,7 +397,11 @@ function observeConversation(
                 if (!waiting) {
                   waiting = true;
                   clearTimeout(deadline);
-                  deadline = setTimeout(() => finish(null), follow.waitMs);
+                  const left = startedAt + CONVERSATION_REQUEST_MS - Date.now();
+                  deadline = setTimeout(
+                    () => finish(null),
+                    Math.max(0, Math.min(follow.waitMs, left)),
+                  );
                 }
               } else finish(selected);
             } catch {

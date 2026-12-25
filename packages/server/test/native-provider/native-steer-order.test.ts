@@ -82,14 +82,14 @@ async function conversation(
   const read = createConversationRead(subscriptions);
   return {
     /** Held open, so its rows cross from live to saved in memory. */
-    observe: () =>
-      onTestFinished(
-        subscriptions.subscribe(
-          { sessionId, maxMessages: 20, anchorMessageId: null },
-          "observer",
-          { send() {}, close() {} },
-        ),
-      ),
+    observe: () => {
+      const stop = subscriptions.subscribe(
+        { sessionId, maxMessages: 20, anchorMessageId: null },
+        "observer",
+        { send() {}, close() {} },
+      );
+      onTestFinished(() => stop());
+    },
     read: (tailCompactions = "2") => read(sessionId, { tailCompactions }),
     async stop() {
       await f.stop();
