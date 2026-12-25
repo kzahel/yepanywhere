@@ -6,15 +6,19 @@ import {
   isUrlProjectId,
 } from "@yep-anywhere/shared";
 import { hostname } from "node:os";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
-import type { SessionMetadataService } from "../metadata/index.js";
+import type {
+  SessionMetadata,
+  SessionMetadataService,
+} from "../metadata/index.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import {
   type StartSessionBody,
   hasSessionMessageContent,
   parseOptionalRestartSessionBody,
+  type RestartSessionBody,
   permissionModeError,
 } from "./session-launch-request.js";
 import { refusedLaunchResponse } from "./session-launch-refusal.js";
@@ -29,16 +33,15 @@ import {
 } from "../sessions/session-launch-metadata.js";
 import {
   type createSessionLaunchSettings,
+  type SuccessorLaunch,
   retiredExecutorError,
 } from "../sessions/session-launch-settings.js";
 import {
   persistedSandboxNetworkFirewall,
   sandboxWorkingProjectPath,
 } from "../sessions/session-sandbox-inheritance.js";
-import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
 import { tryRestartCompact } from "../supervisor/restart-compaction.js";
 import type { SDKMessage, UserMessage } from "../sdk/types.js";
-import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { Process } from "../supervisor/Process.js";
 import {
   type Supervisor,
@@ -50,7 +53,6 @@ import type { Project, Session } from "../supervisor/types.js";
 import {
   buildUserMessageMetadata,
   normalizeOptionalServiceTier,
-  parseHelperSettings,
 } from "./session-request-helpers.js";
 import {
   resolveSessionReader,
@@ -69,13 +71,45 @@ import {
   deriveForkTitle,
   deriveRestartTitle,
 } from "./session-restart-transcript.js";
+import { buildRestartHandoff } from "./session-restart-handoff-text.js";
 import {
-  buildRestartHandoff,
-  parseRestartHandoffText,
-} from "./session-restart-handoff-text.js";
+  type RestartRequest,
+  resolveRestartRequest,
+} from "./session-restart-request.js";
 
 function isRestartReplacementActivity(message: SDKMessage): boolean {
   return message.type === "assistant";
+}
+
+/** Why a source cannot continue as a transcript fork, if it cannot. */
+function forkSourceError(
+  supervisor: Supervisor,
+  requestedProvider: ProviderName | undefined,
+  sourceProvider: ProviderName,
+): string | undefined {
+  if (requestedProvider && requestedProvider !== sourceProvider) {
+    return "Fork keeps the source provider; omit provider or match the source session";
+  }
+  return supervisor.supportsForkSession(sourceProvider)
+    ? undefined
+    : `${sourceProvider} does not support transcript fork`;
+}
+
+/** A validated restart whose source session is loaded and interrupted. */
+interface RestartRun {
+  body: RestartSessionBody;
+  request: RestartRequest;
+  project: Project;
+  projectId: UrlProjectId;
+  sessionId: string;
+  /** Where the successor runs: the source's working copy when it has one. */
+  projectPath: string;
+  originalMetadata: SessionMetadata | undefined;
+  sourceSession: Session;
+  sourceProvider: ProviderName;
+  successor: SuccessorLaunch;
+  oldProcess: Process | undefined;
+  oldProcessInterrupted: boolean;
 }
 
 /** What the restart and handoff routes read from the sessions route deps. */
@@ -305,6 +339,265 @@ export function registerSessionRestartRoutes(
     },
   );
 
+  /** Continue the source in a new session holding a copy of its transcript. */
+  const restartAsFork = async (
+    c: Context,
+    run: RestartRun,
+  ): Promise<Response> => {
+    const { body, projectId, sessionId, projectPath, originalMetadata } = run;
+    const { sourceSession, sourceProvider, successor, oldProcess } = run;
+    const { sandboxLevel, sandboxNetworkFirewall } = run.request;
+    const { permissionMode } = successor;
+    const claimed =
+      await deps.sessionMetadataService?.nextForkOrdinal(sessionId);
+    const lineageRootId = claimed?.lineageRootId ?? sessionId;
+    const forkTitle = deriveForkTitle({
+      preferredTitle: originalMetadata?.customTitle,
+      sourceSession,
+      ordinal: claimed?.ordinal ?? 1,
+    });
+    let fork: Awaited<ReturnType<Supervisor["forkSession"]>>;
+    try {
+      fork = await deps.supervisor.forkSession({
+        creation: creationForRequest(c, body.creationProvenance, {
+          continuedFrom: sessionId,
+        }),
+        sessionId,
+        projectPath,
+        providerName: sourceProvider,
+        upToMessageId: body.forkUpToMessageId,
+        initialPrompt: body.reason?.trim() || "Continue from this fork point.",
+        title: forkTitle,
+        launchOverrides: {
+          requestedModel: successor.requestedModel,
+          thinking: body.thinking,
+          permissionMode,
+          serviceTier:
+            body.serviceTier !== undefined
+              ? (successor.serviceTier ?? null)
+              : undefined,
+        },
+        sandboxLevel,
+        sandboxNetworkFirewall,
+        sandboxStateKey: originalMetadata?.sandboxStateKey,
+      });
+    } catch (error) {
+      await releaseFailedForkNumber(
+        deps.sessionMetadataService,
+        claimed,
+        error,
+      );
+      getLogger().warn(
+        {
+          event: "restart_fork_failed",
+          sessionId,
+          projectId,
+          sourceProvider,
+          upToMessageId: body.forkUpToMessageId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "Transcript fork failed",
+      );
+      if (error instanceof ForkSettingsPersistenceError)
+        return c.json(
+          { error: error.message, sessionId: error.sessionId, projectId },
+          error.status as 409 | 500,
+        );
+      return c.json(
+        {
+          error:
+            error instanceof Error ? error.message : "Transcript fork failed",
+        },
+        error instanceof RouterUnavailable ? 409 : 500,
+      );
+    }
+
+    const forkMessage = body.reason?.trim() || "Continue from this fork point.";
+    let launched: LaunchResult;
+    try {
+      launched = await deps.supervisor.resumeSession(
+        fork.sessionId,
+        projectPath,
+        { text: forkMessage, mode: permissionMode },
+        permissionMode,
+        {
+          // Fork rejects a provider change above, so these are the source
+          // provider's settings.
+          ...successor.settings,
+          sandboxStateKey:
+            fork.sandboxStateKey ?? originalMetadata?.sandboxStateKey,
+        },
+      );
+    } catch (error) {
+      return c.json(
+        {
+          error:
+            error instanceof Error ? error.message : "Fork continuation failed",
+          sessionId: fork.sessionId,
+          projectId,
+        },
+        500,
+      );
+    }
+
+    const outcome = settleLaunch(launched, {
+      whenQueued: "cancel",
+      supervisor: deps.supervisor,
+      notStartedError:
+        "Fork could not start immediately; old process was left running",
+    });
+    if (outcome.kind !== "started") {
+      // The fork exists either way; name it.
+      return refusedLaunchResponse(c, outcome, {
+        sessionId: fork.sessionId,
+        projectId,
+      });
+    }
+    const result = outcome.process;
+
+    void deps.userUsageService?.recordSession(actingUsername(c));
+    // The fork's creation recorded the source's preferences; it keeps the
+    // ones its process started with: the request's, defaults included.
+    await persistLaunchMetadata(deps.sessionMetadataService, result.sessionId, {
+      promptSuggestionMode: result.promptSuggestionMode,
+      recapAfterSeconds: result.recapAfterSeconds,
+      sandbox: {
+        level: sandboxLevel,
+        networkFirewall: sandboxNetworkFirewall,
+        stateKey:
+          result.sandboxStateKey ??
+          fork.sandboxStateKey ??
+          originalMetadata?.sandboxStateKey,
+        projectPath,
+        projectId: result.projectId,
+      },
+    });
+    await recordNewSession(
+      result.sessionId,
+      { forkLineageRootId: lineageRootId },
+      { title: forkTitle },
+    );
+
+    const oldProcessAbortDeferred = abortOldProcessAfterReplacementActivity(
+      oldProcess,
+      result,
+    );
+
+    return c.json({
+      sessionId: result.sessionId,
+      processId: result.id,
+      projectId: result.projectId,
+      provider: result.provider,
+      model: result.resolvedModel ?? result.model,
+      title: forkTitle,
+      permissionMode: result.permissionMode,
+      appliedPermissionMode: result.appliedPermissionMode,
+      modeVersion: result.modeVersion,
+      recapAfterSeconds: result.recapAfterSeconds,
+      sandboxEnforcement: result.sandboxEnforcement,
+      restartedFrom: sessionId,
+      forkUpToMessageId: body.forkUpToMessageId,
+      oldProcessId: oldProcess?.id,
+      oldProcessInterrupted: run.oldProcessInterrupted,
+      oldProcessAbortDeferred,
+      oldProcessAborted: false,
+    });
+  };
+
+  /** Continue the source in a fresh session seeded with a bounded handoff. */
+  const restartAsHandoff = async (
+    c: Context,
+    run: RestartRun,
+  ): Promise<Response> => {
+    const { body, project, projectId, sessionId, projectPath } = run;
+    const { sourceSession, sourceProvider, successor, oldProcess } = run;
+    const { handoffText, sandboxLevel, sandboxNetworkFirewall } = run.request;
+    const { permissionMode } = successor;
+    const handoffTitle = deriveRestartTitle({
+      preferredTitle: run.originalMetadata?.customTitle,
+      sourceSession,
+    });
+    const handoff =
+      handoffText ??
+      (await buildHandoffText({
+        project,
+        projectId,
+        sessionId,
+        handoffTitle,
+        sourceSession,
+        sourceProvider,
+        oldProcess,
+        sourceUrl: body.sourceUrl,
+        projectPath,
+      }));
+
+    const outcome = settleLaunch(
+      await deps.supervisor.startSession(
+        projectPath,
+        {
+          text: handoff,
+          mode: permissionMode,
+        },
+        permissionMode,
+        // The client name matches the Codex default; a restart has named
+        // itself since provider client identity was added.
+        { ...successor.settings, clientName: "yep-anywhere" },
+        {
+          creation: creationForRequest(c, body.creationProvenance, {
+            continuedFrom: sessionId,
+          }),
+        },
+      ),
+      {
+        whenQueued: "cancel",
+        supervisor: deps.supervisor,
+        notStartedError:
+          "Restart could not start immediately; old process was left running",
+      },
+    );
+    if (outcome.kind !== "started") return refusedLaunchResponse(c, outcome);
+    const result = outcome.process;
+
+    void deps.userUsageService?.recordSession(actingUsername(c));
+    // Creation recorded the requested preferences; the handoff keeps the
+    // recap delay its process started with, a default included.
+    await persistLaunchMetadata(deps.sessionMetadataService, result.sessionId, {
+      recapAfterSeconds: result.recapAfterSeconds,
+      sandbox: {
+        level: sandboxLevel,
+        networkFirewall: sandboxNetworkFirewall,
+        stateKey: result.sandboxStateKey,
+        projectPath: result.sandboxProjectPath ?? result.projectPath,
+        projectId: result.projectId,
+      },
+    });
+    await recordNewSession(result.sessionId, { title: handoffTitle });
+
+    const oldProcessAbortDeferred = abortOldProcessAfterReplacementActivity(
+      oldProcess,
+      result,
+    );
+
+    return c.json({
+      sessionId: result.sessionId,
+      processId: result.id,
+      projectId: result.projectId,
+      provider: result.provider,
+      model: result.resolvedModel ?? result.model,
+      title: handoffTitle,
+      permissionMode: result.permissionMode,
+      appliedPermissionMode: result.appliedPermissionMode,
+      modeVersion: result.modeVersion,
+      recapAfterSeconds: result.recapAfterSeconds,
+      sandboxEnforcement: result.sandboxEnforcement,
+      restartedFrom: sessionId,
+      oldProcessId: oldProcess?.id,
+      oldProcessInterrupted: run.oldProcessInterrupted,
+      oldProcessAbortDeferred,
+      oldProcessAborted: false,
+    });
+  };
+
   // POST /api/projects/:projectId/sessions/:sessionId/restart
   // Start a fresh session from a bounded handoff, then terminate the old YA-owned process.
   routes.post("/projects/:projectId/sessions/:sessionId/restart", async (c) => {
@@ -332,75 +625,16 @@ export function registerSessionRestartRoutes(
       return c.json({ error: "Project not found or path does not exist" }, 404);
     }
 
-    const modeError = permissionModeError(body.mode);
-    if (modeError) {
-      return c.json({ error: modeError }, 400);
-    }
-
-    const parsedHandoffText = parseRestartHandoffText(body.handoffText);
-    if ("error" in parsedHandoffText) {
-      return c.json({ error: parsedHandoffText.error }, 400);
-    }
-    const { handoffText } = parsedHandoffText;
-
-    const bodyExecutorError = retiredExecutorError(body.executor);
-    if (bodyExecutorError) {
-      return c.json({ error: bodyExecutorError }, 400);
-    }
-    const helperSettings = parseHelperSettings(body);
-    if (helperSettings.error) {
-      return c.json({ error: helperSettings.error }, 400);
-    }
     const originalMetadata =
       deps.sessionMetadataService?.getMetadata?.(sessionId);
-    const originalSandboxLevel = originalMetadata?.sandboxLevel ?? "none";
-    const originalSandboxNetworkFirewall =
-      originalSandboxLevel === "project-write" &&
-      originalMetadata?.sandboxNetworkFirewall !== false;
-    const requestedRestartSandbox = parseSessionSandboxLevel(
-      body.sandboxLevel,
-      body.sandboxNetworkFirewall,
-      originalSandboxLevel,
-      originalSandboxNetworkFirewall,
-    );
-    if ("error" in requestedRestartSandbox) {
-      return c.json({ error: requestedRestartSandbox.error }, 400);
+    const request = resolveRestartRequest(body, {
+      metadata: originalMetadata,
+      executor: () => deps.sessionMetadataService?.getExecutor(sessionId),
+    });
+    if ("error" in request) {
+      return c.json({ error: request.error }, request.status);
     }
-    const restartSandboxLevel = requestedRestartSandbox.sandboxLevel;
-    const restartSandboxNetworkFirewall =
-      requestedRestartSandbox.sandboxNetworkFirewall;
-    const sandboxSettingsError = getSessionSandboxSettingsError(
-      restartSandboxLevel,
-      helperSettings.recapMode ?? originalMetadata?.recapMode,
-    );
-    if (sandboxSettingsError) {
-      return c.json({ error: sandboxSettingsError }, 400);
-    }
-
-    const savedExecutorError = retiredExecutorError(
-      deps.sessionMetadataService?.getExecutor(sessionId),
-    );
-    if (savedExecutorError) {
-      return c.json({ error: savedExecutorError }, 400);
-    }
-
-    const restartMode = body.restartMode ?? "handoff";
-    if (
-      restartSandboxLevel !== originalSandboxLevel ||
-      restartSandboxNetworkFirewall !== originalSandboxNetworkFirewall
-    ) {
-      return c.json(
-        {
-          error:
-            "A restarted session inherits the source sandbox boundary and cannot change it",
-        },
-        409,
-      );
-    }
-    const restartProjectPath = sandboxWorkingProjectPath(
-      originalMetadata,
-      project.path,
-    );
+    const { restartMode, helperSettings } = request;
 
     const oldProcess = deps.supervisor.getProcessForSession(sessionId);
     const metadataProvider = deps.sessionMetadataService?.getProvider(
@@ -408,37 +642,30 @@ export function registerSessionRestartRoutes(
     ) as ProviderName | undefined;
     const preferredSourceProvider =
       metadataProvider ?? oldProcess?.provider ?? project.provider;
-    let sourceSession: Session | null = null;
-
-    // Fork validation must use the source transcript, but it must not disturb
-    // the source process until every unsupported request has been rejected.
-    if (restartMode === "fork") {
-      sourceSession = await loadRestartSourceSession(
+    const loadSourceSession = () =>
+      loadRestartSourceSession(
         project,
         sessionId,
         projectId,
         preferredSourceProvider,
         oldProcess,
       );
+    let sourceSession: Session | null = null;
+
+    // Fork validation must use the source transcript, but it must not disturb
+    // the source process until every unsupported request has been rejected.
+    if (restartMode === "fork") {
+      sourceSession = await loadSourceSession();
       if (!sourceSession) {
         return c.json({ error: "Session not found" }, 404);
       }
-      const forkSourceProvider =
-        sourceSession.provider ?? preferredSourceProvider;
-      if (body.provider && body.provider !== forkSourceProvider) {
-        return c.json(
-          {
-            error:
-              "Fork keeps the source provider; omit provider or match the source session",
-          },
-          400,
-        );
-      }
-      if (!deps.supervisor.supportsForkSession(forkSourceProvider)) {
-        return c.json(
-          { error: `${forkSourceProvider} does not support transcript fork` },
-          400,
-        );
+      const forkError = forkSourceError(
+        deps.supervisor,
+        body.provider,
+        sourceSession.provider ?? preferredSourceProvider,
+      );
+      if (forkError) {
+        return c.json({ error: forkError }, 400);
       }
     }
 
@@ -447,302 +674,57 @@ export function registerSessionRestartRoutes(
     // available. A supplied draft was already built from a compacted
     // transcript by the preview route, so compacting again would only spend
     // tokens to produce a boundary this restart will not read.
-    if (restartMode !== "fork" && handoffText === undefined) {
+    if (restartMode !== "fork" && request.handoffText === undefined) {
       await tryRestartCompact(oldProcess);
     }
     const oldProcessInterrupted =
       await interruptOldProcessForHandoff(oldProcess);
     if (restartMode !== "fork") {
-      sourceSession = await loadRestartSourceSession(
-        project,
-        sessionId,
-        projectId,
-        preferredSourceProvider,
-        oldProcess,
-      );
+      sourceSession = await loadSourceSession();
     }
     if (!sourceSession) {
       return c.json({ error: "Session not found" }, 404);
     }
 
     const sourceProvider = sourceSession.provider ?? preferredSourceProvider;
-    const providerName = body.provider ?? sourceProvider;
-    const {
-      requestedModel,
-      serviceTier,
-      permissionMode: restartPermissionMode,
-      settings: successorSettings,
-    } = buildSuccessorLaunch({
+    const run: RestartRun = {
+      body,
+      request,
+      project,
+      projectId,
       sessionId,
-      sourceMetadata: originalMetadata,
-      sourceProvider,
-      providerName,
-      sandboxLevel: restartSandboxLevel,
-      sandboxNetworkFirewall: restartSandboxNetworkFirewall,
-      request: {
-        model: body.model,
-        thinking: body.thinking,
-        serviceTier:
-          body.serviceTier !== undefined
-            ? (normalizeOptionalServiceTier(body.serviceTier) ?? null)
-            : undefined,
-        permissionMode: body.mode,
-        permissions: body.permissions,
-        recapMode: helperSettings.recapMode,
-        recapAfterSeconds: helperSettings.recapAfterSeconds,
-        promptSuggestionMode: helperSettings.promptSuggestionMode,
-        helperSideModel: helperSettings.helperSideModel,
-      },
-    });
-
-    if (restartMode === "fork") {
-      const claimed =
-        await deps.sessionMetadataService?.nextForkOrdinal(sessionId);
-      const lineageRootId = claimed?.lineageRootId ?? sessionId;
-      const forkTitle = deriveForkTitle({
-        preferredTitle: originalMetadata?.customTitle,
-        sourceSession,
-        ordinal: claimed?.ordinal ?? 1,
-      });
-      let fork: Awaited<ReturnType<Supervisor["forkSession"]>>;
-      try {
-        fork = await deps.supervisor.forkSession({
-          creation: creationForRequest(c, body.creationProvenance, {
-            continuedFrom: sessionId,
-          }),
-          sessionId,
-          projectPath: restartProjectPath,
-          providerName: sourceProvider,
-          upToMessageId: body.forkUpToMessageId,
-          initialPrompt:
-            body.reason?.trim() || "Continue from this fork point.",
-          title: forkTitle,
-          launchOverrides: {
-            requestedModel,
-            thinking: body.thinking,
-            permissionMode: restartPermissionMode,
-            serviceTier:
-              body.serviceTier !== undefined
-                ? (serviceTier ?? null)
-                : undefined,
-          },
-          sandboxLevel: restartSandboxLevel,
-          sandboxNetworkFirewall: restartSandboxNetworkFirewall,
-          sandboxStateKey: originalMetadata?.sandboxStateKey,
-        });
-      } catch (error) {
-        await releaseFailedForkNumber(
-          deps.sessionMetadataService,
-          claimed,
-          error,
-        );
-        getLogger().warn(
-          {
-            event: "restart_fork_failed",
-            sessionId,
-            projectId,
-            sourceProvider,
-            upToMessageId: body.forkUpToMessageId,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          "Transcript fork failed",
-        );
-        if (error instanceof ForkSettingsPersistenceError)
-          return c.json(
-            { error: error.message, sessionId: error.sessionId, projectId },
-            error.status as 409 | 500,
-          );
-        return c.json(
-          {
-            error:
-              error instanceof Error ? error.message : "Transcript fork failed",
-          },
-          error instanceof RouterUnavailable ? 409 : 500,
-        );
-      }
-
-      const forkMessage =
-        body.reason?.trim() || "Continue from this fork point.";
-      let launched: LaunchResult;
-      try {
-        launched = await deps.supervisor.resumeSession(
-          fork.sessionId,
-          restartProjectPath,
-          { text: forkMessage, mode: restartPermissionMode },
-          restartPermissionMode,
-          {
-            // Fork rejects a provider change above, so these are the source
-            // provider's settings.
-            ...successorSettings,
-            sandboxStateKey:
-              fork.sandboxStateKey ?? originalMetadata?.sandboxStateKey,
-          },
-        );
-      } catch (error) {
-        return c.json(
-          {
-            error:
-              error instanceof Error
-                ? error.message
-                : "Fork continuation failed",
-            sessionId: fork.sessionId,
-            projectId,
-          },
-          500,
-        );
-      }
-
-      const outcome = settleLaunch(launched, {
-        whenQueued: "cancel",
-        supervisor: deps.supervisor,
-        notStartedError:
-          "Fork could not start immediately; old process was left running",
-      });
-      if (outcome.kind !== "started") {
-        // The fork exists either way; name it.
-        return refusedLaunchResponse(c, outcome, {
-          sessionId: fork.sessionId,
-          projectId,
-        });
-      }
-      const result = outcome.process;
-
-      void deps.userUsageService?.recordSession(actingUsername(c));
-      // The fork's creation recorded the source's preferences; it keeps the
-      // ones its process started with: the request's, defaults included.
-      await persistLaunchMetadata(
-        deps.sessionMetadataService,
-        result.sessionId,
-        {
-          promptSuggestionMode: result.promptSuggestionMode,
-          recapAfterSeconds: result.recapAfterSeconds,
-          sandbox: {
-            level: restartSandboxLevel,
-            networkFirewall: restartSandboxNetworkFirewall,
-            stateKey:
-              result.sandboxStateKey ??
-              fork.sandboxStateKey ??
-              originalMetadata?.sandboxStateKey,
-            projectPath: restartProjectPath,
-            projectId: result.projectId,
-          },
-        },
-      );
-      await recordNewSession(
-        result.sessionId,
-        { forkLineageRootId: lineageRootId },
-        { title: forkTitle },
-      );
-
-      const oldProcessAbortDeferred = abortOldProcessAfterReplacementActivity(
-        oldProcess,
-        result,
-      );
-
-      return c.json({
-        sessionId: result.sessionId,
-        processId: result.id,
-        projectId: result.projectId,
-        provider: result.provider,
-        model: result.resolvedModel ?? result.model,
-        title: forkTitle,
-        permissionMode: result.permissionMode,
-        appliedPermissionMode: result.appliedPermissionMode,
-        modeVersion: result.modeVersion,
-        recapAfterSeconds: result.recapAfterSeconds,
-        sandboxEnforcement: result.sandboxEnforcement,
-        restartedFrom: sessionId,
-        forkUpToMessageId: body.forkUpToMessageId,
-        oldProcessId: oldProcess?.id,
-        oldProcessInterrupted,
-        oldProcessAbortDeferred,
-        oldProcessAborted: false,
-      });
-    }
-
-    const handoffTitle = deriveRestartTitle({
-      preferredTitle: originalMetadata?.customTitle,
+      projectPath: sandboxWorkingProjectPath(originalMetadata, project.path),
+      originalMetadata,
       sourceSession,
-    });
-    const handoff =
-      handoffText ??
-      (await buildHandoffText({
-        project,
-        projectId,
+      sourceProvider,
+      successor: buildSuccessorLaunch({
         sessionId,
-        handoffTitle,
-        sourceSession,
+        sourceMetadata: originalMetadata,
         sourceProvider,
-        oldProcess,
-        sourceUrl: body.sourceUrl,
-        projectPath: restartProjectPath,
-      }));
-
-    const outcome = settleLaunch(
-      await deps.supervisor.startSession(
-        restartProjectPath,
-        {
-          text: handoff,
-          mode: restartPermissionMode,
+        providerName: body.provider ?? sourceProvider,
+        sandboxLevel: request.sandboxLevel,
+        sandboxNetworkFirewall: request.sandboxNetworkFirewall,
+        request: {
+          model: body.model,
+          thinking: body.thinking,
+          serviceTier:
+            body.serviceTier !== undefined
+              ? (normalizeOptionalServiceTier(body.serviceTier) ?? null)
+              : undefined,
+          permissionMode: body.mode,
+          permissions: body.permissions,
+          recapMode: helperSettings.recapMode,
+          recapAfterSeconds: helperSettings.recapAfterSeconds,
+          promptSuggestionMode: helperSettings.promptSuggestionMode,
+          helperSideModel: helperSettings.helperSideModel,
         },
-        restartPermissionMode,
-        // The client name matches the Codex default; a restart has named
-        // itself since provider client identity was added.
-        { ...successorSettings, clientName: "yep-anywhere" },
-        {
-          creation: creationForRequest(c, body.creationProvenance, {
-            continuedFrom: sessionId,
-          }),
-        },
-      ),
-      {
-        whenQueued: "cancel",
-        supervisor: deps.supervisor,
-        notStartedError:
-          "Restart could not start immediately; old process was left running",
-      },
-    );
-    if (outcome.kind !== "started") return refusedLaunchResponse(c, outcome);
-    const result = outcome.process;
-
-    void deps.userUsageService?.recordSession(actingUsername(c));
-    // Creation recorded the requested preferences; the handoff keeps the
-    // recap delay its process started with, a default included.
-    await persistLaunchMetadata(deps.sessionMetadataService, result.sessionId, {
-      recapAfterSeconds: result.recapAfterSeconds,
-      sandbox: {
-        level: restartSandboxLevel,
-        networkFirewall: restartSandboxNetworkFirewall,
-        stateKey: result.sandboxStateKey,
-        projectPath: result.sandboxProjectPath ?? result.projectPath,
-        projectId: result.projectId,
-      },
-    });
-    await recordNewSession(result.sessionId, { title: handoffTitle });
-
-    const oldProcessAbortDeferred = abortOldProcessAfterReplacementActivity(
+      }),
       oldProcess,
-      result,
-    );
-
-    return c.json({
-      sessionId: result.sessionId,
-      processId: result.id,
-      projectId: result.projectId,
-      provider: result.provider,
-      model: result.resolvedModel ?? result.model,
-      title: handoffTitle,
-      permissionMode: result.permissionMode,
-      appliedPermissionMode: result.appliedPermissionMode,
-      modeVersion: result.modeVersion,
-      recapAfterSeconds: result.recapAfterSeconds,
-      sandboxEnforcement: result.sandboxEnforcement,
-      restartedFrom: sessionId,
-      oldProcessId: oldProcess?.id,
       oldProcessInterrupted,
-      oldProcessAbortDeferred,
-      oldProcessAborted: false,
-    });
+    };
+    return restartMode === "fork"
+      ? restartAsFork(c, run)
+      : restartAsHandoff(c, run);
   });
 
   // POST /api/projects/:projectId/sessions/:sessionId/stale-handoff
