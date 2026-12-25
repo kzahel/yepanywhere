@@ -1,8 +1,7 @@
-// biome-ignore-all lint/complexity/useLiteralKeys: Typed access to production adapter seams, without visibility-erasing casts.
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
+import { convertClaudeSdkMessage } from "../../src/sdk/providers/claude-message-stream.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import {
   claudeDisplayRecords,
@@ -35,11 +34,10 @@ const fixtures: NativeDisplayCase[] = [
  * rebuilt through the production adapter and JSONL reader, not normalized rows. */
 export async function runNativeDisplayLifecycle(prefix: number) {
   const records = fixtures.map(claudeDisplayRecords);
-  const provider = new ClaudeProvider();
   const live = records
     .flatMap(({ use, result }) => [
-      provider["convertMessage"](use),
-      provider["convertMessage"](result),
+      convertClaudeSdkMessage(use),
+      convertClaudeSdkMessage(result),
     ])
     .slice(0, prefix);
   const entries = records.flatMap((record) => record.entries).slice(0, prefix);
@@ -100,10 +98,9 @@ export async function runNativeDisplayOwnership() {
       "display-corpus",
     );
     const mappings = await reader.getAgentMappings("display-corpus");
-    const provider = new ClaudeProvider();
     const liveMessages = childRecords.flatMap(({ use, result }) => [
-      provider["convertMessage"]({ ...use, parent_tool_use_id: parentId }),
-      provider["convertMessage"]({ ...result, parent_tool_use_id: parentId }),
+      convertClaudeSdkMessage({ ...use, parent_tool_use_id: parentId }),
+      convertClaudeSdkMessage({ ...result, parent_tool_use_id: parentId }),
     ]);
     return {
       parentId,

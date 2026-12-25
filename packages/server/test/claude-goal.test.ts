@@ -12,7 +12,7 @@ import {
   runClaudeGoalCommand,
   withClaudeGoalDetails,
 } from "../src/sdk/providers/claude-goal.js";
-import { ClaudeProvider } from "../src/sdk/providers/claude.js";
+import { wrapClaudeMessages } from "../src/sdk/providers/claude-message-stream.js";
 import type { SDKMessage } from "../src/sdk/types.js";
 
 const SESSION_ID = "session-1";
@@ -363,7 +363,7 @@ describe("withClaudeGoalDetails", () => {
   });
 });
 
-describe("ClaudeProvider goal observation", () => {
+describe("Claude goal observation", () => {
   let dir: string;
   let transcript: string;
   let contents: string;
@@ -394,19 +394,7 @@ describe("ClaudeProvider goal observation", () => {
         else yield step;
       }
     })();
-    const wrapped = (
-      new ClaudeProvider() as unknown as {
-        wrapIterator: (
-          iterator: AsyncIterable<unknown>,
-          options: {
-            cwd: string;
-            goalTracker: ClaudeGoalTracker;
-            getCommandInventory: () => Promise<SlashCommand[]>;
-          },
-        ) => AsyncIterableIterator<SDKMessage>;
-      }
-    ).wrapIterator(stream, {
-      cwd: dir,
+    const wrapped = wrapClaudeMessages(stream as AsyncIterable<never>, {
       goalTracker: tracker,
       getCommandInventory: async () =>
         withClaudeGoalDetails([goalEntry], tracker.snapshot),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
+import { convertClaudeSdkMessage } from "../../src/sdk/providers/claude-message-stream.js";
 import { convertClaudeMessage } from "../../src/sessions/claude-message-conversion.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 
@@ -24,13 +24,12 @@ const native = {
   },
 };
 
-/** Both converters are private methods. */
+/** The reader's converter is a private method. */
 type Converter = { convertMessage(message: unknown, index?: number): unknown };
 
 /** Every path that passes a Claude record's unknown fields through. */
 const PATHS: Record<string, () => unknown> = {
-  live: () =>
-    (new ClaudeProvider() as unknown as Converter).convertMessage(native),
+  live: () => convertClaudeSdkMessage(native as never),
   persisted: () => convertClaudeMessage(native as never, 0, new Set()),
   "agent session": () =>
     (

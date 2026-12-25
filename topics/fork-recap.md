@@ -117,9 +117,9 @@ supervisor must uphold:
    device reopening the session; merge logic dedupes against provider rows
    that later appear in the persisted transcript.
 
-The provider honours the abort: `generateForkBackedSummary`
-(`claude.ts:1106`) wires `request.signal` to an `AbortController` plus a
-60 s `SUMMARY_TIMEOUT_MS` hard cap (`claude.ts:1117-1125`).
+The provider honours the abort: `generateClaudeForkSummary`
+(`claude-helper-sessions.ts`) wires `request.signal` to an `AbortController`
+plus a 60 s `SUMMARY_TIMEOUT_MS` hard cap.
 
 ## Trigger model (where "away" is decided)
 

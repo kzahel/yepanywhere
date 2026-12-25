@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { z } from "zod";
-import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
+import { convertClaudeSdkMessage } from "../../src/sdk/providers/claude-message-stream.js";
 import {
   convertNotificationToSDKMessages,
   createLiveEventState,
@@ -212,12 +212,10 @@ export function foldPiSnapshots(
 export async function replayLive(capture: Capture, end = capture.live.length) {
   const rows = capture.live.slice(0, end);
   if (capture.manifest.provider === "claude") {
-    const provider = new ClaudeProvider();
     return await runStreamPipeline(
       rows.map((row) =>
-        // biome-ignore lint/complexity/useLiteralKeys: Exercise the private production conversion seam without making it public.
-        provider["convertMessage"](
-          row as Parameters<ClaudeProvider["convertMessage"]>[0],
+        convertClaudeSdkMessage(
+          row as Parameters<typeof convertClaudeSdkMessage>[0],
         ),
       ),
     );

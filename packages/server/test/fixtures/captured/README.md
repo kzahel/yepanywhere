@@ -23,7 +23,7 @@ after both user messages. Later provider shutdown metadata is outside that snaps
 `live.jsonl` contains **all records attributed to that session** by YA's
 `LOG_SDK_MESSAGES` logger, in recorded order, with its `_ts`, `_sid`, `_provider`
 and `_rawSource` envelope removed. Provider timestamps remain. The logger sits
-before `ClaudeProvider.convertMessage` and
+before `convertClaudeSdkMessage` and
 `CodexProvider.convertNotificationToSDKMessages`.
 
 The capture is not a full wire recording: Codex requests/responses and startup

@@ -18,7 +18,7 @@ import {
   type ToolDisplayName,
 } from "../../../client/src/components/renderers/tools/toolDisplayContracts.js";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
-import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
+import { convertClaudeSdkMessage } from "../../src/sdk/providers/claude-message-stream.js";
 import {
   convertNotificationToSDKMessages,
   createLiveEventState,
@@ -212,11 +212,10 @@ export async function runNativeDisplayCase(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
   if (fixture.provider === "claude") {
     const { use, result, entries } = claudeDisplayRecords(fixture);
-    const provider = new ClaudeProvider();
     return {
       live: await runStreamPipeline([
-        provider["convertMessage"](use),
-        provider["convertMessage"](result),
+        convertClaudeSdkMessage(use),
+        convertClaudeSdkMessage(result),
       ]),
       durable: await readClaudeDisplayEntries(entries),
     };
@@ -795,7 +794,7 @@ export function claudeDisplayRecords(fixture: NativeDisplayCase) {
         },
       ],
     },
-  } satisfies Parameters<ClaudeProvider["convertMessage"]>[0];
+  } satisfies Parameters<typeof convertClaudeSdkMessage>[0];
   const result = {
     type: "user",
     uuid: resultUuid,
@@ -816,7 +815,7 @@ export function claudeDisplayRecords(fixture: NativeDisplayCase) {
         },
       ],
     },
-  } satisfies Parameters<ClaudeProvider["convertMessage"]>[0];
+  } satisfies Parameters<typeof convertClaudeSdkMessage>[0];
   const entries: ClaudeSessionEntry[] = [
     {
       type: "assistant",

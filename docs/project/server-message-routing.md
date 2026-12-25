@@ -23,8 +23,8 @@ buffer, and no batching: emit is in-process, in-thread, one frame per event.
 
 ## Path of one provider event
 
-1. **SDK iterator** — `wrapIterator()` in
-   `packages/server/src/sdk/providers/claude.ts` consumes the
+1. **SDK iterator** — `wrapClaudeMessages()` in
+   `packages/server/src/sdk/providers/claude-message-stream.ts` consumes the
    `@anthropic-ai/claude-agent-sdk` `query()` async generator, normalizes each
    provider message to a unified `SDKMessage`, and (when `LOG_SDK_MESSAGES=true`)
    tees a copy to `{logDir}/sdk-raw.jsonl` via `messageLogger.ts`.

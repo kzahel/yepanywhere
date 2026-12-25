@@ -15,7 +15,7 @@ through `query.getContextUsage({ detail: "summary" })` (no per-category
 token-count API calls): `rawMaxTokens` (effective compaction window, e.g.
 `400,000`), `autoCompactThreshold` (exact trigger, e.g. `367,000`), and
 `isAutoCompactEnabled`. YA currently calls `getContextUsage({ detail: "full" })`
-only on demand for the usage popover (`packages/server/src/sdk/providers/claude.ts:2165`),
+only on demand for the usage popover (`packages/server/src/sdk/providers/claude-session.ts`),
 projects `maxTokens` and `autoCompactAtTokens` in
 `packages/server/src/sdk/providers/claude-context-breakdown.ts:138-145`, and
 renders a mark only inside `packages/client/src/components/ContextBreakdownSection.tsx:199-204`.
@@ -24,7 +24,7 @@ compaction window against the model's full `contextWindow`, or surfaces it in
 session info, the main context meter, or the model card.
 
 Related nuance for `claudeAutoCompactPercentOverride`
-(`packages/server/src/sdk/providers/claude.ts:160,253-262`): Claude Code
+(`packages/server/src/sdk/providers/claude-session-options.ts`): Claude Code
 applies `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` against its effective auto-compact
 window (400k under a lowered window), not necessarily the model's 1M window,
 and YA does not currently surface or pass `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.

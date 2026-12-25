@@ -1619,7 +1619,8 @@ Primary sources:
   `@anthropic-ai/claude-agent-sdk`;
 - root `package.json` `yepAnywhere.claudeCode.compatibleThroughVersion` and
   `yepAnywhere.claudeCode.claudeAgentSdkVersion`;
-- SDK `query()` control methods used in `packages/server/src/sdk/providers/claude.ts`;
+- SDK `query()` control methods used in `claude.ts` and `claude-session.ts` under
+  `packages/server/src/sdk/providers/`;
 - live `supportedModels()` and `supportedCommands()` from the SDK handshake;
 - `CLAUDE_MODELS_FALLBACK`, `mergeClaudeModels()`, and `/goal` alias logic;
 - `packages/shared/src/claude-sdk-schema/`;

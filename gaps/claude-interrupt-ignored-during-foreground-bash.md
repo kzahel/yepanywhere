@@ -1,7 +1,7 @@
 # Claude interrupt can be ignored during a long foreground Bash call
 
 YA's Stop reached `Process.interrupt()` → `sdkQuery.interrupt()`
-(`packages/server/src/sdk/providers/claude.ts`, the `interrupt:` adapter) four
+(`packages/server/src/sdk/providers/claude-session.ts`, the `interrupt:` control) four
 times, but Claude Code (agent SDK 0.3.330, CLI 2.1.330) wrote no
 "Request interrupted" record, the running Bash `tool_use` got no result, and
 the user's three queued messages stayed in Claude Code's own input queue. A

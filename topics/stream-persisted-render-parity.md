@@ -426,7 +426,7 @@ Coverage ownership (invented values; evidence classes distinguished below):
 
 | Provider seam | Paired tool variants |
 | --- | --- |
-| Claude SDK `convertMessage` / actual JSONL reader and normalization | Read text/dedup/image/PDF/text-only; Write file/ack/rejection; Edit replacement/text-only; Bash; Glob; Grep files/content/count/text-only; TodoWrite; Task complete/async/text-only; search/fetch; questions; plan exit; background shell/task output; kill; task create/update events |
+| Claude SDK `convertClaudeSdkMessage` / actual JSONL reader and normalization | Read text/dedup/image/PDF/text-only; Write file/ack/rejection; Edit replacement/text-only; Bash; Glob; Grep files/content/count/text-only; TodoWrite; Task complete/async/text-only; search/fetch; questions; plan exit; background shell/task output; kill; task create/update events |
 | Codex app-server raw-response notifications / rollout response items | goals, plan, stdin, image, spawn; multi-call Exec; custom apply_patch; code-mode Web; shell-recognized Read/Grep/heredoc Write/Bash |
 | Codex commandExecution notifications / durable shell calls | Read, Grep and heredoc Write; structured bodies, status and checked values agree |
 | Gemini historical session JSON only | read_file, replace, write_file (including rejection), glob, search_file_content, run_shell_command; retained normalization/display checks, no live-pair claim after stream-JSON adapter retirement |

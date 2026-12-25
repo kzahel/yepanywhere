@@ -28,7 +28,7 @@ warning that gates the live effort control described below).
   only enabled path, which is the correct behavior on current Opus.
 - The Claude provider passes the result straight to the Agent SDK query —
   `thinking: options.thinking`, `effort: options.effort`
-  (`packages/server/src/sdk/providers/claude.ts`). No remap to a budget.
+  (`packages/server/src/sdk/providers/claude-session.ts`). No remap to a budget.
 - A pure live effort change uses the Agent SDK query's
   `applyFlagSettings({ effortLevel })` control instead of restarting the
   provider process. If the process is idle, YA applies the change immediately.
@@ -129,7 +129,7 @@ text.
 
 That setting does **not** rescue YA, though YA already loads it: the
 Claude provider passes `settingSources: ["user", "project", "local"]`
-(`packages/server/src/sdk/providers/claude.ts`), so the headless SDK
+(`packages/server/src/sdk/providers/claude-session.ts`), so the headless SDK
 subprocess reads the same `showThinkingSummaries: true`. Yet thinking
 blocks still never appear in YA on Opus 4.8 — evidence that
 `showThinkingSummaries` is an interactive-TUI render setting the headless

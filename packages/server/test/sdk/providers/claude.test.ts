@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ClaudeProvider,
   claudeProvider,
+} from "../../../src/sdk/providers/claude.js";
+import { probeClaudeControlLiveness } from "../../../src/sdk/providers/claude-control-liveness.js";
+import {
   evaluateClaudeSessionOptionsUpdate,
   getClaudeAutoCompactOverrideEnv,
   getClaudeSessionLaunchOptions,
-  probeClaudeControlLiveness,
-} from "../../../src/sdk/providers/claude.js";
+} from "../../../src/sdk/providers/claude-session-options.js";
 import {
   formatClaudeLoginCommand,
   resolveClaudeSdkNativeExecutable,

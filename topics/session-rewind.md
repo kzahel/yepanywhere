@@ -610,7 +610,7 @@ Durable pointers by symbol and module; grep for the symbol.
 - `supervisor/SessionActivationCoordinator.ts`
   `settleStoppingProcessLaunchSettings` — the rewind's abort, like every
   stop, saves settings applied since the last save.
-- `sdk/providers/types.ts` / `sdk/providers/claude.ts` — `resumeDropsTurn`.
+- `sdk/providers/types.ts` / `sdk/providers/claude-session.ts` — `resumeDropsTurn`.
 - `routes/version.ts` `BASE_CAPABILITIES`; `routes/settings.ts` and
   `services/ServerSettingsService.ts` `clearloopInactivitySeconds`.
 - `routes/global-sessions.ts`, `sessions/Session.ts`, `routes/processes.ts`

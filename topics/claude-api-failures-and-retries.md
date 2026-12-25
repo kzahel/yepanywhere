@@ -119,7 +119,7 @@ After the retry budget is spent, two messages stream:
 { "type": "result", "subtype": "success", "is_error": true }
 ```
 
-Verified live markers (from `sdk-raw.jsonl`, logged pre-`convertMessage`):
+Verified live markers (from `sdk-raw.jsonl`, logged pre-`convertClaudeSdkMessage`):
 - terminal `assistant`: top-level `error: "server_error"`, `request_id`,
   `message.model: "<synthetic>"`, the text. **No `isApiErrorMessage`, no
   `apiErrorStatus`.**
@@ -148,8 +148,8 @@ These fields originate in the CLI binary that writes the transcript, not from
 YA and not from the streamed object. Verified three ways:
 - `sdk-raw.jsonl` (the raw streamed message) lacks both fields.
 - No code in `packages/server/src` or `packages/shared/src` assigns them (grep:
-  only reads/comparisons). `claude.ts wrapIterator` logs the raw message, then
-  `convertMessage` only normalizes content blocks — it adds no fields.
+  only reads/comparisons). `wrapClaudeMessages` (`claude-message-stream.ts`)
+  logs the raw message, then `convertClaudeSdkMessage` only normalizes content blocks — it adds no fields.
 - `@anthropic-ai/claude-agent-sdk@0.3.170` does not contain those identifiers in
   its shipped files.
 - One older transcript entry (2026-02-10) had `apiErrorStatus` absent entirely,
