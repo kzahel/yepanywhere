@@ -551,6 +551,14 @@ export class Supervisor {
     return this.providerDiscoveryEnabled ? getProvider(providerName) : null;
   }
 
+  /** Estimated expiry in epoch milliseconds, even if the cache is already cold. */
+  promptCacheExpiresAt(sessionId: string): number | undefined {
+    const process = this.getProcessForSession(sessionId);
+    return (
+      process && this.cacheMissBillingMonitor.promptCacheExpiresAt(process)
+    );
+  }
+
   registerPromptCacheKeepaliveViewer(process: Process): () => void {
     if (!process.supportsPromptCacheKeepalive()) {
       return () => {};

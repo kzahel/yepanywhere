@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
+  DEFAULT_CACHE_MISS_BILLING_PROVIDER_FRESH_WINDOW_MINUTES,
   type CacheMissBillingOutcome,
   type CacheMissBillingRecord,
   type CacheMissBillingSettings,
@@ -20,10 +21,38 @@ import type { EventBus } from "../watcher/EventBus.js";
 
 const CACHE_MISS_BILLING_PROVIDERS = new Set<ProviderName>(["claude", "codex"]);
 
+/**
+ * Retention estimates stay independent of operator-set billing thresholds.
+ * Keep this in step with harness upgrades and measured expiry in the monitor.
+ * Claude's launch default lives in env-filter.ts. Antigravity reports only
+ * context use, so its supported models get a provisional five minutes.
+ */
+function retentionMinutes(
+  provider: ProviderName,
+  model?: string,
+): number | undefined {
+  const defaults = DEFAULT_CACHE_MISS_BILLING_PROVIDER_FRESH_WINDOW_MINUTES;
+  switch (provider) {
+    case "claude":
+      if (process.env.DISABLE_PROMPT_CACHING === "1") return;
+      return (process.env.ENABLE_PROMPT_CACHING_1H ?? "1") === "1"
+        ? defaults.claude
+        : 5;
+    case "codex":
+      return defaults.codex;
+    case "antigravity":
+      return model && /^(gemini|claude|gpt)-/i.test(model) ? 5 : undefined;
+    default:
+      return;
+  }
+}
+
 interface ProcessUsageState {
   messageIndex: number;
   assistantUsageCount: number;
   lastExpectedWarmAtMs?: number;
+  warmModel?: string;
+  coldAtMs?: number;
   /** Kind of provider turn currently producing usage observations. */
   activeTurnKind?: "human" | "automatic";
   /** Provider-input time for the next usage-bearing human turn. */
@@ -264,6 +293,21 @@ export class CacheMissBillingMonitor {
     this.processStates.delete(processId);
   }
 
+  /** No idle timestamps, UI activity or subagent output can extend this shelf. */
+  promptCacheExpiresAt(process: Process): number | undefined {
+    const state = this.processStates.get(process.id);
+    const refreshedAt = process.lastPromptCacheRefreshTime?.getTime();
+    const observedAt = state?.lastExpectedWarmAtMs;
+    if (observedAt === undefined && refreshedAt === undefined) return;
+    const latest = Math.max(observedAt ?? 0, refreshedAt ?? 0);
+    if (state?.coldAtMs !== undefined && latest <= state.coldAtMs) return;
+    if (observedAt !== undefined && state?.warmModel !== process.resolvedModel)
+      return;
+    const minutes = retentionMinutes(process.provider, process.resolvedModel);
+    if (!minutes) return;
+    return latest + minutes * 60_000;
+  }
+
   observeUserTurnStarted(process: Process, startedAtMs = Date.now()): void {
     this.observeProviderTurnStarted(process, "human", startedAtMs);
   }
@@ -293,11 +337,13 @@ export class CacheMissBillingMonitor {
 
     if (isContextReplacementBoundary(message)) {
       state.lastExpectedWarmAtMs = undefined;
+      state.coldAtMs = Date.now();
       state.lastTotalContextTokens = undefined;
       return;
     }
 
-    if (!CACHE_MISS_BILLING_PROVIDERS.has(process.provider)) {
+    const billable = CACHE_MISS_BILLING_PROVIDERS.has(process.provider);
+    if (!billable && process.provider !== "antigravity") {
       return;
     }
 
@@ -330,6 +376,15 @@ export class CacheMissBillingMonitor {
       state.humanTurnUsageObserved !== true;
     state.assistantUsageCount += 1;
     state.lastExpectedWarmAtMs = nowMs;
+    state.warmModel = process.resolvedModel;
+    // Reading no cached input is fine if this request wrote a new prefix.
+    state.coldAtMs =
+      observation.usage.cacheCreationTokens === 0 &&
+      observation.usage.cacheReadTokens === 0
+        ? nowMs
+        : undefined;
+    // Antigravity's usage_update is a context reading, never a billing sample.
+    if (!billable) return;
     state.lastTotalContextTokens = observation.usage.totalContextTokens;
     if (humanTurnStartedAtMs !== undefined) {
       state.humanTurnUsageObserved = true;

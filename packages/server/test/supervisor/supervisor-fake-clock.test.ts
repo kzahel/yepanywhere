@@ -999,12 +999,18 @@ describe("Supervisor on a fake clock", () => {
       expect(created.state.type).toBe("idle");
       const lastProviderMessageAt =
         created.getLivenessSnapshot().lastProviderMessageAt;
+      expect(
+        supervisorWithProvider.promptCacheExpiresAt(created.sessionId),
+      ).toBeUndefined();
 
       const cleanup =
         supervisorWithProvider.registerPromptCacheKeepaliveViewer(created);
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(refreshPromptCache).toHaveBeenCalledTimes(1);
+      expect(
+        supervisorWithProvider.promptCacheExpiresAt(created.sessionId),
+      ).toBeGreaterThan(Date.now());
       expect(created.getLivenessSnapshot().lastProviderMessageAt).toBe(
         lastProviderMessageAt,
       );

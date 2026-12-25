@@ -108,6 +108,100 @@ function monitorWith(
 }
 
 describe("CacheMissBillingMonitor", () => {
+  it("uses only the current model's top-level usage or a later refresh, even with billing disabled", () => {
+    const { monitor } = monitorWith({ enabled: false });
+    const session = fakeProcess();
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      vi.stubEnv("DISABLE_PROMPT_CACHING", undefined);
+      vi.stubEnv("ENABLE_PROMPT_CACHING_1H", undefined);
+      expect(monitor.promptCacheExpiresAt(session)).toBeUndefined();
+      monitor.observeMessage(
+        session,
+        claudeAssistantMessage(
+          { input_tokens: 15000 },
+          { responseId: "first" },
+        ),
+      );
+      const expiry = start + 60 * 60_000;
+      expect(monitor.promptCacheExpiresAt(session)).toBe(expiry);
+      now.mockReturnValue(start + 60_000);
+      monitor.observeMessage(
+        session,
+        claudeAssistantMessage(
+          { input_tokens: 15000 },
+          { responseId: "first" },
+        ),
+      );
+      monitor.observeMessage(
+        session,
+        claudeAssistantMessage(
+          { input_tokens: 3000 },
+          { parentToolUseId: "child" },
+        ),
+      );
+      expect(monitor.promptCacheExpiresAt(session)).toBe(expiry);
+      expect(
+        monitor.promptCacheExpiresAt(fakeProcess({ resolvedModel: "other" })),
+      ).toBeUndefined();
+      const refreshed = fakeProcess({
+        lastPromptCacheRefreshTime: new Date(Date.now()),
+      });
+      expect(monitor.promptCacheExpiresAt(refreshed)).toBe(expiry + 60_000);
+      monitor.observeMessage(refreshed, compactBoundaryMessage());
+      expect(monitor.promptCacheExpiresAt(refreshed)).toBeUndefined();
+      vi.stubEnv("ENABLE_PROMPT_CACHING_1H", "0");
+      monitor.observeMessage(
+        refreshed,
+        claudeAssistantMessage({ input_tokens: 9000 }),
+      );
+      expect(monitor.promptCacheExpiresAt(refreshed)).toBe(start + 6 * 60_000);
+      monitor.observeMessage(
+        refreshed,
+        claudeAssistantMessage({
+          input_tokens: 350,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+        }),
+      );
+      expect(monitor.promptCacheExpiresAt(refreshed)).toBeUndefined();
+    } finally {
+      now.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["codex", "gpt-6.2-sol", 10],
+    ["antigravity", "gemini-4-neon", 5],
+    ["antigravity", "unknown", undefined],
+    ["codex-oss", "local", undefined],
+  ] as const)(
+    "estimates %s %s from token usage without billing automatic turns",
+    (provider, resolvedModel, minutes) => {
+      const { monitor, addCacheMissBillingEvent } = monitorWith({
+        enabled: true,
+      });
+      const session = fakeProcess({ provider, resolvedModel });
+      const start = Date.now();
+      const now = vi.spyOn(Date, "now").mockReturnValue(start);
+      try {
+        monitor.observeProviderTurnStarted(session, "automatic");
+        monitor.observeMessage(
+          session,
+          codexTokenUsageMessage({ input_tokens: 50000 }),
+        );
+        expect(monitor.promptCacheExpiresAt(session)).toBe(
+          minutes ? start + minutes * 60_000 : undefined,
+        );
+        expect(addCacheMissBillingEvent).not.toHaveBeenCalled();
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
   it("normalizes default-off settings with popup enabled when opted in", () => {
     expect(normalizeCacheMissBillingSettings(undefined)).toMatchObject({
       enabled: false,
