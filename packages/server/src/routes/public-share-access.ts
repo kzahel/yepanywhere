@@ -1,11 +1,21 @@
 import type {
   AppSession,
+  ProjectBossRoster,
+  PublicShareMemberState,
+  PublicShareSession,
   PublicSessionShareResponse,
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import type { ProjectDisplayNameResolver } from "../projects/paths.js";
-import type { PublicShareService } from "../services/PublicShareService.js";
+import type { VerifiedSubagents } from "../sessions/verified-subagents.js";
+import type {
+  PublicShareRecord,
+  PublicShareService,
+} from "../services/PublicShareService.js";
+import type { PublicShareMemberView } from "../services/public-share-members.js";
+import type { Message } from "../supervisor/types.js";
+import { messageId } from "./session-message-id.js";
 import type { RelayClientStatus } from "../services/RelayClientService.js";
 import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
 
@@ -21,6 +31,19 @@ export interface PublicSharePublicRoutesDeps {
     sessionId: string,
     options?: { afterMessageId?: string; beforeMessageId?: string },
   ) => Promise<AppSession | null>;
+  /** The subagents the provider's records prove; null where unreadable. */
+  loadSubagents?: (
+    projectId: UrlProjectId,
+    sessionId: string,
+    options?: { fresh?: boolean },
+  ) => Promise<VerifiedSubagents | null>;
+  /** One of those subagents' whole transcript so far. */
+  loadSubagentMessages?: (
+    projectId: UrlProjectId,
+    sessionId: string,
+    nativeId: string,
+  ) => Promise<Message[] | null>;
+  getSessionState?: (sessionId: string) => PublicShareMemberState;
   loadSessionUpdatedAt?: (
     projectId: UrlProjectId,
     sessionId: string,
@@ -74,6 +97,8 @@ export interface PublicShareRoutesDeps extends PublicSharePublicRoutesDeps {
     projectId: UrlProjectId,
     sessionId: string,
   ) => Promise<AppSession | null>;
+  /** Which sessions are under which boss, for the owner to select from. */
+  loadBossRoster?: () => Promise<ProjectBossRoster>;
   /** Names the shared session's project; defaults to the path's name. */
   projectDisplayName?: ProjectDisplayNameResolver;
 }
@@ -128,14 +153,77 @@ export function selectedRepresentationUnavailable(
   );
 }
 
+/** What freezing a share reads. */
+export type PublicShareCaptureDeps = Pick<
+  PublicShareRoutesDeps,
+  | "publicShareService"
+  | "loadCompleteSession"
+  | "loadSubagents"
+  | "loadSubagentMessages"
+  | "dataDir"
+>;
+
+/** A subagent as a session of its own, named by its member key. */
+export async function loadPublicShareSubagent(
+  deps: Pick<PublicSharePublicRoutesDeps, "loadSubagentMessages">,
+  {
+    source,
+    title,
+    subagent,
+  }: Pick<PublicShareRecord, "source" | "title"> &
+    Pick<Required<PublicShareMemberView["member"]>, "subagent">,
+  options: { afterMessageId?: string } = {},
+): Promise<PublicShareSession | null> {
+  const { parent, nativeId } = subagent;
+  if (!parent.provider) return null;
+  const loaded = await deps.loadSubagentMessages?.(
+    parent.projectId,
+    parent.sessionId,
+    nativeId,
+  );
+  if (!loaded) return null;
+  // Here it is the transcript, not an inset in its parent's.
+  const all = loaded.map(({ isSubagent: _inset, ...message }) => message);
+  const times = all.flatMap(({ timestamp }) =>
+    typeof timestamp === "string" ? [timestamp] : [],
+  );
+  const { afterMessageId } = options;
+  const anchor = afterMessageId
+    ? all.map(messageId).lastIndexOf(afterMessageId)
+    : -1;
+  const epoch = new Date(0).toISOString();
+  return {
+    id: source.sessionId,
+    projectId: source.projectId,
+    title,
+    fullTitle: title,
+    createdAt: times[0] ?? epoch,
+    updatedAt: times.at(-1) ?? epoch,
+    messageCount: all.length,
+    ownership: { owner: "none" },
+    provider: parent.provider,
+    messages: all.slice(anchor + 1) as AppSession["messages"],
+    history: {
+      total: all.length,
+      ...(afterMessageId && anchor < 0 ? { replace: true } : {}),
+    },
+  };
+}
+
+/** The live session or subagent a share, or one of its members, shows. */
 export async function loadLivePublicShareResponse(
   deps: PublicSharePublicRoutesDeps,
-  record: NonNullable<ReturnType<PublicShareService["getRecordBySecret"]>>,
+  record: PublicShareRecord,
+  options?: { afterMessageId?: string; beforeMessageId?: string },
 ): Promise<PublicSessionShareResponse | null> {
-  const session = await deps.loadSession(
-    record.source.projectId,
-    record.source.sessionId,
-  );
+  const subagent = record.member?.subagent;
+  const session = subagent
+    ? await loadPublicShareSubagent(deps, { ...record, subagent }, options)
+    : await deps.loadSession(
+        record.source.projectId,
+        record.source.sessionId,
+        options,
+      );
   return session
     ? deps.publicShareService.buildLiveResponse(record, session)
     : null;

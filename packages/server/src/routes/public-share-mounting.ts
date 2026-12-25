@@ -1,6 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import type {
   AppSession,
+  PublicShareMemberState,
   PublicShareSession,
   UrlProjectId,
 } from "@yep-anywhere/shared";
@@ -20,6 +21,11 @@ import {
 import type { RelayClientService } from "../services/RelayClientService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import type { PaginationInfo } from "../sessions/pagination.js";
+import type { ProjectBossService } from "../services/ProjectBossService.js";
+import type { VerifiedSubagents } from "../sessions/verified-subagents.js";
+import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { Message } from "../supervisor/types.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import { createFilesRoutes } from "./files.js";
 import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
@@ -41,10 +47,26 @@ export interface PublicShareMountOptions {
 
 /** createApp locals the public-share loaders close over. */
 export interface PublicShareMountDeps {
+  supervisor: Pick<Supervisor, "getProcessForSession">;
+  externalTracker?: Pick<ExternalSessionTracker, "isExternal">;
+  projectBosses?: Pick<ProjectBossService, "roster">;
   scanner: ProjectScanner;
   projectDisplayName: ProjectDisplayNameResolver;
   effectiveDataDir: string;
   localResourcePathPolicy: ReturnType<typeof createLocalResourcePathPolicy>;
+}
+
+/** Says that a session waits for its owner, and never for what. */
+function publicShareSessionState(
+  supervisor: PublicShareMountDeps["supervisor"],
+  externalTracker: PublicShareMountDeps["externalTracker"],
+  sessionId: string,
+): PublicShareMemberState {
+  const state = supervisor.getProcessForSession(sessionId)?.state.type;
+  if (state === "in-turn") return "working";
+  if (state === "waiting-input") return "waiting";
+  if (state === "idle") return "idle";
+  return externalTracker?.isExternal(sessionId) ? "unknown" : "stopped";
 }
 
 /**
@@ -61,6 +83,9 @@ export function mountPublicShareRoutes(
     projectDisplayName,
     effectiveDataDir,
     localResourcePathPolicy,
+    supervisor,
+    externalTracker,
+    projectBosses,
   }: PublicShareMountDeps,
 ): void {
   // Public read-only session shares. Creation is authenticated under /api;
@@ -194,6 +219,21 @@ export function mountPublicShareRoutes(
         requireCompleteHistory: true,
       });
 
+    const readSubagents = async <T>(
+      projectId: UrlProjectId,
+      sessionId: string,
+      suffix: string,
+    ): Promise<T | null> => {
+      const response = await app.fetch(
+        new Request(
+          `http://127.0.0.1/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/agents${suffix}`,
+          { headers: { "X-Yep-Anywhere": "true" } },
+        ),
+        { [WS_INTERNAL_AUTHENTICATED]: true },
+      );
+      return response.ok ? ((await response.json()) as T) : null;
+    };
+
     const loadPublicShareSessionUpdatedAt = async (
       projectId: UrlProjectId,
       sessionId: string,
@@ -310,6 +350,33 @@ export function mountPublicShareRoutes(
       loadSession: loadPublicShareSession,
       loadCompleteSession: loadCompletePublicShareSession,
       projectDisplayName,
+      loadSubagents: (
+        projectId: UrlProjectId,
+        sessionId: string,
+        { fresh }: { fresh?: boolean } = {},
+      ) =>
+        readSubagents<VerifiedSubagents>(
+          projectId,
+          sessionId,
+          `?publicShare=1${fresh ? "&fresh=1" : ""}`,
+        ),
+      loadSubagentMessages: async (
+        projectId: UrlProjectId,
+        sessionId: string,
+        nativeId: string,
+      ) =>
+        (
+          await readSubagents<{ messages: Message[] }>(
+            projectId,
+            sessionId,
+            `/${encodeURIComponent(nativeId)}?publicShare=1`,
+          )
+        )?.messages ?? null,
+      getSessionState: (sessionId: string) =>
+        publicShareSessionState(supervisor, externalTracker, sessionId),
+      ...(projectBosses
+        ? { loadBossRoster: () => projectBosses.roster() }
+        : {}),
       loadSessionUpdatedAt: loadPublicShareSessionUpdatedAt,
       loadSessionSummary: loadPublicShareSessionSummary,
       fetchProjectFile: fetchPublicShareProjectFile,

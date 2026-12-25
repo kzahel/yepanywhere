@@ -1,86 +1,61 @@
-import type { UrlProjectId } from "@yep-anywhere/shared";
+import type { AppSession, UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
-import { augmentProjectPathLinksInMessage } from "../augments/finalized-message-augmenter.js";
-import { augmentTextBlocks } from "../augments/markdown-augments.js";
 import { decodeProjectId } from "../projects/paths.js";
-import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import {
   PublicShareCaptureError,
   type PublicShareCapture,
 } from "../services/PublicShareService.js";
-import { augmentEditToolUses } from "../sessions/persisted-augments.js";
 import type { Message } from "../supervisor/types.js";
-import type { PublicShareRoutesDeps } from "./public-share-access.js";
+import type { PublicShareLiveSubagent } from "../services/public-share-members.js";
+import type { PublicShareSource } from "../services/PublicShareRevisionRepository.js";
+import {
+  loadPublicShareSubagent,
+  type PublicShareCaptureDeps,
+} from "./public-share-access.js";
+import { augmentPublicShareMessages } from "./public-share-augments.js";
 import {
   buildDirectPublicSharePresentation,
   extendPublicSharePresentationFromProjectRoot,
 } from "./public-share-project-files.js";
 
-/**
- * Render share transcript markdown with the same project-file links the
- * authenticated session shows.
- *
- * The share serves the project files its session mentions, so a path the
- * session names is a path the viewer may open. Only in-project paths the
- * server confirms exist become links: no absolute-path resolver is supplied,
- * which is what keeps files outside the project root plain text.
- */
-export async function augmentPublicShareMessages(
-  messages: Message[],
-  projectId: UrlProjectId,
-): Promise<void> {
-  let projectPath: string;
-  try {
-    projectPath = decodeProjectId(projectId);
-  } catch {
-    await Promise.all([
-      augmentTextBlocks(messages),
-      augmentEditToolUses(messages),
-    ]);
-    return;
-  }
-
-  const pathIndex = await tryClaimProjectPathIndex(projectPath);
-  const safeMarkdownOptions = {
-    projectFileLinks: {
-      projectId,
-      projectPath,
-      publicShare: true,
-      ...(pathIndex ? { index: pathIndex } : {}),
-    },
-  };
-  try {
-    await Promise.all([
-      augmentTextBlocks(messages, safeMarkdownOptions),
-      augmentEditToolUses(messages),
-      // Command text, string tool results, and user turns carry their path
-      // targets as data rather than markup; the share client turns those into
-      // the same share file links.
-      ...messages.map((message) =>
-        augmentProjectPathLinksInMessage(message, safeMarkdownOptions).catch(
-          () => {
-            // Path links are advisory; a frozen or unreadable message must not
-            // fail the share response that carries it.
-          },
-        ),
-      ),
-    ]);
-  } finally {
-    pathIndex?.release();
-  }
-}
-
-export async function captureCompletePublicShare(
-  deps: Pick<
-    PublicShareRoutesDeps,
-    "loadCompleteSession" | "publicShareService" | "dataDir"
-  >,
+export function captureCompletePublicShare(
+  deps: PublicShareCaptureDeps,
   projectId: UrlProjectId,
   sessionId: string,
 ): Promise<PublicShareCapture | null> {
+  return captureSession(deps, projectId, () =>
+    deps.loadCompleteSession(projectId, sessionId),
+  );
+}
+
+/**
+ * Captures what a subagent has written so far. A subagent works through one
+ * request, so unlike a session it has no finished turn to stop at, and one that
+ * has written nothing yet cannot be captured.
+ */
+export function capturePublicShareSubagent(
+  deps: PublicShareCaptureDeps,
+  parent: PublicShareSource,
+  { nativeId, source, title }: PublicShareLiveSubagent,
+): Promise<PublicShareCapture | null> {
+  return captureSession(deps, parent.projectId, async () => {
+    const session = await loadPublicShareSubagent(deps, {
+      source,
+      title,
+      subagent: { parent, nativeId },
+    });
+    return session?.messages.length ? session : null;
+  });
+}
+
+async function captureSession(
+  deps: Pick<PublicShareCaptureDeps, "publicShareService" | "dataDir">,
+  projectId: UrlProjectId,
+  load: () => Promise<AppSession | null>,
+): Promise<PublicShareCapture | null> {
   const capture = await deps.publicShareService.captureCompleteSession(
     async () => {
-      const session = await deps.loadCompleteSession(projectId, sessionId);
+      const session = await load();
       if (session) {
         await augmentPublicShareMessages(
           session.messages as Message[],
@@ -119,7 +94,7 @@ export function publicShareCaptureErrorResponse(
   error: unknown,
 ): Response | never {
   if (error instanceof PublicShareCaptureError) {
-    return c.json({ error: error.message, retryable: true }, 409);
+    return c.json({ error: error.message, retryable: error.retryable }, 409);
   }
   throw error;
 }

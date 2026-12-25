@@ -8,6 +8,7 @@ import {
   type AppSession,
   type FreezePublicSessionLiveSharesResponse,
   type PublicFileShareManagementItem,
+  type PublicShareSession,
   type PublicShareSessionChunksMetadata,
   type PublicSessionShareMetadata,
   type PublicSessionSharePublicMetadata,
@@ -28,7 +29,10 @@ import {
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { createLruSet, refreshLruSet } from "../lib/lruCollections.js";
-import { projectPublicShareSession } from "./public-share-projection.js";
+import {
+  projectPublicShareSession,
+  publicSharePromptText,
+} from "./public-share-projection.js";
 import {
   type PublicShareLiveTransfer,
   PublicShareLiveTransfers,
@@ -37,7 +41,14 @@ import {
   PublicFileShareStore,
   type PublicFileShareGrant,
 } from "./PublicFileShareStore.js";
+import type {
+  PublicShareFrozenMember,
+  PublicShareMemberIdentity,
+  PublicShareMemberView,
+  PublicShareSelection,
+} from "./public-share-members.js";
 import {
+  type FreezeStoredGrantsOptions,
   type PublicShareGrant,
   type PublicShareLinkedFileMode,
   type PublicSharePresentation,
@@ -63,12 +74,19 @@ const PUBLIC_SHARE_VIEWER_ID_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
 const PUBLIC_SHARE_CHUNK_CURSOR_BYTES = 8 + 32;
 export const PUBLIC_SHARE_VIEWER_TELEMETRY_MAX_ENTRIES = 4_096;
 
-export type PublicShareRecord = PublicShareGrant;
+/** A share as granted, or narrowed to one of the members it opens. */
+export type PublicShareRecord = PublicShareGrant &
+  Partial<Pick<PublicShareMemberView, "member">>;
 
 const gzipAsync = promisify(gzip);
 
 function liveTransferKey(record: PublicShareRecord, viewerId: string): string {
-  return `${record.secretHash}\0${record.shareStateId}\0${viewerId}`;
+  return [
+    record.secretHash,
+    record.shareStateId,
+    viewerId,
+    record.member?.key ?? "",
+  ].join("\0");
 }
 
 function liveTransferMetadata(
@@ -99,16 +117,18 @@ interface PublicShareStatusOptions {
 
 export type PublicShareCaptureErrorCode =
   | "incomplete-history"
-  | "source-changed";
+  | "source-changed"
+  | "too-large";
 
 export class PublicShareCaptureError extends Error {
-  readonly retryable = true;
+  readonly retryable: boolean;
 
   constructor(
     message: string,
     readonly code: PublicShareCaptureErrorCode,
   ) {
     super(message);
+    this.retryable = code !== "too-large";
     this.name = "PublicShareCaptureError";
   }
 }
@@ -144,6 +164,8 @@ export interface CreatePublicShareOptions {
   title?: string | null;
   initialPrompt?: string | null;
   capture?: PublicShareCapture;
+  selection?: PublicShareSelection;
+  members?: PublicShareFrozenMember[];
   buildPublicUrl?: (secret: string) => string;
 }
 
@@ -158,11 +180,39 @@ function normalizeGrantText(
   value: string | null | undefined,
   maxLength: number,
 ): string | null {
-  const normalized = value?.trim().replace(/\s+/g, " ");
+  const normalized = publicSharePromptText(value ?? "").replace(/\s+/g, " ");
   if (!normalized) return null;
   return normalized.length > maxLength
     ? `${normalized.slice(0, maxLength - 3).trimEnd()}...`
     : normalized;
+}
+
+function storedMemberTitle({
+  title,
+  kind,
+}: {
+  title: string;
+  kind?: PublicShareMemberIdentity["kind"];
+}): string {
+  return (
+    normalizeGrantText(title, PUBLIC_SHARE_TITLE_MAX_LENGTH) ??
+    (kind === "subagent" ? "Subagent" : "Session")
+  );
+}
+
+function storedSelection(
+  selection: PublicShareSelection,
+): PublicShareSelection {
+  const { workers } = selection;
+  return workers
+    ? {
+        ...selection,
+        workers: workers.map((worker) => ({
+          ...worker,
+          title: storedMemberTitle(worker),
+        })),
+      }
+    : selection;
 }
 
 function hashSecret(secret: string): string {
@@ -673,6 +723,10 @@ export class PublicShareService {
     if (!session) return null;
     const snapshot = prepareCompleteSessionProjection(session);
     const sourceRevision = await digestStoredSessionProjection(snapshot);
+    // The validator can outlive the capture by many other captures, so it
+    // keeps the boundary and not the messages before it.
+    const messageCount = snapshot.messages.length;
+    const header: AppSession = { ...snapshot, messages: [] };
 
     return {
       snapshot,
@@ -687,18 +741,15 @@ export class PublicShareService {
         }
         const currentProjection =
           prepareCompleteSessionProjection(currentSession);
-        if (currentProjection.messages.length < snapshot.messages.length) {
+        if (currentProjection.messages.length < messageCount) {
           throw new PublicShareCaptureError(
             "Session history moved behind the frozen capture boundary; retry",
             "source-changed",
           );
         }
         const currentRevision = await digestStoredSessionProjection({
-          ...snapshot,
-          messages: currentProjection.messages.slice(
-            0,
-            snapshot.messages.length,
-          ),
+          ...header,
+          messages: currentProjection.messages.slice(0, messageCount),
         });
         if (currentRevision !== sourceRevision) {
           throw new PublicShareCaptureError(
@@ -708,6 +759,23 @@ export class PublicShareService {
         }
       },
     };
+  }
+
+  async stageMember(
+    member: PublicShareMemberIdentity,
+    capture: PublicShareCapture,
+  ): Promise<PublicShareFrozenMember> {
+    return await this.store.stageMember(
+      {
+        ...member,
+        title: storedMemberTitle(member),
+      },
+      capture,
+    );
+  }
+
+  async releaseStaged(shareStateIds: readonly string[]): Promise<void> {
+    await this.store.releaseStaged(shareStateIds);
   }
 
   async createShare(options: CreatePublicShareOptions): Promise<{
@@ -732,6 +800,10 @@ export class PublicShareService {
       ),
       source: options.source,
       ...(options.capture ? { capture: options.capture } : {}),
+      ...(options.selection
+        ? { selection: storedSelection(options.selection) }
+        : {}),
+      ...(options.members ? { members: options.members } : {}),
     });
 
     return {
@@ -816,10 +888,12 @@ export class PublicShareService {
     projectId: UrlProjectId,
     sessionId: string,
     capture: PublicShareCapture,
+    membersFor?: FreezeStoredGrantsOptions["membersFor"],
   ): Promise<FreezePublicSessionLiveSharesResponse> {
     const converted = await this.store.freezeMatching({
       matches: (record) => matchesSession(record, projectId, sessionId),
       capture,
+      membersFor,
     });
     return {
       convertedCount: converted.length,
@@ -830,10 +904,12 @@ export class PublicShareService {
   async freezeLiveSharesById(
     shareIds: ReadonlySet<string>,
     capture: PublicShareCapture,
+    membersFor?: FreezeStoredGrantsOptions["membersFor"],
   ): Promise<number> {
     const converted = await this.store.freezeMatching({
       matches: (record) => shareIds.has(record.shareId),
       capture,
+      membersFor,
     });
     return converted.length;
   }
@@ -871,6 +947,7 @@ export class PublicShareService {
     sessionId: string,
     viewerId: string,
     capture: PublicShareCapture,
+    membersFor?: FreezeStoredGrantsOptions["membersFor"],
   ): Promise<PublicSessionShareViewerActionResponse> {
     if (!PUBLIC_SHARE_VIEWER_ID_REGEX.test(viewerId)) {
       return this.getSessionViewerFreezeStatus(projectId, sessionId, viewerId);
@@ -881,6 +958,7 @@ export class PublicShareService {
         matchesSession(record, projectId, sessionId) &&
         !this.isViewerDisconnected(record, viewerId),
       capture,
+      membersFor,
       viewerId,
     });
     if (converted.length > 0) {
@@ -920,8 +998,9 @@ export class PublicShareService {
 
   buildLiveResponse(
     record: PublicShareRecord,
-    session: AppSession,
+    session: PublicShareSession,
   ): PublicSessionShareResponse {
+    const { history } = session;
     const sanitizedSession = projectPublicShareSession(session);
     return {
       share: {
@@ -935,6 +1014,7 @@ export class PublicShareService {
           ...record.source,
           provider: sanitizedSession.provider,
         },
+        ...(history ? { history } : {}),
       },
       session: sanitizedSession,
     };
@@ -1058,7 +1138,12 @@ export class PublicShareService {
     capturedAt: string,
     offsetBytes: Buffer,
   ): Buffer {
-    return createHmac("sha256", Buffer.from(record.secretHash, "base64url"))
+    const mac = createHmac(
+      "sha256",
+      Buffer.from(record.secretHash, "base64url"),
+    );
+    if (record.member) mac.update(`member\0${record.member.key}\0`);
+    return mac
       .update("public-share-session-chunk\0")
       .update(record.shareId)
       .update("\0")

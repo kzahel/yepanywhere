@@ -1239,6 +1239,9 @@ export function createApp(options: AppOptions): AppResult {
     projectDisplayName,
     effectiveDataDir,
     localResourcePathPolicy,
+    supervisor,
+    externalTracker,
+    projectBosses,
   });
 
   mountClientChannelRoutes(app, options, {

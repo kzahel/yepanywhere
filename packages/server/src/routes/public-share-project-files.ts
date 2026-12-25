@@ -14,7 +14,10 @@ import { basename, dirname, extname, posix, win32 } from "node:path";
 import type { Context } from "hono";
 import { renderLocalFileLinkOpen } from "../augments/safe-markdown.js";
 import { decodeProjectId } from "../projects/paths.js";
-import type { PublicShareService } from "../services/PublicShareService.js";
+import type {
+  PublicShareRecord,
+  PublicShareService,
+} from "../services/PublicShareService.js";
 import type { Message } from "../supervisor/types.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import {
@@ -35,6 +38,7 @@ import {
   type PublicShareRoutesDeps,
 } from "./public-share-access.js";
 import { augmentPublicShareMessages } from "./public-share-augments.js";
+import { openPublicShareMember } from "./public-share-delegation.js";
 import {
   unescapeHtmlAttribute,
   visibleTranscriptFilePaths,
@@ -404,10 +408,6 @@ async function liveTranscriptShowsFile(
   return false;
 }
 
-type PublicSessionShareRecord = NonNullable<
-  ReturnType<PublicShareService["getRecordBySecret"]>
->;
-
 type PublicFileShareRecord = NonNullable<
   ReturnType<PublicShareService["getFileRecordBySecret"]>
 >;
@@ -541,8 +541,10 @@ function publicShareFileRawUrl(
   secret: string,
   relativePath: string,
   viewerId?: string,
+  member?: string,
 ): string {
   const params = new URLSearchParams({ path: relativePath });
+  if (member) params.set("member", member);
   if (viewerId) params.set("viewerId", viewerId);
   return `/public-api/shares/${encodeURIComponent(secret)}/files/raw?${params}`;
 }
@@ -573,7 +575,7 @@ async function linkedFileShareAuthorizes(
 /** Whether the session presentation this viewer sees refers to the file. */
 async function sessionShareAuthorizes(
   deps: PublicSharePublicRoutesDeps,
-  record: PublicSessionShareRecord,
+  record: PublicShareRecord,
   projectRoot: string,
   relativePath: string,
   viewerId: string | undefined,
@@ -643,14 +645,29 @@ export async function servePublicShareProjectFile(
   if (!secret) {
     return notFound(c);
   }
-  const record = deps.publicShareService.getRecordBySecret(secret);
-  const fileShare = record
+  const grant = deps.publicShareService.getRecordBySecret(secret);
+  const fileShare = grant
     ? null
     : deps.publicShareService.getFileRecordBySecret(secret);
-  if (!record && !fileShare) {
+  if (!grant && !fileShare) {
     return notFound(c);
   }
   const viewerId = c.req.query("viewerId");
+  const memberKey = c.req.query("member");
+  if (
+    grant &&
+    viewerId &&
+    deps.publicShareService.isViewerDisconnected(grant, viewerId)
+  ) {
+    return notFound(c);
+  }
+  const record = grant
+    ? await openPublicShareMember(deps, grant, viewerId, memberKey)
+    : null;
+  // A file share opens no other transcript, so it has no member to name.
+  if (grant ? !record : memberKey !== undefined) {
+    return notFound(c);
+  }
   if (record) {
     const representationUnavailable = selectedRepresentationUnavailable(
       c,
@@ -659,12 +676,6 @@ export async function servePublicShareProjectFile(
       viewerId,
     );
     if (representationUnavailable) return representationUnavailable;
-    if (
-      viewerId &&
-      deps.publicShareService.isViewerDisconnected(record, viewerId)
-    ) {
-      return notFound(c);
-    }
   }
 
   const projectId = record?.source.projectId ?? fileShare!.projectId;
@@ -755,7 +766,7 @@ export async function servePublicShareProjectFile(
   }
 
   const body = (await response.json()) as FileContentResponse;
-  body.rawUrl = publicShareFileRawUrl(secret, sharePath, viewerId);
+  body.rawUrl = publicShareFileRawUrl(secret, sharePath, viewerId, memberKey);
   if (outsidePath && body.renderedMarkdownHtml) {
     body.renderedMarkdownHtml = restateStandInProjectLinks(
       body.renderedMarkdownHtml,

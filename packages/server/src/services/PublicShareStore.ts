@@ -22,6 +22,16 @@ import {
   syncDirectory,
 } from "./PublicSharePrivateStorage.js";
 import {
+  arePublicShareFrozenMembers,
+  isPublicShareSelection,
+  publicShareGrantRevisions,
+  publicShareStateIds,
+  type PublicShareFrozenMember,
+  type PublicShareMemberIdentity,
+  type PublicShareSelection,
+} from "./public-share-members.js";
+import { publicSharePromptText } from "./public-share-projection.js";
+import {
   PublicShareRevisionLimitError,
   PublicShareRevisionRepository,
   type CommitPublicShareRevisionOptions,
@@ -63,6 +73,8 @@ export interface PublicShareViewerSnapshot {
   linkedFileMode?: PublicShareLinkedFileMode;
   snapshotBytes: number;
   availability?: PublicShareRepresentationAvailability;
+  /** What the link opened beyond its own session when this was captured. */
+  members?: PublicShareFrozenMember[];
 }
 
 export interface PublicShareGrant {
@@ -85,6 +97,10 @@ export interface PublicShareGrant {
   repairRequired?: boolean;
   disconnectedViewerIds?: string[];
   viewerSnapshots?: Record<string, PublicShareViewerSnapshot>;
+  /** What the owner chose to open beyond the session. */
+  selection?: PublicShareSelection;
+  /** The captured members of a frozen link. */
+  members?: PublicShareFrozenMember[];
 }
 
 export interface PublicShareStoredCapture {
@@ -119,6 +135,9 @@ export interface CreateStoredGrantOptions {
   initialPrompt: string | null;
   source: PublicShareSource;
   capture?: PublicShareStoredCapture;
+  selection?: PublicShareSelection;
+  /** Staged members, for a frozen grant with a selection. */
+  members?: PublicShareFrozenMember[];
 }
 
 export interface StoredGrantResult {
@@ -130,6 +149,13 @@ export interface FreezeStoredGrantsOptions {
   matches: (grant: PublicShareGrant) => boolean;
   capture: PublicShareStoredCapture;
   viewerId?: string;
+  /**
+   * The staged members to pin for a grant. It throws where a grant's selection
+   * was not captured, and then no grant changes.
+   */
+  membersFor?: (
+    grant: PublicShareGrant,
+  ) => PublicShareFrozenMember[] | undefined;
 }
 
 const EMPTY_GRANT_FILE: PublicShareGrantFile = { version: 2, grants: [] };
@@ -163,6 +189,16 @@ function isValidGrantText(value: unknown, maxLength: number): boolean {
   );
 }
 
+function areValidMembers(value: unknown): boolean {
+  return (
+    value === undefined ||
+    arePublicShareFrozenMembers(value, {
+      stateId: OPAQUE_ID_REGEX,
+      revisionId: REVISION_ID_REGEX,
+    })
+  );
+}
+
 function withDowngradeRepairMarker(grant: PublicShareGrant): PublicShareGrant {
   const repairRequired =
     grant.primaryAvailability === "repair-required" ||
@@ -177,6 +213,11 @@ function withDowngradeRepairMarker(grant: PublicShareGrant): PublicShareGrant {
   return withoutRepairMarker;
 }
 
+/** Grants stored before titles were cleaned can still hold a boss's note. */
+function visibleText(text: string | null): string | null {
+  return text && (publicSharePromptText(text) || null);
+}
+
 export class PublicShareStore {
   private readonly root: string;
   private readonly legacyPath: string;
@@ -188,6 +229,8 @@ export class PublicShareStore {
   private readonly revisions: PublicShareRevisionRepository;
   private grants = new Map<string, PublicShareGrant>();
   private cleanupJournal = new Set<string>();
+  /** Captured member states that no grant names yet. */
+  private readonly staged = new Set<string>();
   private readiness: PublicShareStoreReadiness = "opening";
   private readinessError: string | null = null;
   private desiredEnabled = true;
@@ -349,7 +392,14 @@ export class PublicShareStore {
       throw new Error("Duplicate public share grant identifier");
     }
     this.grants = new Map(
-      grantFile.grants.map((grant) => [grant.secretHash, grant]),
+      grantFile.grants.map((grant) => [
+        grant.secretHash,
+        {
+          ...grant,
+          title: visibleText(grant.title),
+          initialPrompt: visibleText(grant.initialPrompt),
+        },
+      ]),
     );
     await this.loadCleanupJournal();
   }
@@ -363,7 +413,7 @@ export class PublicShareStore {
         legacyBackup: path.basename(this.legacyBackupPath),
       });
       const revoked = [...this.grants.values()];
-      await this.enqueueCleanup(revoked.map((grant) => grant.shareStateId));
+      await this.enqueueCleanup(publicShareStateIds(revoked));
       this.grants.clear();
       if (revoked.length > 0) {
         try {
@@ -458,7 +508,7 @@ export class PublicShareStore {
 
   private async finishInterruptedDisable(): Promise<void> {
     const revoked = [...this.grants.values()];
-    await this.enqueueCleanup(revoked.map((grant) => grant.shareStateId));
+    await this.enqueueCleanup(publicShareStateIds(revoked));
     this.grants.clear();
     if (revoked.length > 0) {
       try {
@@ -505,6 +555,56 @@ export class PublicShareStore {
 
   getGrantBySecretHash(secretHash: string): PublicShareGrant | null {
     return this.grants.get(secretHash) ?? null;
+  }
+
+  /**
+   * Captures one member of a share ahead of the grant that will name it.
+   * Cleanup leaves it alone until `releaseStaged`; a restart collects it. The
+   * grant lock is not held while content is copied, so a revocation never
+   * waits for a large capture.
+   */
+  async stageMember(
+    member: PublicShareMemberIdentity,
+    capture: PublicShareStoredCapture,
+  ): Promise<PublicShareFrozenMember> {
+    const shareStateId = randomBytes(16).toString("base64url");
+    this.staged.add(shareStateId);
+    try {
+      await this.withMutation(async () => {
+        this.assertReady();
+        await this.enqueueCleanup([shareStateId]);
+      });
+      const capturedAt = new Date().toISOString();
+      const revision = await this.revisions.commitRevision({
+        shareStateId,
+        source: member.source,
+        snapshot: capture.snapshot,
+        sourceRevision: capture.sourceRevision,
+        presentation: capture.presentation,
+        projectRoot: capture.projectRoot,
+        derivePresentationFromProjectRoot:
+          capture.derivePresentationFromProjectRoot,
+        capturedAt,
+      });
+      return {
+        ...member,
+        shareStateId,
+        revisionId: revision.revisionId,
+        capturedAt,
+        linkedFileMode: revision.linkedFileMode,
+        snapshotBytes: revision.snapshotBytes,
+      };
+    } catch (error) {
+      await this.releaseStaged([shareStateId]);
+      throw error;
+    }
+  }
+
+  /** Lets cleanup collect staged members that no grant took. */
+  async releaseStaged(shareStateIds: readonly string[]): Promise<void> {
+    for (const shareStateId of shareStateIds) this.staged.delete(shareStateId);
+    if (shareStateIds.length === 0) return;
+    await this.withMutation(() => this.drainCleanupJournal(false));
   }
 
   async createGrant(
@@ -578,6 +678,8 @@ export class PublicShareStore {
             }
           : {}),
         source: options.source,
+        ...(options.selection ? { selection: options.selection } : {}),
+        ...(revision && options.members ? { members: options.members } : {}),
       };
       this.grants.set(grant.secretHash, grant);
       try {
@@ -601,7 +703,7 @@ export class PublicShareStore {
       this.assertReady();
       const revoked = [...this.grants.values()].filter(matches);
       if (revoked.length === 0) return [];
-      await this.enqueueCleanup(revoked.map((grant) => grant.shareStateId));
+      await this.enqueueCleanup(publicShareStateIds(revoked));
       for (const grant of revoked) {
         this.grants.delete(grant.secretHash);
       }
@@ -631,8 +733,20 @@ export class PublicShareStore {
       );
       if (matching.length === 0) return [];
       const first = matching[0]!;
+      const members = new Map(
+        matching.map((grant) => [
+          grant.secretHash,
+          grant.selection && options.membersFor?.(grant),
+        ]),
+      );
+      if (
+        matching.some(
+          (grant) => grant.selection && !members.get(grant.secretHash),
+        )
+      )
+        throw new Error("A shared selection was not captured");
       const now = new Date().toISOString();
-      await this.enqueueCleanup([first.shareStateId]);
+      await this.enqueueCleanup(publicShareStateIds(matching));
       let revision: PublicShareRevision;
       try {
         revision = await this.revisions.commitRevision({
@@ -655,6 +769,7 @@ export class PublicShareStore {
         matching.map((grant) => [grant.secretHash, grant]),
       );
       for (const grant of matching) {
+        const pinned = members.get(grant.secretHash);
         const updated: PublicShareGrant = options.viewerId
           ? {
               ...grant,
@@ -667,6 +782,7 @@ export class PublicShareStore {
                   linkedFileMode: revision.linkedFileMode,
                   snapshotBytes: revision.snapshotBytes,
                   availability: "available",
+                  ...(pinned ? { members: pinned } : {}),
                 },
               },
             }
@@ -681,6 +797,7 @@ export class PublicShareStore {
               primaryAvailability: "available",
               repairRequired: undefined,
               viewerSnapshots: undefined,
+              ...(pinned ? { members: pinned } : {}),
             };
         this.grants.set(updated.secretHash, updated);
       }
@@ -731,7 +848,7 @@ export class PublicShareStore {
         }
       }
       if (updates.size === 0) return false;
-      await this.enqueueCleanup(matching.map((grant) => grant.shareStateId));
+      await this.enqueueCleanup(publicShareStateIds(matching));
       for (const [secretHash, grant] of updates) {
         this.grants.set(secretHash, grant);
       }
@@ -860,7 +977,9 @@ export class PublicShareStore {
   }
 
   private async drainCleanupJournal(required: boolean): Promise<void> {
-    const pendingShareStateIds = Array.from(this.cleanupJournal);
+    const pendingShareStateIds = Array.from(this.cleanupJournal).filter(
+      (shareStateId) => !this.staged.has(shareStateId),
+    );
     for (const shareStateId of pendingShareStateIds) {
       try {
         await this.collectUnreferenced(shareStateId);
@@ -871,29 +990,28 @@ export class PublicShareStore {
         if (required) throw error;
       }
     }
-    if (required && this.cleanupJournal.size > 0) {
+    if (
+      required &&
+      Array.from(this.cleanupJournal).some((id) => !this.staged.has(id))
+    ) {
       throw new Error("Public share cleanup remains pending");
     }
   }
 
   private async collectUnreferenced(shareStateId: string): Promise<void> {
-    const remaining = [...this.grants.values()].filter(
-      (grant) => grant.shareStateId === shareStateId,
-    );
-    if (remaining.length === 0) {
+    let named = false;
+    const referencedRevisionIds = new Set<string>();
+    for (const grant of this.grants.values())
+      for (const held of publicShareGrantRevisions(grant)) {
+        if (held.shareStateId !== shareStateId) continue;
+        named = true;
+        if (held.revisionId) referencedRevisionIds.add(held.revisionId);
+      }
+    if (!named) {
       await this.revisions.collectUnreferenced(shareStateId, null);
       return;
     }
 
-    const referencedRevisionIds = new Set<string>();
-    for (const grant of remaining) {
-      if (grant.revisionId) referencedRevisionIds.add(grant.revisionId);
-      for (const snapshot of Object.values(grant.viewerSnapshots ?? {})) {
-        if (snapshot.revisionId) {
-          referencedRevisionIds.add(snapshot.revisionId);
-        }
-      }
-    }
     await this.revisions.collectUnreferenced(
       shareStateId,
       referencedRevisionIds,
@@ -1156,7 +1274,7 @@ export class PublicShareStore {
       secretHash: record.secretHash,
       shareStateId,
       mode: record.mode,
-      title: record.title ?? null,
+      title: visibleText(record.title ?? null),
       initialPrompt: null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -1270,6 +1388,9 @@ export class PublicShareStore {
         grant.primaryAvailability === "available" ||
         grant.primaryAvailability === "repair-required") &&
       (grant.repairRequired === undefined || grant.repairRequired === true) &&
+      (grant.selection === undefined ||
+        isPublicShareSelection(grant.selection)) &&
+      areValidMembers(grant.members) &&
       (grant.disconnectedViewerIds === undefined ||
         (Array.isArray(grant.disconnectedViewerIds) &&
           grant.disconnectedViewerIds.every(
@@ -1284,6 +1405,7 @@ export class PublicShareStore {
             ([viewerId, snapshot]) =>
               VIEWER_ID_REGEX.test(viewerId) &&
               !!snapshot &&
+              areValidMembers(snapshot.members) &&
               typeof snapshot.capturedAt === "string" &&
               Number.isSafeInteger(snapshot.snapshotBytes) &&
               snapshot.snapshotBytes >= 0 &&

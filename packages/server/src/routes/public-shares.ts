@@ -2,11 +2,13 @@ import {
   DEFAULT_RELAY_URL,
   PUBLIC_SHARE_INITIAL_PROMPT_MAX_LENGTH,
   PUBLIC_SHARE_LIVE_SESSION_CHUNKS_CAPABILITY,
+  PUBLIC_SHARE_ROOT_MEMBER_KEY,
   PUBLIC_SHARE_SESSION_CHUNKS_CAPABILITY,
   type AppSession,
   type CreatePublicSessionShareRequest,
   type CreatePublicSessionShareResponse,
   type FreezePublicSessionLiveSharesResponse,
+  type PublicShareDelegation,
   type PublicSessionShareResponse,
   type PublicSessionShareSessionStatusResponse,
   type PublicSessionShareViewerActionResponse,
@@ -22,8 +24,14 @@ import type { RelayClientStatus } from "../services/RelayClientService.js";
 import {
   PublicShareChunkCursorError,
   type PublicShareCapture,
+  type PublicShareRecord,
   type PublicShareService,
 } from "../services/PublicShareService.js";
+import type {
+  PublicShareFrozenMember,
+  PublicShareSelection,
+} from "../services/public-share-members.js";
+import { publicSharePromptText } from "../services/public-share-projection.js";
 import type { Message } from "../supervisor/types.js";
 import {
   loadLivePublicShareResponse,
@@ -34,11 +42,19 @@ import {
   type PublicShareRoutesDeps,
   type RelayConfigForPublicShare,
 } from "./public-share-access.js";
+import { augmentPublicShareMessages } from "./public-share-augments.js";
 import {
-  augmentPublicShareMessages,
   captureCompletePublicShare,
   publicShareCaptureErrorResponse,
 } from "./public-share-capture.js";
+import {
+  openPublicShareMember,
+  PublicShareSelectionError,
+  readPublicShareMembers,
+  resolvePublicShareSelection,
+  supportsPublicShareDelegation,
+} from "./public-share-delegation.js";
+import { withCapturedMembers } from "./public-share-member-capture.js";
 import {
   legacyPublicShareResponseStream,
   serializeLegacyJsonValue,
@@ -122,11 +138,11 @@ function contentToPlainText(content: unknown): string {
 }
 
 function normalizePromptPreview(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
+  const visible = publicSharePromptText(value);
+  if (!visible) {
     return null;
   }
-  const normalized = trimmed.replace(/\s+/g, " ");
+  const normalized = visible.replace(/\s+/g, " ");
   return normalized.length > PUBLIC_SHARE_INITIAL_PROMPT_MAX_LENGTH
     ? `${normalized
         .slice(0, PUBLIC_SHARE_INITIAL_PROMPT_MAX_LENGTH - 3)
@@ -159,6 +175,21 @@ function parseCreatePublicSessionShareRequest(
   ) {
     return { error: "initialPrompt must be a string" };
   }
+  if (
+    body.includeSubagents !== undefined &&
+    typeof body.includeSubagents !== "boolean"
+  ) {
+    return { error: "includeSubagents must be a boolean" };
+  }
+  if (
+    body.workerSessionIds !== undefined &&
+    !(
+      Array.isArray(body.workerSessionIds) &&
+      body.workerSessionIds.every((id) => typeof id === "string" && id)
+    )
+  ) {
+    return { error: "workerSessionIds must be a list of session ids" };
+  }
   return {
     request: {
       projectId: body.projectId,
@@ -167,6 +198,10 @@ function parseCreatePublicSessionShareRequest(
       ...(body.title !== undefined ? { title: body.title } : {}),
       ...(body.initialPrompt !== undefined
         ? { initialPrompt: body.initialPrompt }
+        : {}),
+      ...(body.includeSubagents ? { includeSubagents: true } : {}),
+      ...(body.workerSessionIds
+        ? { workerSessionIds: body.workerSessionIds as string[] }
         : {}),
     },
   };
@@ -193,7 +228,8 @@ function getInitialPromptPreview(session: AppSession): string | null {
 /** The live session exactly as the one-response live route presents it. */
 async function loadLivePublicShareSessionJson(
   deps: PublicSharePublicRoutesDeps,
-  record: NonNullable<ReturnType<PublicShareService["getRecordBySecret"]>>,
+  record: PublicShareRecord,
+  delegation: PublicShareDelegation | undefined,
 ): Promise<AsyncIterable<Uint8Array> | null> {
   const response = await loadLivePublicShareResponse(deps, record);
   if (!response) return null;
@@ -201,7 +237,13 @@ async function loadLivePublicShareSessionJson(
     response.session.messages as Message[],
     record.source.projectId,
   );
-  return serializeLegacyJsonValue(response.session);
+  const { history } = response.share;
+  // A chunked transfer carries the session object and nothing beside it.
+  return serializeLegacyJsonValue({
+    ...response.session,
+    ...(history ? { history } : {}),
+    ...(delegation ? { delegation } : {}),
+  });
 }
 
 function streamMaterializedPublicShareResponse(
@@ -225,8 +267,12 @@ function streamMaterializedPublicShareResponse(
 
 async function streamFrozenPublicShareResponse(
   deps: PublicSharePublicRoutesDeps,
-  record: NonNullable<ReturnType<PublicShareService["getRecordBySecret"]>>,
-  options: { rawWire: boolean; viewerId?: string },
+  record: PublicShareRecord,
+  options: {
+    rawWire: boolean;
+    viewerId?: string;
+    delegation?: PublicShareDelegation;
+  },
 ): Promise<Response | null> {
   const frozen = await deps.publicShareService.getFrozenSessionJsonChunks(
     record,
@@ -242,6 +288,7 @@ async function streamFrozenPublicShareResponse(
     linkedFileMode: frozen.linkedFileMode,
     activeViewerCount: deps.publicShareService.getActiveViewerCount(record),
     source: record.source,
+    ...(options.delegation ? { delegation: options.delegation } : {}),
   };
   const body = legacyPublicShareResponseStream(
     serializeLegacyPublicShareResponse(share, frozen.chunks),
@@ -268,6 +315,28 @@ function getSessionParams(
     return { error: c.json({ error: "sessionId is required" }, 400) };
   }
   return { projectId, sessionId };
+}
+
+function withDelegationSupport<
+  T extends PublicSessionShareSessionStatusResponse,
+>(deps: PublicShareRoutesDeps, status: T): T {
+  return supportsPublicShareDelegation(deps)
+    ? { ...status, supportsDelegation: true }
+    : status;
+}
+
+function liveSharesOf(
+  deps: PublicShareRoutesDeps,
+  { projectId, sessionId }: { projectId: UrlProjectId; sessionId: string },
+): PublicShareRecord[] {
+  return deps.publicShareService
+    .getAllRecords()
+    .filter(
+      ({ mode, source }) =>
+        mode === "live" &&
+        source.projectId === projectId &&
+        source.sessionId === sessionId,
+    );
 }
 
 export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
@@ -331,7 +400,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         params.sessionId,
         { sessionUpdatedAt },
       );
-    return c.json(response);
+    return c.json(withDelegationSupport(deps, response));
   });
 
   app.delete("/sessions/:projectId/:sessionId", async (c) => {
@@ -344,7 +413,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         params.projectId,
         params.sessionId,
       );
-    return c.json(response);
+    return c.json(withDelegationSupport(deps, response));
   });
 
   app.post("/sessions/:projectId/:sessionId/freeze-live", async (c) => {
@@ -362,12 +431,18 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         return c.json({ error: "Session not found" }, 404);
       }
       const response: FreezePublicSessionLiveSharesResponse =
-        await deps.publicShareService.freezeSessionLiveShares(
-          params.projectId,
-          params.sessionId,
-          capture,
+        await withCapturedMembers(
+          deps,
+          liveSharesOf(deps, params),
+          (membersFor) =>
+            deps.publicShareService.freezeSessionLiveShares(
+              params.projectId,
+              params.sessionId,
+              capture,
+              membersFor,
+            ),
         );
-      return c.json(response);
+      return c.json(withDelegationSupport(deps, response));
     } catch (error) {
       return publicShareCaptureErrorResponse(c, error);
     }
@@ -389,10 +464,13 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         )
       ) {
         return c.json(
-          deps.publicShareService.getSessionViewerFreezeStatus(
-            params.projectId,
-            params.sessionId,
-            viewerId,
+          withDelegationSupport(
+            deps,
+            deps.publicShareService.getSessionViewerFreezeStatus(
+              params.projectId,
+              params.sessionId,
+              viewerId,
+            ),
           ),
         );
       }
@@ -406,13 +484,22 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
           return c.json({ error: "Session not found" }, 404);
         }
         const response: PublicSessionShareViewerActionResponse =
-          await deps.publicShareService.freezeSessionViewerToken(
-            params.projectId,
-            params.sessionId,
-            viewerId,
-            capture,
+          await withCapturedMembers(
+            deps,
+            liveSharesOf(deps, params).filter(
+              (record) =>
+                !deps.publicShareService.isViewerDisconnected(record, viewerId),
+            ),
+            (membersFor) =>
+              deps.publicShareService.freezeSessionViewerToken(
+                params.projectId,
+                params.sessionId,
+                viewerId,
+                capture,
+                membersFor,
+              ),
           );
-        return c.json(response);
+        return c.json(withDelegationSupport(deps, response));
       } catch (error) {
         return publicShareCaptureErrorResponse(c, error);
       }
@@ -431,7 +518,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         params.sessionId,
         viewerId,
       );
-    return c.json(response);
+    return c.json(withDelegationSupport(deps, response));
   });
 
   app.post("/", async (c) => {
@@ -494,6 +581,14 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
       );
     }
 
+    let selection: PublicShareSelection | undefined;
+    try {
+      selection = await resolvePublicShareSelection(deps, body.sessionId, body);
+    } catch (error) {
+      if (!(error instanceof PublicShareSelectionError)) throw error;
+      return c.json({ error: error.message }, 400);
+    }
+
     let capture: PublicShareCapture | null = null;
     let sessionSummary: Pick<
       AppSession,
@@ -540,21 +635,33 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
       normalizePromptPreview(body.initialPrompt ?? "");
     const secretUrl = (secret: string) =>
       buildPublicShareUrl(secret, relayConfig, yaClientBaseUrl);
-    let created: Awaited<ReturnType<PublicShareService["createShare"]>>;
-    try {
-      created = await deps.publicShareService.createShare({
+    const source = {
+      projectId: body.projectId,
+      sessionId: body.sessionId,
+      projectName,
+      provider: sessionSummary.provider,
+    };
+    const create = (members?: PublicShareFrozenMember[]) =>
+      deps.publicShareService.createShare({
         mode: body.mode,
         title,
         initialPrompt,
-        source: {
-          projectId: body.projectId,
-          sessionId: body.sessionId,
-          projectName,
-          provider: sessionSummary.provider,
-        },
+        source,
         buildPublicUrl: secretUrl,
         ...(capture ? { capture } : {}),
+        ...(selection ? { selection } : {}),
+        ...(members ? { members } : {}),
       });
+    let created: Awaited<ReturnType<PublicShareService["createShare"]>>;
+    try {
+      created =
+        capture && selection
+          ? await withCapturedMembers(
+              deps,
+              [{ source, selection }],
+              (membersFor) => create(membersFor({ selection })),
+            )
+          : await create();
     } catch (error) {
       return publicShareCaptureErrorResponse(c, error);
     }
@@ -583,22 +690,28 @@ export function createPublicSharePublicRoutes(
     if (!(deps.getPublicSharesEnabled?.() ?? false)) return notFound(c);
     const unavailable = publicShareStoreUnavailable(c, deps);
     if (unavailable) return unavailable;
-    const record = deps.publicShareService.getRecordBySecret(
+    const grant = deps.publicShareService.getRecordBySecret(
       c.req.param("secret"),
     );
-    if (!record) return notFound(c);
+    if (!grant) return notFound(c);
     const viewerId = c.req.query("viewerId");
     if (
       viewerId &&
-      deps.publicShareService.isViewerDisconnected(record, viewerId)
+      deps.publicShareService.isViewerDisconnected(grant, viewerId)
     ) {
       return notFound(c);
     }
+    const memberKey = c.req.query("member") ?? PUBLIC_SHARE_ROOT_MEMBER_KEY;
+    const members = await readPublicShareMembers(deps, grant, viewerId);
+    const record = members.open(memberKey);
+    if (!record) return notFound(c);
+    const delegation = members.describe(memberKey);
 
     const metadata = deps.publicShareService.getPublicMetadata(
       record,
       viewerId,
     );
+    if (delegation) metadata.delegation = delegation;
     const representationAvailable =
       deps.publicShareService.getSelectedRepresentationAvailability(
         record,
@@ -609,7 +722,7 @@ export function createPublicSharePublicRoutes(
         ? await deps.publicShareService.prepareLiveSessionChunks(
             record,
             viewerId,
-            () => loadLivePublicShareSessionJson(deps, record),
+            () => loadLivePublicShareSessionJson(deps, record, delegation),
           )
         : null;
       if (sessionChunks) {
@@ -635,11 +748,24 @@ export function createPublicSharePublicRoutes(
     if (!(deps.getPublicSharesEnabled?.() ?? false)) return notFound(c);
     const unavailable = publicShareStoreUnavailable(c, deps);
     if (unavailable) return unavailable;
-    const record = deps.publicShareService.getRecordBySecret(
+    const grant = deps.publicShareService.getRecordBySecret(
       c.req.param("secret"),
     );
-    if (!record) return notFound(c);
+    if (!grant) return notFound(c);
     const viewerId = c.req.query("viewerId");
+    if (
+      viewerId &&
+      deps.publicShareService.isViewerDisconnected(grant, viewerId)
+    ) {
+      return notFound(c);
+    }
+    const record = await openPublicShareMember(
+      deps,
+      grant,
+      viewerId,
+      c.req.query("member"),
+    );
+    if (!record) return notFound(c);
     const representationUnavailable = selectedRepresentationUnavailable(
       c,
       deps,
@@ -647,12 +773,6 @@ export function createPublicSharePublicRoutes(
       viewerId,
     );
     if (representationUnavailable) return representationUnavailable;
-    if (
-      viewerId &&
-      deps.publicShareService.isViewerDisconnected(record, viewerId)
-    ) {
-      return notFound(c);
-    }
 
     const live =
       record.mode === "live" &&
@@ -749,10 +869,20 @@ export function createPublicSharePublicRoutes(
     const secret = c.req.param("secret");
     const viewerId = c.req.query("viewerId");
     const afterMessageId = c.req.query("afterMessageId");
-    const record = deps.publicShareService.getRecordBySecret(secret);
-    if (!record) {
+    const beforeMessageId = c.req.query("beforeMessageId");
+    const grant = deps.publicShareService.getRecordBySecret(secret);
+    if (
+      !grant ||
+      (viewerId &&
+        deps.publicShareService.isViewerDisconnected(grant, viewerId))
+    ) {
       return notFound(c);
     }
+    const memberKey = c.req.query("member") ?? PUBLIC_SHARE_ROOT_MEMBER_KEY;
+    const members = await readPublicShareMembers(deps, grant, viewerId);
+    const record = members.open(memberKey);
+    if (!record) return notFound(c);
+    const delegation = members.describe(memberKey);
     const representationUnavailable = selectedRepresentationUnavailable(
       c,
       deps,
@@ -760,12 +890,6 @@ export function createPublicSharePublicRoutes(
       viewerId,
     );
     if (representationUnavailable) return representationUnavailable;
-    if (
-      viewerId &&
-      deps.publicShareService.isViewerDisconnected(record, viewerId)
-    ) {
-      return notFound(c);
-    }
 
     if (
       record.mode === "frozen" ||
@@ -774,6 +898,7 @@ export function createPublicSharePublicRoutes(
       const response = await streamFrozenPublicShareResponse(deps, record, {
         rawWire: c.req.query("wire") === "raw-json",
         ...(viewerId ? { viewerId } : {}),
+        ...(delegation ? { delegation } : {}),
       });
       if (!response) return notFound(c);
       if (viewerId) {
@@ -793,14 +918,10 @@ export function createPublicSharePublicRoutes(
     }
 
     if (!response) {
-      const session = await deps.loadSession(
-        record.source.projectId,
-        record.source.sessionId,
-        { afterMessageId },
-      );
-      response = session
-        ? deps.publicShareService.buildLiveResponse(record, session)
-        : null;
+      response = await loadLivePublicShareResponse(deps, record, {
+        afterMessageId,
+        ...(beforeMessageId ? { beforeMessageId } : {}),
+      });
     }
 
     if (!response) {
@@ -814,6 +935,7 @@ export function createPublicSharePublicRoutes(
     response.share.activeViewerCount = viewerId
       ? deps.publicShareService.recordViewerHeartbeat(record, viewerId)
       : deps.publicShareService.getActiveViewerCount(record);
+    if (delegation) response.share.delegation = delegation;
 
     return streamMaterializedPublicShareResponse(response);
   });
