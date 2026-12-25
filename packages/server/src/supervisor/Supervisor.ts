@@ -544,6 +544,8 @@ export interface SessionInputPreparation {
     message: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
   ): UserMessage;
+  /** A prepared message, by its text, that will never reach the provider. */
+  inputDropped(sessionId: string, text: string): void;
   compacted(sessionId: string): void;
 }
 
@@ -2925,6 +2927,8 @@ export class Supervisor {
             message,
             commands,
           ) ?? message,
+        inputDroppedFn: (sessionId, message) =>
+          this.sessionInput?.inputDropped(sessionId, message.text),
         onCommandsObserved: (sessionId, commands) =>
           this.sessionMetadataService?.observeCommandInventory(
             sessionId,

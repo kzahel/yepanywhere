@@ -76,6 +76,8 @@ export function limitedActivityEvent(
     case "cache-miss-billing-expected-expiry":
       return inProject(event.record.projectId);
     case "session-metadata-changed":
+      // Bosses are the superuser's, and one can be in a hidden project.
+      if (event.projectBoss !== undefined) return null;
       return event.projectId !== undefined
         ? inProject(event.projectId)
         : inSession(event.sessionId);

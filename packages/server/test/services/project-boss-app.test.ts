@@ -33,6 +33,8 @@ let superuser: string;
 let limited: string;
 /** Text each provider session was handed, in order. */
 let received: Array<{ sessionId: string; text: string }>;
+/** Holds a turn open while set. */
+let turnGate: Promise<void> | undefined;
 
 beforeEach(async () => {
   testDir = join(await realpath(tmpdir()), `project-boss-app-${randomUUID()}`);
@@ -42,6 +44,7 @@ beforeEach(async () => {
   await mkdir(projectPath, { recursive: true });
   projectId = toUrlProjectId(projectPath);
   received = [];
+  turnGate = undefined;
 
   authService = new AuthService({ dataDir, cookieSecret: "project-boss" });
   await authService.initialize();
@@ -81,6 +84,7 @@ beforeEach(async () => {
               text:
                 typeof content === "string" ? content : JSON.stringify(content),
             });
+            await turnGate;
             yield { type: "result", session_id: sessionId };
           }
         }
@@ -199,4 +203,22 @@ it("is refused to limited users, and while turned off", async () => {
   expect((await send(limited, "GET", "/project-bosses")).status).toBe(403);
   expect((await send(limited, "PUT", path, { role: "boss" })).status).toBe(403);
   expect((await send(limited, "DELETE", path)).status).toBe(403);
+});
+
+it("takes a queued start back when the session stops being boss", async () => {
+  await enable();
+  let release!: () => void;
+  turnGate = new Promise<void>((done) => {
+    release = done;
+  });
+  const session = await start("working");
+  const path = `/sessions/${session}/project-boss`;
+  expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
+    200,
+  );
+  expect((await send(superuser, "DELETE", path)).status).toBe(200);
+  const process = instance.supervisor.getProcessForSession(session)!;
+  expect(process.queueDepth).toBe(0);
+  expect(process.getDeferredQueueSummary()).toEqual([]);
+  release();
 });

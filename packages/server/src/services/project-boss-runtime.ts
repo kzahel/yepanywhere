@@ -106,5 +106,10 @@ export function createProjectBossService(
         : undefined;
     },
     deliver,
+    cancel(sessionId, tempId) {
+      const process = deps.supervisor().getProcessForSession(sessionId);
+      if (!process?.cancelDeferredMessage(tempId))
+        process?.cancelUnconfirmedSteerMessage(tempId);
+    },
   });
 }

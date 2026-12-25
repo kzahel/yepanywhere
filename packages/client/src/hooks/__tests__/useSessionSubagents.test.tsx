@@ -265,6 +265,24 @@ describe("useSessionSubagents", () => {
     expect(result.current.groups.unreadInactiveCount).toBe(1);
   });
 
+  it("lists a boss's roster, without a created session the user took off it", async () => {
+    publish(row("created"), row("taken-off"));
+    const underBoss = {
+      members: [
+        { projectId: PROJECT, sessionId: "added", sessionProjectId: OTHER },
+      ],
+      removed: new Set(["taken-off"]),
+    };
+    const { result } = renderHook(() =>
+      useSessionSubagents({ ...props, underBoss }),
+    );
+    await settle();
+    const { active, inactive } = result.current.groups;
+    expect(new Set([...active, ...inactive].map(({ id }) => id))).toEqual(
+      new Set(["added", "created"]),
+    );
+  });
+
   it("expires native activity on its deadline and honors explicit empty live child inventories", async () => {
     const child = native("recent child", -179_000);
     const { result, rerender } = renderHook<

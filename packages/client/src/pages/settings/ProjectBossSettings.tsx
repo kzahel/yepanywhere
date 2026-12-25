@@ -12,7 +12,7 @@ import {
   serverHasCapability,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
 import { Field, Select, Textarea } from "../../components/ui/Field";
@@ -34,6 +34,8 @@ import styles from "./ProjectBossSettings.module.css";
 import rowsStyles from "./SettingsRows.module.css";
 import { SettingsItem } from "./SettingsItem";
 import { SettingsSection } from "./SettingsSection";
+
+type PromptTexts = Partial<Record<ProjectBossPromptKey, string>>;
 
 const PROMPT_LABELS = {
   start: "projectBossPromptStart",
@@ -66,8 +68,10 @@ export function ProjectBossSettings() {
     setError(undefined);
     try {
       await updateSettings({ projectBoss: { ...boss, ...changes } });
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     }
   };
   return (
@@ -275,19 +279,41 @@ function Prompts({
   onSave,
 }: {
   saved: BossSettings["prompts"];
-  onSave: (prompts: BossSettings["prompts"]) => Promise<void>;
+  onSave: (prompts: BossSettings["prompts"]) => Promise<boolean>;
 }) {
   const { t } = useI18n();
-  const [drafts, setDrafts] = useState(saved ?? {});
+  // Only what differs from the saved text, so a save or another client's
+  // change never replaces what is being typed.
+  const [edits, setEdits] = useState<PromptTexts>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => setDrafts(saved ?? {}), [saved]);
-  const textOf = (
-    prompts: BossSettings["prompts"],
-    key: ProjectBossPromptKey,
-  ) => prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
+  const savedText = (key: ProjectBossPromptKey) =>
+    saved?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
+  const textOf = (key: ProjectBossPromptKey) => edits[key] ?? savedText(key);
   const dirty = PROJECT_BOSS_PROMPT_KEYS.some(
-    (key) => textOf(drafts, key) !== textOf(saved, key),
+    (key) => textOf(key) !== savedText(key),
   );
+  const save = async () => {
+    setSaving(true);
+    const sent = Object.fromEntries(
+      PROJECT_BOSS_PROMPT_KEYS.map((key) => [key, textOf(key)]),
+    ) as Record<ProjectBossPromptKey, string>;
+    const accepted = await onSave(
+      Object.fromEntries(
+        PROJECT_BOSS_PROMPT_KEYS.filter(
+          (key) => sent[key] !== DEFAULT_PROJECT_BOSS_PROMPTS[key],
+        ).map((key) => [key, sent[key]]),
+      ),
+    );
+    if (accepted)
+      setEdits((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([key, text]) => text !== sent[key as ProjectBossPromptKey],
+          ),
+        ),
+      );
+    setSaving(false);
+  };
   return (
     <SettingsItem
       shared
@@ -299,9 +325,7 @@ function Prompts({
       containerProps={{
         onSubmit: (event) => {
           event.preventDefault();
-          if (!dirty || saving) return;
-          setSaving(true);
-          void onSave(drafts).finally(() => setSaving(false));
+          if (dirty && !saving) void save();
         },
       }}
     >
@@ -310,7 +334,7 @@ function Prompts({
         <p>{t("projectBossPromptsDescription")}</p>
       </div>
       {PROJECT_BOSS_PROMPT_KEYS.map((key) => {
-        const text = textOf(drafts, key);
+        const text = textOf(key);
         return (
           <div key={key} className={styles.prompt}>
             <Field label={t(PROMPT_LABELS[key])}>
@@ -320,7 +344,7 @@ function Prompts({
                 maxLength={MAX_PROJECT_BOSS_PROMPT_LENGTH}
                 value={text}
                 onChange={({ target }) =>
-                  setDrafts((current) => ({ ...current, [key]: target.value }))
+                  setEdits((current) => ({ ...current, [key]: target.value }))
                 }
               />
             </Field>
@@ -329,7 +353,12 @@ function Prompts({
                 variant="ghost"
                 size="small"
                 className={styles.reset}
-                onClick={() => setDrafts(({ [key]: _reset, ...rest }) => rest)}
+                onClick={() =>
+                  setEdits((current) => ({
+                    ...current,
+                    [key]: DEFAULT_PROJECT_BOSS_PROMPTS[key],
+                  }))
+                }
               >
                 {t("projectBossPromptReset")}
               </Button>

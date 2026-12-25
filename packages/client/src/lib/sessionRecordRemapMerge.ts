@@ -28,6 +28,7 @@ const REMAP_MERGE_GROUPS = {
     "isArchived",
     "isStarred",
     "sidebarCategory",
+    "isProjectBoss",
     "createdByUser",
     "apiClient",
     "autoResumeDisabled",

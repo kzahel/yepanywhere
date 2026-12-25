@@ -28,14 +28,20 @@ const REVALIDATE_EVENTS = [
   "session-metadata-changed",
 ] as const;
 
-/** Only a change of the relation, a title or an archive alters the roster. */
-function changesRoster({ eventType, data }: RetainedClientQueryEvent) {
+/**
+ * A changed relation alters the roster; so do a new title or an archive of a
+ * session on it, and a restored session, which may return to it.
+ */
+function changesRoster(
+  { eventType, data }: RetainedClientQueryEvent,
+  roster: ProjectBossRoster | undefined,
+) {
   if (eventType !== "session-metadata-changed") return true;
   const event = data as SessionMetadataChangedEvent;
-  return (
-    event.projectBoss !== undefined ||
-    event.title !== undefined ||
-    event.archived !== undefined
+  if (event.projectBoss !== undefined || event.archived === false) return true;
+  if (event.title === undefined && event.archived === undefined) return false;
+  return [...(roster?.bosses ?? []), ...(roster?.members ?? [])].some(
+    ({ sessionId }) => sessionId === event.sessionId,
   );
 }
 
@@ -65,7 +71,7 @@ export function useProjectBosses(): ProjectBossRoster {
     enabled,
     hasData: roster !== undefined,
     revalidateOn: REVALIDATE_EVENTS,
-    shouldRevalidateEvent: changesRoster,
+    shouldRevalidateEvent: (event) => changesRoster(event, roster),
     fetcher: fetchProjectBosses,
     applySnapshot: applyProjectBosses,
   });

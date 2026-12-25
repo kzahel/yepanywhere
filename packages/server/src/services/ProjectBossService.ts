@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   DEFAULT_PROJECT_BOSS_PROMPTS,
   fromUrlProjectId,
@@ -27,6 +28,8 @@ const MAX_LISTED_SESSIONS = 60;
 const MAX_LISTED_TITLE = 120;
 /** What a session made boss from its menu, or by a bare `/boss`, is asked. */
 const START_TEXT = "Start as this project's boss session.";
+/** How many sent notes per session can still come back unread. */
+const MAX_SENT_NOTES = 8;
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
@@ -51,6 +54,8 @@ export interface ProjectBossServiceDeps {
     sessionId: string,
     message: UserMessage,
   ): Promise<SessionWakeDeliveryResult>;
+  /** Takes back a delivered message its provider has not read yet. */
+  cancel(sessionId: string, tempId: string): void;
 }
 
 export class ProjectBossError extends Error {
@@ -70,6 +75,13 @@ export class ProjectBossError extends Error {
 export class ProjectBossService {
   /** Last described facts, for prompts composed while a message is sent. */
   private readonly facts = new Map<string, BossSessionFacts>();
+  /** The message each menu-made boss was started with, to take it back. */
+  private readonly starts = new Map<string, string>();
+  /** Notes put on messages, so one that is never sent is owed again. */
+  private readonly sent = new Map<
+    string,
+    { note: string; pending: ProjectBossPending }[]
+  >();
 
   constructor(private readonly deps: ProjectBossServiceDeps) {}
 
@@ -87,24 +99,41 @@ export class ProjectBossService {
     const bosses = new Map<UrlProjectId, string>();
     const members = new Map<string, UrlProjectId>();
     const claimed = new Set<string>();
+    const removed: string[] = [];
+    // An archived boss still brings the project the sessions it created.
+    const creators: [string, UrlProjectId][] = [];
     for (const sessionId of this.deps.metadata.getProjectBossSessionIds()) {
       const metadata = this.deps.metadata.getMetadata(sessionId);
       const relation = metadata?.projectBoss;
       if (!relation) continue;
       claimed.add(sessionId);
+      if (relation.role === "boss")
+        creators.push([sessionId, relation.projectId]);
+      if (relation.role === "removed") removed.push(sessionId);
       if (metadata.isArchived) continue;
       if (relation.role === "boss") bosses.set(relation.projectId, sessionId);
       else if (relation.role === "member")
         members.set(sessionId, relation.projectId);
     }
-    for (const [projectId, bossId] of bosses)
-      for (const child of this.deps.createdSessions(bossId))
+    for (const [creatorId, projectId] of creators)
+      for (const child of this.deps.createdSessions(creatorId))
         if (
           !claimed.has(child) &&
           !this.deps.metadata.getMetadata(child)?.isArchived
         )
           members.set(child, projectId);
-    return { bosses, members };
+    return { bosses, members, removed };
+  }
+
+  /** The session's facts, once it is known that its part may change. */
+  private async changeable(sessionId: string): Promise<BossSessionFacts> {
+    this.assertEnabled();
+    const facts = await this.describe(sessionId);
+    this.assertEnabled();
+    if (!facts) throw new ProjectBossError(404, "Session not found");
+    if (this.deps.metadata.getMetadata(sessionId)?.isArchived)
+      throw new ProjectBossError(409, "This session is archived");
+    return facts;
   }
 
   private async describe(
@@ -126,7 +155,7 @@ export class ProjectBossService {
 
   async roster(): Promise<ProjectBossRoster> {
     if (!this.enabled) return { enabled: false, bosses: [], members: [] };
-    const { bosses, members } = this.relations();
+    const { bosses, members, removed } = this.relations();
     await Promise.all(
       [...bosses.values(), ...members.keys()]
         .filter((id) => !this.facts.has(id))
@@ -147,24 +176,27 @@ export class ProjectBossService {
           title: this.title(sessionId),
         }),
       ),
+      removed,
     };
   }
 
   /** Makes a session its project's boss and starts it on that work. */
   async makeBoss(sessionId: string): Promise<void> {
-    this.assertEnabled();
-    const facts = await this.describe(sessionId);
-    if (!facts) throw new ProjectBossError(404, "Session not found");
-    const { bosses } = this.relations();
-    const current = bosses.get(facts.projectId);
-    if (current && current !== sessionId)
+    const facts = await this.changeable(sessionId);
+    const current = this.relations().bosses.get(facts.projectId);
+    // Asked twice: the first request already started it.
+    if (current === sessionId) return;
+    if (current)
       throw new ProjectBossError(409, "This project already has a boss");
     await this.recordBoss(sessionId, facts.projectId);
+    const tempId = `project-boss-${randomUUID()}`;
+    this.starts.set(sessionId, tempId);
     // The boss prompt stays owed if this fails, and goes with whatever
     // message the session gets next.
     const result = await this.deps
       .deliver(sessionId, {
         text: START_TEXT,
+        tempId,
         metadata: {
           deliveryIntent: "deferred",
           origin: "user",
@@ -180,6 +212,35 @@ export class ProjectBossService {
         { sessionId, reason: result.error },
         "PROJECT_BOSS: start message was not delivered; it goes with the next one",
       );
+    // Stopped while the message was on its way.
+    else if (!this.isBoss(sessionId)) this.deps.cancel(sessionId, tempId);
+  }
+
+  private isBoss(sessionId: string): boolean {
+    return (
+      this.deps.metadata.getMetadata(sessionId)?.projectBoss?.role === "boss"
+    );
+  }
+
+  /**
+   * Sessions a boss created are members only through it. Records them as the
+   * project's own before its part ends, for the next boss.
+   */
+  private keepCreated(
+    bossId: string,
+    projectId: UrlProjectId,
+    except?: string,
+  ): Promise<void>[] {
+    const { members } = this.relations();
+    return this.deps
+      .createdSessions(bossId)
+      .filter(
+        (id) =>
+          id !== except &&
+          members.get(id) === projectId &&
+          !this.deps.metadata.getMetadata(id)?.projectBoss,
+      )
+      .map((id) => this.write(id, { role: "member", projectId }));
   }
 
   /** Runs to its in-memory writes synchronously, so a send can rely on it. */
@@ -198,49 +259,55 @@ export class ProjectBossService {
           relation.projectId === projectId
         );
       });
+    const { projectBossPending } =
+      this.deps.metadata.getMetadata(sessionId) ?? {};
     await Promise.all([
-      ...former.map((id) => this.write(id, null, null)),
-      this.write(sessionId, { role: "boss", projectId }, { start: true }),
+      ...former.flatMap((id) => [
+        ...this.keepCreated(id, projectId, sessionId),
+        this.write(id, null, null),
+      ]),
+      this.write(
+        sessionId,
+        { role: "boss", projectId },
+        { start: projectBossPending?.ended ? "again" : "first" },
+      ),
     ]);
   }
 
   /** Puts a session under a project's boss, or under its next one. */
   async addMember(sessionId: string, projectId: UrlProjectId): Promise<void> {
-    this.assertEnabled();
-    if (!(await this.describe(sessionId)))
-      throw new ProjectBossError(404, "Session not found");
+    await this.changeable(sessionId);
+    // From here every change is made before the next request is handled.
     const { bosses, members } = this.relations();
     if ([...bosses.values()].includes(sessionId))
       throw new ProjectBossError(409, "A boss session cannot join another");
     const previous = members.get(sessionId);
     if (previous === projectId) return;
-    if (previous)
-      await this.tell(bosses.get(previous), "left", "joined", sessionId);
-    await this.write(sessionId, { role: "member", projectId });
-    await this.tell(bosses.get(projectId), "joined", "left", sessionId);
+    await Promise.all([
+      previous && this.tell(bosses.get(previous), "left", "joined", sessionId),
+      this.write(sessionId, { role: "member", projectId }),
+      this.tell(bosses.get(projectId), "joined", "left", sessionId),
+    ]);
   }
 
   /** Ends whichever part this session has; every session keeps running. */
   async end(sessionId: string): Promise<void> {
+    this.assertEnabled();
     const { bosses, members } = this.relations();
-    const relation = this.deps.metadata.getMetadata(sessionId)?.projectBoss;
+    const { projectBoss: relation, projectBossPending: owed } =
+      this.deps.metadata.getMetadata(sessionId) ?? {};
     if (relation?.role === "boss") {
-      // Sessions it created are members only through it; keep them listed
-      // for the project's next boss.
-      await Promise.all(
-        [...members]
-          .filter(
-            ([id, projectId]) =>
-              projectId === relation.projectId &&
-              !this.deps.metadata.getMetadata(id)?.projectBoss,
-          )
-          .map(([id, projectId]) =>
-            this.write(id, { role: "member", projectId }),
-          ),
-      );
-      const neverStarted =
-        this.deps.metadata.getMetadata(sessionId)?.projectBossPending?.start;
-      await this.write(sessionId, null, neverStarted ? null : { ended: true });
+      const saved = Promise.all([
+        ...this.keepCreated(sessionId, relation.projectId),
+        this.write(
+          sessionId,
+          null,
+          owed?.start === "first" ? null : { ended: true },
+        ),
+      ]);
+      const start = this.starts.get(sessionId);
+      if (start) this.deps.cancel(sessionId, start);
+      await saved;
       return;
     }
     const projectId = members.get(sessionId);
@@ -248,18 +315,62 @@ export class ProjectBossService {
     const boss = bosses.get(projectId);
     const createdByBoss =
       boss !== undefined && this.deps.createdSessions(boss).includes(sessionId);
-    await this.write(
-      sessionId,
-      createdByBoss ? { role: "removed", projectId } : null,
-    );
-    await this.tell(boss, "left", "joined", sessionId);
+    await Promise.all([
+      this.write(
+        sessionId,
+        createdByBoss ? { role: "removed", projectId } : null,
+      ),
+      this.tell(boss, "left", "joined", sessionId),
+    ]);
   }
 
   /** The boss lost its instructions; send them again with its next message. */
   compacted(sessionId: string): void {
-    const metadata = this.deps.metadata.getMetadata(sessionId);
-    if (metadata?.projectBoss?.role !== "boss") return;
-    void this.writePending(sessionId, { start: true });
+    if (!this.isBoss(sessionId)) return;
+    const owed = this.deps.metadata.getMetadata(sessionId)?.projectBossPending;
+    if (!owed?.start) void this.writePending(sessionId, { start: "again" });
+  }
+
+  /** Owes the note again when the message that carried it is never sent. */
+  inputDropped(sessionId: string, text: string): void {
+    const notes = this.sent.get(sessionId) ?? [];
+    for (const dropped of notes.filter(({ note }) => text.includes(note))) {
+      notes.splice(notes.indexOf(dropped), 1);
+      const owed =
+        this.deps.metadata.getMetadata(sessionId)?.projectBossPending ?? {};
+      void this.writePending(
+        sessionId,
+        this.combine(sessionId, dropped.pending, owed),
+      );
+    }
+  }
+
+  /** What is owed when `earlier` was never heard and `later` came after. */
+  private combine(
+    sessionId: string,
+    earlier: ProjectBossPending,
+    later: ProjectBossPending,
+  ): ProjectBossPending | null {
+    if (this.isBoss(sessionId)) {
+      if (earlier.start) return { start: earlier.start };
+      if (later.start) return { start: earlier.ended ? "again" : later.start };
+    } else if (earlier.start) {
+      // Never told it was boss, so there is nothing to take back.
+      return earlier.start === "first" ? null : { ended: true };
+    }
+    const without = (list: string[] = [], other: string[] = []) =>
+      list.filter((id) => !other.includes(id));
+    return {
+      ended: earlier.ended ?? later.ended,
+      joined: [
+        ...without(earlier.joined, later.left),
+        ...without(later.joined, earlier.left),
+      ],
+      left: [
+        ...without(earlier.left, later.joined),
+        ...without(later.left, earlier.joined),
+      ],
+    };
   }
 
   /**
@@ -289,6 +400,10 @@ export class ProjectBossService {
     const note = pending && this.compose(sessionId, projectId, pending);
     if (!note) return text === message.text ? message : { ...message, text };
     void this.writePending(sessionId, null);
+    this.sent.set(sessionId, [
+      ...(this.sent.get(sessionId) ?? []).slice(1 - MAX_SENT_NOTES),
+      { note: wrapProjectBossNote(note, ""), pending },
+    ]);
     return { ...message, text: wrapProjectBossNote(note, text) };
   }
 

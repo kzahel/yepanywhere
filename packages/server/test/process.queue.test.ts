@@ -9,6 +9,55 @@ import {
 import type { SDKMessage, UrlProjectId } from "./process.test-support.js";
 
 describe("MessageQueue", () => {
+  it("reports prepared input the provider will never read", async () => {
+    const controlled = createControllableIterator();
+    const dropped: string[] = [];
+    let release!: () => void;
+    const changing = new Promise<void>((done) => {
+      release = done;
+    });
+    const process = new Process(controlled.iterator, {
+      projectPath: "/test",
+      projectId: "proj-1" as UrlProjectId,
+      sessionId: "receiver",
+      provider: "claude",
+      queue: new MessageQueue(),
+      prepareInputFn: (_id, message) => ({
+        ...message,
+        text: `note: ${message.text}`,
+      }),
+      inputDroppedFn: (_id, { text }) => dropped.push(text),
+      setModelFn: () => changing,
+      setEffortFn: async () => {},
+    });
+    try {
+      process.queueMessage({ text: "a", tempId: "a" });
+      expect(process.cancelUnconfirmedSteerMessage("a")).toBe(true);
+      expect(dropped).toEqual(["note: a"]);
+
+      const change = process.setModelAndEffort({
+        model: "m",
+        requestedModel: "m",
+      });
+      for (const tempId of ["b", "c"])
+        process.deferMessage({
+          text: tempId,
+          tempId,
+          metadata: { deliveryIntent: "patient" },
+        });
+      expect(process.steerPatientDeferredMessagesThrough("c").success).toBe(
+        false,
+      );
+      expect(dropped).toEqual(["note: a", "note: b", "note: c"]);
+      release();
+      await change;
+    } finally {
+      release();
+      controlled.finish();
+      await process.abort();
+    }
+  });
+
   it("settles a pending iterator return without another queued message", async () => {
     const queue = new MessageQueue();
     const iterator = queue.generator();

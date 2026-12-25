@@ -7,7 +7,9 @@ import {
 } from "../../lib/sessionInteractionOrder";
 import {
   createClientSummaryHostSourceKey,
+  reportGlobalSessionsCollectionSnapshot,
   setCurrentClientSummarySourceKey,
+  useCategorizedSessionRecords,
 } from "../../lib/clientSummaryStore";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import type { SessionCollectionRecord } from "../../lib/clientSummaryCollections";
@@ -252,4 +254,39 @@ describe("sidebar named sections", () => {
     expect(result.current.starred.map((row) => row.id)).toEqual(["worker"]);
     expect(result.current.categories).toEqual([]);
   });
+});
+
+it("keeps a boss from the categorized feed, however old it is", () => {
+  const source = createClientSummaryHostSourceKey("order-old-boss");
+  setCurrentClientSummarySourceKey(source);
+  const query = { scope: "global-sessions" as const, categorized: true };
+  const old = "2026-01-01T00:00:00Z";
+  reportGlobalSessionsCollectionSnapshot(source, {
+    query,
+    sessions: [
+      {
+        id: "old-boss",
+        projectId: "p",
+        projectName: "p",
+        title: "Old boss",
+        createdAt: old,
+        updatedAt: old,
+        provider: "claude",
+        messageCount: 1,
+        isProjectBoss: true,
+      } as never,
+    ],
+    hasMore: false,
+  });
+  const bossIds = new Set(["old-boss"]);
+  const { result } = renderHook(() =>
+    useSidebarSessionOrder(
+      [],
+      [],
+      useCategorizedSessionRecords(query),
+      true,
+      bossIds,
+    ),
+  );
+  expect(result.current.bosses.map(({ id }) => id)).toEqual(["old-boss"]);
 });

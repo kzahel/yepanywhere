@@ -516,6 +516,8 @@ export interface ProcessConstructorOptions extends ProcessOptions {
     message: UserMessage,
     commands: readonly SlashCommand[] | null | undefined,
   ) => UserMessage;
+  /** A prepared message was refused or cancelled before the provider. */
+  inputDroppedFn?: (sessionId: string, message: UserMessage) => void;
   onCommandsObserved?: (
     sessionId: string,
     commands: SlashCommand[],
@@ -693,6 +695,7 @@ export class Process {
   /** How the user last chose to send while a turn was running. */
   private _lastBusySendAction: BusyComposerDefaultAction | undefined;
   private prepareInputFn: ProcessConstructorOptions["prepareInputFn"];
+  private inputDroppedFn: ProcessConstructorOptions["inputDroppedFn"];
   private appendConversationContextFn: ProcessConstructorOptions["appendConversationContextFn"];
   private readonly mcpAppRequestFn: ProcessConstructorOptions["mcpAppRequestFn"];
 
@@ -904,6 +907,7 @@ export class Process {
     this.steerFn = options.steerFn ?? null;
     this.steerUsesMessageQueue = options.steerUsesMessageQueue ?? false;
     this.prepareInputFn = options.prepareInputFn;
+    this.inputDroppedFn = options.inputDroppedFn;
     this.appendConversationContextFn = options.appendConversationContextFn;
     this.mcpAppRequestFn = options.mcpAppRequestFn;
     this.supportedModelsFn = options.supportedModelsFn ?? null;
@@ -3354,12 +3358,11 @@ export class Process {
     position?: number;
     error?: string;
   } {
-    const inputError = this.inputRejectionError();
+    const inputError =
+      this.inputRejectionError() ?? this.configurationHold.reason;
     if (inputError) {
+      this.inputDroppedFn?.(this._sessionId, providerMessage);
       return { success: false, error: inputError };
-    }
-    if (this.configurationHold.reason) {
-      return { success: false, error: this.configurationHold.reason };
     }
 
     const messageWithUuid = providerInput(providerMessage, this.permissionMode);
@@ -3946,6 +3949,8 @@ export class Process {
   cancelUnconfirmedSteerMessage(tempId: string): boolean {
     const removed = this.messageQueue.removeByTempId(tempId);
     if (!removed.length) return false;
+    for (const message of removed)
+      this.inputDroppedFn?.(this._sessionId, message);
     for (const id of removed.flatMap(apiInputIds)) {
       this.acceptedApiInputs.delete(id);
       for (const listener of Array.from(this.apiInputCancelled)) {
@@ -5816,10 +5821,12 @@ export class Process {
 
     let steered = 0;
     let error: string | undefined;
-    for (const turn of turns) {
+    for (const [index, turn] of turns.entries()) {
       const result = this.queuePreparedMessage(turn.providerTurn);
       if (!result.success) {
         error = result.error;
+        for (const { providerTurn } of turns.slice(index + 1))
+          this.inputDroppedFn?.(this._sessionId, providerTurn);
         break;
       }
       const sentEntries = new Set(turn.entries);

@@ -25,14 +25,16 @@ See also:
 - **One boss per project, one boss per session.** Making a second is refused;
   the user stops the first one. Archiving a boss frees the place, and making a
   new one clears the archived session's part so restoring it cannot leave two.
+  The sessions the former boss created stay on the project's roster.
 - **The roster belongs to the project.** It holds the sessions the user added
   and the sessions the boss created through the API. It can have members while
   the project has no boss, and the next boss gets them. A member may run in
   another project. Archived sessions are not listed.
 - **Relations are not authority.** The boss reaches other sessions only through
   the API access it already has. Approvals stay with the user.
-- **Superuser only.** The routes are not in the limited-user policy, and a
-  message a limited user sent never starts a boss.
+- **Superuser only.** The routes are not in the limited-user policy, a limited
+  user's activity stream carries no change of a relation, since a boss can be in
+  a project hidden from them, and a message they sent never starts a boss.
 - **Ending a part leaves every session running.** Removing a session the boss
   created keeps its `created_session` fact and records only that it is off the
   roster.
@@ -49,7 +51,10 @@ be installed.
   Opposite changes made before then cancel out.
 - Making a session boss from its menu is the exception: it sends that session a
   short message right away, queued if it is working, so the prompt goes too. If
-  that message cannot be delivered the prompt stays owed.
+  that message cannot be delivered the prompt stays owed. Stopping the boss
+  before it reads that message takes the message back.
+- A note put on a message that is then cancelled or refused before the provider
+  reads it is owed again.
 - After a compaction the boss prompt and the current roster are owed again.
 - The block is not added to hidden or automatic messages, to messages sent
   through the API (whose receipts promise exact text), or to a message that
@@ -57,8 +62,10 @@ be installed.
 - An edited prompt without `{{sessions}}` still gets the list after it.
 
 A session's first message `/boss <prompt>` (or the same typed later) makes it
-the boss and sends `<prompt>`. A provider command named `boss` wins, and in a
-project that has another boss the text is sent as typed.
+the boss and sends `<prompt>`. In a project that has another boss the text is
+sent as typed. A provider's own `boss` command wins once the provider has
+reported its commands; a session's first message goes out before that, so there
+`/boss` is always YA's.
 
 ## Where the user does it
 

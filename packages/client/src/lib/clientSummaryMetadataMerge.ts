@@ -185,6 +185,7 @@ export function withMetadataFields(
     isArchived?: boolean;
     isStarred?: boolean;
     sidebarCategory?: string | null;
+    isProjectBoss?: boolean;
     createdByUser?: string;
     apiClient?: string;
     autoResumeDisabled?: boolean;
@@ -227,6 +228,12 @@ export function withMetadataFields(
       : {}),
     ...(canApplyObservedField(record.isStarred, fields.isStarred, isFresh)
       ? { isStarred: fields.isStarred }
+      : {}),
+    // Recorded only once it matters, so ordinary rows stay as they were.
+    ...(fields.isProjectBoss !== undefined &&
+    isFresh &&
+    fields.isProjectBoss !== Boolean(record.isProjectBoss)
+      ? { isProjectBoss: fields.isProjectBoss || undefined }
       : {}),
     ...(fields.sidebarCategory === null
       ? isFresh

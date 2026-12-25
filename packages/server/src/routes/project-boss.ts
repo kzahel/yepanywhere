@@ -45,7 +45,11 @@ export function createProjectBossRoutes(bosses: ProjectBossService): Hono {
   });
 
   routes.delete("/sessions/:sessionId/project-boss", async (c) => {
-    await bosses.end(c.req.param("sessionId"));
+    try {
+      await bosses.end(c.req.param("sessionId"));
+    } catch (error) {
+      return refused(c, error);
+    }
     return c.json(await bosses.roster());
   });
 

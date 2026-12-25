@@ -23,6 +23,7 @@ let metadata: SessionMetadataService;
 let settings: ProjectBossSettings;
 let created: Record<string, string[]>;
 let delivered: Array<{ sessionId: string; message: UserMessage }>;
+let cancelled: string[];
 let bosses: ProjectBossService;
 
 const projectOf = (sessionId: string) =>
@@ -42,6 +43,9 @@ function connect(): ProjectBossService {
     deliver: async (sessionId, message) => {
       delivered.push({ sessionId, message });
       return { accepted: true };
+    },
+    cancel: (_sessionId, tempId) => {
+      cancelled.push(tempId);
     },
   });
 }
@@ -67,6 +71,7 @@ beforeEach(async () => {
   settings = { enabled: true };
   created = {};
   delivered = [];
+  cancelled = [];
   bosses = connect();
 });
 
@@ -224,4 +229,93 @@ it("does nothing while turned off", async () => {
     members: [],
   });
   await expect(bosses.makeBoss("b")).rejects.toMatchObject({ status: 403 });
+});
+
+it("owes a note again when the message that carried it is never sent", async () => {
+  await bosses.makeBoss("boss");
+  bosses.inputDropped("boss", send("boss", "never mind"));
+  expect(send("boss", "hello")).toContain("You are the boss session");
+
+  await bosses.addMember("a", project);
+  await bosses.addMember("b", project);
+  const dropped = send("boss", "never mind");
+  await bosses.end("b");
+  await bosses.addMember("c", project);
+  bosses.inputDropped("boss", dropped);
+  const { note } = splitProjectBossNote(send("boss", "hello"));
+  expect(note).toContain("session a");
+  expect(note).toContain("session c");
+  // It never heard that b joined, so its leaving is not news either.
+  expect(note).not.toContain("session b");
+  expect(send("boss", "hello")).toBe("hello");
+});
+
+it("starts a boss once, and takes back a start it has not read", async () => {
+  await Promise.all([bosses.makeBoss("boss"), bosses.makeBoss("boss")]);
+  expect(delivered).toHaveLength(1);
+  const start = send("boss", delivered[0]!.message.text);
+  await bosses.end("boss");
+  expect(cancelled).toEqual([delivered[0]!.message.tempId]);
+  bosses.inputDropped("boss", start);
+  expect(send("boss", "hello")).toBe("hello");
+});
+
+it("tells only the last of two bosses asked for the same session", async () => {
+  const third = toUrlProjectId("/work/third");
+  await bosses.makeBoss("boss");
+  await bosses.makeBoss("lib-boss");
+  await bosses.addMember("a", third);
+  send("boss", "hi");
+  send("lib-boss", "hi");
+  await Promise.all([
+    bosses.addMember("a", project),
+    bosses.addMember("a", other),
+  ]);
+  expect(send("boss", "ok")).toBe("ok");
+  expect(send("lib-boss", "ok")).toContain("session a");
+});
+
+it("keeps an archived boss's created sessions for the next boss", async () => {
+  created = { boss: ["worker", "second"] };
+  await bosses.makeBoss("boss");
+  await metadata.updateMetadata("boss", { archived: true });
+  await expect(bosses.makeBoss("boss")).rejects.toMatchObject({ status: 409 });
+  await bosses.makeBoss("second");
+  expect((await bosses.roster()).members.map((m) => m.sessionId)).toEqual([
+    "worker",
+  ]);
+  expect(send("second", "hi")).toContain("session worker");
+});
+
+it("still says it is over when stopped after a compaction", async () => {
+  await bosses.makeBoss("boss");
+  send("boss", "hi");
+  bosses.compacted("boss");
+  await bosses.end("boss");
+  expect(send("boss", "hi")).toContain("no longer the boss session");
+});
+
+it("refuses a change that was still being checked when it was turned off", async () => {
+  await bosses.makeBoss("boss");
+  await bosses.addMember("a", project);
+  const late = bosses.addMember("b", project);
+  settings = { enabled: false };
+  await expect(late).rejects.toMatchObject({ status: 403 });
+  await expect(bosses.end("a")).rejects.toMatchObject({ status: 403 });
+  expect(metadata.getMetadata("a")?.projectBoss).toBeDefined();
+});
+
+it("reads a note only where one is put", () => {
+  const typed = "An example:\n<ya-boss>\nsample\n</ya-boss>\n\nMore";
+  expect(splitProjectBossNote(typed)).toEqual({ text: typed });
+  const sent = "(45s ago)\n\n<ya-boss>\nnote\n</ya-boss>\n\nHi";
+  expect(splitProjectBossNote(sent)).toEqual({
+    note: "note",
+    text: "(45s ago)\n\nHi",
+  });
+  const joined = "One\n\n--------\n\n<ya-boss>\nnote\n</ya-boss>\n\nTwo";
+  expect(splitProjectBossNote(joined)).toEqual({
+    note: "note",
+    text: "One\n\n--------\n\nTwo",
+  });
 });

@@ -69,7 +69,8 @@ as the runtime skills directory.
   visibly and remains recoverable rather than becoming provider text.
 - `/boss [prompt]` makes the session its project's [boss](project-boss.md) when
   that setting is on. The server interprets it on the way to the provider, so it
-  also works as a first message; a native `/boss` wins.
+  also works as a first message, where it wins over a native `/boss` the provider
+  has not reported yet.
 - `/v` and `/view` are an immediate YA operation that opens a project file in
   the session viewer; [view-command](view-command.md) owns their resolution,
   completion, and yield to a provider command or skill of either name.

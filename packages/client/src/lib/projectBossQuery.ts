@@ -44,7 +44,14 @@ function accept(
 ): void {
   const current = rosters.get(sourceKey);
   if (current && current.observedAt > observedAt) return;
-  rosters.set(sourceKey, { roster, observedAt });
+  // An equal reply keeps the roster it had, so nothing renders for it.
+  const same =
+    current && JSON.stringify(current.roster) === JSON.stringify(roster);
+  rosters.set(sourceKey, {
+    roster: same ? current.roster : roster,
+    observedAt,
+  });
+  if (same) return;
   for (const listener of [...listeners]) listener();
 }
 
@@ -70,13 +77,15 @@ async function change(
   sessionId: string,
   init: { method: "PUT" | "DELETE"; body?: string },
 ): Promise<void> {
+  // Dated by its start, like a read: a late reply must not undo a newer one.
+  const startedAt = Date.now();
   const roster = await transportFor(sourceKey).fetch<ProjectBossRoster>(
     `/sessions/${encodeURIComponent(sessionId)}/project-boss`,
     init,
   );
   // A read that began before this change must not put the old roster back.
   invalidateClientQuery(sourceKey, PROJECT_BOSS_QUERY_KEY);
-  accept(sourceKey, roster, Date.now());
+  accept(sourceKey, roster, startedAt);
 }
 
 export const makeProjectBoss = (

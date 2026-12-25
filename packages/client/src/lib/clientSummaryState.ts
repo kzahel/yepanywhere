@@ -472,6 +472,8 @@ function snapshotRecord(
       isStarred: row.isStarred,
       // A list row is a whole row: no category here means none.
       sidebarCategory: row.sidebarCategory ?? null,
+      // Only `true` is sent, so an ordinary row clears one seen before.
+      isProjectBoss: row.isProjectBoss ?? false,
       createdByUser: row.createdByUser,
       apiClient: row.apiClient,
       clearloop: row.clearloop,
@@ -1082,6 +1084,10 @@ export function applySessionCollectionMetadataChanged(
       isArchived: event.archived,
       isStarred: event.starred,
       sidebarCategory: event.sidebarCategory,
+      isProjectBoss:
+        event.projectBoss === undefined
+          ? undefined
+          : event.projectBoss?.role === "boss",
       ...sessionRelationMetadataFields(event),
       creationProvenance: event.creationProvenance,
       clearloop: event.clearloop,

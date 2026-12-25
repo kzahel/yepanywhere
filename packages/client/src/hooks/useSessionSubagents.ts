@@ -49,8 +49,11 @@ export interface SessionSubagentsOptions {
   providerChildrenFromSession?: ProviderChildSessionSummary[];
   processState: AgentActivity | null | undefined;
   processId: ChildProcessId;
-  /** For a boss session, the sessions the user put under it. */
-  bossMembers?: readonly ProjectBossMember[];
+  /** For a boss session, its roster and what the user took off it. */
+  underBoss?: {
+    members: readonly ProjectBossMember[];
+    removed: ReadonlySet<string>;
+  };
   /** The session stream is open. */
   streamConnected: boolean;
   sessionLiveness: SessionLivenessSnapshot | null | undefined;
@@ -304,19 +307,19 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     enabled: canReadRelationships,
     creatorDirection: "outgoing",
   });
-  const { bossMembers } = options;
+  const { underBoss } = options;
   const relationships = useMemo(() => {
     const children: Map<string, CreatedSessionRelationship> = isLimited
       ? new Map()
       : relationshipChildren(page, sessionId);
-    for (const member of bossMembers ?? [])
+    for (const member of underBoss?.members ?? [])
       if (!children.has(member.sessionId) && member.sessionProjectId)
         children.set(member.sessionId, {
           projectId: member.sessionProjectId,
           title: member.title,
         });
     return children;
-  }, [bossMembers, isLimited, page, sessionId]);
+  }, [underBoss, isLimited, page, sessionId]);
   const relationshipIds = useMemo(
     () => new Set<string>(relationships.keys()),
     [relationships],
@@ -334,8 +337,10 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     }
     const recordsById = new Map(records.map((record) => [record.id, record]));
     const ids = new Set([...recordsById.keys(), ...relationshipIds]);
+    // A boss created these, but the user took them off its roster.
+    for (const id of underBoss?.removed ?? []) ids.delete(id);
     return { recordsById, ids };
-  }, [isLimited, records, relationshipIds]);
+  }, [isLimited, records, relationshipIds, underBoss]);
 
   // Follow provider-phase transitions only for this session's created children,
   // avoiding a full /processes refetch and sidebar snapshot churn.

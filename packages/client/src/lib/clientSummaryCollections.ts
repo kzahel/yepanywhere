@@ -68,6 +68,7 @@ export interface SessionCollectionRecord {
   isArchived?: boolean;
   isStarred?: boolean;
   sidebarCategory?: string;
+  isProjectBoss?: boolean;
   createdByUser?: string;
   apiClient?: string;
   autoResumeDisabled?: boolean;
@@ -107,16 +108,20 @@ export interface SessionCollectionRecord {
 }
 
 /**
- * Whether a session belongs to a named sidebar section (category, API client
- * or limited user), the membership of the server's categorized feed.
+ * Whether a session belongs to a named sidebar section (bosses, category, API
+ * client or limited user), the membership of the server's categorized feed.
  */
 export function isNamedSidebarRecord(record: {
+  isProjectBoss?: boolean;
   sidebarCategory?: string;
   apiClient?: string;
   createdByUser?: string;
 }): boolean {
   return Boolean(
-    record.sidebarCategory || record.apiClient || record.createdByUser,
+    record.isProjectBoss ||
+      record.sidebarCategory ||
+      record.apiClient ||
+      record.createdByUser,
   );
 }
 

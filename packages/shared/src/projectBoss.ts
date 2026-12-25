@@ -20,8 +20,11 @@ export interface ProjectBossMembership {
 
 /** What a session is told with its next message. */
 export interface ProjectBossPending {
-  /** Send the whole boss prompt and roster; supersedes the lists below. */
-  start?: true;
+  /**
+   * Send the whole boss prompt and roster; supersedes the lists below.
+   * `again` when the session was told before, so ending its part is news.
+   */
+  start?: "first" | "again";
   ended?: true;
   joined?: string[];
   left?: string[];
@@ -92,11 +95,18 @@ export interface ProjectBossRoster {
   bosses: ProjectBossEntry[];
   /** A project can keep members while it has no boss. */
   members: ProjectBossMember[];
+  /** Sessions a boss created that the user took off its roster. */
+  removed?: string[];
 }
 
 const OPEN = "<ya-boss>";
 const CLOSE = "</ya-boss>";
-const NOTE = /(?:^|\n)<ya-boss>\n([\s\S]*?)\n<\/ya-boss>\n*/;
+/**
+ * Only where YA puts one: at the start of a message, or of one it joined to
+ * another, behind any time marker. The same tags elsewhere are typed text.
+ */
+const NOTE =
+  /(^|\n-{8}\n\n)((?:\([^\n]*\)\n\n|\[sent [^\]\n]+\]\n\n)*)<ya-boss>\n([\s\S]*?)\n<\/ya-boss>\n*/;
 
 /** Text YA adds ahead of a message, marked so it is never shown as typed. */
 export function wrapProjectBossNote(note: string, text: string): string {
@@ -111,9 +121,13 @@ export function splitProjectBossNote(text: string): {
 } {
   const match = text.includes(OPEN) ? NOTE.exec(text) : null;
   if (!match) return { text };
+  const [whole, join, markers, note] = match;
   return {
-    note: match[1],
+    note,
     text:
-      text.slice(0, match.index) + text.slice(match.index + match[0].length),
+      text.slice(0, match.index) +
+      join +
+      markers +
+      text.slice(match.index + whole.length),
   };
 }

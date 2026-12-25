@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -124,6 +124,10 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
         const install = new InstallService({ dataDir });
         await install.initialize();
         await install.recordSuccessfulProviders(["claude"]);
+        await writeFile(
+          join(dataDir, "onboarding.json"),
+          JSON.stringify({ complete: true }),
+        );
       },
     });
     const origin = server.baseUrl;
@@ -171,6 +175,39 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
         async () => (await request("GET", "/settings")).settings.projectBoss,
       )
       .toMatchObject({ enabled: true, launch: { provider: "claude" } });
+
+    // What is typed while an earlier save is on its way stays typed.
+    let answer!: () => void;
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    await page.route("**/api/settings", async (route) => {
+      if (route.request().method() === "PUT") await held;
+      await route.continue();
+    });
+    const joined = page.getByLabel("When you add sessions");
+    await joined.fill("New under you:");
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/settings") &&
+        response.request().method() === "PUT",
+    );
+    const prompts = page.locator("form").filter({ has: joined });
+    await prompts.getByRole("button", { name: "Save", exact: true }).click();
+    await joined.pressSequentially(" read");
+    answer();
+    await saved;
+    await joined.pressSequentially(" them");
+    await expect(joined).toHaveValue("New under you: read them");
+    await prompts.getByRole("button", { name: "Save", exact: true }).click();
+    await expect
+      .poll(
+        async () =>
+          (await request("GET", "/settings")).settings.projectBoss.prompts,
+      )
+      .toEqual({ joined: "New under you: read them" });
+    await page.unroute("**/api/settings");
+
     await capture(page, "settings", () =>
       page
         .getByText("New boss sessions start with", { exact: true })

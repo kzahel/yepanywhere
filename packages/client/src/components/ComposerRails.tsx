@@ -1,4 +1,5 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
+import { useMemo } from "react";
 import {
   type SessionSubagentsOptions,
   useSessionSubagents,
@@ -52,12 +53,20 @@ export function ComposerRails(props: ComposerRailsProps) {
 
 function SessionRails(props: ComposerRailsProps) {
   const { basePath, processId, processState, projectId } = props;
-  const { bosses, members } = useProjectBosses();
+  const { bosses, members, removed } = useProjectBosses();
   const isBoss = bosses.some(({ sessionId }) => sessionId === props.sessionId);
+  const underBoss = useMemo(
+    () =>
+      isBoss
+        ? {
+            members: members.filter((member) => member.projectId === projectId),
+            removed: new Set(removed),
+          }
+        : undefined,
+    [isBoss, members, projectId, removed],
+  );
   const { groups, runningChildren } = useSessionSubagents({
-    bossMembers: isBoss
-      ? members.filter((member) => member.projectId === projectId)
-      : undefined,
+    underBoss,
     basePath,
     processId,
     processState,
