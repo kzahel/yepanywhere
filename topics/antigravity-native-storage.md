@@ -104,10 +104,10 @@ Every record has `step_index`, `type`, `source`, `status` and `created_at`.
 | `type` | `source` | Other fields | Records | `step_type` in the database |
 | --- | --- | --- | ---: | ---: |
 | `USER_INPUT` | `USER_EXPLICIT` | `content` | 9 | 14 |
-| `PLANNER_RESPONSE` | `MODEL` | `model`, token counts, and any of `content`, `thinking`, `tool_calls`; an `ERROR` record adds `error` and (`agy` 1.6.1) integer `error_code` | 348 | 15 |
-| `GENERIC` | `MODEL` | `content`, optional `error`, `error_code` and integer `exit_code` (`agy` 1.5.30 writes `exit_code` between `status` and `created_at`) | 778 | 132 |
+| `PLANNER_RESPONSE` | `MODEL` | `model`, token counts, and any of `content`, `thinking`, `tool_calls`; since `agy` 1.6.4 string `response_id`; an `ERROR` record adds `error` and (`agy` 1.6.1) integer `error_code` | 348 | 15 |
+| `GENERIC` | `MODEL` | `content`, optional `error`, `error_code` and integer `exit_code` (`agy` 1.5.30 writes `exit_code` between `status` and `created_at`); `status` is `INVALID` for a call refused for its arguments | 778 | 132 |
 | `SYSTEM_MESSAGE` | `SYSTEM` | `content` | 133 | 101 |
-| `CHECKPOINT` | `SYSTEM` | `content`, token counts | 3 | 23 |
+| `CHECKPOINT` | `SYSTEM` | `content`, token counts, `response_id` (1.6.4) | 3 | 23 |
 | `ERROR_MESSAGE` | `SYSTEM` | `error`, sometimes `content` and `error_code` | 0 | 17 |
 
 The `step_type` column is inferred from equal counts and matching positions,
@@ -510,7 +510,13 @@ begins `{"step_index":<n>,` and it has:
 - a type, source, status, field or field type outside the table in
   [brain log](#brain-log): an explicit `null` is not an absent field
   (`tool_calls: null` is unreadable), and `truncated_fields` is
-  unreadable, so the shortened log is never projected;
+  unreadable, so the shortened log is never projected. The exception is a
+  field no type has whose value is a string, number, boolean or null: the
+  record is read without it, and the server log warns once per field. Both
+  fields `agy` has added so far were such values, and refusing them hid
+  replies (`error_code` in 1.6.1, `response_id` on every reply in 1.6.4).
+  A new list or object may be content, so it still makes the record
+  unreadable;
 - a wrapper outside the observed forms. A `USER_INPUT` is
   `<USER_REQUEST>\n…\n</USER_REQUEST>` followed by at most an
   `<ADDITIONAL_METADATA>` block and then a `<USER_SETTINGS_CHANGE>` block.

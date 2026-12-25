@@ -78,6 +78,8 @@ export type AntigravityLogWindow =
       last?: AntigravityLogBoundary;
       /** Steps of unreadable records shown in place of their content. */
       unreadable?: number[];
+      /** Fields YA does not know in the records read, as `TYPE.field`. */
+      newFields?: string[];
       /**
        * Strictly-increasing `[prevStep, nextStep]` pairs where consecutive
        * logged records on this page skip one or more step indexes (e.g., an
@@ -354,6 +356,9 @@ class WindowRead {
       ...shape,
       ...(projection.unreadable.length
         ? { unreadable: projection.unreadable }
+        : {}),
+      ...(projection.newFields.size
+        ? { newFields: [...projection.newFields] }
         : {}),
     };
   }

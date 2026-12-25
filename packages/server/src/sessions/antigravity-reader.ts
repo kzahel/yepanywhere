@@ -88,6 +88,18 @@ import type {
  */
 const MAX_PENDING_READS = 8;
 const readWarnings = new WarningThrottle();
+/** Fields already warned about: a handful per `agy` release at most. */
+const warnedNewFields = new Set<string>();
+
+function warnOfNewFields(conversationId: string, fields: string[] = []): void {
+  const unseen = fields.filter((field) => !warnedNewFields.has(field));
+  if (!unseen.length || warnedNewFields.size > 100) return;
+  for (const field of unseen) warnedNewFields.add(field);
+  getLogger().warn(
+    { conversationId, fields: unseen },
+    "Antigravity's log has fields YA does not know; their records are shown without them",
+  );
+}
 
 export class AntigravitySessionReader implements ISessionReader {
   /** Create a single reader or a merged reader across direct + routed stores. */
@@ -333,6 +345,7 @@ export class AntigravitySessionReader implements ISessionReader {
         { conversationId: id, steps: window.unreadable },
         "Antigravity log has unreadable records; shown in place",
       );
+    if (window.status === "known") warnOfNewFields(id, window.newFields);
     if (!ownerLive && window.status === "known") {
       window = await spliceAntigravityDbErrors({
         scope,

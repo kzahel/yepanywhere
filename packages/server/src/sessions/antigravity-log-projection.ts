@@ -95,6 +95,8 @@ export type AntigravityLogRecord = {
   createdAt: string;
   /** Shown from its first bytes only: too large to hold. */
   oversized?: true;
+  /** Fields YA does not know, holding plain values; not shown. */
+  newFields?: string[];
 } & (
   | {
       type: "USER_INPUT";
@@ -137,8 +139,14 @@ export type AntigravityLogRecord = {
 /**
  * `CANCELED` (`agy` 1.5.26): a call cut off when the turn stopped, such as
  * an `ask_question` nobody answered; its content is only "Step was canceled".
+ * `INVALID`: a call refused for its arguments, before it ran.
  */
-type AntigravityResultStatus = "DONE" | "ERROR" | "RUNNING" | "CANCELED";
+type AntigravityResultStatus =
+  | "DONE"
+  | "ERROR"
+  | "RUNNING"
+  | "CANCELED"
+  | "INVALID";
 
 type RecordType = AntigravityLogRecord["type"];
 interface Shape {
@@ -203,6 +211,7 @@ const SHAPES = new Map<string, Shape>([
         "tool_calls",
         "error",
         "error_code",
+        "response_id",
         ...TOKEN_KEYS,
       ],
     },
@@ -211,7 +220,7 @@ const SHAPES = new Map<string, Shape>([
     "GENERIC",
     {
       source: "MODEL",
-      statuses: ["DONE", "ERROR", "RUNNING", "CANCELED"],
+      statuses: ["DONE", "ERROR", "RUNNING", "CANCELED", "INVALID"],
       required: "content",
       keys: ["error", "error_code", "media", "exit_code"],
     },
@@ -226,7 +235,7 @@ const SHAPES = new Map<string, Shape>([
       source: "SYSTEM",
       statuses: ["DONE"],
       required: "content",
-      keys: TOKEN_KEYS,
+      keys: ["response_id", ...TOKEN_KEYS],
     },
   ],
   [
@@ -239,6 +248,12 @@ const SHAPES = new Map<string, Shape>([
     },
   ],
 ]);
+/** Every field some type has: on another type, it is not a new field. */
+const KNOWN_KEYS = new Set(
+  [...SHAPES.values()].flatMap(({ required, keys }) =>
+    required ? [required, ...keys] : keys,
+  ),
+);
 const STRING_KEYS = new Set(["model", "content", "thinking", "error"]);
 
 const SYSTEM_OPEN =
@@ -280,9 +295,11 @@ function describe(value: unknown): string {
 
 /**
  * One log line as a record, or the reason it is not one YA recognizes. A
- * key, source, status, field type or wrapper outside what was observed is a
- * reason, so a later `agy` that adds content makes the log unknown rather
- * than silently projecting less. Never throws.
+ * source, status, field type or wrapper outside what was observed is a
+ * reason, and so is a new field holding a list or an object, which may be
+ * content. A new field holding a plain value is reported in `newFields` and
+ * the record is read without it: refusing it hid every reply when `agy`
+ * 1.6.4 added `response_id`. Never throws.
  */
 export function parseAntigravityLogRecord(
   line: string,
@@ -330,14 +347,19 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
   const createdAt = field("created_at");
   if (typeof createdAt !== "string")
     return { unknown: `${at} has no created_at` };
+  const newFields: string[] = [];
   for (const key of Object.keys(raw)) {
+    const value = raw[key];
     if (
       !COMMON_KEYS.includes(key) &&
       key !== shape.required &&
       !shape.keys.includes(key)
-    )
-      return { unknown: `${at} has an unrecognized field ${describe(key)}` };
-    const value = raw[key];
+    ) {
+      if (KNOWN_KEYS.has(key) || (typeof value === "object" && value !== null))
+        return { unknown: `${at} has an unrecognized field ${describe(key)}` };
+      newFields.push(`${type}.${key.slice(0, 40)}`);
+      continue;
+    }
     if (
       (STRING_KEYS.has(key) && typeof value !== "string") ||
       (TOKEN_KEYS.includes(key) && typeof value !== "number") ||
@@ -350,7 +372,11 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
   }
   if (shape.required && typeof field(shape.required) !== "string")
     return { unknown: `${at} has no ${shape.required}` };
-  const base = { step, createdAt };
+  const base = {
+    step,
+    createdAt,
+    ...(newFields.length ? { newFields } : {}),
+  };
   const text = (key: string) => field(key) as string | undefined;
   switch (type as RecordType) {
     case "USER_INPUT": {
@@ -668,6 +694,8 @@ export class AntigravityLogProjection {
   readonly messages: Message[] = [];
   /** Steps of the unreadable records this projection showed. */
   readonly unreadable: number[] = [];
+  /** Fields YA does not know in the records it read, as `TYPE.field`. */
+  readonly newFields = new Set<string>();
   records = 0;
   private previous?: number;
   private group?: OpenGroup;
@@ -785,6 +813,7 @@ export class AntigravityLogProjection {
 
   private take(record: AntigravityLogRecord, project: boolean): boolean {
     this.records++;
+    for (const field of record.newFields ?? []) this.newFields.add(field);
     const { step } = record;
     if (this.previous !== undefined && step <= this.previous)
       return this.fail(`step_index ${step} follows ${this.previous}`);
@@ -833,6 +862,7 @@ export class AntigravityLogProjection {
         const isError =
           record.type === "UNREADABLE" ||
           record.status === "ERROR" ||
+          record.status === "INVALID" ||
           record.status === "CANCELED";
         const askQuestion = !isError ? owner.askQuestions?.[index] : undefined;
         const isCommand = owner.commandCalls?.[index] === true;

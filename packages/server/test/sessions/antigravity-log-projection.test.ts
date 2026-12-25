@@ -566,6 +566,21 @@ describe("Antigravity log projection", () => {
     },
   );
 
+  it("shows a call refused for its arguments as an error result", async () => {
+    const content = "Error invalid tool call: invalid arguments";
+    const projected = await project([
+      planner(0, calls("run_command")),
+      { ...result(1, "INVALID", { error: "invalid arguments" }), content },
+    ]);
+    expect(projected.status === "known" && projected.messages[1]).toMatchObject(
+      {
+        message: {
+          content: [{ type: "tool_result", content, is_error: true }],
+        },
+      },
+    );
+  });
+
   it("shows invalid or misplaced exit codes as unreadable records", async () => {
     const invalidCodes = ["1", 1.5, null, true, Number.MAX_SAFE_INTEGER + 1];
     const projected = await project([
@@ -717,6 +732,28 @@ describe("Antigravity log projection", () => {
       "step-0 user E",
       "step-1:tool-0:call call Read (interrupted)",
       "step-1:error error stream failed",
+    ]);
+  });
+
+  it("shows a record that gained a plain field, reporting a field it does not know", async () => {
+    const read = (extra: Record<string, unknown>) =>
+      parseAntigravityLogRecord(
+        JSON.stringify({ ...planner(1, { content: "REPLY" }), ...extra }),
+      );
+    // `agy` 1.6.4 puts `response_id` on every planner record.
+    expect(read({ response_id: "aB3" })).toEqual(read({}));
+    for (const value of ["x", 1, true, null])
+      expect(read({ later_field: value })).toEqual({
+        ...read({}),
+        newFields: ["PLANNER_RESPONSE.later_field"],
+      });
+    const projected = await project([
+      user(0, "A"),
+      { ...planner(1, { content: "REPLY" }), later_field: "x" },
+    ]);
+    expect(projected.status === "known" && shown(projected.messages)).toEqual([
+      "step-0 user A",
+      "step-1:text assistant REPLY",
     ]);
   });
 

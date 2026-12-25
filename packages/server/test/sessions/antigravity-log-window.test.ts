@@ -368,11 +368,11 @@ describe("Antigravity log windows", () => {
       result(2, "PAUSED"),
       // A head YA reads over a body it does not: observed from the head,
       // shown from the body, alike in every window.
-      { ...result(3, "DONE"), novel: 1 },
+      { ...result(3, "DONE"), novel: [1] },
       // A planner YA cannot read covers the results after it.
-      reply(4, "B", { ...call("read_file"), novel: 1 }),
+      reply(4, "B", { ...call("read_file"), novel: [1] }),
       result(5, "DONE"),
-      { ...prompt(6), novel: 1 },
+      { ...prompt(6), novel: [1] },
       reply(7, "C", call("run_command")),
       // A canceled call that had output: shown, as an error.
       result(8, "CANCELED", `Created At: ${at}\nPARTIAL`),
