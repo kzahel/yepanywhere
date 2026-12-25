@@ -81,44 +81,208 @@ function serializeProviderRetention(
   };
 }
 
-export function buildSessionLivenessSnapshot({
+/** The snapshot fields judged from process state, probe and retention. */
+interface DerivedLiveness {
+  derivedStatus: SessionLivenessDerivedStatus;
+  activeWorkKind: SessionActiveWorkKind;
+  /** The rule that decided, when it leaves a trace of its own. */
+  evidence?: string;
+  lastVerifiedProgressAt: Date | null;
+  lastVerifiedIdleAt?: Date;
+}
+
+interface LivenessFacts {
+  provider: ProviderName;
+  providerRetention: ProviderRetentionSnapshot | undefined;
+  processAlive: boolean | undefined;
+  lastProviderMessageAt: Date | null;
+  /** Age of the last provider message, else of the last state change. */
+  activeSilenceMs: number;
+  /** Status of the last probe, when it is recent and postdates this state. */
+  currentProbeStatus: SessionLivenessProbeStatus | undefined;
+  now: Date;
+  longSilenceThresholdMs: number;
+}
+
+function deriveIdleLiveness(
+  since: Date,
+  {
+    provider,
+    providerRetention,
+    lastProviderMessageAt,
+    currentProbeStatus,
+    now,
+    longSilenceThresholdMs,
+  }: LivenessFacts,
+): DerivedLiveness {
+  const detachedReply = providerRetention?.detachedReply;
+  if (detachedReply?.status === "progressing") {
+    const lastVerifiedProgressAt =
+      !lastProviderMessageAt || detachedReply.at > lastProviderMessageAt
+        ? detachedReply.at
+        : lastProviderMessageAt;
+    return {
+      derivedStatus:
+        now.getTime() - lastVerifiedProgressAt.getTime() <
+        longSilenceThresholdMs
+          ? "verified-progressing"
+          : "long-silent-unverified",
+      activeWorkKind: "agent-turn",
+      evidence: "provider-detached-reply",
+      lastVerifiedProgressAt,
+    };
+  }
+  if (detachedReply?.status === "unverified") {
+    return {
+      derivedStatus:
+        now.getTime() - detachedReply.at.getTime() < longSilenceThresholdMs
+          ? "recently-active-unverified"
+          : "long-silent-unverified",
+      activeWorkKind: "agent-turn",
+      evidence: "provider-detached-reply-unverified",
+      lastVerifiedProgressAt: lastProviderMessageAt,
+    };
+  }
+  if (providerRetention?.retained) {
+    return {
+      derivedStatus: "verified-waiting-provider",
+      activeWorkKind: "agent-turn",
+      lastVerifiedProgressAt:
+        providerRetention.lastUpdatedAt ?? lastProviderMessageAt,
+    };
+  }
+  if (currentProbeStatus === "active") {
+    return {
+      derivedStatus: "needs-attention",
+      activeWorkKind: "agent-turn",
+      evidence: "probe-active-while-idle",
+      lastVerifiedProgressAt: lastProviderMessageAt,
+    };
+  }
+  const settled =
+    provider === "antigravity"
+      ? (providerRetention?.lastUpdatedAt ?? detachedReply?.at)
+      : detachedReply?.at;
+  return {
+    derivedStatus: "verified-idle",
+    activeWorkKind: "none",
+    evidence: "idle-boundary",
+    lastVerifiedProgressAt: lastProviderMessageAt,
+    lastVerifiedIdleAt: settled && settled > since ? settled : since,
+  };
+}
+
+/** What a current probe says against a turn YA still counts as running. */
+function deriveProbeConflict({
+  currentProbeStatus,
+  lastProviderMessageAt,
+}: LivenessFacts): DerivedLiveness | undefined {
+  switch (currentProbeStatus) {
+    case "idle":
+      return {
+        derivedStatus: "needs-attention",
+        activeWorkKind: "agent-turn",
+        evidence: "probe-idle-while-in-turn",
+        lastVerifiedProgressAt: null,
+      };
+    case "waiting-input":
+      return {
+        derivedStatus: "needs-attention",
+        activeWorkKind: "waiting-input",
+        evidence: "probe-waiting-input",
+        lastVerifiedProgressAt: lastProviderMessageAt,
+      };
+    case "not-loaded":
+    case "system-error":
+    case "unavailable":
+    case "error":
+      return {
+        derivedStatus: "needs-attention",
+        activeWorkKind: "agent-turn",
+        evidence: "probe-unhealthy",
+        lastVerifiedProgressAt: lastProviderMessageAt,
+      };
+    default:
+      return undefined;
+  }
+}
+
+function deriveInTurnLiveness(facts: LivenessFacts): DerivedLiveness {
+  const { lastProviderMessageAt } = facts;
+  const inTurn = (
+    derivedStatus: SessionLivenessDerivedStatus,
+    evidence: string,
+  ): DerivedLiveness => ({
+    derivedStatus,
+    activeWorkKind: "agent-turn",
+    evidence,
+    lastVerifiedProgressAt: lastProviderMessageAt,
+  });
+  if (facts.processAlive === false) {
+    return inTurn("needs-attention", "active-process-dead");
+  }
+  const conflict = deriveProbeConflict(facts);
+  if (conflict) return conflict;
+  if (facts.activeSilenceMs < facts.longSilenceThresholdMs) {
+    return lastProviderMessageAt
+      ? inTurn("verified-progressing", "provider-message-recent")
+      : inTurn(
+          "recently-active-unverified",
+          "recent-state-change-no-provider-message",
+        );
+  }
+  if (facts.currentProbeStatus === "active") {
+    return inTurn("verified-waiting-provider", "provider-probe-active");
+  }
+  return inTurn(
+    "long-silent-unverified",
+    lastProviderMessageAt
+      ? "provider-message-stale"
+      : "no-provider-message-observed",
+  );
+}
+
+function deriveLiveness(
+  state: LivenessProcessState,
+  facts: LivenessFacts,
+): DerivedLiveness {
+  switch (state.type) {
+    case "idle":
+      return deriveIdleLiveness(state.since, facts);
+    case "in-turn":
+      return deriveInTurnLiveness(facts);
+    case "waiting-input":
+    case "terminated":
+      return {
+        derivedStatus: "needs-attention",
+        activeWorkKind: state.type,
+        evidence: state.type,
+        lastVerifiedProgressAt: facts.lastProviderMessageAt,
+      };
+    default:
+      return {
+        derivedStatus: "needs-attention",
+        activeWorkKind: "unknown",
+        evidence: "unknown-state",
+        lastVerifiedProgressAt: null,
+      };
+  }
+}
+
+/** Everything observed about the session, in the order readers list it. */
+function observedEvidence({
   provider,
   state,
-  startedAt,
-  lastStateChangeAt,
-  lastProviderMessageAt,
-  lastRawProviderEventAt = null,
-  lastRawProviderEventSource = null,
-  lastLivenessProbe,
   processAlive,
   providerRetention,
-  lastWakeReason = null,
-  queueDepth,
-  deferredQueueDepth,
-  now = new Date(),
-  longSilenceThresholdMs = DEFAULT_LONG_SILENCE_THRESHOLD_MS,
-}: BuildSessionLivenessSnapshotInput): SessionLivenessSnapshot {
+  lastLivenessProbe,
+  lastRawProviderEventAt,
+  lastRawProviderEventSource,
+  rawProviderEventIsRecent,
+}: BuildSessionLivenessSnapshotInput & {
+  rawProviderEventIsRecent: boolean;
+}): string[] {
   const evidence = [`state:${state.type}`, `provider:${provider}`];
-  const serializedProviderRetention =
-    serializeProviderRetention(providerRetention);
-  const silenceMs = elapsedMs(now, lastProviderMessageAt);
-  const activeSilenceAnchor =
-    lastProviderMessageAt ?? lastStateChangeAt ?? startedAt;
-  const activeSilenceMs = elapsedMs(now, activeSilenceAnchor) ?? 0;
-  const rawProviderEventAgeMs = elapsedMs(now, lastRawProviderEventAt);
-  let derivedStatus: SessionLivenessDerivedStatus;
-  let activeWorkKind: SessionActiveWorkKind;
-  let lastVerifiedProgressAt = lastProviderMessageAt;
-  let lastVerifiedIdleAt: Date | null = null;
-  const probeAppliesToCurrentState =
-    lastLivenessProbe !== null &&
-    lastLivenessProbe.checkedAt.getTime() >= lastStateChangeAt.getTime();
-  const probeAgeMs = lastLivenessProbe
-    ? elapsedMs(now, lastLivenessProbe.checkedAt)
-    : null;
-  const probeIsRecent =
-    probeAgeMs !== null && probeAgeMs <= longSilenceThresholdMs;
-
   if (processAlive !== undefined) {
     evidence.push(processAlive ? "process:alive" : "process:dead");
   }
@@ -147,162 +311,78 @@ export function buildSessionLivenessSnapshot({
     if (lastRawProviderEventSource) {
       evidence.push(`raw-provider-event-source:${lastRawProviderEventSource}`);
     }
-    if (
-      rawProviderEventAgeMs !== null &&
-      rawProviderEventAgeMs <= longSilenceThresholdMs
-    ) {
-      evidence.push("raw-provider-event-recent");
-    }
+    if (rawProviderEventIsRecent) evidence.push("raw-provider-event-recent");
   }
+  return evidence;
+}
 
-  switch (state.type) {
-    case "idle":
-      if (providerRetention?.detachedReply?.status === "progressing") {
-        activeWorkKind = "agent-turn";
-        const observed = providerRetention.detachedReply.at;
-        if (!lastVerifiedProgressAt || observed > lastVerifiedProgressAt)
-          lastVerifiedProgressAt = observed;
-        derivedStatus =
-          now.getTime() - lastVerifiedProgressAt.getTime() <
-          longSilenceThresholdMs
-            ? "verified-progressing"
-            : "long-silent-unverified";
-        evidence.push("provider-detached-reply");
-      } else if (providerRetention?.detachedReply?.status === "unverified") {
-        derivedStatus =
-          now.getTime() - providerRetention.detachedReply.at.getTime() <
-          longSilenceThresholdMs
-            ? "recently-active-unverified"
-            : "long-silent-unverified";
-        activeWorkKind = "agent-turn";
-        evidence.push("provider-detached-reply-unverified");
-      } else if (providerRetention?.retained) {
-        derivedStatus = "verified-waiting-provider";
-        activeWorkKind = "agent-turn";
-        lastVerifiedProgressAt =
-          providerRetention.lastUpdatedAt ?? lastProviderMessageAt;
-      } else if (
-        probeAppliesToCurrentState &&
-        probeIsRecent &&
-        lastLivenessProbe?.status === "active"
-      ) {
-        derivedStatus = "needs-attention";
-        activeWorkKind = "agent-turn";
-        evidence.push("probe-active-while-idle");
-      } else {
-        derivedStatus = "verified-idle";
-        activeWorkKind = "none";
-        const settled =
-          provider === "antigravity"
-            ? (providerRetention?.lastUpdatedAt ??
-              providerRetention?.detachedReply?.at)
-            : providerRetention?.detachedReply?.at;
-        lastVerifiedIdleAt =
-          settled && settled > state.since ? settled : state.since;
-        evidence.push("idle-boundary");
-      }
-      break;
-    case "waiting-input":
-      derivedStatus = "needs-attention";
-      activeWorkKind = "waiting-input";
-      evidence.push("waiting-input");
-      break;
-    case "terminated":
-      derivedStatus = "needs-attention";
-      activeWorkKind = "terminated";
-      evidence.push("terminated");
-      break;
-    case "in-turn":
-      activeWorkKind = "agent-turn";
-      if (processAlive === false) {
-        derivedStatus = "needs-attention";
-        evidence.push("active-process-dead");
-        break;
-      }
-      if (probeAppliesToCurrentState && probeIsRecent) {
-        if (lastLivenessProbe?.status === "idle") {
-          derivedStatus = "needs-attention";
-          evidence.push("probe-idle-while-in-turn");
-          lastVerifiedProgressAt = null;
-          break;
-        }
-        if (lastLivenessProbe?.status === "waiting-input") {
-          derivedStatus = "needs-attention";
-          activeWorkKind = "waiting-input";
-          evidence.push("probe-waiting-input");
-          break;
-        }
-        if (
-          lastLivenessProbe?.status === "not-loaded" ||
-          lastLivenessProbe?.status === "system-error" ||
-          lastLivenessProbe?.status === "unavailable" ||
-          lastLivenessProbe?.status === "error"
-        ) {
-          derivedStatus = "needs-attention";
-          evidence.push("probe-unhealthy");
-          break;
-        }
-      }
-      if (lastProviderMessageAt) {
-        if ((silenceMs ?? 0) >= longSilenceThresholdMs) {
-          if (
-            probeAppliesToCurrentState &&
-            probeIsRecent &&
-            lastLivenessProbe?.status === "active"
-          ) {
-            derivedStatus = "verified-waiting-provider";
-            evidence.push("provider-probe-active");
-          } else {
-            derivedStatus = "long-silent-unverified";
-            evidence.push("provider-message-stale");
-          }
-        } else {
-          derivedStatus = "verified-progressing";
-          evidence.push("provider-message-recent");
-        }
-      } else if (activeSilenceMs >= longSilenceThresholdMs) {
-        if (
-          probeAppliesToCurrentState &&
-          probeIsRecent &&
-          lastLivenessProbe?.status === "active"
-        ) {
-          derivedStatus = "verified-waiting-provider";
-          evidence.push("provider-probe-active");
-        } else {
-          derivedStatus = "long-silent-unverified";
-          evidence.push("no-provider-message-observed");
-        }
-      } else {
-        derivedStatus = "recently-active-unverified";
-        evidence.push("recent-state-change-no-provider-message");
-      }
-      break;
-    default:
-      derivedStatus = "needs-attention";
-      activeWorkKind = "unknown";
-      evidence.push("unknown-state");
-      lastVerifiedProgressAt = null;
-  }
+export function buildSessionLivenessSnapshot(
+  input: BuildSessionLivenessSnapshotInput,
+): SessionLivenessSnapshot {
+  const {
+    provider,
+    state,
+    startedAt,
+    lastStateChangeAt,
+    lastProviderMessageAt,
+    lastRawProviderEventAt = null,
+    lastRawProviderEventSource = null,
+    lastLivenessProbe,
+    processAlive,
+    providerRetention,
+    lastWakeReason = null,
+    queueDepth,
+    deferredQueueDepth,
+    now = new Date(),
+    longSilenceThresholdMs = DEFAULT_LONG_SILENCE_THRESHOLD_MS,
+  } = input;
+  const isRecent = (at: Date | null | undefined) => {
+    const ageMs = elapsedMs(now, at);
+    return ageMs !== null && ageMs <= longSilenceThresholdMs;
+  };
+  const serializedProviderRetention =
+    serializeProviderRetention(providerRetention);
+  const probeIsCurrent =
+    lastLivenessProbe !== null &&
+    lastLivenessProbe.checkedAt.getTime() >= lastStateChangeAt.getTime() &&
+    isRecent(lastLivenessProbe.checkedAt);
+  const derived = deriveLiveness(state, {
+    provider,
+    providerRetention,
+    processAlive,
+    lastProviderMessageAt,
+    activeSilenceMs:
+      elapsedMs(now, lastProviderMessageAt ?? lastStateChangeAt ?? startedAt) ??
+      0,
+    currentProbeStatus: probeIsCurrent ? lastLivenessProbe.status : undefined,
+    now,
+    longSilenceThresholdMs,
+  });
+  const evidence = observedEvidence({
+    ...input,
+    rawProviderEventIsRecent: isRecent(lastRawProviderEventAt),
+  });
+  if (derived.evidence) evidence.push(derived.evidence);
 
   return {
     checkedAt: now.toISOString(),
-    derivedStatus,
-    activeWorkKind,
+    derivedStatus: derived.derivedStatus,
+    activeWorkKind: derived.activeWorkKind,
     state: state.type,
     evidence,
     lastProviderMessageAt: isoOrNull(lastProviderMessageAt),
     lastRawProviderEventAt: isoOrNull(lastRawProviderEventAt),
     lastRawProviderEventSource,
     lastStateChangeAt: lastStateChangeAt.toISOString(),
-    lastVerifiedProgressAt: isoOrNull(lastVerifiedProgressAt),
-    lastVerifiedIdleAt: isoOrNull(lastVerifiedIdleAt),
+    lastVerifiedProgressAt: isoOrNull(derived.lastVerifiedProgressAt),
+    lastVerifiedIdleAt: isoOrNull(derived.lastVerifiedIdleAt),
     lastLivenessProbeAt: isoOrNull(lastLivenessProbe?.checkedAt),
     lastLivenessProbeStatus: lastLivenessProbe?.status ?? null,
     lastLivenessProbeSource: lastLivenessProbe?.source ?? null,
     ...(lastLivenessProbe?.detail
       ? { lastLivenessProbeDetail: lastLivenessProbe.detail }
       : {}),
-    silenceMs,
+    silenceMs: elapsedMs(now, lastProviderMessageAt),
     longSilenceThresholdMs,
     ...(processAlive !== undefined ? { processAlive } : {}),
     ...(serializedProviderRetention
