@@ -4,8 +4,21 @@ import {
   wrapProjectBossNote,
 } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import { parseUserPrompt } from "../parseUserPrompt";
+import { bossCompletion, parseUserPrompt } from "../parseUserPrompt";
 import { stripQueuedTurnMarkers } from "../queuedTurnMarkers";
+
+it("summarizes one worker completion without hiding other news", () => {
+  const task =
+    "- Parser (v2) (session a, claude, idle): Task complete just now — Passed";
+  expect(bossCompletion(task)).toEqual({ title: "Parser (v2)", step: false });
+  expect(
+    bossCompletion(task.replace("Task complete", "done (step)"))?.step,
+  ).toBe(true);
+  expect(
+    bossCompletion(task + "\n- UI (session b): needs approval"),
+  ).toBeUndefined();
+  expect(bossCompletion(task + "\n  async ask: Proceed?")).toBeUndefined();
+});
 
 describe("stripQueuedTurnMarkers", () => {
   it("strips a legacy leading time marker", () => {

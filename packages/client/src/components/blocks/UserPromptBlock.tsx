@@ -17,7 +17,11 @@ import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
 import type { SteerTiming } from "../../lib/steerPlacement";
 import type { UserPromptDeliveryState } from "../../lib/deliveryState";
-import { type UploadedFileInfo, getFilename } from "../../lib/parseUserPrompt";
+import {
+  type UploadedFileInfo,
+  getFilename,
+  bossCompletion,
+} from "../../lib/parseUserPrompt";
 import { parseTranscriptUserPrompt } from "../../lib/transcriptUserPrompt";
 import type { ContentBlock } from "../../types";
 import { AttachmentChip } from "../AttachmentChip";
@@ -130,9 +134,23 @@ function OpenedFilesMetadata({ files }: { files: string[] }) {
 function BossNote({ note }: { note?: string }) {
   const { t } = useI18n();
   if (!note) return null;
+  const completion = bossCompletion(note);
   return (
     <details className={styles.bossNote} data-boss-note>
-      <summary>{t("projectBossNote")}</summary>
+      <summary>
+        {completion ? (
+          <span className={styles.bossCompletion}>
+            <span>{completion.title}</span> ·{" "}
+            {t(
+              completion.step
+                ? "projectBossStepComplete"
+                : "projectBossTaskComplete",
+            )}
+          </span>
+        ) : (
+          t("projectBossNote")
+        )}
+      </summary>
       <div className={styles.bossNoteText}>{note}</div>
     </details>
   );

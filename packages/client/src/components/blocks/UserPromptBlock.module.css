@@ -200,7 +200,29 @@
 
 .bossNote > summary {
   width: fit-content;
+  max-width: 100%;
   cursor: pointer;
+}
+
+.bossNote > summary:has(.bossCompletion) {
+  width: auto;
+}
+
+.bossCompletion {
+  display: inline-flex;
+  vertical-align: middle;
+  gap: var(--space-1);
+  max-width: calc(100% - 2em);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  white-space: nowrap;
+}
+
+.bossCompletion > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
 }
 
 .bossNoteText {
