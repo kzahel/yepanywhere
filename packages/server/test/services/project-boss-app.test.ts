@@ -147,11 +147,19 @@ async function start(message: string): Promise<string> {
   return body.sessionId;
 }
 
-const enable = () =>
-  send(superuser, "PUT", "/settings", { projectBoss: { enabled: true } });
+const turnOff = () =>
+  send(superuser, "PUT", "/settings", { projectBoss: { enabled: false } });
+
+it("is on, and inert, before anyone uses it", async () => {
+  const session = await start("ordinary work");
+  const roster = await (await send(superuser, "GET", "/project-bosses")).json();
+  expect(roster).toMatchObject({ enabled: true, bosses: [], members: [] });
+  expect(received.find((r) => r.sessionId === session)?.text).toBe(
+    "ordinary work",
+  );
+});
 
 it("gives a session started with /boss its instructions and roster", async () => {
-  expect((await enable()).status).toBe(200);
   const worker = await start("fix the parser");
   const added = await send(
     superuser,
@@ -178,7 +186,6 @@ it("gives a session started with /boss its instructions and roster", async () =>
 });
 
 it("starts a running session as boss from its menu, and ends it", async () => {
-  await enable();
   const boss = await start("hello");
   const path = `/sessions/${boss}/project-boss`;
   expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
@@ -196,19 +203,18 @@ it("starts a running session as boss from its menu, and ends it", async () => {
 it("is refused to limited users, and while turned off", async () => {
   const session = await start("hello");
   const path = `/sessions/${session}/project-boss`;
-  expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
-    403,
-  );
-  await enable();
   expect((await send(limited, "GET", "/project-bosses")).status).toBe(403);
   expect((await send(limited, "PUT", path, { role: "boss" })).status).toBe(403);
   expect((await send(limited, "DELETE", path)).status).toBe(403);
+  await turnOff();
+  expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
+    403,
+  );
 });
 
 it.each(["the session stops being boss", "the feature is turned off"])(
   "takes a queued start back when %s",
   async (cause) => {
-    await enable();
     let release!: () => void;
     turnGate = new Promise<void>((done) => {
       release = done;
@@ -219,9 +225,7 @@ it.each(["the session stops being boss", "the feature is turned off"])(
       200,
     );
     const ended = cause.includes("feature")
-      ? await send(superuser, "PUT", "/settings", {
-          projectBoss: { enabled: false },
-        })
+      ? await turnOff()
       : await send(superuser, "DELETE", path);
     expect(ended.status).toBe(200);
     const process = instance.supervisor.getProcessForSession(session)!;

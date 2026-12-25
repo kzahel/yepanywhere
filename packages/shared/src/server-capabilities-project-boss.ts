@@ -9,7 +9,7 @@ export const projectBoss = {
   introducedIn: "0.15.2",
   advertisement: { kind: "version-implied" },
   description:
-    "Record one boss session per project and the sessions under it, send the boss its editable prompts, and store the default-off projectBoss setting and the short model names API launches accept.",
+    "Record one boss session per project and the sessions under it, send the boss its editable prompts, and store the projectBoss setting and the short model names API launches accept.",
   clientFallback:
     "Hide the boss menu entries, sidebar section, session bar, rail entry, settings section and short model names, and send no boss request.",
   serverContract: {

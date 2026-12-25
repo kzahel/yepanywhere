@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_INSTRUCTION_RESTORATION,
+  DEFAULT_PROJECT_BOSS_SETTINGS,
   parseInstructionRestorationSettings,
   parseSteeringModeSettings,
   type InstructionRestorationSettings,
@@ -388,6 +389,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   limitedUserInstructions: defaultLimitedUserInstructions(),
   providerHostAutoRollover: false,
   liveWorktreeMonitoringEnabled: defaultLiveWorktreeMonitoringEnabled(),
+  projectBoss: DEFAULT_PROJECT_BOSS_SETTINGS,
   sourceReviewSubmissionsEnabled: true,
   sourceReviewResponseTurns: DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS,
   hostProcessObservabilityEnabled: true,

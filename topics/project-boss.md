@@ -19,9 +19,11 @@ See also:
 
 ## Contract
 
-- **Off by default.** The shared `projectBoss` setting enables it. While it is
-  off no entry, bar or section appears, `/boss` is ordinary text, nothing is
-  added to any message, and changes are refused. Recorded relations are kept.
+- **On by default, and idle until used.** Nothing is recorded, sent or written
+  until the user makes a boss; until then only the menu entries and `/boss`
+  show it. The shared `projectBoss` setting turns it off. While it is off no
+  entry, bar or section appears, `/boss` is ordinary text, nothing is added to
+  any message, and changes are refused. Recorded relations are kept.
 - **One boss per project, one boss per session.** Making a second is refused;
   the user stops the first one. Archiving a boss frees the place, and making a
   new one clears the archived session's part so restoring it cannot leave two.

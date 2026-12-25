@@ -17,6 +17,7 @@ import {
   type PermissionMode,
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
   DEFAULT_PROJECT_BOSS_PROMPTS,
+  DEFAULT_PROJECT_BOSS_SETTINGS,
   MAX_PROJECT_BOSS_PROMPT_LENGTH,
   PROJECT_BOSS_PROMPT_KEYS,
   type ProjectBossSettings,
@@ -391,17 +392,18 @@ export function parseHostIdentity(
 /** Undefined clears the setting; null means the value is invalid. */
 /**
  * A write names only what it changes, so saves of different choices that
- * overlap keep each other's; null clears one.
+ * overlap keep each other's; null clears one. A null write restores the
+ * defaults; a null result means the value is invalid.
  */
 export function parseProjectBossSettings(
   raw: unknown,
   current?: ProjectBossSettings,
-): ProjectBossSettings | undefined | null {
-  if (raw === null) return undefined;
+): ProjectBossSettings | null {
+  if (raw === null) return DEFAULT_PROJECT_BOSS_SETTINGS;
   const changes = asRecord(raw);
   if (!changes) return null;
   const input: Record<string, unknown> = {
-    enabled: false,
+    ...DEFAULT_PROJECT_BOSS_SETTINGS,
     ...current,
     ...changes,
   };

@@ -50,6 +50,11 @@ export interface ProjectBossSettings {
   workers?: NewSessionDefaults;
 }
 
+/** On, because nothing happens until the user makes a boss. */
+export const DEFAULT_PROJECT_BOSS_SETTINGS: ProjectBossSettings = {
+  enabled: true,
+};
+
 /** Yep Anywhere's own message to a session made boss without one. */
 export const PROJECT_BOSS_START_TEXT = "Start as this project's boss session.";
 export const MAX_PROJECT_BOSS_PROMPT_LENGTH = 20_000;

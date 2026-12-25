@@ -167,7 +167,7 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.goto(`${origin}/settings/agent-context`);
     const enable = page.getByRole("switch", { name: "Boss sessions" });
     await enable.scrollIntoViewIfNeeded();
-    await enable.click();
+    await expect(enable).toBeChecked();
     for (const title of [
       "New boss sessions start with",
       "Sessions a boss starts",

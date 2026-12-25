@@ -2261,9 +2261,10 @@ describe("Settings Routes", () => {
           launch: { provider: "claude" },
         },
       ],
-      [null, undefined],
+      [null, { enabled: true }],
       // Only what changes is named; the rest keeps its value or default.
-      [{ prompts: {} }, { enabled: false }],
+      [{ prompts: {} }, { enabled: true }],
+      [{ enabled: false }, { enabled: false }],
       [{ enabled: "yes" }, null],
       [{ enabled: true, prompts: { start: 5 } }, null],
       [{ enabled: true, launch: { sandboxLevel: "home-write" } }, null],
