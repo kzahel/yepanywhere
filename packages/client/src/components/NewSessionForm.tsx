@@ -1,35 +1,16 @@
-import { NewSessionShortcutsHelp } from "./NewSessionShortcutsHelp";
-import actionStyles from "./ComposerActions.module.css";
 import { FileDropZone } from "./FileDropZone";
-import {
-  getSessionCreation,
-  settleSessionCreation,
-  pendingSessionCreationPrompt,
-} from "../lib/sessionCreation";
-import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import { DraftSyncNotice } from "./DraftSyncNotice";
-import { draftStorage } from "../lib/draftSyncStorage";
 import { useRendezCompose } from "../hooks/useRendezCompose";
 import { useComposerSpeechHandlers } from "../hooks/useComposerSpeechHandlers";
 import { useComposerSpeechState } from "../hooks/useComposerSpeechState";
 import { useComposerVoiceRef } from "../hooks/useComposerVoiceRef";
 import type { ProjectAppTarget } from "../api/projectApp";
-import {
-  ProjectStartPalette,
-  TemplateProjectForm,
-  templateChoiceKey,
-} from "./TemplateProjectForm";
-import type { TemplateCreationRequest } from "../api/projectTemplatesClient";
 import { ComposerRecents } from "./ComposerRecents";
 import { AudioMemoPanel } from "./AudioMemoPanel";
 import { PromptHistoryRail } from "./PromptHistoryRail";
 import { rememberComposerPrompt } from "../lib/composerHistory";
-import templateStyles from "./TemplateProjectForm.module.css";
-import { Button, ButtonBase } from "./ui/Button";
-import { useProjectTemplateChoices } from "../hooks/useProjectTemplateChoices";
+import { Button } from "./ui/Button";
 import {
-  fromUrlProjectId,
-  isUrlProjectId,
   SERVER_CAPABILITIES,
   serverHasCapability,
   DEFAULT_PROJECT_QUEUE_CTRL_ENTER_ENABLED,
@@ -37,10 +18,7 @@ import {
   type ThinkingOption,
 } from "@yep-anywhere/shared";
 import {
-  type ChangeEvent,
-  type ClipboardEvent,
   type KeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -49,7 +27,7 @@ import {
   useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import actionStyles from "./ComposerActions.module.css";
 import styles from "./NewSessionForm.module.css";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useToastContext } from "../contexts/ToastContext";
@@ -59,91 +37,66 @@ import { useBackgroundSessionCreation } from "../hooks/useBackgroundSessionCreat
 import { useProjectFileCompletion } from "../hooks/useProjectFileCompletion";
 import { ProjectFileCompletionMenu } from "./ProjectFileCompletionMenu";
 import { createNewSessionDraftKey } from "../hooks/useDrafts";
+import { useModelSettings } from "../hooks/useModelSettings";
 import {
-  getShowThinkingSetting,
-  useModelSettings,
-} from "../hooks/useModelSettings";
-import { useProjectQueues } from "../hooks/useProjectQueues";
+  useNewProjectPanel,
+  useNewProjectTarget,
+} from "../hooks/useNewProjectPanel";
+import { useNewSessionAudioMemo } from "../hooks/useNewSessionAudioMemo";
+import {
+  useNewSessionLaunchSeed,
+  useNewSessionPrefill,
+  useNewSessionTextareaAdoption,
+} from "../hooks/useNewSessionComposerSeed";
+import { useNewSessionFileIntake } from "../hooks/useNewSessionFileIntake";
+import { useNewSessionFullPane } from "../hooks/useNewSessionFullPane";
 import { useNewSessionOptions } from "../hooks/useNewSessionOptions";
+import { useNewSessionProjectChooser } from "../hooks/useNewSessionProjectChooser";
+import { useNewSessionProjectQueueItems } from "../hooks/useNewSessionProjectQueueItems";
+import { useNewSessionProjectResolver } from "../hooks/useNewSessionProjectResolver";
+import { useNewSessionProjectSearch } from "../hooks/useNewSessionProjectSearch";
+import {
+  useNewSessionSpeechDelivery,
+  useNewSessionSpeechDispatch,
+} from "../hooks/useNewSessionSpeechDelivery";
+import { useNewSessionSpeechMethod } from "../hooks/useNewSessionSpeechMethod";
 import {
   type NewSessionAcceptedCreation,
   type NewSessionLaunch,
-  type PendingNewSessionSpeechDeliveryIntent,
   queueNewSessionForProject,
   startNewSession,
 } from "../lib/newSessionStart";
-import { templateStartDisabledReason } from "../lib/newSessionStartDecisions";
-import { templateSessionSettings } from "../lib/templateSessionSettings";
-import { NewSessionOptionsPanel } from "./NewSessionOptionsPanel";
+import { handleNewSessionComposerKeyDown } from "../lib/newSessionComposerKeys";
 import {
-  getAttachmentUploadProfile,
-  useAttachmentUploadQuality,
-} from "../hooks/useAttachmentUploadQuality";
+  canQueueNewSession,
+  canStartNewSession,
+  newSessionManualSpeechPrefix,
+  newSessionQueueTitleKey,
+} from "../lib/newSessionDeliveryControls";
+import { getNewSessionLaunchControls } from "../lib/newSessionLaunchControls";
+import { getNewSessionProjectState } from "../lib/newSessionProjectState";
+import { NewProjectSection } from "./NewProjectSection";
+import {
+  NewSessionAttachControl,
+  NewSessionPendingFiles,
+} from "./NewSessionAttachments";
+import { NewSessionCreationRecovery } from "./NewSessionCreationRecovery";
+import { NewSessionDeliveryActions } from "./NewSessionDeliveryActions";
+import { NewSessionOptionsPanel } from "./NewSessionOptionsPanel";
+import { NewSessionProjectChooser } from "./NewSessionProjectChooser";
+import { NewSessionSpeechControl } from "./NewSessionSpeechControl";
+import { NewSessionTemplateProjectSlot } from "./NewSessionTemplateProjectSlot";
+import { useAttachmentUploadQuality } from "../hooks/useAttachmentUploadQuality";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useSpeechSourceRuntime } from "../hooks/useSpeechSourceRuntime";
 import { useSessionToolbarPresence } from "../hooks/useSessionToolbarPresence";
 import { useI18n } from "../i18n";
-import { formatFileSize } from "../lib/formatFileSize";
-import { takePrebootComposer } from "../lib/prebootComposer";
-import { UI_KEYS } from "../lib/storageKeys";
 import { launchLockFor, type LaunchLock } from "../lib/limitedLaunchLock";
 import { useComposerDraftAttachments } from "../hooks/useComposerDraftAttachments";
-import {
-  isComposerStagedAttachment,
-  sameAttachmentIds,
-  toPersistedStagedAttachmentRef,
-} from "../lib/sessionComposerAttachments";
-import { materializeComposerAttachmentsForSubmission } from "../lib/sessionComposerSubmission";
-import {
-  findProjectByInput,
-  matchesProjectQuery,
-  normalizeProjectInput,
-  PROJECT_SUGGESTION_COUNT,
-  projectDisplayPath,
-  QUICK_PROJECT_COUNT,
-  sortProjectsForChooser,
-} from "../lib/newSessionProjects";
-import {
-  isAnchoredPath,
-  newProjectBaseFor,
-  projectNameForEntry,
-  settlePathEntry,
-} from "../lib/newProjectPath";
-import { shouldShowProjectQueueAffordance } from "../lib/projectQueueVisibility";
-import {
-  useActiveProjectSessionIds,
-  useClientSummarySourceKey,
-} from "../lib/clientSummaryStore";
-import {
-  getClipboardFiles,
-  handleSpeechEscapeKey,
-  isComposerEnterSend,
-} from "../lib/composerKeys";
-import { hasComposerDraftContent } from "../lib/sessionComposerSubmission";
-import {
-  isFullPaneComposerShortcut,
-  resizeComposerTextarea,
-} from "../lib/composerTextarea";
-import {
-  consumeNewSessionPrefill,
-  consumeNewSessionPrefillToken,
-} from "../lib/newSessionPrefill";
-import {
-  canSpeechMethodStream,
-  getSpeechMethodCapabilities,
-  getSpeechMethods,
-  isBrowserNativeSpeechAvailable,
-  isSpeechMethodId,
-  resolveSpeechMethod,
-  type SpeechMethodId,
-} from "../lib/speechProviders/methods";
-import type {
-  SpeechSmartTurnSettings,
-  SpeechTranscriptionContext,
-} from "../lib/speechProviders/SpeechProvider";
+import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
+import type { SpeechTranscriptionContext } from "../lib/speechProviders/SpeechProvider";
 import {
   getSpeechInterimPreview,
-  getSpeechVisibleDraftText,
   textBeforeSpeechCursor,
 } from "../lib/speechRecognition";
 import { handleVoiceInputShortcutKeyDown } from "../lib/voiceInputShortcut";
@@ -152,22 +105,11 @@ import { useVersion } from "../hooks/useVersion";
 import { useSpeechCaptureSettings } from "../hooks/useSpeechCaptureSettings";
 import { useRecentSpeechAttribution } from "../hooks/useRecentSpeechAttribution";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
-import { isAbsoluteLikePath, shortenPath } from "../lib/text";
 import type { PermissionMode, Project } from "../types";
-import { AttachmentChip } from "./AttachmentChip";
-import { DeliveryGlyph } from "./DeliveryGlyph";
-import type { FilterOption } from "./FilterDropdown";
 import { FullPaneComposerToggle } from "./FullPaneComposerToggle";
 import { NewSessionProjectQueue } from "./NewSessionProjectQueue";
 import { SpeechDraftField } from "./SpeechDraftField";
-import { SpeechPrefixActionCue } from "./SpeechPrefixActionCue";
-import { SpeechControlMenu } from "./SpeechControlMenu";
-import { VoiceInputButton, type VoiceInputButtonRef } from "./VoiceInputButton";
-
-interface PendingNewSessionSpeechDelivery {
-  kind: PendingNewSessionSpeechDeliveryIntent;
-  visibleTextSnapshot: string;
-}
+import type { VoiceInputButtonRef } from "./VoiceInputButton";
 
 export interface NewSessionFormProps {
   /** Keep this project selected while retaining all launch options. */
@@ -212,9 +154,6 @@ export interface NewSessionFormProps {
   launch?: NewSessionLaunch;
 }
 
-/** The New project palette choice that starts from a plain folder. */
-const EMPTY_FOLDER_CHOICE = "empty-folder";
-
 export function NewSessionForm({
   fixedProject: fixedProjectProp = false,
   projectApp,
@@ -239,38 +178,11 @@ export function NewSessionForm({
   launch,
 }: NewSessionFormProps) {
   const { t } = useI18n();
-  // New project starts a folder YA has not seen, from the explicit panel or
-  // from an unmatched path typed into the project search
-  // (topics/project-names.md § New project).
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [newProjectEntry, setNewProjectEntry] = useState("");
-  const [newProjectChoice, setNewProjectChoice] =
-    useState<string>(EMPTY_FOLDER_CHOICE);
-  const [newProjectGitInit, setNewProjectGitInit] = useState(
-    () => localStorage.getItem(UI_KEYS.newProjectGitInit) !== "false",
-  );
-  const {
-    choices: templateChoices,
-    error: templateError,
-    emptyMessageKey,
-  } = useProjectTemplateChoices(newProjectOpen);
-  const [templateProjectBusy, setTemplateProjectBusy] = useState(false);
-  const handleTemplateBusyChange = useCallback((busy: boolean) => {
-    setTemplateProjectBusy(busy);
-    if (busy) setNewProjectOpen(true);
-  }, []);
-  const handleTemplateRecovered = useCallback(
-    (request: TemplateCreationRequest) => {
-      setNewProjectOpen(true);
-      setNewProjectEntry(request.path);
-      setNewProjectChoice(`${request.sourceId}/${request.templateId}`);
-    },
-    [],
-  );
+  const newProjectPanel = useNewProjectPanel();
+  const { templateChoices, templateProjectBusy } = newProjectPanel;
   const navigate = useNavigate();
   const basePath = useRemoteBasePath();
-  const { relayTransport, relayedServerSpeechAvailable } =
-    useSpeechSourceRuntime();
+  const speechSource = useSpeechSourceRuntime();
   const clientSummarySourceKey = useClientSummarySourceKey();
   const creationViewOwner = useRef({
     active: true,
@@ -299,35 +211,22 @@ export function NewSessionForm({
   const [acceptingText, setAcceptingText] = useState(false);
   const [acceptedCreation, setAcceptedCreation] =
     useState<NewSessionAcceptedCreation | null>(null);
-  const [fullPane, setFullPane] = useState(false);
-  const [fullPaneWide, setFullPaneWide] = useState(false);
-  const [fullPaneBaseWidth, setFullPaneBaseWidth] = useState<number | null>(
-    null,
-  );
   const [attachmentQuality] = useAttachmentUploadQuality();
   const { visibility: toolbarVisibility } = useSessionToolbarPresence();
   const {
     speechState,
     interimTranscript,
     setInterimTranscript,
-    interimTranscriptRef,
     speechPending,
-    speechPendingRef,
     speechTransactionHasTextRef,
     speechTurnIdRef,
     speechInsertionRangeRef,
     activeSpeechTargetIdRef,
-    pendingSpeechFinalRef,
     pendingTextareaSelectionRef,
     clearPendingSpeechFinal,
     noteSpeechDraftEdit,
     restorePendingTextareaSelection,
   } = useComposerSpeechState();
-  const pendingSpeechDeliveryRef =
-    useRef<PendingNewSessionSpeechDelivery | null>(null);
-  const pendingSpeechDeliverySettledRef = useRef(false);
-  const dispatchingSettledSpeechDeliveryRef = useRef(false);
-  const runPendingSpeechDeliveryRef = useRef<() => void>(() => {});
   const { asrAttributionMs, speechMessagePrefix } = useSpeechCaptureSettings();
   const {
     active: speechAttributionActive,
@@ -335,48 +234,36 @@ export function NewSessionForm({
     isRecent: isRecentSpeechAttribution,
     consume: consumeSpeechAttribution,
   } = useRecentSpeechAttribution(asrAttributionMs);
-  const [isProjectChooserExpanded, setIsProjectChooserExpanded] =
-    useState(false);
-  const requestedProjectPath = useMemo(() => {
-    if (!projectId || !isUrlProjectId(projectId)) return "";
-    try {
-      const path = fromUrlProjectId(projectId);
-      return isAbsoluteLikePath(path) ? path : "";
-    } catch {
-      return "";
-    }
-  }, [projectId]);
-  const [projectInput, setProjectInput] = useState(
-    () => selectedProject?.path ?? requestedProjectPath,
-  );
+  const projectSearch = useNewSessionProjectSearch({
+    projectId,
+    selectedProject,
+    projects,
+    recentProjectIds,
+  });
+  const { projectInput, normalizedProjectInput } = projectSearch;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const projectChooserRef = useRef<HTMLDivElement>(null);
-  const projectInputRef = useRef<HTMLInputElement>(null);
-  const mainStackRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const voiceButtonRef = useRef<VoiceInputButtonRef>(null);
   const sharedVoiceRef = useComposerVoiceRef(voiceButtonRef, onVoiceControl);
-  const lastSyncedProjectIdRef = useRef<string | null>(null);
-  const hasSeededMessageRef = useRef(false);
-  const seedBaselineRef = useRef<string | null>(null);
-  const autoFocusRef = useRef(autoFocus);
-  // Only the page's own form stands in for the pre-boot composer; a launch
-  // (fork, handoff) composer is a different field.
-  const adoptsPrebootRef = useRef(!launch);
+  const newSessionSpeechDelivery = useNewSessionSpeechDelivery({
+    draftControls,
+    speechState,
+    voiceButtonRef,
+  });
+  const {
+    pendingSpeechDeliveryRef,
+    pendingSpeechDeliverySettledRef,
+    deferSpeechDelivery,
+  } = newSessionSpeechDelivery;
 
   // Thinking toggle state
+  const modelSettings = useModelSettings();
   const {
     effortLevel: legacyEffortLevel,
     thinkingMode: legacyThinkingMode,
     showThinking,
     setShowThinking,
-    voiceInputEnabled,
-    speechMethod,
-    hasStoredSpeechMethod,
-    setSpeechMethod,
-    speechSmartTurnSettings,
-    setSpeechSmartTurnSettings,
-  } = useModelSettings();
+  } = modelSettings;
 
   // Server version for voiceBackends advertisement
   const {
@@ -413,13 +300,6 @@ export function NewSessionForm({
     ? JSON.stringify([clientSummarySourceKey, principal.username])
     : null;
   const [recentUploadsOpen, setRecentUploadsOpen] = useState(false);
-  const [audioMemoOpen, setAudioMemoOpen] = useState(false);
-  // The committed audio memo: its file, and its upload or attachment.
-  const memoRef = useRef<{
-    file: File;
-    uploadId: string | null;
-    attachmentId: string | null;
-  } | null>(null);
   const attachGesture = useRef({ y: 0, swiped: false });
   const launchLock = useMemo<LaunchLock>(
     () => launchLockFor(principal),
@@ -491,249 +371,78 @@ export function NewSessionForm({
 
   // Toast for error messages
   const { showToast } = useToastContext();
-  const allowAttachments = launch?.allowAttachments ?? true;
-  const allowProjectQueue = launch?.allowProjectQueue ?? true;
-  const fixedProject = launch?.fixedProject ?? fixedProjectProp;
-  const composerMuted = launch?.composer === "muted";
-  const canCreateInBackground =
-    backgroundSessionCreation &&
-    !launch &&
-    !composerMuted &&
-    serverHasCapability(
-      versionInfo,
-      SERVER_CAPABILITIES.sessionCreationAdmission.name,
-    );
-  const showProviderAndModel = !(launch?.fixedProviderModel ?? false);
-  // A locked field is stated in the fixed-launch caption instead of offered.
-  const showProviderPicker = showProviderAndModel && !launchLock.provider;
-  const showModelPicker = showProviderAndModel && !launchLock.model;
-
-  // What the composer held on the first render: a restored draft arrives
-  // synchronously from storage, so anything beyond this was typed here.
-  if (seedBaselineRef.current === null) seedBaselineRef.current = message;
-
-  // A launch may resolve its seed asynchronously — the handoff draft is
-  // fetched — so wait for content rather than seeding an empty composer once
-  // and never again. A restored draft is the user's own earlier edit of this
-  // same launch, so it wins over re-seeding.
-  useLayoutEffect(() => {
-    if (!launch || hasSeededMessageRef.current) return;
-    if (!launch.initialMessage) return;
-    hasSeededMessageRef.current = true;
-    const baseline = seedBaselineRef.current ?? "";
-    if (!message) {
-      setMessage(launch.initialMessage);
-      return;
-    }
-    if (baseline) return;
-    // The composer is focused and typeable while the seed is still being
-    // fetched, so keys can land before it arrives. They belong after the
-    // seeded text rather than instead of it — dropping the seed because
-    // someone typed one character lost the whole handoff. They were written
-    // without seeing the seed, so they start their own paragraph.
-    const separator =
-      /\s$/.test(launch.initialMessage) || /^\s/.test(message) ? "" : "\n\n";
-    const combined = `${launch.initialMessage}${separator}${message}`;
-    pendingTextareaSelectionRef.current = {
-      value: combined,
-      restore: (textarea) => {
-        textarea.focus();
-        textarea.setSelectionRange(combined.length, combined.length);
-      },
-    };
-    setMessage(combined);
-  }, [launch, message, setMessage]);
-
-  const addPendingFiles = useCallback(
-    (
-      files: readonly File[],
-      onUploadStarted?: (uploadId: string, file: File) => void,
-    ) =>
-      uploadFiles(files, {
-        imageProfile: getAttachmentUploadProfile(
-          attachmentQuality,
-          selectedProviderInfo,
-          selectedModel,
-        ),
-        history: historyScope
-          ? {
-              scope: historyScope,
-              origin: {
-                projectId,
-                projectName: selectedProject?.name ?? projectInput,
-              },
-            }
-          : null,
-        onUploadStarted,
-      }),
-    [
-      uploadFiles,
-      attachmentQuality,
-      selectedProviderInfo,
-      selectedModel,
-      historyScope,
-      projectId,
-      selectedProject?.name,
-      projectInput,
-    ],
-  );
-
-  const consumedIncomingShareFilesRef = useRef<readonly File[] | null>(null);
-  useEffect(() => {
-    if (
-      !allowAttachments ||
-      !incomingShareFiles?.length ||
-      consumedIncomingShareFilesRef.current === incomingShareFiles
-    ) {
-      return;
-    }
-    consumedIncomingShareFilesRef.current = incomingShareFiles;
-    void addPendingFiles(incomingShareFiles);
-  }, [addPendingFiles, allowAttachments, incomingShareFiles]);
-
-  const resolvedPlaceholder = placeholder ?? t("newSessionPlaceholder");
-  const sortedProjects = useMemo(
-    () => sortProjectsForChooser(projects, recentProjectIds),
-    [projects, recentProjectIds],
-  );
-  const quickProjects = useMemo(
-    () => sortedProjects.slice(0, QUICK_PROJECT_COUNT),
-    [sortedProjects],
-  );
-  const normalizedProjectInput = normalizeProjectInput(projectInput);
-  const normalizedSelectedProjectPath = normalizeProjectInput(
-    projectDisplayPath(selectedProject) ?? requestedProjectPath,
-  );
-  const isProjectInputCommittedSelection =
-    Boolean(normalizedProjectInput) &&
-    Boolean(normalizedSelectedProjectPath) &&
-    normalizedProjectInput === normalizedSelectedProjectPath;
-  const activeProjectSearchQuery = isProjectInputCommittedSelection
-    ? ""
-    : normalizedProjectInput;
-  const exactProjectMatch = useMemo(
-    () => findProjectByInput(projects, activeProjectSearchQuery),
-    [activeProjectSearchQuery, projects],
-  );
-  const projectMatches = useMemo(() => {
-    if (!activeProjectSearchQuery) {
-      return sortedProjects;
-    }
-
-    return sortedProjects.filter((project) =>
-      matchesProjectQuery(project, activeProjectSearchQuery),
-    );
-  }, [activeProjectSearchQuery, sortedProjects]);
-  const projectSuggestions = useMemo(() => {
-    const source = activeProjectSearchQuery ? projectMatches : quickProjects;
-    return source.slice(0, PROJECT_SUGGESTION_COUNT);
-  }, [activeProjectSearchQuery, projectMatches, quickProjects]);
-  const projectSuggestionOptions = useMemo(
-    () =>
-      projectSuggestions.map((project) => (
-        <option key={project.id} value={projectDisplayPath(project)}>
-          {project.name}
-        </option>
-      )),
-    [projectSuggestions],
-  );
-  const hasCustomProjectPath =
-    Boolean(activeProjectSearchQuery) && exactProjectMatch === null;
-  // A typed name or relative path names a folder under the base, created on
-  // start if missing (topics/project-names.md § Paths from names).
-  const newProjectBase = newProjectBaseFor(principal);
-  // The New project panel replaces the selection with a project to start: it
-  // is open from its button, or shown for a typed path that matches nothing,
-  // in which case the search box is its path field.
-  const newProjectPanelShown =
-    !launch && !fixedProject && (newProjectOpen || hasCustomProjectPath);
-  const newProjectTypedEntry = newProjectOpen
-    ? newProjectEntry
-    : activeProjectSearchQuery;
-  const newProjectTarget = useMemo(
-    () =>
-      newProjectPanelShown && newProjectTypedEntry.trim()
-        ? settlePathEntry(newProjectTypedEntry, newProjectBase, projects)
-        : null,
-    [newProjectPanelShown, newProjectTypedEntry, newProjectBase, projects],
-  );
-  // What the settled path holds decides what Start can do there: a folder
-  // with content is added as it is, so it offers no starting point or Git
-  // choice. The last answer stands while the next path is checked, so typing
-  // does not flash the palette away and back.
-  const newProjectProbePath =
-    newProjectPanelShown &&
-    serverHasCapability(
-      versionInfo,
-      SERVER_CAPABILITIES.projectFolderState.name,
-    )
-      ? (newProjectTarget?.path ?? "")
-      : "";
-  const [newProjectFolder, setNewProjectFolder] = useState<
-    "missing" | "empty" | "contents" | "file" | null
-  >(null);
-  useEffect(() => {
-    if (!newProjectProbePath) {
-      setNewProjectFolder(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      api
-        .getProjectFolderState(newProjectProbePath)
-        .then((result) => {
-          if (!cancelled) setNewProjectFolder(result.state);
-        })
-        .catch(() => {
-          if (!cancelled) setNewProjectFolder(null);
-        });
-    }, 200);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [newProjectProbePath]);
-  const newProjectFolderState = newProjectProbePath ? newProjectFolder : null;
-  const newProjectOffersStart =
-    newProjectFolderState !== "contents" && newProjectFolderState !== "file";
-  const newProjectTemplates = templateChoices?.enabled
-    ? templateChoices.templates
-    : [];
-  const newProjectTemplate =
-    newProjectPanelShown && newProjectOffersStart
-      ? newProjectTemplates.find(
-          (template) => templateChoiceKey(template) === newProjectChoice,
-        )
-      : undefined;
-  // A template project is made by its own Create & prepare action, so the
-  // ordinary start waits while one is chosen.
-  const creatingTemplateProject = newProjectTemplate !== undefined;
-  const newProjectSubmission =
-    newProjectPanelShown && !newProjectTemplate && newProjectTarget?.path
-      ? newProjectTarget
-      : null;
-  const startActionKey = !newProjectSubmission
-    ? "newSessionStartAction"
-    : newProjectFolderState === "contents"
-      ? "newSessionAddAndStartAction"
-      : "newSessionCreateAndStartAction";
-  const projectCreationGitChoice = serverHasCapability(
+  const {
+    allowAttachments,
+    allowProjectQueue,
+    canCreateInBackground,
+    composerMuted,
+    fixedProject,
+    newProjectAvailable,
+    providerSlotFilled,
+    showModelPicker,
+    showProviderPicker,
+  } = getNewSessionLaunchControls({
+    backgroundSessionCreation,
+    fixedProjectProp,
+    launch,
+    launchLock,
+    showThinkingControls,
     versionInfo,
-    SERVER_CAPABILITIES.projectCreationGitChoice.name,
-  );
-  const newProjectInitializesGit =
-    !projectCreationGitChoice || newProjectGitInit;
-  const currentProjectSelection = exactProjectMatch ?? selectedProject ?? null;
-  const projectSnapshotPending =
-    currentProjectSelection !== null &&
-    unconfirmedProjectIds.includes(currentProjectSelection.id);
-  const projectQueueTargetProjectId =
-    !projectSnapshotPending &&
-    !newProjectPanelShown &&
-    normalizedProjectInput &&
-    currentProjectSelection
-      ? currentProjectSelection.id
-      : null;
+  });
+
+  useNewSessionLaunchSeed({
+    launch,
+    message,
+    setMessage,
+    pendingTextareaSelectionRef,
+  });
+
+  const {
+    addPendingFiles,
+    handleFileSelect,
+    handlePaste,
+    resolvePendingAttachmentsForSession,
+  } = useNewSessionFileIntake({
+    allowAttachments,
+    attachmentQuality,
+    attachmentsRef,
+    historyScope,
+    incomingShareFiles,
+    pendingUploadsRef,
+    projectId,
+    projectInput,
+    selectedModel,
+    selectedProject,
+    selectedProviderInfo,
+    sourceTransport,
+    t,
+    uploadFiles,
+  });
+  const resolvedPlaceholder = placeholder ?? t("newSessionPlaceholder");
+  const newProjectTarget = useNewProjectTarget({
+    panel: newProjectPanel,
+    search: projectSearch,
+    available: newProjectAvailable,
+    principal,
+    projects,
+    versionInfo,
+  });
+  const { creatingTemplateProject, newProjectPanelShown, startActionKey } =
+    newProjectTarget;
+  const projectState = getNewSessionProjectState({
+    exactProjectMatch: projectSearch.exactProjectMatch,
+    selectedProject,
+    unconfirmedProjectIds,
+    newProjectPanelShown,
+    normalizedProjectInput,
+    projectId,
+    principal,
+    principalResolved,
+    launchLock,
+    versionInfo,
+  });
+  const { canCreateDetached, projectPending, projectQueueTargetProjectId } =
+    projectState;
   const fileCompletion = useProjectFileCompletion({
     projectId: projectQueueTargetProjectId,
     text: message,
@@ -741,578 +450,68 @@ export function NewSessionForm({
     setText: setMessage,
     disabled: isStarting || composerMuted || !!interimTranscript,
   });
-  const projectQueueProjectIds = useMemo(
-    () => (projectQueueTargetProjectId ? [projectQueueTargetProjectId] : []),
-    [projectQueueTargetProjectId],
-  );
-  const projectQueues = useProjectQueues(projectQueueProjectIds);
-  const activeProjectSessionIds = useActiveProjectSessionIds(
-    projectQueueTargetProjectId,
-  );
-  const selectedProjectQueueItems = projectQueueTargetProjectId
-    ? (projectQueues.queuesByProject[projectQueueTargetProjectId] ?? [])
-    : [];
-  const projectQueueItemCount = selectedProjectQueueItems.length;
-  const projectQueueBlockingCount =
-    currentProjectSelection?.projectQueueBlockingCount ?? null;
-  const showProjectQueueAction = shouldShowProjectQueueAffordance({
-    projectId: projectQueueTargetProjectId,
-    activeProjectSessionIds,
-    projectQueueBlockingCount,
-    projectQueueItemCount,
-  });
-  // A named project whose record has not arrived yet is neither detached nor
-  // ready to start. The composer does not wait for it: typing starts at once,
-  // and starting waits for the project.
-  const projectPending =
-    !newProjectPanelShown &&
-    (projectSnapshotPending ||
-      (Boolean(projectId) && currentProjectSelection === null));
+  const { projectQueues, selectedProjectQueueItems, showProjectQueueAction } =
+    useNewSessionProjectQueueItems(projectState);
   // Until the first capability read settles, the form cannot tell a current
   // server from an older one: it would pick the retired legacy creation route
   // and skip a saved router preference. Starting waits for it like the project.
   const serverCapabilitiesPending = versionInfo === null && versionLoading;
-  const isDetachedProject =
-    !newProjectPanelShown &&
-    currentProjectSelection === null &&
-    !projectPending;
-  const canCreateDetached =
-    principalResolved &&
-    (!launchLock.limited ||
-      (principal.grants?.allowNoProjectSessions === true &&
-        serverHasCapability(
-          versionInfo,
-          SERVER_CAPABILITIES.limitedUserNoProjectSessions.name,
-        )));
-  // A project about to be started is what the summary names, not the
-  // selection the New project panel or a typed path replaced.
-  const projectSummaryTitle = newProjectPanelShown
-    ? (newProjectTarget && projectNameForEntry(newProjectTarget)) ||
-      t("templateNewProject")
-    : currentProjectSelection?.name ||
-      (projectPending
-        ? t("newSessionLoading")
-        : t("newSessionProjectDetached"));
-  const projectSummaryMeta = newProjectPanelShown
-    ? (newProjectTarget?.path ?? "")
-    : (projectDisplayPath(currentProjectSelection) ??
-      (projectPending ? "" : t("newSessionProjectDetachedHint")));
-  const displayedProjectSummaryMeta =
-    newProjectPanelShown || currentProjectSelection
-      ? shortenPath(projectSummaryMeta)
-      : projectSummaryMeta;
-  const handleProjectOptionSelect = useCallback(
-    (project: Project) => {
-      setProjectInput(projectDisplayPath(project));
-      lastSyncedProjectIdRef.current = project.id;
-      onProjectChange?.(project.id);
-      setNewProjectOpen(false);
-      setIsProjectChooserExpanded(false);
-    },
-    [onProjectChange],
-  );
+  const projectChooser = useNewSessionProjectChooser({
+    projectId,
+    selectedProject,
+    onProjectChange,
+    search: projectSearch,
+    panel: newProjectPanel,
+  });
+  const speechMethod = useNewSessionSpeechMethod({
+    hasBrowserXaiSttApiKey,
+    modelSettings,
+    speechSource,
+    versionInfo,
+  });
 
-  const handleDetachedProject = useCallback(() => {
-    setProjectInput("");
-    lastSyncedProjectIdRef.current = null;
-    onProjectChange?.(null);
-    setNewProjectOpen(false);
-    setIsProjectChooserExpanded(false);
-  }, [onProjectChange]);
-
-  const newProjectEntryRef = useRef<HTMLInputElement>(null);
-  // The button opens the panel to be typed into; a creation restored after a
-  // reload opens it without taking focus from the composer.
-  const focusNewProjectEntryRef = useRef(false);
-  useEffect(() => {
-    if (!newProjectOpen || !focusNewProjectEntryRef.current) return;
-    focusNewProjectEntryRef.current = false;
-    newProjectEntryRef.current?.focus();
-  }, [newProjectOpen]);
-  // Opening carries an unmatched typed path into the panel's own field and
-  // returns the search box to the selection it was replacing. Closing keeps
-  // the entry and choice for reopening.
-  const toggleNewProject = useCallback(() => {
-    if (newProjectOpen) {
-      setNewProjectOpen(false);
-      return;
-    }
-    if (hasCustomProjectPath) {
-      setNewProjectEntry(activeProjectSearchQuery);
-      setProjectInput(selectedProject?.path ?? "");
-    }
-    setIsProjectChooserExpanded(false);
-    focusNewProjectEntryRef.current = true;
-    setNewProjectOpen(true);
-  }, [
-    activeProjectSearchQuery,
-    hasCustomProjectPath,
-    newProjectOpen,
-    selectedProject?.path,
-  ]);
-
-  const projectPanelRows = useMemo(() => {
-    if (!isProjectChooserExpanded) return null;
-
-    const rows: ReactNode[] = canCreateDetached
-      ? [
-          <button
-            key="detached"
-            type="button"
-            className={`${styles.newSessionProjectOption} ${isDetachedProject ? styles.selected : ""}`}
-            data-new-session-project-option
-            data-selected={isDetachedProject || undefined}
-            onClick={handleDetachedProject}
-          >
-            <span
-              className={styles.newSessionProjectOptionName}
-              data-new-session-project-option-name
-            >
-              {t("newSessionProjectDetached")}
-            </span>
-            <span className={styles.newSessionProjectOptionPath}>
-              {t("newSessionProjectDetachedHint")}
-            </span>
-          </button>,
-        ]
-      : [];
-
-    if (projectsLoading) {
-      rows.push(
-        <div key="loading" className={styles.newSessionProjectEmpty}>
-          {t("newSessionLoading")}
-        </div>,
-      );
-      return rows;
-    }
-
-    // An unmatched typed path is offered as a new project below the list.
-    if (projectSuggestions.length === 0) {
-      if (!hasCustomProjectPath)
-        rows.push(
-          <div key="no-matches" className={styles.newSessionProjectEmpty}>
-            {t("newSessionProjectNoMatches")}
-          </div>,
-        );
-      return rows;
-    }
-
-    rows.push(
-      ...projectSuggestions.map((project) => (
-        <button
-          key={project.id}
-          type="button"
-          className={`${styles.newSessionProjectOption} ${currentProjectSelection?.id === project.id && !hasCustomProjectPath ? styles.selected : ""}`}
-          data-new-session-project-option
-          data-selected={
-            (currentProjectSelection?.id === project.id &&
-              !hasCustomProjectPath) ||
-            undefined
-          }
-          onClick={() => handleProjectOptionSelect(project)}
-          title={projectDisplayPath(project)}
-        >
-          <span
-            className={styles.newSessionProjectOptionName}
-            data-new-session-project-option-name
-          >
-            {project.name}
-          </span>
-          <span className={styles.newSessionProjectOptionPath}>
-            {shortenPath(projectDisplayPath(project))}
-          </span>
-        </button>
-      )),
-    );
-
-    return rows;
-  }, [
-    currentProjectSelection?.id,
-    canCreateDetached,
-    handleDetachedProject,
-    handleProjectOptionSelect,
-    hasCustomProjectPath,
-    isDetachedProject,
-    isProjectChooserExpanded,
-    projectSuggestions,
-    projectsLoading,
-    t,
-  ]);
-
-  // A layout effect, so the field is filled before any key can start the
-  // session: an empty field would start it detached.
-  useLayoutEffect(() => {
-    const nextProjectId = projectId ?? null;
-    if (lastSyncedProjectIdRef.current === nextProjectId) {
-      return;
-    }
-    // URL identity is display intent; only a server row authorizes launch.
-    if (nextProjectId && !selectedProject) {
-      setProjectInput((prev) => prev || requestedProjectPath);
-      return;
-    }
-
-    lastSyncedProjectIdRef.current = nextProjectId;
-    setProjectInput((prev) =>
-      !prev || prev === requestedProjectPath
-        ? (projectDisplayPath(selectedProject) ?? "")
-        : prev,
-    );
-  }, [projectId, requestedProjectPath, selectedProject]);
-
-  useEffect(() => {
-    if (!isProjectChooserExpanded) return;
-
-    const closeIfOutsideProjectChooser = (target: EventTarget | null) => {
-      if (!(target instanceof Node)) return;
-      const projectChooser = projectChooserRef.current;
-      if (projectChooser && !projectChooser.contains(target)) {
-        setIsProjectChooserExpanded(false);
-      }
-    };
-
-    const handlePointerDown = (event: PointerEvent) => {
-      closeIfOutsideProjectChooser(event.target);
-    };
-
-    const handleFocusIn = (event: FocusEvent) => {
-      closeIfOutsideProjectChooser(event.target);
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    document.addEventListener("focusin", handleFocusIn, true);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown, true);
-      document.removeEventListener("focusin", handleFocusIn, true);
-    };
-  }, [isProjectChooserExpanded]);
-
-  // Build STT backend options for the mic-attached speech menu.
-  const speechMethodOptions = useMemo((): FilterOption<SpeechMethodId>[] => {
-    const serverBackends = versionInfo?.voiceBackends ?? [];
-    return getSpeechMethods(serverBackends, undefined, {
-      directXaiAvailable: hasBrowserXaiSttApiKey,
-    }).map((method) => ({
-      value: method.id,
-      label: method.label,
-      description: method.description,
-      disabled: !method.clientSupported,
-    }));
-  }, [versionInfo?.voiceBackends, hasBrowserXaiSttApiKey]);
-  const selectedSpeechMethod = useMemo(
-    () =>
-      resolveSpeechMethod(
-        speechMethod,
-        versionInfo?.voiceBackends,
-        hasStoredSpeechMethod,
-        {
-          directXaiAvailable: hasBrowserXaiSttApiKey,
-          browserNativeAvailable: isBrowserNativeSpeechAvailable(),
-        },
-      ),
-    [
-      speechMethod,
-      versionInfo?.voiceBackends,
-      hasStoredSpeechMethod,
-      hasBrowserXaiSttApiKey,
-    ],
-  );
-
-  const handleSpeechMethodSelect = useCallback(
-    (selected: string[]) => {
-      const next = selected[0];
-      if (next && isSpeechMethodId(next)) {
-        setSpeechMethod(next);
-      }
-    },
-    [setSpeechMethod],
-  );
-  const showSpeechMethodSelector =
-    voiceInputEnabled && speechMethodOptions.length > 1;
-  const selectedSpeechMethodCapabilities =
-    selectedSpeechMethod === null
-      ? {}
-      : getSpeechMethodCapabilities(
-          selectedSpeechMethod,
-          versionInfo?.voiceBackendCapabilities,
-        );
-  const selectedSpeechCanStream =
-    selectedSpeechMethod !== null &&
-    canSpeechMethodStream({
-      methodId: selectedSpeechMethod,
-      serverCapabilities: versionInfo?.voiceBackendCapabilities,
-      relayTransport,
-      relayedServerSpeechAvailable,
-    });
-  const supportsSelectedSpeechSmartTurn =
-    selectedSpeechCanStream &&
-    selectedSpeechMethodCapabilities.smartTurn === true;
-  const activeSpeechSmartTurnSettings: SpeechSmartTurnSettings | undefined =
-    supportsSelectedSpeechSmartTurn ? speechSmartTurnSettings : undefined;
-
-  // Focus in the commit that creates the textarea rather than a passive
-  // effect after paint: this form is reached by a navigation whose point is
-  // that the user can type, so a key struck in that gap must not fall through
-  // to the page behind it. The caret goes after any seeded text.
-  //
-  // A tab opened on this page was already typeable before the app loaded
-  // (lib/prebootComposer), so the page's form takes over that text and caret
-  // in this same commit: nothing can be struck between the two fields. The
-  // saved draft was visible on the local path, so its edited value replaces
-  // that draft. Text typed before remote identity was known follows it.
-  const attachComposerTextarea = useCallback(
-    (textarea: HTMLTextAreaElement | null) => {
-      textareaRef.current = textarea;
-      if (!textarea) return;
-      const preboot = adoptsPrebootRef.current ? takePrebootComposer() : null;
-      adoptsPrebootRef.current = false;
-      if (!autoFocusRef.current && !preboot) return;
-      autoFocusRef.current = false;
-      let selectionStart = textarea.value.length;
-      let selectionEnd = selectionStart;
-      if (preboot?.draftKey) {
-        if (
-          preboot.edited &&
-          preboot.draftKey === draftStorage.physicalKey(newSessionDraftKey)
-        ) {
-          textarea.value = preboot.text;
-          setMessage(preboot.text);
-          selectionStart = preboot.selectionStart;
-          selectionEnd = preboot.selectionEnd;
-        }
-      } else if (preboot?.text) {
-        const draft = textarea.value;
-        const separator =
-          !draft || /\s$/.test(draft) || /^\s/.test(preboot.text) ? "" : "\n\n";
-        const offset = draft.length + separator.length;
-        const combined = `${draft}${separator}${preboot.text}`;
-        textarea.value = combined;
-        setMessage(combined);
-        selectionStart = offset + preboot.selectionStart;
-        selectionEnd = offset + preboot.selectionEnd;
-      }
-      textarea.focus();
-      textarea.setSelectionRange(selectionStart, selectionEnd);
-    },
-    [newSessionDraftKey, setMessage],
-  );
+  const attachComposerTextarea = useNewSessionTextareaAdoption({
+    autoFocus,
+    launch,
+    newSessionDraftKey,
+    setMessage,
+    textareaRef,
+  });
 
   useLayoutEffect(() => {
     restorePendingTextareaSelection(message, textareaRef.current);
   }, [message]);
 
-  useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    void message;
-    if (!fullPane) {
-      resizeComposerTextarea(textarea, true);
-      return;
-    }
+  const {
+    fullPane,
+    fullPaneWide,
+    fullPaneBaseWidth,
+    mainStackRef,
+    toggleFullPane,
+  } = useNewSessionFullPane({
+    canExpand: !compact && !composerMuted,
+    message,
+    textareaRef,
+  });
 
-    const resize = () => {
-      const { overflowed } = resizeComposerTextarea(textarea, false, true);
-      if (overflowed && !fullPaneWide) setFullPaneWide(true);
-    };
-    resize();
-    window.addEventListener("resize", resize);
-    window.visualViewport?.addEventListener("resize", resize);
-    return () => {
-      window.removeEventListener("resize", resize);
-      window.visualViewport?.removeEventListener("resize", resize);
-    };
-  }, [fullPane, fullPaneWide, message]);
+  useNewSessionPrefill({
+    clientSummarySourceKey,
+    setMessage,
+    routedPrefillToken,
+    pendingTextareaSelectionRef,
+  });
 
-  const toggleFullPane = useCallback(() => {
-    if (compact || composerMuted) return;
-    if (!fullPane) {
-      const baseWidth = mainStackRef.current?.getBoundingClientRect().width;
-      setFullPaneBaseWidth(baseWidth && baseWidth > 0 ? baseWidth : null);
-      setFullPaneWide(false);
-    }
-    setFullPane((current) => !current);
-  }, [compact, composerMuted, fullPane]);
-
-  // Check for opt-in new-session prefill on mount, and again when an in-app
-  // navigation brings a new token to an already-mounted form.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the routed token is the trigger; the effect reads window.location.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const token = params.get("prefillToken");
-    const record = token
-      ? consumeNewSessionPrefillToken(token, clientSummarySourceKey)
-      : consumeNewSessionPrefill(clientSummarySourceKey);
-    if (!record) return;
-    if (token) {
-      params.delete("prefillToken");
-      const search = params.toString();
-      const next = `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`;
-      window.history.replaceState(window.history.state, "", next);
-    }
-    pendingTextareaSelectionRef.current = {
-      value: record.text,
-      restore: (textarea) => {
-        const position = record.caret === "start" ? 0 : record.text.length;
-        textarea.focus();
-        textarea.setSelectionRange(position, position);
-      },
-    };
-    setMessage(record.text);
-  }, [clientSummarySourceKey, setMessage, routedPrefillToken]);
-
-  const handleProjectInputKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        if (exactProjectMatch) {
-          handleProjectOptionSelect(exactProjectMatch);
-        } else if (normalizedProjectInput) {
-          setIsProjectChooserExpanded(false);
-        }
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        setIsProjectChooserExpanded(false);
-      }
-    },
-    [exactProjectMatch, handleProjectOptionSelect, normalizedProjectInput],
-  );
-
-  const handleFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files?.length) return;
-
-    void addPendingFiles(Array.from(files));
-    e.target.value = ""; // Reset for re-selection
-  };
-
-  const resolveProjectIdForSubmission = useCallback(
-    async (
-      trimmedProjectInput: string,
-      ownsSubmission: () => boolean = () => true,
-    ): Promise<string | null> => {
-      // New project creates exactly one folder (the server refuses a
-      // missing parent), with Git unless declined, and adds an existing
-      // folder as it is.
-      if (newProjectSubmission) {
-        const added = await api.addProject(newProjectSubmission.path, {
-          create: true,
-          name: newProjectSubmission.name,
-          ...(projectCreationGitChoice ? { gitInit: newProjectGitInit } : {}),
-        });
-        if (!ownsSubmission()) return null;
-        const createdId = added.project.id ?? null;
-        if (!createdId) return null;
-        const path = added.project.path ?? newProjectSubmission.path;
-        showToast(
-          added.created
-            ? t("newSessionProjectFolderCreated", { path })
-            : t("newSessionProjectFolderExisting", { path }),
-          "info",
-        );
-        setNewProjectOpen(false);
-        setNewProjectEntry("");
-        setProjectInput(path);
-        lastSyncedProjectIdRef.current = createdId;
-        onProjectChange?.(createdId);
-        return createdId;
-      }
-      let resolvedProjectId =
-        trimmedProjectInput &&
-        currentProjectSelection?.path === trimmedProjectInput
-          ? currentProjectSelection.id
-          : (findProjectByInput(projects, trimmedProjectInput)?.id ?? null);
-
-      if (trimmedProjectInput && !resolvedProjectId) {
-        // A typed name is a folder under the base, made if missing; a typed
-        // absolute path must already exist, as it always had to.
-        const newFolder = !isAnchoredPath(trimmedProjectInput);
-        const target = settlePathEntry(
-          trimmedProjectInput,
-          newProjectBase,
-          projects,
-        );
-        const addProjectResult = newFolder
-          ? await api.addProject(target.path, {
-              create: true,
-              name: target.name,
-            })
-          : await api.addProject(target.path);
-        if (!ownsSubmission()) return null;
-        resolvedProjectId = addProjectResult.project.id ?? null;
-        if (!resolvedProjectId) return null;
-        if (newFolder) {
-          const path = addProjectResult.project.path ?? target.path;
-          showToast(
-            addProjectResult.created
-              ? t("newSessionProjectFolderCreated", { path })
-              : t("newSessionProjectFolderExisting", { path }),
-            "info",
-          );
-        }
-        lastSyncedProjectIdRef.current = resolvedProjectId;
-        onProjectChange?.(resolvedProjectId);
-      }
-
-      return resolvedProjectId;
-    },
-    [
-      currentProjectSelection,
-      newProjectBase,
-      newProjectGitInit,
-      newProjectSubmission,
-      onProjectChange,
-      projectCreationGitChoice,
-      projects,
-      showToast,
-      t,
-    ],
-  );
-
-  const resolvePendingAttachmentsForSession = useCallback(
-    async (activeProjectId: string, sessionId: string) => {
-      const uploads = [...pendingUploadsRef.current.values()];
-      if (uploads.length > 0) {
-        const results = await Promise.all(uploads);
-        if (results.some((result) => result === null))
-          throw new Error(t("sessionDraftAttachmentsUnavailable"));
-      }
-      return materializeComposerAttachmentsForSubmission({
-        attachments: attachmentsRef.current,
-        sourceTransport,
-        projectId: activeProjectId,
-        sessionId,
-      });
-    },
-    [sourceTransport, t],
-  );
-
-  const deferSpeechDelivery = useCallback(
-    (intent: PendingNewSessionSpeechDeliveryIntent) => {
-      if (dispatchingSettledSpeechDeliveryRef.current) return false;
-      const voice = voiceButtonRef.current;
-      const speechWorkPending =
-        voice?.isListening === true ||
-        speechPendingRef.current !== null ||
-        pendingSpeechFinalRef.current !== null;
-      if (!speechWorkPending) {
-        pendingSpeechDeliveryRef.current = null;
-        pendingSpeechDeliverySettledRef.current = false;
-        return false;
-      }
-      pendingSpeechDeliveryRef.current = {
-        kind: intent,
-        visibleTextSnapshot: getSpeechVisibleDraftText(
-          draftControls.getDraft(),
-          interimTranscriptRef.current,
-          speechInsertionRangeRef.current,
-        ),
-      };
-      pendingSpeechDeliverySettledRef.current = false;
-      if (voice?.isListening) voice.stopAndFinalize();
-      return true;
-    },
-    [draftControls],
-  );
+  const resolveProjectIdForSubmission = useNewSessionProjectResolver({
+    currentProjectSelection: projectState.currentProjectSelection,
+    lastSyncedProjectIdRef: projectChooser.lastSyncedProjectIdRef,
+    onProjectChange,
+    panel: newProjectPanel,
+    projects,
+    search: projectSearch,
+    showToast,
+    t,
+    target: newProjectTarget,
+  });
 
   const handleStartSession = useCallback(
     (
@@ -1505,176 +704,63 @@ export function NewSessionForm({
       messageOverride,
     );
 
-  runPendingSpeechDeliveryRef.current = () => {
-    if (
-      speechPendingRef.current !== null ||
-      pendingSpeechFinalRef.current !== null
-    ) {
-      return;
-    }
-    if (!pendingSpeechDeliverySettledRef.current) return;
-    const pending = pendingSpeechDeliveryRef.current;
-    if (!pending) return;
-    pendingSpeechDeliveryRef.current = null;
-    pendingSpeechDeliverySettledRef.current = false;
-    dispatchingSettledSpeechDeliveryRef.current = true;
-    try {
-      if (pending.kind === "project-queue") {
-        void handleQueueProjectSession(pending.visibleTextSnapshot);
-        return;
-      }
-      void handleStartSession(
-        pending.visibleTextSnapshot,
-        false,
-        false,
-        pending.kind === "background",
-      );
-    } finally {
-      dispatchingSettledSpeechDeliveryRef.current = false;
-    }
-  };
+  const hasTextOrSpeech = Boolean(
+    message.trim() || speechPending !== null || interimTranscript,
+  );
+  const canStart = canStartNewSession({
+    composerMuted,
+    hasTextOrSpeech,
+    options: newSessionOptions,
+    pendingFileCount,
+    project: projectState,
+    serverCapabilitiesPending,
+  });
+  const canQueueProjectSession = canQueueNewSession({
+    allowProjectQueue,
+    hasTextOrSpeech,
+    options: newSessionOptions,
+    project: projectState,
+    showProjectQueueAction,
+    uploadsInFlight: uploadProgress.length,
+    versionInfo,
+  });
+  const showProjectQueueButton =
+    toolbarVisibility.projectQueue && showProjectQueueAction;
 
-  const maybeRunPendingSpeechDelivery = useCallback(() => {
-    runPendingSpeechDeliveryRef.current();
-  }, []);
-
-  const handleKeyDown = (e: KeyboardEvent) => {
-    // A held dismissal key must never fall through to cancelling a
-    // transcription, as in the session composer.
-    if (e.key === "Escape" && e.repeat) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-    if (
-      e.key === "Enter" &&
-      // Alt works everywhere; off a Mac, the system may take Meta first.
-      e.altKey !== e.metaKey &&
-      !e.ctrlKey &&
-      !e.shiftKey &&
-      !e.nativeEvent.isComposing &&
-      canCreateInBackground
-    ) {
-      e.preventDefault();
-      void handleStartSession(undefined, false, false, true);
-      return;
-    }
-    if (fileCompletion.onKeyDown(e)) return;
-    if (isFullPaneComposerShortcut(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleFullPane();
-      return;
-    }
-
-    if (fullPane && e.key === "Enter") {
-      if (e.nativeEvent.isComposing) return;
-      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        void handleStartSession();
-      }
-      return;
-    }
-
-    if (
-      handleSpeechEscapeKey(e, {
-        speechPending,
-        voice: voiceButtonRef.current,
-        cancelTranscription: handleCancelTranscription,
-      })
-    ) {
-      return;
-    }
-
-    if (e.key === "Enter") {
-      // Skip Enter during IME composition (e.g. Chinese/Japanese/Korean input)
-      if (e.nativeEvent.isComposing) return;
-
-      // The Ctrl+Enter shortcut runs before "listening, so start", as the
-      // session composer orders its Ctrl+Enter actions.
-      if (
+  const handleKeyDown = (e: KeyboardEvent) =>
+    handleNewSessionComposerKeyDown(e, {
+      canCreateInBackground,
+      canQueueWithShortcut:
         projectQueueCtrlEnterEnabled &&
-        toolbarVisibility.projectQueue &&
-        showProjectQueueAction &&
-        canQueueProjectSession &&
-        e.ctrlKey &&
-        !e.metaKey &&
-        !e.shiftKey &&
-        !e.altKey
-      ) {
-        e.preventDefault();
-        void handleQueueProjectSession();
-        return;
-      }
-
-      // If voice recording is active, Enter submits (on any device)
-      if (voiceButtonRef.current?.isListening) {
-        e.preventDefault();
-        void handleStartSession();
-        return;
-      }
-
-      if (isComposerEnterSend(e)) {
-        e.preventDefault();
-        void handleStartSession();
-      }
-    }
-  };
-
-  const handlePaste = (e: ClipboardEvent) => {
-    const files = getClipboardFiles(e);
-    if (files.length > 0) {
-      e.preventDefault();
-      void addPendingFiles(files);
-    }
-  };
+        showProjectQueueButton &&
+        canQueueProjectSession,
+      completeFileOnKeyDown: fileCompletion.onKeyDown,
+      fullPane,
+      handleCancelTranscription: speechHandlers.handleCancelTranscription,
+      handleQueueProjectSession,
+      handleStartSession,
+      speechPending,
+      toggleFullPane,
+      voiceButtonRef,
+    });
 
   // Voice input handlers
-  const handleSmartTurnSend = useCallback(
-    (text: string) => {
-      // A deliberate background/Queue action already owns delivery.
-      // Let finalization settle it instead of starting a second,
-      // foreground submission from the transcription's spoken command.
-      if (
-        pendingSpeechDeliveryRef.current?.kind === "background" ||
-        pendingSpeechDeliveryRef.current?.kind === "project-queue"
-      )
-        return false;
-      // As in the session composer, a send that cannot start is not
-      // accepted, and only an accepted send arms follow-up listening.
-      // A muted launch composer starts without a draft of its own.
-      if (
-        (!hasComposerDraftContent(
-          text,
-          attachmentsRef.current.length + pendingUploadsRef.current.size,
-        ) &&
-          !composerMuted) ||
-        isStarting
-      )
-        return false;
-      void handleStartSession(text, true);
-      voiceButtonRef.current?.continueAfterSpeechSend();
-      return true;
-    },
-    [composerMuted, handleStartSession, isStarting],
-  );
-  // The draft never leaves the field here (plan 178 D3), so a failed or
-  // cancelled cycle only drops the pending delivery.
-  const dropPendingSpeechDelivery = useCallback(() => {
-    pendingSpeechDeliveryRef.current = null;
-    pendingSpeechDeliverySettledRef.current = false;
-  }, []);
   const {
-    handleListeningStart,
-    handleSpeechSelectionTarget,
-    clearSpeechSelectionTarget,
-    handleVoiceTranscript,
-    handleListeningStop,
-    handleInterimTranscript,
-    handlePendingSpeechChange,
-    handleTranscriptionSettled,
-    handleCancelTranscription,
-  } = useComposerSpeechHandlers({
+    maybeRunPendingSpeechDelivery,
+    handleSmartTurnSend,
+    dropPendingSpeechDelivery,
+  } = useNewSessionSpeechDispatch({
+    delivery: newSessionSpeechDelivery,
+    attachmentsRef,
+    pendingUploadsRef,
+    composerMuted,
+    handleQueueProjectSession,
+    handleStartSession,
+    isStarting,
+    speechState,
+    voiceButtonRef,
+  });
+  const speechHandlers = useComposerSpeechHandlers({
     speechState,
     draftControls,
     textareaRef,
@@ -1686,6 +772,8 @@ export function NewSessionForm({
     abandonPendingDelivery: dropPendingSpeechDelivery,
     onSmartTurnSend: handleSmartTurnSend,
   });
+  const { clearSpeechSelectionTarget, handleSpeechSelectionTarget } =
+    speechHandlers;
   // Select, pointer-up and key-up are manual caret moves, as in the session
   // composer (plan 178 D1, D10).
   const handleManualSpeechSelection = useCallback(
@@ -1709,73 +797,15 @@ export function NewSessionForm({
     [],
   );
 
-  const hasContent =
-    message.trim() ||
-    pendingFileCount > 0 ||
-    speechPending !== null ||
-    interimTranscript;
-  const canStart = Boolean(
-    (hasContent || composerMuted) &&
-      !displayDefaultsPending &&
-      hasSelectedProviderModel &&
-      !projectPending &&
-      !serverCapabilitiesPending &&
-      (!isDetachedProject || canCreateDetached),
-  );
-  const hasProjectQueueTargetProject = Boolean(projectQueueTargetProjectId);
-  const pendingFilesReadyForProjectQueue = uploadProgress.length === 0;
-  const stagedPendingFileRefs = attachments
-    .filter(isComposerStagedAttachment)
-    .map(toPersistedStagedAttachmentRef);
-  const canQueueProjectSession = Boolean(
-    allowProjectQueue &&
-      !projectPending &&
-      !displayDefaultsPending &&
-      !machineControlQueueBlocked &&
-      showProjectQueueAction &&
-      (message.trim() || speechPending !== null || interimTranscript) &&
-      pendingFilesReadyForProjectQueue &&
-      hasProjectQueueTargetProject &&
-      // A pool the server cannot queue stays pressable so Queue says why.
-      (hasSelectedProviderModel ||
-        (Boolean(routerSelection) &&
-          !serverHasCapability(
-            versionInfo,
-            SERVER_CAPABILITIES.projectQueueRouterSelection.name,
-          ))),
-  );
-  const projectQueueNewSessionTitle = machineControlQueueBlocked
-    ? t("machineControlImmediateLaunchOnly")
-    : !pendingFilesReadyForProjectQueue
-      ? t("projectQueueNewSessionAttachmentsPreparing")
-      : hasProjectQueueTargetProject
-        ? projectQueueCtrlEnterEnabled
-          ? t("toolbarProjectQueueTooltipWithShortcut")
-          : t("toolbarProjectQueueTooltip")
-        : t("projectQueueNewSessionNeedsProject");
-  const manualDeliverySpeechPrefix =
-    speechMessagePrefix &&
-    asrAttributionMs > 0 &&
-    (speechAttributionActive ||
-      ((speechPending !== null || pendingSpeechDeliveryRef.current !== null) &&
-        (speechTransactionHasTextRef.current ||
-          interimTranscript.trim().length > 0)))
-      ? speechMessagePrefix
-      : null;
-  const describePrefixedDelivery = (action: string) =>
-    manualDeliverySpeechPrefix
-      ? t("speechPrefixDeliveryLabel", {
-          action,
-          prefix: manualDeliverySpeechPrefix,
-        })
-      : action;
-  const describePrefixedTooltip = (tooltip: string) =>
-    manualDeliverySpeechPrefix
-      ? t("speechPrefixDeliveryTooltip", {
-          tooltip,
-          prefix: manualDeliverySpeechPrefix,
-        })
-      : tooltip;
+  const manualDeliverySpeechPrefix = newSessionManualSpeechPrefix({
+    asrAttributionMs,
+    deliveryPending: pendingSpeechDeliveryRef.current !== null,
+    interimTranscript,
+    speechAttributionActive,
+    speechMessagePrefix,
+    speechPending: speechPending !== null,
+    transactionHasText: speechTransactionHasTextRef.current,
+  });
   // Only mutable provisional speech uses the textarea mirror. Capture and
   // post-capture status live with the mic so the real draft and caret stay
   // untouched while transcription is pending.
@@ -1804,61 +834,24 @@ export function NewSessionForm({
         ),
       };
     }, [draftControls, projectId, newSessionDraftKey]);
-  const dropMemo = () => {
-    const memo = memoRef.current;
-    memoRef.current = null;
-    if (!memo) return;
-    if (
-      memo.attachmentId &&
-      attachmentsRef.current.some((file) => file.id === memo.attachmentId)
-    )
-      removeAttachment(memo.attachmentId);
-    else if (!memo.attachmentId && memo.uploadId) cancelUpload(memo.uploadId);
-  };
+  const { audioMemoOpen, setAudioMemoOpen, cancelAudioMemo, commitAudioMemo } =
+    useNewSessionAudioMemo({
+      addPendingFiles,
+      attachmentsRef,
+      cancelUpload,
+      draftControls,
+      handleStartSession,
+      removeAttachment,
+      t,
+    });
+  const canRecordMemo = !composerMuted && !speechPending;
   // Shared input area with toolbar (textarea + attach/voice on left, send on right)
   const inputArea = audioMemoOpen ? (
     <AudioMemoPanel
       projectId={projectId}
       commitLabel={t("composerMemoStart")}
-      onCancel={() => {
-        dropMemo();
-        setAudioMemoOpen(false);
-      }}
-      onCommit={async (file, transcript) => {
-        const shown = memoRef.current;
-        if (
-          shown?.file !== file ||
-          !attachmentsRef.current.some((item) => item.id === shown.attachmentId)
-        ) {
-          // A new recording replaces the earlier memo, as the panel's
-          // Restart promises; the memo uploads before the start, as on the
-          // session page (docs/tactical/188, item 23).
-          dropMemo();
-          const memo = { file, uploadId: null, attachmentId: null } as {
-            file: File;
-            uploadId: string | null;
-            attachmentId: string | null;
-          };
-          memoRef.current = memo;
-          const [uploaded] = await addPendingFiles([file], (uploadId) => {
-            memo.uploadId = uploadId;
-          });
-          if (!uploaded) {
-            if (memoRef.current === memo) memoRef.current = null;
-            throw new Error(t("audioMemoUploadFailed"));
-          }
-          memo.attachmentId = uploaded.id;
-        }
-        const suffix = transcript.trim()
-          ? `🎤 ${t("audioMemoTranscriptSuffix")}\n${transcript.trim()}`
-          : "";
-        const text =
-          [draftControls.getDraft().trimEnd(), suffix]
-            .filter(Boolean)
-            .join("\n\n") || `🎤 ${t("audioMemoTitle")}`;
-        if (!(await handleStartSession(text, false, true)))
-          throw new Error(t("composerMemoCannotStart"));
-      }}
+      onCancel={cancelAudioMemo}
+      onCommit={commitAudioMemo}
     />
   ) : (
     <>
@@ -1866,7 +859,7 @@ export function NewSessionForm({
       <ComposerRecents
         newSession
         onMemo={
-          allowAttachments && !composerMuted && !speechPending
+          allowAttachments && canRecordMemo
             ? () => setAudioMemoOpen(true)
             : undefined
         }
@@ -1936,105 +929,23 @@ export function NewSessionForm({
             data-new-session-form-toolbar-left
           >
             {allowAttachments && (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  style={{ display: "none" }}
-                  onChange={handleFileSelect}
-                />
-                <button
-                  type="button"
-                  className={actionStyles.toolbarButton}
-                  onClick={(event) => {
-                    if (attachGesture.current.swiped) {
-                      attachGesture.current.swiped = false;
-                      return;
-                    }
-                    if (event.shiftKey && !composerMuted && !speechPending) {
-                      setAudioMemoOpen(true);
-                      return;
-                    }
-                    fileInputRef.current?.click();
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    setRecentUploadsOpen(true);
-                  }}
-                  onTouchStart={(event) => {
-                    attachGesture.current = {
-                      y: event.touches[0]?.clientY ?? 0,
-                      swiped: false,
-                    };
-                  }}
-                  onTouchEnd={(event) => {
-                    if (
-                      (event.changedTouches[0]?.clientY ?? 0) -
-                        attachGesture.current.y >
-                      25
-                    ) {
-                      attachGesture.current.swiped = true;
-                      setRecentUploadsOpen(true);
-                    }
-                  }}
-                  title={t("composerAttachTooltip")}
-                  disabled={isStarting}
-                  aria-label={t("newSessionAttachFiles")}
-                >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
-                  >
-                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                  </svg>
-                </button>
-              </>
+              <NewSessionAttachControl
+                attachGestureRef={attachGesture}
+                canRecordMemo={canRecordMemo}
+                fileInputRef={fileInputRef}
+                isStarting={isStarting}
+                onFileSelect={handleFileSelect}
+                onOpenMemo={() => setAudioMemoOpen(true)}
+                onOpenRecentUploads={() => setRecentUploadsOpen(true)}
+              />
             )}
-            <SpeechControlMenu
-              showMethodSelector={showSpeechMethodSelector}
-              methodOptions={speechMethodOptions}
-              selectedMethod={selectedSpeechMethod}
-              onMethodChange={handleSpeechMethodSelect}
-              smartTurnSettings={activeSpeechSmartTurnSettings}
-              onSmartTurnSettingsChange={
-                supportsSelectedSpeechSmartTurn
-                  ? setSpeechSmartTurnSettings
-                  : undefined
-              }
-              smartTurnDisabled={isStarting}
-              onBeforeOpen={() => {
-                if (voiceButtonRef.current?.isListening) {
-                  voiceButtonRef.current.toggle();
-                }
-              }}
-              onBeforeCaptureChange={() => {
-                if (voiceButtonRef.current?.isListening) {
-                  voiceButtonRef.current.toggle();
-                }
-              }}
-              onPointerNearTrigger={() => voiceButtonRef.current?.prewarm?.()}
-              trigger={
-                <VoiceInputButton
-                  ref={sharedVoiceRef}
-                  onTranscript={handleVoiceTranscript}
-                  onInterimTranscript={handleInterimTranscript}
-                  onListeningStart={handleListeningStart}
-                  onListeningStop={handleListeningStop}
-                  onPendingSpeechChange={handlePendingSpeechChange}
-                  onTranscriptionSettled={handleTranscriptionSettled}
-                  disabled={isStarting}
-                  className={actionStyles.toolbarButton}
-                  speechMethod={selectedSpeechMethod}
-                  getTranscriptionContext={getTranscriptionContext}
-                  smartTurn={activeSpeechSmartTurnSettings}
-                />
-              }
+            <NewSessionSpeechControl
+              getTranscriptionContext={getTranscriptionContext}
+              handlers={speechHandlers}
+              isStarting={isStarting}
+              method={speechMethod}
+              sharedVoiceRef={sharedVoiceRef}
+              voiceButtonRef={voiceButtonRef}
             />
             {!compact && !composerMuted && (
               <FullPaneComposerToggle
@@ -2047,435 +958,62 @@ export function NewSessionForm({
               />
             )}
           </div>
-          <div
-            className={`${styles.newSessionFormToolbarActions} ${styles.toolbarActions}`}
-          >
-            {canCreateInBackground && toolbarVisibility.shortcutsHelp && (
-              <NewSessionShortcutsHelp
-                compact={compact}
-                fullPane={fullPane}
-                backgroundLabel={describePrefixedDelivery(
-                  t("sessionCreationBackgroundAction"),
-                )}
-              />
+          <NewSessionDeliveryActions
+            canStart={canStart}
+            canQueueProjectSession={canQueueProjectSession}
+            compact={compact}
+            fullPane={fullPane}
+            handleQueueProjectSession={handleQueueProjectSession}
+            handleStartSession={handleStartSession}
+            isStarting={isStarting}
+            manualDeliverySpeechPrefix={manualDeliverySpeechPrefix}
+            projectQueueNewSessionTitle={t(
+              newSessionQueueTitleKey({
+                machineControlQueueBlocked,
+                projectQueueCtrlEnterEnabled,
+                projectQueueTargetProjectId,
+                uploadsInFlight: uploadProgress.length,
+              }),
             )}
-            {toolbarVisibility.projectQueue && showProjectQueueAction && (
-              <button
-                type="button"
-                onClick={handleQueueProjectSession}
-                disabled={
-                  isStarting ||
-                  creatingTemplateProject ||
-                  templateProjectBusy ||
-                  !canQueueProjectSession
-                }
-                className={`${actionStyles.sendButton} ${actionStyles.projectQueueButton} ${styles.newSessionProjectQueueButton}`}
-                data-send-button
-                data-new-session-project-queue-button
-                data-project-queue-button
-                aria-label={describePrefixedDelivery(
-                  t("toolbarProjectQueueLabel"),
-                )}
-                title={describePrefixedTooltip(projectQueueNewSessionTitle)}
-              >
-                <DeliveryGlyph className={actionStyles.sendIcon}>
-                  ⇥
-                </DeliveryGlyph>
-                {manualDeliverySpeechPrefix && (
-                  <SpeechPrefixActionCue prefix={manualDeliverySpeechPrefix} />
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleStartSession}
-              disabled={
-                isStarting ||
-                creatingTemplateProject ||
-                templateProjectBusy ||
-                !canStart
-              }
-              className={`${actionStyles.sendButton} ${styles.newSessionSubmitButton}`}
-              data-new-session-submit-button
-              data-send-button
-              aria-label={describePrefixedDelivery(
-                launch?.startLabel ?? t(startActionKey),
-              )}
-              title={describePrefixedTooltip(
-                launch?.startLabel ?? t(startActionKey),
-              )}
-            >
-              {isStarting ? (
-                <span className={actionStyles.sendSpinner} />
-              ) : (
-                <svg
-                  className={`${actionStyles.sendIcon} ${styles.newSessionSubmitIcon}`}
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 19V5" />
-                  <path d="m5 12 7-7 7 7" />
-                </svg>
-              )}
-              {!isStarting && manualDeliverySpeechPrefix && (
-                <SpeechPrefixActionCue prefix={manualDeliverySpeechPrefix} />
-              )}
-            </button>
-          </div>
+            showProjectQueue={showProjectQueueButton}
+            showShortcutsHelp={
+              canCreateInBackground && toolbarVisibility.shortcutsHelp
+            }
+            startLabel={launch?.startLabel ?? t(startActionKey)}
+            templateBlocksDelivery={
+              creatingTemplateProject || templateProjectBusy
+            }
+          />
         </div>
         {pendingFileCount > 0 && (
-          <div className={styles.pendingFilesList}>
-            {attachments.map((file) => (
-              <AttachmentChip
-                key={file.id}
-                attachmentId={file.id}
-                originalName={file.originalName}
-                mimeType={file.mimeType}
-                sizeLabel={formatFileSize(file.size)}
-                imageWidth={file.width}
-                imageHeight={file.height}
-                previewUrl={file.previewUrl}
-                onRemove={
-                  isStarting ? undefined : () => removeAttachment(file.id)
-                }
-              />
-            ))}
-            {uploadProgress.map((upload) => (
-              <AttachmentChip
-                key={upload.fileId}
-                originalName={upload.fileName}
-                mimeType={upload.mimeType}
-                sizeLabel={`${upload.percent}%`}
-                onRemove={
-                  isStarting ? undefined : () => cancelUpload(upload.fileId)
-                }
-              />
-            ))}
-          </div>
+          <NewSessionPendingFiles
+            attachments={attachments}
+            cancelUpload={cancelUpload}
+            isStarting={isStarting}
+            removeAttachment={removeAttachment}
+            uploadProgress={uploadProgress}
+          />
         )}
       </PromptHistoryRail>
     </>
   );
 
-  const projectChooser = (
-    <div
-      ref={projectChooserRef}
-      className={`${styles.newSessionProjectChooser} ${isProjectChooserExpanded ? styles.expanded : ""}`}
-      data-new-session-project-chooser
-    >
-      {/* The suggestion list drops below the search, not below New project. */}
-      <div className={styles.projectSearchAnchor}>
-        <div className={styles.newSessionProjectControls}>
-          <ButtonBase
-            className={styles.newSessionProjectSummary}
-            data-new-session-project-summary
-            onClick={() => setIsProjectChooserExpanded((prev) => !prev)}
-            aria-expanded={isProjectChooserExpanded}
-            aria-controls="new-session-project-panel"
-          >
-            <span className={styles.newSessionProjectSummaryBody}>
-              <span
-                className={styles.newSessionProjectSummaryTitle}
-                data-new-session-project-summary-title
-              >
-                {projectSummaryTitle}
-              </span>
-              <span
-                className={styles.newSessionProjectSummaryPath}
-                title={projectSummaryMeta}
-              >
-                {isDetachedProject ? (
-                  <>
-                    <span className={styles.newSessionProjectSummaryPathLong}>
-                      {t("newSessionProjectDetachedHint")}
-                    </span>
-                    <span className={styles.newSessionProjectSummaryPathShort}>
-                      {t("newSessionProjectDetachedHintShort")}
-                    </span>
-                  </>
-                ) : (
-                  displayedProjectSummaryMeta
-                )}
-              </span>
-            </span>
-            <svg
-              className={styles.newSessionProjectSummaryChevron}
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </ButtonBase>
-
-          <label className={styles.newSessionProjectInlineField}>
-            <span className={styles.newSessionProjectInlineLabel}>
-              {t("newSessionProjectPathLabel")}
-            </span>
-            <input
-              ref={projectInputRef}
-              type="text"
-              // The open New project panel replaces the selection, so the
-              // search starts empty; typing here returns to searching.
-              value={newProjectOpen ? "" : projectInput}
-              onChange={(e) => {
-                setNewProjectOpen(false);
-                setProjectInput(e.target.value);
-                if (!isProjectChooserExpanded) {
-                  setIsProjectChooserExpanded(true);
-                }
-              }}
-              onFocus={() => setIsProjectChooserExpanded(true)}
-              onKeyDown={handleProjectInputKeyDown}
-              placeholder={t("newSessionProjectPathPlaceholder")}
-              disabled={isStarting}
-              className={styles.newSessionProjectInput}
-              data-new-session-project-input
-              spellCheck={false}
-              list="new-session-project-options"
-            />
-          </label>
-          <datalist id="new-session-project-options">
-            {projectSuggestionOptions}
-          </datalist>
-        </div>
-
-        {projectPending && projectSnapshotPending && (
-          <p className={styles.newSessionProjectEmpty} role="status">
-            {t("newSessionProjectRefreshing")}
-          </p>
-        )}
-
-        {!launch && !fixedProject && (
-          <div className={templateStyles.expansion}>
-            <Button
-              aria-expanded={newProjectOpen}
-              aria-controls="new-session-new-project"
-              disabled={templateProjectBusy || isStarting}
-              onClick={toggleNewProject}
-            >
-              {t("templateNewProject")}
-            </Button>
-          </div>
-        )}
-        {/* Shown over an open New project too: choosing a project closes it. */}
-        {isProjectChooserExpanded && projectPanelRows && (
-          <div
-            id="new-session-project-panel"
-            className={styles.newSessionProjectPanel}
-          >
-            <p className={styles.newSessionProjectFieldHint}>
-              {t("newSessionProjectPathHint")}
-            </p>
-
-            <div
-              className={styles.newSessionProjectSuggestions}
-              data-new-session-project-suggestions
-            >
-              {projectPanelRows}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-  // A grid row of its own, below both the composer and the project column, so
-  // the palette spreads across the page width instead of stretching the
-  // narrow project column (and never sits under the project list).
-  const newProjectSection = newProjectPanelShown ? (
-    <section
-      id="new-session-new-project"
-      className={styles.newProject}
-      aria-label={t("templateNewProject")}
-    >
-      {newProjectOpen ? (
-        <label className={styles.newProjectField}>
-          <span>{t("newProjectEntryLabel")}</span>
-          <input
-            type="text"
-            value={newProjectEntry}
-            onChange={(event) => setNewProjectEntry(event.target.value)}
-            placeholder={t("newProjectEntryPlaceholder")}
-            disabled={isStarting || templateProjectBusy}
-            spellCheck={false}
-            ref={newProjectEntryRef}
-          />
-        </label>
-      ) : null}
-      <p className={styles.newProjectTarget}>
-        {newProjectTarget?.path
-          ? t(
-              newProjectFolderState === "contents"
-                ? "newProjectExistingFolder"
-                : newProjectFolderState === "empty"
-                  ? "newProjectEmptyFolderExists"
-                  : newProjectFolderState === "file"
-                    ? "newProjectPathIsFile"
-                    : newProjectOpen
-                      ? "newProjectCreates"
-                      : newProjectFolderState === "missing"
-                        ? "newProjectNoFolder"
-                        : "newProjectFromSearch",
-              { path: shortenPath(newProjectTarget.path) },
-            )
-          : t("newProjectNeedsName")}
-      </p>
-      {newProjectOffersStart && (
-        <>
-          <ProjectStartPalette
-            name="new-session-project-start"
-            legend={t("newProjectStartFrom")}
-            disabled={isStarting || templateProjectBusy}
-            choices={[
-              {
-                key: EMPTY_FOLDER_CHOICE,
-                title: t("newProjectEmptyFolder"),
-                description: t("newProjectEmptyFolderHint"),
-              },
-              ...newProjectTemplates.map((template) => ({
-                key: templateChoiceKey(template),
-                title: template.title,
-                description: template.description,
-                icon: template.icon,
-              })),
-            ]}
-            selected={
-              newProjectTemplate
-                ? templateChoiceKey(newProjectTemplate)
-                : EMPTY_FOLDER_CHOICE
-            }
-            onSelect={setNewProjectChoice}
-          />
-          {!newProjectTemplate && (
-            <>
-              <label className={styles.newProjectGit}>
-                <input
-                  type="checkbox"
-                  checked={newProjectInitializesGit}
-                  disabled={!projectCreationGitChoice || isStarting}
-                  onChange={(event) => {
-                    setNewProjectGitInit(event.target.checked);
-                    localStorage.setItem(
-                      UI_KEYS.newProjectGitInit,
-                      String(event.target.checked),
-                    );
-                  }}
-                />
-                {t("newProjectGitInit")}
-              </label>
-              {newProjectTarget?.path && (
-                <p className={styles.newProjectPlan}>
-                  {t(
-                    newProjectInitializesGit
-                      ? "newProjectPlanGit"
-                      : "newProjectPlan",
-                  )}
-                </p>
-              )}
-            </>
-          )}
-        </>
-      )}
-    </section>
-  ) : null;
-  // Withholding every picker in this slot would otherwise leave its grid area
-  // empty rather than giving the width back, so the layout drops the area.
-  // The provider and model sections always render (each falls back to a
-  // placeholder), and the effort slot renders unless thinking controls are
-  // withheld and the effort is locked.
-  const providerSlotFilled =
-    launchLock.limited ||
-    showProviderPicker ||
-    showModelPicker ||
-    showThinkingControls ||
-    !launchLock.effort;
   const creationRecovery = (
-    <>
-      {acceptedCreation &&
-        acceptedCreation.sourceKey === clientSummarySourceKey &&
-        acceptedCreation.accountKey === principal.username && (
-          <div role="status" className={styles.creationRecovery}>
-            <span>
-              {t(
-                acceptedCreation.background
-                  ? "sessionCreationBackgroundSaved"
-                  : "sessionCreationNewerDraft",
-              )}
-            </span>
-            <Button
-              onClick={() =>
-                navigate(
-                  `${basePath}/projects/${acceptedCreation.projectId}/sessions/${acceptedCreation.sessionId}`,
-                )
-              }
-            >
-              {t("sessionCreationOpenSaved")}
-            </Button>
-          </div>
-        )}
-      <SessionCreationRecovery
-        hidden={isStarting}
-        storageKey={`ya-text-creation:${clientSummarySourceKey}:${principal.username}:${newSessionDraftKey}`}
-        checkLabel={t("sessionCreationCheckSaved")}
-        onStartFresh={(pending) => {
-          const saved = pendingSessionCreationPrompt(pending);
-          if (!draftControls.getDraft() && saved) draftControls.setDraft(saved);
-          textareaRef.current?.focus();
-        }}
-        onCheck={async (pending) => {
-          const key = `ya-text-creation:${clientSummarySourceKey}:${principal.username}:${newSessionDraftKey}`;
-          const receipt = await getSessionCreation(
-            sourceTransport,
-            pending.requestId,
-          );
-          if (
-            !creationViewOwner.current.active ||
-            creationViewOwner.current.sourceKey !== clientSummarySourceKey ||
-            creationViewOwner.current.accountKey !== principal.username
-          )
-            return;
-          const draftFilesUnchanged =
-            pendingUploadsRef.current.size === 0 &&
-            sameAttachmentIds(
-              attachmentsRef.current,
-              (pending.draftFileIds ?? []).map((id) => ({ id })),
-            );
-          const cleared =
-            pending.draftText !== undefined &&
-            draftFilesUnchanged &&
-            draftControls.getDraft() === pending.draftText &&
-            JSON.stringify(draftControls.getAttachmentState()) ===
-              (pending.draftAttachments ?? "null")
-              ? draftControls.captureSubmission?.().confirm()
-              : false;
-          if (
-            cleared ||
-            !draftFilesUnchanged ||
-            (pending.draftText !== undefined &&
-              (draftControls.getDraft() !== pending.draftText ||
-                JSON.stringify(draftControls.getAttachmentState()) !==
-                  (pending.draftAttachments ?? "null")))
-          )
-            settleSessionCreation(key, receipt.requestId);
-          void navigate(
-            `${basePath}/projects/${receipt.projectId}/sessions/${receipt.sessionId}`,
-          );
-        }}
-      />
-    </>
+    <NewSessionCreationRecovery
+      acceptedCreation={acceptedCreation}
+      attachmentsRef={attachmentsRef}
+      basePath={basePath}
+      clientSummarySourceKey={clientSummarySourceKey}
+      creationViewOwner={creationViewOwner}
+      draftControls={draftControls}
+      isStarting={isStarting}
+      navigate={navigate}
+      newSessionDraftKey={newSessionDraftKey}
+      pendingUploadsRef={pendingUploadsRef}
+      sourceTransport={sourceTransport}
+      textareaRef={textareaRef}
+      username={principal.username}
+    />
   );
 
   const displayDefaultsError =
@@ -2560,7 +1098,16 @@ export function NewSessionForm({
             className={`${styles.newSessionProjectSlot} ${styles.projectControlsSlot}`}
             data-new-session-project-slot
           >
-            {projectChooser}
+            <NewSessionProjectChooser
+              chooser={projectChooser}
+              project={projectState}
+              search={projectSearch}
+              panel={newProjectPanel}
+              target={newProjectTarget}
+              projectsLoading={projectsLoading}
+              isStarting={isStarting}
+              newProjectAvailable={newProjectAvailable}
+            />
             {!launch && projectQueueTargetProjectId && (
               <NewSessionProjectQueue
                 items={selectedProjectQueueItems}
@@ -2575,70 +1122,41 @@ export function NewSessionForm({
             )}
           </aside>
         )}
-        {newProjectSection}
-        {templateChoices?.enabled && !launch && !fixedProject && (
-          <div
-            className={styles.templateProjectSlot}
-            hidden={!creatingTemplateProject && !templateProjectBusy}
-          >
-            <TemplateProjectForm
-              key={clientSummarySourceKey}
-              templates={templateChoices.templates}
-              emptyMessage={templateError ?? t(emptyMessageKey)}
-              projects={projects}
-              pathBase={newProjectBase}
-              chosen={
-                newProjectTemplate && {
-                  template: newProjectTemplate,
-                  name: newProjectTarget
-                    ? projectNameForEntry(newProjectTarget)
-                    : "",
-                  path: newProjectTarget?.path ?? "",
-                }
-              }
-              onRecovered={handleTemplateRecovered}
-              intent={message}
-              onBusyChange={handleTemplateBusyChange}
-              stagedAttachments={
-                stagedPendingFileRefs[0]
-                  ? {
-                      batchId: stagedPendingFileRefs[0].batchId,
-                      refs: stagedPendingFileRefs,
-                    }
-                  : undefined
-              }
-              disabledReason={(() => {
-                const reason = templateStartDisabledReason({
-                  fileCount: pendingFileCount,
-                  uploadsInFlight: uploadProgress.length,
-                  templateAcceptsAttachments: serverHasCapability(
-                    versionInfo,
-                    SERVER_CAPABILITIES.templatePreparationAttachments.name,
-                  ),
-                  hasSelectedProviderModel,
-                });
-                return reason ? t(reason) : undefined;
-              })()}
-              sessionSettings={templateSessionSettings(
-                newSessionOptions,
-                getShowThinkingSetting(),
-              )}
-              onStarted={(createdProjectId, sessionId) => {
-                if (historyScope)
-                  void rememberComposerPrompt(historyScope, message).catch(
-                    (cause) =>
-                      showToast(
-                        t("composerHistorySaveError", { error: String(cause) }),
-                        "error",
-                      ),
-                  );
-                draftControls.clearDraft();
-                void navigate(
-                  `${basePath}/projects/${createdProjectId}/sessions/${sessionId}`,
+        {newProjectPanelShown && (
+          <NewProjectSection
+            panel={newProjectPanel}
+            target={newProjectTarget}
+            isStarting={isStarting}
+            entryRef={projectChooser.newProjectEntryRef}
+          />
+        )}
+        {templateChoices?.enabled && newProjectAvailable && (
+          <NewSessionTemplateProjectSlot
+            attachments={attachments}
+            clientSummarySourceKey={clientSummarySourceKey}
+            message={message}
+            onStarted={(createdProjectId, sessionId) => {
+              if (historyScope)
+                void rememberComposerPrompt(historyScope, message).catch(
+                  (cause) =>
+                    showToast(
+                      t("composerHistorySaveError", { error: String(cause) }),
+                      "error",
+                    ),
                 );
-              }}
-            />
-          </div>
+              draftControls.clearDraft();
+              void navigate(
+                `${basePath}/projects/${createdProjectId}/sessions/${sessionId}`,
+              );
+            }}
+            options={newSessionOptions}
+            panel={newProjectPanel}
+            projects={projects}
+            target={newProjectTarget}
+            templates={templateChoices.templates}
+            uploadsInFlight={uploadProgress.length}
+            versionInfo={versionInfo}
+          />
         )}
         <NewSessionOptionsPanel
           options={newSessionOptions}
@@ -2647,7 +1165,7 @@ export function NewSessionForm({
           showModelPicker={showModelPicker}
           launchLock={launchLock}
           isStarting={isStarting}
-          isProjectChooserExpanded={isProjectChooserExpanded}
+          isProjectChooserExpanded={projectChooser.isProjectChooserExpanded}
           showThinking={showThinking}
           setShowThinking={setShowThinking}
           clientSummarySourceKey={clientSummarySourceKey}

@@ -19,7 +19,7 @@
     "count": 1,
     "reason": "Image wrapper with loading/error content and an aspect-ratio-specific thumbnail; this is not a labelled action."
   },
-  "components/NewSessionForm.tsx": {
+  "components/NewSessionProjectChooser.tsx": {
     "count": 1,
     "reason": "Rich project summary disclosure contains project title, path and chooser state; keep the form row geometry."
   },

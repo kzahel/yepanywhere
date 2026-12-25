@@ -263,6 +263,14 @@ export interface NewSessionQueueDeps extends NewSessionAttachmentDeps {
   versionInfo: ReturnType<typeof useVersion>["version"];
 }
 
+/** The form's start action, bound to the values of one render. */
+export type NewSessionStartHandler = (
+  messageOverride?: unknown,
+  speechTriggered?: boolean,
+  propagateFailure?: boolean,
+  background?: boolean,
+) => ReturnType<typeof startNewSession>;
+
 /**
  * Starts a session from the New Session form: the body of the form's
  * `handleStartSession`, moved unchanged (plan 180 slice 5). Returns true when
