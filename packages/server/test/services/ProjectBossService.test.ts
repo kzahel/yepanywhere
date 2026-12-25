@@ -61,7 +61,7 @@ function connect(): ProjectBossService {
         : {
             projectId: projectOf(id),
             provider: "claude",
-            title: `T-${id}`,
+            title: metadata.getMetadata(id)?.customTitle ?? `T-${id}`,
             transcript: `/native/${id}.jsonl`,
             conversation: `/data/${id}.md`,
           },
@@ -238,6 +238,34 @@ it("sends no message of its own once there is nothing left to tell", async () =>
   await bosses.end("boss");
   await quiet();
   expect(delivered).toHaveLength(1);
+});
+
+it("restores a stopped worker's native title when its override is cleared", async () => {
+  await tellableBoss();
+  await metadata.updateMetadata("a", { title: "Named before adoption" });
+  await bosses.addMember("a", project);
+  const member = async () => (await bosses.roster()).members[0];
+  expect(await member()).toMatchObject({
+    title: "Named before adoption",
+    hasTitleOverride: true,
+  });
+  await metadata.updateMetadata("a", { title: "" });
+  bosses.observe({
+    type: "session-metadata-changed",
+    sessionId: "a",
+    title: "",
+    timestamp: "",
+  });
+  expect((await member())?.title).toBe("T-a");
+  expect((await member())?.hasTitleOverride).toBeUndefined();
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "a",
+    projectId: project,
+    title: "Native update",
+    timestamp: "",
+  });
+  expect((await member())?.title).toBe("Native update");
 });
 
 it("lets a boss put a session under itself, with nothing to tell it", async () => {

@@ -460,6 +460,7 @@ describe("useSessionSubagents", () => {
             projectId: PROJECT,
             sessionId: "older",
             title: "Current roster title",
+            hasTitleOverride: true,
           },
         ],
         elsewhere: new Set(),
@@ -470,6 +471,10 @@ describe("useSessionSubagents", () => {
       provider: "codex",
       status: "stopped",
     });
+    act(() => publish(row("older", { title: "First prompt" })));
+    expect(result.current.groups.inactive[0]?.title).toBe(
+      "Current roster title",
+    );
     act(() => publish(row("older", { customTitle: "Renamed worker" })));
     expect(result.current.groups.inactive.map(({ title }) => title)).toEqual([
       "Renamed worker",

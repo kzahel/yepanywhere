@@ -247,6 +247,13 @@ export class ProjectBossService {
     );
   }
 
+  private rosterTitle(sessionId: string) {
+    const title = this.title(sessionId);
+    return this.deps.metadata.getMetadata(sessionId)?.customTitle
+      ? { title, hasTitleOverride: true as const }
+      : { title };
+  }
+
   async roster(): Promise<ProjectBossRoster> {
     if (this.enabled) await this.recordCreated();
     this.lastRead = Math.max(this.lastRead + 1, Date.now());
@@ -260,14 +267,14 @@ export class ProjectBossService {
       bosses: [...bosses].map(([projectId, sessionId]) => ({
         projectId,
         sessionId,
-        title: this.title(sessionId),
+        ...this.rosterTitle(sessionId),
       })),
       members: [...members].map(
         ([sessionId, projectId]): ProjectBossMember => ({
           projectId,
           sessionId,
           sessionProjectId: this.facts.get(sessionId)?.projectId,
-          title: this.title(sessionId),
+          ...this.rosterTitle(sessionId),
           ...(this.isUntold(bosses.get(projectId), sessionId) && {
             pending: true as const,
           }),
@@ -608,6 +615,10 @@ export class ProjectBossService {
           this.wakes.rested(event.sessionId);
         break;
       case "session-metadata-changed":
+        // describe() can return a title with the override already applied.
+        // On clear, relearn the native title even for a stopped session.
+        if (event.title !== undefined && !event.title)
+          this.facts.delete(event.sessionId);
         // Archiving takes a boss, or a session with news, out of this.
         if (event.archived === undefined || !this.enabled) break;
         for (const bossId of [

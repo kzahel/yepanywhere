@@ -151,6 +151,8 @@ export interface ProjectBossEntry {
   projectId: UrlProjectId;
   sessionId: string;
   title?: string;
+  /** YA metadata currently masks the provider's title. */
+  hasTitleOverride?: true;
 }
 
 export interface ProjectBossMember {
@@ -160,6 +162,8 @@ export interface ProjectBossMember {
   /** Where the session itself runs, for its link. */
   sessionProjectId?: UrlProjectId;
   title?: string;
+  /** YA metadata currently masks the provider's title. */
+  hasTitleOverride?: true;
   /** The boss has not read about this session yet. */
   pending?: true;
 }

@@ -70,6 +70,7 @@ interface CreatedSessionRelationship {
   provider?: ProviderName;
   title?: string;
   rosterTitle?: string;
+  hasTitleOverride?: boolean;
   updatedAt?: string;
 }
 
@@ -200,6 +201,7 @@ function createdSubagent(
     href: sessionHref(basePath, projectId, id),
     title:
       record?.customTitle ||
+      (relationship?.hasTitleOverride && relationship.rosterTitle) ||
       record?.title ||
       relationship?.rosterTitle ||
       process?.sessionTitle ||
@@ -299,6 +301,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
           ...created,
           projectId,
           rosterTitle: member.title,
+          hasTitleOverride: member.hasTitleOverride,
         });
     }
     return children;

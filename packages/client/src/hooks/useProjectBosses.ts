@@ -54,9 +54,10 @@ function changesRoster(
   if (event.title === undefined) return false;
   if (!roster) return true;
   return [...roster.bosses, ...roster.members].some(
-    ({ sessionId, title }) =>
+    ({ sessionId, title, hasTitleOverride }) =>
       sessionId === event.sessionId &&
-      (event.type !== "session-updated" || title !== event.title),
+      (event.type !== "session-updated" ||
+        (!hasTitleOverride && title !== event.title)),
   );
 }
 
