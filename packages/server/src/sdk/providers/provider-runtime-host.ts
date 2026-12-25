@@ -1,6 +1,5 @@
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import { agentApiEligible } from "../../agent-api/eligibility.js";
-import { agentSelfEnabled } from "./agent-self.js";
 import { AgentApiControllerService } from "../../agent-api/controller-service.js";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,21 +12,30 @@ import { setProviderHostDegraded } from "./provider-host-status.js";
 import { nativeSessionFamily } from "@yep-anywhere/shared";
 import type { PermissionMode } from "@yep-anywhere/shared";
 import { HostedMessageQueue } from "./hosted-message-queue.js";
+import {
+  boundRuntimeIdentity,
+  cloneableOptions,
+  reattachSpec,
+  runtimeControllerFields,
+} from "./hosted-launch-recipe.js";
 import { HostedNativeOwnerSync } from "./hosted-native-owner.js";
 import {
   reviveActivity,
   reviveRetention,
 } from "./hosted-provider-snapshots.js";
+import {
+  forgetRuntime,
+  forgetRuntimeAfterOwnerLoss,
+  hostedSessionIds,
+  rememberRuntime,
+} from "./hosted-runtime-sessions.js";
 import type {
   ProviderActivitySnapshot,
   ProviderRetentionSnapshot,
   SDKMessage,
   ToolApprovalResult,
 } from "../types.js";
-import {
-  launchAgentEnvironment,
-  sessionPublicationArgs,
-} from "./agentctl-session-env.js";
+import { sessionPublicationArgs } from "./agentctl-session-env.js";
 import type {
   AgentSession,
   ProviderName,
@@ -36,7 +44,6 @@ import type {
 } from "./types.js";
 import { resolveProviderSessionOptions } from "./types.js";
 import type {
-  HostedProviderReattachSpec,
   HostedProviderRuntimeInfo,
   ProviderHostSessionTurnRequest,
   ProviderRuntimeSnapshot,
@@ -53,15 +60,12 @@ import {
 } from "./provider-host-features.js";
 import {
   BOUND_RUNTIME_PROTOCOL_VERSION,
-  parseBoundRuntimeIdentity,
   sameBoundRuntimeIdentity,
-  type BoundRuntimeIdentity,
 } from "./bound-runtime-identity.mjs";
 import {
   getActiveProviderHostId,
   setRuntimeSession,
   providerHostForSession,
-  verifyRuntimeRemoval,
   getRuntimeHost,
   getSessionProviderHostId,
   activeProviderHost,
@@ -84,8 +88,6 @@ const HOST_REQUEST_TIMEOUT_MS = 15_000;
 const WORKER_RPC_TIMEOUT_MS = 30_000;
 const HOST_PROTOCOL_VERSION = 3;
 const WORKER_PROTOCOL_VERSION = 1;
-// Keep launch routing pinned beyond the host's 30-second attach deadline.
-const RUNTIME_OWNER_LOSS_GRACE_MS = 31_000;
 
 export interface ProviderHostSessionTurnRecord {
   id?: string | number;
@@ -103,11 +105,6 @@ export interface ProviderHostSessionTurnRecord {
 }
 
 let registrationPromise: Promise<boolean> | null = null;
-const hostedSessionIds = new Map<string, string>();
-const hostedRuntimeForgetTimers = new Map<
-  string,
-  ReturnType<typeof setTimeout>
->();
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -303,33 +300,6 @@ export function hasHostedProviderRuntime(sessionId: string): boolean {
   return false;
 }
 
-function rememberRuntime(runtime: HostedProviderRuntimeInfo): void {
-  const pendingForget = hostedRuntimeForgetTimers.get(runtime.runtimeId);
-  if (pendingForget) clearTimeout(pendingForget);
-  hostedRuntimeForgetTimers.delete(runtime.runtimeId);
-  if (runtime.sessionId) {
-    hostedSessionIds.set(runtime.runtimeId, runtime.sessionId);
-  }
-}
-
-function forgetRuntime(runtimeId: string): void {
-  const pendingForget = hostedRuntimeForgetTimers.get(runtimeId);
-  if (pendingForget) clearTimeout(pendingForget);
-  hostedRuntimeForgetTimers.delete(runtimeId);
-  hostedSessionIds.delete(runtimeId);
-  verifyRuntimeRemoval(runtimeId);
-}
-
-function forgetRuntimeAfterOwnerLoss(runtimeId: string): void {
-  if (hostedRuntimeForgetTimers.has(runtimeId)) return;
-  const timer = setTimeout(
-    () => forgetRuntime(runtimeId),
-    RUNTIME_OWNER_LOSS_GRACE_MS,
-  );
-  timer.unref?.();
-  hostedRuntimeForgetTimers.set(runtimeId, timer);
-}
-
 export async function initializeProviderRuntimeHost(): Promise<boolean> {
   if (isProviderRuntimeHostAvailable()) return true;
   if (registrationPromise !== null) return await registrationPromise;
@@ -400,33 +370,6 @@ export async function assertHostedCreationSupport(
     (feature) => !providerHostHasFeature(status, feature),
   );
   if (missing.length) throw new ProviderHostOutdated(missing);
-}
-
-function boundRuntimeIdentity(
-  options: StartSessionOptions,
-): BoundRuntimeIdentity | undefined {
-  if (!options.nativeResumeSource) return undefined;
-  if (options.creationRuntime)
-    throw new Error("A native continuation cannot create a new attempt");
-  const binding = parseBoundRuntimeIdentity({
-    version: 1,
-    sessionId: options.publicSessionId,
-    native: options.nativeResumeSource.native,
-  });
-  if (binding.native.id !== options.resumeSessionId)
-    throw new Error("Native continuation id does not match its source");
-  return binding;
-}
-
-function runtimeControllerFields(
-  options: StartSessionOptions,
-): Record<string, unknown> {
-  const binding = boundRuntimeIdentity(options);
-  return binding
-    ? { binding, workerProtocolVersion: BOUND_RUNTIME_PROTOCOL_VERSION }
-    : options.creationRuntime
-      ? { creation: options.creationRuntime.identity, workerProtocolVersion: 2 }
-      : {};
 }
 
 export async function revokeHostedAgentApiAccess(
@@ -546,57 +489,6 @@ export async function retainProviderRuntimeProcessGroup(
   processGroupId: number,
 ): Promise<void> {
   await requestHost("retainProcessGroup", { processGroupId });
-}
-
-function cloneableOptions(
-  options: StartSessionOptions,
-): Record<string, unknown> {
-  const {
-    creationRuntime: _creationRuntime,
-    onNativeInputConsumed: _onNativeInputConsumed,
-    retainedRuntimeOnly: _retainedRuntimeOnly,
-    assertResumeAdmission: _assertResumeAdmission,
-    onToolApproval: _onToolApproval,
-    onAgentApiRead: _onAgentApiRead,
-    onPermissionModeApplied: _onPermissionModeApplied,
-    shouldEmitLiveDeltas: _shouldEmitLiveDeltas,
-    onProviderRetentionChange: _onProviderRetentionChange,
-    observeAntigravitySummaries: _observeAntigravitySummaries,
-    hostedNativeOwner: _hostedNativeOwner,
-    sessionSandbox: _sessionSandbox,
-    instructionReadHistory: _instructionReadHistory,
-    getSessionChildEnv: _getSessionChildEnv,
-    ...cloneable
-  } = options;
-  return {
-    ...cloneable,
-    agentSelf: options.agentSelf ?? agentSelfEnabled(),
-    staticAgentEnvironment: launchAgentEnvironment(options),
-  };
-}
-
-function reattachSpec(
-  options: StartSessionOptions,
-): HostedProviderReattachSpec {
-  const sandboxLevel = options.sessionSandboxOptions?.level;
-  return {
-    routerBindingId: options.routerLaunch?.bindingId,
-    permissionMode: options.permissionMode,
-    model: options.model,
-    serviceTier: options.serviceTier,
-    thinking: options.thinking,
-    effort: options.effort,
-    clientName: options.clientName,
-    sandboxLevel,
-    sandboxNetworkFirewall:
-      sandboxLevel === "project-write"
-        ? options.sessionSandboxOptions?.networkFirewall !== false
-        : undefined,
-    sandboxStateKey: options.sessionSandboxOptions?.stateKey,
-    ...(options.gatewayRoute
-      ? { gatewayServiceId: options.gatewayRoute.serviceId }
-      : {}),
-  };
 }
 
 export async function startHostedProviderSession(
