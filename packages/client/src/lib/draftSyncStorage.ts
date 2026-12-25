@@ -234,6 +234,13 @@ export async function resolvePendingDraft(
     : false;
 }
 
+interface DraftIndexPage {
+  entries: Array<{ slot: DraftSlot; revision: string; empty: boolean }>;
+  next: string | null;
+  owner: string;
+  sequence: number;
+}
+
 /** One source/account owner. Storage wrappers are also used in local-only mode. */
 export class DraftSyncClient extends DraftSubmissionSync {
   readonly entries = new Map<string, Entry>();
@@ -434,8 +441,9 @@ export class DraftSyncClient extends DraftSubmissionSync {
   sync(e: Entry): Promise<void> {
     return this.exclusive(e, () => this.syncNow(e));
   }
-  private async syncNow(e: Entry): Promise<void> {
-    if (
+  /** Whether a slot can be reconciled with the server now. */
+  private canSync(e: Entry): boolean {
+    return !(
       this.stopped ||
       this.entries.get(e.key) !== e ||
       e.running ||
@@ -445,10 +453,15 @@ export class DraftSyncClient extends DraftSubmissionSync {
       e.rejectedStatus ||
       e.saved.submitted ||
       e.submissionTask !== undefined
-    )
-      return;
-    const schedule = (delay: number) => this.schedule(e, delay);
-    if (deferSiblingDraftSave(e, schedule)) return;
+    );
+  }
+  /** What an awaited request was for no longer exists. */
+  private superseded(e: Entry, saved: Saved): boolean {
+    return this.stopped || e.saved !== saved;
+  }
+  private async syncNow(e: Entry): Promise<void> {
+    if (!this.canSync(e)) return;
+    if (deferSiblingDraftSave(e, (delay) => this.schedule(e, delay))) return;
     e.running = true;
     const saved = e.saved;
     let finishSync!: () => void;
@@ -459,184 +472,15 @@ export class DraftSyncClient extends DraftSubmissionSync {
     let readSucceeded = false;
     let failed = false;
     try {
-      let read = await this.post<DraftRead>("read", { slot: e.address.slot });
+      const read = await this.post<DraftRead>("read", { slot: e.address.slot });
       readSucceeded = true;
-      if (this.stopped || e.saved !== saved) return;
+      if (this.superseded(e, saved)) return;
       if (e.error === "sync") e.error = undefined;
-      if (saved.discard) {
-        if (
-          saved.discard.revision !== undefined &&
-          saved.discard.revision !== read.snapshot.revision &&
-          !saved.discard.operation
-        ) {
-          saved.discard = undefined;
-          saved.base = read.snapshot;
-          if (draftHasContent(read.snapshot.payload)) e.remote = read;
-          this.persist(e);
-          status();
-          return;
-        }
-        if (!saved.discard.operation) {
-          saved.discard.revision = read.snapshot.revision;
-          saved.discard.operation = {
-            slot: e.address.slot,
-            baseRevision: read.snapshot.revision,
-            ticket: read.ticket,
-            operationId: generateUUID(),
-            payload: EMPTY_DRAFT,
-          };
-          this.persist(e);
-        }
-        const result = await this.post<DraftWriteResult>(
-          "clear",
-          saved.discard.operation,
-        );
-        if (this.stopped || e.saved !== saved) return;
-        if (result.outcome === "expired") {
-          saved.discard.operation = undefined;
-          this.persist(e);
-          this.schedule(e, 0);
-          return;
-        }
-        saved.discard = undefined;
-        saved.base = result.snapshot;
-        this.persist(e);
-        // A concurrent remote edit survives the conditional clear.
-        if (
-          result.outcome !== "accepted" &&
-          draftHasContent(result.snapshot.payload)
-        )
-          e.remote = result;
-        else if (draftHasContent(payload(e.address, saved.raw)))
-          this.schedule(e, 0);
-        status();
-        return;
-      }
-      if (e.saved.pending) {
-        const result = await this.post<DraftWriteResult>(
-          "write",
-          e.saved.pending,
-        );
-        if (this.stopped || e.saved !== saved) return;
-        if (result.outcome === "accepted") {
-          e.saved.base = result.snapshot;
-          e.saved.pending = undefined;
-          this.persist(e);
-          read = await this.post<DraftRead>("read", { slot: e.address.slot });
-          if (this.stopped || e.saved !== saved) return;
-        } else if (result.outcome === "expired") {
-          e.needsRecovery = true;
-          e.saved.recovery = e.saved.raw;
-          this.persist(e);
-          status();
-          return;
-        } else {
-          e.saved.pending = undefined;
-          this.persist(e);
-          read = result;
-        }
-      }
-      // A sibling may start typing while this tab awaits the server read.
-      if (e.saved.submitted || deferSiblingDraftSave(e, schedule)) return;
-      e.remote = undefined;
-      this.adoptSharedBase(e);
-      // A read answered before a newer acknowledged revision (this tab's or a
-      // sibling's) holds text the draft has already moved past, such as the
-      // prefix typed before a send that has since been cleared. Merged against
-      // that newer base, it would come back as another device's edit. The
-      // next change notification or edit reads again.
-      if (read.snapshot.sequence < (e.saved.base?.sequence ?? -1)) return;
-      const local = payload(e.address, e.saved.raw);
-      if (
-        e.saved.base?.revision &&
-        read.snapshot.revision === null &&
-        draftHasContent(local)
-      ) {
-        e.needsRecovery = true;
-        e.saved.recovery = e.saved.raw;
-        this.persist(e);
-        status();
-        return;
-      }
-      const merged = mergeDrafts(
-        e.saved.base?.payload ?? EMPTY_DRAFT,
-        local,
-        read.snapshot.payload,
-      );
-      if (!draftPayloadEqual(local, merged)) {
-        e.remote = read;
-        if (holdsRemote(e, local, merged) || conflicting(e)) {
-          status();
-          return;
-        }
-        e.remote = undefined;
-        this.apply(e, merged);
-      }
-      e.saved.base = read.snapshot;
-      this.persist(e);
-      if (draftPayloadEqual(merged, read.snapshot.payload)) {
-        if (e.error !== "local") e.error = undefined;
-        status();
-        return;
-      }
-      const operation: DraftWrite = {
-        slot: e.address.slot,
-        baseRevision: read.snapshot.revision,
-        ticket: read.ticket,
-        operationId: generateUUID(),
-        payload: merged,
-        recovery: !draftPayloadEqual(local, merged),
-      };
-      e.saved.pending = operation;
-      this.persist(e);
-      const result = await this.post<DraftWriteResult>("write", operation);
-      if (this.stopped || e.saved !== saved) return;
-      if (result.outcome === "accepted") {
-        e.saved.base = result.snapshot;
-        this.ackSubmitted(e, result);
-        e.saved.pending = undefined;
-        this.persist(e);
-        if (e.error !== "local") e.error = undefined;
-      } else if (result.outcome === "expired") {
-        e.needsRecovery = true;
-        e.saved.recovery = e.saved.raw;
-        status();
-      } else {
-        e.saved.pending = undefined;
-        this.persist(e);
-        this.schedule(e, 500);
-      }
-      // Acknowledgement only covers the immutable captured payload.
-      if (!draftPayloadEqual(payload(e.address, e.saved.raw), merged))
-        this.schedule(e, 3000);
-      status();
+      if (saved.discard) await this.syncDiscard(e, saved, saved.discard, read);
+      else await this.syncDraft(e, saved, read);
     } catch (error) {
       failed = true;
-      if (!this.stopped && e.saved === saved) {
-        noteSyncAttempt(e, failed);
-        const httpStatus =
-          error instanceof Error && "status" in error
-            ? error.status
-            : undefined;
-        if (
-          typeof httpStatus === "number" &&
-          [400, 403, 404, 413, 422].includes(httpStatus)
-        ) {
-          e.rejectedStatus = httpStatus;
-          // These responses reject the operation before accepting a revision.
-          if (readSucceeded && [400, 413, 422].includes(httpStatus)) {
-            saved.pending = undefined;
-            if (saved.discard) saved.discard.operation = undefined;
-            this.persist(e);
-          }
-        }
-        if (e.error !== "local")
-          e.error = draftHasContent(payload(e.address, saved.raw))
-            ? "sync"
-            : undefined;
-        status();
-        this.schedule(e, 10_000);
-      }
+      if (!this.superseded(e, saved)) this.syncFailed(e, error, readSucceeded);
     } finally {
       if (!failed) noteSyncAttempt(e, failed);
       e.running = false;
@@ -645,6 +489,209 @@ export class DraftSyncClient extends DraftSubmissionSync {
       if (e.saved !== saved) this.schedule(e, 0);
       if (this.started) this.release(e.key);
     }
+  }
+  /** Clear the revision a deliberate removal was made against. */
+  private async syncDiscard(
+    e: Entry,
+    saved: Saved,
+    discard: NonNullable<Saved["discard"]>,
+    read: DraftRead,
+  ): Promise<void> {
+    if (!discard.operation) {
+      if (
+        discard.revision !== undefined &&
+        discard.revision !== read.snapshot.revision
+      ) {
+        saved.discard = undefined;
+        saved.base = read.snapshot;
+        if (draftHasContent(read.snapshot.payload)) e.remote = read;
+        this.persist(e);
+        status();
+        return;
+      }
+      discard.revision = read.snapshot.revision;
+      discard.operation = {
+        slot: e.address.slot,
+        baseRevision: read.snapshot.revision,
+        ticket: read.ticket,
+        operationId: generateUUID(),
+        payload: EMPTY_DRAFT,
+      };
+      this.persist(e);
+    }
+    const result = await this.post<DraftWriteResult>(
+      "clear",
+      discard.operation,
+    );
+    if (this.superseded(e, saved)) return;
+    if (result.outcome === "expired") {
+      discard.operation = undefined;
+      this.persist(e);
+      this.schedule(e, 0);
+      return;
+    }
+    saved.discard = undefined;
+    saved.base = result.snapshot;
+    this.persist(e);
+    // A concurrent remote edit survives the conditional clear.
+    if (
+      result.outcome !== "accepted" &&
+      draftHasContent(result.snapshot.payload)
+    )
+      e.remote = result;
+    else if (draftHasContent(payload(e.address, saved.raw)))
+      this.schedule(e, 0);
+    status();
+  }
+  private async syncDraft(
+    e: Entry,
+    saved: Saved,
+    read: DraftRead,
+  ): Promise<void> {
+    const current = saved.pending
+      ? await this.settlePending(e, saved, saved.pending)
+      : read;
+    if (!current || this.superseded(e, saved)) return;
+    const operation = this.reconcile(e, current);
+    if (operation) await this.writeDraft(e, saved, operation);
+  }
+  /** Hold the current text for review; its base is no longer on the server. */
+  private requireRecovery(e: Entry): void {
+    e.needsRecovery = true;
+    e.saved.recovery = e.saved.raw;
+  }
+  /**
+   * Finish a write an earlier sync left unanswered. Returns the server state
+   * after it, or null when this sync has nothing further to do.
+   */
+  private async settlePending(
+    e: Entry,
+    saved: Saved,
+    pending: DraftWrite,
+  ): Promise<DraftRead | null> {
+    const result = await this.post<DraftWriteResult>("write", pending);
+    if (this.superseded(e, saved)) return null;
+    if (result.outcome === "expired") {
+      this.requireRecovery(e);
+      this.persist(e);
+      status();
+      return null;
+    }
+    if (result.outcome === "accepted") saved.base = result.snapshot;
+    saved.pending = undefined;
+    this.persist(e);
+    return result.outcome === "accepted"
+      ? this.post<DraftRead>("read", { slot: e.address.slot })
+      : result;
+  }
+  /** Merge server text in, returning the write the server still needs. */
+  private reconcile(e: Entry, read: DraftRead): DraftWrite | null {
+    // A sibling may start typing while this tab awaits the server read.
+    if (
+      e.saved.submitted ||
+      deferSiblingDraftSave(e, (delay) => this.schedule(e, delay))
+    )
+      return null;
+    e.remote = undefined;
+    this.adoptSharedBase(e);
+    // A read answered before a newer acknowledged revision (this tab's or a
+    // sibling's) holds text the draft has already moved past, such as the
+    // prefix typed before a send that has since been cleared. Merged against
+    // that newer base, it would come back as another device's edit. The
+    // next change notification or edit reads again.
+    if (read.snapshot.sequence < (e.saved.base?.sequence ?? -1)) return null;
+    const local = payload(e.address, e.saved.raw);
+    if (
+      e.saved.base?.revision &&
+      read.snapshot.revision === null &&
+      draftHasContent(local)
+    ) {
+      this.requireRecovery(e);
+      this.persist(e);
+      status();
+      return null;
+    }
+    const merged = mergeDrafts(
+      e.saved.base?.payload ?? EMPTY_DRAFT,
+      local,
+      read.snapshot.payload,
+    );
+    if (!draftPayloadEqual(local, merged)) {
+      e.remote = read;
+      if (holdsRemote(e, local, merged) || conflicting(e)) {
+        status();
+        return null;
+      }
+      e.remote = undefined;
+      this.apply(e, merged);
+    }
+    e.saved.base = read.snapshot;
+    this.persist(e);
+    if (draftPayloadEqual(merged, read.snapshot.payload)) {
+      if (e.error !== "local") e.error = undefined;
+      status();
+      return null;
+    }
+    return {
+      slot: e.address.slot,
+      baseRevision: read.snapshot.revision,
+      ticket: read.ticket,
+      operationId: generateUUID(),
+      payload: merged,
+      recovery: !draftPayloadEqual(local, merged),
+    };
+  }
+  private async writeDraft(
+    e: Entry,
+    saved: Saved,
+    operation: DraftWrite,
+  ): Promise<void> {
+    saved.pending = operation;
+    this.persist(e);
+    const result = await this.post<DraftWriteResult>("write", operation);
+    if (this.superseded(e, saved)) return;
+    if (result.outcome === "accepted") {
+      saved.base = result.snapshot;
+      this.ackSubmitted(e, result);
+      saved.pending = undefined;
+      this.persist(e);
+      if (e.error !== "local") e.error = undefined;
+    } else if (result.outcome === "expired") {
+      this.requireRecovery(e);
+      status();
+    } else {
+      saved.pending = undefined;
+      this.persist(e);
+      this.schedule(e, 500);
+    }
+    // Acknowledgement only covers the immutable captured payload.
+    if (!draftPayloadEqual(payload(e.address, saved.raw), operation.payload))
+      this.schedule(e, 3000);
+    status();
+  }
+  private syncFailed(e: Entry, error: unknown, readSucceeded: boolean): void {
+    const { saved } = e;
+    noteSyncAttempt(e, true);
+    const httpStatus =
+      error instanceof Error && "status" in error ? error.status : undefined;
+    if (
+      typeof httpStatus === "number" &&
+      [400, 403, 404, 413, 422].includes(httpStatus)
+    ) {
+      e.rejectedStatus = httpStatus;
+      // These responses reject the operation before accepting a revision.
+      if (readSucceeded && [400, 413, 422].includes(httpStatus)) {
+        saved.pending = undefined;
+        if (saved.discard) saved.discard.operation = undefined;
+        this.persist(e);
+      }
+    }
+    if (e.error !== "local")
+      e.error = draftHasContent(payload(e.address, saved.raw))
+        ? "sync"
+        : undefined;
+    status();
+    this.schedule(e, 10_000);
   }
   protected apply(e: Entry, p: DraftPayload): void {
     const previousRaw = e.saved.raw;
@@ -850,12 +897,7 @@ export class DraftSyncClient extends DraftSubmissionSync {
           : new Set(getSyncedDraftSessionIds(this.source));
       const revisions = new Map<string, string>();
       do {
-        const result = await this.transport.fetch<{
-          entries: Array<{ slot: DraftSlot; revision: string; empty: boolean }>;
-          next: string | null;
-          owner: string;
-          sequence: number;
-        }>(
+        const result = await this.transport.fetch<DraftIndexPage>(
           `/drafts/index?after=${encodeURIComponent(after)}${since === undefined ? "" : `&since=${since}`}`,
           {
             signal: this.abort.signal,
@@ -873,78 +915,96 @@ export class DraftSyncClient extends DraftSubmissionSync {
         // Later pages may include changes absent from pages already read.
         // Acknowledge only the first page's cursor, after the whole scan succeeds.
         if (!after) sequence = result.sequence;
-        for (const item of result.entries) {
-          if (item.slot.kind === "session" && item.slot.sessionId) {
-            if (item.empty) sessionIds.delete(item.slot.sessionId);
-            else sessionIds.add(item.slot.sessionId);
-          }
-          const key = draftLocalKey(this.source, item.slot);
-          revisions.set(key, item.revision);
-          const e =
-            this.entries.get(key) ??
-            (observed(key) ? this.register(key) : null);
-          // A pending save reads the server anyway. Preempting its debounce
-          // made each tab's save a change notice that sent the other tab's
-          // save at once, so two tabs alternated writes on every keystroke.
-          // Incoming rendez files must join the composer even during a long
-          // run of typing. Ordinary drafts retain their quiet-save debounce.
-          const rendezDraft =
-            e &&
-            payload(e.address, e.saved.raw).attachments.some(
-              (ref) => ref.rendezPath !== undefined,
-            );
-          if (
-            e &&
-            (!e.timer || rendezDraft) &&
-            e.saved.base?.revision !== item.revision
-          )
-            this.schedule(e, 0);
-        }
+        for (const item of result.entries)
+          this.noteIndexed(item, sessionIds, revisions);
         after = result.next ?? "";
       } while (after && !this.stopped);
       this.sequence = sequence;
       this.refreshedAt = Date.now();
-      const previous = getSyncedDraftSessionIds(this.source);
-      setSyncedDraftSessionIds(this.source, sessionIds);
-      for (const sessionId of new Set([...previous, ...sessionIds])) {
-        if (previous.has(sessionId) === sessionIds.has(sessionId)) continue;
-        const key = draftLocalKey(this.source, { kind: "session", sessionId });
-        const address = draftAddress(key)!;
-        let localHasContent = previous.has(sessionId);
-        try {
-          localHasContent = draftHasContent(
-            payload(address, draftStorage.getItem(key)),
-          );
-        } catch {
-          // Storage failure must not erase the last known local badge.
-        }
-        publishDraftPresenceChange({
-          storageKey: key,
-          hasContent: sessionIds.has(sessionId) || localHasContent,
-          sessionDraft: {
-            sourceKey: this.source as ClientSummarySourceKey,
-            sessionId,
-          },
-        });
-      }
+      this.publishIndexedSessions(sessionIds);
       for (const e of this.entries.values()) {
+        const indexed = since === undefined || revisions.has(e.key);
         if (
           !e.timer &&
-          (e.saved.discard ||
-            e.saved.pending ||
-            e.remote ||
-            ((since === undefined || revisions.has(e.key)) &&
-              e.saved.base?.revision !== (revisions.get(e.key) ?? null)) ||
-            !draftPayloadEqual(
-              payload(e.address, e.saved.raw),
-              e.saved.base?.payload ?? EMPTY_DRAFT,
-            ))
+          this.unsettled(
+            e,
+            indexed ? (revisions.get(e.key) ?? null) : undefined,
+          )
         )
           this.schedule(e, 0);
       }
     } catch {
       /* One source retry owner below retries when connected. */
     }
+  }
+  /** Record one index row and read its draft when the server has moved on. */
+  private noteIndexed(
+    { slot, revision, empty }: DraftIndexPage["entries"][number],
+    sessionIds: Set<string>,
+    revisions: Map<string, string>,
+  ): void {
+    if (slot.kind === "session" && slot.sessionId) {
+      if (empty) sessionIds.delete(slot.sessionId);
+      else sessionIds.add(slot.sessionId);
+    }
+    const key = draftLocalKey(this.source, slot);
+    revisions.set(key, revision);
+    const e =
+      this.entries.get(key) ?? (observed(key) ? this.register(key) : null);
+    if (!e) return;
+    // A pending save reads the server anyway. Preempting its debounce
+    // made each tab's save a change notice that sent the other tab's
+    // save at once, so two tabs alternated writes on every keystroke.
+    // Incoming rendez files must join the composer even during a long
+    // run of typing. Ordinary drafts retain their quiet-save debounce.
+    const rendezDraft = payload(e.address, e.saved.raw).attachments.some(
+      (ref) => ref.rendezPath !== undefined,
+    );
+    if ((!e.timer || rendezDraft) && e.saved.base?.revision !== revision)
+      this.schedule(e, 0);
+  }
+  /** Replace the synced session set, announcing each session that changed. */
+  private publishIndexedSessions(sessionIds: ReadonlySet<string>): void {
+    const previous = getSyncedDraftSessionIds(this.source);
+    setSyncedDraftSessionIds(this.source, sessionIds);
+    for (const sessionId of new Set([...previous, ...sessionIds])) {
+      if (previous.has(sessionId) === sessionIds.has(sessionId)) continue;
+      const key = draftLocalKey(this.source, { kind: "session", sessionId });
+      const address = draftAddress(key)!;
+      let localHasContent = previous.has(sessionId);
+      try {
+        localHasContent = draftHasContent(
+          payload(address, draftStorage.getItem(key)),
+        );
+      } catch {
+        // Storage failure must not erase the last known local badge.
+      }
+      publishDraftPresenceChange({
+        storageKey: key,
+        hasContent: sessionIds.has(sessionId) || localHasContent,
+        sessionDraft: {
+          sourceKey: this.source as ClientSummarySourceKey,
+          sessionId,
+        },
+      });
+    }
+  }
+  /**
+   * Whether a draft still has something to exchange with the server.
+   * `indexedRevision` is undefined when a partial index says nothing about it.
+   */
+  private unsettled(e: Entry, indexedRevision?: string | null): boolean {
+    return (
+      !!e.saved.discard ||
+      !!e.saved.pending ||
+      !!e.remote ||
+      (indexedRevision !== undefined &&
+        e.saved.base?.revision !== indexedRevision) ||
+      !draftPayloadEqual(
+        payload(e.address, e.saved.raw),
+        e.saved.base?.payload ?? EMPTY_DRAFT,
+      )
+    );
   }
   private async watch(): Promise<void> {
     if (this.stopped) return;
