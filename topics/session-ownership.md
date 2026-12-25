@@ -41,6 +41,13 @@ for ~30s after an abort (`abortGraceMs`) its cleanup writes are ignored. After
 the grace, a writer that is not YA is external again, exactly as for any other
 session.
 
+**A live YA process outranks the external window.** A process that YA replaces
+can leave a last transcript write between its exit and its successor's start,
+which reads as external for a moment. When that window then ends, by the
+successor's own write or by decay, the server reports the successor as the
+owner. Reporting `none` would make every open page show a running session as
+stopped.
+
 **Ownership is derived purely from file mtime.** It is a *recency* signal, not
 a *liveness* signal: it cannot see processes, pids, or locks. This is the root
 limitation behind every caveat below.

@@ -12,6 +12,7 @@ import {
   getProjectName,
   type ProjectDisplayNameResolver,
 } from "../projects/paths.js";
+import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
 import type { SessionListSummary } from "../sessions/types.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { getCodexRolloutActivityTimeMs } from "../utils/codexRolloutFiles.js";
@@ -1002,17 +1003,22 @@ export class ExternalSessionTracker {
     }, this.decayMs);
   }
 
+  /**
+   * Reports a session's owner now that its external state changed. A process
+   * of ours may have taken the session over since, and it stays the owner:
+   * the end of the external window says nothing about that process.
+   */
   private async emitOwnershipChangeByInfo(
     sessionId: string,
     info: ExternalSessionInfo,
-    ownership: SessionOwnership,
+    detected: SessionOwnership,
   ): Promise<void> {
     if (info.projectId) {
       const event: SessionStatusEvent = {
         type: "session-status-changed",
         sessionId,
         projectId: info.projectId,
-        ownership,
+        ownership: this.currentOwnership(sessionId, detected),
         timestamp: new Date().toISOString(),
       };
       this.emit(event);
@@ -1036,12 +1042,22 @@ export class ExternalSessionTracker {
       type: "session-status-changed",
       sessionId,
       projectId: project.id,
-      ownership,
+      ownership: this.currentOwnership(sessionId, detected),
       timestamp: new Date().toISOString(),
     };
 
     // Emit through EventBus so it gets broadcast via SSE
     this.emit(event);
+  }
+
+  private currentOwnership(
+    sessionId: string,
+    detected: SessionOwnership,
+  ): SessionOwnership {
+    return sessionOwnershipFromProcess(
+      this.supervisor.getProcessForSession(sessionId),
+      { fallback: detected },
+    );
   }
 
   private async resolveProjectForSession(info: {

@@ -108,6 +108,60 @@ describe("ExternalSessionTracker", () => {
     }
   });
 
+  it.each([
+    ["its next transcript write", true],
+    ["the external window expiring", false],
+  ])(
+    "keeps a session owned after YA takes it over, upon %s",
+    async (_name, writes) => {
+      const eventBus = new EventBus();
+      const owners: string[] = [];
+      const projectId = encodeProjectId("/tmp/test");
+      let process: object | undefined;
+      eventBus.subscribe((event) => {
+        if (event.type !== "session-status-changed") return;
+        owners.push(event.ownership.owner);
+        // The replaced process's last write landed before its successor.
+        process = {
+          id: "successor",
+          projectId,
+          permissionMode: "default",
+          modeVersion: 0,
+          state: { type: "in-turn" },
+        };
+      });
+      const supervisor = {
+        getProcessForSession: () => process,
+      } as unknown as Supervisor;
+      const tracker = new ExternalSessionTracker({
+        eventBus,
+        supervisor,
+        scanner: {
+          getProjectBySessionDirSuffix: async () => ({ id: projectId }),
+        } as unknown as ProjectScanner,
+        decayMs: writes ? 60_000 : 20,
+      });
+      const write = () =>
+        eventBus.emit({
+          type: "file-change",
+          provider: "claude",
+          path: "/tmp/projects/-tmp-test/taken-over.jsonl",
+          relativePath: "-tmp-test/taken-over.jsonl",
+          changeType: "modify",
+          fileType: "session",
+          timestamp: new Date().toISOString(),
+        });
+      try {
+        write();
+        await vi.waitFor(() => expect(owners[0]).toBe("external"));
+        if (writes) write();
+        await vi.waitFor(() => expect(owners).toEqual(["external", "self"]));
+      } finally {
+        tracker.dispose();
+      }
+    },
+  );
+
   it("does not mark recently aborted Claude sessions external on file changes", async () => {
     const eventBus = new EventBus();
     const projectId = encodeProjectId("/tmp/test");
