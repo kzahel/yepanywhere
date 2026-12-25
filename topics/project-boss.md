@@ -43,7 +43,8 @@ See also:
 
 YA sends four prompts, edited in Settings → Agent Context: becoming boss (with
 the roster), sessions added, sessions removed, no longer boss. No skill has to
-be installed.
+be installed. The first prompt also says how to start a session the user can
+open and type in, through the [HTTP API](http-api-v0.md).
 
 - What the boss is owed is stored, and goes ahead of the session's **next user
   message**, in a `<ya-boss>` block the transcript folds under that message.
