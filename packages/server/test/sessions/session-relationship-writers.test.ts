@@ -14,7 +14,7 @@ import type {
 } from "../../src/core-api/command-contracts.js";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { PeerOutboundStore } from "../../src/peer-api/outbound-store.js";
-import type { SavedCreationRequest } from "../../src/sessions/SessionCreationStore.js";
+import type { SavedCreationRequest } from "../../src/sessions/session-creation-request.js";
 import { reconcileSessionRelationships } from "../../src/sessions/session-relationship-reconciliation.js";
 import {
   discoveryMigrationPrefix,

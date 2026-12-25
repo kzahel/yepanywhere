@@ -7,41 +7,21 @@ import {
   isClaudeCopyBoundary,
   type ClaudeCopyBoundary,
 } from "./claude-copy-boundary.js";
-import type {
-  ProviderForkSource,
-  ProviderForkBoundary,
-} from "../sdk/providers/types.js";
 import {
-  snapshotCreationAttachments,
-  type CreationAttachmentSnapshot,
-} from "./creation-attachments.js";
-import {
-  snapshotCreationLaunch,
-  type CreationLaunchSnapshot,
-} from "./session-creation-launch.js";
-import {
-  snapshotCreationInput,
-  type CreationInputSnapshot,
-} from "./session-creation-input.js";
+  boundedCreationText,
+  snapshotCreationRequest,
+  type SavedCreationRequest,
+} from "./session-creation-request.js";
 import { createHash, randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
 import {
-  ALL_PERMISSION_MODES,
-  EFFORT_LEVEL_ORDER,
-  assertUrlProjectId,
   parseYaSessionId,
   nativeSessionFamily,
-  nativeSessionRef,
-  parseNativeSessionId,
   sanitizeSessionTitle,
   type NativeSessionRef,
   type SessionCreationStatus,
-  type ProviderName,
   type SessionCreationProvenance,
-  type UrlProjectId,
   type YaSessionId,
 } from "@yep-anywhere/shared";
-import type { EffectiveSessionLaunchSettingsValue } from "../metadata/session-metadata-types.js";
 import {
   validateNativeSessionNamespace,
   type NativeSessionNamespace,
@@ -56,7 +36,6 @@ import type {
   SessionCreationMetadataPort,
   SessionCreationProjection,
 } from "./session-creation-types.js";
-import type { CreationLineage } from "./SessionRelationshipWriter.js";
 
 export type { CreationOwner, SessionCreationProjection };
 
@@ -67,31 +46,6 @@ export type CreationContext = {
     | { kind: "unknown"; reason: "legacy-project-queue" }
     | { kind: "internal"; reason: "recap" | "retitle" | "fork-summary" };
 };
-interface CreationCopySnapshot {
-  kind: "fork" | "clone";
-  sourceSessionId: string;
-  source: ProviderForkSource;
-  upToMessageId?: string;
-  boundary?: ProviderForkBoundary;
-  title?: string;
-}
-export interface SavedCreationRequest {
-  /** Hash of the submitted wire request, before mutable launch defaults. */
-  submissionHash?: string;
-  provider: ProviderName;
-  projectId: UrlProjectId;
-  projectPath: string;
-  message: string;
-  intent?: "prepare" | "copy";
-  copy?: CreationCopySnapshot;
-  /** Trusted server-side operation context; never a submitted provenance hint. */
-  lineage?: CreationLineage;
-  settings: EffectiveSessionLaunchSettingsValue;
-  /** Absent only on storage-foundation/legacy records with no runtime launch. */
-  launch?: CreationLaunchSnapshot;
-  input?: CreationInputSnapshot;
-  attachments?: CreationAttachmentSnapshot;
-}
 export type CreationState = SessionCreationStatus["state"];
 export type CreationDelivery = SessionCreationStatus["delivery"];
 export interface CreationAttemptFence {
@@ -191,12 +145,6 @@ function ownerKey(owner: CreationOwner): string {
     return `limited:${owner.username}`;
   throw new Error("Creation requires an authenticated owner");
 }
-function bounded(value: unknown, limit: number): string | undefined {
-  if (value === undefined) return;
-  if (typeof value !== "string" || value.length === 0 || value.length > limit)
-    throw new Error("Invalid creation context field");
-  return value;
-}
 /** Rebuild the persisted context, excluding transport credentials and live grants. */
 function contextSnapshot(context: CreationContext): CreationContext {
   ownerKey(context?.owner);
@@ -225,9 +173,9 @@ function contextSnapshot(context: CreationContext): CreationContext {
   const p = context.source.provenance;
   if (!p || !["web", "desktop", "api"].includes(p.surface))
     throw new Error("Invalid creation provenance");
-  const clientOrigin = bounded(p.clientOrigin, 512),
-    clientVersion = bounded(p.clientVersion, 120),
-    clientCommit = bounded(p.clientCommit, 120);
+  const clientOrigin = boundedCreationText(p.clientOrigin, 512),
+    clientVersion = boundedCreationText(p.clientVersion, 120),
+    clientCommit = boundedCreationText(p.clientCommit, 120);
   if (clientOrigin) {
     const url = new URL(clientOrigin);
     if (
@@ -249,172 +197,6 @@ function contextSnapshot(context: CreationContext): CreationContext {
     },
   };
 }
-function requestSnapshot(request: SavedCreationRequest): SavedCreationRequest {
-  if (
-    request?.submissionHash !== undefined &&
-    !/^[a-f0-9]{64}$/.test(request.submissionHash)
-  )
-    throw new Error("Invalid creation submission hash");
-  if (
-    request?.intent !== undefined &&
-    (!["prepare", "copy"].includes(request.intent) ||
-      (request.intent === "prepare" && request.message !== "") ||
-      request.attachments !== undefined ||
-      request.input?.nativeReceiptId ||
-      (request.intent === "copy") !== Boolean(request.copy))
-  )
-    throw new Error("Invalid non-input session intent");
-  if (request?.copy && request.intent !== "copy")
-    throw new Error("Copy intent is required");
-  let copy: CreationCopySnapshot | undefined;
-  if (request?.copy) {
-    const c = request.copy,
-      source = c.source;
-    if (
-      !["fork", "clone"].includes(c.kind) ||
-      !source ||
-      !isAbsolute(source.filePath) ||
-      !source.native ||
-      source.native.family !== nativeSessionFamily(request.provider)
-    )
-      throw new Error("Invalid saved copy source");
-    assertUrlProjectId(source.projectId);
-    const native = nativeSessionRef(
-      source.native.family,
-      source.native.storageScope,
-      parseNativeSessionId(source.native.id),
-    );
-    validateNativeSessionNamespace(native);
-    const sourceSessionId = bounded(c.sourceSessionId, 128);
-    if (!sourceSessionId) throw new Error("Copy requires its logical source");
-    let boundary: ProviderForkBoundary | undefined;
-    if (c.boundary) {
-      const b = c.boundary;
-      if (b.provider !== request.provider)
-        throw new Error("Copy boundary provider mismatch");
-      if (b.kind === "message" && bounded(b.messageId, 256))
-        boundary = {
-          kind: b.kind,
-          provider: b.provider,
-          messageId: b.messageId,
-        };
-      else if (b.kind === "turn" && bounded(b.turnId, 256))
-        boundary = { kind: b.kind, provider: b.provider, turnId: b.turnId };
-      else if (b.kind === "entry" && bounded(b.entryId, 256))
-        boundary = { kind: b.kind, provider: b.provider, entryId: b.entryId };
-      else throw new Error("Invalid copy boundary");
-    }
-    copy = {
-      kind: c.kind,
-      sourceSessionId,
-      source: {
-        native,
-        filePath: source.filePath,
-        projectId: source.projectId,
-      },
-      ...(boundary ? { boundary } : {}),
-      ...(c.upToMessageId
-        ? { upToMessageId: bounded(c.upToMessageId, 256) }
-        : {}),
-      ...(c.title ? { title: bounded(c.title, 4096) } : {}),
-    };
-  }
-  if (
-    !request ||
-    // Admission and dispatch refuse a removed provider; its record stays readable.
-    typeof request.provider !== "string" ||
-    typeof request.message !== "string" ||
-    typeof request.projectPath !== "string" ||
-    !isAbsolute(request.projectPath)
-  )
-    throw new Error("Invalid saved creation request");
-  assertUrlProjectId(request.projectId);
-  const s = request.settings;
-  if (
-    !s ||
-    !ALL_PERMISSION_MODES.includes(s.permissionMode) ||
-    !(s.requestedModel === null || typeof s.requestedModel === "string") ||
-    !(s.serviceTier === null || typeof s.serviceTier === "string") ||
-    !(s.effort === null || EFFORT_LEVEL_ORDER.includes(s.effort))
-  )
-    throw new Error("Invalid saved launch settings");
-  const t = s.thinking;
-  if (
-    t !== null &&
-    (!t || !["adaptive", "enabled", "disabled"].includes(t.type))
-  )
-    throw new Error("Invalid saved thinking settings");
-  if (
-    t?.type === "enabled" &&
-    t.budgetTokens !== undefined &&
-    (!Number.isSafeInteger(t.budgetTokens) || t.budgetTokens < 0)
-  )
-    throw new Error("Invalid thinking budget");
-  if (
-    t &&
-    "display" in t &&
-    t.display !== undefined &&
-    t.display !== "summarized" &&
-    t.display !== "omitted"
-  )
-    throw new Error("Invalid thinking display");
-  const thinking =
-    t === null
-      ? null
-      : t.type === "disabled"
-        ? { type: t.type }
-        : {
-            type: t.type,
-            ...(t.type === "enabled" && t.budgetTokens !== undefined
-              ? { budgetTokens: t.budgetTokens }
-              : {}),
-            ...(t.display !== undefined ? { display: t.display } : {}),
-          };
-  return {
-    provider: request.provider,
-    ...(request.lineage
-      ? {
-          lineage: {
-            ...(request.lineage.asideOf
-              ? { asideOf: parseYaSessionId(request.lineage.asideOf) }
-              : {}),
-            ...(request.lineage.continuedFrom
-              ? {
-                  continuedFrom: parseYaSessionId(
-                    request.lineage.continuedFrom,
-                  ),
-                }
-              : {}),
-          },
-        }
-      : {}),
-    ...(request.submissionHash
-      ? { submissionHash: request.submissionHash }
-      : {}),
-    projectId: request.projectId,
-    projectPath: request.projectPath,
-    message: request.message,
-    ...(request.intent ? { intent: request.intent } : {}),
-    ...(copy ? { copy } : {}),
-    ...(request.launch !== undefined
-      ? { launch: snapshotCreationLaunch(request.launch) }
-      : {}),
-    ...(request.input !== undefined
-      ? { input: snapshotCreationInput(request.input) }
-      : {}),
-    ...(request.attachments !== undefined
-      ? { attachments: snapshotCreationAttachments(request.attachments) }
-      : {}),
-    settings: {
-      requestedModel: s.requestedModel,
-      permissionMode: s.permissionMode,
-      thinking,
-      effort: s.effort,
-      serviceTier: s.serviceTier,
-    },
-  };
-}
-
 /** Conservative liveness only; a live/reused PID never authorizes recovery. */
 function controllerAlive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return true;
@@ -695,7 +477,7 @@ export class SessionCreationStore {
       request:
         row.payload_json === null
           ? null
-          : requestSnapshot(JSON.parse(row.payload_json)),
+          : snapshotCreationRequest(JSON.parse(row.payload_json)),
       context: contextSnapshot(JSON.parse(row.context_json)),
       attempt: this.readAttempt(row.current_attempt),
       deleted: row.deleted === 1,
@@ -782,7 +564,7 @@ export class SessionCreationStore {
     assertProviderSupported(input.request?.provider);
     const requestId = key(input.requestId),
       context = contextSnapshot(input.context),
-      request = requestSnapshot(input.request);
+      request = snapshotCreationRequest(input.request);
     const payload = JSON.stringify(request),
       contextText = JSON.stringify(context),
       bytes = Buffer.byteLength(payload) + Buffer.byteLength(contextText);

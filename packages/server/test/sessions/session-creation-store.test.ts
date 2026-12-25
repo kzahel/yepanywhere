@@ -15,8 +15,8 @@ import {
   SessionCreationCapacityError,
   StaleCreationAttempt,
   type CreationContext,
-  type SavedCreationRequest,
 } from "../../src/sessions/SessionCreationStore.js";
+import type { SavedCreationRequest } from "../../src/sessions/session-creation-request.js";
 import { SessionIdentityConflict } from "../../src/sessions/SessionIdentityStore.js";
 import {
   discoveryMigrationPrefix,
