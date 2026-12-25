@@ -137,5 +137,7 @@ On December 24 the local 100 ms gate failed three times in
 unrelated work loaded it: twice in the full client suite (load 11 and above)
 and once alone at load 17, where the last of 17 keys took 118.2 ms and every
 other key at most 53.2 ms. Every prefix remained in the run whose keys were
-logged. Four runs in a row passed once the load had fallen below 4. The local
-gate assumes a controlled host but nothing checks that the host is one.
+logged. Four runs in a row passed once the load had fallen below 4. On December
+25, two of six more runs missed at loads of 11.7 (389.1 ms) and 15.7 (105 ms).
+The gate now takes the 500 ms ceiling while the load is at least half the CPU
+count, and logs every miss with that load.

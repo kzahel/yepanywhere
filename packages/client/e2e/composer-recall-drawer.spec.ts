@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import {
   startTypingDiagnostics,
-  typingAckTargetMs,
+  typingAckLimitMs,
 } from "./support/typing-diagnostics.js";
 
 type AckedField = HTMLTextAreaElement & {
@@ -100,7 +100,7 @@ test("typing around the recall drawer acknowledges every key", async ({
   await composer.focus();
   // Shared run 47072113951 measured 108.2 ms. The hosted ceiling is 2.31x
   // that sample, with misses against the 100 ms target reported separately.
-  const typingLimitMs = process.env.CI ? 250 : typingAckTargetMs;
+  const typingLimitMs = typingAckLimitMs(250);
   const attachTypingDiagnostics = await startTypingDiagnostics(composer, {
     limitMs: typingLimitMs,
   });

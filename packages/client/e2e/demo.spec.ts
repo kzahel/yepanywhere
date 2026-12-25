@@ -380,7 +380,7 @@ test("typing in a streaming session acknowledges every key", async ({
     type: "typing-max-ms",
     description: `${maxMs.toFixed(1)} ms over ${acks.length} keys`,
   });
-  expect(maxMs).toBeLessThan(typingAckLimitMs);
+  expect(maxMs).toBeLessThan(typingAckLimitMs());
   expect(await unhandledRequests(page)).toEqual([]);
   expect(problems).toEqual([]);
 });

@@ -105,7 +105,7 @@ test("field slots retain native typing, focus and touch targets under updates", 
         [...text].map((_, index) => text.slice(0, index + 1)),
       );
       expect(samples.every((sample) => sample.retained)).toBe(true);
-      expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+      expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
       expect(
         await search.evaluate(
           (element) =>

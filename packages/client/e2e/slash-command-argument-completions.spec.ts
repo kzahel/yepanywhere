@@ -579,7 +579,7 @@ test("inspects and explicitly changes the goal without consuming the draft", asy
   await recordTyping(testInfo, "goal-editor", acks, maxTypingLatency);
   expect(acks).toHaveLength(" Keep every keystroke.".length);
   expect(acks.every((ack) => ack.focused)).toBe(true);
-  expect(maxTypingLatency).toBeLessThan(typingAckLimitMs);
+  expect(maxTypingLatency).toBeLessThan(typingAckLimitMs());
   console.log(`Goal editor typing: ${maxTypingLatency.toFixed(1)} ms maximum`);
   await panel.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(panel).toContainText(objective);

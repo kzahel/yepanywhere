@@ -322,7 +322,7 @@ for (const viewport of [
       acks,
       slowest,
     );
-    expect(slowest).toBeLessThan(typingAckLimitMs);
+    expect(slowest).toBeLessThan(typingAckLimitMs());
     await expect(composer).toHaveValue(draft);
     // The append reached the client through a refresh of the transcript.
     await expect
@@ -832,7 +832,7 @@ for (const hosted of [false, true]) {
       `Antigravity live-memory typing (${viewport.name}): ${acks.length} keys while a turn streamed across a move, browser maximum ${slowest.toFixed(1)} ms`,
     );
     await recordTyping(testInfo, "antigravity-live-move", acks, slowest);
-    expect(slowest).toBeLessThan(typingAckLimitMs);
+    expect(slowest).toBeLessThan(typingAckLimitMs());
     await finished("SLOW_TURN_3_DONE");
     await expect(composer).toHaveValue(draft);
 

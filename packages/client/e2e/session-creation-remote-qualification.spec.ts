@@ -389,7 +389,9 @@ test("a delayed accepted reply cannot navigate or clear another relay host's dra
     expect(acks.map((ack) => ack.value)).toEqual(prefixes);
     const slowest = Math.max(...acks.map((ack) => ack.latency));
     await recordTyping(testInfo, "remote-creation-handoff", acks, slowest);
-    expect(slowest, JSON.stringify(acks)).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(slowest, JSON.stringify(acks)).toBeLessThanOrEqual(
+      typingAckLimitMs(),
+    );
     await expect
       .poll(() =>
         page.evaluate(

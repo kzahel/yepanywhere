@@ -356,7 +356,7 @@ async function typeMeasured(
     [...text].map((_, index) => text.slice(0, index + 1)),
   );
   expect(samples.every((sample) => sample.retained)).toBe(true);
-  expect(maxMs, JSON.stringify(delays)).toBeLessThan(typingAckLimitMs);
+  expect(maxMs, JSON.stringify(delays)).toBeLessThan(typingAckLimitMs());
   const first = samples[0];
   const last = samples.at(-1);
   if (!first || !last) throw new Error("No typing samples were recorded");

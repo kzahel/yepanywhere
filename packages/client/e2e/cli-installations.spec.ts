@@ -160,7 +160,7 @@ test("installation selection preserves sequential path typing during probe resul
     );
     expect(samples).toHaveLength(expected.length);
     expect(samples.every((sample) => sample.retained)).toBe(true);
-    expect(maxMs).toBeLessThan(typingAckLimitMs);
+    expect(maxMs).toBeLessThan(typingAckLimitMs());
     await panel.getByRole("button", { name: "Save path" }).click();
     await expect.poll(() => selection).toBe(expected);
     await expect(

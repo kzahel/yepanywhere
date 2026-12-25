@@ -218,7 +218,7 @@ async function expectResponsiveTyping(
     );
     // Diagnostics above record 100 ms target misses; shared CI gates on the
     // documented ceiling.
-    expect(max).toBeLessThan(typingAckLimitMs);
+    expect(max).toBeLessThan(typingAckLimitMs());
     console.log(
       `Citation typing ${page.viewportSize()?.width}: ${samples.length} keys, max ${max.toFixed(1)} ms`,
     );

@@ -284,7 +284,7 @@ window.yaNativeFixtureModule = yaNativeFixtureModule;
     );
     expect(acknowledgements.map(({ value }) => value)).toEqual(prefixes);
     expect(acknowledgements.every(({ focused }) => focused)).toBe(true);
-    expect(slowest).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(slowest).toBeLessThanOrEqual(typingAckLimitMs());
     expect(
       await page.evaluate(() =>
         Object.keys(localStorage).filter((key) =>

@@ -345,7 +345,7 @@ test("native collection writes update localhost views through retained reads wit
     await recordTyping(info, "collection-updates", samples, slowest);
     // Diagnostics above record 100 ms target misses; shared CI gates on the
     // documented ceiling.
-    expect(slowest).toBeLessThan(typingAckLimitMs);
+    expect(slowest).toBeLessThan(typingAckLimitMs());
     expect(writes).toBeGreaterThan(3);
     await expect(inboxRow).toHaveCount(1);
     writeFileSync(

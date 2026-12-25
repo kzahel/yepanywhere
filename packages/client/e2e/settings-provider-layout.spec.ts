@@ -250,7 +250,7 @@ test("Gateway drafts wait for metadata and survive concurrent settings updates w
       idSamples,
       maxIdMs,
     );
-    expect(maxIdMs).toBeLessThan(typingAckLimitMs);
+    expect(maxIdMs).toBeLessThan(typingAckLimitMs());
     await id.blur();
     await expect
       .poll(() => overrides)

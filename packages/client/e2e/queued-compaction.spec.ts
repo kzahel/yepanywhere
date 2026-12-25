@@ -226,7 +226,7 @@ test("Queue preserves compact order through reload and acknowledges typing durin
     const maxMs = Math.max(...acks.map((ack) => ack.latency));
     await attachTypingDiagnostics(testInfo, "queued-compaction", acks, maxMs);
     expect(acks).toHaveLength(text.length);
-    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
     await expect
       .poll(
         async () =>

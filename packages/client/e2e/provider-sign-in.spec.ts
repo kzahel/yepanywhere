@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { e2ePaths, expect, test } from "./fixtures.js";
-import { typingAckLimitMs } from "./support/typing-diagnostics.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test.use({ serviceWorkers: "block" });
@@ -338,13 +341,33 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   await expect.poll(() => reportFailure !== undefined).toBe(true);
   await composer.focus();
   await composer.pressSequentially("re");
+  const recordTyping = await startTypingDiagnostics(composer);
   reportFailure?.();
   let draft = "re";
   for (const character of "try") {
     await page.keyboard.press(character);
     draft += character;
-    await expect(composer).toHaveValue(draft, { timeout: typingAckLimitMs });
+    await expect(composer).toHaveValue(draft, { timeout: typingAckLimitMs() });
   }
+  const readKeys = () =>
+    composer.evaluate(
+      (element) =>
+        (
+          element as HTMLElement & {
+            typingDiagnostics: { keys: { secondFrameMs?: number }[] };
+          }
+        ).typingDiagnostics.keys,
+    );
+  await expect
+    .poll(async () => (await readKeys()).filter((key) => key.secondFrameMs))
+    .toHaveLength("try".length);
+  const keys = await readKeys();
+  await recordTyping(
+    test.info(),
+    "sign-in-failure-draft",
+    keys,
+    Math.max(...keys.map((key) => key.secondFrameMs ?? 0)),
+  );
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("retry");
 

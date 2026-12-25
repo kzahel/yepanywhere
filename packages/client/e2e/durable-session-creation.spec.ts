@@ -634,7 +634,7 @@ test("background typing during delayed acceptance stays responsive with 200 save
     const maxMs = Math.max(...acks.map((ack) => ack.latency));
     await attachTypingDiagnostics(testInfo, "delayed-creation", acks, maxMs);
     expect(acks).toHaveLength(" newer draft".length);
-    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
     expect(acks[0]!.eventAt).toBeLessThan(acceptedAt);
     expect(acceptedAt).toBeLessThan(acks.at(-1)!.eventAt);
     release();

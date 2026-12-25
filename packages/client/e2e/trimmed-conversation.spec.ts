@@ -284,7 +284,7 @@ async function typeDuringHydration(
     [...text].map((_, index) => text.slice(0, index + 1)),
   );
   expect(taken.every((sample) => sample.focused)).toBe(true);
-  expect(max).toBeLessThanOrEqual(typingAckLimitMs);
+  expect(max).toBeLessThanOrEqual(typingAckLimitMs());
 }
 
 for (const viewport of [

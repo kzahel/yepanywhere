@@ -99,7 +99,12 @@ change the 100 ms responsiveness target or relax character-retention, focus
 or input-identity checks.
 
 The measured typing scenarios below use a 500 ms ceiling when `CI` is set
-unless the table specifies a different ceiling. Local runs use 100 ms.
+unless the table specifies a different ceiling. The same ceiling applies to a
+local run while the host is busy: when the one-minute load average is at least
+half the CPU count, read each time a scenario gates (2026-12-25). Other local
+runs use 100 ms. The load includes the test run itself, so a full parallel run
+may raise its own limit; judge responsiveness from a focused run on an idle
+host. Windows reports no load average and keeps 100 ms.
 The observations come from changing revisions.
 
 | Scenario | CI executions | Observed maximum |
@@ -128,7 +133,8 @@ The shared ceiling provides 1.5–3.8 times the observed maxima. The
 and browser timing evidence for settings search, creation, Antigravity,
 the native bridge, and the goal editor.
 Every measured window exceeding 100 ms records a `typing-target-miss`
-annotation, including passing CI cases.
+annotation with the host load, including passing cases, and prints the same
+line to the test output.
 The JSON diagnostics retain the original samples, target and active ceiling;
 `scripts/e2e-flake-report.mjs` counts annotated executions separately from
 retry passes and terminal failures. Older reports lack these annotations.
@@ -137,8 +143,8 @@ writes a `typing-target-miss` line to the job log instead, with every key's
 sample; a failed latency gate prints the same samples. It takes the shared
 ceiling provisionally; replace its local figure once CI runs exist.
 Other typing checks, including other scenarios in these files, keep their
-current gates. This bounded CI policy does not establish that the application
-meets its responsiveness target on CI.
+current gates. This bounded policy does not establish that the application
+meets its responsiveness target on CI or on a busy host.
 
 Playwright command/assertion round trips use the controller's clock and can
 include IPC or host scheduling delays after the browser has already rendered.

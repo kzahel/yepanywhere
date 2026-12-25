@@ -131,7 +131,7 @@ for (const viewport of [
           testInfo,
           name: `local-access-hostnames-${viewport.name}`,
           limitMs:
-            viewport.name === "phone" ? typingAckLimitMs : typingAckTargetMs,
+            viewport.name === "phone" ? typingAckLimitMs() : typingAckTargetMs,
         },
       });
       await expect(apply).toBeVisible();

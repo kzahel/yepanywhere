@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { availableParallelism, loadavg } from "node:os";
 import type { Locator, TestInfo } from "@playwright/test";
 
 export const typingAckTargetMs = 100;
@@ -7,7 +8,27 @@ export const typingAckTargetMs = 100;
 // (2.0–3.8x those maxima); controlled/local runs retain the 100 ms target.
 // The same window's settings-search (189.8/185.3 ms) and delayed-creation
 // typing (142.1 ms) misses also qualify for this explicitly selected ceiling.
-export const typingAckLimitMs = process.env.CI ? 500 : typingAckTargetMs;
+const sharedHostCeilingMs = 500;
+
+/**
+ * Half the CPUs: on a 16-CPU host one check missed 100 ms at loads of 11.7,
+ * 15.7 and 17, and never in four runs below 4. The load includes the test
+ * run's own processes. Windows reports none, so it is never busy.
+ */
+const isHostBusy = () => (loadavg()[0] ?? 0) >= availableParallelism() / 2;
+
+/**
+ * The limit to gate on now. Call it when asserting: unrelated work can load a
+ * local host, or leave it, at any point in a run.
+ */
+export function typingAckLimitMs(ceilingMs = sharedHostCeilingMs): number {
+  return process.env.CI || isHostBusy() ? ceilingMs : typingAckTargetMs;
+}
+
+/** Reports a miss that a raised limit lets pass, with the load behind it. */
+export function describeTypingTargetMiss(maxMs: number, limitMs: number) {
+  return `${maxMs.toFixed(1)} ms; target ${typingAckTargetMs} ms; gate ${limitMs} ms; host load ${(loadavg()[0] ?? 0).toFixed(1)} on ${availableParallelism()} CPUs`;
+}
 
 type KeyTiming = {
   key: string;
@@ -37,7 +58,7 @@ type ObservedInput = HTMLElement & {
 /** Supplement the existing input gate; never subtract these phases from it. */
 export async function startTypingDiagnostics(
   input: Locator,
-  { limitMs = typingAckLimitMs, maxKeys = 256 } = {},
+  { limitMs, maxKeys = 256 }: { limitMs?: number; maxKeys?: number } = {},
 ) {
   await input.evaluate((element, maxKeys) => {
     const field = element as ObservedInput;
@@ -93,11 +114,12 @@ export async function startTypingDiagnostics(
     acknowledgements: unknown,
     maxMs: number,
   ) => {
+    const gateMs = limitMs ?? typingAckLimitMs();
     if (maxMs > typingAckTargetMs) {
-      testInfo.annotations.push({
-        type: "typing-target-miss",
-        description: `${name}: ${maxMs.toFixed(1)} ms; target ${typingAckTargetMs} ms; gate ${limitMs} ms`,
-      });
+      const description = `${name}: ${describeTypingTargetMiss(maxMs, gateMs)}`;
+      testInfo.annotations.push({ type: "typing-target-miss", description });
+      // Local reporters do not print annotations.
+      console.warn(`typing-target-miss: ${description}`);
     }
     const diagnostics = await input.evaluate((element) => {
       const field = element as ObservedInput;
@@ -121,7 +143,8 @@ export async function startTypingDiagnostics(
       JSON.stringify(
         {
           targetMs: typingAckTargetMs,
-          limitMs,
+          limitMs: gateMs,
+          hostLoad: loadavg()[0],
           maxMs,
           acknowledgements,
           ...diagnostics,

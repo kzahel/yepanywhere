@@ -412,7 +412,7 @@ test("Inbox keeps a rename and keyboard focus while live updates move the card",
     [...text].map((_, index) => text.slice(0, index + 1)),
   );
   expect(typed.keys.every((key) => key.retained)).toBe(true);
-  expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+  expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
 
   await page.keyboard.press("Enter");
   await expect(cardIn("Needs Attention")).toHaveCount(1);

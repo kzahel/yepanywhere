@@ -199,7 +199,7 @@ test("edits and persists ordered instructions while concurrent updates retain ev
   expect(acks.map((ack) => ack.value)).toEqual(prefixes);
   const slowest = Math.max(...acks.map((ack) => ack.latency));
   await recordTyping(testInfo, "limited-instructions", acks, slowest);
-  expect(slowest).toBeLessThan(typingAckLimitMs);
+  expect(slowest).toBeLessThan(typingAckLimitMs());
   expect(
     Number(
       await page.getByTestId("background-updates").getAttribute("data-updates"),

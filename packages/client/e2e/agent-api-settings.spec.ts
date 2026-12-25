@@ -62,7 +62,7 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
       typed += character;
       if (typed.length === 4) release();
       await search.pressSequentially(character);
-      await expect(search).toHaveValue(typed, { timeout: 100 });
+      await expect(search).toHaveValue(typed, { timeout: typingAckLimitMs() });
     }
     await expect(toggle).toBeChecked();
     const readSamples = () =>
@@ -88,7 +88,7 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
     const maxMs = Math.max(
       ...samples.map((sample) => sample.secondFrameMs ?? Number.NaN),
     );
-    // Records every 100 ms target miss before shared CI gates on its ceiling.
+    // Records every 100 ms target miss before a shared or busy host gates on its ceiling.
     await attachTypingDiagnostics(
       testInfo,
       "agent-api-settings-search",
@@ -96,7 +96,7 @@ test("agent API discovery previews its bootstrap and acknowledges typing during 
       maxMs,
     );
     expect(samples.every((sample) => sample.retained)).toBe(true);
-    expect(maxMs).toBeLessThan(typingAckLimitMs);
+    expect(maxMs).toBeLessThan(typingAckLimitMs());
     await search.clear();
     await page.goto(`${baseURL}/settings/local-access`);
     await expect(toggle).toBeChecked();

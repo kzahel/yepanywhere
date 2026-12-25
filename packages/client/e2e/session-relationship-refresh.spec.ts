@@ -362,6 +362,6 @@ for (const viewport of [
     await page.mouse.move(0, 0);
     await recordUiCapture(page, `subagent-creator-${viewport.name}`, viewport);
     // Preserve the visual evidence even when the input timing gate fails.
-    expect(slowest).toBeLessThan(typingAckLimitMs);
+    expect(slowest).toBeLessThan(typingAckLimitMs());
   });
 }

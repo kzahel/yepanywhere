@@ -200,7 +200,7 @@ test("superuser publishes defaults that a limited user's browser takes once", as
   expect(acks.map((ack) => ack.value)).toEqual(prefixes);
   const slowest = Math.max(...acks.map((ack) => ack.latency));
   await recordTyping(testInfo, "limited-browser-defaults", acks, slowest);
-  expect(slowest).toBeLessThan(typingAckLimitMs);
+  expect(slowest).toBeLessThan(typingAckLimitMs());
   await panel.scrollIntoViewIfNeeded();
   await recordUiCapture(page, "browser-defaults-desktop", {
     width: 1200,

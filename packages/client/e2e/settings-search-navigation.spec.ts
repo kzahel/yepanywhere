@@ -110,7 +110,7 @@ for (const viewport of [
       Array.from("activity", (_, index) => "activity".slice(0, index + 1)),
     );
     expect(maxMs, JSON.stringify(samples)).toBeLessThanOrEqual(
-      typingAckLimitMs,
+      typingAckLimitMs(),
     );
     const activity = results.locator(
       '[data-settings-item="show-session-activity-in-tab-title"]',
