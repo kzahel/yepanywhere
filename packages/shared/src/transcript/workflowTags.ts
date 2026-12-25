@@ -34,6 +34,8 @@ interface WorkflowScanState {
 }
 
 const ACTIVATION = "@@visualization-schema/1 ";
+const WORKFLOW_START = "[workflow][start]";
+const WORKFLOW_END = "[workflow][end]";
 const NO_TAGS: ToolPolicy = { containsTags: false, closed: false };
 const INLINE_POLICY: ToolPolicy = { containsTags: true, view: "spans" };
 const SEPARATE: Stage["presentation"] = { collect: false, order: 0 };
@@ -298,6 +300,249 @@ function toolOutputParts(item: ToolCallItem): string[] {
   return [item.toolResult?.content ?? ""];
 }
 
+interface TextRange {
+  start: number;
+  end: number;
+}
+
+/** One line of scanned text; `end` includes its newline. */
+interface ScannedLine extends TextRange {
+  text: string;
+}
+
+/** Tracks Markdown code fences, separately for each interleaved source. */
+class FenceTracker {
+  private fence: string | undefined;
+  private context = "data";
+  private readonly suspended = new Map<string, string | undefined>();
+
+  /** Resume the fence state of the source that owns the following lines. */
+  enter(context: string | undefined): void {
+    if (context === undefined || context === this.context) return;
+    this.suspended.set(this.context, this.fence);
+    this.context = context;
+    this.fence = this.suspended.get(context);
+  }
+
+  /** Consume a line; true when it is a fence delimiter or lies inside one. */
+  consume(line: string): boolean {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const { fence } = this;
+    if (!delimiter) return fence !== undefined;
+    if (!fence) this.fence = delimiter;
+    else if (
+      delimiter[0] === fence[0] &&
+      delimiter.length >= fence.length &&
+      /^ {0,3}(?:`+|~+)\s*$/.test(line)
+    )
+      this.fence = undefined;
+    return true;
+  }
+}
+
+/** Tests ascending positions against ordered ranges in one forward pass. */
+function rangeMembership(
+  ranges: readonly TextRange[] | undefined,
+): (position: number) => boolean {
+  let index = 0;
+  return (position) => {
+    while (ranges?.[index] && ranges[index]!.end <= position) index++;
+    const range = ranges?.[index];
+    return range !== undefined && range.start <= position;
+  };
+}
+
+/** One text's scan. Lines run in order; each may move the cursor. */
+interface WorkflowScan {
+  readonly text: string;
+  /** The cursor the text started under. */
+  readonly initial: Cursor | undefined;
+  /** Tool output is scoped to its call; assistant text moves the session. */
+  readonly tool: boolean;
+  readonly state: WorkflowScanState;
+  readonly schemaFiles: WorkflowSchemaFiles | undefined;
+  readonly annotation: WorkflowAnnotation;
+  readonly visibleRanges: TextRange[];
+  local: Cursor | undefined;
+}
+
+function showLine(scan: WorkflowScan, { start, end }: TextRange): void {
+  const previous = scan.visibleRanges.at(-1);
+  if (previous && previous.end >= start) previous.end = end;
+  else scan.visibleRanges.push({ start, end });
+}
+
+function addMarker(
+  scan: WorkflowScan,
+  line: ScannedLine,
+  marker: Omit<WorkflowMarker, "start" | "end">,
+): void {
+  if (scan.tool) showLine(scan, line);
+  const { prefix: matched, title, kind, path, schemaRef } = marker;
+  scan.annotation.markers.push({
+    start: line.start,
+    end: line.start + matched.length,
+    prefix: matched,
+    title,
+    kind,
+    ...(path ? { path } : {}),
+    ...(schemaRef === undefined ? {} : { schemaRef }),
+  });
+}
+
+/** The schema an activation names, and whether the text itself declares it. */
+function resolveActivation(
+  scan: WorkflowScan,
+  operand: string,
+): { schema?: Schema; embedded: boolean } {
+  if (operand.startsWith("["))
+    return { schema: inlineSchema(operand), embedded: false };
+  if (!workflowSchemaReference(operand)) return { embedded: false };
+  const declared = scan.tool
+    ? readWorkflowSchema(scan.text, operand)
+    : undefined;
+  if (declared) return { schema: declared, embedded: true };
+  const file = scan.schemaFiles?.[operand] ?? "";
+  return { schema: readWorkflowSchema(file, operand), embedded: false };
+}
+
+/** Record a schema's stages; false when its id already names other stages. */
+function declareSchema(state: WorkflowScanState, schema: Schema): boolean {
+  const signature = schema.inline
+    ? undefined
+    : JSON.stringify([...schema.stages]);
+  const previous = state.declarations.get(schema.id);
+  if (previous !== undefined && previous !== signature) return false;
+  if (signature) state.declarations.set(schema.id, signature);
+  return true;
+}
+
+function scanActivation(scan: WorkflowScan, line: ScannedLine): void {
+  const { state, tool } = scan;
+  const operand = line.text.slice(ACTIVATION.length).trim();
+  const isReference = workflowSchemaReference(operand) !== undefined;
+  const { schema, embedded } = resolveActivation(scan, operand);
+  if (!schema || !declareSchema(state, schema)) {
+    addMarker(scan, line, {
+      kind: "unresolved",
+      prefix: line.text,
+      title: operand,
+      schemaRef: isReference ? operand : undefined,
+    });
+    return;
+  }
+  scan.local = schema.inline ? { schema, path: "" } : undefined;
+  // A nested script owns its following output, not the caller's cursor.
+  // Unscoped schema reads still activate subsequent assistant activity.
+  if (!tool || !scan.initial) {
+    state.activated = schema;
+    state.cursor = scan.local;
+  }
+  if (tool && schema.inline) scan.annotation.view = "spans";
+  addMarker(scan, line, {
+    kind: "activation",
+    prefix: line.text,
+    title: schema.title,
+    schemaRef: isReference && !embedded ? operand : undefined,
+  });
+}
+
+function scanWorkflowStart(scan: WorkflowScan, line: ScannedLine): void {
+  const { state } = scan;
+  const match = /^\[workflow\]\[start\] id=(\S+) schema=(\S+)\s*$/.exec(
+    line.text,
+  );
+  const { activated } = state;
+  if (
+    !match ||
+    !activated ||
+    activated.inline ||
+    activated.id !== match[2] ||
+    state.cursor
+  )
+    return;
+  state.cursor = {
+    schema: activated,
+    path: activated.root,
+    instance: match[1],
+  };
+  scan.local = state.cursor;
+  addMarker(scan, line, {
+    kind: "start",
+    prefix: WORKFLOW_START,
+    title: activated.title,
+  });
+}
+
+function scanWorkflowEnd(scan: WorkflowScan, line: ScannedLine): void {
+  const { state } = scan;
+  const match =
+    /^\[workflow\]\[end\] id=(\S+) status=(completed|blocked|failed)(?:\s|$)/.exec(
+      line.text,
+    );
+  if (!match || !state.cursor || state.cursor.instance !== match[1]) return;
+  addMarker(scan, line, {
+    kind: "end",
+    prefix: WORKFLOW_END,
+    title: `${state.cursor.schema.title} · ${match[2]}`,
+  });
+  state.cursor = undefined;
+  scan.local = undefined;
+}
+
+function scanStage(
+  scan: WorkflowScan,
+  line: ScannedLine,
+  path: string,
+  local: Cursor,
+): void {
+  const { tool, initial, state } = scan;
+  const matched = tool
+    ? matchesTool(path, local)
+    : (local.schema.inline?.has(path) ?? local.schema.stages.has(path));
+  if (!matched) return;
+  const parent = initial?.path;
+  const fullPath = tool ? `${parent ?? ""}${path}` : path;
+  const title =
+    tool && initial && initial.schema !== local.schema && parent
+      ? `${stage(initial).title} › ${pathTitle(local.schema, path)}`
+      : pathTitle(local.schema, fullPath);
+  addMarker(scan, line, {
+    kind: "stage",
+    prefix: path,
+    title,
+    path: fullPath,
+  });
+  if (!tool) {
+    state.cursor = { ...local, path };
+    scan.local = state.cursor;
+  }
+}
+
+/** Interpret one line that a fence does not hide from this kind of text. */
+function scanTagLine(scan: WorkflowScan, line: ScannedLine): void {
+  const path = prefix(line.text);
+  if (!path) return;
+  const { local } = scan;
+  const ownsLifecycle = !scan.tool && !local?.schema.inline;
+  if (ownsLifecycle && path === WORKFLOW_START) scanWorkflowStart(scan, line);
+  else if (ownsLifecycle && path === WORKFLOW_END) scanWorkflowEnd(scan, line);
+  else if (local) scanStage(scan, line, path, local);
+}
+
+function initialAnnotation(
+  initial: Cursor | undefined,
+  tool: boolean,
+): WorkflowAnnotation {
+  const annotation: WorkflowAnnotation = { markers: [] };
+  if (!initial) return annotation;
+  const { title, policy: toolPolicy } = stage(initial);
+  if (initial.path) annotation.parent = { path: initial.path, title };
+  if (tool && toolPolicy.containsTags)
+    annotation.view = toolPolicy.view ?? "spans";
+  return annotation;
+}
+
 function scanWorkflowText(
   text: string,
   initial: Cursor | undefined,
@@ -306,161 +551,40 @@ function scanWorkflowText(
   state: WorkflowScanState,
   schemaFiles?: WorkflowSchemaFiles,
   fenceContexts?: ReadonlyMap<number, string>,
-  opaqueRanges?: readonly { start: number; end: number }[],
+  opaqueRanges?: readonly TextRange[],
 ): WorkflowAnnotation {
-  const annotation: WorkflowAnnotation = { markers: [] };
-  let local = initial;
-  const parent = initial?.path;
-  if (initial && parent)
-    annotation.parent = { path: parent, title: stage(initial).title };
-  if (tool && initial && stage(initial).policy.containsTags)
-    annotation.view = stage(initial).policy.view ?? "spans";
-  const visibleRanges: Array<{ start: number; end: number }> = [];
-  function showLine(start: number, end: number) {
-    const previous = visibleRanges.at(-1);
-    if (previous && previous.end >= start) previous.end = end;
-    else visibleRanges.push({ start, end });
-  }
-  let fence: string | undefined;
-  let fenceContext = "data";
-  const fences = new Map<string, string | undefined>();
+  const annotation = initialAnnotation(initial, tool);
+  const scan: WorkflowScan = {
+    text,
+    initial,
+    tool,
+    state,
+    schemaFiles,
+    annotation,
+    visibleRanges: [],
+    local: initial,
+  };
+  const fences = new FenceTracker();
+  const isOpaque = rangeMembership(opaqueRanges);
   let offset = 0;
-  let opaqueIndex = 0;
   for (const raw of text.split("\n")) {
-    const line = raw.replace(/\r$/, "");
     const start = offset;
-    const nextFenceContext = fenceContexts?.get(start);
-    if (nextFenceContext !== undefined && nextFenceContext !== fenceContext) {
-      fences.set(fenceContext, fence);
-      fenceContext = nextFenceContext;
-      fence = fences.get(fenceContext);
-    }
+    fences.enter(fenceContexts?.get(start));
     offset += raw.length + 1;
-    const end = Math.min(offset, text.length);
-    if (tool && annotation.view !== "matching-lines") showLine(start, end);
-    if (streaming && offset > text.length) break;
-    while (
-      opaqueRanges?.[opaqueIndex] &&
-      opaqueRanges[opaqueIndex]!.end <= start
-    )
-      opaqueIndex++;
-    if (
-      opaqueRanges?.[opaqueIndex] &&
-      opaqueRanges[opaqueIndex]!.start <= start
-    )
-      continue;
-    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    const insideFence = fence !== undefined;
-    if (fenceMatch) {
-      if (!fence) fence = fenceMatch;
-      else if (
-        fenceMatch[0] === fence[0] &&
-        fenceMatch.length >= fence.length &&
-        /^ {0,3}(?:`+|~+)\s*$/.test(line)
-      )
-        fence = undefined;
-    }
-    const marker = (
-      kind: WorkflowMarker["kind"],
-      matched: string,
-      title: string,
-      path?: string,
-    ) => {
-      if (tool) showLine(start, end);
-      annotation.markers.push({
-        start,
-        end: start + matched.length,
-        prefix: matched,
-        title,
-        kind,
-        ...(path ? { path } : {}),
-      });
+    const line: ScannedLine = {
+      text: raw.replace(/\r$/, ""),
+      start,
+      end: Math.min(offset, text.length),
     };
-    if (!insideFence && !fenceMatch && line.startsWith(ACTIVATION)) {
-      const operand = line.slice(ACTIVATION.length).trim();
-      const reference = workflowSchemaReference(operand);
-      const fileContent = schemaFiles?.[operand];
-      const embedded =
-        reference && tool ? readWorkflowSchema(text, operand) : undefined;
-      const schema = operand.startsWith("[")
-        ? inlineSchema(operand)
-        : reference
-          ? (embedded ?? readWorkflowSchema(fileContent ?? "", operand))
-          : undefined;
-      const signature =
-        schema && !schema.inline
-          ? JSON.stringify([...schema.stages])
-          : undefined;
-      const previous = schema && state.declarations.get(schema.id);
-      if (!schema || (previous !== undefined && previous !== signature)) {
-        marker("unresolved", line, operand);
-        if (reference) annotation.markers.at(-1)!.schemaRef = operand;
-        continue;
-      }
-      if (signature) state.declarations.set(schema.id, signature);
-      local = schema.inline ? { schema, path: "" } : undefined;
-      // A nested script owns its following output, not the caller's cursor.
-      // Unscoped schema reads still activate subsequent assistant activity.
-      if (!tool || !initial) {
-        state.activated = schema;
-        state.cursor = local;
-      }
-      if (tool && schema.inline) annotation.view = "spans";
-      marker("activation", line, schema.title);
-      if (reference && !embedded)
-        annotation.markers.at(-1)!.schemaRef = operand;
-      continue;
-    }
-    if (!tool && (insideFence || fenceMatch)) continue;
-    const path = prefix(line);
-    if (!path) continue;
-    if (!tool && !local?.schema.inline && path === "[workflow][start]") {
-      const match = /^\[workflow\]\[start\] id=(\S+) schema=(\S+)\s*$/.exec(
-        line,
-      );
-      if (
-        match &&
-        state.activated &&
-        !state.activated.inline &&
-        state.activated.id === match[2] &&
-        !state.cursor
-      ) {
-        state.cursor = {
-          schema: state.activated,
-          path: state.activated.root,
-          instance: match[1],
-        };
-        local = state.cursor;
-        marker("start", path, state.activated.title);
-      }
-    } else if (!tool && !local?.schema.inline && path === "[workflow][end]") {
-      const match =
-        /^\[workflow\]\[end\] id=(\S+) status=(completed|blocked|failed)(?:\s|$)/.exec(
-          line,
-        );
-      if (match && state.cursor && state.cursor.instance === match[1]) {
-        marker("end", path, `${state.cursor.schema.title} · ${match[2]}`);
-        state.cursor = undefined;
-        local = undefined;
-      }
-    } else if (local) {
-      const matched = tool
-        ? matchesTool(path, local)
-        : (local.schema.inline?.has(path) ?? local.schema.stages.has(path));
-      if (!matched) continue;
-      const fullPath = tool ? `${parent ?? ""}${path}` : path;
-      const title =
-        tool && initial && initial.schema !== local.schema && parent
-          ? `${stage(initial).title} › ${pathTitle(local.schema, path)}`
-          : pathTitle(local.schema, fullPath);
-      marker("stage", path, title, fullPath);
-      if (!tool) {
-        state.cursor = { ...local, path };
-        local = state.cursor;
-      }
-    }
+    if (tool && annotation.view !== "matching-lines") showLine(scan, line);
+    // An unterminated last line may still be growing.
+    if (streaming && offset > text.length) break;
+    if (isOpaque(start)) continue;
+    const fenced = fences.consume(line.text);
+    if (!fenced && line.text.startsWith(ACTIVATION)) scanActivation(scan, line);
+    else if (tool || !fenced) scanTagLine(scan, line);
   }
-  if (tool && annotation.view) annotation.visibleRanges = visibleRanges;
+  if (tool && annotation.view) annotation.visibleRanges = scan.visibleRanges;
   return annotation;
 }
 
@@ -687,175 +811,192 @@ export function workflowCommentarySegments(
   return segments;
 }
 
+interface WorkflowEvent {
+  item: RenderItem;
+  /** False when the item appears, true when its tool result arrives. */
+  result: boolean;
+}
+
+/** The message that delivered a tool call's latest result, if loaded. */
+function toolResultSource(item: ToolCallItem): Message | undefined {
+  return [...item.sourceMessages].reverse().find((message) => {
+    const content = message.message?.content ?? message.content;
+    return (
+      Array.isArray(content) &&
+      content.some(
+        (block) =>
+          block.type === "tool_result" && block.tool_use_id === item.id,
+      )
+    );
+  });
+}
+
+/** Attribute each item, and each tool result, to the message that brought it. */
+function workflowEventsByMessage(
+  items: RenderItem[],
+): Map<Message, WorkflowEvent[]> {
+  const events = new Map<Message, WorkflowEvent[]>();
+  const add = (message: Message | undefined, event: WorkflowEvent) => {
+    if (!message) return;
+    const entries = events.get(message) ?? [];
+    entries.push(event);
+    events.set(message, entries);
+  };
+  for (const item of items) {
+    if (item.isSubagent) continue;
+    add(item.sourceMessages[0], { item, result: false });
+    if (item.type === "tool_call" && item.toolResult)
+      add(toolResultSource(item), { item, result: true });
+  }
+  return events;
+}
+
+/** Annotate output whose parts carry ACLI records; undefined for plain text. */
+function annotateAcliResult(
+  item: ToolCallItem,
+  parts: readonly string[],
+  cursor: Cursor | undefined,
+  state: WorkflowScanState,
+  schemaFiles: WorkflowSchemaFiles | undefined,
+): WorkflowAnnotation | undefined {
+  const complete = item.status !== "pending";
+  const formats = parts.map((part) => initialAcliFormat(part, complete));
+  if (!formats.some(Boolean)) return;
+  const context = captureToolContext(cursor, state, schemaFiles);
+  const isExec = item.toolName === "Exec";
+  const jsonDeclared = !isExec && formats.includes("json");
+  const streams = parts.map((part, index) =>
+    new AcliStreamDecoder("unknown")
+      .appendSnapshot(
+        part,
+        complete,
+        isExec ? formats[index] === "json" : index === 0 && jsonDeclared,
+      )
+      .flatMap(({ id, record }) =>
+        acliRecordFragments(`${index}:${id}`, record),
+      ),
+  );
+  const projection = projectWorkflowFragments(streams, context, state);
+  return { ...projection.combined, toolContext: context };
+}
+
+function annotatePlainResult(
+  item: ToolCallItem,
+  parts: readonly string[],
+  cursor: Cursor | undefined,
+  state: WorkflowScanState,
+  schemaFiles: WorkflowSchemaFiles | undefined,
+): WorkflowAnnotation {
+  const text = parts.join("\n");
+  const outputBoundaries: number[] = [];
+  const annotation: WorkflowAnnotation = { markers: [], outputBoundaries };
+  const visibleRanges: TextRange[] = [];
+  let offset = 0;
+  for (const part of parts) {
+    outputBoundaries.push(offset);
+    // Each result owns its fences and local activation. Joining
+    // first would let one command reinterpret a sibling's stdout.
+    const current = scanWorkflowText(
+      part,
+      cursor,
+      true,
+      item.status === "pending",
+      state,
+      schemaFiles,
+    );
+    annotation.parent = current.parent;
+    if (current.view) annotation.view = current.view;
+    annotation.markers.push(
+      ...current.markers.map((marker) => ({
+        ...marker,
+        start: marker.start + offset,
+        end: marker.end + offset,
+      })),
+    );
+    for (const range of current.visibleRanges ?? [
+      { start: 0, end: part.length },
+    ]) {
+      visibleRanges.push({
+        start: range.start + offset,
+        end: range.end + offset,
+      });
+    }
+    if (offset + part.length < text.length)
+      visibleRanges.push({
+        start: offset + part.length,
+        end: offset + part.length + 1,
+      });
+    offset += part.length + 1;
+  }
+  if (annotation.view) annotation.visibleRanges = visibleRanges;
+  if (annotation.view && text !== item.toolResult?.content)
+    annotation.outputText = text;
+  return annotation;
+}
+
 /** Preserve invocation-time context while visiting results in arrival order. */
 export function annotateWorkflowTags(
   messages: Message[],
   items: RenderItem[],
   schemaFiles?: WorkflowSchemaFiles,
 ): RenderItem[] {
-  const events = new Map<
-    Message,
-    Array<{ item: RenderItem; result: boolean }>
-  >();
+  const events = workflowEventsByMessage(items);
   const annotations = new Map<RenderItem, WorkflowAnnotation>();
   const calls = new Map<ToolCallItem, { cursor?: Cursor; turn: number }>();
   let turn = 0;
   const state: WorkflowScanState = { declarations: new Map() };
 
-  for (const item of items) {
-    if (item.isSubagent) continue;
-    const first = item.sourceMessages[0];
-    if (first) {
-      const entries = events.get(first) ?? [];
-      entries.push({ item, result: false });
-      events.set(first, entries);
-    }
-    if (item.type === "tool_call" && item.toolResult) {
-      const resultSource = [...item.sourceMessages]
-        .reverse()
-        .find((message) => {
-          const content = message.message?.content ?? message.content;
-          return (
-            Array.isArray(content) &&
-            content.some(
-              (block) =>
-                block.type === "tool_result" && block.tool_use_id === item.id,
-            )
-          );
-        });
-      if (resultSource) {
-        const entries = events.get(resultSource) ?? [];
-        entries.push({ item, result: true });
-        events.set(resultSource, entries);
-      }
+  function invokeTool(item: ToolCallItem) {
+    const { cursor } = state;
+    calls.set(item, { cursor, turn });
+    if (cursor?.path)
+      annotations.set(item, {
+        markers: [],
+        parent: { path: cursor.path, title: stage(cursor).title },
+      });
+  }
+
+  function receiveResult(item: ToolCallItem) {
+    const call = calls.get(item);
+    if (call?.turn !== turn || !item.toolResult) return;
+    const parts = toolOutputParts(item);
+    annotations.set(
+      item,
+      annotateAcliResult(item, parts, call.cursor, state, schemaFiles) ??
+        annotatePlainResult(item, parts, call.cursor, state, schemaFiles),
+    );
+  }
+
+  function visit({ item, result }: WorkflowEvent) {
+    if (
+      item.type === "user_prompt" ||
+      (item.type === "system" && item.subtype === "compact_boundary")
+    ) {
+      turn++;
+      state.cursor = undefined;
+      state.activated = undefined;
+      state.declarations = new Map();
+    } else if (item.type === "text") {
+      const streaming = item.isStreaming === true;
+      annotations.set(
+        item,
+        scanWorkflowText(
+          item.text,
+          state.cursor,
+          false,
+          streaming,
+          state,
+          schemaFiles,
+        ),
+      );
+    } else if (item.type === "tool_call") {
+      if (result) receiveResult(item);
+      else invokeTool(item);
     }
   }
 
   for (const message of messages) {
-    for (const event of events.get(message) ?? []) {
-      const { item, result } = event;
-      if (
-        item.type === "user_prompt" ||
-        (item.type === "system" && item.subtype === "compact_boundary")
-      ) {
-        turn++;
-        state.cursor = undefined;
-        state.activated = undefined;
-        state.declarations = new Map();
-      } else if (item.type === "text") {
-        annotations.set(
-          item,
-          scanWorkflowText(
-            item.text,
-            state.cursor,
-            false,
-            item.isStreaming === true,
-            state,
-            schemaFiles,
-          ),
-        );
-      } else if (item.type === "tool_call") {
-        if (!result) {
-          const cursor = state.cursor;
-          calls.set(item, { cursor, turn });
-          if (cursor?.path)
-            annotations.set(item, {
-              markers: [],
-              parent: { path: cursor.path, title: stage(cursor).title },
-            });
-        } else {
-          const call = calls.get(item);
-          if (call?.turn === turn && item.toolResult) {
-            const parts = toolOutputParts(item);
-            const complete = item.status !== "pending";
-            if (parts.some((part) => initialAcliFormat(part, complete))) {
-              const context = captureToolContext(
-                call.cursor,
-                state,
-                schemaFiles,
-              );
-              const jsonDeclared =
-                item.toolName !== "Exec" &&
-                parts.some(
-                  (part) => initialAcliFormat(part, complete) === "json",
-                );
-              const streams = parts.map((part, index) =>
-                new AcliStreamDecoder("unknown")
-                  .appendSnapshot(
-                    part,
-                    complete,
-                    item.toolName === "Exec"
-                      ? initialAcliFormat(part, complete) === "json"
-                      : index === 0 && jsonDeclared,
-                  )
-                  .flatMap(({ id, record }) =>
-                    acliRecordFragments(`${index}:${id}`, record),
-                  ),
-              );
-              const projection = projectWorkflowFragments(
-                streams,
-                context,
-                state,
-              );
-              annotations.set(item, {
-                ...projection.combined,
-                toolContext: context,
-              });
-              continue;
-            }
-            const text = parts.join("\n");
-            const annotation: WorkflowAnnotation = {
-              markers: [],
-              outputBoundaries: [],
-            };
-            const visibleRanges: NonNullable<
-              WorkflowAnnotation["visibleRanges"]
-            > = [];
-            let offset = 0;
-            for (const part of parts) {
-              annotation.outputBoundaries!.push(offset);
-              // Each result owns its fences and local activation. Joining
-              // first would let one command reinterpret a sibling's stdout.
-              const current = scanWorkflowText(
-                part,
-                call.cursor,
-                true,
-                item.status === "pending",
-                state,
-                schemaFiles,
-              );
-              annotation.parent = current.parent;
-              if (current.view) annotation.view = current.view;
-              annotation.markers.push(
-                ...current.markers.map((marker) => ({
-                  ...marker,
-                  start: marker.start + offset,
-                  end: marker.end + offset,
-                })),
-              );
-              for (const range of current.visibleRanges ?? [
-                { start: 0, end: part.length },
-              ]) {
-                visibleRanges.push({
-                  start: range.start + offset,
-                  end: range.end + offset,
-                });
-              }
-              if (offset + part.length < text.length)
-                visibleRanges.push({
-                  start: offset + part.length,
-                  end: offset + part.length + 1,
-                });
-              offset += part.length + 1;
-            }
-            if (annotation.view) annotation.visibleRanges = visibleRanges;
-            if (annotation.view && text !== item.toolResult.content)
-              annotation.outputText = text;
-            annotations.set(item, annotation);
-          }
-        }
-      }
-    }
+    for (const event of events.get(message) ?? []) visit(event);
   }
   return items.map((item) => {
     const workflow = annotations.get(item);
