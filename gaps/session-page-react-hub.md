@@ -114,11 +114,27 @@ its own commit with a test, and one a user could see is asked about. Proposals
     Queue editor from 386 to 262; production code is about 570 lines
     smaller overall.
 
+## Progress update (2026-12-25)
+
+Four of the five original hubs are now retired below 1,500 lines with every
+function at or below cognitive complexity 50:
+
+- `components/MessageInputToolbar.tsx`: 3,804 → 1,149 lines (slice 2.64,
+  `5d1c77849`)
+- `components/NewSessionForm.tsx`: 5,975 → 1,177 lines (slice 2.65,
+  `176afb4dc`)
+- `components/MessageInput.tsx`: 4,543 → 1,314 lines (slice 2.68,
+  `51f079f62`)
+- `pages/SessionPage.tsx`: 7,655 → 1,315 lines (slice 2.69, `310d5f98d`)
+
+Only `components/MessageList.tsx` (4,182 lines; scroll/follow machinery in
+doc 058 slice 2.5) remains open under this gap.
+
 Ownership and slice rows: [doc 058](../docs/tactical/058-typescript-module-boundary-refactor.md),
 priority-queue item 2. The broader hub-growth record is
 [oversized hub modules](sketches/oversized-hub-modules.md). Delete this entry
-when the five files no longer hold unrelated features in one function. Before
-that, narrow it as proposals land.
+when `MessageList.tsx` no longer holds unrelated scroll machinery interleaved
+with row rendering.
 
 Found 2026-11-07 while landing doc 058 slices 2.13 to 2.15 and surveying what
 remained.

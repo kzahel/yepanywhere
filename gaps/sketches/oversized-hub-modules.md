@@ -8,10 +8,11 @@ inside them: `Process.ts` (4,650+ lines), `MessageInput.tsx` (3,000+),
 By 2026-11-06 they had grown to 6,582, 4,781, 2,302 and 7,773 lines. The
 [growth guard](../../topics/typescript-module-boundary-refactor.md#growth-guard)
 now constrains oversized source totals so further growth fails `pnpm lint`;
-this gap still records the remaining ownership debt (`Process.ts`,
-`MessageInput.tsx`, and `SessionPage.tsx`). `clientSummaryState.ts` was split
-below 1,500 lines on 2026-12-25 (`cb3da06a8`, `d91da271e`, 1,884 → 1,170
-lines).
+this gap still records the remaining ownership debt (`Process.ts`). Three of
+the four hubs were retired below 1,500 lines on 2026-12-25:
+`clientSummaryState.ts` (`cb3da06a8`, `d91da271e`, 1,884 → 1,170 lines),
+`MessageInput.tsx` (`51f079f62`, 3,172 → 1,314 lines), and `SessionPage.tsx`
+(`310d5f98d`, 3,494 → 1,315 lines).
 
 Each new feature pass (harsh-review 1c157030..4ae53adf and its fix pass)
 added to all four without attempting a split; none of those diffs opened a

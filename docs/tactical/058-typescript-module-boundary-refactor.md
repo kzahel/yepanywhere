@@ -367,6 +367,9 @@ and props stable.
 | 2.64 | Done 2026-12-25 | `MessageInputToolbar.tsx` per-control hooks and presentation helpers | Move row membership, status presentation, pending indicator, and seven per-control hooks (`useCompactStatusMode`, `useToolbarStatusControl`, `useToolbarThinkingOptions`, `useToolbarSpeechMethod`, `useToolbarBrowserDebugControl`, `useToolbarQuickHide`, `useToolbarLongPress`) out of the toolbar (`5d1c77849`). | `MessageInputToolbar.tsx` 1,921 -> 1,149 lines (retired); view and container complexity `105/124 -> 25/40` (`-129` pts); hook order preserved, zero cycle growth. |
 | 2.65 | Done 2026-12-25 | `NewSessionForm.tsx` project, speech, delivery, and recovery seams | Move project search/chooser/resolver/panel, composer seeding, file intake, full-pane, speech method/delivery, audio memo, delivery/launch controls, and sub-components out of `NewSessionForm.tsx` (`176afb4dc`). | `NewSessionForm.tsx` 2,659 -> 1,177 lines (retired); complexity `187 -> 42` (`-137` pts). Tracked zero-delay timer stays in `NewSessionForm.tsx`; control census totals unchanged; 107 related browser specs pass. |
 | 2.66 | Done 2026-12-25 | `ToolCallRow.tsx` header, disclosure, tooltips, preview, and expanded content | Move header (`ToolRowHeader.tsx`), expanded body (`ToolRowExpandedContent.tsx`), disclosure (`useToolRowDisclosure.ts`), tooltips (`useToolRowTooltips.ts`), command target, preview content, and elapsed/output rules out of `ToolCallRow.tsx` (`2dc77819c`). | `ToolCallRow.tsx` 1,645 -> 755 lines (retired); `ToolCallRowContent` complexity `158 -> 28` (`-108` pts). Tracked focus timer stays in `ToolCallRow.tsx`; streaming header stays one component. |
+| 2.67 | Done 2026-12-25 | `Sidebar.tsx` header, navigation, sections, pending queue, and gesture hooks | Split stateful sidebar concerns into eight `useSidebar*` hooks (preserving state across closed mobile drawer renders) and stateless regions into `SidebarHeader.tsx`, `SidebarNavigation.tsx`, `SidebarPendingQueueSection.tsx`, `SidebarSessionSection.tsx`, and `sidebarNavVisibility.ts` (`6fc345767`). | `Sidebar.tsx` 1,531 -> 729 lines (retired); complexity `63 -> 26` (`-13` pts). Effect order, CSS classes, i18n keys, and dev-gated `debugLogRepeatedSidebarSessionIds` unchanged; zero cycle growth. |
+| 2.68 | Done 2026-12-25 | `MessageInput.tsx` hooks, ordered keyboard dispatch, and composer regions | Move ordered keyboard handling into `lib/messageInputKeys.ts`, composer presentation/defaults/aside helpers into `lib/`, 13 feature hooks into `hooks/`, and 7 presentational regions into `components/Composer*.tsx` (`51f079f62`). | `MessageInput.tsx` 3,172 -> 1,314 lines (retired); complexity `216/166 -> 44/15` (`-282` pts). Both tracked `setTimeout(..., 0)` yield sites stay in `MessageInput.tsx`; 2,800 differential-fuzz sequences (~67k steps) and byte-identical built CSS verified; keystroke-latency browser specs pass. |
+| 2.69 | Done 2026-12-25 | `SessionPage.tsx` feature hooks and page regions | Move 31 cohesive feature hooks (`useSession*`, `useComposer*`, `useBtwComposerExchange`, `useTranscript*`, `usePendingElsewhereWarning`), `lib/stopOwnedSessionProcess.ts`, and 4 page regions (`SessionTranscriptPane.tsx`, `SessionPageRightPane.tsx`, `SessionPageProviders.tsx`, `SessionNotFound.tsx`) out of `SessionPage.tsx` (`310d5f98d`). | `SessionPage.tsx` 3,494 -> 1,315 lines (retired); complexity `109 -> 26` (`-59` pts). All 71 hook calls execute in identical order; memoized external composer stores keep typing off the page render path; zero cycle growth. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -423,23 +426,14 @@ owning behavior:
   Codex terminal-status construction are separate candidates. Queue persistence
   extends deferred slice 5.3; the other two need new Phase 5 rows and their own
   lifecycle/streaming tripwire review before movement.
-- `MessageInput.tsx`: the bang completion state and the recall drawer
-  moved in slices 2.12 and 2.13, and the send paths, made one route, in
-  slices 2.42 and 2.43 (plan 184). The bang keyboard handling and menu
-  rendering stay in the composer with the slash menu's; no other named
-  candidate remains.
+- `MessageInput.tsx`: retired below 1,500 lines on 2026-12-25 (slice 2.68,
+  `51f079f62`, 3,172 -> 1,314 lines; complexity 216/166 -> 44/15).
 - `clientSummaryState.ts`: retired below 1,500 lines on 2026-12-25 (slice 3.2b:
   `clientSummaryProjectQueues.ts` and `clientSummaryRecordFields.ts`, 1,884 ->
   1,170 lines). Session-id aliasing around `mergeRemappedSessionRecords` stays
   cohesive in the hub.
-- `SessionPage.tsx`: recall wiring and navigation-state consumption moved
-  in slice 2.35 (plan 181), and the header, title markup included, the
-  composer footer and the pop-ups, with the header's actions and project move
-  menu, in slices 2.37 to 2.41 (plan 182), and the attachment state,
-  correction draft and draft hydration in slices 2.44 to 2.47 (plan 187).
-  The transcript region remains as a possible follow-up; choose one
-  feature boundary per follow-up rather than another general page-helper
-  module.
+- `SessionPage.tsx`: retired below 1,500 lines on 2026-12-25 (slice 2.69,
+  `310d5f98d`, 3,494 -> 1,315 lines; complexity 109 -> 26).
 
 Remove a candidate from this section when its slice lands or fresh inspection
 shows the seam is no longer coherent. Delete the gap only when all four
@@ -464,7 +458,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.10 | Done 2026-11-08 | Codex thread policy and skill input | Move the pure thread/turn policy helpers and fork-anchor resolution to `codex-thread-params.ts`, and slash-command and skill-input assembly to `codex-skill-inputs.ts`. | 223 and 102 lines. They read no provider state. `refreshCodexSkills` stays because `codex-dynamic-results.test.ts` stubs it on the provider; `startOrResumeThread` and `createInitializeParams` stay with the app-server setup. Move-only, Tier 1 plus the Codex provider tests. |
 | 4.11 | Done 2026-11-09 | Claude executable and login resolution | Move the Claude Code executable lookup (SDK native package, configured or PATH command, Windows Claude Desktop copies) and the claude.ai login command and status read from `claude.ts` into `claude-executable.ts`. | 323 lines. Module functions with no provider state; `claude.ts` 3,114 -> 2,805. Importers outside `claude.ts` import the new module directly (no re-export). Move-only, Tier 1 plus the Claude provider tests, `pnpm test:providers` and `pnpm test:e2e:sdk`, which run the real lookup. |
 | 4.12 | Done 2026-11-09 | Claude model and slash-command catalog | Move the launch-model aliases, SDK model and slash-command mapping, family merge and the remote slash-command filter from `claude.ts` into `claude-model-catalog.ts`, mirroring `codex-model-catalog.ts`. | 367 lines. Pure functions; the provider's model cache, its TTL, the probe and catalog status stay. `claude.ts` 2,805 -> 2,469. Move-only, Tier 1 plus the Claude provider tests, `pnpm test:providers` and `pnpm test:e2e:sdk`. |
-| 4.13 | Not started | Claude helper sessions and session object | Move the recap, fork-summary and prompt-cache keepalive helper queries behind a provider host, then give the live Claude session its own object, as plan 186 did for Codex. | Write a plan doc first. `ClaudeGatewayProvider` and `ClaudeOllamaProvider` override protected hooks (`getEnv`, `getSettings`, `getDisallowedTools`, `getSystemPrompt`, `sessionEnvironment`, `normalizeSupportedModels`), so moved code must reach them through the provider at call time, with a Gateway test per slice. Tier 3. |
+| 4.13 | Done 2026-12-25 ([plan 211](211-claude-session-lifecycle.md)) | Claude helper sessions and session object | Moved helper queries (`claude-helper-sessions.ts`), live session object (`claude-session.ts`), stream conversion (`claude-message-stream.ts`), fork store (`claude-fork.ts`), child spawn (`claude-child-spawn.ts`), session options (`claude-session-options.ts`), control liveness (`claude-control-liveness.ts`), native source pinning (`claude-native-source.ts`), and explicit provider-host contract (`claude-provider-host.ts`) out of `claude.ts` (`f537b11e7`). | `claude.ts` 2,343 -> 780 lines (retired); complexity 27 -> 14. All 8 protected subclass hooks (`getEnv`, `getSettings`, `modelForClaudeCode`, `getDisallowedTools`, `getHelperToolOptions`, `normalizeSupportedModels`, `getSystemPrompt`, `sessionEnvironment`, plus call-time `name`) are dispatched through the host and verified on `ClaudeGatewayProvider` and `ClaudeOllamaProvider` (`claude-provider-host.test.ts` + 36 real-CLI native cases + `pnpm test:e2e:sdk`). |
 | 4.14 | Done 2026-11-11 | Provider instruction assembly and interpretation | Move Claude session system-prompt assembly to `claude-system-prompt.ts` and Codex developer-message/text interpretation to `codex/instruction-messages.ts`, preparing native Agent API bootstrap routing. | Move-only prerequisite. Claude reaches subclass `getSystemPrompt` through an explicit callback; sandbox and content-filter behavior stay unchanged. `claude.ts` 2,469 -> 2,455; `sessions/normalization.ts` 2,451 -> 2,438. Tier 1/2, Claude/Codex provider and native tests, Gateway/Ollama native cases and the two native browser cases. Full browser Tier 3 is replaced by the owned native browser/live-history checks because no React or transport boundary moves. |
 | 4.15 | Done 2026-11-23 | Provider Host proxy queue, snapshots and worker protocol | Move `HostedMessageQueue` to `hosted-message-queue.ts` and the activity/retention snapshot revival to `hosted-provider-snapshots.ts` from `provider-runtime-host.ts`, and the worker protocol interfaces (ready metadata, start hooks and result, owner options, attached state) from `provider-session-owner.ts` to `provider-session-protocol.ts`. | Move-only prerequisite for plan 195 step 9, which changes the queue, the retention revival and the protocol shapes for a hosted Antigravity owner. `provider-runtime-host.ts` 2,066 -> 1,950; `provider-session-owner.ts` 1,528 -> 1,433, under the threshold, so its entry is retired. The host's budget is recorded by step 9's commit, after its wiring. `provider-runtime-fake.ts` imports the start hooks from the new module. Tier 1 plus the provider-host and owner tests.
 | 4.15b | Done 2026-12-25 | `provider-runtime-host.ts` launch recipes, runtime map, and `HostedAgentSession` | Move launch-recipe builders (`hosted-launch-recipe.ts`), runtime-session map (`hosted-runtime-sessions.ts`), and `HostedAgentSession` (`hosted-agent-session.ts`) out of `provider-runtime-host.ts`. | Move-only (`70a4645ec`, `b77c7daad`): `provider-runtime-host.ts` 1,619 -> 651 lines (retired). `supportsProviderHostRuntimeAsLaunched` stays in place because it checks its own filename. |
@@ -541,6 +535,56 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Batch 6 Hub Retirements & Complexity Burn-Down — Wave 10 (Landed 2026-12-25)
+
+Four more oversized hubs retired cleanly below 1,500 lines (`source-file-size`
+dropped from `17,313` across 8 files to `12,781` across 4 files, `-4,532` lines
+over 1,500 — only `Supervisor.ts`, `Process.ts`, `MessageList.tsx`, and the
+pure re-export barrel `packages/shared/src/index.ts` remain over 1,500 lines)
+alongside a four-slice cognitive-complexity burn-down (`function-complexity`
+dropped from `4,369` across 153 files to `2,272` across 123 files, `-2,097`
+points / `-48.0%`, leaving zero functions over complexity 94 outside
+`Supervisor.ts` and `Process.ts`). Lowered `scripts/quality-ceilings.json`
+ceilings: `source-file-size` `20,000 -> 15,000` (`-25.0%`, leaving 2,219 lines
+/ 14.8% headroom) and `function-complexity` `5,200 -> 2,800` (`-46.2%`,
+leaving 528 points / 18.9% headroom); `double-casts` remains `10` (1 actual).
+
+- **Slice 2.67** (`6fc345767`): `Sidebar.tsx` 1,531 -> 729 lines (`-13`
+  complexity).
+- **Slice 4.13** (`f537b11e7`, [plan 211](211-claude-session-lifecycle.md)):
+  `claude.ts` 2,343 -> 780 lines; host contract preserves all `ClaudeGatewayProvider`
+  and `ClaudeOllamaProvider` protected hook overrides.
+- **Slice 2.68** (`51f079f62`): `MessageInput.tsx` 3,172 -> 1,314 lines
+  (`-282` complexity, retiring the #1 and #2 complexity offenders in the repo).
+- **Slice 2.69** (`310d5f98d`): `SessionPage.tsx` 3,494 -> 1,315 lines (`-59`
+  complexity, 71 hooks in identical order).
+- **Complexity burn-down** (`-1,745` pts across 27 files in 4 slices):
+  - `eoy-cx-server-sessions-1` (`98ce59e6b..be563e78c`, `-492` pts):
+    `claude-linear-writer.ts`, `claude-durable-index.ts`, `claude-messages.ts`,
+    `provider-sqlite-worker.mjs`, `opencode-child-source.ts`,
+    `antigravity-reader.ts`.
+  - `eoy-cx-server-sessions-2` (`9915a6eb2..d02bdd1aa`, `-396` pts):
+    `limitedUserPolicy.ts`, `NestedHarnessRelationshipService.ts`,
+    `catalog-identity.ts`, `routes/files.ts`, `session-restart-routes.ts`,
+    `routes/upload.ts`.
+  - `eoy-cx-server-providers-services` (`cc51f7921..26c46dba1`, `-376` pts):
+    `antigravity-transcript.ts`, `retained-session-query.ts`,
+    `pi-tail-window.ts`, `settings-parsers.ts`, `session-creation-input.ts`,
+    `codex-item-conversion.ts`, `antigravity.ts`.
+  - `eoy-cx-client-libs` (`d98507302..a822a28b3`, `-481` pts):
+    `useStreamingContent.ts`, `ReloadBanner.tsx`, `sessionComposerSend.ts`,
+    `newSessionStart.ts`, `SessionHeader.tsx`, `SessionComposerFooter.tsx`,
+    `ProjectAppViewer.tsx`, `LocalAccessSettings.tsx`.
+
+Behavior changes:
+- None. All 8 Wave 10 slices (31 commits) were independently reviewed by
+  `gemini-4-neon` (8/8 approved; 1 double cast in `antigravity-session-config.test.ts`
+  caught and eliminated by narrowing `AntigravitySessionConfig`'s runtime
+  parameter before merge), verified with `pnpm lint`, `pnpm format:check`,
+  `pnpm typecheck`, full unit suites, `pnpm test:e2e:sdk`, `pnpm --filter client
+  test:e2e:demo`, and full client Playwright E2E, with zero import cycle growth
+  (`server: 5/27`, `client: 5/25`, `shared: 0/0`).
 
 ### Batch 5 Hub Retirements & Complexity Burn-Down — Wave 9 (Landed 2026-12-25)
 

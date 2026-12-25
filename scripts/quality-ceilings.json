@@ -1,8 +1,8 @@
 {
   "$comment": "Ceilings on total quality scores of production sources. Contract: topics/typescript-module-boundary-refactor.md#growth-guard. They are set with headroom and change rarely: do not lower one to match a small improvement.",
   "ceilings": {
-    "source-file-size": { "ceiling": 20000 },
-    "function-complexity": { "ceiling": 5200 },
+    "source-file-size": { "ceiling": 15000 },
+    "function-complexity": { "ceiling": 2800 },
     "double-casts": { "ceiling": 10 }
   },
   "exemptions": []
