@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectQueueReadinessCheck } from "../../src/services/ProjectQueueReadinessCheck.js";
 
 describe("ProjectQueueReadinessCheck", () => {
@@ -17,6 +17,31 @@ describe("ProjectQueueReadinessCheck", () => {
     await check.dispose();
     await rm(directory, { recursive: true });
   });
+
+  /**
+   * Fill every slot at once with checks that succeed. Windows frees a killed
+   * check's slot only when its `taskkill` ends, which can be after the check
+   * reports, so a refusal is retried for three times that command's 1s limit.
+   * A slot that never frees refuses one of every four and fails.
+   */
+  async function expectEverySlotFree(): Promise<void> {
+    let results: (string | null)[] = [];
+    await vi.waitFor(
+      async () => {
+        results = await Promise.all(
+          Array.from({ length: 4 }, () =>
+            check.run(
+              { executable: process.execPath, args: ["-e", "process.exit(0)"] },
+              directory,
+            ),
+          ),
+        );
+        expect(results).not.toContain("Waiting for readiness check capacity");
+      },
+      { timeout: 3_000 },
+    );
+    expect(results).toEqual([null, null, null, null]);
+  }
 
   it("returns the occupied project's status line from a real executable", async () => {
     const result = await check.run(
@@ -86,29 +111,22 @@ describe("ProjectQueueReadinessCheck", () => {
     ).toBe("Readiness check failed (2)");
   });
 
-  it("kills a timed-out check and allows another check", async () => {
+  it("kills timed-out checks and frees their slots", async () => {
     await check.dispose();
-    check = new ProjectQueueReadinessCheck(100);
+    // The successful reuse below shares this budget, so it must cover four Node
+    // starts at once: at most 84ms on an idle 14-CPU host and 283ms with 40
+    // busy processes beside them. One start alone has exceeded 100ms on CI.
+    check = new ProjectQueueReadinessCheck(1_000);
+    const hung = {
+      executable: process.execPath,
+      args: ["-e", "setInterval(() => {}, 1000)"],
+    };
     expect(
-      await check.run(
-        {
-          executable: process.execPath,
-          args: ["-e", "setInterval(() => {}, 1000)"],
-        },
-        directory,
+      await Promise.all(
+        Array.from({ length: 4 }, () => check.run(hung, directory)),
       ),
-    ).toBe("Readiness check timed out or was stopped");
-    // The subject is that the killed child freed its slot, so assert exactly
-    // that. Asserting null here instead put the 100ms budget above around a
-    // process spawn: 14-18ms on this host, and past 100ms on a loaded CI
-    // runner, where it failed. "clears on zero exit" owns the success path at
-    // the default budget.
-    expect(
-      await check.run(
-        { executable: process.execPath, args: ["-e", "process.exit(0)"] },
-        directory,
-      ),
-    ).not.toBe("Waiting for readiness check capacity");
+    ).toEqual(Array(4).fill("Readiness check timed out or was stopped"));
+    await expectEverySlotFree();
   });
 
   it("stops live checks on disposal", async () => {
@@ -161,6 +179,7 @@ describe("ProjectQueueReadinessCheck", () => {
         directory,
       ),
     ).toBe("Readiness check exceeded its output limit");
+    await expectEverySlotFree();
     const controller = new AbortController();
     const command = {
       executable: process.execPath,
@@ -176,11 +195,6 @@ describe("ProjectQueueReadinessCheck", () => {
     expect(await Promise.all(pending)).toEqual(
       Array(4).fill("Readiness check timed out or was stopped"),
     );
-    expect(
-      await check.run(
-        { executable: process.execPath, args: ["-e", "process.exit(0)"] },
-        directory,
-      ),
-    ).toBeNull();
+    await expectEverySlotFree();
   });
 });

@@ -39,13 +39,17 @@ once thought the number too small.
 A budget is only worth setting where elapsed time is part of what the test
 asserts. Where it is not, the assertion usually names the wrong thing.
 
-A check that kills a timed-out child and then accepts new work was written as
-"the next run returns success", with the service constructed at a 100ms
-timeout. That put a 100ms budget around a process spawn — 14-18ms here, past
-100ms under CI load. The subject was that the killed child freed its slot, so
-the assertion became "the next run is not refused for capacity", which no
-machine's speed can change. The success path already had its own test at the
-default budget.
+A queued promotion was awaited with a 400ms cap although the test's subject was
+that releasing a reservation lets the item start, not how soon. A loaded runner
+exceeded it. The cap was removed in favour of the suite's ordinary wait, which
+only bounds how long a real failure takes to report.
+
+Rewriting must not empty the assertion. A check that kills a timed-out child and
+then accepts new work once shared a 100ms timeout with the spawn that proved the
+reuse, and the assertion was loosened to "the next run is not refused for
+capacity". With four slots and one timed-out child that could not fail even if
+the slot leaked. The test now times out a check in every slot, then requires a
+successful one in every slot at once, and its budget covers the process starts.
 
 So: widen a budget for work that is genuinely slow — disk, extraction,
 subprocess startup, a sweep over hundreds of rows — and rewrite the assertion

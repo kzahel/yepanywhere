@@ -641,7 +641,7 @@ describe("ProjectQueueScheduler", () => {
     await wait(30);
     expect(supervisor.resumeCalls).toHaveLength(0);
 
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 400);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
   it("blocks promotion while an admitted user session start is unresolved", async () => {
@@ -676,7 +676,7 @@ describe("ProjectQueueScheduler", () => {
     });
 
     release();
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 400);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
   it("waits for in-flight promotion work before disposing", async () => {
@@ -742,7 +742,7 @@ describe("ProjectQueueScheduler", () => {
     await wait(40);
     expect(supervisor.resumeCalls).toHaveLength(0);
 
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 400);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
   it("restores the sandbox and tool rules for a queued existing-session turn", async () => {
@@ -1171,7 +1171,7 @@ describe("ProjectQueueScheduler", () => {
 
     process.state = { type: "idle" };
 
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 500);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
     expect(supervisor.resumeCalls[0]).toMatchObject({
       sessionId: "session-1",
       message: { text: "blocked then retry" },
@@ -1184,7 +1184,7 @@ describe("ProjectQueueScheduler", () => {
         itemCount: 0,
         inFlight: false,
       });
-    }, 500);
+    });
   });
 
   it("promoteNow skips the quiet timer but preserves idle blockers", async () => {

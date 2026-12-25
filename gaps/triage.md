@@ -112,7 +112,6 @@ suppressing diagnostics.
 
 | Entry | Impact | Scope | Evidence | Success condition or next step |
 | --- | --- | --- | --- | --- |
-| [Readiness-check startup budget](project-queue-readiness-test-startup-budget.md) | Dev, recurring CI | S | Strong maintenance candidate; shared 100 ms budget checked now | Hung child is killed; successful reuse gets justified startup headroom and passes under supported suite load. Runtime deadline unchanged. |
 | [Git-status suite timeouts](git-status-tests-timeout-under-suite-load.md) | Dev | M | Loaded failure, isolated pass | Record subprocess timing under supported concurrency; meaningful deadlines pass without hiding hung Git. |
 | [Completion watcher deadline](project-file-completion-watcher-test-deadline.md) | Dev | S–M | Loaded failure, isolated pass | Establish watcher readiness and observe the nested addition under suite load; no arbitrary sleep. |
 | [Multi-host setup deadline](multi-host-e2e-setup-timeout.md) | Dev | M | Repeated near-budget startup | Identify contention or justify startup budget; both legacy and mux harnesses reliably start and tear down under the declared workload. |

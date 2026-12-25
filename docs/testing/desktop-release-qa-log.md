@@ -442,8 +442,8 @@ processes; the app was then relaunched with the saved preference intact.
 [`desktop-latest-v0.3.201`](https://github.com/kzahel/yepanywhere/releases/tag/desktop-latest-v0.3.201)
 was published by a [forced QA run](https://github.com/kzahel/yepanywhere/actions/runs/34199313407)
 from `fb909d664b81f9d01a08fc63498edb9fb747fe95`. That newer source had passed
-general CI; the adjacent readiness-check test needed one retry, as recorded in
-`gaps/project-queue-readiness-test-startup-budget.md`. Both Mac builds, Windows,
+general CI; the adjacent readiness-check test needed one retry because its
+100 ms budget also had to cover a Node start. Both Mac builds, Windows,
 and verification of all three updater signatures passed without release-job
 retries.
 
