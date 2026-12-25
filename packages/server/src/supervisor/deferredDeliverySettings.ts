@@ -64,7 +64,7 @@ export function publishDeferredDeliverySettings(settings: {
 }
 
 /** Effective settings: published server settings, then env config. */
-export function resolveDeferredDeliverySettings(): DeferredDeliverySettings {
+function resolveDeferredDeliverySettings(): DeferredDeliverySettings {
   const config = loadConfig();
   return {
     joinWindowSeconds:

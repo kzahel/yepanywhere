@@ -1,10 +1,9 @@
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
-  buildNonHumanUserTurn,
   isProviderToolResult,
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
-import { hasTempId, type InputPlacement } from "./input-order.js";
+import type { InputPlacement } from "./input-order.js";
 import { isInputTakenNotice, takenInputIds } from "../sdk/input-taken.js";
 import {
   extractMessageText,
@@ -13,9 +12,35 @@ import {
 import { ProviderRuntimeStatusTracker } from "./provider-runtime-status-tracker.js";
 import { ProcessLifecycleState } from "./process-lifecycle-state.js";
 import { ProcessLiveTranscript } from "./process-live-transcript.js";
-import { ProcessRecaps } from "./process-recaps.js";
+import { type ProcessRecapOptions, ProcessRecaps } from "./process-recaps.js";
+import {
+  type ProviderCommandCatalogOptions,
+  ProviderCommandCatalog,
+} from "./provider-command-catalog.js";
+import {
+  type ProcessModelOptions,
+  ProcessModelSelection,
+} from "./process-model-selection.js";
+import {
+  type ProcessEffortOptions,
+  ProcessEffortControl,
+} from "./process-effort-control.js";
+import { ProcessToolApprovals } from "./process-tool-approvals.js";
+import { ProcessInputAdmission } from "./process-input-admission.js";
+import {
+  type ProcessInputOptions,
+  ProcessInputDelivery,
+} from "./process-input-delivery.js";
+import { ProcessDeferredQueue } from "./process-deferred-queue.js";
+import type {
+  PendingYaCommand,
+  PendingYaCommands,
+} from "./pending-ya-commands.js";
 import { PromptCacheKeepalive } from "./prompt-cache-keepalive.js";
-import { ProviderLivenessTracker } from "./provider-liveness-tracker.js";
+import {
+  type ProviderLivenessOptions,
+  ProviderLivenessTracker,
+} from "./provider-liveness-tracker.js";
 import {
   NativeSessionBinding,
   NativeSessionBindingError,
@@ -40,7 +65,6 @@ import type {
   SessionQueuedMessageSummary,
   SessionQueuedYaCommand,
   SessionSandboxEnforcement,
-  SyntheticSessionBoundaryCommand,
   BusyComposerDefaultAction,
   SlashCommand,
   ThinkingConfig,
@@ -50,33 +74,19 @@ import type {
   YaSessionId,
 } from "@yep-anywhere/shared";
 import {
-  hasInvocationCandidate,
   isClaudeProviderName,
   isLocalCommandEchoTurn,
 } from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
 import { getLogger } from "../logging/logger.js";
-import { publishRendezUserTurn } from "../services/rendezActivity.js";
 import type { ToolResultMediaMessageMaterializer } from "../media/ToolResultMediaMessageMaterializer.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import {
   getProjectName,
   type ProjectDisplayNameResolver,
 } from "../projects/paths.js";
-import {
-  apiInputIds,
-  concatUserMessages,
-  formatUserMessageText,
-  INTERRUPT_PREAMBLE,
-} from "../sdk/messageQueue.js";
 import type { AgentMessageQueue } from "../sdk/messageQueue.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
-import { applyComposeAnchor, applyTurnTimestamp } from "./composeTimeAnchor.js";
-import {
-  deferredComposeAnchors,
-  leadingJoinGroup,
-} from "./deferred-delivery-groups.js";
-import { summarizeDeferredEntry } from "./deferred-queue-summary.js";
 import { withMessageTimestamp } from "./message-timestamp.js";
 import {
   PROCESS_ABORT_TIMEOUT_MS,
@@ -93,12 +103,6 @@ import {
   getClaudeSessionStateChange,
   shouldEmitMessage,
 } from "./provider-message-classification.js";
-import { checkPermissionRules } from "./tool-permission-rules.js";
-import { applyModelAndEffort, ConfigurationHold } from "./configurationHold.js";
-import {
-  type DeferredDeliveryOptions,
-  resolveDeferredDelivery,
-} from "./deferredDeliverySettings.js";
 import {
   ProcessViewerLifecycle,
   type ProcessViewerLifecycleOptions,
@@ -108,13 +112,9 @@ import type {
   PromptCacheRefreshResult,
 } from "../sdk/providers/types.js";
 import { coalesceStreamingSnapshots } from "../sdk/providers/streaming-snapshot-coalescing.js";
-import { expandSlashCommandEmulation } from "../sdk/slashCommandEmulation.js";
 import type {
-  HeldNote,
   PermissionMode,
-  ProviderActivitySnapshot,
   ProviderCommandResult,
-  ProviderLivenessProbeResult,
   ProviderRetentionRead,
   ProviderRetentionSnapshot,
   SDKMessage,
@@ -122,36 +122,7 @@ import type {
   UserMessage,
 } from "../sdk/types.js";
 import type { LivenessProbeResult } from "./liveness.js";
-import {
-  type DeferredQueueEntry,
-  deliversAtTurnEnd,
-  hasPatientQueueIntent,
-  usesPatientDeliveryPath,
-  compactionGateFor,
-  isCompactionGateOpen,
-  withoutCompactionHeldPatientTail,
-  patientPatienceMsForEntry,
-  toSteeredPatientMessage,
-} from "./deferred-queue-entries.js";
 import { isPreparingInput } from "./input-preparation.js";
-import {
-  isSend,
-  leadingSends,
-  waitsBehindHeldSends,
-  withoutSendsBehindCompaction,
-} from "./held-sends.js";
-import {
-  buildAskUserQuestionPrompt,
-  getModeBasedToolApproval,
-  isAskUserQuestionTool,
-} from "./modeToolApproval.js";
-import {
-  isHiddenInjectedMessage,
-  providerInput,
-  providerUserEchoContent,
-} from "./provider-input.js";
-import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
-import { SteerHandoff } from "./steer-handoff.js";
 import type {
   AgentActivity,
   InputRequest,
@@ -160,15 +131,6 @@ import type {
   ProcessOptions,
   ProcessState,
 } from "./types.js";
-
-export type PendingYaCommand = {
-  command: SessionQueuedYaCommand;
-  content: SyntheticSessionBoundaryCommand;
-  tempId: string;
-  timestamp: string;
-  userTurnVersion: number;
-  completionStarted: boolean;
-};
 export const NATIVE_RECAP_FALLBACK_GRACE_MS = 2_000;
 
 export interface RecapRequestResult {
@@ -179,17 +141,6 @@ export interface RecapRequestResult {
   text?: string;
   /** YA-owned message row to persist as a viewer-only overlay. */
   syntheticMessage?: DurableRecapMessage;
-}
-const MODEL_SWITCH_RETRY_INTERRUPT_PREAMBLE =
-  "The previous provider request was interrupted because the model changed while the provider was retrying. Continue under the newly selected model.";
-
-/**
- * Pending tool approval request.
- * The SDK's canUseTool callback creates this and waits for respondToInput.
- */
-interface PendingToolApproval {
-  request: InputRequest;
-  resolve: (result: ToolApprovalResult) => void;
 }
 
 /** Synchronous control-plane boundary; unconfirmed deltas do no store work. */
@@ -205,7 +156,14 @@ export interface ManagedProcessIdentity {
   ownerExited?(): void;
 }
 
-export interface ProcessConstructorOptions extends ProcessOptions {
+export interface ProcessConstructorOptions
+  extends ProcessOptions,
+    ProviderLivenessOptions,
+    ProcessRecapOptions,
+    ProviderCommandCatalogOptions,
+    ProcessModelOptions,
+    ProcessEffortOptions,
+    ProcessInputOptions {
   /** Opt-in permanent YA identity. Retained callers keep their remap contract. */
   managedIdentity?: ManagedProcessIdentity;
   /** Provider-owned message queue, shared by real and scripted providers. */
@@ -229,12 +187,6 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   projectDisplayName?: ProjectDisplayNameResolver;
   /** Terminal provider incident retained by Supervisor across process reaping. */
   initialProviderRuntimeStatus?: ProviderRuntimeStatus;
-  /** Actively query provider/session status when passive evidence is stale. */
-  probeLivenessFn?: () => Promise<ProviderLivenessProbeResult>;
-  /** Passive raw provider/app-server event cadence, when available. */
-  getProviderActivityFn?: () => ProviderActivitySnapshot;
-  /** Provider-owned work that should retain an otherwise idle process. */
-  getProviderRetentionFn?: ProviderRetentionRead;
   /** No-viewer period retained by a reload-safe runtime owner. */
   getRuntimeUnviewedSinceFn?: () => Date | undefined;
   /** Publish first/last viewer transitions to a reload-safe runtime owner. */
@@ -245,30 +197,10 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   }) => Promise<PromptCacheRefreshResult>;
   /** Durable YA automation pause owned by session metadata. */
   isAutomationPaused?: () => boolean;
-  /** Function to change max thinking tokens at runtime (SDK 0.2.7+) */
-  setMaxThinkingTokensFn?: (tokens: number | null) => Promise<void>;
-  /** Function to change effort without restarting the provider process. */
-  setEffortFn?: (effort?: EffortLevel) => Promise<void>;
-  /** Function to change the service tier without restarting the provider. */
-  setServiceTierFn?: (serviceTier?: string) => Promise<void>;
-  /** Publish selected/pending settings to the optional owning-session projection. */
-  publishAgentSelfSelectionFn?: (
-    selection: import("../agent-tools/protocol.js").AgentSelfSelection,
-  ) => void | Promise<void>;
   /** Replace the per-client views the optional owning-session projection serves. */
   publishAgentSessionViewsFn?: (
     views: readonly import("@yep-anywhere/shared").SessionClientView[],
   ) => void | Promise<void>;
-  /** Whether effort changes can be published into an active provider turn. */
-  effortUpdatesActiveTurn?: boolean;
-  /** Function to interrupt current turn gracefully (SDK 0.2.7+) */
-  interruptFn?: (source?: string) => Promise<undefined | boolean>;
-  /**
-   * Function to steer an active turn with additional user input.
-   * Returns false when steering is unavailable and caller should enqueue.
-   */
-  steerFn?: (message: UserMessage) => Promise<boolean>;
-  steerUsesMessageQueue?: boolean;
   appendConversationContextFn?: (
     turns: ConversationContextTurn[],
   ) => Promise<boolean>;
@@ -276,24 +208,8 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   mcpAppRequestFn?: (request: McpAppProviderRequest) => Promise<unknown>;
   /** Function to get supported models (SDK 0.2.7+) */
   supportedModelsFn?: () => Promise<ModelInfo[]>;
-  /** Function to get supported slash commands (SDK 0.2.7+) */
-  supportedCommandsFn?: () => Promise<SlashCommand[]>;
   /** Function to break down the live context window by category */
   getContextBreakdownFn?: () => Promise<ContextBreakdown>;
-  /** Adds what YA owes this session to a message about to be sent. */
-  prepareInputFn?: (
-    sessionId: string,
-    message: UserMessage,
-    commands: readonly SlashCommand[] | null | undefined,
-  ) => UserMessage;
-  /** The provider read a message's `heldNote`, or never will. */
-  noteSettledFn?: (sessionId: string, note: string, read: boolean) => void;
-  onCommandsObserved?: (
-    sessionId: string,
-    commands: SlashCommand[],
-  ) => Promise<void>;
-  /** Function to change model mid-session (SDK 0.2.7+) */
-  setModelFn?: (model?: string) => Promise<void>;
   /**
    * Dispatch a provider-native slash command out-of-band (e.g. Codex
    * `/compact` → `thread/compact/start`). Returns `{ handled: false }` when the
@@ -314,18 +230,8 @@ export interface ProcessConstructorOptions extends ProcessOptions {
    * future tool shells spawned by the provider child process.
    */
   publishAgentctlSessionIdFn?: (sessionId: string) => void | Promise<void>;
-  /** Deprecated compatibility flag; prefer recapMode. */
-  recapsEnabled?: boolean;
-  /** How this process should answer away-recap requests. */
-  recapMode?: RecapMode;
-  /** Browser-away duration before YA asks this process for a recap. */
-  recapAfterSeconds?: number;
   /** How this process should request native prompt suggestions. */
   promptSuggestionMode?: PromptSuggestionMode;
-  /** Session-level helper side model for simulated helper features. */
-  helperSideModel?: string;
-  /** Override deferred-delivery toggles (tests); defaults from server config. */
-  deferredDelivery?: DeferredDeliveryOptions;
   /** Durable store for long-lived patient queued messages. */
   sessionQueuePersistenceService?: SessionQueuePersistenceService;
   /** Materializes image-bearing tool results before replay or emission. */
@@ -344,7 +250,6 @@ export class Process {
   readonly startedAt: Date;
   readonly provider: ProviderName;
   readonly model: string | undefined;
-  private _serviceTier: string | undefined;
   readonly sandboxEnforcement: SessionSandboxEnforcement | undefined;
   readonly sandboxStateKey: string | undefined;
   readonly sandboxProjectPath: string | undefined;
@@ -365,8 +270,14 @@ export class Process {
   private readonly patientPersistence: PatientQueuePersistence;
 
   private readonly messageQueue: AgentMessageQueue;
+  private readonly commands: ProviderCommandCatalog;
+  private readonly models: ProcessModelSelection;
+  private readonly effortControl: ProcessEffortControl;
+  private readonly approvals: ProcessToolApprovals;
+  private readonly admission: ProcessInputAdmission;
+  private readonly delivery: ProcessInputDelivery;
+  private readonly deferred: ProcessDeferredQueue;
   private unsubscribeMessageQueueYielded: (() => void) | undefined;
-  private deferredDeliveryOverrides: DeferredDeliveryOptions | undefined;
   private toolResultMediaMaterializer:
     | ToolResultMediaMessageMaterializer
     | undefined;
@@ -374,68 +285,11 @@ export class Process {
   private detachForServerReloadFn: (() => void | Promise<void>) | null;
   private liveDeltaSubscriberCount = 0;
   readonly viewerLifecycle: ProcessViewerLifecycle;
-  private iteratorDone = false;
-
-  /** Set synchronously when transport/spawn fails to prevent race with queueMessage */
-  private transportFailed = false;
 
   readonly promptSuggestionMode: PromptSuggestionMode;
-
-  /** Pending tool approval requests (from canUseTool callback) - supports concurrent approvals */
-  private pendingToolApprovals: Map<string, PendingToolApproval> = new Map();
-  /** Order of pending approval request IDs for FIFO processing */
-  private pendingToolApprovalQueue: string[] = [];
-
-  /** Current permission mode for tool approvals */
-  private _permissionMode: PermissionMode = "default";
-
-  /** Codex mode applied at the latest successful thread or turn boundary. */
-  private _appliedPermissionMode: PermissionMode | undefined;
-
-  /** Permission rules for tool filtering (deny/allow patterns from API caller) */
-  private _permissions: PermissionRules | undefined;
-
-  /** Version counter for permission mode changes (for multi-tab sync) */
-  private _modeVersion = 0;
-
-  /** Thinking configuration (undefined = thinking disabled) */
-  private _thinking: ThinkingConfig | undefined;
-  /** Effort level for response quality */
-  private _effort: EffortLevel | undefined;
-  /** Latest effort selected while the current provider turn is still active. */
-  private pendingEffortUpdate: { effort: EffortLevel | undefined } | null =
-    null;
-  /** Serializes provider effort controls so slower writes cannot win late. */
-  private effortApplyTail: Promise<void> = Promise.resolve();
-  private effortBoundaryBlocked = false;
-  private readonly configurationHold = new ConfigurationHold();
-  private effortBoundaryTransition: Promise<void> | null = null;
-
-  /** Function to change max thinking tokens at runtime (SDK 0.2.7+) */
-  private setMaxThinkingTokensFn:
-    | ((tokens: number | null) => Promise<void>)
-    | null;
-  /** Function to change effort without restarting the provider process. */
-  private setEffortFn: ((effort?: EffortLevel) => Promise<void>) | null;
-  private setServiceTierFn: ((serviceTier?: string) => Promise<void>) | null;
-  /** Publish selected/pending settings to the optional owning-session projection. */
-  private publishAgentSelfSelectionFn: ProcessConstructorOptions["publishAgentSelfSelectionFn"];
   private publishAgentSessionViewsFn: ProcessConstructorOptions["publishAgentSessionViewsFn"];
-  private effortUpdatesActiveTurn: boolean;
 
   private interruptFn: ProcessConstructorOptions["interruptFn"];
-  /** Function to steer an active turn (provider-specific, currently Codex app-server) */
-  private steerFn: ((message: UserMessage) => Promise<boolean>) | null;
-  private readonly steerUsesMessageQueue: boolean;
-  private readonly steerHandoff = new SteerHandoff();
-  /** How the user last chose to send while a turn was running. */
-  private _lastBusySendAction: BusyComposerDefaultAction | undefined;
-  private prepareInputFn: ProcessConstructorOptions["prepareInputFn"];
-  private noteSettledFn: ProcessConstructorOptions["noteSettledFn"];
-  /** Carried by an input the provider has not read. */
-  private heldNote: HeldNote | undefined;
-  /** Input behind `heldNote`'s message, while that is in the provider queue. */
-  private behindNote: Set<string> | undefined;
   private appendConversationContextFn: ProcessConstructorOptions["appendConversationContextFn"];
   private readonly mcpAppRequestFn: ProcessConstructorOptions["mcpAppRequestFn"];
 
@@ -443,17 +297,6 @@ export class Process {
   private supportedModelsFn: (() => Promise<ModelInfo[]>) | null;
 
   private getContextBreakdownFn: (() => Promise<ContextBreakdown>) | null;
-
-  /** Function to get supported slash commands (SDK 0.2.7+) */
-  private supportedCommandsFn: (() => Promise<SlashCommand[]>) | null;
-  private supportedCommandsCache: SlashCommand[] | null = null;
-  private onCommandsObserved: ProcessConstructorOptions["onCommandsObserved"];
-  private supportedCommandsRefreshInFlight: Promise<
-    SlashCommand[] | null
-  > | null = null;
-
-  /** Function to change model mid-session (SDK 0.2.7+) */
-  private setModelFn: ((model?: string) => Promise<void>) | null;
   /** Function to dispatch a provider-native slash command out-of-band. */
   private runProviderCommandFn:
     | ((command: string, argument?: string) => Promise<ProviderCommandResult>)
@@ -470,52 +313,10 @@ export class Process {
   /** OS PID of the spawned agent child process (supports deferred resolution) */
   private _pidResolver: number | (() => number | undefined) | undefined;
   private _lastKnownPid: number | undefined;
-
-  /**
-   * The model the provider is serving (e.g. "claude-opus-5-5"): resolved from
-   * the selection through the provider's catalog at launch and on each switch,
-   * then kept current by each main-thread reply. `null` means an explicit
-   * return to the provider default, whose model is not yet known.
-   */
-  private _resolvedModel: string | null | undefined;
-  /** See `useModelResolver`. */
-  private resolveModel?: (model: string | undefined) => string | undefined;
-  /**
-   * Current requested YA model id (launch alias, e.g. "opus"). Starts at the
-   * exact launch request and follows mid-session model switches (which leave the
-   * readonly `model` at its original value). Keys per-model settings.
-   */
-  private _requestedModel: string | null | undefined;
-  /** Context window size reported by SDK in result messages' modelUsage */
-  private _contextWindow: number | undefined;
   /** Monotonic marker for assistant output observed by this process. */
   private _assistantActivityVersion = 0;
   /** Monotonic marker for delivery intent received before any async priming. */
   private _inputIntentVersion = 0;
-  /** Monotonic marker for accepted real user turns. */
-  private _userTurnVersion = 0;
-  private queuedCompaction: {
-    entry: DeferredQueueEntry;
-    started: boolean;
-    fallback: boolean;
-    inputYielded: boolean;
-    dispatched: boolean;
-    boundary: boolean;
-    ready: boolean;
-    failed?: string;
-    uncertain?: boolean;
-    timer: ReturnType<typeof setTimeout>;
-  } | null = null;
-
-  /** Reservation includes failed work until the user cancels it safely. */
-  get queuedCompactionBlocksInput(): boolean {
-    return (
-      this.queuedCompaction !== null ||
-      this.deferredQueue.some(
-        (entry) => entry.compact && entry.compact.state !== "pending",
-      )
-    );
-  }
 
   private _compactAtContextPercent: number | undefined;
   private _compactAtContextWindow: number | undefined;
@@ -524,13 +325,6 @@ export class Process {
   readonly launchCompactPercentOverride: number | undefined;
   /** Configured model endpoint the provider bound this session to at launch. */
   readonly gatewayServiceId: string | undefined;
-
-  /** Deferred message queue — messages queued while agent is in-turn, auto-sent when turn ends */
-  private deferredQueue: DeferredQueueEntry[] = [];
-  /** Patient entry whose pending compaction gate last held a delivery. */
-  private dueCompactionGateEntry: DeferredQueueEntry | null = null;
-  /** YA-local commands awaiting a provider turn boundary, never provider input. */
-  private pendingYaCommands: PendingYaCommand[] = [];
 
   /** Promise that resolves when the process fully terminates (CLI exits) */
   private _exitPromise: Promise<void>;
@@ -577,7 +371,6 @@ export class Process {
 
     this.messageQueue = options.queue;
     this.steering = options.initialSteering;
-    this.deferredDeliveryOverrides = options.deferredDelivery;
     this.patientPersistence = new PatientQueuePersistence(
       this,
       options.sessionQueuePersistenceService,
@@ -596,8 +389,6 @@ export class Process {
     );
     this.abortFn = options.abortFn ?? null;
     this.detachForServerReloadFn = options.detachForServerReloadFn ?? null;
-    this._permissionMode = options.permissionMode ?? "default";
-    this._permissions = options.permissions;
     this.provider = options.provider;
     this.toolResultMediaMaterializer =
       options.toolResultMediaStore?.createMaterializer(
@@ -610,7 +401,6 @@ export class Process {
         { live: true },
       );
     this.model = options.model;
-    this._requestedModel = options.requestedModel ?? options.model;
     this._compactAtContextPercent = options.compactAtContextPercent;
     this._compactAtContextWindow = options.compactAtContextWindow;
     this._forceYaOrchestratedCompaction =
@@ -618,31 +408,16 @@ export class Process {
     this.compactAtContextTokenLimit = options.compactAtContextTokenLimit;
     this.launchCompactPercentOverride = options.launchCompactPercentOverride;
     this.gatewayServiceId = options.gatewayServiceId;
-    this._serviceTier = options.serviceTier;
     this.sandboxEnforcement = options.sandboxEnforcement;
     this.sandboxStateKey = options.sandboxStateKey;
     this.sandboxProjectPath = options.sandboxProjectPath;
-    this._thinking = options.thinking;
-    this._effort = options.effort;
-    this.setMaxThinkingTokensFn = options.setMaxThinkingTokensFn ?? null;
-    this.setEffortFn = options.setEffortFn ?? null;
-    this.setServiceTierFn = options.setServiceTierFn ?? null;
-    this.publishAgentSelfSelectionFn = options.publishAgentSelfSelectionFn;
     this.publishAgentSessionViewsFn = options.publishAgentSessionViewsFn;
-    this.effortUpdatesActiveTurn = options.effortUpdatesActiveTurn === true;
     this.interruptFn = options.interruptFn;
-    this.steerFn = options.steerFn ?? null;
-    this.steerUsesMessageQueue = options.steerUsesMessageQueue ?? false;
-    this.prepareInputFn = options.prepareInputFn;
-    this.noteSettledFn = options.noteSettledFn;
     this.appendConversationContextFn = options.appendConversationContextFn;
     this.mcpAppRequestFn = options.mcpAppRequestFn;
     this.supportedModelsFn = options.supportedModelsFn ?? null;
     this.getContextBreakdownFn = options.getContextBreakdownFn ?? null;
-    this.supportedCommandsFn = options.supportedCommandsFn ?? null;
-    this.onCommandsObserved = options.onCommandsObserved;
     this._pidResolver = options.pid;
-    this.setModelFn = options.setModelFn ?? null;
     this.runProviderCommandFn = options.runProviderCommandFn ?? null;
     this.providerStartsOnFirstMessage =
       options.providerInitializesOnFirstMessage === true;
@@ -652,7 +427,7 @@ export class Process {
     this.livenessTracker = new ProviderLivenessTracker(
       this,
       this.lifecycle,
-      () => this.deferredQueueDepth,
+      () => this.deferred.depth,
       options,
     );
     const isAutomationPaused = options.isAutomationPaused ?? (() => false);
@@ -697,53 +472,78 @@ export class Process {
     };
     this.viewerLifecycle = new ProcessViewerLifecycle(viewerLifecycleOptions);
 
+    this.commands = new ProviderCommandCatalog(this, options);
+    this.models = new ProcessModelSelection(
+      this,
+      this.lifecycle,
+      this.runtimeStatus,
+      (interruption) => this.interrupt(interruption),
+      options,
+    );
+    this.effortControl = new ProcessEffortControl(
+      this,
+      this.lifecycle,
+      this.models,
+      this.messageQueue,
+      {
+        finishTransitionToIdle: () => this.finishTransitionToIdle(),
+        continueAfterTurnBoundary: (refresh) =>
+          this.continueAfterTurnBoundary(refresh),
+      },
+      options,
+    );
+    this.approvals = new ProcessToolApprovals(
+      this,
+      this.lifecycle,
+      (message) => this.queueMessage(message),
+      options,
+    );
+    this.admission = new ProcessInputAdmission(
+      this,
+      this.lifecycle,
+      this.nativeBinding,
+      this.viewerLifecycle,
+      this.managedIdentity,
+    );
+    this.delivery = new ProcessInputDelivery(
+      {
+        identity: this,
+        lifecycle: this.lifecycle,
+        transcript: this.transcript,
+        messageQueue: this.messageQueue,
+        admission: this.admission,
+        commands: this.commands,
+        nativeBinding: this.nativeBinding,
+        configurationHold: this.effortControl.configurationHold,
+        approvals: this.approvals,
+        resumeRecapsAfterUserTurn: () =>
+          this.recaps.resumeRecapsAfterUserTurn(),
+        releaseHeldTurnBoundary: () => this.releaseHeldTurnBoundary(),
+      },
+      options,
+    );
+    this.deferred = new ProcessDeferredQueue({
+      identity: this,
+      lifecycle: this.lifecycle,
+      admission: this.admission,
+      delivery: this.delivery,
+      persistence: this.patientPersistence,
+      messageQueue: this.messageQueue,
+      configurationHold: this.effortControl.configurationHold,
+      deferredDelivery: options.deferredDelivery,
+      runProviderCommandFn: options.runProviderCommandFn,
+      getProviderRetentionSnapshot: () => this.getProviderRetentionSnapshot(),
+      isRetainingProviderWork: () => this.isRetainingProviderWork(),
+      lastSeenAssistantHead: () => this.recaps.lastSeenAssistantHead(),
+      transitionToIdle: () => this.transitionToIdle(),
+      continueAfterTurnBoundary: () => this.continueAfterTurnBoundary(),
+    });
+
     this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
       (messages) => {
-        for (const message of messages) this.settleNote(message, true);
-        this.steerHandoff.taken(messages);
-        // A queue is read in order, so the message with the note was refused.
-        if (messages.some(({ uuid }) => uuid && this.behindNote?.has(uuid)))
-          this.settleNote({ text: "", heldNote: this.heldNote }, false);
-        const compact = this.queuedCompaction;
-        if (
-          compact?.fallback &&
-          messages.some(
-            (message) => message.uuid === compact.entry.message.uuid,
-          )
-        )
-          compact.inputYielded = true;
-        const external = [...messages]
-          .reverse()
-          .find(
-            (message) =>
-              Boolean(message.metadata?.sourceSessionId) &&
-              message.metadata?.sourceSessionId !== this._sessionId &&
-              !isHiddenInjectedMessage(message),
-          );
-        if (external && messages[0]?.uuid) {
-          this.emitNonHumanUserTurn(external, messages[0].uuid);
-        }
-        const turnKind = messages.some(
-          (message) =>
-            !isHiddenInjectedMessage(message) &&
-            message.automaticSource === undefined &&
-            message.metadata?.serverReceivedAt !== undefined,
-        )
-          ? "human"
-          : messages.some(
-                (message) =>
-                  !isHiddenInjectedMessage(message) &&
-                  message.automaticSource !== undefined,
-              )
-            ? "automatic"
-            : undefined;
-        if (turnKind) {
-          this.lifecycle.emit({
-            type: "provider-turn-started",
-            startedAtMs: Date.now(),
-            turnKind,
-          });
-        }
+        this.delivery.settleTakenInput(messages);
+        this.deferred.compaction.observeTakenInput(messages);
+        this.delivery.publishTakenTurn(messages);
       },
     );
 
@@ -755,34 +555,21 @@ export class Process {
     return this._sessionId;
   }
 
-  /**
-   * The actual model used by the API, extracted from the first assistant message.
-   * Falls back to the requested model if no assistant message has been received yet.
-   */
+  /** The model in use: what the provider reported, else what was requested. */
   get resolvedModel(): string | undefined {
-    if (this._resolvedModel === null) {
-      return undefined;
-    }
-    return this._resolvedModel ?? this.model;
+    return this.models.resolvedModel;
   }
 
   /**
    * Adopt the provider's resolver for model selections ("opus" →
    * "claude-opus-5-5", from its already-fetched catalog; undefined when it does
-   * not know). Resolves the launch model now, unless a reply already named
-   * one, and each later switch, so the process reports the served model
-   * rather than an alias before the next reply.
+   * not know), so the process reports the served model rather than an alias
+   * before the next reply.
    */
   useModelResolver(
     resolve: (model: string | undefined) => string | undefined,
   ): void {
-    this.resolveModel = resolve;
-    if (this._resolvedModel !== undefined) return;
-    const resolved = resolve(this.requestedModel);
-    if (resolved) {
-      this._resolvedModel = resolved;
-      this.lifecycle.emit({ type: "model-resolved", model: resolved });
-    }
+    this.models.useModelResolver(resolve);
   }
 
   /**
@@ -790,15 +577,12 @@ export class Process {
    * the key for per-model settings. Distinct from `resolvedModel` (reported).
    */
   get requestedModel(): string | undefined {
-    if (this._requestedModel === null) {
-      return undefined;
-    }
-    return this._requestedModel ?? this.model;
+    return this.models.requestedModel;
   }
 
   /** Context window size reported by SDK (from result message modelUsage) */
   get contextWindow(): number | undefined {
-    return this._contextWindow;
+    return this.models.contextWindow;
   }
 
   get assistantActivityVersion(): number {
@@ -814,7 +598,7 @@ export class Process {
   }
 
   get userTurnVersion(): number {
-    return this._userTurnVersion;
+    return this.delivery.userTurnVersion;
   }
 
   get state(): ProcessState {
@@ -853,22 +637,12 @@ export class Process {
    * chose; undefined before any. Other senders follow it on the user's behalf.
    */
   get lastBusySendAction(): BusyComposerDefaultAction | undefined {
-    return this._lastBusySendAction;
+    return this.delivery.lastBusySendAction;
   }
 
   /** Record the choice a human send made; internal re-deferrals do not. */
   noteBusySendAction(message: UserMessage): void {
-    if (
-      message.metadata?.origin !== "user" ||
-      message.automaticSource !== undefined
-    ) {
-      return;
-    }
-    const intent = message.metadata.deliveryIntent;
-    if (intent === "steer") this._lastBusySendAction = "steer";
-    else if (intent === "deferred" || intent === "patient") {
-      this._lastBusySendAction = "queue";
-    }
+    this.delivery.noteBusySendAction(message);
   }
 
   get canProbeLiveness(): boolean {
@@ -876,7 +650,7 @@ export class Process {
   }
 
   get canSteer(): boolean {
-    return this.steerFn !== null;
+    return this.delivery.canSteer;
   }
 
   get lastLivenessProbe(): LivenessProbeResult | null {
@@ -968,44 +742,21 @@ export class Process {
     return this.messageQueue.depth;
   }
 
-  private get deferredQueueDepth(): number {
-    return this.deferredQueue.length + this.pendingYaCommands.length;
-  }
-
   hasPatientDeferredMessages(): boolean {
-    // A held compaction gate keeps the session too: its item is waiting on
-    // YA, not on the provider's turn end.
-    return this.deferredQueue.some(
-      (entry) =>
-        usesPatientDeliveryPath(entry, this.provider) ||
-        !!entry.compact ||
-        !isCompactionGateOpen(entry),
-    );
+    return this.deferred.hasPatientMessages();
   }
 
   hasVolatileDeferredMessages(): boolean {
-    return this.deferredQueue.some((entry) => !hasPatientQueueIntent(entry));
+    return this.deferred.hasVolatileMessages();
   }
 
   waitForPatientQueuePersistenceIdle(): Promise<void> {
     return this.patientPersistence.waitForIdle();
   }
 
+  /** Save queued patient messages as paused for the next server; returns count. */
   preservePatientDeferredMessagesForRestart(): Promise<number> {
-    if (!this.patientPersistence.enabled || this.queuedCompactionBlocksInput)
-      return Promise.resolve(0);
-    const entries = this.deferredQueue.filter(
-      (entry) =>
-        hasPatientQueueIntent(entry) &&
-        (!entry.compact || entry.compact.state === "pending"),
-    );
-    if (entries.length === 0) return Promise.resolve(0);
-    return this.patientPersistence.preserveForRestart(entries, (preserved) => {
-      this.deferredQueue = this.deferredQueue.filter(
-        (entry) => !preserved.has(entry),
-      );
-      this.emitDeferredQueueChange();
-    });
+    return this.deferred.preserveForRestart();
   }
 
   getProviderRetentionSnapshot(
@@ -1058,99 +809,81 @@ export class Process {
   }
 
   get permissionMode(): PermissionMode {
-    return this._permissionMode;
+    return this.approvals.permissionMode;
   }
 
   get appliedPermissionMode(): PermissionMode | undefined {
-    return this._appliedPermissionMode;
+    return this.approvals.appliedPermissionMode;
   }
 
   get permissions(): PermissionRules | undefined {
-    return this._permissions;
+    return this.approvals.permissions;
   }
 
   get modeVersion(): number {
-    return this._modeVersion;
+    return this.approvals.modeVersion;
   }
 
   /**
-   * Thinking configuration for this process.
-   * undefined means thinking is disabled.
+   * Update the standing permission mode for this process.
+   * Increments modeVersion, emits for multi-tab sync, and applies the selected
+   * approval policy to requests already waiting for user input.
    */
+  setPermissionMode(mode: PermissionMode): void {
+    this.approvals.setPermissionMode(mode);
+  }
+
+  /**
+   * Record the permission mode accepted at a provider turn boundary.
+   * This intentionally remains separate from the standing selector value.
+   */
+  setAppliedPermissionMode(mode: PermissionMode): void {
+    this.approvals.setAppliedPermissionMode(mode);
+  }
+
+  /** Thinking configuration; undefined means thinking is disabled. */
   get thinking(): ThinkingConfig | undefined {
-    return this._thinking;
+    return this.effortControl.thinking;
   }
 
-  /**
-   * Selected effort for subsequent responses. While a provider turn is active,
-   * this reflects the queued next-turn selection before the provider control
-   * request is applied at the turn boundary.
-   */
+  /** Effort for the next response, including one queued for the turn end. */
   get effort(): EffortLevel | undefined {
-    return this.pendingEffortUpdate
-      ? this.pendingEffortUpdate.effort
-      : this._effort;
+    return this.effortControl.effort;
   }
 
   /** Effort already accepted by the provider, excluding a queued next turn. */
   get appliedEffort(): EffortLevel | undefined {
-    return this._effort;
+    return this.effortControl.appliedEffort;
   }
 
-  /**
-   * Update thinking config and effort after a dynamic change.
-   */
+  /** Update thinking config and effort after a dynamic change. */
   updateThinkingConfig(thinking?: ThinkingConfig, effort?: EffortLevel): void {
-    this._thinking = thinking;
-    this._effort = effort;
-    this.lifecycle.emit({ type: "configuration-applied", setting: "thinking" });
+    this.effortControl.updateThinkingConfig(thinking, effort);
   }
 
-  /**
-   * Whether this process supports dynamic thinking mode changes.
-   * Only Claude SDK 0.2.7+ supports this.
-   */
+  /** Whether this process supports dynamic thinking mode changes. */
   get supportsThinkingModeChange(): boolean {
-    return this.setMaxThinkingTokensFn !== null;
+    return this.effortControl.supportsThinkingModeChange;
   }
 
   /** Whether this process can change effort without being restarted. */
   get supportsEffortChange(): boolean {
-    return this.setEffortFn !== null;
+    return this.effortControl.supportsEffortChange;
   }
 
   /** Provider service tier (for example Codex "priority"); undefined is Standard. */
   get serviceTier(): string | undefined {
-    return this._serviceTier;
+    return this.models.serviceTier;
   }
 
   /** Whether this process can change service tier without being restarted. */
   get supportsServiceTierChange(): boolean {
-    return this.setServiceTierFn !== null;
+    return this.models.supportsServiceTierChange;
   }
 
   /** Select the service tier for subsequent provider turns. */
-  async setServiceTier(serviceTier?: string): Promise<boolean> {
-    if (!this.setServiceTierFn) {
-      return false;
-    }
-    getLogger().info(
-      {
-        event: "service_tier_change",
-        sessionId: this._sessionId,
-        processId: this.id,
-        oldServiceTier: this._serviceTier,
-        newServiceTier: serviceTier,
-      },
-      `Changing service tier: ${this._serviceTier ?? "default"} → ${serviceTier ?? "default"}`,
-    );
-    await this.setServiceTierFn(serviceTier);
-    this._serviceTier = serviceTier;
-    this.lifecycle.emit({
-      type: "configuration-applied",
-      setting: "serviceTier",
-    });
-    return true;
+  setServiceTier(serviceTier?: string): Promise<boolean> {
+    return this.models.setServiceTier(serviceTier);
   }
 
   get supportsInterrupt(): boolean {
@@ -1185,7 +918,7 @@ export class Process {
 
     if (interrupted !== false) {
       await options?.beforeQueueDrain?.();
-      this.resolvePendingToolApprovals("Operation interrupted");
+      this.approvals.resolvePendingToolApprovals("Operation interrupted");
       if (this.lifecycle.state.type === "waiting-input") {
         this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
       }
@@ -1195,16 +928,12 @@ export class Process {
     // as a single concatenated batch with the interrupt preamble so the agent
     // knows to treat prior work as resumable.
     if (interrupted !== false) {
-      this.behindNote = undefined;
+      this.delivery.forgetInputBehindNote();
       const directDrained = this.messageQueue.drainAsync
         ? await this.messageQueue.drainAsync()
         : this.messageQueue.drain();
-      this.steerHandoff.dequeued(directDrained);
-      const deferredEntries = this.deferredQueue;
-      const deferredDrained = deferredEntries.map((e) => e.message);
-      this.deferredQueue = [];
-      this.patientPersistence.deleteEntries(deferredEntries, "promoted");
-      this.emitDeferredQueueChange("promoted");
+      this.delivery.steerHandoff.dequeued(directDrained);
+      const deferredDrained = this.deferred.drainForInterrupt();
 
       const all = [
         ...directDrained,
@@ -1222,7 +951,7 @@ export class Process {
           for (const [index, message] of all.entries()) {
             this.deferMessage(
               index === 0 && !message.queuedCompact
-                ? this.concatMessages([message], {
+                ? this.delivery.concatMessages([message], {
                     interrupted: true,
                     preamble: options?.preamble,
                   })
@@ -1231,11 +960,11 @@ export class Process {
             );
           }
           if (this.lifecycle.state.type === "idle")
-            this.promoteEligibleDeferredAfterTurn();
+            this.deferred.promoteEligibleDeferredAfterTurn();
           this.releaseHeldTurnBoundary();
           return true;
         }
-        const combined = this.concatMessages(all, {
+        const combined = this.delivery.concatMessages(all, {
           interrupted: true,
           preamble: options?.preamble,
         });
@@ -1249,213 +978,27 @@ export class Process {
 
   /**
    * Change thinking mode at runtime via the deprecated setMaxThinkingTokens API.
-   * On Opus 4.6+, 0 = disabled, any non-zero = adaptive.
-   * Only supported by Claude SDK 0.2.7+.
    *
    * @param tokens - Non-zero to enable adaptive thinking, undefined/0 to disable
    * @returns true if the change was applied, false if not supported
    */
-  async setMaxThinkingTokens(tokens: number | undefined): Promise<boolean> {
-    if (!this.setMaxThinkingTokensFn) {
-      return false;
-    }
-
-    const log = getLogger();
-    log.info(
-      {
-        event: "thinking_mode_change",
-        sessionId: this._sessionId,
-        processId: this.id,
-        oldThinking: this._thinking?.type,
-        newThinking: tokens ? "adaptive" : "disabled",
-      },
-      `Changing thinking mode: ${this._thinking?.type ?? "disabled"} → ${tokens ? "adaptive" : "disabled"}`,
-    );
-
-    // SDK uses null to disable, we use undefined for consistency with our types
-    await this.setMaxThinkingTokensFn(tokens ?? null);
-    return true;
+  setMaxThinkingTokens(tokens: number | undefined): Promise<boolean> {
+    return this.effortControl.setMaxThinkingTokens(tokens);
   }
 
   get configurationHeld(): boolean {
-    return this.configurationHold.active;
+    return this.effortControl.configurationHold.active;
   }
 
-  async setModelAndEffort(settings: {
-    model?: string;
-    requestedModel: string | null;
-    thinking?: ThinkingConfig;
-    effort?: EffortLevel;
-  }): Promise<boolean> {
-    const setModel = this.setModelFn;
-    const setEffort = this.setEffortFn;
-    if (!setModel || !setEffort) return false;
-    this.messageQueue.setConfigurationInputHeld?.(true);
-    const pending = this.pendingEffortUpdate;
-    const applying = this.configurationHold.run(
-      async (keepHeld) => {
-        await this.effortApplyTail;
-        await applyModelAndEffort(
-          setModel,
-          setEffort,
-          settings,
-          {
-            model: this.resolvedModel ?? this.model,
-            effort: this._effort,
-          },
-          keepHeld,
-        );
-        this._thinking = settings.thinking;
-        this._effort = settings.effort;
-        this.recordModelSelection(settings.model, settings.requestedModel);
-        if (pending) await this.clearPendingEffort(pending);
-        return true;
-      },
-      () => {
-        this.messageQueue.setConfigurationInputHeld?.(false);
-        if (this.lifecycle.state.type === "idle" && !this.effortBoundaryBlocked)
-          this.continueAfterTurnBoundary(false);
-      },
-    );
-    this.effortApplyTail = applying.then(
-      () => undefined,
-      () => undefined,
-    );
-    return applying;
+  setModelAndEffort(
+    settings: Parameters<ProcessEffortControl["setModelAndEffort"]>[0],
+  ): Promise<boolean> {
+    return this.effortControl.setModelAndEffort(settings);
   }
 
-  async setEffort(effort?: EffortLevel): Promise<boolean> {
-    if (!this.setEffortFn) return false;
-    const pending = { effort };
-    this.pendingEffortUpdate = pending;
-    await this.publishAgentSelfSelectionFn?.({
-      effort: effort ?? null,
-      pendingEffort: true,
-    });
-    const canDeferUntilBoundary =
-      (this.lifecycle.state.type === "in-turn" ||
-        this.lifecycle.state.type === "waiting-input") &&
-      !this.effortBoundaryBlocked;
-    if (canDeferUntilBoundary && !this.effortUpdatesActiveTurn) {
-      getLogger().info(
-        {
-          event: "effort_change_queued",
-          sessionId: this._sessionId,
-          processId: this.id,
-          oldEffort: this._effort,
-          newEffort: effort,
-        },
-        `Queued effort change: ${this._effort ?? "default"} → ${effort ?? "default"}`,
-      );
-      return true;
-    }
-    if (this.effortBoundaryBlocked) {
-      await this.completeEffortBoundaryTransition();
-    } else {
-      try {
-        await this.enqueuePendingEffortApplication();
-      } catch (error) {
-        if (
-          !canDeferUntilBoundary ||
-          this.configurationHold.active ||
-          this.isTerminated
-        ) {
-          void this.clearPendingEffort(pending);
-          throw error;
-        }
-        getLogger().info(
-          {
-            event: "effort_change_deferred_after_live_failure",
-            sessionId: this._sessionId,
-            processId: this.id,
-            effort,
-            err: error,
-          },
-          "Retained effort selection for the turn boundary after live update failed",
-        );
-      }
-    }
-    return true;
-  }
-
-  private async applyEffort(effort?: EffortLevel): Promise<void> {
-    if (!this.setEffortFn) {
-      throw new Error("Provider does not support dynamic effort changes");
-    }
-
-    getLogger().info(
-      {
-        event: "effort_change",
-        sessionId: this._sessionId,
-        processId: this.id,
-        oldEffort: this._effort,
-        newEffort: effort,
-      },
-      `Changing effort: ${this._effort ?? "default"} → ${effort ?? "default"}`,
-    );
-    await this.setEffortFn(effort);
-    this._effort = effort;
-    this.lifecycle.emit({ type: "configuration-applied", setting: "effort" });
-  }
-
-  private async applyPendingEffort(): Promise<void> {
-    while (this.pendingEffortUpdate) {
-      const pending = this.pendingEffortUpdate;
-      try {
-        await this.applyEffort(pending.effort);
-      } catch (error) {
-        if (this.pendingEffortUpdate !== pending) {
-          continue;
-        }
-        throw new Error("Failed to apply queued effort change", {
-          cause: error,
-        });
-      }
-      await this.clearPendingEffort(pending);
-    }
-  }
-
-  private async clearPendingEffort(
-    pending: NonNullable<Process["pendingEffortUpdate"]>,
-  ): Promise<void> {
-    if (this.pendingEffortUpdate !== pending) return;
-    this.pendingEffortUpdate = null;
-    await this.publishAgentSelfSelectionFn?.({
-      effort: this._effort ?? null,
-      pendingEffort: false,
-    });
-  }
-
-  private enqueuePendingEffortApplication(): Promise<void> {
-    const application = this.effortApplyTail.then(() =>
-      this.applyPendingEffort(),
-    );
-    this.effortApplyTail = application.catch(() => {});
-    return application;
-  }
-
-  private completeEffortBoundaryTransition(): Promise<void> {
-    if (this.effortBoundaryTransition !== null) {
-      return this.effortBoundaryTransition;
-    }
-    const transition = this.enqueuePendingEffortApplication().then(() => {
-      this.effortBoundaryBlocked = false;
-      this.finishTransitionToIdle();
-    });
-    this.effortBoundaryTransition = transition;
-    void transition.then(
-      () => {
-        if (this.effortBoundaryTransition === transition) {
-          this.effortBoundaryTransition = null;
-        }
-      },
-      () => {
-        if (this.effortBoundaryTransition === transition) {
-          this.effortBoundaryTransition = null;
-        }
-      },
-    );
-    return transition;
+  /** Select effort; during a turn it usually waits for the turn to end. */
+  setEffort(effort?: EffortLevel): Promise<boolean> {
+    return this.effortControl.setEffort(effort);
   }
 
   /**
@@ -1471,7 +1014,7 @@ export class Process {
    * Only Claude SDK 0.2.7+ supports this.
    */
   get supportsDynamicCommands(): boolean {
-    return this.supportedCommandsFn !== null;
+    return this.commands.supported;
   }
 
   get compactAtContextPercent(): number | undefined {
@@ -1514,7 +1057,7 @@ export class Process {
     },
   ): Promise<ProviderCommandResult> {
     if (this.managedIdentity) {
-      const inputError = this.inputRejectionError();
+      const inputError = this.admission.rejectionError();
       if (inputError) return { handled: true, error: inputError };
     }
     if (!this.runProviderCommandFn) {
@@ -1578,12 +1121,17 @@ export class Process {
     return this.mcpAppRequestFn(request);
   }
 
-  /**
-   * Whether this process supports model switching mid-session.
-   * Only Claude SDK 0.2.7+ supports this.
-   */
+  /** Whether this process supports model switching mid-session. */
   get supportsSetModel(): boolean {
-    return this.setModelFn !== null;
+    return this.models.supportsSetModel;
+  }
+
+  /** Apply a model selection without restarting the provider. */
+  setModel(
+    model?: string,
+    requestedModel: string | null = model ?? null,
+  ): Promise<boolean> {
+    return this.models.setModel(model, requestedModel);
   }
 
   /**
@@ -1617,106 +1165,16 @@ export class Process {
    *
    * @returns Array of available commands, or null if not supported
    */
-  async supportedCommands(): Promise<SlashCommand[] | null> {
-    if (!this.supportedCommandsFn) {
-      return null;
-    }
-    return this.primeSupportedCommands();
+  supportedCommands(): Promise<SlashCommand[] | null> {
+    return this.commands.prime();
   }
 
-  async primeSupportedCommands(): Promise<SlashCommand[] | null> {
-    if (!this.supportedCommandsFn) {
-      return null;
-    }
-    if (this.supportedCommandsRefreshInFlight !== null) {
-      return this.supportedCommandsRefreshInFlight;
-    }
-
-    const refresh = this.supportedCommandsFn()
-      .then(async (commands) => {
-        await this.onCommandsObserved?.(this.sessionId, commands);
-        this.supportedCommandsCache = commands;
-        return commands;
-      })
-      .finally(() => {
-        if (this.supportedCommandsRefreshInFlight === refresh) {
-          this.supportedCommandsRefreshInFlight = null;
-        }
-      });
-    this.supportedCommandsRefreshInFlight = refresh;
-    return refresh;
+  primeSupportedCommands(): Promise<SlashCommand[] | null> {
+    return this.commands.prime();
   }
 
-  async primeSupportedCommandsForMessage(message: UserMessage): Promise<void> {
-    if (!hasInvocationCandidate(message.text)) {
-      return;
-    }
-    await this.primeSupportedCommands();
-  }
-
-  /** Apply a model selection without restarting the provider. */
-  async setModel(
-    model?: string,
-    requestedModel: string | null = model ?? null,
-  ): Promise<boolean> {
-    const setModel = this.setModelFn;
-    if (!setModel) {
-      return false;
-    }
-
-    const interruptsRetryingTurn =
-      this.lifecycle.state.type === "in-turn" &&
-      this.runtimeStatus.current?.kind === "retrying";
-    if (interruptsRetryingTurn && !this.interruptFn) {
-      return false;
-    }
-
-    const log = getLogger();
-    log.info(
-      {
-        event: "model_change",
-        sessionId: this._sessionId,
-        processId: this.id,
-        oldModel: this.model,
-        newModel: model,
-      },
-      `Changing model: ${this.model} → ${model}`,
-    );
-
-    if (interruptsRetryingTurn) {
-      const interrupted = await this.interrupt({
-        preamble: MODEL_SWITCH_RETRY_INTERRUPT_PREAMBLE,
-        beforeQueueDrain: () => setModel(model),
-      });
-      if (
-        !interrupted &&
-        this.lifecycle.state.type === "in-turn" &&
-        this.runtimeStatus.current?.kind === "retrying"
-      ) {
-        throw new Error(
-          "Provider retry could not be interrupted before changing models",
-        );
-      }
-      this.runtimeStatus.clearRetrying();
-    } else {
-      await setModel(model);
-    }
-
-    this.recordModelSelection(model, requestedModel);
-    return true;
-  }
-
-  private recordModelSelection(
-    model: string | undefined,
-    requestedModel: string | null,
-  ) {
-    // Follow switches, including an explicit return to provider default.
-    // The readonly `model` remains the original launch value. An alias the
-    // catalog cannot resolve stands only until the next reply names the model.
-    this._resolvedModel =
-      model === undefined ? null : (this.resolveModel?.(model) ?? model);
-    this._requestedModel = requestedModel;
-    this.lifecycle.emit({ type: "configuration-applied", setting: "model" });
+  primeSupportedCommandsForMessage(message: UserMessage): Promise<void> {
+    return this.commands.primeForMessage(message);
   }
 
   /**
@@ -1742,40 +1200,12 @@ export class Process {
     return null;
   }
 
-  /**
-   * Update the standing permission mode for this process.
-   * Increments modeVersion, emits for multi-tab sync, and applies the selected
-   * approval policy to requests already waiting for user input.
-   */
-  setPermissionMode(mode: PermissionMode): void {
-    this._permissionMode = mode;
-    this._modeVersion++;
-    this.lifecycle.emit({
-      type: "mode-change",
-      mode,
-      version: this._modeVersion,
-    });
-    this.applySelectedModeToPendingApprovals();
-  }
-
-  /**
-   * Record the permission mode accepted at a provider turn boundary.
-   * This intentionally remains separate from the standing selector value.
-   */
-  setAppliedPermissionMode(mode: PermissionMode): void {
-    if (this._appliedPermissionMode === mode) {
-      return;
-    }
-    this._appliedPermissionMode = mode;
-    this.lifecycle.emit({ type: "mode-applied", mode });
-  }
-
   private emitCompletion(): void {
     if (this.completionEmitted) return;
     this.completionEmitted = true;
     this.unsubscribeMessageQueueYielded?.();
     this.unsubscribeMessageQueueYielded = undefined;
-    this.settleNote({ text: "", heldNote: this.heldNote }, false);
+    this.delivery.settleHeldNoteUnread();
     this.lifecycle.emit({ type: "complete" });
   }
 
@@ -1814,7 +1244,7 @@ export class Process {
 
     const log = getLogger();
     const durationMs = Date.now() - this.startedAt.getTime();
-    const pendingApprovalCount = this.pendingToolApprovals.size;
+    const pendingApprovalCount = this.approvals.pendingCount;
 
     log.warn(
       {
@@ -1835,17 +1265,17 @@ export class Process {
     this.viewerLifecycle.stop();
     this.keepalive.clearTimer();
     this.transcript.replay.stop();
-    this.iteratorDone = true;
+    this.admission.streamEnded = true;
     this.runtimeStatus.clearRetrying();
 
-    this.resolvePendingToolApprovals(`Process terminated: ${reason}`);
+    this.approvals.resolvePendingToolApprovals(`Process terminated: ${reason}`);
 
     this.lifecycle.setState({ type: "terminated", reason, error });
-    this.settleNote({ text: "", heldNote: this.heldNote }, false);
-    this.failQueuedCompaction(
+    this.delivery.settleHeldNoteUnread();
+    this.deferred.compaction.fail(
       "Provider ended before queued compaction completed",
     );
-    this.releaseQueuedCompaction();
+    this.deferred.compaction.release();
     this.lifecycle.emit({
       type: "terminated",
       reason,
@@ -1985,7 +1415,7 @@ export class Process {
         ? { gatewayServiceId: this.gatewayServiceId }
         : {}),
       serviceTier: this.serviceTier,
-      thinking: this._thinking,
+      thinking: this.thinking,
       effort: this.effort,
       pid: this.pid,
       liveness: this.getLivenessSnapshot(),
@@ -2019,170 +1449,7 @@ export class Process {
     uuid: string,
     tempId?: string,
   ): void {
-    this.recordApiInput(message, uuid);
-    const sdkMessage = withMessageTimestamp({
-      type: "user",
-      uuid,
-      tempId,
-      messageMetadata: message.metadata,
-      message: {
-        role: "user",
-        content: providerUserEchoContent(
-          this.provider,
-          formatUserMessageText(message),
-          message.images,
-        ),
-      },
-    } as SDKMessage);
-
-    this.transcript.replay.append(sdkMessage);
-    this.lifecycle.emit({ type: "message", message: sdkMessage });
-  }
-
-  private emitNonHumanUserTurn(message: UserMessage, uuid: string): void {
-    const turn = buildNonHumanUserTurn(
-      this._sessionId,
-      message,
-      uuid,
-      isHiddenInjectedMessage(message),
-    );
-    if (turn) this.lifecycle.emit({ type: "non-human-user-turn", turn });
-  }
-
-  /**
-   * Concatenate multiple UserMessages into one, joined by `--------` separators.
-   * Used by interrupt to deliver all queued messages as a single batch.
-   */
-  private concatMessages(
-    messages: UserMessage[],
-    options?: { interrupted?: boolean; preamble?: string },
-  ): UserMessage {
-    return concatUserMessages(
-      messages.map((message) =>
-        message.metadata?.sourceSessionId === this._sessionId ||
-        isHiddenInjectedMessage(message)
-          ? {
-              ...message,
-              metadata: { ...message.metadata, sourceSessionId: undefined },
-            }
-          : message,
-      ),
-      options?.preamble ??
-        (options?.interrupted ? INTERRUPT_PREAMBLE : undefined),
-    );
-  }
-
-  private expandEmulatedSlashCommand(message: UserMessage): UserMessage {
-    const commands = this.supportedCommandsCache;
-    const expanded = expandSlashCommandEmulation(message, commands);
-    // Input about to be refused must not use up what the session is owed.
-    if (!this.prepareInputFn || this.inputRejectionError()) return expanded;
-    const prepared = this.prepareInputFn(this._sessionId, expanded, commands);
-    if (prepared.heldNote) this.heldNote = prepared.heldNote;
-    return prepared;
-  }
-
-  private pushInput(message: UserMessage, isSteer = false): number {
-    if (message.heldNote) this.behindNote = new Set();
-    else if (message.uuid) this.behindNote?.add(message.uuid);
-    this.steerHandoff.enqueued(message, isSteer);
-    try {
-      const position = this.messageQueue.push(message);
-      // A queue that cannot say when it is read counts as read.
-      if (!this.messageQueue.subscribeYielded)
-        this.steerHandoff.taken([message]);
-      return position;
-    } catch (error) {
-      this.steerHandoff.dequeued([message]);
-      throw error;
-    }
-  }
-
-  /** Offers a steer to the running turn; a refused one is the next turn. */
-  private async sendSteer(
-    steerFn: NonNullable<ProcessConstructorOptions["steerFn"]>,
-    steerMessage: UserMessage,
-    message: UserMessage,
-    uuid: string,
-  ): Promise<void> {
-    // Acceptance into a queue does not say that the running turn takes it.
-    const viaQueue =
-      this.steerUsesMessageQueue && !!this.messageQueue.subscribeYielded;
-    if (viaQueue) this.steerHandoff.enqueued(message, true);
-    else this.steerHandoff.offered(uuid);
-    let steered = false;
-    try {
-      steered = await steerFn(steerMessage);
-    } catch (error) {
-      this.logSteerFailure(
-        "process_steer_failed",
-        error,
-        "Steer failed; falling back to queued message",
-      );
-    }
-    this.steerHandoff.answered(uuid);
-    if (!steered) {
-      if (viaQueue) this.steerHandoff.dequeued([message]);
-      this.queueRefusedSteer(message);
-    } else if (!this.steerUsesMessageQueue) {
-      this.settleNote(message, true);
-      this.emitNonHumanUserTurn(message, uuid);
-    }
-    this.releaseHeldTurnBoundary();
-  }
-
-  private queueRefusedSteer(message: UserMessage): void {
-    try {
-      const inputError = this.inputRejectionError();
-      if (inputError) throw new Error(inputError);
-      this.pushInput(message, true);
-    } catch (error) {
-      this.settleNote(message, false);
-      this.logSteerFailure(
-        "process_steer_lost",
-        error,
-        "Refused steer could not be queued",
-      );
-    }
-  }
-
-  private logSteerFailure(event: string, error: unknown, text: string): void {
-    getLogger().warn(
-      {
-        event,
-        sessionId: this._sessionId,
-        processId: this.id,
-        provider: this.provider,
-        error: error instanceof Error ? error.message : String(error),
-      },
-      text,
-    );
-  }
-
-  private settleNote({ heldNote }: UserMessage, read: boolean): void {
-    if (!heldNote) return;
-    if (this.heldNote?.id === heldNote.id) {
-      this.heldNote = undefined;
-      this.behindNote = undefined;
-    }
-    this.noteSettledFn?.(this._sessionId, heldNote.id, read);
-  }
-
-  private prepareProviderMessage(
-    message: UserMessage,
-    composeAnchor?: string | null,
-  ): UserMessage {
-    const prepared = applyComposeAnchor(
-      applyTurnTimestamp(
-        this.expandEmulatedSlashCommand(message),
-        resolveDeferredDelivery(this.deferredDeliveryOverrides).turnTimestamps,
-      ),
-      composeAnchor,
-    );
-    return {
-      ...prepared,
-      mode: prepared.mode ?? this._permissionMode,
-    };
+    this.delivery.addInitialUserMessage(message, uuid, tempId);
   }
 
   /** Local completion during reload does not mean the hosted provider ended. */
@@ -2190,496 +1457,84 @@ export class Process {
     return this.viewerLifecycle.isDetachingForServerReload;
   }
 
-  private inputRejectionError(): string | null {
-    if (this.managedIdentity && this.iteratorDone) {
-      return "Process provider stream has ended";
-    }
-    try {
-      this.managedIdentity?.assertInputAdmission();
-    } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
-    if (this.viewerLifecycle.isDetachingForServerReload) {
-      return "Process is detaching for server reload";
-    }
-    if (this.viewerLifecycle.hasUnverifiedProviderOwnership) {
-      return "Process provider teardown is in progress or unverified";
-    }
-    if (this.lifecycle.state.type === "terminated") {
-      return `Process terminated: ${this.lifecycle.state.reason}`;
-    }
-    // Message-driven providers may report false before their first input
-    // creates the child. Require an established owner before using that signal.
-    if (this.nativeBinding.settled && this.isProcessAlive === false) {
-      return "Process terminated: provider process is no longer alive";
-    }
-    if (this.transportFailed) {
-      // Terminated in all but state while its failure notice publishes; say
-      // so, since clients resume a session whose process is terminated.
-      return "Process terminated: provider transport failed";
-    }
-    return null;
+  observeApiInputCancelled(listener: (id: string) => void): () => void {
+    return this.delivery.observeApiInputCancelled(listener);
   }
 
-  private acceptRecapResumeSignal(message: UserMessage): UserMessage {
-    if (message.recapResumeHandled === true) {
-      return message;
-    }
+  hasAcceptedApiInput(id: string): boolean {
+    return this.delivery.hasAcceptedApiInput(id);
+  }
 
-    if (
-      !isHiddenInjectedMessage(message) &&
-      message.automaticSource === undefined &&
-      message.metadata?.serverReceivedAt !== undefined
-    ) {
-      const receivedAtMs = Date.parse(message.metadata.serverReceivedAt);
-      if (
-        message.metadata.origin === "user" &&
-        (isClaudeProviderName(this.provider) ||
-          this.provider === "codex" ||
-          this.provider === "codex-oss")
-      ) {
-        const harness = isClaudeProviderName(this.provider)
-          ? "claude"
-          : "codex";
-        void this.nativeBinding.settlement.then(
-          (providerSessionId) => {
-            publishRendezUserTurn({
-              projectPath: this.projectPath,
-              harness,
-              sessionId: this._sessionId,
-              providerSessionId,
-              receivedAt: Number.isFinite(receivedAtMs)
-                ? receivedAtMs
-                : Date.now(),
-            });
-          },
-          () => undefined,
-        );
-      }
-      this._userTurnVersion += 1;
-      this.resumeRecapsAfterUserTurn();
-      this.lifecycle.emit({
-        type: "user-turn-accepted",
-        startedAtMs: Number.isFinite(receivedAtMs) ? receivedAtMs : Date.now(),
-      });
-    }
-    return { ...message, recapResumeHandled: true };
+  /** Native input consumption, distinct from YA's optimistic user echo. */
+  hasConsumedApiInput(id: string): boolean {
+    return this.delivery.hasConsumedApiInput(id);
+  }
+
+  observeApiInputConsumed(listener: (id: string) => void): () => void {
+    return this.delivery.observeApiInputConsumed(listener);
   }
 
   /**
-   * Queue already-expanded provider text. The emitted user echo and the SDK
-   * queue entry must be the same logical turn so live SSE and later transcript
-   * catch-up deduplicate cleanly.
-   */
-  private queuePreparedMessage(
-    providerMessage: UserMessage,
-    options?: { allowSteer?: boolean },
-  ): {
-    success: boolean;
-    position?: number;
-    error?: string;
-  } {
-    const inputError =
-      this.inputRejectionError() ?? this.configurationHold.reason;
-    if (inputError) {
-      this.settleNote(providerMessage, false);
-      return { success: false, error: inputError };
-    }
-
-    const messageWithUuid = providerInput(providerMessage, this.permissionMode);
-    const { uuid } = messageWithUuid;
-
-    // Build content that matches what the SDK will write to JSONL.
-    // This ensures SSE/history messages can be deduplicated against JSONL.
-    const text = formatUserMessageText(providerMessage);
-    const content = providerUserEchoContent(
-      this.provider,
-      text,
-      providerMessage.images,
-    );
-
-    const sdkMessage = withMessageTimestamp({
-      type: "user",
-      uuid,
-      tempId: providerMessage.tempId,
-      // Carry every bundled chunk id so the client clears all delivered queued
-      // chips by identity (a merged turn keeps only first.tempId otherwise).
-      ...(providerMessage.tempIds?.length
-        ? { tempIds: providerMessage.tempIds }
-        : {}),
-      messageMetadata: providerMessage.metadata,
-      message: { role: "user", content },
-    } as SDKMessage);
-
-    // YA-injected control messages (e.g. the `/compact` we queue for
-    // compaction) carry no user echo — native auto-compaction shows none.
-    const hidden = isHiddenInjectedMessage(providerMessage);
-    // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
-    const steerFn =
-      this.lifecycle.state.type === "in-turn" && options?.allowSteer !== false
-        ? this.steerFn
-        : null;
-    if (steerFn && !hidden)
-      this.transcript.publishInputPlacement(
-        this.transcript.inputOrder.steerSent(uuid),
-      );
-    // Add to history for SSE replay to late-joining clients.
-    // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
-    // any duplicates when JSONL is later fetched. This is especially important
-    // for the two-phase flow (createSession + queueMessage) where the client
-    // may connect before the JSONL is written.
-    if (!hidden && shouldEmitMessage(sdkMessage)) {
-      // Check for duplicates before adding
-      // This prevents duplicates if the provider echoes the message back with the same UUID
-      const isDuplicate = this.transcript.replay
-        .messages()
-        .some((m) => m.uuid && m.uuid === sdkMessage.uuid);
-      if (!isDuplicate) {
-        this.transcript.replay.append(sdkMessage);
-      }
-    }
-
-    // Emit to current SSE subscribers so other clients see it immediately
-    // Include the session ID so client can associate it correctly
-    // The provider will echo this message back, but if we ensure UUIDs match,
-    // the client will merge them.
-    if (!hidden && shouldEmitMessage(sdkMessage)) {
-      this.lifecycle.emit({
-        type: "message",
-        message: { ...sdkMessage, session_id: this._sessionId },
-      });
-    }
-
-    if (steerFn) {
-      if (!hidden && shouldEmitMessage(sdkMessage))
-        this.transcript.publishInputPlacement(
-          this.transcript.inputOrder.retain(uuid, sdkMessage),
-        );
-      const steerMessage: UserMessage = {
-        ...messageWithUuid,
-        // Mirror MessageQueue's attachment expansion for steer payloads.
-        text,
-        attachments: undefined,
-      };
-      void this.sendSteer(steerFn, steerMessage, messageWithUuid, uuid).catch(
-        (error) =>
-          this.logSteerFailure(
-            "process_steer_settle_failed",
-            error,
-            "Could not deliver queued work after a steer",
-          ),
-      );
-      return { success: true, position: 0 };
-    }
-
-    // Transition to running if we were idle
-    if (this.lifecycle.state.type === "idle") {
-      this.lifecycle.transitionToInTurnForWake("user-message");
-    }
-    // Pass message with UUID so SDK uses the same UUID we emitted via SSE
-    const position = this.pushInput(messageWithUuid);
-    // A queue that cannot say when it is read counts as read.
-    if (!this.messageQueue.subscribeYielded)
-      this.settleNote(messageWithUuid, true);
-    this.recordApiInput(messageWithUuid, uuid);
-    return { success: true, position };
-  }
-
-  /**
-   * Queue a message to be sent to the SDK.
-   * Pushes to the provider-owned message queue.
+   * Send a message: steer it into the running turn, push it to the
+   * provider-owned queue, or defer it behind work that must run first.
    *
    * @returns Object with success status and queue position or error
    */
-  private readonly acceptedApiInputs = new Set<string>();
-  private readonly apiInputCancelled = new Set<(id: string) => void>();
-  observeApiInputCancelled(listener: (id: string) => void): () => void {
-    this.apiInputCancelled.add(listener);
-    return () => {
-      this.apiInputCancelled.delete(listener);
-    };
-  }
-  private recordApiInput(message: UserMessage, uuid: string) {
-    const id = message.metadata?.apiSubmissionId;
-    if (id === uuid && id.length <= 128) {
-      this.acceptedApiInputs.add(id);
-      while (this.acceptedApiInputs.size > 512)
-        this.acceptedApiInputs.delete(
-          this.acceptedApiInputs.values().next().value!,
-        );
-    }
-  }
-  hasAcceptedApiInput(id: string) {
-    return this.acceptedApiInputs.has(id);
-  }
-  /** Native input consumption, distinct from YA's optimistic user echo. */
-  hasConsumedApiInput(id: string): boolean {
-    return this.messageQueue.hasYieldedApiInput?.(id) ?? false;
-  }
-  observeApiInputConsumed(listener: (id: string) => void): () => void {
-    return (
-      this.messageQueue.subscribeYielded?.((messages) => {
-        for (const message of messages) {
-          for (const id of apiInputIds(message)) listener(id);
-        }
-      }) ?? (() => {})
-    );
-  }
-
   queueMessage(
     message: UserMessage,
     options?: { allowSteer?: boolean; composeAnchor?: string | null },
-  ): {
-    success: boolean;
-    position?: number;
-    error?: string;
-  } {
-    if (
-      message.queuedCompact ||
-      this.queuedCompactionBlocksInput ||
-      this.configurationHold.active ||
-      waitsBehindHeldSends(message, this.deferredQueue)
-    ) {
-      return this.deferMessage(message);
-    }
-    if (message.metadata?.turnEffort && this.lifecycle.state.type !== "idle") {
-      return this.deferMessage({
-        ...message,
-        metadata: {
-          ...message.metadata,
-          deliveryIntent: "deferred",
-          steerNow: undefined,
-        },
-      });
-    }
-    const inputError = this.inputRejectionError();
-    if (inputError) return { success: false, error: inputError };
-    const acceptedMessage = this.acceptRecapResumeSignal(message);
-    return this.queuePreparedMessage(
-      this.prepareProviderMessage(acceptedMessage, options?.composeAnchor),
-      { allowSteer: options?.allowSteer },
-    );
+  ): ReturnType<ProcessDeferredQueue["queueMessage"]> {
+    return this.deferred.queueMessage(message, options);
   }
 
-  /**
-   * Add a message to the deferred queue.
-   * Deferred messages are held server-side and auto-sent when the agent reaches
-   * a safe delivery boundary. Idle processes can accept the message
-   * immediately; active turns keep the message editable until a later boundary
-   * such as a completed tool call or turn completion.
-   */
+  /** Hold a message, still editable, until a delivery boundary. */
   deferMessage(
     message: UserMessage,
-    options?: {
-      promoteIfReady?: boolean;
-      persistedQueueId?: string;
-      timestamp?: string;
-    },
-  ): {
-    success: boolean;
-    deferred: boolean;
-    promoted?: boolean;
-    position?: number;
-    error?: string;
-  } {
-    const inputError = this.inputRejectionError();
-    if (inputError) {
-      return { success: false, deferred: false, error: inputError };
-    }
-    const acceptedMessage = this.acceptRecapResumeSignal(message);
-    if (acceptedMessage.queuedCompact)
-      acceptedMessage.tempId ??= `compact-${randomUUID()}`;
-    const { retained } = this.getProviderRetentionSnapshot();
-    const canPromoteIfReady = !!(
-      options?.promoteIfReady &&
-      // Patient input waits for retained work or its own quiet interval.
-      deliversAtTurnEnd({ message }, this.provider, retained) &&
-      // A compact-first item must reach its delivery boundary through the
-      // queue so the Supervisor can evaluate usage before it is sent.
-      !acceptedMessage.queuedCompact &&
-      !this.queuedCompactionBlocksInput &&
-      !this.configurationHold.active &&
-      // Deferred input never overtakes a deferred compaction that has not
-      // started yet; patient compactions keep their own, later boundary. A
-      // Send waits behind either kind.
-      !this.deferredQueue.some(
-        (entry) =>
-          entry.compact &&
-          (isSend(acceptedMessage) ||
-            deliversAtTurnEnd(entry, this.provider, retained)),
-      ) &&
-      !compactionGateFor(acceptedMessage) &&
-      this.lifecycle.state.type === "idle"
-    );
-    if (canPromoteIfReady) {
-      const result = this.queueMessage(acceptedMessage);
-      if (!result.success) {
-        return {
-          deferred: false,
-          success: false,
-          error: result.error ?? "Failed to queue message",
-        };
-      }
-      // A recovered entry promoted straight through never enters the
-      // deferred queue, so release its durable row here; nothing else will.
-      const persistedQueueId = options?.persistedQueueId;
-      if (persistedQueueId) {
-        this.patientPersistence.deleteRecoveredItem(persistedQueueId);
-      }
-      this.emitDeferredQueueChange("promoted", acceptedMessage.tempId);
-      return {
-        success: true,
-        deferred: false,
-        promoted: true,
-        position: result.position,
-      };
-    }
-
-    const lastSeenHead = this.recaps.lastSeenAssistantHead();
-    const compactionGate = compactionGateFor(acceptedMessage);
-    const entry: DeferredQueueEntry = {
-      message: acceptedMessage,
-      timestamp: options?.timestamp ?? new Date().toISOString(),
-      ...(lastSeenHead ? { lastSeenHead } : {}),
-      ...(options?.persistedQueueId
-        ? { persistedQueueId: options.persistedQueueId }
-        : {}),
-      ...(compactionGate ? { compactionGate } : {}),
-      ...(acceptedMessage.queuedCompact
-        ? { compact: { state: "pending" as const } }
-        : {}),
-    };
-    this.deferredQueue.push(entry);
-    this.patientPersistence.persistEntry(entry);
-    this.emitDeferredQueueChange("queued", acceptedMessage.tempId);
-    if (
-      acceptedMessage.queuedCompact &&
-      options?.promoteIfReady !== false &&
-      this.lifecycle.state.type === "idle"
-    ) {
-      this.promoteDeferredAfterCompactionGate();
-    }
-    return { success: true, deferred: true };
+    options?: Parameters<ProcessDeferredQueue["deferMessage"]>[1],
+  ): ReturnType<ProcessDeferredQueue["deferMessage"]> {
+    return this.deferred.deferMessage(message, options);
   }
 
-  /**
-   * Project a YA-local command through the queued-message UI. The command is
-   * deliberately separate from both deferred and patient provider input.
-   */
+  /** Reservation includes failed work until the user cancels it safely. */
+  get queuedCompactionBlocksInput(): boolean {
+    return this.deferred.compactionBlocksInput;
+  }
+
+  /** Show a YA-local command in the queue. It never becomes provider input. */
   queueYaCommand(
     command: Extract<SessionQueuedYaCommand, "done">,
-    options?: {
-      content?: SyntheticSessionBoundaryCommand;
-      tempId?: string;
-      timestamp?: string;
-      userTurnVersion?: number;
-    },
+    options?: Parameters<PendingYaCommands["queue"]>[1],
   ): PendingYaCommand {
-    const content: SyntheticSessionBoundaryCommand =
-      options?.content ?? `/${command}`;
-    const existing = this.pendingYaCommands.find(
-      (entry) => entry.command === command,
-    );
-    if (existing) {
-      if (existing.content !== content) {
-        existing.content = content;
-        this.emitDeferredQueueChange(
-          "queued",
-          existing.tempId,
-          existing.command,
-        );
-      }
-      return existing;
-    }
-
-    const entry: PendingYaCommand = {
-      command,
-      content,
-      tempId: options?.tempId ?? `ya-${command}-${randomUUID()}`,
-      timestamp: options?.timestamp ?? new Date().toISOString(),
-      userTurnVersion: options?.userTurnVersion ?? this._userTurnVersion,
-      completionStarted: false,
-    };
-    this.pendingYaCommands.push(entry);
-    this.emitDeferredQueueChange("queued", entry.tempId, entry.command);
-    return entry;
+    return this.deferred.yaCommands.queue(command, options);
   }
 
   hasPendingYaCommand(command?: SessionQueuedYaCommand): boolean {
-    return command
-      ? this.pendingYaCommands.some((entry) => entry.command === command)
-      : this.pendingYaCommands.length > 0;
+    return this.deferred.yaCommands.has(command);
   }
 
   getPendingYaCommand(
     command: SessionQueuedYaCommand,
   ): PendingYaCommand | undefined {
-    return this.pendingYaCommands.find((entry) => entry.command === command);
+    return this.deferred.yaCommands.get(command);
   }
 
   beginPendingYaCommandCompletion(
     command: SessionQueuedYaCommand,
   ): PendingYaCommand | undefined {
-    const entry = this.getPendingYaCommand(command);
-    if (!entry || entry.completionStarted) {
-      return undefined;
-    }
-    entry.completionStarted = true;
-    return entry;
+    return this.deferred.yaCommands.beginCompletion(command);
   }
 
   releasePendingYaCommandCompletion(tempId: string): void {
-    const entry = this.pendingYaCommands.find(
-      (candidate) => candidate.tempId === tempId,
-    );
-    if (entry) {
-      entry.completionStarted = false;
-    }
+    this.deferred.yaCommands.releaseCompletion(tempId);
   }
 
   completePendingYaCommand(tempId: string): boolean {
-    const index = this.pendingYaCommands.findIndex(
-      (entry) => entry.tempId === tempId && entry.completionStarted,
-    );
-    if (index === -1) {
-      return false;
-    }
-    const [entry] = this.pendingYaCommands.splice(index, 1);
-    if (!entry) {
-      return false;
-    }
-    this.emitDeferredQueueChange("promoted", tempId, entry.command);
-    if (
-      this.pendingYaCommands.length === 0 &&
-      this.lifecycle.state.type === "idle" &&
-      !this.isRetainingProviderWork()
-    ) {
-      this.continueAfterTurnBoundary();
-    }
-    return true;
+    return this.deferred.yaCommands.complete(tempId);
   }
 
-  /**
-   * Cancel a deferred message by its tempId.
-   */
+  /** Cancel a deferred message by its tempId. */
   cancelDeferredMessage(tempId: string): boolean {
-    const index = this.deferredQueue.findIndex(
-      (entry) => entry.message.tempId === tempId,
-    );
-    if (index === -1) return false;
-    const entry = this.deferredQueue[index]!;
-    if (this.queuedCompaction?.entry === entry) return false;
-    const [removed] = this.deferredQueue.splice(index, 1);
-    if (removed) {
-      this.settleNote(removed.message, false);
-      this.patientPersistence.deleteEntries([removed], "cancelled");
-    }
-    this.emitDeferredQueueChange("cancelled", tempId);
-    if (removed?.compact) {
-      if (this.lifecycle.state.type === "idle") void this.transitionToIdle();
-      else this.steerReleasedSends();
-    }
-    return true;
+    return this.deferred.cancelDeferredMessage(tempId);
   }
 
   /**
@@ -2687,48 +1542,12 @@ export class Process {
    * has not consumed yet.
    */
   cancelUnconfirmedSteerMessage(tempId: string): boolean {
-    const removed = this.messageQueue.removeByTempId(tempId);
-    if (!removed.length) return false;
-    for (const message of removed) this.settleNote(message, false);
-    for (const id of removed.flatMap(apiInputIds)) {
-      this.acceptedApiInputs.delete(id);
-      for (const listener of Array.from(this.apiInputCancelled)) {
-        try {
-          listener(id);
-        } catch {
-          /* Cancellation must release all observers. */
-        }
-      }
-    }
-
-    const echoed = this.getMessageHistory().filter((message) =>
-      hasTempId(message, tempId),
-    );
-    this.transcript.replay.remove(echoed);
-    const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
-    for (const id of ids) this.transcript.inputOrder.forget(id);
-    this.lifecycle.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
-    this.steerHandoff.dequeued(removed);
-    this.releaseHeldTurnBoundary();
-    return true;
+    return this.delivery.cancelUnconfirmedSteerMessage(tempId);
   }
 
-  /**
-   * Get a summary of the live deferred queue for canonical server projection.
-   */
+  /** Get a summary of the live deferred queue for canonical server projection. */
   getDeferredQueueSummary(): SessionQueuedMessageSummary[] {
-    const deferred = this.deferredQueue.map((entry) =>
-      summarizeDeferredEntry(entry, this.queuedCompaction?.entry !== entry),
-    );
-    const yaCommands = this.pendingYaCommands.map((entry) => ({
-      tempId: entry.tempId,
-      content: entry.content,
-      timestamp: entry.timestamp,
-      kind: "ya-command" as const,
-      yaCommand: entry.command,
-      status: "queued" as const,
-    }));
-    return [...deferred, ...yaCommands];
+    return this.deferred.getSummary();
   }
 
   /**
@@ -2738,249 +1557,77 @@ export class Process {
   drainDeferredMessages(
     reason: "cancelled" | "promoted" = "promoted",
   ): UserMessage[] {
-    if (this.deferredQueue.length === 0) {
-      return [];
-    }
-
-    const drainedEntries = this.deferredQueue;
-    const drained = drainedEntries
-      .filter((entry) => !entry.compact || entry.compact.state === "pending")
-      .map((entry) => entry.message);
-    const firstTempId = drained[0]?.tempId;
-    this.deferredQueue = [];
-    this.patientPersistence.deleteEntries(drainedEntries, reason);
-    this.emitDeferredQueueChange(reason, firstTempId);
-    return drained;
+    return this.deferred.drainDeferredMessages(reason);
   }
 
-  /**
-   * Remove user messages that YA accepted but the provider has not processed.
-   * This includes messages in the direct provider queue as well as editable
-   * deferred messages.
-   */
-  async drainPendingUserMessages(
+  /** Remove every message the provider has not processed, queued or deferred. */
+  drainPendingUserMessages(
     reason: "cancelled" | "promoted" = "promoted",
   ): Promise<UserMessage[]> {
-    const queuedMessages = this.messageQueue.drainAsync
-      ? await this.messageQueue.drainAsync()
-      : this.messageQueue.drain();
-    // A held turn end stays held: the caller stops this process and moves its
-    // messages, so the session is not idle.
-    this.steerHandoff.dequeued(queuedMessages);
-    return [...queuedMessages, ...this.drainDeferredMessages(reason)];
+    return this.deferred.drainPendingUserMessages(reason);
   }
 
-  /**
-   * Signal that subscribers should publish the canonical deferred queue state.
-   */
   /**
    * Re-publish the queue projection to live subscribers. Used when a
    * server-owned entry outside this process (the `/clearloop` job) changes,
    * since the transport re-queries the canonical projection on this event.
    */
   notifyQueueProjectionChanged(yaCommand?: SessionQueuedYaCommand): void {
-    this.lifecycle.emit({
-      type: "deferred-queue",
-      reason: "queued",
-      yaCommand,
-      republished: true,
-    });
+    this.deferred.notifyQueueProjectionChanged(yaCommand);
   }
 
-  private emitDeferredQueueChange(
-    reason?: "queued" | "cancelled" | "promoted",
-    tempId?: string,
-    yaCommand?: SessionQueuedYaCommand,
-  ): void {
-    this.lifecycle.emit({
-      type: "deferred-queue",
-      reason,
-      tempId,
-      yaCommand,
-    });
+  /** The patient entry held at its delivery boundary by a compaction gate. */
+  get dueCompactionGate(): { tempId: string; percent: number } | null {
+    return this.deferred.dueCompactionGate;
+  }
+
+  /** Move a queued entry's compaction gate. */
+  setCompactionGate(
+    tempId: string,
+    state: "pending" | "compacting" | "failed" | "cleared",
+    reason?: string,
+  ): boolean {
+    return this.deferred.setCompactionGate(tempId, state, reason);
+  }
+
+  /** Deliver entries whose compaction gate or retained work ended while idle. */
+  promoteDeferredAfterCompactionGate(): boolean {
+    return this.deferred.promoteDeferredAfterCompactionGate();
+  }
+
+  /** Deliver the leading patient group whose quiet interval has elapsed. */
+  promoteEligiblePatientDeferredMessages(
+    options: Parameters<
+      ProcessDeferredQueue["promoteEligiblePatientDeferredMessages"]
+    >[0],
+  ): ReturnType<
+    ProcessDeferredQueue["promoteEligiblePatientDeferredMessages"]
+  > {
+    return this.deferred.promoteEligiblePatientDeferredMessages(options);
+  }
+
+  /** Steer a patient entry, and every one ahead of it, in now. */
+  steerPatientDeferredMessagesThrough(
+    tempId: string,
+  ): ReturnType<ProcessDeferredQueue["steerPatientDeferredMessagesThrough"]> {
+    return this.deferred.steerPatientDeferredMessagesThrough(tempId);
   }
 
   /**
    * Handle tool approval request from SDK's canUseTool callback.
    * This is called by the Supervisor when creating the session.
-   * Behavior depends on current permission mode:
-   * - default: Ask user for approval
-   * - acceptEdits: Auto-approve Edit/Write tools, ask for others
-   * - plan: Auto-approve read-only tools (Read, Glob, Grep, etc.), prompt for others
-   * - bypassPermissions: Auto-approve all tools except AskUserQuestion
    */
-  async handleToolApproval(
+  handleToolApproval(
     toolName: string,
     input: unknown,
-    options: {
-      signal: AbortSignal;
-      permissionMode?: PermissionMode;
-    },
+    options: { signal: AbortSignal; permissionMode?: PermissionMode },
   ): Promise<ToolApprovalResult> {
-    console.log(
-      `[handleToolApproval] toolName=${toolName}, permissionMode=${this._permissionMode}, providerPermissionMode=${options.permissionMode ?? this._permissionMode}`,
-    );
-
-    // Check if aborted
-    if (options.signal.aborted) {
-      return {
-        behavior: "deny",
-        message: "Operation aborted",
-        interrupt: true,
-      };
-    }
-
-    const isUserQuestion = isAskUserQuestionTool(toolName);
-
-    // Provider-native interviews are user questions, not permission decisions.
-    // Always surface them so allow/deny rules cannot silently answer them.
-    if (!isUserQuestion) {
-      // Check permission rules (deny/allow patterns) before mode-based logic
-      const permissionResult = checkPermissionRules(
-        this._permissions,
-        toolName,
-        input,
-      );
-      if (permissionResult) {
-        return permissionResult;
-      }
-    }
-
-    // The provider may keep its sandbox/policy fixed for the active turn, but
-    // YA's approval bridge follows the selected standing mode immediately.
-    const modeApproval = getModeBasedToolApproval(
-      this._permissionMode,
-      toolName,
-      input,
-      isUserQuestion,
-    );
-    if (modeApproval) {
-      return modeApproval;
-    }
-
-    // Default behavior: ask user for approval or an interview answer.
-    const request: InputRequest = {
-      id: randomUUID(),
-      sessionId: this._sessionId,
-      type: isUserQuestion ? "question" : "tool-approval",
-      prompt: isUserQuestion
-        ? buildAskUserQuestionPrompt(input)
-        : `Allow ${toolName}?`,
-      toolName,
-      toolInput: input,
-      timestamp: new Date().toISOString(),
-    };
-
-    // Add to the pending approvals map and queue
-    // The first pending approval is shown to the user, others wait in queue
-    const isFirstPending = this.pendingToolApprovals.size === 0;
-
-    // Create a promise that will be resolved by respondToInput
-    return new Promise<ToolApprovalResult>((resolve) => {
-      this.pendingToolApprovals.set(request.id, { request, resolve });
-      this.pendingToolApprovalQueue.push(request.id);
-
-      // Handle abort signal
-      const onAbort = () => {
-        if (this.pendingToolApprovals.has(request.id)) {
-          this.pendingToolApprovals.delete(request.id);
-          this.pendingToolApprovalQueue = this.pendingToolApprovalQueue.filter(
-            (id) => id !== request.id,
-          );
-          // If this was the current request being shown, emit the next one
-          if (isFirstPending) {
-            this.emitNextPendingApproval();
-          }
-          resolve({
-            behavior: "deny",
-            message: "Operation aborted",
-            interrupt: true,
-          });
-        }
-      };
-
-      options.signal.addEventListener("abort", onAbort, { once: true });
-
-      // Only emit state change for the first pending approval
-      // Subsequent approvals wait in queue until the first is resolved
-      if (isFirstPending) {
-        this.lifecycle.setState({ type: "waiting-input", request });
-      }
-    });
+    return this.approvals.handleToolApproval(toolName, input, options);
   }
 
   /**
-   * Emit the next pending approval to the client, or transition to running if none left.
-   */
-  private emitNextPendingApproval(): void {
-    const nextId = this.pendingToolApprovalQueue[0];
-    if (nextId !== undefined) {
-      const next = this.pendingToolApprovals.get(nextId);
-      if (next) {
-        this.lifecycle.setState({
-          type: "waiting-input",
-          request: next.request,
-        });
-        return;
-      }
-    }
-    // No more pending approvals
-    this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
-  }
-
-  /** Apply a newly selected standing mode to approvals already awaiting input. */
-  private applySelectedModeToPendingApprovals(): void {
-    let resolvedAny = false;
-    for (const requestId of this.pendingToolApprovalQueue) {
-      const pending = this.pendingToolApprovals.get(requestId);
-      if (!pending) {
-        continue;
-      }
-      const request = pending.request;
-      const result = getModeBasedToolApproval(
-        this._permissionMode,
-        request.toolName ?? "",
-        request.toolInput,
-        request.type !== "tool-approval",
-      );
-      if (!result) {
-        continue;
-      }
-      pending.resolve(result);
-      this.pendingToolApprovals.delete(requestId);
-      resolvedAny = true;
-    }
-
-    if (resolvedAny) {
-      this.pendingToolApprovalQueue = this.pendingToolApprovalQueue.filter(
-        (requestId) => this.pendingToolApprovals.has(requestId),
-      );
-      this.emitNextPendingApproval();
-      return;
-    }
-
-    // Legacy mock harness requests do not install a callback promise. They
-    // still obey Bypass, and obey Accept edits when the mock names its tool.
-    if (
-      this.pendingToolApprovals.size === 0 &&
-      this.lifecycle.state.type === "waiting-input" &&
-      getModeBasedToolApproval(
-        this._permissionMode,
-        this.lifecycle.state.request.toolName ?? "",
-        this.lifecycle.state.request.toolInput,
-        this.lifecycle.state.request.type !== "tool-approval",
-      )
-    ) {
-      this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
-    }
-  }
-
-  /**
-   * Respond to a pending input request (tool approval).
-   * Called from the API when user approves/denies a tool.
-   * For AskUserQuestion, answers can be passed to update the tool input.
-   * For deny with feedback, the feedback message is passed to the SDK.
-   * Works for both real SDK (canUseTool callback) and mock SDK (input_request message).
+   * Respond to a pending input request (tool approval or question). Answers
+   * update an AskUserQuestion's input; feedback explains a denial.
    */
   respondToInput(
     requestId: string,
@@ -2988,110 +1635,17 @@ export class Process {
     answers?: UserQuestionAnswers,
     feedback?: string,
   ): boolean {
-    const pending = this.pendingToolApprovals.get(requestId);
-
-    // For mock SDK: check if requestId matches the state's request
-    if (!pending) {
-      if (
-        this.lifecycle.state.type === "waiting-input" &&
-        this.lifecycle.state.request.id === requestId
-      ) {
-        // Mock SDK case - just transition back to idle/running
-        this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
-        return true;
-      }
-      return false;
-    }
-
-    // Build the result with optional updated input for AskUserQuestion.
-    // If deny has feedback, use that as the message.
-    const trimmedFeedback = feedback?.trim();
-    const denyMessage = trimmedFeedback || "User denied permission";
-    // If user just clicked "No" without feedback, set interrupt: true to stop retrying.
-    // If user provided feedback, set interrupt: false so Claude can incorporate the guidance.
-    const shouldInterrupt = response === "deny" && !trimmedFeedback;
-    const result: ToolApprovalResult = {
-      behavior: response === "approve" ? "allow" : "deny",
-      message: response === "deny" ? denyMessage : undefined,
-      interrupt: response === "deny" ? shouldInterrupt : undefined,
-    };
-
-    // If answers provided (AskUserQuestion), pass them as updatedInput
-    if (answers && response === "approve") {
-      const originalInput = pending.request.toolInput as {
-        questions?: unknown[];
-      };
-      result.updatedInput = {
-        ...originalInput,
-        answers,
-      };
-    }
-
-    // If EnterPlanMode is approved, switch to plan mode
-    if (
-      response === "approve" &&
-      pending.request.toolName === "EnterPlanMode"
-    ) {
-      this.setPermissionMode("plan");
-    }
-
-    // If ExitPlanMode is approved, switch back to default mode
-    if (response === "approve" && pending.request.toolName === "ExitPlanMode") {
-      this.setPermissionMode("default");
-    }
-
-    pending.resolve(result);
-    this.pendingToolApprovals.delete(requestId);
-    this.pendingToolApprovalQueue = this.pendingToolApprovalQueue.filter(
-      (id) => id !== requestId,
+    return this.approvals.respondToInput(
+      requestId,
+      response,
+      answers,
+      feedback,
     );
-
-    const codexApproval =
-      this.provider === "codex" || this.provider === "codex-oss";
-    if (response === "deny" && trimmedFeedback && codexApproval) {
-      const queued = this.queueMessage({
-        text: `I denied that request. Instead: ${trimmedFeedback}`,
-      });
-      if (!queued.success) {
-        getLogger().warn(
-          {
-            sessionId: this._sessionId,
-            processId: this.id,
-            error: queued.error,
-          },
-          "Failed to queue Codex deny feedback follow-up message",
-        );
-      }
-    }
-
-    // Emit the next pending approval, or transition to running if none left
-    this.emitNextPendingApproval();
-
-    return true;
   }
 
-  /**
-   * Get the current pending input request (first in queue), if any.
-   * Works for both real SDK (canUseTool callback) and mock SDK (input_request message).
-   */
+  /** Get the current pending input request (first in queue), if any. */
   getPendingInputRequest(): InputRequest | null {
-    if (this.lifecycle.state.type === "waiting-input") {
-      return this.lifecycle.state.request;
-    }
-    return null;
-  }
-
-  private resolvePendingToolApprovals(message: string): void {
-    for (const pending of this.pendingToolApprovals.values()) {
-      pending.resolve({
-        behavior: "deny",
-        message,
-        interrupt: true,
-        cancelled: true,
-      });
-    }
-    this.pendingToolApprovals.clear();
-    this.pendingToolApprovalQueue = [];
+    return this.approvals.getPendingInputRequest();
   }
 
   subscribe(
@@ -3193,7 +1747,7 @@ export class Process {
 
   async abort(): Promise<ProcessAbortResult> {
     if (this.managedIdentity) {
-      this.transportFailed = true;
+      this.admission.transportFailed = true;
       this.viewerLifecycle.beginTeardownVerification();
     }
     const activeAbort = this.abortInFlight;
@@ -3329,12 +1883,12 @@ export class Process {
 
   private async processMessages(): Promise<void> {
     try {
-      while (!this.iteratorDone) {
+      while (!this.admission.streamEnded) {
         const result = await this.sdkIterator.next();
-        if (this.iteratorDone) break;
+        if (this.admission.streamEnded) break;
 
         if (result.done) {
-          this.iteratorDone = true;
+          this.admission.streamEnded = true;
           if (!this.nativeBinding.settled) {
             this.nativeBinding.reject(
               new Error(
@@ -3368,7 +1922,7 @@ export class Process {
         ) {
           // Fatal native frames still publish their useful failure text. Close
           // both admissions before status/message listeners or materialization.
-          this.transportFailed = true;
+          this.admission.transportFailed = true;
           this.viewerLifecycle.beginTeardownVerification();
         }
 
@@ -3431,12 +1985,9 @@ export class Process {
         this.recaps.recordNativeRecap(message, receivedAt);
         this.runtimeStatus.observe(message, receivedAt);
         if (Array.isArray(message.slash_command_inventory)) {
-          await this.onCommandsObserved?.(
-            this.sessionId,
-            message.slash_command_inventory as SlashCommand[],
-          );
-          this.supportedCommandsCache =
-            message.slash_command_inventory as SlashCommand[];
+          const inventory = message.slash_command_inventory as SlashCommand[];
+          await this.commands.reportInventory(inventory);
+          this.commands.adopt(inventory);
         }
 
         // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
@@ -3497,23 +2048,10 @@ export class Process {
           this.publishAgentctlSessionId(this._sessionId);
         }
 
-        // The served model, as each main-thread reply names it. A subagent's
-        // reply may run another model and says nothing about this session's.
-        const observedModel =
-          message._selectedProviderModel ?? message.message?.model;
-        if (
-          message.type === "assistant" &&
-          !this.configurationHold.active &&
-          !message.parent_tool_use_id &&
-          observedModel &&
-          observedModel !== "<synthetic>" &&
-          observedModel !== this._resolvedModel
-        ) {
-          this._resolvedModel = observedModel;
-          this.lifecycle.emit({ type: "model-resolved", model: observedModel });
-        }
+        if (!this.effortControl.configurationHold.active)
+          this.models.observeReplyModel(message);
 
-        this.observeQueuedCompaction(message);
+        this.deferred.compaction.observe(message);
         this.lifecycle.promoteIdleForProviderWork(message, receivedAt);
 
         // See shouldEmitMessage() for why we never filter provider-stream
@@ -3555,36 +2093,9 @@ export class Process {
           message.subtype === "input_request"
         ) {
           // Legacy mock SDK behavior - handle input_request message
-          this.handleInputRequest(message);
+          this.approvals.handleInputRequest(message);
         } else if (message.type === "result") {
-          // Capture context window from modelUsage in result messages. This is
-          // the authoritative observation point (the only place the real,
-          // account-resolved window exists); we emit a per-model observation
-          // for each entry so it can be durably recorded regardless of whether
-          // any client fetches this session's detail, and keep the max across
-          // entries as this process's live-override window. The model id is
-          // recorded exactly as the SDK reports it in modelUsage (no munging) —
-          // observations should reflect what was actually observed.
-          if (message.modelUsage) {
-            const mu = message.modelUsage as Record<
-              string,
-              { contextWindow?: number }
-            >;
-            for (const [model, entry] of Object.entries(mu)) {
-              if (entry.contextWindow && entry.contextWindow > 0) {
-                this._contextWindow = Math.max(
-                  this._contextWindow ?? 0,
-                  entry.contextWindow,
-                );
-                this.lifecycle.emit({
-                  type: "context-window-observed",
-                  model,
-                  contextWindow: entry.contextWindow,
-                  provider: this.provider,
-                });
-              }
-            }
-          }
+          this.models.observeModelUsage(message);
           const effortUpdate = this.transitionToIdle();
           if (effortUpdate !== undefined) {
             await effortUpdate;
@@ -3635,7 +2146,7 @@ export class Process {
         err instanceof NativeSessionBindingError;
       const providerTerminated =
         verifyOwnership || isProcessTerminationError(err);
-      if (providerTerminated) this.transportFailed = true;
+      if (providerTerminated) this.admission.transportFailed = true;
       if (verifyOwnership) {
         // Close replacement ownership before synchronous error listeners run.
         this.viewerLifecycle.beginTeardownVerification();
@@ -3665,11 +2176,11 @@ export class Process {
       }
 
       // The loop has left the iterator, so no queued steer can run.
-      this.iteratorDone = true;
+      this.admission.streamEnded = true;
       // Don't transition to idle if we're waiting for input
       if (
         this.lifecycle.state.type !== "waiting-input" &&
-        !this.effortBoundaryBlocked
+        !this.effortControl.effortBoundaryBlocked
       ) {
         const effortUpdate = this.transitionToIdle();
         if (effortUpdate !== undefined) {
@@ -3677,10 +2188,10 @@ export class Process {
         }
       }
     } finally {
-      this.failQueuedCompaction(
+      this.deferred.compaction.fail(
         "Provider stream ended before compaction was confirmed",
       );
-      this.releaseQueuedCompaction();
+      this.deferred.compaction.release();
       try {
         this.managedIdentity?.ownerExited?.();
       } catch (error) {
@@ -3702,38 +2213,6 @@ export class Process {
     }
   }
 
-  /**
-   * Handle input_request message from mock SDK.
-   * Real SDK uses canUseTool callback instead.
-   */
-  private handleInputRequest(message: SDKMessage): void {
-    if (!message.input_request) return;
-
-    const request: InputRequest = {
-      id: message.input_request.id,
-      sessionId: this._sessionId,
-      type: message.input_request.type as InputRequest["type"],
-      prompt: message.input_request.prompt,
-      options: message.input_request.options,
-      toolName: message.input_request.toolName,
-      toolInput: message.input_request.toolInput,
-      timestamp: new Date().toISOString(),
-    };
-
-    if (
-      getModeBasedToolApproval(
-        this._permissionMode,
-        request.toolName ?? "",
-        request.toolInput,
-        request.type !== "tool-approval",
-      )
-    ) {
-      return;
-    }
-
-    this.lifecycle.setState({ type: "waiting-input", request });
-  }
-
   private handleClaudeSessionStateChanged(
     state: ClaudeSessionState,
   ): Promise<void> | void {
@@ -3745,10 +2224,10 @@ export class Process {
         break;
 
       case "running":
-        this.steerHandoff.turnStarted();
+        this.delivery.steerHandoff.turnStarted();
         if (
           this.lifecycle.state.type === "waiting-input" &&
-          this.pendingToolApprovals.size > 0
+          this.approvals.pendingCount > 0
         ) {
           this.viewerLifecycle.suspendIdleDeadline();
           return;
@@ -3787,36 +2266,14 @@ export class Process {
     // the short gap before the provider's durable transcript becomes visible.
     this.transcript.releaseActiveSteerEchoes();
 
-    if (options?.applyPendingEffort !== false && this.pendingEffortUpdate) {
-      this.effortBoundaryBlocked = true;
-      return this.completeEffortBoundaryTransition().catch((error) => {
-        const requestedEffort = this.pendingEffortUpdate?.effort;
-        const configurationError = new Error(
-          "Failed to apply effort; queued work remains blocked until retry",
-          { cause: error },
-        );
-        getLogger().error(
-          {
-            event: "effort_change_boundary_failed",
-            sessionId: this._sessionId,
-            processId: this.id,
-            projectId: this.projectId,
-            requestedEffort,
-            errorMessage:
-              error instanceof Error ? error.message : String(error),
-          },
-          "Failed to apply effort before queued work",
-        );
-        this.lifecycle.emit({
-          type: "configuration-error",
-          setting: "effort",
-          requestedValue: requestedEffort,
-          error: configurationError,
-        });
-      });
+    if (
+      options?.applyPendingEffort !== false &&
+      this.effortControl.hasPendingEffort
+    ) {
+      return this.effortControl.applyAtTurnBoundary();
     }
 
-    this.effortBoundaryBlocked = false;
+    this.effortControl.effortBoundaryBlocked = false;
     this.finishTransitionToIdle();
   }
 
@@ -3829,15 +2286,19 @@ export class Process {
     )
       return;
     // From the start of the turn end: settings can change while it is held.
-    if (this.steerHandoff.releaseBoundary()) void this.transitionToIdle();
+    if (this.delivery.steerHandoff.releaseBoundary())
+      void this.transitionToIdle();
   }
 
   private finishTransitionToIdle(): void {
-    if (!this.iteratorDone && this.steerHandoff.holdBoundary()) {
+    if (
+      !this.admission.streamEnded &&
+      this.delivery.steerHandoff.holdBoundary()
+    ) {
       this.lifecycle.transitionToInTurnForWake("user-message");
       return;
     }
-    if (this.pendingYaCommands.length > 0) {
+    if (this.deferred.yaCommands.size > 0) {
       this.lifecycle.setState({ type: "idle", since: new Date() });
       return;
     }
@@ -3848,7 +2309,7 @@ export class Process {
   private continueAfterTurnBoundary(refreshIdleState = false): void {
     // Promote deferred messages as the same stitched user turn the provider
     // receives, so the live echo and later transcript catch-up agree.
-    if (this.promoteEligibleDeferredAfterTurn()) {
+    if (this.deferred.promoteEligibleDeferredAfterTurn()) {
       this.lifecycle.setState({ type: "in-turn" });
       return;
     }
@@ -3857,487 +2318,6 @@ export class Process {
       this.lifecycle.setState({ type: "idle", since: new Date() });
     }
     this.recaps.flushPendingRecapRequest();
-  }
-
-  /**
-   * Promote deferred messages that may run after the completed turn.
-   * Returns true when at least one message was accepted by the direct queue.
-   *
-   * One join group is promoted per delivery boundary. With the default join
-   * window of 0 that is exactly one verbatim deferred turn — N queued
-   * "proceed"-style messages get N work slices. A non-zero window joins
-   * consecutively-composed turns into one `--------`-separated provider turn.
-   */
-  private promoteEligibleDeferredAfterTurn(): boolean {
-    if (
-      this.queuedCompactionBlocksInput ||
-      this.configurationHold.active ||
-      this.deferredQueue.length === 0
-    ) {
-      return false;
-    }
-
-    const { retained } = this.getProviderRetentionSnapshot();
-    const { deliverable: eligible, held } = withoutCompactionHeldPatientTail(
-      withoutSendsBehindCompaction(this.deferredQueue).filter((entry) =>
-        deliversAtTurnEnd(entry, this.provider, retained),
-      ),
-    );
-    this.noteDueCompactionGate(held);
-    if (eligible.length === 0) {
-      return false;
-    }
-
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.deferredDeliveryOverrides,
-    );
-    if (eligible[0]?.compact) return this.startQueuedCompaction(eligible[0]);
-    const compactIndex = eligible.findIndex((entry) => entry.compact);
-    const deliverable =
-      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
-    const joined = leadingJoinGroup(deliverable, joinWindowSeconds);
-    const sends = leadingSends(deliverable);
-    return this.deliverDeferredGroup(
-      sends.length > joined.length ? sends : joined,
-      { allowSteer: false },
-    );
-  }
-
-  /** Sends freed inside a running turn steer into it, as when first sent. */
-  private steerReleasedSends(): void {
-    if (this.queuedCompactionBlocksInput || this.configurationHold.active)
-      return;
-    const sends = withoutSendsBehindCompaction(this.deferredQueue).filter(
-      (entry) => isSend(entry.message),
-    );
-    if (sends.length > 0) this.deliverDeferredGroup(sends, {});
-  }
-
-  /** Hand queued entries to the provider as one turn, in the given order. */
-  private deliverDeferredGroup(
-    group: DeferredQueueEntry[],
-    options: { allowSteer?: boolean },
-  ): boolean {
-    const anchors = deferredComposeAnchors(
-      group,
-      resolveDeferredDelivery(this.deferredDeliveryOverrides),
-    );
-    const providerMessages = group.map((entry, index) =>
-      this.prepareProviderMessage(entry.message, anchors[index]),
-    );
-    const providerTurn =
-      providerMessages.length === 1
-        ? providerMessages[0]!
-        : this.concatMessages(providerMessages);
-
-    const result = this.queuePreparedMessage(providerTurn, options);
-    if (!result.success) {
-      this.emitDeferredQueueChange("queued", group[0]?.message.tempId);
-      return false;
-    }
-
-    const promotedEntries = new Set(group);
-    this.deferredQueue = this.deferredQueue.filter(
-      (entry) => !promotedEntries.has(entry),
-    );
-    this.patientPersistence.deleteEntries(group, "promoted");
-    this.emitDeferredQueueChange(
-      "promoted",
-      group.length === 1 ? group[0]!.message.tempId : undefined,
-    );
-    return true;
-  }
-
-  private startQueuedCompaction(entry: DeferredQueueEntry): boolean {
-    if (
-      this.queueDepth > 0 ||
-      this.queuedCompactionBlocksInput ||
-      this.inputRejectionError()
-    )
-      return false;
-    entry.compact = { state: "compacting" };
-    // A patient command stops being replayable before any provider effect.
-    const timer = setTimeout(() => {
-      if (this.queuedCompaction?.entry !== entry) return;
-      entry.compact = {
-        state: "unconfirmed",
-        reason:
-          "Compaction outcome unconfirmed after 180s; wait for completion or stop the session",
-      };
-      this.emitDeferredQueueChange("queued", entry.message.tempId);
-    }, 180_000);
-    timer.unref?.();
-    const operation = {
-      entry,
-      started: false,
-      fallback: false,
-      inputYielded: false,
-      dispatched: false,
-      boundary: false,
-      ready: false,
-      timer,
-    };
-    this.queuedCompaction = operation;
-    this.lifecycle.setState({ type: "in-turn" });
-    this.emitDeferredQueueChange("queued", entry.message.tempId);
-    void this.dispatchQueuedCompaction(operation);
-    return true;
-  }
-
-  private async dispatchQueuedCompaction(
-    operation: NonNullable<Process["queuedCompaction"]>,
-  ): Promise<void> {
-    try {
-      await this.waitForPatientQueuePersistenceIdle();
-      if (this.queuedCompaction !== operation || this.inputRejectionError())
-        return;
-      if (operation.entry.persistedQueueId) {
-        await this.patientPersistence.deleteItem(
-          operation.entry.persistedQueueId,
-        );
-        if (this.queuedCompaction !== operation || this.inputRejectionError())
-          return;
-      }
-      const command = operation.entry.message.queuedCompact!;
-      operation.started = true;
-      const result = this.runProviderCommandFn
-        ? await this.runProviderCommandFn(command.command, command.argument)
-        : { handled: false };
-      if (this.queuedCompaction !== operation || this.inputRejectionError())
-        return;
-      if (result.handled && result.error) {
-        operation.dispatched = true;
-        operation.ready = !result.uncertain;
-        operation.uncertain = result.uncertain;
-        this.failQueuedCompaction(result.error);
-        this.completeQueuedCompactionIfReady();
-        if (!result.uncertain && !this.inputRejectionError())
-          void this.transitionToIdle();
-        return;
-      }
-      if (!result.handled) {
-        if (!this.messageQueue.subscribeYielded)
-          throw new Error("Provider cannot confirm queued compact input");
-        operation.fallback = true;
-        operation.entry.message.uuid ??= randomUUID();
-        const queued = this.queuePreparedMessage(
-          {
-            ...operation.entry.message,
-            queuedCompact: undefined,
-            metadata: { ...operation.entry.message.metadata, hidden: true },
-          },
-          { allowSteer: false },
-        );
-        if (!queued.success) {
-          this.failQueuedCompaction(queued.error ?? "Compact dispatch failed");
-          this.releaseQueuedCompaction();
-          return;
-        }
-      }
-      const completed =
-        result.handled &&
-        result.completion === "completed" &&
-        !result.uncertain;
-      if (completed) {
-        operation.boundary = true;
-        operation.ready = true;
-      }
-      operation.dispatched = true;
-      this.completeQueuedCompactionIfReady();
-      if (completed && !this.inputRejectionError())
-        await this.transitionToIdle();
-    } catch (error) {
-      if (this.queuedCompaction === operation) {
-        operation.dispatched = true;
-        operation.ready = !operation.started;
-        operation.uncertain = operation.started;
-        this.failQueuedCompaction(
-          error instanceof Error ? error.message : String(error),
-        );
-        this.completeQueuedCompactionIfReady();
-        if (!operation.started && !this.inputRejectionError())
-          void this.transitionToIdle();
-      }
-    }
-  }
-
-  private failQueuedCompaction(reason: string): void {
-    const operation = this.queuedCompaction;
-    if (!operation) return;
-    operation.failed = reason;
-    operation.entry.compact = { state: "failed", reason };
-    clearTimeout(operation.timer);
-    this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
-  }
-
-  private releaseQueuedCompaction(): void {
-    if (this.queuedCompaction) clearTimeout(this.queuedCompaction.timer);
-    this.queuedCompaction = null;
-  }
-
-  private observeQueuedCompaction(message: SDKMessage): void {
-    const operation = this.queuedCompaction;
-    if (!operation?.started || (operation.fallback && !operation.inputYielded))
-      return;
-    const seen = observeQueuedCompactionMessage(operation, message);
-    if (seen.withdrawn) {
-      operation.entry.compact = { state: "compacting" };
-      this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
-    }
-    if (seen.failure) this.failQueuedCompaction(seen.failure);
-    if (!operation.ready) return;
-    this.completeQueuedCompactionIfReady();
-    // A settled command has no turn result to end the turn; a turn that
-    // compacted and then continues (agy with instructions) ends with its own.
-    if (seen.settled && !this.queuedCompaction && !operation.fallback)
-      if (!operation.failed && !this.inputRejectionError())
-        void this.transitionToIdle();
-  }
-
-  private completeQueuedCompactionIfReady(): void {
-    const operation = this.queuedCompaction;
-    if (!operation?.ready || !operation.dispatched) return;
-    if (!operation.boundary && !operation.failed)
-      this.failQueuedCompaction("Provider ended without confirming compaction");
-    this.releaseQueuedCompaction();
-    if (!operation.failed) {
-      this.deferredQueue = this.deferredQueue.filter(
-        (entry) => entry !== operation.entry,
-      );
-      this.emitDeferredQueueChange("promoted", operation.entry.message.tempId);
-    } else
-      this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
-    if (this.lifecycle.state.type === "idle" && !operation.failed)
-      void this.transitionToIdle();
-  }
-
-  private noteDueCompactionGate(held: DeferredQueueEntry | null): void {
-    if (held?.compactionGate?.state === "pending") {
-      this.dueCompactionGateEntry = held;
-    }
-  }
-
-  /**
-   * The patient entry a delivery boundary reached but held for its pending
-   * compaction gate, with its threshold. Null once the entry left the queue
-   * or its gate moved on.
-   */
-  get dueCompactionGate(): { tempId: string; percent: number } | null {
-    const entry = this.dueCompactionGateEntry;
-    const percent = entry?.message.metadata?.compactAboveContextPercent;
-    if (
-      !entry?.message.tempId ||
-      percent === undefined ||
-      entry.compactionGate?.state !== "pending" ||
-      !this.deferredQueue.includes(entry)
-    ) {
-      return null;
-    }
-    return { tempId: entry.message.tempId, percent };
-  }
-
-  /**
-   * Move a queued entry's compaction gate. Leaving `pending` also retires it
-   * as the due gate; a return to `pending` waits for the next boundary.
-   */
-  setCompactionGate(
-    tempId: string,
-    state: "pending" | "compacting" | "failed" | "cleared",
-    reason?: string,
-  ): boolean {
-    const entry = this.deferredQueue.find(
-      (candidate) => candidate.message.tempId === tempId,
-    );
-    if (!entry?.compactionGate) return false;
-    entry.compactionGate = { state, ...(reason ? { reason } : {}) };
-    if (this.dueCompactionGateEntry === entry) {
-      this.dueCompactionGateEntry = null;
-    }
-    this.emitDeferredQueueChange("queued", tempId);
-    return true;
-  }
-
-  /**
-   * Turn-end delivery for entries whose compaction gate cleared after the
-   * boundary already passed them by, or whose retained work ended. The
-   * Supervisor's quiet-interval check owns patient-path entries, and a pending
-   * YA command holds everything until it completes and resumes delivery.
-   */
-  promoteDeferredAfterCompactionGate(): boolean {
-    if (this.lifecycle.state.type !== "idle" || this.queueDepth > 0)
-      return false;
-    if (this.hasPendingYaCommand()) return false;
-    if (!this.promoteEligibleDeferredAfterTurn()) return false;
-    this.lifecycle.setState({ type: "in-turn" });
-    return true;
-  }
-
-  /**
-   * Promote patient deferred entries whose own patience window has elapsed
-   * since the session became verifiably quiet. Only the leading join group is
-   * promoted per call — one verbatim provider turn when the batch window is 0
-   * (the common case). Bursting every ripe entry in a single pass would let the
-   * provider queue's iterator re-splice them into one `--------`-joined turn,
-   * defeating the batch-window setting; instead each promoted turn flips the
-   * process back in-turn, and the Supervisor re-arms this check on the next
-   * fresh idle boundary so the rest deliver one-per-"fully done" boundary (see
-   * observeProcessEvents). Entries still waiting report the shortest remaining
-   * wait so the caller can schedule a precise re-check instead of polling.
-   */
-  promoteEligiblePatientDeferredMessages(options: {
-    /** Server-clock ms when the current verified-quiet period began. */
-    quietSinceMs: number;
-    now?: number;
-  }): { promoted: boolean; nextPatienceMsRemaining: number | null } {
-    if (
-      this.queuedCompactionBlocksInput ||
-      this.configurationHold.active ||
-      this.deferredQueue.length === 0 ||
-      this.lifecycle.state.type !== "idle"
-    ) {
-      return { promoted: false, nextPatienceMsRemaining: null };
-    }
-
-    const patientEntries = this.deferredQueue.filter((entry) =>
-      usesPatientDeliveryPath(entry, this.provider),
-    );
-    if (patientEntries.length === 0) {
-      return { promoted: false, nextPatienceMsRemaining: null };
-    }
-
-    const now = options.now ?? Date.now();
-    const quietMs = Math.max(0, now - options.quietSinceMs);
-    const { deliverable: eligible, held } = withoutCompactionHeldPatientTail(
-      patientEntries.filter(
-        (entry) => patientPatienceMsForEntry(entry) <= quietMs,
-      ),
-    );
-    this.noteDueCompactionGate(held);
-    const nextPatienceMsRemaining = patientEntries.reduce<number | null>(
-      (min, entry) => {
-        const remaining = patientPatienceMsForEntry(entry) - quietMs;
-        if (remaining <= 0) return min;
-        return min === null ? remaining : Math.min(min, remaining);
-      },
-      null,
-    );
-
-    if (eligible.length === 0) {
-      return { promoted: false, nextPatienceMsRemaining };
-    }
-
-    // Promote only the leading join group this pass. Compose-time gaps within
-    // the window join into one turn; with the default window of 0 that is a
-    // single verbatim provider message. The remaining ripe entries are left in
-    // the queue and delivered one-per-boundary: queuePreparedMessage flips the
-    // process back in-turn for this turn, and when it finishes the Supervisor
-    // re-arms this check on the fresh idle boundary (observeProcessEvents). That
-    // is what makes "fully done" + "never batch" pop one message at a time.
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.deferredDeliveryOverrides,
-    );
-    if (eligible[0]?.compact)
-      return {
-        promoted: this.startQueuedCompaction(eligible[0]),
-        nextPatienceMsRemaining,
-      };
-    const compactIndex = eligible.findIndex((entry) => entry.compact);
-    const group = leadingJoinGroup(
-      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
-      joinWindowSeconds,
-    );
-    const promoted = this.deliverDeferredGroup(group, { allowSteer: false });
-    return { promoted, nextPatienceMsRemaining };
-  }
-
-  /**
-   * Steer a queued patient entry — and every patient entry ahead of it, so
-   * earlier patient context is never skipped — into the session now instead
-   * of waiting for verified quiet. Regular deferred entries keep their queue
-   * positions. When the join window (queued-send batching) is enabled the
-   * group delivers as one concatenated steering turn; with the default
-   * window of 0 each entry is steered separately in queue order.
-   */
-  steerPatientDeferredMessagesThrough(tempId: string): {
-    success: boolean;
-    steered?: number;
-    error?: string;
-  } {
-    const targetIndex = this.deferredQueue.findIndex(
-      (entry) => entry.message.tempId === tempId,
-    );
-    if (targetIndex === -1) {
-      return { success: false, error: "Deferred message not found" };
-    }
-    const target = this.deferredQueue[targetIndex]!;
-    if (target.message.metadata?.deliveryIntent !== "patient") {
-      return { success: false, error: "Not a patient queued message" };
-    }
-
-    const group = this.deferredQueue
-      .slice(0, targetIndex + 1)
-      .filter((entry) => entry.message.metadata?.deliveryIntent === "patient");
-    if (
-      this.queuedCompactionBlocksInput ||
-      group.some((entry) => entry.message.metadata?.turnEffort || entry.compact)
-    ) {
-      return {
-        success: false,
-        error:
-          group.some((entry) => entry.compact) ||
-          this.queuedCompactionBlocksInput
-            ? "Queued compaction cannot be steered; wait for it to settle"
-            : "Effort modifiers require a new turn and remain queued",
-      };
-    }
-    const anchors = deferredComposeAnchors(
-      group,
-      resolveDeferredDelivery(this.deferredDeliveryOverrides),
-    );
-    const steerMessages = group.map((entry, index) =>
-      this.prepareProviderMessage(
-        toSteeredPatientMessage(entry.message),
-        anchors[index],
-      ),
-    );
-
-    const { joinWindowSeconds } = resolveDeferredDelivery(
-      this.deferredDeliveryOverrides,
-    );
-    const turns =
-      joinWindowSeconds > 0 && steerMessages.length > 1
-        ? [{ providerTurn: this.concatMessages(steerMessages), entries: group }]
-        : steerMessages.map((message, index) => ({
-            providerTurn: message,
-            entries: [group[index]!],
-          }));
-
-    let steered = 0;
-    let error: string | undefined;
-    for (const [index, turn] of turns.entries()) {
-      const result = this.queuePreparedMessage(turn.providerTurn);
-      if (!result.success) {
-        error = result.error;
-        for (const { providerTurn } of turns.slice(index + 1))
-          this.settleNote(providerTurn, false);
-        break;
-      }
-      const sentEntries = new Set(turn.entries);
-      this.deferredQueue = this.deferredQueue.filter(
-        (entry) => !sentEntries.has(entry),
-      );
-      this.patientPersistence.deleteEntries(turn.entries, "promoted");
-      steered += turn.entries.length;
-    }
-
-    if (steered === 0) {
-      return { success: false, error: error ?? "Failed to steer message" };
-    }
-    this.emitDeferredQueueChange(
-      "promoted",
-      steered === 1 ? group[0]!.message.tempId : undefined,
-    );
-    return { success: true, steered };
   }
 
   /**
@@ -4402,7 +2382,7 @@ export class Process {
   }
 
   private handleIdleReap(): void {
-    this.iteratorDone = true;
+    this.admission.streamEnded = true;
     this.lifecycle.emit({ type: "idle-reap" });
     void this.abort().catch((error) => {
       this.retainLifecycleTeardownFailure(

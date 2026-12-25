@@ -54,6 +54,10 @@ export class ProcessLifecycleState {
     return this.current;
   }
 
+  get isTerminated(): boolean {
+    return this.current.type === "terminated";
+  }
+
   /** Timestamp of the last state transition. */
   get lastStateChangeTime(): Date {
     return this.stateChangedAt;

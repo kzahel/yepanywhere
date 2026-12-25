@@ -1,10 +1,8 @@
 import type { DurableSyntheticDoneMessage } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
-import type {
-  PendingYaCommand,
-  Process,
-} from "../../src/supervisor/Process.js";
+import type { PendingYaCommand } from "../../src/supervisor/pending-ya-commands.js";
+import type { Process } from "../../src/supervisor/Process.js";
 import { SessionDoneCoordinator } from "../../src/supervisor/SessionDoneCoordinator.js";
 
 function coordinatorProcess(overrides: Partial<Process> = {}): Process {
