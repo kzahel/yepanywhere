@@ -15,12 +15,10 @@ import { nativeStorageScope } from "./native-storage-scope.js";
 import { type ChildProcess, exec } from "node:child_process";
 import { pathExists } from "../../utils/pathExists.js";
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:net";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   EffortLevel,
   ModelCatalogStatus,
@@ -28,9 +26,6 @@ import type {
   OpenCodeMessageUpdatedEvent,
   OpenCodePermissionAskedEvent,
   OpenCodeQuestionAskedEvent,
-  OpenCodeSSEEvent,
-  OpenCodeSessionStatus,
-  OpenCodeSessionStatusEvent,
 } from "@yep-anywhere/shared";
 import {
   parseNativeSessionId,
@@ -49,7 +44,20 @@ import {
 } from "./opencode-event-conversion.js";
 import { openOpenCodeEventStream } from "./opencode-event-stream.js";
 import { isChildRunning, stopProcessTree } from "../../utils/processTree.js";
-import { runOpenCodeServer } from "./opencode-process.js";
+import {
+  availableLoopbackPort,
+  runOpenCodeServer,
+} from "./opencode-process.js";
+import {
+  extractImageFileParts,
+  extractTextFromMessage,
+  type OpenCodeFilePartInput,
+} from "./opencode-prompt-parts.js";
+import {
+  type OpenCodeRuntimeState,
+  parseSessionStatus,
+  updateOpenCodeRuntimeEvent,
+} from "./opencode-runtime-state.js";
 import {
   execOpenCodeModels,
   selectOpenCodeBinary,
@@ -60,6 +68,7 @@ import {
   modelCatalogError,
 } from "./model-catalog-status.js";
 import {
+  extractQuestionAnswers,
   mapOpenCodeQuestionAnswers,
   normalizeOpenCodeTool,
 } from "./opencode-tools.js";
@@ -100,62 +109,8 @@ export interface OpenCodeProviderConfig {
   basePort?: number;
 }
 
-interface OpenCodeRuntimeState {
-  baseUrl: string;
-  /** Spawn-only local server credential; never metadata or public session facts. */
-  authorization?: string;
-  cwd: string;
-  opencodeSessionId: string;
-  serverProcess: ChildProcess;
-  lastRawProviderEventAt: Date | null;
-  lastRawProviderEventSource: string | null;
-  lastSessionStatus: OpenCodeSessionStatus | null;
-  lastSessionStatusAt: Date | null;
-}
-
-/** OpenCode file part for the message POST (used to carry inline images). */
-interface OpenCodeFilePartInput {
-  type: "file";
-  mime: string;
-  url: string;
-  filename?: string;
-}
-
-async function availableLoopbackPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  if (!address || typeof address === "string")
-    throw new Error("OpenCode loopback port is unavailable");
-  return address.port;
-}
-
 function authorizationHeaders(authorization?: string): Record<string, string> {
   return authorization ? { Authorization: authorization } : {};
-}
-
-function updateOpenCodeRuntimeEvent(
-  runtime: OpenCodeRuntimeState,
-  event: OpenCodeSSEEvent,
-): void {
-  const now = new Date();
-  runtime.lastRawProviderEventAt = now;
-  runtime.lastRawProviderEventSource = `opencode:sse:${event.type}`;
-
-  if (event.type === "session.status") {
-    const statusEvent = event as OpenCodeSessionStatusEvent;
-    runtime.lastSessionStatus = statusEvent.properties.status;
-    runtime.lastSessionStatusAt = now;
-  } else if (event.type === "session.idle") {
-    runtime.lastSessionStatus = { type: "idle" };
-    runtime.lastSessionStatusAt = now;
-  }
 }
 
 /**
@@ -672,9 +627,7 @@ export class OpenCodeProvider implements AgentProvider {
         };
       }
 
-      const status = this.parseSessionStatus(
-        statusMap[runtime.opencodeSessionId],
-      );
+      const status = parseSessionStatus(statusMap[runtime.opencodeSessionId]);
 
       if (!status) {
         return {
@@ -722,34 +675,6 @@ export class OpenCodeProvider implements AgentProvider {
     }
   }
 
-  private parseSessionStatus(value: unknown): OpenCodeSessionStatus | null {
-    if (!value || typeof value !== "object" || !("type" in value)) {
-      return null;
-    }
-
-    const status = value as {
-      type?: unknown;
-      attempt?: unknown;
-      message?: unknown;
-      next?: unknown;
-    };
-    if (status.type === "busy" || status.type === "idle") {
-      return { type: status.type };
-    }
-    if (status.type === "retry") {
-      return {
-        type: "retry",
-        attempt: typeof status.attempt === "number" ? status.attempt : 0,
-        message:
-          typeof status.message === "string"
-            ? status.message
-            : "retrying request",
-        next: typeof status.next === "number" ? status.next : 0,
-      };
-    }
-    return null;
-  }
-
   /**
    * Main session loop.
    * Server is already started and opencodeSessionId is already known
@@ -781,8 +706,8 @@ export class OpenCodeProvider implements AgentProvider {
       for await (const message of queue) {
         if (signal.aborted) break;
 
-        let userPrompt = this.extractTextFromMessage(message);
-        const imageParts = this.extractImageFileParts(message);
+        let userPrompt = extractTextFromMessage(message);
+        const imageParts = extractImageFileParts(message);
 
         if (isFirstNewMessage && options.globalInstructions) {
           userPrompt = `[Global context]\n${options.globalInstructions}\n\n---\n\n${userPrompt}`;
@@ -1181,7 +1106,7 @@ export class OpenCodeProvider implements AgentProvider {
         if (result.behavior === "allow") {
           const answers = mapOpenCodeQuestionAnswers(
             questions,
-            this.extractQuestionAnswers(result.updatedInput),
+            extractQuestionAnswers(result.updatedInput),
           );
           await this.postOpenCodeReply(
             runtime,
@@ -1204,22 +1129,6 @@ export class OpenCodeProvider implements AgentProvider {
       {},
       requestId,
     );
-  }
-
-  private extractQuestionAnswers(
-    updatedInput: unknown,
-  ): Record<string, string | string[]> | undefined {
-    if (
-      updatedInput &&
-      typeof updatedInput === "object" &&
-      "answers" in updatedInput
-    ) {
-      const answers = (updatedInput as { answers?: unknown }).answers;
-      if (answers && typeof answers === "object" && !Array.isArray(answers)) {
-        return answers as Record<string, string | string[]>;
-      }
-    }
-    return undefined;
   }
 
   private async postOpenCodeReply(
@@ -1294,56 +1203,6 @@ export class OpenCodeProvider implements AgentProvider {
     }
 
     return false;
-  }
-
-  /**
-   * Extract text content from a user message.
-   */
-  private extractTextFromMessage(message: SDKUserMessage): string {
-    const content = message.message?.content;
-    if (typeof content === "string") {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      // Extract text from content blocks
-      return content
-        .flatMap((block) =>
-          typeof block === "object" && block.type === "text"
-            ? [block.text]
-            : [],
-        )
-        .join("\n");
-    }
-    return "";
-  }
-
-  /**
-   * Convert any base64 image content blocks on a user message into OpenCode
-   * file parts (a data-URL `url` + mime), so pasted/uploaded images are sent to
-   * OpenCode instead of being dropped. Non-image content is untouched.
-   */
-  private extractImageFileParts(
-    message: SDKUserMessage,
-  ): OpenCodeFilePartInput[] {
-    const content = message.message?.content;
-    if (!Array.isArray(content)) return [];
-    const parts: OpenCodeFilePartInput[] = [];
-    for (const block of content) {
-      if (typeof block !== "object" || block === null) continue;
-      const b = block as {
-        type?: string;
-        source?: { type?: string; media_type?: string; data?: string };
-      };
-      if (b.type === "image" && b.source?.type === "base64" && b.source.data) {
-        const mime = b.source.media_type || "image/png";
-        parts.push({
-          type: "file",
-          mime,
-          url: `data:${mime};base64,${b.source.data}`,
-        });
-      }
-    }
-    return parts;
   }
 
   /**

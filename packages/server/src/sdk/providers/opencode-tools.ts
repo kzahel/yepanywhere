@@ -153,3 +153,19 @@ export function mapOpenCodeQuestionAnswers(
     return Array.isArray(value) ? value : [value];
   });
 }
+
+export function extractQuestionAnswers(
+  updatedInput: unknown,
+): Record<string, string | string[]> | undefined {
+  if (
+    updatedInput &&
+    typeof updatedInput === "object" &&
+    "answers" in updatedInput
+  ) {
+    const answers = (updatedInput as { answers?: unknown }).answers;
+    if (answers && typeof answers === "object" && !Array.isArray(answers)) {
+      return answers as Record<string, string | string[]>;
+    }
+  }
+  return undefined;
+}

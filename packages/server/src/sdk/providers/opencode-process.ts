@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { createServer } from "node:net";
 import { getLogger } from "../../logging/logger.js";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
@@ -7,6 +8,21 @@ import {
 } from "../../utils/processTree.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import type { StartSessionOptions } from "./types.js";
+
+export async function availableLoopbackPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+  if (!address || typeof address === "string")
+    throw new Error("OpenCode loopback port is unavailable");
+  return address.port;
+}
 
 /**
  * Start `opencode serve` on `port`; stop it with `stopProcessTree`. A password
