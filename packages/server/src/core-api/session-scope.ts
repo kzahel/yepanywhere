@@ -36,7 +36,7 @@ export const sessionScopeSchema = z.object({
       complete: z
         .boolean()
         .describe(
-          "False while the file is not there yet or is behind the transcript, which updatedAt then dates. Ask again: the writing goes on.",
+          "False while the file is missing or behind the transcript. updatedAt dates the copy. Retry while it refreshes, or read the native transcript if available.",
         ),
       skippedRecords: z
         .boolean()
