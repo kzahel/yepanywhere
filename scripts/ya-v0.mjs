@@ -28,6 +28,8 @@ export const EXIT_BLOCKED_ON_REQUEST = 14;
 
 const MAX_WAIT_POLL_MS = 4_000;
 const STARTUP_RETRY_MS = 250;
+/** How long a follow outlasts failing reads after a good one. */
+const UNAVAILABLE_RETRY_MS = 120_000;
 
 export class CliError extends Error {
   constructor(code, message, exitCode = EXIT_NOT_FOUND_OR_DENIED, details) {
@@ -507,6 +509,8 @@ async function followSessionTurn(
   const deadline =
     timeoutSec > 0 ? startedAt + timeoutSec * 1000 : Number.POSITIVE_INFINITY;
   const startupRetryDeadline = allowStartupRetry ? startedAt + 15_000 : 0;
+  // A read that missed its deadline on a busy host says nothing of the turn.
+  let unavailableSince = null;
   let cursor = afterCursor || undefined;
   let sawActivityChange = !requireChange;
   let lastConv = null;
@@ -535,11 +539,14 @@ async function followSessionTurn(
     });
 
     const errCode = res.data?.error?.code;
+    if (res.status === 503) unavailableSince ??= Date.now();
     if (
       (res.status === 409 && errCode === "session_not_ready") ||
       (res.status === 503 &&
         errCode === "conversation_unavailable" &&
-        Date.now() < startupRetryDeadline)
+        (Date.now() < startupRetryDeadline ||
+          (lastConv !== null &&
+            Date.now() - unavailableSince < UNAVAILABLE_RETRY_MS)))
     ) {
       await sleep(
         Math.min(STARTUP_RETRY_MS, Math.max(50, deadline - Date.now())),
@@ -554,6 +561,7 @@ async function followSessionTurn(
       );
     }
 
+    unavailableSince = null;
     const payload = res.data;
     if (payload.cursor) cursor = payload.cursor;
     const conv = payload.conversation;
@@ -814,7 +822,8 @@ Commands:
         --idempotency-key <key>, --detach, --wait-timeout <s> (default: 1800),
         --no-block-exit.
   send <sessionId> [options]
-      Queue a follow-up prompt (from --prompt or stdin) or --compact.
+      Queue a follow-up prompt (from --prompt or stdin) or --compact. A
+      prompt without --idempotency-key resumes a session that is not running.
       Options: --compact, --instructions <text>, --idempotency-key <key>,
         --detach, --wait-timeout <s> (default: 1800), --no-block-exit.
   follow <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
@@ -1149,11 +1158,24 @@ export async function runCli(argv, env = process.env) {
               flags.prompt !== undefined ? flags.prompt : await readStdinText(),
           };
       const idempotencyKey = flags["idempotency-key"] || randomUUID();
-      const initialReceipt = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/inputs`,
-        headers: { "Idempotency-Key": idempotencyKey },
-        body,
+      const post = (operation, content) =>
+        apiJson(conn, {
+          method: "POST",
+          pathname: `${base}/sessions/${encode(sessionId)}/${operation}`,
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: content,
+        });
+      const initialReceipt = await post("inputs", body).catch((error) => {
+        // Nothing was accepted: the session has no process, so its next
+        // prompt goes with starting one. The caller's own key names one
+        // operation, and a retry under two could send the prompt twice.
+        if (
+          error?.code === "session_not_running" &&
+          body.type === "prompt" &&
+          !flags["idempotency-key"]
+        )
+          return post("resume", { prompt: body.text });
+        throw error;
       });
       const waitTimeout =
         flags["wait-timeout"] !== undefined
@@ -1280,6 +1302,13 @@ export async function runCli(argv, env = process.env) {
           pathname: `${base}/sessions`,
           query: { boss: "caller", limit: 100, cursor },
         });
+        if (data.catalog?.complete === false) {
+          throw new CliError(
+            "catalog_not_ready",
+            "The server is still reading its sessions, so this list could be incomplete; try again shortly",
+            EXIT_TRANSPORT_FAILURE,
+          );
+        }
         for (const item of data.items ?? []) {
           emit(
             item,

@@ -387,6 +387,120 @@ test("follow exits 14 on pending request and 13 on observer timeout", async () =
   }
 });
 
+test("roster does not pass an unfinished list off as the whole one", async () => {
+  const server = createMockServer(({ res, url }) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify(
+        url.pathname.endsWith("/capabilities")
+          ? { sessionBossFilter: true }
+          : { items: [], nextCursor: null, catalog: { complete: false } },
+      ),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const roster = await runCliProc(["roster"], {
+      env: { AGENT_SERVER_URL: `http://127.0.0.1:${server.address().port}` },
+    });
+    assert.equal(roster.status, EXIT_TRANSPORT_FAILURE);
+    assert.match(roster.stdout + roster.stderr, /still reading its sessions/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("send resumes a session that is not running, unless the caller's key names the input", async () => {
+  const posts = [];
+  const server = createMockServer(({ req, res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    posts.push([url.pathname.split("/").at(-1), body]);
+    if (url.pathname.endsWith("/inputs")) {
+      res.statusCode = 409;
+      res.end(JSON.stringify({ error: { code: "session_not_running" } }));
+      return;
+    }
+    assert.match(req.headers["idempotency-key"], /.{8}/);
+    res.end(
+      JSON.stringify({
+        id: "receipt-1",
+        kind: "resumeSession",
+        state: "accepted",
+        sessionId: "s1",
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const env = { AGENT_SERVER_URL: `http://127.0.0.1:${server.address().port}` };
+  try {
+    const sent = await runCliProc(["send", "s1", "--detach"], {
+      env,
+      input: "go on",
+    });
+    assert.equal(sent.status, EXIT_SUCCESS, sent.stderr);
+    assert.deepEqual(posts, [
+      ["inputs", { type: "prompt", text: "go on" }],
+      ["resume", { prompt: "go on" }],
+    ]);
+    posts.length = 0;
+    const keyed = await runCliProc(
+      ["send", "s1", "--detach", "--idempotency-key", "mine-1234"],
+      { env, input: "go on" },
+    );
+    assert.equal(keyed.status, EXIT_TRANSPORT_FAILURE);
+    assert.deepEqual(
+      posts.map(([operation]) => operation),
+      ["inputs"],
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("follow outlasts a read that failed after a good one", async () => {
+  let reads = 0;
+  const server = createMockServer(({ res }) => {
+    res.setHeader("Content-Type", "application/json");
+    reads++;
+    if (reads === 2) {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: { code: "conversation_unavailable" } }));
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        cursor: `c1.${String(reads).repeat(64)}`,
+        changed: true,
+        reset: false,
+        conversation: {
+          sessionId: "s1",
+          revision: String(reads).repeat(64),
+          activity: reads === 1 ? "working" : "idle",
+          messages: [
+            {
+              id: "a1",
+              role: "agent",
+              state: reads === 1 ? "growing" : "complete",
+              parts: [{ type: "text", text: "done" }],
+            },
+          ],
+          pendingRequests: [],
+        },
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const followed = await runCliProc(["follow", "s1", "--timeout", "20"], {
+      env: { AGENT_SERVER_URL: `http://127.0.0.1:${server.address().port}` },
+    });
+    assert.equal(followed.status, EXIT_SUCCESS, followed.stderr);
+    assert.equal(reads, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("usage reports every provider's limits and flags windows that already reset", async () => {
   const { server, requests } = createUsageServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

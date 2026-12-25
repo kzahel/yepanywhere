@@ -108,7 +108,8 @@ returned predicates/directions or consult the generated query schema.
   order. It needs the boss's own launch credential, but not management; any
   other caller gets `403 forbidden`. Require `sessionBossFilter === true` from
   `capabilities` first, because older targets ignore the parameter and return
-  every session. `ya-v0 roster` does this.
+  every session. `ya-v0 roster` does this, and fails while the catalog is
+  incomplete rather than list too few.
 - Session detail and every session-scoped read or command find an established
   session through the catalog's native-id index. For a miss or inaccessible
   id, the retained query owner's catalog and withheld-conflict status decide
