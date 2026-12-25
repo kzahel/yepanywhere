@@ -294,6 +294,24 @@ function formatConversationText(conv) {
   return lines.join("\n");
 }
 
+function formatScopeText(scope) {
+  const cut = (excerpt) => `${excerpt.text}${excerpt.truncated ? " […]" : ""}`;
+  return [
+    `session=${scope.sessionId} provider=${scope.provider} state=${scope.state} complete=${scope.complete} omitted=${scope.omittedUserMessages}`,
+    `title: ${scope.title ?? "-"}`,
+    ...(scope.transcript?.path ? [`transcript: ${scope.transcript.path}`] : []),
+    ...scope.userMessages.map(
+      (message) => `[user ${message.createdAt ?? "-"}] ${cut(message)}`,
+    ),
+    ...(scope.compactionSummary
+      ? [`[compaction summary] ${cut(scope.compactionSummary)}`]
+      : []),
+    ...(scope.latestAgentMessage
+      ? [`[latest reply] ${cut(scope.latestAgentMessage)}`]
+      : []),
+  ].join("\n");
+}
+
 function lastAgentMessage(conv) {
   const msgs = conv?.messages ?? [];
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -672,6 +690,7 @@ export function parseArgs(argv) {
     "timeout",
     "after",
     "tail-compactions",
+    "max-chars",
     "instructions",
   ]);
   const boolFlags = new Set([
@@ -783,9 +802,11 @@ Commands:
       Claude and Codex are read now; Antigravity shows YA's last reading only.
   sessions [--project <id>] [--cwd <path>] [--api-client <name>] [--limit N]
       List sessions.
-  new --provider <codex|claude|antigravity> [options]
+  new [--provider <id>] [--model <id|short name>] [options]
       Create a native session. Prompt from --prompt <text> or stdin.
-      Options: --project <id> | --cwd <path>, --model <id>, --thinking <lvl>,
+      Without --provider the model picks it (opus, sol, or a saved short name);
+      without either, the server's saved New Session defaults apply.
+      Options: --project <id> | --cwd <path>, --thinking <lvl>,
         --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>,
         --routing <direct>, --service-tier <id>, --api-client <name>,
         --boot-none | --boot-text <str> | --boot-file <abs-path>,
@@ -799,6 +820,9 @@ Commands:
       Follow conversation updates until idle, blocked (exit 14), or timeout (exit 13).
   read <sessionId> [--limit N] [--tail-compactions N]
       Read current compact conversation snapshot.
+  scope <sessionId> [--max-chars N]
+      What a session was asked to do: all its user messages, latest compaction
+      summary, latest reply and transcript path.
   receipt <receiptId> [--follow] [--timeout <s>]
       Read or follow an operation receipt.
   requests <sessionId>
@@ -986,13 +1010,6 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "new": {
-      if (!flags.provider) {
-        throw new CliError(
-          "missing_provider",
-          "--provider is required",
-          EXIT_USAGE,
-        );
-      }
       const bootChoices = [
         Boolean(flags["boot-none"]),
         flags["boot-text"] !== undefined,
@@ -1014,7 +1031,7 @@ export async function runCli(argv, env = process.env) {
 
       const body = {
         projectId,
-        provider: flags.provider,
+        ...(flags.provider ? { provider: flags.provider } : {}),
         prompt,
         ...(flags.model ? { model: flags.model } : {}),
         ...(flags.thinking ? { thinking: flags.thinking } : {}),
@@ -1068,7 +1085,8 @@ export async function runCli(argv, env = process.env) {
         receiptId: settled.id,
         idempotencyKey,
         projectId: settled.projectId,
-        provider: flags.provider,
+        provider: settled.launch?.provider ?? flags.provider,
+        ...(settled.launch ? { launch: settled.launch } : {}),
       };
       emit(
         acceptedRecord,
@@ -1217,6 +1235,27 @@ export async function runCli(argv, env = process.env) {
         },
       });
       emit(conv, formatConversationText(conv));
+      return EXIT_SUCCESS;
+    }
+
+    case "scope": {
+      const sessionId = positionals[1];
+      if (!sessionId) {
+        throw new CliError(
+          "missing_session_id",
+          "Usage: ya-v0 scope <sessionId>",
+          EXIT_USAGE,
+        );
+      }
+      const scope = await apiJson(conn, {
+        pathname: `${base}/sessions/${encode(sessionId)}/scope`,
+        query: {
+          maxChars: flags["max-chars"]
+            ? parseNumber(flags["max-chars"], "--max-chars", { min: 1 })
+            : undefined,
+        },
+      });
+      emit(scope, formatScopeText(scope));
       return EXIT_SUCCESS;
     }
 
