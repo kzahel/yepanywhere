@@ -11,7 +11,7 @@ import {
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { z } from "zod";
-import type { GlobalSessionsDeps } from "./global-sessions.js";
+import type { GlobalSessionsDeps } from "./global-sessions-deps.js";
 import { BoundedAdmission } from "../lib/boundedAdmission.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getLogger } from "../logging/logger.js";

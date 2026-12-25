@@ -1,22 +1,9 @@
-import type {
-  GlobalSessionItem,
-  GlobalSessionsDeps,
-} from "./global-sessions.js";
+import type { GlobalSessionItem } from "../services/global-session-types.js";
+import type { RetainedItemsDeps } from "./global-sessions-deps.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 export { compareProjectOptions } from "./retained-session-item.js";
-
-export type RetainedItemsDeps = Pick<
-  GlobalSessionsDeps,
-  | "signal"
-  | "sessionMetadataService"
-  | "supervisor"
-  | "externalTracker"
-  | "notificationService"
-  | "sessionAutoArchiveDays"
-  | "projectDisplayName"
-  | "providerChildRelationships"
->;
+export type { RetainedItemsDeps } from "./global-sessions-deps.js";
 
 /** Complete internal projection through the same SQL owner as paged routes. */
 export function readRetainedSessionItems(

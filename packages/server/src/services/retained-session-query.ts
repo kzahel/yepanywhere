@@ -41,9 +41,9 @@ import {
   compareProjectOptions,
   retainedNativeItem,
 } from "../routes/retained-session-item.js";
-import type { RetainedItemsDeps } from "../routes/retained-session-collections.js";
+import type { RetainedItemsDeps } from "../routes/global-sessions-deps.js";
 import { getActiveSessionIndexOptions } from "../routes/session-list-options.js";
-import type { GlobalSessionItem } from "../routes/global-sessions.js";
+import type { GlobalSessionItem } from "./global-session-types.js";
 import {
   inboxModelConfig,
   type InboxModelConfig,

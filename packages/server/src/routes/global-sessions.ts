@@ -5,7 +5,6 @@ import {
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import { isNamedSidebarSession } from "../services/sidebar-named-section.js";
 import { mergeCreationGlobalItems } from "./creation-session-collections.js";
-import type { ProviderChildRelationshipService } from "../sessions/ProviderChildRelationshipService.js";
 import { creationCollectionRows } from "../sessions/session-creation-view.js";
 /**
  * Global sessions route - returns all sessions across all projects.
@@ -14,24 +13,16 @@ import { creationCollectionRows } from "../sessions/session-creation-view.js";
  * this returns a flat list suitable for navigation/sidebar use.
  */
 
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import {
   isUrlProjectId,
   isYaSessionId,
   fromUrlProjectId,
   ALL_PROVIDERS,
-  type NativeSessionFamily,
-  type ProviderChildSessionSummary,
-  type ProviderName,
-  type NonHumanUserTurn,
-  type SessionCreationProvenance,
-  type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type { RetainedSessionCollectionState } from "@yep-anywhere/shared";
-import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import { compareProjectOptions } from "./retained-session-collections.js";
 import { measureRetainedQuery } from "../services/session-list-phases.js";
 import {
@@ -39,17 +30,8 @@ import {
   sessionListTiming,
 } from "./session-list-timing.js";
 import { createSessionContentSearchRoutes } from "./session-content-search.js";
-import type { SessionIndexService } from "../indexes/index.js";
 import type { SessionIndexListOptions } from "../indexes/types.js";
-import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import type { NotificationService } from "../notifications/index.js";
-import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import {
-  isDetachedProjectPath,
-  type ProjectDisplayNameResolver,
-} from "../projects/paths.js";
-import type { ProjectScanner } from "../projects/scanner.js";
-import type { CodexSessionReader } from "../sessions/codex-reader.js";
+import { isDetachedProjectPath } from "../projects/paths.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
 import { withRowChildStatuses } from "../sessions/provider-child-status.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
@@ -59,25 +41,14 @@ import {
 } from "../sessions/created-session-parent-read.js";
 import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
-import type { GrokSessionReader } from "../sessions/grok-reader.js";
-import type { PiSessionReader } from "../sessions/pi-reader.js";
-import type { ISessionReader } from "../sessions/types.js";
 import {
   applyRecapOverlayToSummary,
   getEffectiveProviderUpdatedAt,
   hasUnreadProviderContent,
 } from "../sessions/recap-overlays.js";
 import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
-import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
-import type {
-  AgentActivity,
-  PendingInputType,
-  Project,
-  SessionOwnership,
-  SessionSummary,
-} from "../supervisor/types.js";
-import type { BusEvent, EventBus } from "../watcher/index.js";
+import type { Project, SessionSummary } from "../supervisor/types.js";
+import type { BusEvent } from "../watcher/index.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { SessionCollectionGeneration } from "../sessions/sessionCollectionGeneration.js";
 import { buildProviderProjectCatalog } from "./provider-catalog.js";
@@ -85,110 +56,14 @@ import {
   getActiveSessionIndexOptions,
   isSessionAutoArchived,
 } from "./session-list-options.js";
-import type { ClearloopBadgeResolver } from "../services/ClearloopService.js";
+import type {
+  GlobalSessionItem,
+  GlobalSessionStats,
+} from "../services/global-session-types.js";
+import type { GlobalSessionsDeps } from "./global-sessions-deps.js";
 
-export interface GlobalSessionsDeps {
-  providerChildRelationships?: ProviderChildRelationshipService;
-  signal?: AbortSignal;
-  retainedCollections?: RetainedSessionCollections;
-  scanner: ProjectScanner;
-  readerFactory: (project: Project) => ISessionReader;
-  supervisor?: Supervisor;
-  externalTracker?: ExternalSessionTracker;
-  notificationService?: NotificationService;
-  sessionIndexService?: SessionIndexService;
-  sessionMetadataService?: SessionMetadataService;
-  getClearloopBadge?: ClearloopBadgeResolver;
-  /** Codex scanner for checking if a project has Codex sessions */
-  codexScanner?: CodexSessionScanner;
-  /** Codex sessions directory (defaults to ~/.codex/sessions) */
-  codexSessionsDir?: string;
-  /** Optional shared Codex reader factory for cross-provider session lookups */
-  codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  /** Grok sessions directory (defaults to ~/.grok/sessions) */
-  grokSessionsDir?: string;
-  grokReaderFactory?: (projectPath: string) => GrokSessionReader;
-  /** pi sessions directory (defaults to ~/.pi/agent/sessions) */
-  piSessionsDir?: string;
-  piReaderFactory?: (projectPath: string) => PiSessionReader;
-  /** Event bus for cache invalidation */
-  eventBus?: EventBus;
-  /** Sessions older than this many days are hidden from default scans. 0 disables. */
-  sessionAutoArchiveDays?: number;
-  /** Names a retained row's project; defaults to the path's name. */
-  projectDisplayName?: ProjectDisplayNameResolver;
-}
-
-export interface GlobalSessionItem {
-  // From cache (cheap)
-  id: string;
-  nativeSessionId?: string;
-  nativeSessionFamily?: NativeSessionFamily;
-  title?: string | null;
-  fullTitle?: string | null;
-  createdAt?: string;
-  updatedAt: string;
-  messageCount?: number;
-  provider: ProviderName;
-  /** Last active model for this session (from JSONL), for list/badge display. */
-  model?: string;
-  // Project context
-  projectId: string;
-  projectName: string;
-  // Enrichment (all in-memory, cheap)
-  ownership: SessionOwnership;
-  pendingInputType?: PendingInputType;
-  activity?: AgentActivity;
-  hasUnread?: boolean;
-  customTitle?: string;
-  isArchived?: boolean;
-  isStarred?: boolean;
-  /** User-named sidebar category; absent when the session has none. */
-  sidebarCategory?: string;
-  /** Limited user who started the session; absent means the superuser. */
-  createdByUser?: string;
-  /** API program that created the session (topics/session-boot-instructions.md). */
-  apiClient?: string;
-  /** Iterations a running `/clearloop` still has to do; absent when none runs. */
-  clearloop?: SessionClearloopBadge;
-  /** True when an explicit manual termination disabled automatic resume. */
-  autoResumeDisabled?: boolean;
-  /** Interactive Mother session for a YA-owned `/btw` aside. */
-  parentSessionId?: string;
-  parentSessionKind?: "btw-aside";
-  /** Source session whose provider transcript was cloned or forked. */
-  forkedFromSessionId?: string;
-  /** Unique local `created_session` creator; operator-only, see AppSessionSummary. */
-  createdBySessionId?: string;
-  creationProvenance?: SessionCreationProvenance;
-  labels?: string[];
-  inboxVisibility?: SessionInboxVisibility;
-  creation?: SessionSummary["creation"];
-  /** Initial prompt text accepted by YA for new-session recovery/copy. */
-  initialPrompt?: string;
-  /** SSH host alias for remote execution (undefined = local) */
-  executor?: string;
-  /** Capped excerpt of the most recent visible agent turn or provider recap. */
-  lastAgentText?: string;
-  /** When someone last wrote into this session; agent work never advances it. */
-  lastHumanTurnAt?: string;
-  asyncQuestions?: SessionSummary["asyncQuestions"];
-  nonHumanUserTurn?: NonHumanUserTurn | null;
-  /** Provider-launched child work nested under this parent. Absent when none. */
-  providerChildren?: ProviderChildSessionSummary[];
-}
-
-/** Stats about all sessions (computed during full scan) */
-export interface GlobalSessionStats {
-  totalCount: number;
-  unreadCount: number;
-  starredCount: number;
-  archivedCount: number;
-  /** Counts per provider (non-archived only) */
-  providerCounts: Partial<Record<ProviderName, number>>;
-  /** Counts per executor host (non-archived only, "local" key for sessions without executor) */
-  executorCounts: Record<string, number>;
-}
+export type { GlobalSessionItem } from "../services/global-session-types.js";
+export type { GlobalSessionsDeps } from "./global-sessions-deps.js";
 
 /** Minimal project info for filter dropdowns */
 interface ProjectOption {

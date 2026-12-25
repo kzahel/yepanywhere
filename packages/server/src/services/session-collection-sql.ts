@@ -12,7 +12,7 @@ import { isNamedSidebarSession } from "./sidebar-named-section.js";
 import type {
   GlobalSessionItem,
   GlobalSessionStats,
-} from "../routes/global-sessions.js";
+} from "./global-session-types.js";
 import type {
   SqliteDatabase,
   SqliteCachedStatement,

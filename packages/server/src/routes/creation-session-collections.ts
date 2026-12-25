@@ -10,7 +10,7 @@ import {
   creationCollectionRows,
   creationSessionSummary,
 } from "../sessions/session-creation-view.js";
-import type { GlobalSessionItem } from "./global-sessions.js";
+import type { GlobalSessionItem } from "../services/global-session-types.js";
 import {
   getActiveSessionIndexOptions,
   isSessionAutoArchived,
