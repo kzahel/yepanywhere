@@ -4,9 +4,10 @@ import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
   PUBLIC_SHARE_SESSION_DECOMPRESSED_MAX_BYTES,
+  type PublicSessionShareMetadata,
+  type PublicSessionShareMode,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
-import type { PublicShareRecord } from "./PublicShareService.js";
 import { enforceOwnerOnlyPathPermissionsStrict } from "../utils/filePermissions.js";
 
 export interface LegacySessionBody {
@@ -20,20 +21,22 @@ interface LegacyViewerSnapshot {
   body: LegacySessionBody;
 }
 
-export interface LegacyPublicShareRecord
-  extends Omit<
-    PublicShareRecord,
-    | "version"
-    | "shareId"
-    | "shareStateId"
-    | "initialPrompt"
-    | "revisionId"
-    | "linkedFileMode"
-    | "snapshotBytes"
-    | "viewerSnapshots"
-  > {
+/**
+ * A version 1 grant as `public-shares.json` stored it, with each inline session
+ * body streamed out to a file. The format is frozen, so it is spelled out here
+ * instead of being derived from the current grant.
+ */
+export interface LegacyPublicShareRecord {
   version: 1;
+  secretHash: string;
+  mode: PublicSessionShareMode;
+  title: string | null;
+  createdAt: string;
+  updatedAt: string;
+  capturedAt?: string;
+  source: PublicSessionShareMetadata["source"];
   frozenSession?: LegacySessionBody;
+  disconnectedViewerIds?: string[];
   viewerSnapshots?: Record<string, LegacyViewerSnapshot>;
 }
 
