@@ -104,6 +104,11 @@ export const docsNavigation: DocsNavSection[] = [
           "Start, resume, steer, queue, and supervise agent sessions.",
       },
       {
+        path: "/docs/project-boss",
+        title: "Project boss",
+        description: "Coordinate workers and decide when to put sessions away.",
+      },
+      {
         path: "/docs/project-queue",
         title: "Project Queue",
         description:

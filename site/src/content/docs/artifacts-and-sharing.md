@@ -80,6 +80,23 @@ From a session's **Share** action you can create a read-only link:
 A session can have several links; each is revoked independently. Source
 Control is never exposed through a share.
 
+### Include delegated work
+
+A link starts with just the session you're sharing. When sharing a
+[project boss](/docs/project-boss), use **Include workers** to choose up
+to 32 workers. The selection stays fixed. Removing a worker from the boss
+later leaves its shared history accessible until you revoke the link.
+
+**Include subagents** also shares nested subagents of the main session
+and selected workers, including future subagents while live. A link can
+show up to 256 subagents. If the full set can't be captured, freezing
+fails and the link stays live.
+
+Viewers switch transcripts under **Delegated work**. Check each included
+session's history, tool output and linked files before sharing. A worker
+can disclose information the boss never mentioned. Even a link to the
+boss alone can show details the boss quoted.
+
 ### File links
 
 From the File Viewer you can share a single project file. A file link serves

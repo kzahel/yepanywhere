@@ -1,0 +1,67 @@
+---
+title: Project boss
+description: Coordinate sessions from one conversation, see who is working, and put finished sessions away without losing their history.
+---
+
+Use a project boss when you want one place to ask “What still needs me?”
+while keeping each worker's conversation open for direct follow-up.
+
+## Set up a boss
+
+1. In the session that will coordinate the work, open the session menu and
+   choose **Make project boss**. You can also start a session with `/boss`.
+2. Expand **Boss of** above the composer and choose **Add session…**.
+   Select the sessions to coordinate. **Pending** means the boss hasn't
+   read about that worker yet.
+3. Ask the boss to summarize progress or give a worker its next task.
+   Sessions the boss creates on this server join its roster automatically.
+   Starting and messaging sessions requires [Agent API access](/docs/multi-server-and-agent-api).
+   Making a session boss grants no additional permissions.
+
+## Read the roster
+
+| Status | What it means |
+| --- | --- |
+| Active | The worker is running, doing background work or waiting for input. |
+| Idle | The worker is available for another task. It can also be waiting for a scheduled event. |
+| Done | Someone explicitly put the session away with **Terminate** or `/done`. Expand **Done** to see these workers. |
+
+For example, a worker that reports `[YA-DONE scope=all]` after fixing a bug
+becomes **idle** when its turn ends. You can ask it to check a related bug.
+An idle timeout also leaves it in the idle group.
+
+Use the arrow beside a worker to open it in another tab. The **…** menu
+lets you rename it, remove it from the roster, or terminate its running
+process. With local session commands enabled, `/done` in the worker's
+composer also stops its process and keeps it on the roster. The separate
+`/terminate` command archives it and removes it from the roster.
+Sending a new prompt
+yourself or through the boss reopens the session. Simply viewing it leaves
+it in Done.
+
+**Remove from boss** leaves the worker running independently.
+**Stop being boss** ends coordination for the project.
+
+## Control when the boss gets updates
+
+Your next message carries pending updates in a folded note. Expand the note
+to see what the boss received. A single task or step report shows the
+worker's name and status. Select it to read the summary.
+
+If you don't write, automatic updates can cost a model turn. By default
+Yep Anywhere groups them according to how soon they need attention.
+
+- New workers are announced together after 20 seconds without another addition.
+- Unanswered approvals and blocking questions wait five minutes.
+- A worker's `[YA-DONE scope=all]` task report normally wakes an idle boss
+  after five seconds.
+- Intermediate steps, ordinary turn reports, removals and changes to Done
+  are batched for up to 30 minutes.
+
+In **Settings → Agent Context → Project boss**, adjust the waits for
+questions and ordinary news. For ordinary news, Yep Anywhere can send
+the batch about 30 seconds before the boss's estimated prompt cache expires.
+This only happens when the boss is idle and has news to read. Cache hits
+aren't guaranteed. Choose **Never** for ordinary news to disable both its
+timer and this early delivery. Pending news can still accompany your next
+message or another update.

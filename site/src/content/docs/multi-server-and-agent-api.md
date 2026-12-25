@@ -156,6 +156,17 @@ Yep Anywhere includes `ya-v0.mjs` (in `scripts/` in the source repository, in
 `send`, and more). It uses the same environment variables and never guesses a
 port.
 
+With session management access, use `ya-v0 new --title "Parser tests"`
+when starting a worker, or `ya-v0 title ID "Parser tests"` to rename one.
+`ya-v0 title ID --clear` restores its underlying title. Check
+`hasCustomTitle` before renaming. A generated or provider-chosen title can
+already be meaningful.
+
+`ya-v0 read ID` returns a bounded conversation snapshot. For longer
+sessions, `ya-v0 scope ID` refreshes the readable conversation file where
+available and returns its path. Check `complete` before treating the file
+as the full conversation.
+
 A session routed through the [Agent Auth Router](/docs/agent-auth-router)
 passes its routing on only when it creates a session for the **same
 provider on the same server** without naming its own routing. The new session
@@ -168,9 +179,10 @@ Sessions created on a paired server use that server's own routing selection.
 ## Limits
 
 - `/v0` is alpha and has no compatibility promise.
-- Created sessions are independent: there is no automatic result delivery,
-  parent wakeup, cancellation propagation, or repository transfer. Agents
-  decide how to arrange and collect work.
+- Created sessions run independently. A [project boss](/docs/project-boss)
+  can receive automatic updates from workers on its roster. Other callers
+  can use `follow` to wait for progress. Cancellation and repository
+  contents don't propagate automatically.
 - The API is authenticated access, not a shell sandbox; a full-shell agent can
   read its own environment.
 - Peer connections do not chain: a paired server cannot route onward to a

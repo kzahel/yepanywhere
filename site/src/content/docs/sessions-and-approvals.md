@@ -81,6 +81,23 @@ Permission modes are provider-dependent. More permissive modes reduce prompts
 and increase risk; use them only in a project and environment where the agent
 is allowed to make those changes.
 
+## Answer a question
+
+Open **Questions** in the composer toolbar or select a question in the
+sidebar to jump to its answer form. Choose an option or write a reply.
+If the form says a choice sends immediately, selecting it submits your
+answer. Otherwise use **Send reply**.
+
+An asynchronous question lets the agent keep working. A blocking question
+waits for your response. Agents can request these forms with
+`[YA-ASK mode=async]` or `[YA-ASK mode=blocking]` blocks.
+
+**Settings → Toolbar → Question reminders** controls when the count fades
+and when the button moves to the overflow menu. Later user turns, including
+your answers, and composer edits count toward these limits. Agent replies
+and recognized automatic updates don't. Set the slider to zero to hide the
+reminder. You can still answer in the transcript.
+
 ## Steer, queue, and interrupt
 
 - **Steer** sends guidance into a compatible active turn.
@@ -91,6 +108,11 @@ is allowed to make those changes.
 The UI reflects provider differences. A missing steering control does not mean
 the app will silently emulate mid-turn delivery. Queued text is delivered
 verbatim by default.
+
+If you enable queued message batching, a change of sender starts a new
+batch. Your reply stays separate from messages sent by another session.
+For a group of related sessions, a [project boss](/docs/project-boss)
+can collect progress and questions for you.
 
 Use [Project Queue](/docs/project-queue) when work should wait for the entire
 project—not merely the current session—to become quiet.

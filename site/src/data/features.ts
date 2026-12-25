@@ -208,6 +208,16 @@ export const features = [
     ],
   },
   {
+    id: "project-boss",
+    title: "Project boss",
+    summary:
+      "Coordinate workers from one session, see who needs input, and fold away sessions you have finished using.",
+    category: "coordinate",
+    status: "stable",
+    docsPath: "/docs/project-boss",
+    sourceRefs: ["topics/project-boss.md"],
+  },
+  {
     id: "project-queue",
     title: "Project Queue",
     summary:
@@ -412,7 +422,7 @@ export const features = [
     id: "session-sharing",
     title: "Read-only public sharing",
     summary:
-      "Publish deliberate read-only links to a live or frozen session, or to a single project file, and revoke them at any time.",
+      "Share a live or frozen session with selected workers and subagents, or link to a single project file. Revoke access at any time.",
     category: "review",
     status: "experimental",
     docsPath: "/docs/artifacts-and-sharing",
