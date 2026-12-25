@@ -275,14 +275,16 @@ not create a `routes/sessions/` directory or a shared helpers bucket.
 | 1.5b | Done 2026-12-24 as SRR-031 | Mode, process and input route registrar | Move the mode, pending-input, process and input routes into `registerSessionInputRoutes`, called at the old position. | Tier 3 plus `pnpm test:e2e:sdk`. The process `GET` sits between the pending-input and input routes, so it moved with them. |
 | 1.6 | Done 2026-11-06 as SRR-013 | Metadata/notifications routes | Move mark-seen (both verbs), notifications last-seen, debug metadata and the metadata `PUT` (archive/star included) into `session-metadata-routes.ts` as `registerSessionMetadataRoutes`, called at the old position. Builds on SRR-009 (metadata patch parsing). | Revived through doc 053 as SRR-013. Byte-identical block; event-bus emissions and the archive stop boundary unchanged. The session-detail metadata `GET` stays with row 1.2. |
 | 1.7 | Done 2026-07-06 | `routes/settings.ts` parser split | Move settings parsers/discovery helpers out of the route factory. | Moved parser/discovery helpers into `settings-parsers.ts`; route factory still owns endpoints, callbacks, config precedence, and response shapes. |
-| 1.8 | In progress 2026-11-06 | `app.ts` route composition cleanup | `createApp` is one ~4,000-line function that interleaves service construction with route mounting. Keep it as the composition root, but have it call domain `mount*Routes(app, options, deps)` functions and domain service builders in today's order. Each sub-slice below moves one contiguous group. | Do not alter middleware order, auth policy, or hosted-client endpoint selection. Coordinate with doc 054: workstreams slices (WS-004, WS-008, and later) actively mount routes in `app.ts`. Stop condition specific to this file: late-assigned `let` bindings (`artifactServer`, `supervisor`, `pushNotifier`, `retainedCollections`, `conversationSubscriptions`, `apiCommands`, `agentApiController`, `knownProjectsForGrants`) are read from closures; a group that reads one before assignment cannot move as-is. |
+| 1.8 | Done 2026-12-25 | `app.ts` route composition cleanup | `createApp` is one ~4,000-line function that interleaves service construction with route mounting. Keep it as the composition root, but have it call domain `mount*Routes(app, options, deps)` functions and domain service builders in today's order. Each sub-slice below moves one contiguous group. | Retired below 1,500 lines (`4,913 -> 1,290`) and `createApp` complexity <= 50 after slices `1.8a`–`1.8i`. Middleware order, auth policy, hosted-client selection, late-assigned `let` bindings, and tracked timers are preserved. |
 | 1.8a | Done 2026-11-06 | Public-share mounting | Move the public-share loopback loaders and the five public-share route mounts into `routes/public-share-mounting.ts`. | Self-contained: reads only `options` and four already-initialized locals. Mount position preserved. Tier 3 substitute: public-share Playwright specs. |
 | 1.8b | Done 2026-12-24 | Project file and git route mounting | Move the contiguous `/api/projects` file, glossary, git status/browse/revision, file completion/view search, working-tree, file-owner, incoming-commit and projection mounts into one domain mounting module. | Several routers share the `/api/projects` prefix, so their relative order is load-bearing; move the group whole. `createConversationContextRoutes({ supervisor })` sits inside the run and reads `supervisor` after assignment, which is safe at that point. Tier 3: client E2E for file viewer and source control. |
 | 1.8c | Done 2026-12-24 | Session reader factories | Move `readerCache`, `getOrCreateReader`, `readerFactory`, the Codex/Gemini/Grok/Pi reader factories, and `disposeSessionReaders` into a session-reader construction module that returns them. | Medium risk: the LRU reader cache, `sessionReadLifetime` abort, and disposal ordering are shared state. Read `topics/architecture-mandates.md` first. Unlocks 1.8e because the Supervisor options read these factories. |
 | 1.8d | Done 2026-12-24 | Issue and vocabulary services | Move the issue indexer/confirmer/content/status and vocabulary learning construction under `serverSettingsService` into a domain builder returning the services and their disposers. | Late-assigned `let` bindings are reassigned here and read by disposal; return them instead of assigning outer variables. Background refresh timers must keep their idle ownership. |
-| 1.8e | Deferred | Supervisor construction | Move the ~270-line `new Supervisor({...})` options literal into a builder. | High risk: its callbacks close over most of `createApp`. Revisit only after 1.8c and 1.8d shrink what it captures. Tier 3 plus `pnpm test:e2e:sdk`. |
+| 1.8e | Done 2026-12-25 as part of 1.8h | Supervisor construction | Move the `new Supervisor({...})` options literal into `supervisor/supervisor-construction.ts` (`0e8dc3855`). | Completed once `1.8c`, `1.8d`, and `1.8f` shrank its captures; late-assigned bindings are read via explicit getters. |
 | 1.8f | Done 2026-12-25 | Seven service builders | Move transcript discovery, session relationships, summary reads, wake delivery, Project Queue scheduling, catalog conversation subscriptions, and local agent API builders out of `app.ts` (`e8e88bd38`). | Move-only (`app.ts` 3,604 -> 3,136 lines). Preserves all late-assigned `let` ownership in `createApp` via explicit getters/returns; zero cycle growth. |
 | 1.8g | Done 2026-12-25 | Eight route mounting groups | Move artifact delivery, server administration, session control, process, peer, source review, settings, and client channel route mounting out of `app.ts` into `routes/*-mounting.ts` (`f674e620e`). | Move-only (`app.ts` 3,136 -> 2,284 lines; `-46` complexity points). Verified byte-identical ordered middleware/route registration across 3 configurations (376 / 385 / 598 entries), `pnpm test:e2e:sdk`, and full client Playwright E2E. |
+| 1.8h | Done 2026-12-25 | Supervisor assembly, options, and access builders | Move `AppOptions`, provider runtime settings, limited-user access, stored session files, Rendez services, `Supervisor` construction (1.8e), safe-restart wiring, and session notifiers out of `app.ts` (`0e8dc3855`). | Move-only (`app.ts` 2,284 -> 1,475 lines). Verified identical ordered middleware/route/listener/timer dumps across 5 `createApp` configurations; draft cleanup timer stays in `app.ts`. |
+| 1.8i | Done 2026-12-25 | Four account and project mount groups | Move limited-user, project-template, account-access, and codex-update route mounting out of `app.ts` into `routes/*-mounting.ts` (`bf009dbcb`). | Move-only (`app.ts` 1,475 -> 1,290 lines, retired; `createApp` complexity 76 -> <= 50). Verified with `pnpm test:e2e:sdk`, full server suite, and zero cycle growth. |
 | 1.9 | Done 2026-12-24 | `routes/ws-relay-handlers.ts` relay domains | The file joins three relay domains (uploads, streamed responses, subscriptions) to message dispatch, HTTP-over-relay requests and the encrypted send path. Move the three domains out in the sub-slices below; the rest stays. | Tripwire matrix: transport row. Doc 057 is complete, so no transport series is in flight. Framing, acknowledgement windows, deadlines and error strings are frozen. Tier 2 plus the full relay and transport test files. |
 | 1.9a | Done 2026-12-24 | Connection types and uploads | Move the per-connection state and send types into `ws-relay-connection-state.ts`, and the upload messages into `ws-relay-uploads.ts`. | The types come first so that no extracted module, and no existing `ws-*` module, imports the hub. |
 | 1.9b | Done 2026-12-24 | Connection lifecycle and streamed responses | Move connection creation and cleanup into `ws-relay-connection-lifecycle.ts`, and the streamed response body with its acknowledgement window into `ws-relay-response-stream.ts`. | A stream whose receipt deadline passes cleans up its connection, and connection cleanup cancels its streams. `cancelResponseStream` therefore sits with the cleanup, so the stream module imports the lifecycle module and not the reverse. |
@@ -362,6 +364,9 @@ and props stable.
 | 2.61 | Done 2026-12-24 | `FileViewer.tsx` render regions | Split the component's markup into its header, action row, source text, image, binary card, context menu and nested viewers. | Move-only: seven `FileViewer*.tsx` components; every hook stays where it was. `FileViewer.tsx` 1,779 -> 1,329 lines, which retires it from the oversized-file list; its functions over the complexity limit go from 137 and 79 to one at 84. |
 | 2.62 | Done 2026-12-25 | `AppearanceSettings.tsx` quote/selection and typography sections | Move the quote/selection action rows (`QuoteSelectionActionSettings.tsx`) and typography card (`TypographySettings.tsx`) out of the pane while keeping every hook and header-Undo draft-sync effect in place. | Move-only (`a9ecaeca6`, `848db9952`): `AppearanceSettings.tsx` 1,731 -> 1,122 lines (retired). Verified byte-identical rendered HTML and `localStorage`, CSS module load order, full client unit suite, and 14 Appearance Playwright specs. |
 | 2.63 | Done 2026-12-25 | `GitStatusDiffPreview.tsx` diff source, toolbar, and skipped card | Move diff source request helpers (`gitDiffSource.ts`), toolbar & icons (`GitDiffPaneToolbar.tsx`, `GitDiffToolbarIcons.tsx`), and skipped-preview card (`GitDiffPreviewSkippedState.tsx`) out of the preview pane. | Move-only (`df5948a89`, `4b4345ae8`): `GitStatusDiffPreview.tsx` 1,642 -> 1,260 lines (retired). Verified byte-identical unminified CSS in normal/remote builds, `pnpm i18n:scan`, 225 unit tests, and 17 diff/source-control Playwright specs. |
+| 2.64 | Done 2026-12-25 | `MessageInputToolbar.tsx` per-control hooks and presentation helpers | Move row membership, status presentation, pending indicator, and seven per-control hooks (`useCompactStatusMode`, `useToolbarStatusControl`, `useToolbarThinkingOptions`, `useToolbarSpeechMethod`, `useToolbarBrowserDebugControl`, `useToolbarQuickHide`, `useToolbarLongPress`) out of the toolbar (`5d1c77849`). | `MessageInputToolbar.tsx` 1,921 -> 1,149 lines (retired); view and container complexity `105/124 -> 25/40` (`-129` pts); hook order preserved, zero cycle growth. |
+| 2.65 | Done 2026-12-25 | `NewSessionForm.tsx` project, speech, delivery, and recovery seams | Move project search/chooser/resolver/panel, composer seeding, file intake, full-pane, speech method/delivery, audio memo, delivery/launch controls, and sub-components out of `NewSessionForm.tsx` (`176afb4dc`). | `NewSessionForm.tsx` 2,659 -> 1,177 lines (retired); complexity `187 -> 42` (`-137` pts). Tracked zero-delay timer stays in `NewSessionForm.tsx`; control census totals unchanged; 107 related browser specs pass. |
+| 2.66 | Done 2026-12-25 | `ToolCallRow.tsx` header, disclosure, tooltips, preview, and expanded content | Move header (`ToolRowHeader.tsx`), expanded body (`ToolRowExpandedContent.tsx`), disclosure (`useToolRowDisclosure.ts`), tooltips (`useToolRowTooltips.ts`), command target, preview content, and elapsed/output rules out of `ToolCallRow.tsx` (`2dc77819c`). | `ToolCallRow.tsx` 1,645 -> 755 lines (retired); `ToolCallRowContent` complexity `158 -> 28` (`-108` pts). Tracked focus timer stays in `ToolCallRow.tsx`; streaming header stays one component. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -395,6 +400,7 @@ of their planned slices.
 | 3.19 | Done 2026-12-25 | `SecurityClientService.ts` state, continuity proofs, audit events, and legacy web | Move persisted state validation (`securityClientState.ts`), P-256 continuity proofs (`securityClientContinuityProof.ts`), typed error (`securityClientServiceError.ts`), audit history (`securityClientAuditEvents.ts`), and legacy web projection (`securityClientLegacyWeb.ts`) out of the service. | Move-only (`30e0af40c`, `f46da7086`, `6d47152f1`): `SecurityClientService.ts` 1,748 -> 1,128 lines (retired); zero re-export shims, zero cycle growth. |
 | 3.20 | Done 2026-12-25 | `draftSyncStorage.ts` addresses, payloads, entries, and submission sync | Move draft addresses/payloads/entry rules/status (`draftSyncAddress.ts`, `draftSyncPayload.ts`, `draftSyncEntry.ts`, `draftSyncStatus.ts`) and submission lifecycle base class (`draftSubmissionSync.ts`) out of `draftSyncStorage.ts`. | Move-only (`fbc93134f`, `6ca28bec9`): `draftSyncStorage.ts` 1,694 -> 1,117 lines (retired). Verified ES2022 class-field safety and full draft-sync tests. |
 | 3.21 | Done 2026-12-25 | `server-main.ts` service construction and startup stages | Move the 35-service construction (`server-services.ts`) and 12 self-contained startup stages (`server-listener.ts`, `server-relay-connection.ts`, `speech-startup.ts`, `server-frontend-routes.ts`, etc.) out of `server-main.ts`. | Move-only (`837c631ac`, `b2388263a`): `server-main.ts` 1,719 -> 1,128 lines (retired; `-18` complexity points). Awaited startup chain, signal/shutdown handling, and staging sweep timer stay in `server-main.ts` (`scripts/timer-ownership.json` untouched). |
+| 3.22 | Done 2026-12-25 | `useSession.ts` stream events, pure rules, and lifecycle hooks | Move live stream event/message handlers (`sessionStreamEvents.ts`, `sessionStreamMessage.ts`), seven pure rule modules under `lib/sessionDetail/`, and three hooks (`useAwayRecap.ts`, `useSessionCompacting.ts`, `useSessionStreamActivity.ts`) out of `useSession.ts` (`53b6178ff`). | `useSession.ts` 2,532 -> 1,235 lines (retired); stream handler complexity `255 -> <15` (`-205` pts). Pending-send poll stays in `useSession.ts` (`scripts/timer-ownership.json` untouched); zero cycle growth. |
 
 Phase 3 scope note:
 - Further `useSessionMessages` / `SessionDetailCoordinator` orchestration is
@@ -470,6 +476,7 @@ extracting pure protocol/model/normalization modules with strong fixtures.
 | 4.21 | Done 2026-12-25 | OpenCode reader file storage and export conversion | Move legacy JSON file storage (`opencode-file-storage.ts`), CLI export/session-list conversion (`opencode-export-conversion.ts`), and shared summary fields (`opencode-summary-fields.ts`) out of `sessions/opencode-reader.ts`. | Move-only (`e034705c0`): `opencode-reader.ts` 1,848 -> 1,185 lines (retired); reader keeps caches, `closed` checks, DB summaries, and CLI subprocess ownership. Updated `topics/opencode-backend.md`. |
 | 4.22 | Done 2026-12-25 | `sdk/providers/opencode.ts` event conversion, prompt parts, and runtime state | Move live SSE/part/tool/snapshot conversion (`opencode-event-conversion.ts`), prompt/image extraction (`opencode-prompt-parts.ts`), runtime state (`opencode-runtime-state.ts`), `availableLoopbackPort` (`opencode-process.ts`), and `extractQuestionAnswers` (`opencode-tools.ts`) out of `opencode.ts`. | Move-only (`3623fc2bf`, `205d09ea9`): `opencode.ts` 1,891 -> 1,253 lines (retired). Updated `native-tool-display-corpus.ts` and 3 topic doc pointers. |
 | 4.23 | Done 2026-12-25 | `sdk/providers/grok-acp.ts` model catalog and ACP protocol conversion | Move model catalog (`grok-acp-models.ts`), value guards (`grok-acp-value-guards.ts`), event conversion (`grok-acp-event-conversion.ts`), extension requests (`grok-acp-extension-requests.ts`), approvals (`grok-acp-approvals.ts`), slash commands (`grok-acp-slash-commands.ts`), and prompt text (`grok-acp-prompt-text.ts`) out of `grok-acp.ts`. | Move-only (`b7c5435da`, `6eca5cafe`): `grok-acp.ts` 1,844 -> 1,030 lines (retired). Updated `native-tool-display-corpus.ts`, `topics/provider-refresh.md`, and `gaps/workflow-skill-metadata-activation.md`. |
+| 4.24 | Done 2026-12-25 | `sessions/codex-reader.ts` state-owning collaborators | Move spawn-mapping store (`codex-agent-mapping-store.ts`), native child source (`codex-child-source.ts`), directory enumeration (`codex-session-enumeration.ts`), and parsed-entry cache reader (`codex-entry-reader.ts`) out of `codex-reader.ts` (`d220123e1`). | `codex-reader.ts` 2,560 -> 1,249 lines (retired); public `CodexSessionReader` API preserved; updated `transcript-ingestion.mjs` and backward-compatible `transcript-replay-parity.mjs`. |
 
 ## Phase 5: Load-Bearing Supervisor And Process Files
 
@@ -534,6 +541,51 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Batch 5 Hub Retirements & Complexity Burn-Down — Wave 9 (Landed 2026-12-25)
+
+Six more oversized hubs retired below 1,500 lines (`source-file-size` dropped
+from `21,748` across 13 files to `17,313` across 8 files, `-4,435` net lines
+over 1,500 after concurrent upstream feature additions) alongside a dedicated
+four-slice cognitive-complexity burn-down (`function-complexity` dropped from
+`6,750` across 169 files to `4,369` across 153 files, `-2,381` points /
+`-35.3%`), plus fixes for demo E2E, server/client CI test flakes, and a
+capture-phase `TooltipLayer` keystroke-erasure bug (`e9e5375b3..10fb971c5`).
+Lowered `scripts/quality-ceilings.json` ceilings: `source-file-size` `24,500 ->
+20,000` (`-18.4%`, leaving 2,687 lines / 13.4% headroom) and
+`function-complexity` `7,700 -> 5,200` (`-32.5%`, leaving 831 points / 16.0%
+headroom); `double-casts` remains `10` (1 actual).
+
+- **Complexity burn-down** (`a606e5b0e..bfba8d054`, `-1,791` pts):
+  - `eoy-cx-server-core` (`a606e5b0e..169c32164`, `-360` pts): `CoreApi.dispatch`,
+    `ConversationAcquisition.read`, `conversation-source.ts`.
+  - `eoy-cx-shared` (`1b025bd66..0d388c59c`, `-417` pts): `messageProjection.ts`,
+    `workflowTags.ts`, `gateway-services.ts`, `glossary/markdown.ts`.
+  - `eoy-cx-server-routes` (`b5dacfa13..8c20b3bd6`, `-584` pts): `settings.ts`,
+    `settings-parsers.ts`, `session-detail-routes.ts`, `session-resume-routes.ts`,
+    `session-fork-routes.ts`.
+  - `eoy-cx-client-components` (`86128a95d..bfba8d054`, `-430` pts):
+    `SessionListItem.tsx`, `ComposerTailRows.tsx`, `RenderItemComponent.tsx`,
+    `NewSessionOptionsPanel.tsx`.
+- **Slice 2.64** (`5d1c77849`): `MessageInputToolbar.tsx` 1,921 -> 1,149 lines
+  (`-129` complexity).
+- **Slice 2.65** (`176afb4dc`): `NewSessionForm.tsx` 2,659 -> 1,177 lines
+  (`-137` complexity).
+- **Slice 2.66** (`2dc77819c`): `ToolCallRow.tsx` 1,645 -> 755 lines (`-108`
+  complexity).
+- **Slice 3.22** (`53b6178ff`): `useSession.ts` 2,532 -> 1,235 lines (`-205`
+  complexity).
+- **Slice 4.24** (`d220123e1`): `codex-reader.ts` 2,560 -> 1,249 lines.
+- **Slices 1.8h & 1.8i** (`0e8dc3855`, `bf009dbcb`): `app.ts` 2,284 -> 1,290
+  lines (`-26` complexity, completing row `1.8` including `1.8e`).
+
+Behavior changes:
+- None in the complexity or hub slices. All 13 Wave 9 slices (3 flake/bug fixes
+  + 4 complexity slices + 6 hub retirements) were reviewed independently by
+  `gemini-4-neon` (13/13 approved after addressing 2 caught findings:
+  `transcript-replay-parity.mjs` in `codex-reader` and 28 Biome
+  `useExhaustiveDependencies` errors in `NewSessionForm`), with zero import
+  cycle growth (`server: 5/27`, `client: 5/25`, `shared: 0/0`).
 
 ### Batch 4 Hub Retirements & Double-Cast Burn-Down — Wave 8 (Landed 2026-12-25)
 
