@@ -22,6 +22,8 @@ import type { RelayClientService } from "../services/RelayClientService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import type { PaginationInfo } from "../sessions/pagination.js";
 import type { ProjectBossService } from "../services/ProjectBossService.js";
+import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { deliveredTurnSenderIds } from "../sessions/delivered-turn-senders.js";
 import type { VerifiedSubagents } from "../sessions/verified-subagents.js";
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -43,6 +45,7 @@ export interface PublicShareMountOptions {
   remoteAccessService?: RemoteAccessService;
   relayClientService?: RelayClientService;
   serverSettingsService?: ServerSettingsService;
+  sessionMetadataService?: SessionMetadataService;
 }
 
 /** createApp locals the public-share loaders close over. */
@@ -372,6 +375,10 @@ export function mountPublicShareRoutes(
             `/${encodeURIComponent(nativeId)}?publicShare=1`,
           )
         )?.messages ?? null,
+      getTurnSenders: (sessionId: string) =>
+        options.sessionMetadataService
+          ? deliveredTurnSenderIds(sessionId, options.sessionMetadataService)
+          : new Map(),
       getSessionState: (sessionId: string) =>
         publicShareSessionState(supervisor, externalTracker, sessionId),
       ...(projectBosses

@@ -35,6 +35,7 @@ let subagents: VerifiedSubagent[];
 let subagentRows: Map<string, Message[]>;
 let roster: ProjectBossRoster;
 let subagentsKnown: boolean;
+let turnSenders: Record<string, Array<[string, string]>>;
 let service: PublicShareService;
 let deps: PublicShareRoutesDeps;
 
@@ -107,6 +108,7 @@ async function openService() {
     loadSubagentMessages: async (_project, _parent, id) =>
       structuredClone(subagentRows.get(id) ?? null),
     loadBossRoster: async () => roster,
+    getTurnSenders: (id) => new Map(turnSenders[id]),
     getSessionState: (id) => (id === "worker-1" ? "working" : "idle"),
     fetchProjectFile: async (projectId, file, { projectRoot } = {}) =>
       new Response(
@@ -201,6 +203,7 @@ beforeEach(async () => {
   subagents = [];
   subagentRows = new Map();
   subagentsKnown = true;
+  turnSenders = {};
   session(BOSS, projects.boss, "boss says");
   session("worker-1", projects.one, "first works `docs/notes.md`");
   session("worker-2", projects.two, "second works `docs/notes.md`");
@@ -606,6 +609,74 @@ describe("freezing delegated work", () => {
     );
     expect((await transcript(secret)).status).toBe(404);
     expect(await heldStates()).toBe(0);
+  });
+});
+
+describe("who sent a delivered turn", () => {
+  const turn = (uuid: string) =>
+    ({
+      type: "user",
+      uuid,
+      timestamp: AT,
+      message: { role: "user", content: `sent as ${uuid}` },
+    }) as unknown as AppSession["messages"][number];
+
+  /** Each row's sender, as the title of the transcript it links to. */
+  async function senders(secret: string, title: string) {
+    const list = await members(secret);
+    const titles = new Map([...list].map(([name, { key }]) => [key, name]));
+    const { body } = await transcript(secret, { member: list.get(title)!.key });
+    expect(JSON.stringify(body?.session)).not.toMatch(/worker-3|stranger/);
+    return body!.session.messages.flatMap(({ deliveredBy }) =>
+      deliveredBy ? [titles.get(deliveredBy.memberKey)] : [],
+    );
+  }
+
+  beforeEach(() => {
+    sessions
+      .get(BOSS)!
+      .messages.push(turn("from-1"), turn("from-3"), turn("typed"));
+    sessions.get("worker-1")!.messages.unshift(turn("task"));
+    sessions.get(BOSS)!.messageCount = 4;
+    sessions.get("worker-1")!.messageCount = 2;
+    turnSenders = {
+      [BOSS]: [
+        ["from-1", "worker-1"],
+        ["from-3", "worker-3"],
+      ],
+      "worker-1": [["task", BOSS]],
+    };
+  });
+
+  it.each(["live", "frozen"])(
+    "links a %s handoff and its answer, and no session left out",
+    async (mode) => {
+      const { secret, status } = await create({ mode, ...WORKERS });
+      expect(status).toBe(200);
+      expect(await senders(secret, `Title of ${BOSS}`)).toEqual([
+        "Title of worker-1",
+      ]);
+      expect(await senders(secret, "Title of worker-1")).toEqual([
+        `Title of ${BOSS}`,
+      ]);
+    },
+  );
+
+  it("keeps the links when live links are frozen", async () => {
+    const { secret } = await create(WORKERS);
+    const response = await createPublicShareRoutes(deps).request(
+      `/sessions/${projects.boss}/${BOSS}/freeze-live`,
+      { method: "POST" },
+    );
+    expect(response.status).toBe(200);
+    expect(await senders(secret, `Title of ${BOSS}`)).toEqual([
+      "Title of worker-1",
+    ]);
+  });
+
+  it("says nothing on a link to one session", async () => {
+    const { secret } = await create();
+    expect(await text(secret)).not.toContain("deliveredBy");
   });
 });
 

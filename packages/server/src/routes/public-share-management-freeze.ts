@@ -9,7 +9,10 @@ import {
 } from "../services/PublicShareService.js";
 import type { PublicShareCaptureDeps } from "./public-share-access.js";
 import { captureCompletePublicShare } from "./public-share-capture.js";
-import { withCapturedMembers } from "./public-share-member-capture.js";
+import {
+  publicShareGrantSenderKeys,
+  withCapturedMembers,
+} from "./public-share-member-capture.js";
 import {
   LimitedJsonBodyError,
   readLimitedJsonObject,
@@ -107,6 +110,7 @@ export function createPublicShareManagementFreezeRoutes(
           deps,
           group.source.projectId,
           group.source.sessionId,
+          publicShareGrantSenderKeys(group.records),
         );
         if (!capture) {
           return c.json(

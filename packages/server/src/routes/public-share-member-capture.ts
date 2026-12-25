@@ -3,9 +3,10 @@ import {
   PUBLIC_SHARE_ROOT_MEMBER_KEY,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../logging/logger.js";
-import type {
-  PublicShareFrozenMember,
-  PublicShareWorker,
+import {
+  type PublicShareFrozenMember,
+  publicShareSenderKeys,
+  type PublicShareWorker,
 } from "../services/public-share-members.js";
 import { PublicShareRevisionLimitError } from "../services/PublicShareRevisionRepository.js";
 import {
@@ -68,6 +69,22 @@ async function selectedSubagents(
 }
 
 /**
+ * What a capture of these grants' session may name as a sender. Links frozen
+ * together share that copy, so it can name a worker only one of them opens.
+ */
+export function publicShareGrantSenderKeys(
+  grants: readonly Pick<PublicShareGrant, "source" | "selection">[],
+): Map<string, string> {
+  const root = grants[0]?.source;
+  return root
+    ? publicShareSenderKeys(
+        root,
+        grants.map(({ selection }) => selection),
+      )
+    : new Map();
+}
+
+/**
  * Captures every member that freezing these grants of one session needs, then
  * runs the freeze. The grants must name the same source. Nothing a viewer can
  * open changes unless every capture succeeds, and what no grant took is
@@ -79,6 +96,7 @@ export async function withCapturedMembers<T>(
   freeze: (membersFor: MembersFor) => Promise<T>,
 ): Promise<T> {
   const selected = grants.filter(({ selection }) => selection);
+  const senderKeys = publicShareGrantSenderKeys(selected);
   const captured = new Map<string, PublicShareFrozenMember>();
   const subagentKeys: string[] = [];
   const validators: Array<{ title: string; validate: () => Promise<void> }> =
@@ -130,6 +148,7 @@ export async function withCapturedMembers<T>(
             deps,
             worker.source.projectId,
             worker.source.sessionId,
+            senderKeys,
           ),
         );
     const following = selected.find(

@@ -7,8 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { PublicShareService } from "../../src/services/PublicShareService.js";
+import { workerMemberKey } from "../../src/services/public-share-members.js";
 import type { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { encodeProjectId } from "../../src/supervisor/types.js";
+import { createTestSessionMetadataService } from "../utils/session-metadata-database.js";
 import { createApp } from "../setup/create-app.js";
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 
@@ -46,7 +48,7 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     await writeFile(
       join(native, `${id}.jsonl`),
       line(id, `${id}-u`, "user", "Look into it") +
-        line(id, `${id}-a`, "assistant", text),
+        line(id, `${id}-a`, "assistant", text, { parentUuid: `${id}-u` }),
     );
   };
   const agent = async (parent: string, id: string, text: string) => {
@@ -55,7 +57,10 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     await writeFile(
       `${file}.jsonl`,
       line(parent, `${id}-u`, "user", "Go", extra) +
-        line(parent, `${id}-a`, "assistant", text, extra),
+        line(parent, `${id}-a`, "assistant", text, {
+          ...extra,
+          parentUuid: `${id}-u`,
+        }),
     );
     await writeFile(
       `${file}.meta.json`,
@@ -77,7 +82,18 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     dataDir: join(root, "shares"),
   });
   await publicShareService.initialize();
+  // Another session sent the shared one its request.
+  const sessionMetadataService = createTestSessionMetadataService(
+    join(root, "metadata"),
+  );
+  await sessionMetadataService.initialize();
+  await sessionMetadataService.recordNonHumanUserTurn("shared", {
+    messageId: "shared-u",
+    timestamp: AT,
+    sourceSessionId: "private",
+  });
   const { app } = createApp({
+    sessionMetadataService,
     provider: new ScriptedClaudeProvider(),
     projectsDir,
     publicShareService,
@@ -93,11 +109,16 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     sessionId: "shared",
     provider: "claude" as const,
   };
+  const worker = {
+    key: workerMemberKey({ ...source, sessionId: "private" }),
+    title: "Sender",
+    source: { ...source, sessionId: "private" },
+  };
   const { secret } = await publicShareService.createShare({
     mode: "live",
     title: "Delegated",
     source,
-    selection: { includeSubagents: true },
+    selection: { includeSubagents: true, workers: [worker] },
   });
   const read = (suffix: string, member?: string) =>
     app.request(
@@ -111,8 +132,8 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     return delegation?.members ?? [];
   };
 
-  await expect.poll(async () => (await listed()).length).toBe(2);
-  const [parent, child] = await listed();
+  await expect.poll(async () => (await listed()).length).toBe(3);
+  const [parent, sender, child] = await listed();
   expect(parent).toMatchObject({ key: "root", state: "stopped" });
   expect(child).toMatchObject({
     kind: "subagent",
@@ -121,6 +142,11 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     toolUseId: "call-aone",
   });
   expect(JSON.stringify(child)).not.toContain('"aone"');
+
+  const received = JSON.stringify(await (await read("")).json());
+  expect(sender?.key).toBe(worker.key);
+  expect(received).toContain(`"deliveredBy":{"memberKey":"${worker.key}"}`);
+  expect(received).not.toContain('"private"');
 
   const shown = await read("", child!.key);
   expect(shown.status).toBe(200);

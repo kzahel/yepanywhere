@@ -7,7 +7,11 @@ import {
 } from "../services/PublicShareService.js";
 import type { Message } from "../supervisor/types.js";
 import type { PublicShareLiveSubagent } from "../services/public-share-members.js";
-import type { PublicShareSource } from "../services/PublicShareRevisionRepository.js";
+import {
+  digestStoredSessionProjection,
+  type PublicShareSource,
+} from "../services/PublicShareRevisionRepository.js";
+import { attributeShareSenders } from "../sessions/delivered-turn-senders.js";
 import {
   loadPublicShareSubagent,
   type PublicShareCaptureDeps,
@@ -18,14 +22,35 @@ import {
   extendPublicSharePresentationFromProjectRoot,
 } from "./public-share-project-files.js";
 
-export function captureCompletePublicShare(
+/** `senderKeys` names the sessions the frozen links will also open. */
+export async function captureCompletePublicShare(
   deps: PublicShareCaptureDeps,
   projectId: UrlProjectId,
   sessionId: string,
+  senderKeys?: ReadonlyMap<string, string>,
 ): Promise<PublicShareCapture | null> {
-  return captureSession(deps, projectId, () =>
+  const capture = await captureSession(deps, projectId, () =>
     deps.loadCompleteSession(projectId, sessionId),
   );
+  const senders = senderKeys?.size
+    ? deps.getTurnSenders?.(sessionId)
+    : undefined;
+  if (!capture || !senderKeys || !senders?.size) return capture;
+  // The capture's own validator still compares the session without these.
+  const snapshot = {
+    ...capture.snapshot,
+    messages: attributeShareSenders(
+      capture.snapshot.messages,
+      sessionId,
+      senders,
+      senderKeys,
+    ),
+  };
+  return {
+    ...capture,
+    snapshot,
+    sourceRevision: await digestStoredSessionProjection(snapshot),
+  };
 }
 
 /**

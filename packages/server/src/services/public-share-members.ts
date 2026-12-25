@@ -1,6 +1,7 @@
 import {
   PUBLIC_SHARE_MAX_SUBAGENTS,
   PUBLIC_SHARE_MAX_WORKERS,
+  PUBLIC_SHARE_ROOT_MEMBER_KEY,
   PUBLIC_SHARE_TITLE_MAX_LENGTH,
 } from "@yep-anywhere/shared";
 import { createHash } from "node:crypto";
@@ -60,6 +61,8 @@ export interface PublicShareLiveSubagent extends PublicShareMemberIdentity {
 export interface PublicShareMemberView extends PublicShareGrant {
   member: {
     key: string;
+    /** The session the link was made for. */
+    root: PublicShareSource;
     subagent?: { parent: PublicShareSource; nativeId: string };
   };
 }
@@ -83,6 +86,21 @@ export function subagentMemberKey(
   nativeId: string,
 ): string {
   return memberKey("s", parent.projectId, parent.sessionId, nativeId);
+}
+
+/** The member key of each session these choices let a link name as a sender. */
+export function publicShareSenderKeys(
+  root: PublicShareSource,
+  selections: Iterable<PublicShareSelection | undefined>,
+): Map<string, string> {
+  const keys = new Map<string, string>();
+  for (const selection of selections) {
+    if (!selection) continue;
+    keys.set(root.sessionId, PUBLIC_SHARE_ROOT_MEMBER_KEY);
+    for (const { key, source } of selection.workers ?? [])
+      keys.set(source.sessionId, key);
+  }
+  return keys;
 }
 
 /** The members a frozen link, or this viewer's freeze of a live one, pins. */
@@ -123,6 +141,7 @@ export function publicShareMemberView(
     source: member.source,
     member: {
       key: member.key,
+      root: grant.source,
       ...("nativeId" in member
         ? { subagent: { parent: grant.source, nativeId: member.nativeId } }
         : {}),

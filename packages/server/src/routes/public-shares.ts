@@ -27,9 +27,10 @@ import {
   type PublicShareRecord,
   type PublicShareService,
 } from "../services/PublicShareService.js";
-import type {
-  PublicShareFrozenMember,
-  PublicShareSelection,
+import {
+  type PublicShareFrozenMember,
+  type PublicShareSelection,
+  publicShareSenderKeys,
 } from "../services/public-share-members.js";
 import { publicSharePromptText } from "../services/public-share-projection.js";
 import type { Message } from "../supervisor/types.js";
@@ -54,7 +55,10 @@ import {
   resolvePublicShareSelection,
   supportsPublicShareDelegation,
 } from "./public-share-delegation.js";
-import { withCapturedMembers } from "./public-share-member-capture.js";
+import {
+  publicShareGrantSenderKeys,
+  withCapturedMembers,
+} from "./public-share-member-capture.js";
 import {
   legacyPublicShareResponseStream,
   serializeLegacyJsonValue,
@@ -426,6 +430,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         deps,
         params.projectId,
         params.sessionId,
+        publicShareGrantSenderKeys(liveSharesOf(deps, params)),
       );
       if (!capture) {
         return c.json({ error: "Session not found" }, 404);
@@ -479,6 +484,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
           deps,
           params.projectId,
           params.sessionId,
+          publicShareGrantSenderKeys(liveSharesOf(deps, params)),
         );
         if (!capture) {
           return c.json({ error: "Session not found" }, 404);
@@ -605,6 +611,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
           deps,
           body.projectId,
           body.sessionId,
+          publicShareSenderKeys(body, [selection]),
         );
       } catch (error) {
         return publicShareCaptureErrorResponse(c, error);

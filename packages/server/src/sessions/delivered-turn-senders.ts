@@ -1,4 +1,4 @@
-import { isYaSessionId } from "@yep-anywhere/shared";
+import { type AppMessage, isYaSessionId } from "@yep-anywhere/shared";
 import {
   type DeliveredBySession,
   getMessageIds,
@@ -68,26 +68,61 @@ export function projectDeliveredTurnSenders(
   else attributeSenders(messages, options.sessionId, options.service);
 }
 
+/** Which session sent each delivered turn, by message id. */
+export function deliveredTurnSenderIds(
+  sessionId: string,
+  service: Pick<SessionMetadataService, "getMetadata">,
+): ReadonlyMap<string, string> {
+  return new Map(
+    deliveredUserTurns(service.getMetadata(sessionId)).map((turn) => [
+      turn.messageId,
+      turn.sourceSessionId,
+    ]),
+  );
+}
+
+function senderOf(
+  { type, uuid, id, inputMessageIds }: MessageIdentity,
+  senderIds: ReadonlyMap<string, string>,
+): string | undefined {
+  if (type !== "user") return undefined;
+  // A combined turn can hold several deliveries; the latest names the sender,
+  // as it does for the delivery receipt.
+  let senderId: string | undefined;
+  for (const messageId of getMessageIds({ type, uuid, id, inputMessageIds }))
+    senderId = senderIds.get(messageId) ?? senderId;
+  return senderId;
+}
+
+/**
+ * Names the sender of each turn that came from a transcript the same share
+ * opens. Any other sender stays unsaid. Named rows are copies.
+ */
+export function attributeShareSenders(
+  messages: AppMessage[],
+  sessionId: string,
+  senderIds: ReadonlyMap<string, string>,
+  memberKeys: ReadonlyMap<string, string>,
+): AppMessage[] {
+  return messages.map((message) => {
+    const senderId = senderOf(message as MessageIdentity, senderIds);
+    const memberKey =
+      senderId && senderId !== sessionId ? memberKeys.get(senderId) : undefined;
+    return memberKey ? { ...message, deliveredBy: { memberKey } } : message;
+  });
+}
+
 function attributeSenders(
   messages: Message[],
   sessionId: string,
   service: SessionMetadataService | undefined,
 ): void {
   if (!service) return;
-  const turns = deliveredUserTurns(service.getMetadata(sessionId));
-  if (!turns.length) return;
-  const senderIds = new Map(
-    turns.map((turn) => [turn.messageId, turn.sourceSessionId]),
-  );
+  const senderIds = deliveredTurnSenderIds(sessionId, service);
+  if (!senderIds.size) return;
   const senders = new Map<string, DeliveredBySession>();
   for (const message of messages) {
-    if (message.type !== "user") continue;
-    // A combined turn can hold several deliveries; the latest names the sender,
-    // as it does for the delivery receipt.
-    let senderId: string | undefined;
-    const { type, uuid, id, inputMessageIds } = message as MessageIdentity;
-    for (const messageId of getMessageIds({ type, uuid, id, inputMessageIds }))
-      senderId = senderIds.get(messageId) ?? senderId;
+    const senderId = senderOf(message as MessageIdentity, senderIds);
     if (!senderId || senderId === sessionId) continue;
     let sender = senders.get(senderId);
     if (!sender) {

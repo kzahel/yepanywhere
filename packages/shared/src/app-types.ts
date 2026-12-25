@@ -116,6 +116,9 @@ export interface AppMessageExtensions {
    * Absent for ordinary turns, limited users, public shares and older servers.
    */
   deliveredBySession?: DeliveredBySession;
+
+  /** What a public share says instead, where it also opens the sender. */
+  deliveredBy?: { memberKey: string };
   /**
    * Message identifier - copied from uuid by SessionReader.
    * Fallback: "msg-{index}" when uuid is not available.

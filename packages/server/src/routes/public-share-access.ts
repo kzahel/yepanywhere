@@ -8,12 +8,16 @@ import type {
 } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import type { ProjectDisplayNameResolver } from "../projects/paths.js";
+import { attributeShareSenders } from "../sessions/delivered-turn-senders.js";
 import type { VerifiedSubagents } from "../sessions/verified-subagents.js";
 import type {
   PublicShareRecord,
   PublicShareService,
 } from "../services/PublicShareService.js";
-import type { PublicShareMemberView } from "../services/public-share-members.js";
+import {
+  type PublicShareMemberView,
+  publicShareSenderKeys,
+} from "../services/public-share-members.js";
 import type { Message } from "../supervisor/types.js";
 import { messageId } from "./session-message-id.js";
 import type { RelayClientStatus } from "../services/RelayClientService.js";
@@ -43,6 +47,8 @@ export interface PublicSharePublicRoutesDeps {
     sessionId: string,
     nativeId: string,
   ) => Promise<Message[] | null>;
+  /** Which session sent each delivered turn, by message id. */
+  getTurnSenders?: (sessionId: string) => ReadonlyMap<string, string>;
   getSessionState?: (sessionId: string) => PublicShareMemberState;
   loadSessionUpdatedAt?: (
     projectId: UrlProjectId,
@@ -160,6 +166,7 @@ export type PublicShareCaptureDeps = Pick<
   | "loadCompleteSession"
   | "loadSubagents"
   | "loadSubagentMessages"
+  | "getTurnSenders"
   | "dataDir"
 >;
 
@@ -224,7 +231,18 @@ export async function loadLivePublicShareResponse(
         record.source.sessionId,
         options,
       );
-  return session
-    ? deps.publicShareService.buildLiveResponse(record, session)
-    : null;
+  if (!session) return null;
+  const response = deps.publicShareService.buildLiveResponse(record, session);
+  const { sessionId } = record.source;
+  const senders = subagent ? undefined : deps.getTurnSenders?.(sessionId);
+  if (senders?.size)
+    response.session.messages = attributeShareSenders(
+      response.session.messages,
+      sessionId,
+      senders,
+      publicShareSenderKeys(record.member?.root ?? record.source, [
+        record.selection,
+      ]),
+    );
+  return response;
 }
