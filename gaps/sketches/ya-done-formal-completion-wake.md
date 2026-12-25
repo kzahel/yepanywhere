@@ -88,7 +88,9 @@ Add one concise bullet to `DEFAULT_PROJECT_BOSS_PROMPTS.start`:
   boot) to close with `[YA-DONE scope=all]` (or `scope=step` for a milestone)
   and `Summary: ...`, which wakes the boss promptly, rather than instructing
   workers to message the boss directly (keeping worker→boss communication to
-  one-way `[YA-ASK]` and `[YA-DONE]` channels).
+  one-way `[YA-ASK]` and `[YA-DONE]` channels). Clarify that the boss itself
+  asks the user via standard question tools or plain prose, never `[YA-ASK]`
+  or `[YA-DONE]` blocks.
 
 ## UI affordance (optional follow-on)
 
