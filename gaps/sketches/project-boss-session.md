@@ -54,43 +54,62 @@ In proposed order:
 5. **Work started elsewhere is invisible to it.** "Add to boss" on an ordinary
    session, so starting task-first stays normal. See
    [how the boss learns who has joined](#how-the-boss-learns-who-has-joined).
-6. **Finding the boss.** The project's name or a pinned row opens it. A `boss`
-   session label could mark it until YA records the boss itself
-   ([becoming the boss](#becoming-the-boss)).
+6. **Finding the boss.** The project's name or a pinned row opens it.
 7. **A direct line.** Address a worker from the boss's composer (`@worker …`),
    skipping the boss's turn and leaving it a note.
 
 Workers that edit in parallel need
 [a worktree target at creation](../v0-create-session-worktree-target.md).
 
-## Becoming the boss
+## Establishing and ending the relation
 
-The user never has to run a skill first. **YA sends the boss instructions as
-part of the UI action**, so no session receives joining notes it has no
-instructions for:
+Settled with graehl, 2026-12-25: no skill install is required, YA sends the
+prompts, the prompts are edited in a settings section, the server records the
+relations, and there is an action that ends one. The recorded relation is an
+exception to [boss mode](../../topics/boss-mode.md)'s "no boss flag"; it selects
+messages and display and grants nothing. Update that topic when this is built.
 
-- **Start a boss session** on the project opens a new session whose first
-  message is the [boot text](#boot-text) plus the current roster.
-- **Make this the boss** on an existing session sends the same message as its
-  next turn. It shows in the transcript as a YA action, not as typed text.
-- **Add to boss** appears only when the project has a boss. Without one, the
-  action offers to start one and then adds the session.
-- **Stop being the boss** sends one line ending the role and stops reports.
+### Where the user does it
 
-YA sends the text itself, not a skill name: installed skills and their spelling
-(`/boss`, `$boss`) differ by harness, and a missing skill would fail silently.
-Typed `/boss` can be a
-[YA-emulated command](../../topics/emulated-slash-commands.md) with the same
-text, giving way to a native command of that name. The user can edit the text in
-settings.
+Proposed ([mockup](../../packages/client/design/scenes/BossSession.specimen.tsx),
+`pnpm -s design:shot scenes-boss-session --phone`). `SessionMenu` is one
+component used by sidebar rows, session lists and the session header, so one
+entry serves all of them. It changes with the session's role:
 
-After a compaction YA can send the text and roster again. The optional
-[instruction restoration](../../topics/agent-context-injection.md#optional-instruction-restoration)
-is a precedent for the timing, but it covers files the session read, not this.
+| The session | Entry | Effect |
+|---|---|---|
+| Project has no boss | **Make project boss** | Sends the boss instructions and roster as its next turn |
+| Project has a boss | **Add to boss**, naming it | Records the relation and queues the joining note |
+| Already added | **Remove from boss** | Ends the relation; the session keeps running |
+| Is the boss | **Stop being boss** | Sends the ending line; reports stop |
 
-This needs YA to record which session is the project's boss. Boss mode says the
-server has no boss flag or state machine; a recorded relation that only selects
-messages is a narrow exception to settle there first.
+- **Several at once:** the existing Select mode's action bar gains **Add to boss**.
+- **From the boss:** the Subagents rail ends with **Add session…**, a picker of the
+  project's recent sessions. For a boss the rail shows even when empty.
+- **From an added session:** the bar that now says **Created by** says **Boss:**,
+  links to it, and offers **Remove**.
+- **New boss from nothing:** typing `/boss` as the first message in New Session.
+  It is a [YA-emulated command](../../topics/emulated-slash-commands.md) with
+  the same text, giving way to a native command of that name.
+- The boss's row carries a **Boss** badge.
+
+Rules:
+
+- One boss per project, and one boss per session. To change bosses, stop the
+  current one and make another.
+- The roster belongs to the project, so a new boss receives the old one's
+  sessions with its instructions.
+- A session the boss creates is on the roster from the start. Removing it ends
+  the membership and leaves the `created_session` fact alone.
+- Sent prompts show in the transcript as YA actions, not as typed text.
+
+### Settings
+
+One section, marked `shared` because it changes what the server sends: an enable
+switch, off by default ([vanilla defaults](../../topics/vanilla-defaults.md)),
+and the editable prompts, each with Reset: becoming boss, session joined,
+session removed, no longer boss. While it is off, no entry, badge or command
+appears. After a compaction YA sends the boss prompt and roster again.
 
 ## How the boss learns who has joined
 
