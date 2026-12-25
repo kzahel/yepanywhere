@@ -1,54 +1,27 @@
 import {
-  type ProviderName,
   type ProviderRuntimeStatus,
   type RecapMode,
-  type SessionQueuedMessageSummary,
-  type SessionQueuedYaCommand,
-  type SessionLivenessSnapshot,
   type SlashCommand,
   type UploadedFile,
-  DEFAULT_RECAP_AFTER_SECONDS,
-  findGoalCommand,
-  isLiveToolOutputMessage,
   normalizeRecapAfterSeconds,
-  splitProjectBossNote,
-  TOOL_OUTPUT_PREVIEW_MESSAGE_TYPE,
-  withKnownGoal,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import { logSessionUiTrace } from "../lib/diagnostics/uiTrace";
-import { getContextUsageFromTokenUsageMessage } from "../lib/streamedContextUsage";
-import {
-  type StreamProgressSource,
-  visibleStreamProgressSource,
-} from "../lib/visibleStreamProgress";
 import { createStreamDispatchCoalescer } from "../lib/streamDispatchCoalescer";
-import {
-  isBrowserDebugPerformanceRecording,
-  recordBrowserDebugPerformanceMetric,
-} from "../lib/browserDebugPerformance";
 import {
   hasUnconfirmedSelfSends,
   ownedSessionShouldFetchDurableTranscript,
   PENDING_SEND_RECONCILE_MS,
 } from "../lib/deliveryState";
-import { isChildFrame } from "@yep-anywhere/shared/transcript/childFrame";
-import { getMessageId } from "@yep-anywhere/shared/transcript/message";
-import { pickNativeViewerFields } from "../lib/sessionViewerUrl";
 import { extractSessionIdFromFileEvent } from "../lib/sessionFile";
 import {
   sessionModelPick,
   sessionPermissionModePick,
 } from "../lib/sessionPickStorage";
-import type {
-  InputRequest,
-  Message,
-  PermissionMode,
-  SessionStatus,
-} from "../types";
+import type { InputRequest, Message, PermissionMode } from "../types";
 import {
   type FileChangeEvent,
   type ProcessStateEvent,
@@ -66,12 +39,6 @@ import { useRuntimeReads } from "./useRuntimeReads";
 import { useUnmatchedLaunchChildren } from "./useUnmatchedLaunchChildren";
 import { useSessionMetadataRead } from "./useSessionMetadataRead";
 import { useSessionStream } from "./useSessionStream";
-import { stripQueuedTurnMarkers } from "../lib/queuedTurnMarkers";
-import {
-  clearCompletedToolOutputPreviews,
-  setToolOutputPreview,
-} from "../lib/toolOutputPreviews";
-import { getLiveToolOutputEnabled } from "./useLiveToolOutputEnabled";
 import {
   type SessionWatchChangeEvent,
   useSessionWatchStream,
@@ -80,391 +47,39 @@ import {
   type StreamingMarkdownCallbacks,
   useStreamingContent,
 } from "./useStreamingContent";
-import { getStreamingEnabled } from "./useStreamingEnabled";
 import {
   mergeSessionMetadataRefresh,
   shouldRefreshSessionMetadata,
 } from "../lib/sessionDetail/sessionMetadataRefresh";
-
-export type ProcessState = "idle" | "in-turn" | "waiting-input";
-
-// Re-export types from useSessionMessages
+import {
+  type ProcessState,
+  parseProcessState,
+} from "../lib/sessionDetail/processState";
+import {
+  buildSessionFileChangePerfDetail,
+  type RecentSessionFileFacts,
+  recordSessionFileChangeFact,
+} from "../lib/sessionDetail/sessionFileChangeFacts";
+import {
+  applySessionMetadataChangedEvent,
+  applySessionUpdatedEvent,
+} from "../lib/sessionDetail/sessionMetadataEvents";
+import {
+  applySessionStreamEvent,
+  type SessionConfigurationFailure,
+} from "../lib/sessionDetail/sessionStreamEvents";
+import type { SessionStreamEventData } from "../lib/sessionDetail/sessionStreamMessage";
+import {
+  type DeferredMessage,
+  type PendingMessage,
+  removeDeliveredPendingMessages,
+  userTurnMatchesPending,
+} from "../lib/sessionDetail/userTurnEcho";
+import { useAwayRecap } from "./useAwayRecap";
+import { useSessionCompacting } from "./useSessionCompacting";
+import { useSessionStreamActivity } from "./useSessionStreamActivity";
 
 const THROTTLE_MS = 500;
-const FILE_CHANGE_FACT_DEDUPE_MS = 1000;
-const STREAM_ACTIVITY_TOKEN_UPDATE_MS = 500;
-
-type StreamMessageData = { eventType: string; [key: string]: unknown };
-const STREAM_LIVENESS_UPDATE_MS = 500;
-const FALLBACK_STREAM_LONG_SILENCE_THRESHOLD_MS = 300_000;
-// Background "away recap" scheduling. A session is "away" when its tab is
-// hidden or the user navigated away from its view -- equivalent conditions.
-// After the session's configured away threshold elapses while still away, we
-// request a recap in the background rather than on return: recap generation has
-// ~10s latency, so on-return would stall the view. Timers are module-level so
-// they survive this hook unmounting on navigation. We gate on a live processId:
-// with no YA-owned process there is nothing to recap and we avoid the cost. (A
-// live processId is only a weak proxy for the provider context still being
-// warm, but it is the cheap, simple guard.)
-const awayRecapTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-interface SessionFileChangeFact {
-  path?: string;
-  mtimeMs?: number;
-  size?: number;
-}
-
-type SessionFileChangeRoute = "broad-file-watch" | "focused-session-watch";
-
-function getSessionFileChangeFactKey(
-  event: SessionFileChangeFact,
-): string | null {
-  if (
-    typeof event.path !== "string" ||
-    typeof event.mtimeMs !== "number" ||
-    !Number.isFinite(event.mtimeMs) ||
-    typeof event.size !== "number" ||
-    !Number.isFinite(event.size)
-  ) {
-    return null;
-  }
-  return `${event.path}\0${event.mtimeMs}\0${event.size}`;
-}
-
-function buildSessionFileChangePerfDetail(
-  route: SessionFileChangeRoute,
-  event: FileChangeEvent | SessionWatchChangeEvent,
-): IncrementalFetchTrigger {
-  return {
-    route,
-    path: event.path,
-    mtimeMs: event.mtimeMs,
-    size: event.size,
-    eventTimestamp: event.timestamp,
-    ...(event.type === "session-watch-change" && {
-      eventSource: event.source,
-      changeVersion: event.changeVersion,
-      sourceObservedAt: event.sourceObservedAt,
-    }),
-  };
-}
-
-function hasUnreconciledHeartbeatProgress(
-  liveness: SessionLivenessSnapshot,
-  reconciledTranscriptUpdatedAt: string | undefined,
-): boolean {
-  if (!liveness.lastProviderMessageAt) return false;
-  const progressAtMs = Date.parse(liveness.lastProviderMessageAt);
-  const reconciledTranscriptUpdatedAtMs = Date.parse(
-    reconciledTranscriptUpdatedAt ?? "",
-  );
-  return (
-    Number.isFinite(progressAtMs) &&
-    (!Number.isFinite(reconciledTranscriptUpdatedAtMs) ||
-      progressAtMs > reconciledTranscriptUpdatedAtMs)
-  );
-}
-
-function scheduleAwayRecap(
-  projectId: string,
-  sessionId: string,
-  awayThresholdMs: number,
-): void {
-  // One away period -> one timer; keep the original "away since".
-  if (awayRecapTimers.has(sessionId)) {
-    return;
-  }
-  const awaySinceMs = Date.now();
-  const timer = setTimeout(() => {
-    awayRecapTimers.delete(sessionId);
-    // Session-keyed so a process that died while we were away (e.g. a server
-    // restart) can still be revived and recapped server-side.
-    void api
-      .requestSessionRecap(projectId, sessionId, awaySinceMs)
-      .catch((error) => {
-        console.warn("Failed to request recap:", error);
-      });
-  }, awayThresholdMs);
-  awayRecapTimers.set(sessionId, timer);
-}
-
-function cancelAwayRecap(sessionId: string): void {
-  const timer = awayRecapTimers.get(sessionId);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    awayRecapTimers.delete(sessionId);
-  }
-}
-
-// Test-only: clear any pending away-recap timers between tests.
-export function __resetAwayRecapTimersForTest(): void {
-  for (const timer of awayRecapTimers.values()) {
-    clearTimeout(timer);
-  }
-  awayRecapTimers.clear();
-}
-
-// Whether an away-recap POST is worth sending for this session: only when a
-// recap mode that can act is enabled. A live session recaps in any non-off
-// mode; a cold (process-dead) session can only be revived+recapped in fork
-// mode. `mode` is undefined until we have seen the session live this view, so
-// a never-live (list-browsed) session never fires. See topics/fork-recap.md.
-function awayRecapEnabled(
-  mode: RecapMode | undefined,
-  sessionIsLive: boolean,
-): boolean {
-  if (!mode || mode === "off") {
-    return false;
-  }
-  return sessionIsLive || mode === "fork";
-}
-
-function getKnownStreamPayloadChars(data: Record<string, unknown>): number {
-  if (typeof data.html === "string") return data.html.length;
-  if (typeof data.suggestion === "string") return data.suggestion.length;
-  const event = data.event;
-  if (!event || typeof event !== "object") return 0;
-  const delta = (event as Record<string, unknown>).delta;
-  if (!delta || typeof delta !== "object") return 0;
-  const deltaRecord = delta as Record<string, unknown>;
-  if (typeof deltaRecord.text === "string") return deltaRecord.text.length;
-  if (typeof deltaRecord.thinking === "string") {
-    return deltaRecord.thinking.length;
-  }
-  return 0;
-}
-
-function parseProcessState(value: unknown): ProcessState | null {
-  if (value === "idle" || value === "in-turn" || value === "waiting-input") {
-    return value;
-  }
-  return null;
-}
-
-interface CompactBoundarySnapshot {
-  count: number;
-  latestKey: string | null;
-  latestTimestampMs: number | null;
-}
-
-function isCompactBoundaryMessage(message: Message): boolean {
-  return message.type === "system" && message.subtype === "compact_boundary";
-}
-
-function getCompactBoundaryKey(message: Message, index: number): string {
-  return (
-    getMessageId(message) ??
-    `${index}:${typeof message.timestamp === "string" ? message.timestamp : ""}`
-  );
-}
-
-function getCompactBoundarySnapshot(
-  messages: Message[],
-): CompactBoundarySnapshot {
-  let count = 0;
-  let latestKey: string | null = null;
-  let latestTimestampMs: number | null = null;
-
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index];
-    if (!message || !isCompactBoundaryMessage(message)) {
-      continue;
-    }
-
-    count += 1;
-    latestKey = getCompactBoundaryKey(message, index);
-    latestTimestampMs = parseMessageTimestampMs(message.timestamp);
-  }
-
-  return { count, latestKey, latestTimestampMs };
-}
-
-function compactBoundaryAdvancedSince(
-  current: CompactBoundarySnapshot,
-  baseline: CompactBoundarySnapshot | null,
-): boolean {
-  if (current.count === 0) {
-    return false;
-  }
-  if (!baseline || baseline.count === 0) {
-    return true;
-  }
-  if (current.latestKey === baseline.latestKey) {
-    return false;
-  }
-  if (
-    current.latestTimestampMs !== null &&
-    baseline.latestTimestampMs !== null
-  ) {
-    return current.latestTimestampMs > baseline.latestTimestampMs;
-  }
-  return current.count > baseline.count;
-}
-
-// Re-export StreamingMarkdownCallbacks for consumers
-export type { StreamingMarkdownCallbacks } from "./useStreamingContent";
-
-/** Pending message waiting for server confirmation */
-export interface PendingMessage {
-  tempId: string;
-  content: string;
-  timestamp: string;
-  clientOrder?: number;
-  /** Display status text (e.g. "Uploading...", "Sending..."). Defaults to "Sending..." */
-  status?: string;
-  attachments?: UploadedFile[];
-}
-
-/**
- * Deferred message queued server-side, waiting for the agent's turn to end.
- *
- * The server owns the queue summary. The client never persists it or
- * reconciles it by text, but a delivered user echo can remove matching rows by
- * tempId because that identity is definitive proof that the server accepted
- * them.
- */
-export type DeferredMessage = SessionQueuedMessageSummary;
-
-const CONCATENATED_USER_TURN_SEPARATOR = "\n\n--------\n\n";
-const USER_ECHO_CLOCK_SKEW_MS = 60_000;
-
-// Delivered turns can carry server-injected markers that were never part of
-// the user's typed text: compose-time anchors (optionally with a
-// `had seen: "…"` needle) and experimental `[sent <ISO>]` turn timestamps.
-// Strip them before matching a delivered turn against a persisted queued
-// message (lib/queuedTurnMarkers.ts).
-
-function parseMessageTimestampMs(value: unknown): number | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const timestampMs = Date.parse(value);
-  return Number.isFinite(timestampMs) ? timestampMs : null;
-}
-
-function extractUserMessageText(
-  sdkMessage: Record<string, unknown>,
-): string | null {
-  const message = sdkMessage.message as
-    | { content?: unknown; role?: unknown }
-    | undefined;
-  const content = message?.content ?? sdkMessage.content;
-
-  if (typeof content === "string") {
-    const trimmed = content.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
-  if (Array.isArray(content)) {
-    const textParts = content
-      .map((block) => {
-        if (!block || typeof block !== "object") return "";
-        const text = (block as { text?: unknown }).text;
-        return typeof text === "string" ? text : "";
-      })
-      .filter((part) => part.length > 0);
-    if (textParts.length === 0) return null;
-    const joined = textParts.join("\n").trim();
-    return joined.length > 0 ? joined : null;
-  }
-
-  return null;
-}
-
-function userTextContainsDeferredContent(
-  userText: string,
-  deferredContent: string,
-): boolean {
-  const normalizedUserText = userText.trim();
-  const normalizedDeferredContent = deferredContent.trim();
-  if (!normalizedUserText || !normalizedDeferredContent) {
-    return false;
-  }
-
-  // A delivered chunk matches when, after dropping any legacy time marker and boss note, it
-  // equals the queued text or begins with it (a queued message may itself be
-  // multi-paragraph, hence the trailing "\n\n" prefix form).
-  const partMatches = (part: string): boolean => {
-    const normalizedPart = splitProjectBossNote(
-      stripQueuedTurnMarkers(part.trim()),
-    ).text;
-    return (
-      normalizedPart === normalizedDeferredContent ||
-      normalizedPart.startsWith(`${normalizedDeferredContent}\n\n`)
-    );
-  };
-
-  if (partMatches(normalizedUserText)) {
-    return true;
-  }
-
-  return normalizedUserText
-    .split(CONCATENATED_USER_TURN_SEPARATOR)
-    .some(partMatches);
-}
-
-function removeEchoedQueueMessage<
-  T extends { tempId?: string; content: string },
->(messages: T[], tempIds?: string[], incomingText?: string | null): T[] {
-  let next = messages;
-  if (tempIds?.length) {
-    const ids = new Set(tempIds);
-    next = next.filter(
-      (message) => !(message.tempId && ids.has(message.tempId)),
-    );
-  }
-
-  if (!incomingText) {
-    return next;
-  }
-
-  return next.filter(
-    (message) =>
-      !userTextContainsDeferredContent(incomingText, message.content),
-  );
-}
-
-function userTurnMatchesPending(
-  message: Message,
-  pending: PendingMessage,
-): boolean {
-  if (message.type !== "user" && message.role !== "user") {
-    return false;
-  }
-  if (message.tempId === pending.tempId) {
-    return true;
-  }
-
-  const text = extractUserMessageText(message as Record<string, unknown>);
-  if (!text || !userTextContainsDeferredContent(text, pending.content)) {
-    return false;
-  }
-
-  const messageTimestampMs = parseMessageTimestampMs(message.timestamp);
-  const pendingTimestampMs = parseMessageTimestampMs(pending.timestamp);
-  if (messageTimestampMs === null || pendingTimestampMs === null) {
-    return false;
-  }
-
-  return messageTimestampMs + USER_ECHO_CLOCK_SKEW_MS >= pendingTimestampMs;
-}
-
-function removeDeliveredPendingMessages(
-  pendingMessages: PendingMessage[],
-  messages: Message[],
-): PendingMessage[] {
-  if (pendingMessages.length === 0 || messages.length === 0) {
-    return pendingMessages;
-  }
-
-  const filtered = pendingMessages.filter(
-    (pending) =>
-      !messages.some((message) => userTurnMatchesPending(message, pending)),
-  );
-  return filtered.length === pendingMessages.length
-    ? pendingMessages
-    : filtered;
-}
 
 export function useSession(
   projectId: string,
@@ -484,11 +99,7 @@ export function useSession(
     tailFrom?: string;
     detailedLoadingProgress?: boolean;
     backgroundEffectsPaused?: boolean;
-    onConfigurationError?: (failure: {
-      setting: "effort";
-      requestedValue?: string;
-      message: string;
-    }) => void;
+    onConfigurationError?: (failure: SessionConfigurationFailure) => void;
   },
 ) {
   const sourceSummary = useCurrentSourceRuntime().summary;
@@ -591,152 +202,13 @@ export function useSession(
   // This happens when createSession returns before the SDK sends the real session ID
   const [actualSessionId, setActualSessionId] = useState<string>(sessionId);
 
-  // Track last stream activity timestamp for engagement tracking
-  // This includes both main session and subagent messages, so we can properly
-  // mark sessions as "seen" even when subagent content arrives (which doesn't
-  // update the parent session file's mtime until completion)
-  const [lastStreamActivityAt, setLastStreamActivityAt] = useState<
-    string | null
-  >(null);
-  const streamActivityRef = useRef<{
-    lastUpdateMs: number;
-    pendingIso: string | null;
-    timer: ReturnType<typeof setTimeout> | null;
-  }>({
-    lastUpdateMs: Number.NEGATIVE_INFINITY,
-    pendingIso: null,
-    timer: null,
-  });
-  const streamProgressLivenessRef = useRef<{
-    lastUpdateMs: number;
-    pending: { atMs: number; source: StreamProgressSource } | null;
-    timer: ReturnType<typeof setTimeout> | null;
-  }>({
-    lastUpdateMs: Number.NEGATIVE_INFINITY,
-    pending: null,
-    timer: null,
-  });
-
-  const noteStreamActivity = useCallback((immediate = false) => {
-    const nowMs = Date.now();
-    const iso = new Date(nowMs).toISOString();
-    const ref = streamActivityRef.current;
-    const elapsedMs = nowMs - ref.lastUpdateMs;
-
-    if (immediate || elapsedMs >= STREAM_ACTIVITY_TOKEN_UPDATE_MS) {
-      if (ref.timer) {
-        clearTimeout(ref.timer);
-        ref.timer = null;
-      }
-      ref.pendingIso = null;
-      ref.lastUpdateMs = nowMs;
-      setLastStreamActivityAt(iso);
-      return;
-    }
-
-    ref.pendingIso = iso;
-    if (!ref.timer) {
-      ref.timer = setTimeout(() => {
-        const pendingIso = ref.pendingIso;
-        ref.pendingIso = null;
-        ref.timer = null;
-        ref.lastUpdateMs = Date.now();
-        if (pendingIso) {
-          setLastStreamActivityAt(pendingIso);
-        }
-      }, STREAM_ACTIVITY_TOKEN_UPDATE_MS - elapsedMs);
-    }
-  }, []);
-
-  const publishStreamProgressLiveness = useCallback(
-    (atMs: number, source: StreamProgressSource) => {
-      streamProgressLivenessRef.current.lastUpdateMs = Date.now();
-      setSessionLiveness((previous) => {
-        const previousProgressMs = Date.parse(
-          previous?.lastVerifiedProgressAt ?? previous?.checkedAt ?? "",
-        );
-        if (
-          previous?.derivedStatus === "verified-progressing" &&
-          previousProgressMs >= atMs
-        ) {
-          return previous;
-        }
-        const now = new Date(atMs).toISOString();
-        return {
-          activeWorkKind: "agent-turn",
-          state: "in-turn",
-          lastProviderMessageAt: null,
-          lastRawProviderEventAt: null,
-          lastRawProviderEventSource: null,
-          lastVerifiedIdleAt: null,
-          lastLivenessProbeAt: null,
-          lastLivenessProbeStatus: null,
-          lastLivenessProbeSource: null,
-          longSilenceThresholdMs: FALLBACK_STREAM_LONG_SILENCE_THRESHOLD_MS,
-          processAlive: true,
-          queueDepth: 0,
-          deferredQueueDepth: 0,
-          ...previous,
-          ...(source === "stream_event" && {
-            lastRawProviderEventAt: now,
-            lastRawProviderEventSource: source,
-          }),
-          lastStateChangeAt: previous?.lastStateChangeAt ?? now,
-          checkedAt: now,
-          derivedStatus: "verified-progressing",
-          evidence: [...new Set([...(previous?.evidence ?? []), source])],
-          lastVerifiedProgressAt: now,
-          silenceMs: 0,
-        };
-      });
-    },
-    [],
-  );
-
-  const noteStreamProgressLiveness = useCallback(
-    (source: StreamProgressSource) => {
-      noteLifecycleObservation();
-      const atMs = Date.now();
-      const ref = streamProgressLivenessRef.current;
-      const elapsedMs = atMs - ref.lastUpdateMs;
-      if (elapsedMs < 0 || elapsedMs >= STREAM_LIVENESS_UPDATE_MS) {
-        if (ref.timer) {
-          clearTimeout(ref.timer);
-          ref.timer = null;
-        }
-        ref.pending = null;
-        publishStreamProgressLiveness(atMs, source);
-        return;
-      }
-
-      // Keep the last visible update even if the stream stops before the next slot.
-      ref.pending = { atMs, source };
-      if (!ref.timer) {
-        ref.timer = setTimeout(() => {
-          const pending = ref.pending;
-          ref.pending = null;
-          ref.timer = null;
-          if (pending) {
-            publishStreamProgressLiveness(pending.atMs, pending.source);
-          }
-        }, STREAM_LIVENESS_UPDATE_MS - elapsedMs);
-      }
-    },
-    [noteLifecycleObservation, publishStreamProgressLiveness],
-  );
-
-  useEffect(() => {
-    return () => {
-      const activityTimer = streamActivityRef.current.timer;
-      if (activityTimer) {
-        clearTimeout(activityTimer);
-      }
-      const livenessTimer = streamProgressLivenessRef.current.timer;
-      if (livenessTimer) {
-        clearTimeout(livenessTimer);
-      }
-    };
-  }, []);
+  const {
+    lastStreamActivityAt,
+    noteStreamActivity,
+    noteStreamProgressLiveness,
+    sessionLiveness,
+    setSessionLiveness,
+  } = useSessionStreamActivity({ noteLifecycleObservation });
 
   // Pending messages queue - messages waiting for server confirmation
   // These are displayed separately from the main message list
@@ -767,13 +239,6 @@ export function useSession(
     deliveredDeferredTempIdsRef.current.clear();
     setDeferredMessagesState([]);
   }, [sessionId]);
-
-  // Compacting state - true when context is being compressed. The setter below
-  // records a transcript baseline so JSONL catch-up can clear only compactions
-  // that completed after the current local compacting attempt began.
-  const [isCompacting, setIsCompactingState] = useState(false);
-  const [sessionLiveness, setSessionLiveness] =
-    useState<SessionLivenessSnapshot | null>(null);
 
   // Permission mode state: localMode is UI-selected, serverMode is confirmed by server.
   // A live process's mode (from initialStatus) stays authoritative; only when there
@@ -811,25 +276,6 @@ export function useSession(
   // For Codex providers, the first connected-event catch-up fetch can duplicate
   // freshly streamed messages because JSONL and stream IDs are not yet aligned.
   const hasHandledConnectedEventRef = useRef(false);
-  const recapAwayThresholdMs =
-    normalizeRecapAfterSeconds(
-      status.owner === "self"
-        ? status.recapAfterSeconds
-        : DEFAULT_RECAP_AFTER_SECONDS,
-    ) * 1000;
-  const recapAwayThresholdMsRef = useRef(recapAwayThresholdMs);
-  recapAwayThresholdMsRef.current = recapAwayThresholdMs;
-  // Last-known recap mode + liveness, kept in refs so the away trigger (fired
-  // on hide/leave) can suppress the POST when recaps are off, and so the mode
-  // learned while the process was live survives the owner->none flip when it
-  // dies (e.g. a server restart).
-  const liveRecapMode = status.owner === "self" ? status.recapMode : undefined;
-  const recapModeRef = useRef<RecapMode | undefined>(liveRecapMode);
-  if (liveRecapMode) {
-    recapModeRef.current = liveRecapMode;
-  }
-  const sessionIsLiveRef = useRef(status.owner === "self");
-  sessionIsLiveRef.current = status.owner === "self";
 
   // Reset connected-event tracking when switching sessions.
   useEffect(() => {
@@ -837,60 +283,9 @@ export function useSession(
     hasHandledConnectedEventRef.current = false;
     noteLifecycleObservation();
     setSessionLiveness(null);
-  }, [noteLifecycleObservation, sessionId]);
+  }, [noteLifecycleObservation, sessionId, setSessionLiveness]);
 
-  // Tab visibility is one "away" signal: hiding schedules the background recap;
-  // returning (visible) cancels it if it has not fired yet.
-  useEffect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        // Arm only when a recap mode that can act is enabled (a cold fork-mode
-        // session is revived + recapped server-side on fire); skip otherwise so
-        // we do not POST for sessions with recaps off.
-        if (awayRecapEnabled(recapModeRef.current, sessionIsLiveRef.current)) {
-          scheduleAwayRecap(
-            projectId,
-            sessionId,
-            recapAwayThresholdMsRef.current,
-          );
-        }
-        return;
-      }
-      if (document.visibilityState === "visible") {
-        cancelAwayRecap(sessionId);
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [sessionId, projectId]);
-
-  // Navigating away from this session's view is the equivalent away signal:
-  // being present (mounted with the tab visible) cancels any pending recap;
-  // leaving (unmount or in-place session switch) schedules it. The cleanup
-  // closure carries this render's projectId and sessionId, so an in-place
-  // A->B switch schedules A against A's own session.
-  useEffect(() => {
-    if (
-      typeof document === "undefined" ||
-      document.visibilityState === "visible"
-    ) {
-      cancelAwayRecap(sessionId);
-    }
-    return () => {
-      if (awayRecapEnabled(recapModeRef.current, sessionIsLiveRef.current)) {
-        scheduleAwayRecap(
-          projectId,
-          sessionId,
-          recapAwayThresholdMsRef.current,
-        );
-      }
-    };
-  }, [sessionId, projectId]);
+  const recapModeRef = useAwayRecap({ projectId, sessionId, status });
 
   // Slash commands available for this session (from init message)
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
@@ -1108,10 +503,6 @@ export function useSession(
 
   const messagesRef = useRef<Message[]>(messages);
   const messagesLoadingRef = useRef(loading);
-  const compactBoundaryBaselineRef = useRef<CompactBoundarySnapshot | null>(
-    null,
-  );
-  const canReconcileCompactingFromMessagesRef = useRef(false);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1121,60 +512,13 @@ export function useSession(
     messagesLoadingRef.current = loading;
   }, [loading]);
 
-  const setIsCompacting = useCallback(
-    (value: boolean | ((previous: boolean) => boolean)) => {
-      setIsCompactingState((previous) => {
-        const next = typeof value === "function" ? value(previous) : value;
-
-        if (next && !previous) {
-          compactBoundaryBaselineRef.current = getCompactBoundarySnapshot(
-            messagesRef.current,
-          );
-          canReconcileCompactingFromMessagesRef.current =
-            !messagesLoadingRef.current;
-        } else if (!next) {
-          compactBoundaryBaselineRef.current = null;
-          canReconcileCompactingFromMessagesRef.current = false;
-        }
-
-        return next;
-      });
-    },
-    [],
-  );
-
-  // Centralized stale-spinner reconciliation. Live provider events still start
-  // the spinner, but durable/session snapshots must be able to disprove it
-  // after mobile sleep or a missed WebSocket frame.
-  useEffect(() => {
-    if (!isCompacting) {
-      return;
-    }
-
-    if (status.owner !== "self") {
-      setIsCompacting(false);
-      return;
-    }
-
-    if (!canReconcileCompactingFromMessagesRef.current) {
-      return;
-    }
-
-    const currentSnapshot = getCompactBoundarySnapshot(messages);
-    if (
-      compactBoundaryAdvancedSince(
-        currentSnapshot,
-        compactBoundaryBaselineRef.current,
-      )
-    ) {
-      setIsCompacting(false);
-    }
-  }, [isCompacting, messages, setIsCompacting, status.owner]);
-
-  useEffect(() => {
-    void sessionId;
-    setIsCompacting(false);
-  }, [sessionId, setIsCompacting]);
+  const { isCompacting, setIsCompacting } = useSessionCompacting({
+    sessionId,
+    status,
+    messages,
+    messagesRef,
+    messagesLoadingRef,
+  });
 
   const nextClientOrderRef = useRef(0);
 
@@ -1254,32 +598,7 @@ export function useSession(
     pending: boolean;
     pendingTrigger?: IncrementalFetchTrigger;
   }>({ timer: null, pending: false });
-  const recentSessionFileFactsRef = useRef(
-    new Map<string, { recordedAtMs: number; route: SessionFileChangeRoute }>(),
-  );
-
-  const recordSessionFileChangeFact = useCallback(
-    (event: SessionFileChangeFact, route: SessionFileChangeRoute): boolean => {
-      const key = getSessionFileChangeFactKey(event);
-      if (!key) return false;
-
-      const observedAtMs = Date.now();
-      const recentFacts = recentSessionFileFactsRef.current;
-      for (const [candidate, fact] of recentFacts) {
-        if (observedAtMs - fact.recordedAtMs > FILE_CHANGE_FACT_DEDUPE_MS) {
-          recentFacts.delete(candidate);
-        }
-      }
-      const previousFact = recentFacts.get(key);
-      recentFacts.set(key, { recordedAtMs: observedAtMs, route });
-      return (
-        previousFact !== undefined &&
-        previousFact.route !== route &&
-        observedAtMs - previousFact.recordedAtMs <= FILE_CHANGE_FACT_DEDUPE_MS
-      );
-    },
-    [],
-  );
+  const recentSessionFileFactsRef = useRef<RecentSessionFileFacts>(new Map());
 
   // Add a message to the pending queue
   // Generates a tempId that will be sent to the server and echoed back in stream
@@ -1435,7 +754,11 @@ export function useSession(
         "broad-file-watch",
         event,
       );
-      const deduped = recordSessionFileChangeFact(event, "broad-file-watch");
+      const deduped = recordSessionFileChangeFact(
+        recentSessionFileFactsRef.current,
+        event,
+        "broad-file-watch",
+      );
       markReloadPerfPhase("session_file_change_received", {
         ...perfDetail,
         deduped,
@@ -1445,7 +768,7 @@ export function useSession(
       // For external/idle sessions: fetch both messages and metadata via API
       throttledFetch(perfDetail);
     },
-    [recordSessionFileChangeFact, sessionId, status.owner, throttledFetch],
+    [sessionId, status.owner, throttledFetch],
   );
 
   // Handle session content updates via stream (title, messageCount, updatedAt, contextUsage)
@@ -1454,23 +777,7 @@ export function useSession(
       if (event.sessionId !== sessionId) return;
 
       // Update session metadata from stream event (no API call needed)
-      updateSession((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          ...(event.title !== undefined && { title: event.title }),
-          ...(event.messageCount !== undefined && {
-            messageCount: event.messageCount,
-          }),
-          ...(event.updatedAt !== undefined && {
-            updatedAt: event.updatedAt,
-          }),
-          ...(event.contextUsage !== undefined && {
-            contextUsage: event.contextUsage,
-          }),
-          ...(event.model !== undefined && { model: event.model }),
-        };
-      });
+      updateSession((prev) => applySessionUpdatedEvent(prev, event));
     },
     [sessionId, updateSession],
   );
@@ -1479,61 +786,7 @@ export function useSession(
     (event: SessionMetadataChangedEvent) => {
       if (event.sessionId !== sessionId) return;
 
-      updateSession((prev) => {
-        if (
-          !prev ||
-          ![
-            event.creation,
-            event.nativeSessionId,
-            event.title,
-            event.archived,
-            event.starred,
-            event.parentSessionId,
-            event.parentSessionKind,
-            event.forkedFromSessionId,
-            event.promptSuggestionMode,
-            event.recapAfterSeconds,
-            event.transcriptDisplayObjects,
-            event.projectId,
-            event.transcriptProjectId,
-          ].some((value) => value !== undefined)
-        )
-          return prev;
-        return {
-          ...prev,
-          ...(event.creation !== undefined && { creation: event.creation }),
-          ...pickNativeViewerFields(event),
-          customTitle: (event.title ?? prev.customTitle) || undefined,
-          ...(event.archived !== undefined && { isArchived: event.archived }),
-          ...(event.starred !== undefined && { isStarred: event.starred }),
-          ...(event.parentSessionId !== undefined && {
-            parentSessionId: event.parentSessionId ?? undefined,
-          }),
-          ...(event.parentSessionKind !== undefined && {
-            parentSessionKind: event.parentSessionKind ?? undefined,
-          }),
-          ...(event.forkedFromSessionId !== undefined && {
-            forkedFromSessionId: event.forkedFromSessionId ?? undefined,
-          }),
-          ...(event.promptSuggestionMode !== undefined && {
-            promptSuggestionMode: event.promptSuggestionMode,
-          }),
-          ...(event.recapAfterSeconds !== undefined && {
-            recapAfterSeconds: event.recapAfterSeconds,
-          }),
-          ...(event.transcriptDisplayObjects !== undefined && {
-            transcriptDisplayObjects: event.transcriptDisplayObjects,
-          }),
-          ...(event.projectId !== undefined && {
-            projectId: event.projectId,
-            workingProjectId:
-              event.transcriptProjectId === null ? undefined : event.projectId,
-          }),
-          ...(event.transcriptProjectId !== undefined && {
-            transcriptProjectId: event.transcriptProjectId ?? undefined,
-          }),
-        };
-      });
+      updateSession((prev) => applySessionMetadataChangedEvent(prev, event));
       if (shouldRefreshSessionMetadata(event)) void fetchSessionMetadata();
       if (event.recapAfterSeconds !== undefined) {
         setStatus((prev) =>
@@ -1693,6 +946,7 @@ export function useSession(
         event,
       );
       const deduped = recordSessionFileChangeFact(
+        recentSessionFileFactsRef.current,
         event,
         "focused-session-watch",
       );
@@ -1703,7 +957,7 @@ export function useSession(
       if (deduped) return;
       throttledFetch(perfDetail);
     },
-    [recordSessionFileChangeFact, status.owner, throttledFetch],
+    [status.owner, throttledFetch],
   );
 
   const {
@@ -1758,603 +1012,47 @@ export function useSession(
 
   // Subscribe to live updates
   const handleStreamMessage = useCallback(
-    (data: { eventType: string; [key: string]: unknown }) => {
-      if (isBrowserDebugPerformanceRecording()) {
-        recordBrowserDebugPerformanceMetric("session-stream.event", {
-          category: data.eventType,
-          chars: getKnownStreamPayloadChars(data),
-        });
-      }
-      logSessionUiTrace("session-stream-dispatch", {
+    (data: SessionStreamEventData) =>
+      applySessionStreamEvent(data, {
         sessionId,
-        eventType: data.eventType,
-        sdkType: typeof data.type === "string" ? data.type : undefined,
-        subtype: typeof data.subtype === "string" ? data.subtype : undefined,
-        state: typeof data.state === "string" ? data.state : undefined,
-        tempId: typeof data.tempId === "string" ? data.tempId : undefined,
-      });
-      if (data.eventType === "message") {
-        // The message event contains the SDK message directly
-        // Pass through all fields without stripping
-        const sdkMessage = data as Record<string, unknown> & {
-          eventType: string;
-        };
-
-        // Extract id - prefer uuid, fall back to id field, then generate
-        const rawUuid = sdkMessage.uuid;
-        const rawId = sdkMessage.id;
-        const id: string =
-          (typeof rawUuid === "string" ? rawUuid : null) ??
-          (typeof rawId === "string" ? rawId : null) ??
-          `msg-${Date.now()}`;
-
-        // Extract type and role
-        const msgType =
-          typeof sdkMessage.type === "string" ? sdkMessage.type : undefined;
-        const msgRole = sdkMessage.role as Message["role"] | undefined;
-        const isLiveStreamingUpdate =
-          msgType === "stream_event" || sdkMessage._isStreaming === true;
-        const progressSource = isLiveStreamingUpdate
-          ? visibleStreamProgressSource(sdkMessage)
-          : null;
-
-        // Track stream activity for engagement/freshness UI. Queue state,
-        // status, and full user/assistant messages stay immediate; live
-        // token/delta freshness is coalesced.
-        noteStreamActivity(!isLiveStreamingUpdate);
-
-        if (progressSource) noteStreamProgressLiveness(progressSource);
-
-        // A child's own frames belong to its page. Stop them before they touch
-        // the parent's transcript, streaming row or pre-load buffer.
-        if (isChildFrame(sdkMessage)) {
-          const { parentToolUseId, agentId } = sdkMessage;
-          if (
-            typeof parentToolUseId === "string" &&
-            typeof agentId === "string"
-          )
-            registerToolUseAgent(parentToolUseId, agentId);
-          if (msgType === "user") clearCompletedToolOutputPreviews(sdkMessage);
-          return;
-        }
-
-        // Handle stream_event messages (partial content from streaming API)
-        // Delegate to useStreamingContent hook
-        if (msgType === "stream_event") {
-          if (handleStreamEvent(sdkMessage)) {
-            return; // Event was handled, don't process as regular message
-          }
-        }
-
-        // Live output of a running tool call: shown on its pending row only,
-        // and dropped here when declined, since older servers ignore the
-        // subscription's request not to send it.
-        if (
-          !getLiveToolOutputEnabled() &&
-          isLiveToolOutputMessage(sdkMessage)
-        ) {
-          return;
-        }
-        if (msgType === TOOL_OUTPUT_PREVIEW_MESSAGE_TYPE) {
-          if (
-            typeof sdkMessage.tool_use_id === "string" &&
-            typeof sdkMessage.content === "string"
-          ) {
-            setToolOutputPreview(sdkMessage.tool_use_id, sdkMessage.content);
-          }
-          return;
-        }
-        if (msgType === "user") clearCompletedToolOutputPreviews(sdkMessage);
-
-        // Predicted next-user-prompt suggestion: store and don't add to message list
-        if (msgType === "prompt_suggestion") {
-          const suggestion = sdkMessage.suggestion;
-          if (typeof suggestion === "string" && suggestion.trim()) {
-            setPromptSuggestion(suggestion);
-          }
-          return;
-        }
-
-        // For assistant messages, clear streaming state and remove ALL streaming placeholders
-        if (msgType === "assistant") {
-          clearStreaming();
-          clearStreamingPlaceholders();
-        }
-
-        // Build message object, preserving all SDK fields
-        const incoming: Message = {
-          ...(sdkMessage as Partial<Message>),
-          id,
-          type: msgType,
-          // Ensure role is set for user/assistant types
-          role:
-            msgRole ??
-            (msgType === "user" || msgType === "assistant"
-              ? msgType
-              : undefined),
-        };
-
-        // Remove eventType from the message (it's stream envelope, not message data)
-        (incoming as { eventType?: string }).eventType = undefined;
-
-        if (Array.isArray(sdkMessage.slash_command_inventory)) {
-          const inventory =
-            sdkMessage.slash_command_inventory as SlashCommand[];
-          // A live inventory reported before the provider states its goal
-          // (process start, skills refresh) must not erase the known goal.
-          setSlashCommands(
-            (current) =>
-              withKnownGoal(inventory, findGoalCommand(current)) ?? inventory,
-          );
-        }
-
-        // Extract slash_commands, tools, and mcp_servers from init messages
-        if (msgType === "system" && sdkMessage.subtype === "init") {
-          if (Array.isArray(sdkMessage.slash_commands)) {
-            const legacyNames = sdkMessage.slash_commands as string[];
-            setSlashCommands((current) => {
-              if (current.some((command) => command.invocation)) {
-                return current;
-              }
-              return legacyNames.map((name) => ({
-                name,
-                description: "",
-              }));
-            });
-          }
-          if (Array.isArray(sdkMessage.tools)) {
-            setSessionTools(sdkMessage.tools as string[]);
-          }
-          if (Array.isArray(sdkMessage.mcp_servers)) {
-            setMcpServers(sdkMessage.mcp_servers as string[]);
-          }
-        }
-
-        // Handle synthetic token usage messages from provider-specific
-        // notifications so context usage reflects actual provider state.
-        if (msgType === "system" && sdkMessage.subtype === "token_usage") {
-          const usage = getContextUsageFromTokenUsageMessage(
-            sdkMessage,
-            session?.model,
-            session?.provider,
-          );
-          if (usage) {
-            updateSession((prev) =>
-              prev ? { ...prev, contextUsage: usage } : prev,
-            );
-          }
-          // Token usage messages are telemetry, not transcript content.
-          return;
-        }
-
-        // Handle status messages (compacting indicator)
-        if (msgType === "system" && sdkMessage.subtype === "status") {
-          const status = sdkMessage.status as "compacting" | null;
-          setIsCompacting(status === "compacting");
-          // Don't add status messages to the message list - they're transient
-          return;
-        }
-
-        // Clear compacting state when compact_boundary arrives (compaction complete)
-        if (msgType === "system" && sdkMessage.subtype === "compact_boundary") {
-          setIsCompacting(false);
-          // Let the message be added to show the completed compaction indicator
-        }
-
-        // Handle tempId for pending message resolution
-        // When server echoes back tempId, remove from pending/deferred queues.
-        // Deferred promotion should also be reflected by a deferred-queue event,
-        // but this reconciles clients that miss that event across reconnects.
-        const tempId = sdkMessage.tempId as string | undefined;
-        // A delivered queued bundle echoes back every merged chunk's id; an
-        // unbundled turn carries just the single tempId. Clearing by this id set
-        // is what lets all chips of a time-marked merged turn resolve without
-        // re-matching their original text.
-        const echoedTempIds = Array.isArray(sdkMessage.tempIds)
-          ? (sdkMessage.tempIds as string[]).filter(
-              (id): id is string => typeof id === "string",
-            )
-          : tempId
-            ? [tempId]
-            : [];
-        if (msgType === "system" && sdkMessage.subtype === "local_command") {
-          for (const id of echoedTempIds) removePendingMessage(id);
-        }
-        if (msgType === "user") {
-          setPromptSuggestion(null);
-          const incomingText = extractUserMessageText(sdkMessage);
-          logSessionUiTrace("user-echo", {
-            sessionId,
-            tempId: tempId ?? null,
-            textLength: incomingText?.length ?? 0,
-          });
-          // Clear optimistic pending sends (the normal-send flow) by id, or by
-          // content for providers that omit tempId on the user echo. Deferred
-          // rows clear only by identity: matching text is not enough because an
-          // identical prompt could still be queued.
-          if (echoedTempIds.length) {
-            for (const id of echoedTempIds) {
-              removePendingMessage(id);
-              deliveredDeferredTempIdsRef.current.add(id);
-            }
-            setDeferredMessagesState((prev) =>
-              removeEchoedQueueMessage(prev, echoedTempIds),
-            );
-          } else if (incomingText) {
-            setPendingMessages((prev) =>
-              removeEchoedQueueMessage(prev, undefined, incomingText),
-            );
-          }
-        }
-
-        handleStreamMessageEvent(incoming);
-      } else if (data.eventType === "configuration-error") {
-        const setting = data.setting;
-        const message = data.message;
-        if (setting === "effort" && typeof message === "string") {
-          options?.onConfigurationError?.({
-            setting,
-            requestedValue:
-              typeof data.requestedValue === "string"
-                ? data.requestedValue
-                : undefined,
-            message,
-          });
-        }
-      } else if (data.eventType === "status") {
-        const statusData = data as {
-          eventType: string;
-          sessionId?: string;
-          state: string;
-          request?: InputRequest;
-          liveness?: SessionLivenessSnapshot;
-          providerRuntimeStatus?: ProviderRuntimeStatus;
-        };
-        reportProviderRuntimeStatus(
-          statusData.sessionId ?? statusData.request?.sessionId ?? sessionId,
-          statusData.providerRuntimeStatus,
-        );
-        if (statusData.liveness) {
-          setSessionLiveness(statusData.liveness);
-        }
-        // Track process state (in-turn, idle, waiting-input)
-        if (
-          statusData.state === "idle" ||
-          statusData.state === "in-turn" ||
-          statusData.state === "waiting-input"
-        ) {
-          noteLifecycleObservation();
-          if (statusData.state !== "in-turn") {
-            flushPendingStreamMessage();
-          }
-          logSessionUiTrace("stream-status", {
-            sessionId,
-            state: statusData.state,
-            hasRequest: !!statusData.request,
-          });
-          setProcessState(statusData.state as ProcessState);
-        }
-        // Capture pending input request when waiting for user input
-        if (statusData.state === "waiting-input" && statusData.request) {
-          setPendingInputRequest(statusData.request);
-          // Also update actualSessionId from request in case it differs from URL
-          // This handles the temp→real ID transition when state-change arrives
-          // after the connected event (which may have had the temp ID)
-          if (
-            statusData.request.sessionId &&
-            statusData.request.sessionId !== sessionId
-          ) {
-            setActualSessionId(statusData.request.sessionId);
-          }
-        } else {
-          // Clear pending request when state changes away from waiting-input
-          setPendingInputRequest(null);
-        }
-      } else if (data.eventType === "heartbeat") {
-        const heartbeatData = data as {
-          eventType: string;
-          liveness?: SessionLivenessSnapshot;
-        };
-        if (heartbeatData.liveness) {
-          setSessionLiveness(heartbeatData.liveness);
-          if (
-            hasUnreconciledHeartbeatProgress(
-              heartbeatData.liveness,
-              reconciledTranscriptRef.current.updatedAt,
-            )
-          ) {
-            throttledFetch({
-              route: "session-heartbeat-progress",
-              lastProviderMessageAt:
-                heartbeatData.liveness.lastProviderMessageAt,
-              reconciledTranscriptUpdatedAt:
-                reconciledTranscriptRef.current.updatedAt,
-            });
-          }
-          const heartbeatProcessState = parseProcessState(
-            heartbeatData.liveness.state,
-          );
-          if (heartbeatProcessState) {
-            noteLifecycleObservation();
-            setProcessState(heartbeatProcessState);
-            if (heartbeatProcessState !== "waiting-input") {
-              setPendingInputRequest(null);
-            }
-          }
-        }
-      } else if (data.eventType === "deferred-queue") {
-        const deferredData = data as {
-          eventType: string;
-          messages: DeferredMessage[];
-          reason?: "queued" | "cancelled" | "edited" | "promoted";
-          tempId?: string;
-          yaCommand?: SessionQueuedYaCommand;
-        };
-        logSessionUiTrace("stream-deferred-queue", {
-          sessionId,
-          reason: deferredData.reason ?? null,
-          tempId: deferredData.tempId ?? null,
-          yaCommand: deferredData.yaCommand ?? null,
-          count: deferredData.messages?.length ?? 0,
-        });
-        // Mirror the server's authoritative queue wholesale.
-        setDeferredMessages(deferredData.messages ?? []);
-        const sessionProvider = session?.provider;
-        const needsDeferredPromotionCatchUp =
-          deferredData.reason === "promoted" &&
-          (deferredData.yaCommand === "done" ||
-            ((deferredData.messages?.length ?? 0) === 0 &&
-              sessionProvider !== "codex" &&
-              sessionProvider !== "codex-oss"));
-        if (needsDeferredPromotionCatchUp) {
-          throttledFetch();
-          // A second call asks the existing throttle for a trailing catch-up in
-          // case the provider user echo lands just after the promotion event.
-          throttledFetch();
-        }
-      } else if (data.eventType === "complete") {
-        const completeData = data as {
-          eventType: string;
-          sessionId?: string;
-          providerRuntimeStatus?: ProviderRuntimeStatus;
-          ownership?: SessionStatus;
-        };
-        noteLifecycleObservation();
-        logSessionUiTrace("stream-complete", { sessionId });
-        reportProviderRuntimeStatus(
-          completeData.sessionId ?? sessionId,
-          completeData.providerRuntimeStatus,
-        );
-        flushPendingStreamMessage();
-        setProcessState("idle");
-        setStatus(completeData.ownership ?? { owner: "none" });
-        setSessionLiveness(null);
-        setPendingInputRequest(null);
-        throttledFetch();
-      } else if (data.eventType === "connected") {
-        // Sync state and permission mode from connected event
-        const connectedData = data as {
-          eventType: string;
-          sessionId?: string;
-          state?: string;
-          permissionMode?: PermissionMode;
-          appliedPermissionMode?: PermissionMode;
-          modeVersion?: number;
-          request?: InputRequest;
-          provider?: ProviderName;
-          model?: string;
-          recapAfterSeconds?: number;
-          recapMode?: RecapMode;
-          deferredMessages?: DeferredMessage[];
-          liveness?: SessionLivenessSnapshot;
-          providerRuntimeStatus?: ProviderRuntimeStatus;
-        };
-        setSessionLiveness(connectedData.liveness ?? null);
-        if (connectedData.recapMode) {
-          recapModeRef.current = connectedData.recapMode;
-        }
-
-        // Update actual session ID if server reports a different one
-        // This handles the temp→real ID transition when createSession returns
-        // before the SDK sends the real session ID
-        // Check both the connected event's sessionId and the request's sessionId
-        const serverSessionId =
-          connectedData.sessionId ?? connectedData.request?.sessionId;
-        reportProviderRuntimeStatus(
-          serverSessionId ?? sessionId,
-          connectedData.providerRuntimeStatus,
-        );
-        logSessionUiTrace("stream-connected", {
-          sessionId,
-          serverSessionId: serverSessionId ?? null,
-          state: connectedData.state ?? null,
-          permissionMode: connectedData.permissionMode ?? null,
-          appliedPermissionMode: connectedData.appliedPermissionMode ?? null,
-          modeVersion: connectedData.modeVersion ?? null,
-          provider: connectedData.provider ?? null,
-          model: connectedData.model ?? null,
-          recapAfterSeconds: connectedData.recapAfterSeconds ?? null,
-          deferredCount: connectedData.deferredMessages?.length ?? 0,
-        });
-        if (connectedData.recapAfterSeconds !== undefined) {
-          setStatus((prev) =>
-            prev.owner === "self"
-              ? {
-                  ...prev,
-                  recapAfterSeconds: normalizeRecapAfterSeconds(
-                    connectedData.recapAfterSeconds,
-                  ),
-                }
-              : prev,
-          );
-        }
-        if (serverSessionId && serverSessionId !== sessionId) {
-          setActualSessionId(serverSessionId);
-        }
-
-        // Sync process state so watching tabs see "processing" indicator
-        if (
-          connectedData.state === "idle" ||
-          connectedData.state === "in-turn" ||
-          connectedData.state === "waiting-input"
-        ) {
-          noteLifecycleObservation();
-          setProcessState(connectedData.state as ProcessState);
-        }
-        // Restore pending input request if state is waiting-input, clear if not
-        // (handles reconnection after another tab already approved/denied)
-        if (connectedData.state === "waiting-input" && connectedData.request) {
-          setPendingInputRequest(connectedData.request);
-        } else {
-          setPendingInputRequest(null);
-        }
-        if (
-          connectedData.permissionMode &&
-          connectedData.modeVersion !== undefined
-        ) {
-          applyServerModeUpdate(
-            connectedData.permissionMode,
-            connectedData.modeVersion,
-          );
-        }
-        if (connectedData.appliedPermissionMode) {
-          setStatus((prev) =>
-            prev.owner === "self"
-              ? {
-                  ...prev,
-                  appliedPermissionMode: connectedData.appliedPermissionMode,
-                }
-              : prev,
-          );
-        }
-
-        // Update session with provider/model from connected event (belt-and-suspenders)
-        // This ensures the ProviderBadge shows even if the initial session load returned
-        // incomplete data (e.g., JSONL not yet written for new sessions)
-        const sseProvider = connectedData.provider;
-        const sseModel = connectedData.model;
-        if (sseProvider) {
-          updateSession((prev) => {
-            if (!prev) return prev;
-            // Always update model if the connected event has a resolved model
-            // (provider won't change, but model resolves from undefined/"Default" to actual name)
-            return {
-              ...prev,
-              provider: prev.provider || sseProvider,
-              ...(sseModel && { model: sseModel }),
-            };
-          });
-        }
-
-        // Mirror the server's authoritative queue from the connected event.
-        // This is why a refresh, a new tab, or another device all converge on
-        // the same queue: the server reports it and the client renders it.
-        setDeferredMessages(connectedData.deferredMessages ?? []);
-
-        // Fetch messages from JSONL since last known message.
-        // For Codex providers, skip the very first connected-event fetch because
-        // it can duplicate fresh stream messages (ID mismatch between stream and
-        // early JSONL normalization). Reconnects still fetch as normal.
-        const connectedProvider = connectedData.provider ?? session?.provider;
-        const isCodexProvider =
-          connectedProvider === "codex" || connectedProvider === "codex-oss";
-        const isFirstConnectedEvent = !hasHandledConnectedEventRef.current;
-        hasHandledConnectedEventRef.current = true;
-
-        if (!(isFirstConnectedEvent && isCodexProvider)) {
-          void fetchNewMessages();
-        }
-      } else if (data.eventType === "mode-change") {
-        // Handle mode change from another tab/client
-        const modeData = data as {
-          eventType: string;
-          permissionMode?: PermissionMode;
-          modeVersion?: number;
-        };
-        if (modeData.permissionMode && modeData.modeVersion !== undefined) {
-          applyServerModeUpdate(modeData.permissionMode, modeData.modeVersion);
-        }
-      } else if (data.eventType === "mode-applied") {
-        const modeData = data as {
-          eventType: string;
-          appliedPermissionMode?: PermissionMode;
-        };
-        if (modeData.appliedPermissionMode) {
-          setStatus((prev) =>
-            prev.owner === "self"
-              ? {
-                  ...prev,
-                  appliedPermissionMode: modeData.appliedPermissionMode,
-                }
-              : prev,
-          );
-        }
-      } else if (data.eventType === "markdown-augment") {
-        // Handle markdown augment events (server-rendered)
-        const augmentData = data as {
-          eventType: string;
-          blockIndex?: number;
-          html: string;
-          type?: string;
-          messageId?: string;
-        };
-
-        // Two types of markdown-augment events:
-        // 1. Final message augment: has messageId (uuid), no blockIndex
-        //    → Store in markdownAugments for completed message rendering
-        // 2. Streaming block augment: has blockIndex and type
-        //    → Dispatch to streaming context for live rendering
-        if (
-          augmentData.messageId &&
-          augmentData.blockIndex === undefined &&
-          augmentData.html
-        ) {
-          applyFinalMarkdownAugment(augmentData.messageId, augmentData.html);
-        } else if (
-          augmentData.blockIndex !== undefined &&
-          getStreamingEnabled()
-        ) {
-          // Streaming block augment - dispatch to context
-          streamingMarkdownCallbacks?.onAugment?.({
-            blockIndex: augmentData.blockIndex,
-            html: augmentData.html,
-            type: augmentData.type ?? "text",
-            messageId: augmentData.messageId,
-          });
-        }
-      } else if (data.eventType === "pending") {
-        // Handle streaming markdown pending text events
-        const pendingData = data as {
-          eventType: string;
-          html: string;
-        };
-        if (getStreamingEnabled()) {
-          streamingMarkdownCallbacks?.onPending?.({
-            html: pendingData.html,
-          });
-        }
-      } else if (data.eventType === "session-id-changed") {
-        // Handle session ID change (temp ID → real SDK ID)
-        // This event means the URL should be updated to use the new session ID
-        const changeData = data as {
-          eventType: string;
-          oldSessionId: string;
-          newSessionId: string;
-        };
-        if (changeData.newSessionId && changeData.newSessionId !== sessionId) {
-          setActualSessionId(changeData.newSessionId);
-          // Also update pendingInputRequest.sessionId if it matches the old ID
-          // This prevents approval panel from hiding due to ID mismatch after
-          // the temp→real transition
-          setPendingInputRequest((prev) => {
-            if (prev && prev.sessionId === changeData.oldSessionId) {
-              return { ...prev, sessionId: changeData.newSessionId };
-            }
-            return prev;
-          });
-        }
-      }
-    },
+        sessionProvider: session?.provider,
+        sessionModel: session?.model,
+        deliveredDeferredTempIdsRef,
+        hasHandledConnectedEventRef,
+        reconciledTranscriptRef,
+        recapModeRef,
+        streamingMarkdownCallbacks,
+        onConfigurationError: options?.onConfigurationError,
+        applyFinalMarkdownAugment,
+        applyServerModeUpdate,
+        clearStreaming,
+        clearStreamingPlaceholders,
+        fetchNewMessages,
+        flushPendingStreamMessage,
+        handleStreamEvent,
+        handleStreamMessageEvent,
+        noteLifecycleObservation,
+        noteStreamActivity,
+        noteStreamProgressLiveness,
+        registerToolUseAgent,
+        removePendingMessage,
+        reportProviderRuntimeStatus,
+        setActualSessionId,
+        setDeferredMessages,
+        setDeferredMessagesState,
+        setIsCompacting,
+        setMcpServers,
+        setPendingInputRequest,
+        setPendingMessages,
+        setProcessState,
+        setPromptSuggestion,
+        setSessionLiveness,
+        setSessionTools,
+        setSlashCommands,
+        setStatus,
+        throttledFetch,
+        updateSession,
+      }),
     [
       applyFinalMarkdownAugment,
       applyServerModeUpdate,
@@ -2380,6 +1078,8 @@ export function useSession(
       session?.provider,
       session?.model,
       options?.onConfigurationError,
+      recapModeRef,
+      setSessionLiveness,
     ],
   );
 
@@ -2398,15 +1098,15 @@ export function useSession(
   const handleStreamMessageRef = useRef(handleStreamMessage);
   handleStreamMessageRef.current = handleStreamMessage;
   const streamDispatchCoalescerRef = useRef<ReturnType<
-    typeof createStreamDispatchCoalescer<StreamMessageData>
+    typeof createStreamDispatchCoalescer<SessionStreamEventData>
   > | null>(null);
   if (!streamDispatchCoalescerRef.current) {
     streamDispatchCoalescerRef.current =
-      createStreamDispatchCoalescer<StreamMessageData>((data) =>
+      createStreamDispatchCoalescer<SessionStreamEventData>((data) =>
         handleStreamMessageRef.current(data),
       );
   }
-  const dispatchStreamMessage = useCallback((data: StreamMessageData) => {
+  const dispatchStreamMessage = useCallback((data: SessionStreamEventData) => {
     streamDispatchCoalescerRef.current?.dispatch(data);
   }, []);
   // SessionPage is the only caller and mounts one instance per session id, so

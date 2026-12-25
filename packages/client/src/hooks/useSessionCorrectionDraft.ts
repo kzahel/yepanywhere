@@ -12,7 +12,7 @@ import {
   type ComposerAttachment,
   revokeAttachmentPreviewUrls,
 } from "../lib/sessionComposerAttachments";
-import type { DeferredMessage } from "./useSession";
+import type { DeferredMessage } from "../lib/sessionDetail/userTurnEcho";
 import type { useComposerDraftAttachments } from "./useComposerDraftAttachments";
 import type { DraftControls } from "./useDraftPersistence";
 

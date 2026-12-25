@@ -10,7 +10,7 @@ import type {
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useActivityBusState } from "../hooks/useActivityBusState";
-import type { ProcessState } from "../hooks/useSession";
+import type { ProcessState } from "../lib/sessionDetail/processState";
 import { useI18n } from "../i18n";
 import {
   getProviderRuntimeGuidance,

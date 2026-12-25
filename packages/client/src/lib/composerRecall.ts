@@ -1,4 +1,4 @@
-import type { DeferredMessage } from "../hooks/useSession";
+import type { DeferredMessage } from "./sessionDetail/userTurnEcho";
 
 export type SentComposerSubmission = { kind: "sent"; text: string; id: string };
 type QueuedComposerSubmission = {

@@ -124,7 +124,7 @@ The provider honours the abort: `generateForkBackedSummary`
 ## Trigger model (where "away" is decided)
 
 There is **no server-managed idle timer.** The trigger is **client view
-presence**, owned by `useSession.ts`: hiding the tab — or navigating away from
+presence**, owned by `useAwayRecap.ts`: hiding the tab — or navigating away from
 / unmounting the session view — arms a `setTimeout`; when it fires after the
 session's `recapAfterSeconds` threshold (default 5 min) it POSTs the recap.
 Returning to the visible/mounted view before the threshold cancels the pending

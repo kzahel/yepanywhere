@@ -5,7 +5,7 @@ import {
 } from "../lib/composerBeacon";
 import type { DraftControls } from "./useDraftPersistence";
 import { useComposerBeaconPreference } from "./useComposerBeaconPreference";
-import type { PendingMessage } from "./useSession";
+import type { PendingMessage } from "../lib/sessionDetail/userTurnEcho";
 import type { Message } from "../types";
 
 type DeliveryState = "idle" | "sending" | "queued" | "delivered" | "error";

@@ -199,7 +199,7 @@ opt-in experiments.
 - `packages/server/src/supervisor/composeTimeAnchor.ts` —
   `composeSeenNeedle` sanitizer plus the needle-aware anchor builders.
 - `packages/client/src/lib/queuedTurnMarkers.ts` — shared marker
-  stripping for reconciliation (`useSession.ts`) and display/search
+  stripping for reconciliation (`userTurnEcho.ts`) and display/search
   (`parseUserPrompt.ts`).
 - Tests: `packages/server/test/supervisor/composeTimeAnchor.test.ts` (pure)
   and the "one verbatim deferred turn per delivery boundary" /
