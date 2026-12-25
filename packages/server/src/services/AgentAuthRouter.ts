@@ -20,22 +20,29 @@ import {
   type DashboardStreamResult,
 } from "./agent-auth-router-dashboard.js";
 import {
-  type RouterTransport,
-  routerTransport,
-} from "./agent-auth-router-transport.js";
+  ANTIGRAVITY_CONTROL,
+  assertRouterSupports,
+  CREDITS,
+  SESSION_SIZE,
+} from "./agent-auth-router-capabilities.js";
+import {
+  assertServedModel,
+  commitPin,
+  poolBinding,
+  preparePin,
+  resolveSwitchModel,
+  routerLabel,
+  switchModelCandidates,
+} from "./agent-auth-router-pins.js";
+import type { RouterTransport } from "./agent-auth-router-transport.js";
 export {
   RouterUnavailable,
   RouterRefusedBeforeProvider,
 } from "./agent-auth-router-control.js";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { sanitizeRouterCliModels } from "@yep-anywhere/shared";
 import {
-  routerModelSupportsThinking,
-  routerModelSupportsServiceTier,
-  sanitizeRouterCliModels,
-} from "@yep-anywhere/shared";
-import {
-  resolveRouterSessionModel,
   routerThinkingOption,
   type AgentAuthRouterDashboardRange,
   type AgentAuthRouterDashboardResponse,
@@ -44,7 +51,6 @@ import type {
   ModelInfo,
   ThinkingConfig,
   EffortLevel,
-  ThinkingOption,
   AgentAuthRouterOverview,
   AgentAuthRouterPool,
   AgentAuthRouterPoolInput,
@@ -69,14 +75,8 @@ import {
 
 /** AAR accepts the gateway token in `x-aar-gateway-token`. */
 const GATEWAY_TOKEN_HEADER = "gateway-token-header-v1";
-/** AAR supports Antigravity control plane (grants, pools, catalog, quotas). */
-const ANTIGRAVITY_CONTROL = "antigravity-control-v1";
 export const ANTIGRAVITY_ROUTER_SWITCH_STORES =
   "Antigravity direct and router sessions use separate native stores. Only switching between router accounts is supported.";
-/** AAR tracks Codex credits and admits pool sessions that allow them. */
-const CREDITS = "credits-v1";
-/** AAR accepts a fresh pool admission's capacity hint (`sessionSize`). */
-const SESSION_SIZE = "session-size-v1";
 const SESSION_SIZES: readonly string[] = ["small", "standard", "large"];
 
 export interface RouterLaunch {
@@ -107,15 +107,6 @@ export interface RouterAccount {
 export type RouterModel = ModelInfo;
 
 export type RouterBindingRef = NonNullable<SessionMetadata["routerBinding"]>;
-
-/** AAR's answer to a prepare: the account a pool picked, and why. */
-interface PreparedPin {
-  accountId: string;
-  poolId?: string;
-  policy?: AgentAuthRouterPoolPolicy;
-  reason?: string;
-  observedAt?: string;
-}
 
 /**
  * The launch selection for a new session derived from a routed session
@@ -148,8 +139,6 @@ export function routerSelectionFromBinding(binding: RouterBindingRef): {
   };
 }
 
-const hash = (token: string) =>
-  createHash("sha256").update(token).digest("hex");
 const token = (prefix: string) =>
   prefix + randomBytes(32).toString("base64url");
 /**
@@ -181,16 +170,6 @@ function withCliModels<T>(overview: T, info: Info): T {
       };
     }),
   };
-}
-/**
- * Account and pool names are display labels the session keeps after AAR is
- * down or the account is gone, so recovery can name what to re-enable.
- */
-function routerLabel(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip them
-  const label = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
-  return label ? label.slice(0, 80) : undefined;
 }
 export class AgentAuthRouter {
   private readonly store: RouterStore;
@@ -770,143 +749,15 @@ export class AgentAuthRouter {
     if (!allocation || c?.state !== "connected")
       throw new RouterUnavailable(409, "Session router binding unavailable");
     const info = await this.connections.info(c);
-    if (
-      settings?.serviceTier &&
-      !info.capabilities.includes("service-tiers-v1")
-    )
-      throw new RouterUnavailable(
-        409,
-        "Update AAR to select a speed tier.",
-        "unsupported",
-      );
+    assertRouterSupports(info, { serviceTier: settings?.serviceTier });
     const { models } = await this.connectionCatalog(c, binding.accountId);
-    this.assertServedModel(
+    assertServedModel(
       models,
       model ?? allocation.model,
       routerThinkingOption(settings),
       settings?.serviceTier,
       binding.provider,
     );
-  }
-  private assertServedModel(
-    models: ModelInfo[],
-    model: string,
-    thinking: ThinkingOption,
-    serviceTier: string | undefined,
-    provider: string,
-  ): void {
-    const row = models.find((m) => m.id === model);
-    if (!routerModelSupportsThinking(row, thinking, provider))
-      throw new RouterUnavailable(
-        409,
-        "The pinned account does not support the selected model and thinking level",
-      );
-    if (!routerModelSupportsServiceTier(row, serviceTier))
-      throw new RouterUnavailable(
-        409,
-        "The pinned account does not support the selected speed tier",
-      );
-  }
-  /** The checked transport on a binding response. */
-  private bindingTransport(
-    info: Info,
-    c: Connection,
-    allocation: Allocation,
-    state: "prepared-or-committed" | "committed",
-    response: unknown,
-  ): RouterTransport {
-    const { id, accountId, provider } = allocation;
-    return routerTransport(
-      info,
-      { id, routerId: c.routerId, accountId, provider, state },
-      response,
-    );
-  }
-  /** Reserve an allocation in AAR; a pool reservation names its account. */
-  private preparePin(
-    c: Connection,
-    info: Info,
-    allocation: Allocation,
-  ): Promise<PreparedPin> {
-    return routerRequest<PreparedPin>(
-      routerEndpoint(c),
-      allocation.poolId ? "/v1/pools/prepare" : "/v1/bindings/prepare",
-      c.token,
-      {
-        id: allocation.id,
-        provider: allocation.provider,
-        ...(allocation.poolId
-          ? {
-              poolId: allocation.poolId,
-              // Routers before 2026-10-11 admit only policies a client lists.
-              supportedPolicies: info.supportedPolicies ?? [
-                "manual",
-                "round-robin",
-              ],
-              policy: allocation.policy,
-              accountId: allocation.requestedAccountId,
-            }
-          : { accountId: allocation.accountId }),
-        model: allocation.model,
-        thinking: allocation.thinking,
-        ...(allocation.serviceTier
-          ? { serviceTier: allocation.serviceTier }
-          : {}),
-        ...(allocation.allowCredits ? { allowCredits: true } : {}),
-        ...(allocation.sessionSize
-          ? { sessionSize: allocation.sessionSize }
-          : {}),
-        tokenHash: hash(allocation.token),
-      },
-    );
-  }
-  private async commitPin(
-    c: Connection,
-    info: Info,
-    allocation: Allocation,
-    selected: PreparedPin,
-  ): Promise<RouterTransport> {
-    // Refuse an unusable transport before the reservation takes a pool turn.
-    this.bindingTransport(
-      info,
-      c,
-      allocation,
-      "prepared-or-committed",
-      selected,
-    );
-    const response = await routerRequest<unknown>(
-      routerEndpoint(c),
-      "/v1/bindings/commit",
-      c.token,
-      { id: allocation.id },
-    );
-    return this.bindingTransport(info, c, allocation, "committed", response);
-  }
-  /** The session record of a prepared pool pin. */
-  private poolBinding(
-    c: Connection,
-    info: Info,
-    allocation: Allocation & { poolId: string },
-    selected: PreparedPin,
-    names: { account?: string; pool?: string },
-  ): RouterBindingRef {
-    return {
-      id: allocation.id,
-      routerId: c.routerId,
-      routerLabel: routerConnectionLabel(c),
-      accountId: selected.accountId,
-      accountDisplayName: names.account,
-      provider: allocation.provider,
-      poolId: allocation.poolId,
-      poolName: names.pool,
-      policy: selected.policy,
-      policyLabel: routerLabel(
-        info.policies?.find((p) => p.id === selected.policy)?.label,
-      ),
-      reason: selected.reason,
-      observedAt: selected.observedAt,
-      ...(allocation.claudeAiConnectors ? { claudeAiConnectors: true } : {}),
-    };
   }
   /** A fresh allocation the router refused: nothing ran on it, so cancel it. */
   private async discardRefused(
@@ -998,30 +849,11 @@ export class AgentAuthRouter {
           await this.store.serializeConnection(id, async () => {
             const c = this.connections.requireConnected(this.store.byId(id));
             const info = await this.connections.info(c);
-            if (
-              session.provider === "antigravity" &&
-              !info.capabilities.includes(ANTIGRAVITY_CONTROL)
-            )
-              throw new RouterUnavailable(
-                409,
-                "Update AAR to route Antigravity sessions.",
-                "unsupported",
-              );
-            if (!info.capabilities.includes("pools-v1"))
-              throw new RouterUnavailable(
-                409,
-                "Update AAR to use pools.",
-                "unsupported",
-              );
-            if (
-              session.serviceTier &&
-              !info.capabilities.includes("service-tiers-v1")
-            )
-              throw new RouterUnavailable(
-                409,
-                "Update AAR to select a speed tier.",
-                "unsupported",
-              );
+            assertRouterSupports(info, {
+              provider: session.provider,
+              pool: true,
+              serviceTier: session.serviceTier,
+            });
             await this.flushCancellations(c);
             const { accounts } = await routerRequest<{
               accounts: RouterAccount[];
@@ -1040,35 +872,22 @@ export class AgentAuthRouter {
               );
             const accountName = routerLabel(account.displayName);
             // A routed session falls back to its current pin's model.
-            const candidates = [
+            const candidates = switchModelCandidates([
               ...session.models,
               previous && this.store.allocations[previous.id]?.model,
-            ].filter((id): id is string => !!id);
-            if (!candidates.length)
-              throw new RouterUnavailable(
-                409,
-                "YA does not know this session's model yet. Send a message first, then switch accounts.",
-              );
+            ]);
             const { models } = await this.connectionCatalog(
               c,
               target.accountId,
             );
-            const resolved = resolveRouterSessionModel(
-              session.provider,
+            const resolved = resolveSwitchModel(
+              session,
               candidates,
               models,
+              accountName,
             );
-            if (!resolved)
-              throw new RouterUnavailable(
-                409,
-                `${accountName ?? "That account"} does not serve this session's model (${candidates[0]}).`,
-              );
-            model = resolved.modelId;
-            effort =
-              session.effort === undefined &&
-              session.thinking?.type !== "disabled"
-                ? resolved.embeddedEffort
-                : undefined;
+            model = resolved.model;
+            effort = resolved.effort;
             const thinking = routerThinkingOption(session, effort);
             const allocation = {
               id: randomUUID(),
@@ -1090,21 +909,21 @@ export class AgentAuthRouter {
             } satisfies Allocation;
             await this.store.saveAllocation(allocation);
             try {
-              const selected = await this.preparePin(c, info, allocation);
+              const selected = await preparePin(c, info, allocation);
               if (selected.accountId !== target.accountId)
                 throw new RouterUnavailable(
                   409,
                   "Router returned a conflicting account pin",
                 );
-              this.assertServedModel(
+              assertServedModel(
                 models,
                 model,
                 thinking,
                 session.serviceTier,
                 session.provider,
               );
-              await this.commitPin(c, info, allocation, selected);
-              next = this.poolBinding(c, info, allocation, selected, {
+              await commitPin(c, info, allocation, selected);
+              next = poolBinding(c, info, allocation, selected, {
                 account: accountName,
                 pool: await this.poolLabel(c, target.poolId),
               });
@@ -1228,47 +1047,18 @@ export class AgentAuthRouter {
       return this.store.serializeConnection(id, async () => {
         const c = this.connections.requireConnected(this.store.byId(id));
         const info = await this.connections.info(c);
-        if (
-          provider === "antigravity" &&
-          !info.capabilities.includes(ANTIGRAVITY_CONTROL)
-        )
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to route Antigravity sessions.",
-            "unsupported",
-          );
-        if (poolId && !info.capabilities.includes("pools-v1"))
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to use pools.",
-            "unsupported",
-          );
-        if (
-          settings?.serviceTier &&
-          !info.capabilities.includes("service-tiers-v1")
-        )
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to select a speed tier.",
-            "unsupported",
-          );
         const allowCredits =
           !existing && !!poolId && settings?.routerAllowCredits === true;
-        if (allowCredits && !info.capabilities.includes(CREDITS))
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to allow Codex credits.",
-            "unsupported",
-          );
         // A capacity hint shapes only this creation's fresh pool admission.
         const sessionSize =
           !existing && poolId ? settings?.routerSessionSize : undefined;
-        if (sessionSize && !info.capabilities.includes(SESSION_SIZE))
-          throw new RouterUnavailable(
-            409,
-            "Update AAR to use session size hints.",
-            "unsupported",
-          );
+        assertRouterSupports(info, {
+          provider,
+          pool: !!poolId,
+          serviceTier: settings?.serviceTier,
+          allowCredits,
+          sessionSize,
+        });
         await this.flushCancellations(c);
         const allocation = existing
           ? this.store.allocations[existing.id]
@@ -1378,7 +1168,7 @@ export class AgentAuthRouter {
           let accountModels: ModelInfo[];
           let transport: RouterTransport;
           try {
-            const selected = await this.preparePin(c, info, allocation);
+            const selected = await preparePin(c, info, allocation);
             const pinnedPoolId = allocation.poolId;
             if (pinnedPoolId) {
               if (
@@ -1393,7 +1183,7 @@ export class AgentAuthRouter {
               allocation = { ...allocation, accountId: selected.accountId };
               await this.store.saveAllocation(allocation);
               await metadata.updateMetadata(sessionId, {
-                routerBinding: this.poolBinding(
+                routerBinding: poolBinding(
                   c,
                   info,
                   { ...allocation, poolId: pinnedPoolId },
@@ -1412,14 +1202,14 @@ export class AgentAuthRouter {
               c,
               allocation.accountId,
             ));
-            this.assertServedModel(
+            assertServedModel(
               accountModels,
               model ?? allocation.model,
               requestedThinking,
               settings?.serviceTier,
               provider,
             );
-            transport = await this.commitPin(c, info, allocation, selected);
+            transport = await commitPin(c, info, allocation, selected);
           } catch (error) {
             // Definitive rejection of a fresh launch must not leave a usable reservation.
             // Lost replies remain recoverable through the persisted allocation identity.
