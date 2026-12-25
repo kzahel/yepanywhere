@@ -102,6 +102,7 @@ interface Work {
   staleRetries: number;
   mode: AcquisitionMode;
   runningMode?: AcquisitionMode;
+  nextRead?: Array<(complete: boolean) => void>;
   lastAttemptAt: number;
   release?: () => void;
 }
@@ -298,6 +299,7 @@ export class ProviderChildRelationshipService {
   private forget(key: string, source?: ProviderChildSource): void {
     const work = this.sources.get(key);
     if (!work || (source && work.source !== source)) return;
+    for (const resolve of work.nextRead ?? []) resolve(false);
     work.release?.();
     work.generation++;
     this.sources.delete(key);
@@ -319,6 +321,23 @@ export class ProviderChildRelationshipService {
       retire?.();
       metadata?.();
     };
+  }
+
+  /** A freeze needs a full observation begun after the capture request.
+   * Use the regular queue so concurrent captures share its limits. */
+  async refreshForCapture(
+    native: NativeSessionRef,
+    owner: ProviderChildOwner,
+    source: ProviderChildSource,
+  ): Promise<boolean> {
+    if (!this.demand(native, owner, source)) return false;
+    const work = this.sources.get(this.key(native));
+    if (!work) return false;
+    if (work.running) work.dirty = true;
+    return new Promise((resolve) => {
+      work.nextRead ??= [];
+      work.nextRead.push(resolve);
+    });
   }
 
   /** Register explicit demand; native acquisition begins outside the request. */
@@ -669,12 +688,22 @@ export class ProviderChildRelationshipService {
           const mode = work.mode;
           work.runningMode = mode;
           work.lastAttemptAt = this.now();
+          const waiting = work.nextRead;
+          work.nextRead = undefined;
+          let complete = false;
           const promise = this.acquire(key, work, mode)
+            .then((result) => {
+              complete = result === true;
+            })
             .catch((error) => {
               if (!this.retired) this.onError(error);
             })
             .finally(() => {
               work.running = false;
+              for (const resolve of waiting ?? [])
+                resolve(
+                  complete && !work.dirty && this.sources.get(key) === work,
+                );
               work.runningMode = undefined;
               if (work.dirty) {
                 work.dirty = false;
@@ -698,10 +727,10 @@ export class ProviderChildRelationshipService {
     key: string,
     work: Work,
     mode: AcquisitionMode,
-  ): Promise<void> {
+  ): Promise<boolean | undefined> {
     const source = work.source;
     try {
-      await this.acquireObservation(key, work, source, mode);
+      return await this.acquireObservation(key, work, source, mode);
     } finally {
       source.releaseObservation?.();
     }
@@ -712,7 +741,7 @@ export class ProviderChildRelationshipService {
     work: Work,
     source: ProviderChildSource,
     mode: AcquisitionMode,
-  ): Promise<void> {
+  ): Promise<boolean | undefined> {
     const generation = work.generation;
     let metadataOnly = mode !== "full";
     let producer = metadataOnly
@@ -819,7 +848,7 @@ export class ProviderChildRelationshipService {
       previous.state === observation.state &&
       readThrough(previous.cursor) >= observation.children.length
     )
-      return;
+      return !metadataOnly && observation.state === "complete";
     let changed = false;
     const owners = new Map([[work.owner.sessionId, work.owner]]);
     let expectedRevision = previous?.revision ?? null;
@@ -897,6 +926,7 @@ export class ProviderChildRelationshipService {
       if (changed && !this.retired)
         for (const owner of owners.values()) this.onCommitted(owner);
     }
+    return !metadataOnly && observation.state === "complete";
   }
 
   private recordChild(

@@ -98,11 +98,12 @@ it("walks indexed records below the first level", async () => {
   const native = (id: string) =>
     nativeSessionRef("codex", "/native/sessions", parseNativeSessionId(id));
   const tree: Record<string, string[]> = { top: ["a"], a: ["b"], b: [] };
+  let partial = false;
   const reader = {
     getProviderChildSource: ({ id }: { id: string }) => ({
       observe: async () => ({
-        version: "v1",
-        state: "complete",
+        version: JSON.stringify(tree[id]),
+        state: partial && id === "a" ? "partial" : "complete",
         children: (tree[id] ?? []).map((name) => ({
           native: native(name),
           summary: child(name, id),
@@ -111,10 +112,10 @@ it("walks indexed records below the first level", async () => {
       isCurrent: async () => true,
     }),
   } as unknown as ISessionReader;
-  const read = () =>
+  const read = (mode: "accepted-or-cheap" | "fresh" = "accepted-or-cheap") =>
     listVerifiedSubagents(
       { reader, nativeSessionId: "top", native: native("top") },
-      { service, publicSessionId: "top", mode: "accepted-or-cheap", limit: 10 },
+      { service, publicSessionId: "top", mode, limit: 10 },
     );
   await vi.waitFor(async () =>
     expect(
@@ -124,4 +125,12 @@ it("walks indexed records below the first level", async () => {
       ["b", "a"],
     ]),
   );
+  tree.a = ["b", "c"];
+  tree.c = [];
+  expect(await read("fresh")).toMatchObject({
+    known: true,
+    subagents: [{ id: "a" }, { id: "b" }, { id: "c" }],
+  });
+  partial = true;
+  expect((await read("fresh")).known).toBe(false);
 });

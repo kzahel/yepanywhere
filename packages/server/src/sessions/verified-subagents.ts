@@ -19,7 +19,7 @@ export interface VerifiedSubagent extends ProviderChildSessionSummary {
 }
 
 export interface VerifiedSubagents {
-  /** False until the provider's child list has been read once. */
+  /** False if any level is unavailable or a fresh read was incomplete. */
   known: boolean;
   /** More exist than were asked for. */
   truncated: boolean;
@@ -34,7 +34,7 @@ interface SubagentSource {
 
 type ChildLevel = Array<{
   parentId: string;
-  children: ProviderChildSessionSummary[];
+  children: ProviderChildSessionSummary[] | undefined;
 }>;
 
 const MAX_DEPTH = 32;
@@ -46,31 +46,47 @@ function supportsSubagents(reader: ISessionReader): boolean {
 }
 
 /** The next level of an indexed tree, by each child's full native address. */
-function indexedLevel(
+async function indexedLevel(
   service: ProviderChildRelationshipService,
   reader: ISessionReader,
   publicSessionId: string,
   parents: NativeSessionRef[],
   addresses: Map<string, NativeSessionRef>,
-): ChildLevel {
-  for (const native of parents) {
-    // Claude lists every descendant under the session itself.
-    if (native.family === "claude") continue;
-    const source = reader.getProviderChildSource?.(native);
-    if (source)
-      service.requestMetadataRefresh(
-        native,
-        { sessionId: publicSessionId },
-        source,
-      );
-  }
+  mode: ProviderChildLookupMode,
+  root = false,
+): Promise<ChildLevel> {
+  const refreshed = await Promise.all(
+    parents.map(async (native) => {
+      // Claude lists every descendant under the session itself.
+      if (!root && native.family === "claude") return true;
+      const source = reader.getProviderChildSource?.(native);
+      if (mode === "fresh")
+        return source
+          ? service.refreshForCapture(
+              native,
+              { sessionId: publicSessionId },
+              source,
+            )
+          : false;
+      if (source)
+        service.requestMetadataRefresh(
+          native,
+          { sessionId: publicSessionId },
+          source,
+        );
+      return true;
+    }),
+  );
   const accepted = service.acceptedMany(
     parents.map((native) => ({ native, sessionId: native.id })),
     (_parentId, child) => addresses.set(child.id, child),
   );
-  return [...accepted].map(([parentId, children = []]) => ({
-    parentId,
-    children,
+  return parents.map((native, i) => ({
+    parentId: native.id,
+    children: refreshed[i]
+      ? (accepted.get(native.id) ??
+        (!root && native.family === "claude" ? [] : undefined))
+      : undefined,
   }));
 }
 
@@ -90,30 +106,43 @@ export async function listVerifiedSubagents(
 ): Promise<VerifiedSubagents> {
   const { service, publicSessionId, limit } = options;
   const indexed = service && native ? { service, native } : undefined;
-  const direct = await resolveProviderChildSessions(
-    reader,
-    nativeSessionId,
-    options.mode,
-    indexed && { ...indexed, publicSessionId },
-  );
-  if (!direct)
+  if (!supportsSubagents(reader))
     return {
-      known: !supportsSubagents(reader),
+      known: true,
       truncated: false,
       subagents: [],
     };
 
   const found = new Map<string, VerifiedSubagent>();
   const addresses = new Map<string, NativeSessionRef>();
-  if (indexed)
-    service!.acceptedMany(
-      [{ native: indexed.native, sessionId: nativeSessionId }],
-      (_parentId, child) => addresses.set(child.id, child),
-    );
-  let level: ChildLevel = [{ parentId: nativeSessionId, children: direct }];
+  let known = true;
+  let level: ChildLevel = indexed
+    ? await indexedLevel(
+        indexed.service,
+        reader,
+        publicSessionId,
+        [indexed.native],
+        addresses,
+        options.mode,
+        true,
+      )
+    : [
+        {
+          parentId: nativeSessionId,
+          children: await resolveProviderChildSessions(
+            reader,
+            nativeSessionId,
+            options.mode,
+          ),
+        },
+      ];
   for (let depth = 0; level.length > 0 && depth < MAX_DEPTH; depth++) {
     const next: string[] = [];
-    for (const { parentId, children } of level)
+    for (const { parentId, children } of level) {
+      if (!children) {
+        known = false;
+        continue;
+      }
       for (const child of children) {
         if (child.id === nativeSessionId || found.has(child.id)) continue;
         if (found.size >= limit)
@@ -134,21 +163,27 @@ export async function listVerifiedSubagents(
         });
         next.push(child.id);
       }
+    }
+    if (indexed && next.some((id) => !addresses.has(id))) known = false;
     level = indexed
-      ? indexedLevel(
+      ? await indexedLevel(
           indexed.service,
           reader,
           publicSessionId,
           next.flatMap((id) => addresses.get(id) ?? []),
           addresses,
+          options.mode,
         )
       : await Promise.all(
           next.map(async (parentId) => ({
             parentId,
-            children:
-              (await reader.listProviderChildSessions?.(parentId)) ?? [],
+            children: await reader.listProviderChildSessions?.(parentId),
           })),
         );
   }
-  return { known: true, truncated: false, subagents: [...found.values()] };
+  return {
+    known: known && level.every(({ children }) => children !== undefined),
+    truncated: level.some(({ children }) => children?.length),
+    subagents: [...found.values()],
+  };
 }
