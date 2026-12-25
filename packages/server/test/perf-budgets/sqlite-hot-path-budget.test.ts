@@ -8,7 +8,7 @@ import {
   toUrlProjectId,
 } from "@yep-anywhere/shared";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CachedSessionSummary } from "../../src/indexes/SessionIndexService.js";
+import type { CachedSessionSummary } from "../../src/indexes/session-index-types.js";
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { NotificationService } from "../../src/notifications/NotificationService.js";

@@ -2,7 +2,7 @@ import type { SqliteDatabase } from "../storage/sqlite.js";
 import type {
   CachedSessionSummary,
   SessionIndexState,
-} from "./SessionIndexService.js";
+} from "./session-index-types.js";
 
 /**
  * A stored summary: the JSON without `fullTitle`, which has its own column

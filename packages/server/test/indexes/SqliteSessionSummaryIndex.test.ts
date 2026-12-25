@@ -10,10 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { toUrlProjectId } from "@yep-anywhere/shared";
-import {
-  SessionIndexService,
-  type SessionIndexState,
-} from "../../src/indexes/SessionIndexService.js";
+import { SessionIndexService } from "../../src/indexes/SessionIndexService.js";
+import type { SessionIndexState } from "../../src/indexes/session-index-types.js";
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import {

@@ -24,9 +24,11 @@ the one `asyncQuestions` takes:
   `hooks/useGlobalSessionsFeed.ts`), then `CapabilityRestrictionBadge` with
   `compact` in `components/SessionListItem.tsx` beside the provider badge.
 
-The catalog takes a Claude row's facts from the summary cache in
-`indexes/SessionIndexService.ts`, whose persisted entries copy a fixed list
-of fields, so the fact has to be added there too, and to the live
+The catalog takes a Claude row's facts from the summary cache, whose
+persisted entries copy a fixed list of fields
+(`indexes/cached-summary-projection.ts` and `CachedSessionSummary` in
+`indexes/session-index-types.ts`), so the fact has to be added there too,
+and to the live
 `session-updated` event (`watcher/EventBus.ts`,
 `supervisor/ExternalSessionTracker.ts`, `supervisor/Supervisor.ts`).
 

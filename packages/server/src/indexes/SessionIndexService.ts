@@ -10,179 +10,49 @@
  * must implement the optional `listSessionFiles()` method.
  */
 
-import type { Dirent, Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import {
-  DEFAULT_PROVIDER,
-  type ProviderName,
-  type UrlProjectId,
-} from "@yep-anywhere/shared";
+import type { UrlProjectId } from "@yep-anywhere/shared";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
-import { getProjectIdentityKey } from "../projects/paths.js";
-import {
-  type CodexRolloutDiscoveryMetadata,
-  readCodexRolloutMetadata,
-} from "../sessions/codex-discovery.js";
 import type { ISessionReader } from "../sessions/types.js";
 import type { SessionSummary } from "../supervisor/types.js";
-import {
-  getCodexRolloutDiscoveryIdentity,
-  getCodexRolloutSessionId,
-} from "../utils/codexRolloutFiles.js";
+import { getCodexRolloutSessionId } from "../utils/codexRolloutFiles.js";
 import type { EventBus, FileChangeEvent } from "../watcher/index.js";
-import {
-  SessionDiscoveryIndexRegistry,
-  type SessionDiscoveryIndex,
-} from "./SessionDiscoveryIndex.js";
+import { SessionDiscoveryIndexRegistry } from "./SessionDiscoveryIndex.js";
 import type { ISessionIndexService, SessionIndexListOptions } from "./types.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import { SqliteSessionSummaryIndex } from "./SqliteSessionSummaryIndex.js";
 import { BackgroundValidationQueue } from "./background-validation-queue.js";
-import { contextSummaryTitle } from "../sessions/injected-context-title.js";
+import { emitBackgroundIndexChanges } from "./background-index-events.js";
+import {
+  buildSummariesFromIndex,
+  toCachedSummary,
+  toEmptyCachedSummary,
+  toSessionSummary,
+} from "./cached-summary-projection.js";
+import { resolveCodexFileChange } from "./codex-file-change-scope.js";
+import { removeLegacySummaryFiles } from "./legacy-summary-files.js";
+import {
+  CURRENT_VERSION,
+  migrateCachedForkLineage,
+  needsClaudeSummaryRefresh,
+  STRUCTURALLY_COMPATIBLE_VERSIONS,
+} from "./persisted-summary-format.js";
+import {
+  getScopedLoadKey,
+  getScopeKey,
+  getScopeKeyFromKnownKey,
+  getTitleLoadKey,
+  getValidationKey,
+} from "./session-index-keys.js";
+import type { SessionIndexState } from "./session-index-types.js";
 
 const LOG_CACHE_PERF = process.env.SESSION_INDEX_LOG_PERF === "true";
 const DEFAULT_SUMMARY_PARSE_CONCURRENCY = 1;
 const MAX_CONCURRENT_BACKGROUND_VALIDATION_SCOPES = 4;
 const DEFAULT_WARMUP_PROGRESS_LOG_INTERVAL_MS = 5000;
-
-export interface CachedSessionSummary {
-  title: string | null;
-  fullTitle: string | null;
-  createdAt: string;
-  updatedAt: string;
-  messageCount: number;
-  contextUsage?: { inputTokens: number; percentage: number };
-  /** File size in bytes at time of indexing */
-  indexedBytes: number;
-  /** File mtime in milliseconds since epoch at time of indexing */
-  fileMtime: number;
-  /** True if session has no user/assistant messages (metadata-only file) */
-  isEmpty?: boolean;
-  /** AI provider for this session */
-  provider: ProviderName;
-  /** Model used for this session (e.g. "gpt-6-sol") */
-  model?: string;
-  /** Interactive Mother session for a YA-owned `/btw` aside. */
-  parentSessionId?: string;
-  parentSessionKind?: "btw-aside";
-  /** Source session whose provider transcript was cloned or forked. */
-  forkedFromSessionId?: string;
-  /** Capped excerpt of the most recent visible agent turn or provider recap. */
-  lastAgentText?: string;
-  asyncQuestions?: SessionSummary["asyncQuestions"];
-}
-
-export interface SessionIndexState {
-  version: 5;
-  projectId: string;
-  sessions: Record<string, CachedSessionSummary>;
-}
-
-// This version gates every provider's persisted summary index, and also dates
-// the entries an index holds so a one-shot repair can name the readers it
-// corrects. Bump it for an incompatible on-disk shape, or to end such a
-// repair; do not bump it for provider-specific interpretation changes that
-// can correct gradually as sessions are modified.
-const CURRENT_VERSION = 5;
-// Predecessors with the same on-disk shape, accepted so an install that wrote
-// one keeps its index: 3 shipped, 4 was an unshipped semantic cachebuster, and
-// 5 only records that `isEmpty` entries were written by a reader that means
-// them. A rollback to a build predating 5 pays one rebuild.
-const STRUCTURALLY_COMPATIBLE_VERSIONS: ReadonlySet<number> = new Set([
-  3,
-  4,
-  CURRENT_VERSION,
-]);
-// Indexes written before this version may hold `isEmpty: true` for a
-// setup-only Claude session that current readers summarize.
-const CLAUDE_EMPTY_SUMMARY_REPAIR_VERSION = 5;
-const CLAUDE_LOCAL_COMMAND_CAVEAT_TITLE_PREFIX = "<local-command-caveat>";
-
-function needsClaudeSummaryRefresh(
-  summary: CachedSessionSummary,
-  persistedVersion: number,
-): boolean {
-  if (
-    summary.provider !== DEFAULT_PROVIDER &&
-    summary.provider !== "claude-gateway" &&
-    summary.provider !== "claude-ollama"
-  ) {
-    return false;
-  }
-  // Older readers treated setup-only Claude sessions as absent. Reparse those
-  // negative cache entries so existing sessions can open without a file change.
-  // Current writers still record genuine emptiness, so the repair is keyed on
-  // the version that wrote the entry: keyed on the field, it would delete and
-  // reparse every unreadable Claude transcript on every load, forever.
-  if (
-    summary.isEmpty &&
-    persistedVersion < CLAUDE_EMPTY_SUMMARY_REPAIR_VERSION
-  ) {
-    return true;
-  }
-  const fullTitle = summary.fullTitle ?? summary.title;
-  return (
-    fullTitle
-      ?.trimStart()
-      .startsWith(CLAUDE_LOCAL_COMMAND_CAVEAT_TITLE_PREFIX) ?? false
-  );
-}
-
-function migrateCachedForkLineage(summary: CachedSessionSummary): boolean {
-  if (!summary.parentSessionId || summary.parentSessionKind) {
-    return false;
-  }
-  // Provider summaries never owned the interactive `/btw` Mother link. Before
-  // the lineage split, Codex `forked_from_id` was cached in parentSessionId.
-  // Returns whether the summary changed.
-  summary.forkedFromSessionId ??= summary.parentSessionId;
-  delete summary.parentSessionId;
-  return true;
-}
-
-const PROJECT_SCANNER_CACHE_FILE = "project-scanner-cache.json";
-
-/** A top-level `indexes/` name the pre-SQLite JSON writer could have used. */
-function isLegacyScopeFileName(name: string): boolean {
-  return name.endsWith(".json") && name !== PROJECT_SCANNER_CACHE_FILE;
-}
-
-/** `<scope>.json.tmp-<pid>-<time>-<random>` left by an interrupted write. */
-function isLegacyScopeTempFileName(name: string): boolean {
-  const marker = name.lastIndexOf(".json.tmp-");
-  return (
-    marker > 0 && isLegacyScopeFileName(name.slice(0, marker + ".json".length))
-  );
-}
-
-/** `<scope>.json.lock` directory left by a crashed writer. */
-function isLegacyScopeLockName(name: string): boolean {
-  return (
-    name.endsWith(".json.lock") &&
-    isLegacyScopeFileName(name.slice(0, -".lock".length))
-  );
-}
-
-function isLegacySummaryScope(content: Buffer): boolean {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content.toString("utf-8"));
-  } catch {
-    return false;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-    return false;
-  const scope = parsed as Record<string, unknown>;
-  return (
-    typeof scope.version === "number" &&
-    typeof scope.projectId === "string" &&
-    typeof scope.sessions === "object" &&
-    scope.sessions !== null &&
-    !Array.isArray(scope.sessions)
-  );
-}
 
 interface SessionIndexLargestCacheMiss {
   sessionId: string;
@@ -401,10 +271,6 @@ export class SessionIndexService implements ISessionIndexService {
     }
   }
 
-  private getScopeKey(sessionDir: string, reader?: ISessionReader): string {
-    return reader?.getIndexScopeKey?.(sessionDir) ?? sessionDir;
-  }
-
   /** Return a cached index and mark it most recently used. */
   private getCachedIndex(scopeKey: string): SessionIndexState | undefined {
     const cached = this.indexCache.get(scopeKey);
@@ -424,7 +290,7 @@ export class SessionIndexService implements ISessionIndexService {
         this.indexCache.delete(firstKey);
         this.persistedIndexScopes.delete(firstKey);
         for (const key of this.lastFullValidationAt.keys()) {
-          if (this.getScopeKeyFromKnownKey(key) === firstKey)
+          if (getScopeKeyFromKnownKey(key) === firstKey)
             this.lastFullValidationAt.delete(key);
         }
         if (
@@ -448,66 +314,14 @@ export class SessionIndexService implements ISessionIndexService {
    */
   async initialize(): Promise<void> {
     await fs.mkdir(this.dataDir, { recursive: true });
-    this.legacyCleanup ??= this.removeLegacySummaryFiles().catch((error) => {
-      getLogger().warn(
-        { err: error },
-        "[SessionIndexService] Failed to remove legacy JSON summary files",
-      );
-    });
-  }
-
-  /**
-   * Delete the JSON summary scopes and writer leftovers that predate SQLite.
-   *
-   * No import marker is needed: summaries are a cache rebuildable from
-   * provider transcripts, and the database is now required, so this JSON is
-   * never read again. The directory also holds live non-summary state (the
-   * project scanner cache, `git-untracked/`, `session-discovery/`, the file
-   * completion repository), so only top-level entries that are recognizably
-   * legacy summary scopes are removed.
-   */
-  private async removeLegacySummaryFiles(): Promise<void> {
-    let entries: Dirent[];
-    try {
-      entries = await fs.readdir(this.dataDir, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    let removedCount = 0;
-    let removedBytes = 0;
-    for (const entry of entries) {
-      const entryPath = path.join(this.dataDir, entry.name);
-      if (entry.isFile() && isLegacyScopeFileName(entry.name)) {
-        // One file at a time: some scopes are several megabytes.
-        let content: Buffer;
-        try {
-          content = await fs.readFile(entryPath);
-        } catch {
-          continue;
-        }
-        if (!isLegacySummaryScope(content)) continue;
-        await fs.rm(entryPath, { force: true });
-        removedCount += 1;
-        removedBytes += content.byteLength;
-      } else if (entry.isFile() && isLegacyScopeTempFileName(entry.name)) {
-        const size = await fs
-          .stat(entryPath)
-          .then((stats) => stats.size)
-          .catch(() => 0);
-        await fs.rm(entryPath, { force: true });
-        removedCount += 1;
-        removedBytes += size;
-      } else if (entry.isDirectory() && isLegacyScopeLockName(entry.name)) {
-        await fs.rm(entryPath, { recursive: true, force: true });
-        removedCount += 1;
-      }
-    }
-    if (removedCount > 0) {
-      getLogger().info(
-        `[SessionIndexService] Removed ${removedCount} legacy JSON summary entries (${removedBytes} bytes) from ${this.dataDir}`,
-      );
-    }
+    this.legacyCleanup ??= removeLegacySummaryFiles(this.dataDir).catch(
+      (error) => {
+        getLogger().warn(
+          { err: error },
+          "[SessionIndexService] Failed to remove legacy JSON summary files",
+        );
+      },
+    );
   }
 
   /**
@@ -518,7 +332,7 @@ export class SessionIndexService implements ISessionIndexService {
     projectId: UrlProjectId,
     reader?: ISessionReader,
   ): Promise<SessionIndexState> {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const cached = this.getCachedIndex(scopeKey);
     if (cached) return cached;
 
@@ -545,7 +359,7 @@ export class SessionIndexService implements ISessionIndexService {
     projectId: UrlProjectId,
     reader?: ISessionReader,
   ): Promise<SessionIndexState> {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const cached = this.indexCache.get(scopeKey);
     if (cached) return cached;
 
@@ -610,7 +424,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader?: ISessionReader,
     sessionId?: string,
   ): Promise<void> {
-    const cacheKey = this.getScopeKey(sessionDir, reader);
+    const cacheKey = getScopeKey(sessionDir, reader);
 
     // If a save is in progress, mark that we need another save
     if (this.savePromises.has(cacheKey)) {
@@ -639,7 +453,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader?: ISessionReader,
     sessionId?: string,
   ): Promise<void> {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const index = this.indexCache.get(scopeKey);
     if (!index) return;
 
@@ -657,47 +471,12 @@ export class SessionIndexService implements ISessionIndexService {
     }
   }
 
-  private getScopedLoadKey(
-    sessionDir: string,
-    projectId: UrlProjectId,
-    reader?: ISessionReader,
-    options?: SessionIndexListOptions,
-  ): string {
-    return `${this.getScopeKey(sessionDir, reader)}::${projectId}::activeAfter=${options?.activeAfterMs ?? "all"}`;
-  }
-
-  private getValidationKey(
-    sessionDir: string,
-    reader?: ISessionReader,
-    options?: SessionIndexListOptions,
-  ): string {
-    return `${this.getScopeKey(sessionDir, reader)}::activeAfter=${options?.activeAfterMs ?? "all"}`;
-  }
-
-  private getScopeKeyFromKnownKey(key: string): string {
-    const marker = "::activeAfter=";
-    const markerIndex = key.lastIndexOf(marker);
-    return markerIndex === -1 ? key : key.slice(0, markerIndex);
-  }
-
-  private getTitleLoadKey(
-    sessionDir: string,
-    projectId: UrlProjectId,
-    sessionId: string,
-    reader?: ISessionReader,
-  ): string {
-    return `${this.getScopeKey(sessionDir, reader)}::${projectId}::${sessionId}`;
-  }
-
   private markSessionDirty(
     sessionDir: string,
     sessionId: string,
     reader?: ISessionReader,
   ): void {
-    this.markSessionDirtyByScopeKey(
-      this.getScopeKey(sessionDir, reader),
-      sessionId,
-    );
+    this.markSessionDirtyByScopeKey(getScopeKey(sessionDir, reader), sessionId);
   }
 
   private markSessionDirtyByScopeKey(
@@ -724,7 +503,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader?: ISessionReader,
     observedRevision?: number,
   ): void {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     if (
       observedRevision !== undefined &&
       this.getDirtyRevision(scopeKey) !== observedRevision
@@ -740,7 +519,7 @@ export class SessionIndexService implements ISessionIndexService {
   }
 
   private markDirDirty(sessionDir: string, reader?: ISessionReader): void {
-    this.markDirDirtyByScopeKey(this.getScopeKey(sessionDir, reader));
+    this.markDirDirtyByScopeKey(getScopeKey(sessionDir, reader));
   }
 
   private markDirDirtyByScopeKey(scopeKey: string): void {
@@ -753,7 +532,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader?: ISessionReader,
     observedRevision?: number,
   ): void {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     if (
       observedRevision !== undefined &&
       this.getDirtyRevision(scopeKey) !== observedRevision
@@ -774,7 +553,7 @@ export class SessionIndexService implements ISessionIndexService {
 
     for (const knownKey of knownScopeKeys) {
       if (knownKey.startsWith(prefix)) {
-        this.markDirDirtyByScopeKey(this.getScopeKeyFromKnownKey(knownKey));
+        this.markDirDirtyByScopeKey(getScopeKeyFromKnownKey(knownKey));
       }
     }
   }
@@ -807,99 +586,6 @@ export class SessionIndexService implements ISessionIndexService {
     }
 
     this.markSessionDirtyByScopeKey(scopeKey, sessionId);
-  }
-
-  private buildSummariesFromIndex(
-    index: SessionIndexState,
-    projectId: UrlProjectId,
-    options?: SessionIndexListOptions,
-  ): SessionSummary[] {
-    const summaries: SessionSummary[] = [];
-    const activeAfterMs = options?.activeAfterMs;
-
-    for (const [sessionId, cached] of Object.entries(index.sessions)) {
-      if (cached.isEmpty) continue;
-      if (
-        activeAfterMs !== undefined &&
-        Date.parse(cached.updatedAt) < activeAfterMs
-      ) {
-        continue;
-      }
-      summaries.push(this.toSessionSummary(sessionId, cached, projectId));
-    }
-
-    summaries.sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-    );
-
-    return summaries;
-  }
-
-  private toSessionSummary(
-    sessionId: string,
-    cached: CachedSessionSummary,
-    projectId: UrlProjectId,
-  ): SessionSummary {
-    return {
-      id: sessionId,
-      projectId,
-      ...contextSummaryTitle(cached),
-      createdAt: cached.createdAt,
-      updatedAt: cached.updatedAt,
-      messageCount: cached.messageCount,
-      ownership: { owner: "none" },
-      contextUsage: cached.contextUsage,
-      provider: cached.provider ?? DEFAULT_PROVIDER,
-      model: cached.model,
-      parentSessionId: cached.parentSessionId,
-      parentSessionKind: cached.parentSessionKind,
-      forkedFromSessionId: cached.forkedFromSessionId,
-      lastAgentText: cached.lastAgentText,
-      asyncQuestions: cached.asyncQuestions,
-    };
-  }
-
-  private toCachedSummary(
-    summary: SessionSummary,
-    mtime: number,
-    size: number,
-  ): CachedSessionSummary {
-    return {
-      title: summary.title,
-      fullTitle: summary.fullTitle,
-      createdAt: summary.createdAt,
-      updatedAt: summary.updatedAt,
-      messageCount: summary.messageCount,
-      contextUsage: summary.contextUsage,
-      indexedBytes: size,
-      fileMtime: mtime,
-      provider: summary.provider,
-      model: summary.model,
-      parentSessionId: summary.parentSessionId,
-      parentSessionKind: summary.parentSessionKind,
-      forkedFromSessionId: summary.forkedFromSessionId,
-      lastAgentText: summary.lastAgentText,
-      asyncQuestions: summary.asyncQuestions,
-    };
-  }
-
-  private toEmptyCachedSummary(
-    mtime: number,
-    size: number,
-  ): CachedSessionSummary {
-    const now = new Date().toISOString();
-    return {
-      title: null,
-      fullTitle: null,
-      createdAt: now,
-      updatedAt: now,
-      messageCount: 0,
-      indexedBytes: size,
-      fileMtime: mtime,
-      isEmpty: true,
-      provider: DEFAULT_PROVIDER,
-    };
   }
 
   private recordCallStats(
@@ -1255,7 +941,11 @@ export class SessionIndexService implements ISessionIndexService {
     sessionId: string,
   ): Promise<void> {
     try {
-      const resolved = await this.resolveCodexFileChange(event);
+      const resolved = await resolveCodexFileChange(
+        event,
+        this.dataDir,
+        this.sessionDiscoveryIndexRegistry,
+      );
       if (resolved && !resolved.isSubagent) {
         this.markCodexScopeDirty(
           resolved.scopeKey,
@@ -1276,75 +966,13 @@ export class SessionIndexService implements ISessionIndexService {
     }
   }
 
-  private async resolveCodexFileChange(event: FileChangeEvent): Promise<{
-    sessionId: string;
-    scopeKey: string;
-    isSubagent: boolean;
-  } | null> {
-    const sessionsDir = this.getCodexSessionsDirForEvent(event);
-    const discoveryIndex = this.getCodexDiscoveryIndex(sessionsDir);
-    const identity = getCodexRolloutDiscoveryIdentity(sessionsDir, event.path);
-
-    if (event.changeType === "delete") {
-      const record =
-        await discoveryIndex.getRecord<CodexRolloutDiscoveryMetadata>(
-          identity.shardKey,
-          identity.key,
-        );
-      if (!record) return null;
-      await discoveryIndex.removeRecord(identity.shardKey, identity.key);
-      void discoveryIndex.flush();
-      return this.codexMetadataToDirtyScope(sessionsDir, record.metadata);
-    }
-
-    const metadata = await readCodexRolloutMetadata({
-      sessionsDir,
-      filePath: event.path,
-      discoveryIndex,
-    });
-    void discoveryIndex.flush();
-    if (!metadata) return null;
-    return this.codexMetadataToDirtyScope(sessionsDir, metadata);
-  }
-
-  private codexMetadataToDirtyScope(
-    sessionsDir: string,
-    metadata: CodexRolloutDiscoveryMetadata,
-  ): { sessionId: string; scopeKey: string; isSubagent: boolean } {
-    return {
-      sessionId: metadata.id,
-      scopeKey: `codex::${sessionsDir}::${getProjectIdentityKey(metadata.cwd)}`,
-      isSubagent: metadata.isSubagent,
-    };
-  }
-
-  private getCodexDiscoveryIndex(sessionsDir: string): SessionDiscoveryIndex {
-    const resolvedSessionsDir = path.resolve(sessionsDir);
-    return this.sessionDiscoveryIndexRegistry.getOrCreate({
-      baseDir: path.join(this.dataDir, "session-discovery"),
-      provider: "codex",
-      sourceRoot: resolvedSessionsDir,
-    });
-  }
-
-  private getCodexSessionsDirForEvent(event: FileChangeEvent): string {
-    const relativeDir = path.dirname(event.relativePath.replace(/\\/g, "/"));
-    let current = path.resolve(path.dirname(event.path));
-    if (relativeDir === ".") return current;
-
-    for (const _segment of relativeDir.split("/")) {
-      current = path.dirname(current);
-    }
-    return current;
-  }
-
   private async applyIncrementalDirtyUpdates(
     sessionDir: string,
     projectId: UrlProjectId,
     reader: ISessionReader,
     index: SessionIndexState,
   ): Promise<{ indexChanged: boolean; statCalls: number; parseCalls: number }> {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const dirty = this.dirtySessionsByDir.get(scopeKey);
     if (!dirty || dirty.size === 0) {
       return { indexChanged: false, statCalls: 0, parseCalls: 0 };
@@ -1372,7 +1000,7 @@ export class SessionIndexService implements ISessionIndexService {
           );
           if (!changed) continue;
           parseCalls += 1;
-          index.sessions[sessionId] = this.toCachedSummary(
+          index.sessions[sessionId] = toCachedSummary(
             changed.summary,
             changed.mtime,
             changed.size,
@@ -1428,7 +1056,7 @@ export class SessionIndexService implements ISessionIndexService {
         });
 
         if (summary) {
-          index.sessions[sessionId] = this.toCachedSummary(
+          index.sessions[sessionId] = toCachedSummary(
             summary,
             stats.mtimeMs,
             stats.size,
@@ -1437,7 +1065,7 @@ export class SessionIndexService implements ISessionIndexService {
           continue;
         }
 
-        index.sessions[sessionId] = this.toEmptyCachedSummary(
+        index.sessions[sessionId] = toEmptyCachedSummary(
           stats.mtimeMs,
           stats.size,
         );
@@ -1476,7 +1104,7 @@ export class SessionIndexService implements ISessionIndexService {
     largestCacheMisses: SessionIndexLargestCacheMiss[];
   }> {
     const observedDirtyRevision = this.getDirtyRevision(
-      this.getScopeKey(sessionDir, reader),
+      getScopeKey(sessionDir, reader),
     );
     const summaries: SessionSummary[] = [];
     const seenSessionIds = new Set<string>();
@@ -1559,7 +1187,7 @@ export class SessionIndexService implements ISessionIndexService {
           );
           if (changed) {
             parseCalls += 1;
-            index.sessions[sessionId] = this.toCachedSummary(
+            index.sessions[sessionId] = toCachedSummary(
               changed.summary,
               changed.mtime,
               changed.size,
@@ -1583,13 +1211,13 @@ export class SessionIndexService implements ISessionIndexService {
               continue;
             }
             summaries.push(
-              this.toSessionSummary(sessionId, cachedShared, projectId),
+              toSessionSummary(sessionId, cachedShared, projectId),
             );
             continue;
           }
           // Unknown session that yields no summary (e.g. still empty): cache
           // the emptiness so later validations stay row-level cheap.
-          index.sessions[sessionId] = this.toEmptyCachedSummary(-1, -1);
+          index.sessions[sessionId] = toEmptyCachedSummary(-1, -1);
           indexChanged = true;
           continue;
         }
@@ -1614,7 +1242,7 @@ export class SessionIndexService implements ISessionIndexService {
           ) {
             continue;
           }
-          summaries.push(this.toSessionSummary(sessionId, cached, projectId));
+          summaries.push(toSessionSummary(sessionId, cached, projectId));
         } else {
           cacheMissBytes += size;
           cacheMisses.push({
@@ -1638,12 +1266,8 @@ export class SessionIndexService implements ISessionIndexService {
         }));
 
       if (cacheMisses.length > 0) {
-        const scopeKey = this.getScopeKey(sessionDir, reader);
-        const validationKey = this.getValidationKey(
-          sessionDir,
-          reader,
-          options,
-        );
+        const scopeKey = getScopeKey(sessionDir, reader);
+        const validationKey = getValidationKey(sessionDir, reader, options);
         const job = this.startWarmupJob({
           scopeKey,
           validationKey,
@@ -1666,9 +1290,9 @@ export class SessionIndexService implements ISessionIndexService {
           sessionDir,
           projectId,
           reader,
-          scopeKey: this.getScopeKey(sessionDir, reader),
+          scopeKey: getScopeKey(sessionDir, reader),
           validationKey:
-            warmupJobKey ?? this.getValidationKey(sessionDir, reader, options),
+            warmupJobKey ?? getValidationKey(sessionDir, reader, options),
           sessionId,
           filePath,
           size,
@@ -1681,14 +1305,10 @@ export class SessionIndexService implements ISessionIndexService {
           ) {
             summaries.push(summary);
           }
-          index.sessions[sessionId] = this.toCachedSummary(
-            summary,
-            mtime,
-            size,
-          );
+          index.sessions[sessionId] = toCachedSummary(summary, mtime, size);
           indexChanged = true;
         } else {
-          index.sessions[sessionId] = this.toEmptyCachedSummary(mtime, size);
+          index.sessions[sessionId] = toEmptyCachedSummary(mtime, size);
           indexChanged = true;
         }
       }
@@ -1708,7 +1328,7 @@ export class SessionIndexService implements ISessionIndexService {
       // first list after every server restart.
       if (
         indexChanged ||
-        !this.persistedIndexScopes.has(this.getScopeKey(sessionDir, reader))
+        !this.persistedIndexScopes.has(getScopeKey(sessionDir, reader))
       ) {
         await this.saveIndex(sessionDir, reader);
       }
@@ -1718,7 +1338,7 @@ export class SessionIndexService implements ISessionIndexService {
           new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
       );
       this.lastFullValidationAt.set(
-        this.getValidationKey(sessionDir, reader, options),
+        getValidationKey(sessionDir, reader, options),
         Date.now(),
       );
       this.clearDirDirtyState(sessionDir, reader, observedDirtyRevision);
@@ -1799,12 +1419,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader: ISessionReader,
     options?: SessionIndexListOptions,
   ): Promise<SessionSummary[]> {
-    const loadKey = this.getScopedLoadKey(
-      sessionDir,
-      projectId,
-      reader,
-      options,
-    );
+    const loadKey = getScopedLoadKey(sessionDir, projectId, reader, options);
     const inFlight = this.inFlightSessionLoads.get(loadKey);
     if (inFlight !== undefined) {
       return inFlight;
@@ -1834,8 +1449,8 @@ export class SessionIndexService implements ISessionIndexService {
     options?: SessionIndexListOptions,
   ): Promise<SessionSummary[]> {
     const start = Date.now();
-    const scopeKey = this.getScopeKey(sessionDir, reader);
-    const validationKey = this.getValidationKey(sessionDir, reader, options);
+    const scopeKey = getScopeKey(sessionDir, reader);
+    const validationKey = getValidationKey(sessionDir, reader, options);
     const index = await this.loadIndex(sessionDir, projectId, reader);
     const now = Date.now();
     const lastFullValidation =
@@ -1851,7 +1466,7 @@ export class SessionIndexService implements ISessionIndexService {
 
     // Fast path: no dirty signals and recent full validation.
     if (!fullValidationDue && !hasDirDirty && !hasDirtySessions) {
-      const summaries = this.buildSummariesFromIndex(index, projectId, options);
+      const summaries = buildSummariesFromIndex(index, projectId, options);
       this.recordCallStats("fast", Date.now() - start, 0, 0, sessionDir, {
         scopeKey,
         validationKey,
@@ -1871,7 +1486,7 @@ export class SessionIndexService implements ISessionIndexService {
       if (incremental.indexChanged) {
         await this.saveIndex(sessionDir, reader);
       }
-      const summaries = this.buildSummariesFromIndex(index, projectId, options);
+      const summaries = buildSummariesFromIndex(index, projectId, options);
       this.recordCallStats(
         "incremental",
         Date.now() - start,
@@ -1919,7 +1534,7 @@ export class SessionIndexService implements ISessionIndexService {
         }
       }
       this.scheduleBackgroundValidation(sessionDir, projectId, reader, options);
-      const summaries = this.buildSummariesFromIndex(index, projectId, options);
+      const summaries = buildSummariesFromIndex(index, projectId, options);
       this.recordCallStats(
         "fast",
         Date.now() - start,
@@ -1970,10 +1585,10 @@ export class SessionIndexService implements ISessionIndexService {
     reader: ISessionReader,
     options?: SessionIndexListOptions,
   ): void {
-    const key = this.getValidationKey(sessionDir, reader, options);
+    const key = getValidationKey(sessionDir, reader, options);
     this.backgroundValidations.enqueue({
       key,
-      scope: this.getScopeKey(sessionDir, reader),
+      scope: getScopeKey(sessionDir, reader),
       run: () =>
         this.runBackgroundValidation(sessionDir, projectId, reader, options),
       onError: (error) => {
@@ -1991,7 +1606,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader: ISessionReader,
     options?: SessionIndexListOptions,
   ): Promise<void> {
-    const validationKey = this.getValidationKey(sessionDir, reader, options);
+    const validationKey = getValidationKey(sessionDir, reader, options);
     // A queued validation may have been satisfied while it waited.
     const lastFullValidation =
       this.lastFullValidationAt.get(validationKey) ?? 0;
@@ -2003,7 +1618,7 @@ export class SessionIndexService implements ISessionIndexService {
     }
 
     const start = Date.now();
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const index = await this.loadIndex(sessionDir, projectId, reader);
     const before = new Map(Object.entries(index.sessions));
     const full = await this.runFullValidation(
@@ -2031,51 +1646,7 @@ export class SessionIndexService implements ISessionIndexService {
         largestCacheMisses: full.largestCacheMisses,
       },
     );
-    this.emitBackgroundIndexChanges(index, before, projectId);
-  }
-
-  /**
-   * Emit bus events for sessions a background validation changed, so clients
-   * that were served a stale response converge without refetching. Unchanged
-   * entries keep their object identity through runFullValidation (only
-   * changed rows are reassigned), so reference comparison is exact. Deleted
-   * sessions have no removal event; they disappear on the next refetch.
-   */
-  private emitBackgroundIndexChanges(
-    index: SessionIndexState,
-    before: Map<string, CachedSessionSummary>,
-    projectId: UrlProjectId,
-  ): void {
-    if (!this.eventBus) {
-      return;
-    }
-    const timestamp = new Date().toISOString();
-    for (const [sessionId, cached] of Object.entries(index.sessions)) {
-      if (cached.isEmpty) continue;
-      const previous = before.get(sessionId);
-      if (previous === cached) continue;
-      if (!previous || previous.isEmpty) {
-        this.eventBus.emit({
-          type: "session-created",
-          session: this.toSessionSummary(sessionId, cached, projectId),
-          timestamp,
-        });
-        continue;
-      }
-      this.eventBus.emit({
-        type: "session-updated",
-        sessionId,
-        projectId,
-        title: contextSummaryTitle(cached).title,
-        messageCount: cached.messageCount,
-        updatedAt: cached.updatedAt,
-        contextUsage: cached.contextUsage,
-        model: cached.model,
-        lastAgentText: cached.lastAgentText,
-        asyncQuestions: cached.asyncQuestions,
-        timestamp,
-      });
-    }
+    emitBackgroundIndexChanges(this.eventBus, index, before, projectId);
   }
 
   /**
@@ -2119,12 +1690,7 @@ export class SessionIndexService implements ISessionIndexService {
     sessionId: string,
     reader: ISessionReader,
   ): Promise<SessionSummary | null> {
-    const loadKey = this.getTitleLoadKey(
-      sessionDir,
-      projectId,
-      sessionId,
-      reader,
-    );
+    const loadKey = getTitleLoadKey(sessionDir, projectId, sessionId, reader);
     const inFlight = this.inFlightSessionSummaryLoads.get(loadKey);
     if (inFlight !== undefined) return inFlight;
 
@@ -2155,7 +1721,7 @@ export class SessionIndexService implements ISessionIndexService {
     // rather than certifying a shared row from one file's mtime/size.
     const shared = await reader.getSharedStoreSummary?.(sessionId, projectId);
     if (shared !== undefined) return shared;
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const observedDirtyRevision = this.getDirtyRevision(scopeKey);
     const index = await this.loadIndex(sessionDir, projectId, reader);
     const cached = index.sessions[sessionId];
@@ -2213,7 +1779,7 @@ export class SessionIndexService implements ISessionIndexService {
     ) {
       return cached.isEmpty
         ? null
-        : this.toSessionSummary(sessionId, cached, projectId);
+        : toSessionSummary(sessionId, cached, projectId);
     }
 
     const validationKey = `${scopeKey}::single:${sessionId}`;
@@ -2231,7 +1797,7 @@ export class SessionIndexService implements ISessionIndexService {
         mtime,
       });
       if (summary) {
-        index.sessions[sessionId] = this.toCachedSummary(summary, mtime, size);
+        index.sessions[sessionId] = toCachedSummary(summary, mtime, size);
         this.clearSessionDirty(
           sessionDir,
           sessionId,
@@ -2242,7 +1808,7 @@ export class SessionIndexService implements ISessionIndexService {
         return summary;
       }
 
-      index.sessions[sessionId] = this.toEmptyCachedSummary(mtime, size);
+      index.sessions[sessionId] = toEmptyCachedSummary(mtime, size);
       this.clearSessionDirty(
         sessionDir,
         sessionId,
@@ -2271,7 +1837,7 @@ export class SessionIndexService implements ISessionIndexService {
     reader: ISessionReader,
     options?: { acceptAppendedFile?: boolean },
   ): Promise<SessionSummary | null> {
-    const scopeKey = this.getScopeKey(sessionDir, reader);
+    const scopeKey = getScopeKey(sessionDir, reader);
     const stored = this.summaryStore.get(
       scopeKey,
       projectId,
@@ -2318,7 +1884,7 @@ export class SessionIndexService implements ISessionIndexService {
       return null;
     }
 
-    return this.toSessionSummary(sessionId, cached, projectId);
+    return toSessionSummary(sessionId, cached, projectId);
   }
 
   /**
@@ -2331,12 +1897,7 @@ export class SessionIndexService implements ISessionIndexService {
     sessionId: string,
     reader: ISessionReader,
   ): Promise<string | null> {
-    const loadKey = this.getTitleLoadKey(
-      sessionDir,
-      projectId,
-      sessionId,
-      reader,
-    );
+    const loadKey = getTitleLoadKey(sessionDir, projectId, sessionId, reader);
     const inFlight = this.inFlightTitleLoads.get(loadKey);
     if (inFlight !== undefined) return inFlight;
 

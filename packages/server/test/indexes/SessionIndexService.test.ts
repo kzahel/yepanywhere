@@ -13,10 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  SessionIndexService,
-  type SessionIndexState,
-} from "../../src/indexes/SessionIndexService.js";
+import { SessionIndexService } from "../../src/indexes/SessionIndexService.js";
+import type { SessionIndexState } from "../../src/indexes/session-index-types.js";
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
 import { getLogger } from "../../src/logging/logger.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
