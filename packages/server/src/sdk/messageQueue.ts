@@ -110,6 +110,9 @@ export function concatUserMessages(
     text: parts.join("\n\n"),
     uuid: first.uuid,
     tempId: first.tempId,
+    ...(first.automaticSource
+      ? { automaticSource: first.automaticSource }
+      : {}),
     ...(first.metadata ? { metadata: first.metadata } : {}),
     ...(first.mode ? { mode: first.mode } : {}),
   };

@@ -1,6 +1,7 @@
 import { getLogger } from "../logging/logger.js";
 import type { AgentMessageQueue } from "../sdk/messageQueue.js";
 import type { UserMessage } from "../sdk/types.js";
+import { senderGroups } from "./deferred-delivery-groups.js";
 import type { ProcessDeferredQueue } from "./process-deferred-queue.js";
 import type { ProcessEffortControl } from "./process-effort-control.js";
 import type { ProcessInputAdmission } from "./process-input-admission.js";
@@ -87,9 +88,7 @@ export class ProcessTurnBoundary {
       }
     }
 
-    // After interrupt, drain all queued messages (direct + deferred) and deliver
-    // as a single concatenated batch with the interrupt preamble so the agent
-    // knows to treat prior work as resumable.
+    // The first batch tells the agent to treat prior work as resumable.
     if (interrupted !== false) {
       this.host.delivery.forgetInputBehindNote();
       const directDrained = this.host.messageQueue.drainAsync
@@ -221,11 +220,10 @@ export class ProcessTurnBoundary {
     this.host.recaps.flushPendingRecapRequest();
   }
 
-  /** Restart with the drained input as one turn where its effort allows. */
+  /** An interrupt releases patient input too. Keep the drained order. */
   private deliverAfterInterrupt(all: UserMessage[], preamble?: string): void {
     if (all.length === 0) return;
-    // Effort overrides own a whole turn, including after an interrupt.
-    // Retain order without merging their text into another turn's effort.
+    // Effort modifiers and compaction still require a turn boundary.
     if (
       all.some(
         (message) => message.metadata?.turnEffort || message.queuedCompact,
@@ -246,10 +244,12 @@ export class ProcessTurnBoundary {
         this.host.deferred.promoteEligibleDeferredAfterTurn();
       return;
     }
-    const combined = this.host.delivery.concatMessages(all, {
-      interrupted: true,
-      preamble,
-    });
-    this.host.deferred.queueMessage(combined, { allowSteer: false });
+    for (const [index, group] of senderGroups(all).entries()) {
+      const combined = this.host.delivery.concatMessages(
+        group,
+        index === 0 ? { interrupted: true, preamble } : undefined,
+      );
+      this.host.deferred.queueMessage(combined, { allowSteer: false });
+    }
   }
 }

@@ -948,7 +948,7 @@ describe("Process", () => {
       await process.abort();
     });
 
-    it("steers patient entries as one combined turn when send batching is enabled", async () => {
+    it("batches adjacent patient entries only within one sender when steering", async () => {
       const controller = createControllableIterator();
       const queue = new MessageQueue();
       const process = new Process(controller.iterator, {
@@ -972,9 +972,20 @@ describe("Process", () => {
         metadata: { deliveryIntent: "patient" },
       });
 
-      expect(
-        process.steerPatientDeferredMessagesThrough("temp-patient-2"),
-      ).toEqual({ success: true, steered: 2 });
+      process.deferMessage({
+        text: "colleague",
+        tempId: "colleague",
+        metadata: { deliveryIntent: "patient", sentByUser: "sam" },
+      });
+      process.deferMessage({
+        text: "peer",
+        tempId: "peer",
+        metadata: { deliveryIntent: "patient", sourceSessionId: "other" },
+      });
+      expect(process.steerPatientDeferredMessagesThrough("peer")).toEqual({
+        success: true,
+        steered: 4,
+      });
 
       expect(process.getDeferredQueueSummary()).toEqual([]);
       expect(queue.drain()).toMatchObject([
@@ -982,6 +993,8 @@ describe("Process", () => {
           text: `patient one\n\n${CONCAT_SEPARATOR}\n\npatient two`,
           tempIds: ["temp-patient-1", "temp-patient-2"],
         },
+        { text: "colleague", metadata: { sentByUser: "sam" } },
+        { text: "peer", metadata: { sourceSessionId: "other" } },
       ]);
 
       controller.finish();
@@ -1258,6 +1271,84 @@ describe("Process", () => {
 
       controller.finish();
       await process.abort();
+    });
+
+    it("interrupts in drained order with one preamble across sender changes", async () => {
+      const controller = createControllableIterator();
+      const queue = new MessageQueue();
+      const process = new Process(controller.iterator, {
+        projectPath: "/test",
+        projectId: "proj-1" as UrlProjectId,
+        sessionId: "sess-1",
+        provider: "claude",
+        queue,
+        interruptFn: async () => true,
+        deferredDelivery: { joinWindowSeconds: 3600, composeAnchors: false },
+      });
+      try {
+        process.deferMessage({
+          text: "peer",
+          metadata: { sourceSessionId: "a", deliveryIntent: "patient" },
+        });
+        process.deferMessage({ text: "wake", automaticSource: "wake" });
+        process.deferMessage({ text: "answer" });
+        await process.interrupt();
+        expect(queue.drain()).toMatchObject([
+          {
+            text: `interrupt resumable after:\n\n${CONCAT_SEPARATOR}\n\npeer`,
+            metadata: { sourceSessionId: "a" },
+          },
+          { text: "wake", automaticSource: "wake" },
+          { text: "answer" },
+        ]);
+        expect(process.getDeferredQueueSummary()).toEqual([]);
+      } finally {
+        controller.finish();
+        await process.abort();
+      }
+    });
+
+    it("breaks a join window at each change of sender", async () => {
+      const controller = createControllableIterator();
+      const queue = new MessageQueue();
+      const process = new Process(controller.iterator, {
+        projectPath: "/test",
+        projectId: "proj-1" as UrlProjectId,
+        sessionId: "sess-1",
+        provider: "claude",
+        queue,
+        deferredDelivery: { joinWindowSeconds: 3600, composeAnchors: false },
+      });
+      try {
+        for (const [i, sourceSessionId] of [
+          "a",
+          "a",
+          "b",
+          undefined,
+          "a",
+        ].entries()) {
+          process.deferMessage({
+            text: String(i),
+            metadata: { deliveryIntent: "deferred", sourceSessionId },
+          });
+        }
+        for (const [text, sender] of [
+          [`0\n\n${CONCAT_SEPARATOR}\n\n1`, "a"],
+          ["2", "b"],
+          ["3", undefined],
+          ["4", "a"],
+        ]) {
+          controller.push({ type: "result", session_id: "sess-1" });
+          await waitFor(() => expect(queue.depth).toBe(1));
+          const turn = queue.drain()[0]!;
+          expect(turn.text).toBe(text);
+          expect(turn.metadata?.sourceSessionId).toBe(sender);
+        }
+        expect(process.getDeferredQueueSummary()).toEqual([]);
+      } finally {
+        controller.finish();
+        await process.abort();
+      }
     });
 
     it("flushes deferred turns as one separator-joined turn when sends fall within the join window", async () => {

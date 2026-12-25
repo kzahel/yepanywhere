@@ -1,11 +1,37 @@
+import type { UserMessage } from "../sdk/types.js";
 import type { DeferredQueueEntry } from "./deferred-queue-entries.js";
 import type { DeferredDeliverySettings } from "./deferredDeliverySettings.js";
 import { composeTimeAnchors } from "./composeTimeAnchor.js";
 
+/** A delivered turn has one sender and one set of visibility metadata. */
+function sameSender(a: UserMessage, b: UserMessage): boolean {
+  return (
+    a.metadata?.sourceSessionId === b.metadata?.sourceSessionId &&
+    a.metadata?.sentByUser === b.metadata?.sentByUser &&
+    (a.metadata?.origin ?? "user") === (b.metadata?.origin ?? "user") &&
+    !!a.metadata?.hidden === !!b.metadata?.hidden &&
+    a.automaticSource === b.automaticSource
+  );
+}
+
+export function senderGroups<T extends DeferredQueueEntry | UserMessage>(
+  entries: T[],
+): T[][] {
+  const message = (entry: DeferredQueueEntry | UserMessage) =>
+    "message" in entry ? entry.message : entry;
+  const groups: T[][] = [];
+  for (const entry of entries) {
+    const last = groups.at(-1);
+    if (last && sameSender(message(last[0]!), message(entry))) last.push(entry);
+    else groups.push([entry]);
+  }
+  return groups;
+}
+
 /**
  * Leading run of entries whose consecutive compose times are within the
  * join window. With the default window of 0 the group is always a single
- * entry, so queued turns deliver one per boundary. A mode change always
+ * entry, so queued turns deliver one per boundary. A sender or mode change
  * starts a new group; otherwise a large window approximates "always join".
  */
 export function leadingJoinGroup(
@@ -18,6 +44,7 @@ export function leadingJoinGroup(
   if (windowMs <= 0 || entries[0]!.message.metadata?.turnEffort) return group;
   for (let i = 1; i < entries.length; i++) {
     if (entries[i]!.message.metadata?.turnEffort) break;
+    if (!sameSender(entries[0]!.message, entries[i]!.message)) break;
     if (entries[i]!.message.mode !== entries[0]!.message.mode) break;
     const gapMs =
       composedAtMsForEntry(entries[i]!) - composedAtMsForEntry(entries[i - 1]!);

@@ -18,6 +18,7 @@ import {
 import {
   deferredComposeAnchors,
   leadingJoinGroup,
+  senderGroups,
 } from "./deferred-delivery-groups.js";
 import { summarizeDeferredEntry } from "./deferred-queue-summary.js";
 import {
@@ -449,7 +450,7 @@ export class ProcessDeferredQueue {
     const deliverable =
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
     const joined = leadingJoinGroup(deliverable, joinWindowSeconds);
-    const sends = leadingSends(deliverable);
+    const sends = senderGroups(leadingSends(deliverable))[0] ?? [];
     return this.deliverDeferredGroup(
       sends.length > joined.length ? sends : joined,
       { allowSteer: false },
@@ -463,7 +464,9 @@ export class ProcessDeferredQueue {
     const sends = withoutSendsBehindCompaction(this.entries).filter((entry) =>
       isSend(entry.message),
     );
-    if (sends.length > 0) this.deliverDeferredGroup(sends, {});
+    for (const group of senderGroups(sends)) {
+      if (!this.deliverDeferredGroup(group, {})) break;
+    }
   }
 
   /** Hand queued entries to the provider as one turn, in the given order. */
@@ -710,7 +713,7 @@ export class ProcessDeferredQueue {
    * earlier patient context is never skipped — into the session now instead
    * of waiting for verified quiet. Regular deferred entries keep their queue
    * positions. When the join window (queued-send batching) is enabled the
-   * group delivers as one concatenated steering turn; with the default
+   * adjacent entries from one sender share a steering turn. With the default
    * window of 0 each entry is steered separately in queue order.
    */
   steerPatientDeferredMessagesThrough(tempId: string): {
@@ -758,18 +761,22 @@ export class ProcessDeferredQueue {
     const { joinWindowSeconds } = resolveDeferredDelivery(
       this.host.deferredDelivery,
     );
-    const turns =
-      joinWindowSeconds > 0 && steerMessages.length > 1
-        ? [
-            {
-              providerTurn: this.host.delivery.concatMessages(steerMessages),
-              entries: group,
-            },
-          ]
-        : steerMessages.map((message, index) => ({
-            providerTurn: message,
-            entries: [group[index]!],
-          }));
+    const batches =
+      joinWindowSeconds > 0
+        ? senderGroups(group)
+        : group.map((entry) => [entry]);
+    let offset = 0;
+    const turns = batches.map((entries) => {
+      const messages = steerMessages.slice(offset, offset + entries.length);
+      offset += entries.length;
+      return {
+        entries,
+        providerTurn:
+          messages.length === 1
+            ? messages[0]!
+            : this.host.delivery.concatMessages(messages),
+      };
+    });
 
     let steered = 0;
     let error: string | undefined;
