@@ -1,7 +1,7 @@
 import type { AssistantEntry } from "./entry/AssistantEntrySchema.js";
+import type { ClaudeSessionEntry } from "./entry/SessionEntrySchema.js";
 import type { SystemEntry } from "./entry/SystemEntrySchema.js";
 import type { UserEntry } from "./entry/UserEntrySchema.js";
-import type { ClaudeSessionEntry } from "./index.js";
 
 function getObjectField(
   value: Record<string, unknown>,

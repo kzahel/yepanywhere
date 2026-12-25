@@ -1,13 +1,11 @@
-import type {
-  ProjectPathLinkTarget,
-  ToolDisplayAction,
-  ToolResultMedia,
-  TranscriptDisplayObject,
-} from "../index.js";
+import type { TranscriptDisplayObject } from "../app-types.js";
 import type { McpAppToolCall } from "../mcp-apps.js";
+import type { ProjectPathLinkTarget } from "../project-path-links.js";
+import type { ToolDisplayAction } from "../tool-display-actions.js";
+import type { ToolResultMedia } from "../tool-result-media.js";
 import type { ContentBlock, Message } from "./message.js";
 import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
-import type { WorkflowAnnotation } from "./workflowTags.js";
+import type { WorkflowAnnotation } from "./workflowAnnotation.js";
 
 /**
  * RenderItem types for the preprocessed message rendering system.

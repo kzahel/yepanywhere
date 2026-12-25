@@ -9,68 +9,23 @@ import {
 import { parseShellToolOutput } from "./shellToolOutput.js";
 import type { Message } from "./message.js";
 import type { RenderItem, ToolCallItem } from "./items.js";
+import type {
+  Cursor,
+  Schema,
+  Stage,
+  ToolPolicy,
+  WorkflowAnnotation,
+  WorkflowMarker,
+  WorkflowSchemaFiles,
+  WorkflowToolContext,
+} from "./workflowAnnotation.js";
 
-export interface WorkflowMarker {
-  start: number;
-  end: number;
-  prefix: string;
-  title: string;
-  kind: "stage" | "activation" | "unresolved" | "start" | "end";
-  path?: string;
-  schemaRef?: string;
-}
-
-export type WorkflowSchemaFiles = Readonly<Record<string, string | null>>;
-
-export interface WorkflowAnnotation {
-  markers: WorkflowMarker[];
-  toolContext?: WorkflowToolContext;
-  outputText?: string;
-  /** Starts of independently decoded output blocks; JSON never crosses these. */
-  outputBoundaries?: number[];
-  parent?: { path: string; title: string };
-  view?: "spans" | "matching-lines";
-  visibleRanges?: Array<{ start: number; end: number }>;
-}
-
-interface ToolPolicy {
-  containsTags: boolean;
-  closed?: boolean;
-  view?: "spans" | "matching-lines";
-  whitelist?: string[];
-}
-
-interface Stage {
-  title: string;
-  policy: ToolPolicy;
-  presentation: { collect: boolean; order: number };
-}
-
-interface Schema {
-  id: string;
-  title: string;
-  root: string;
-  stages: Map<string, Stage>;
-  inline?: Set<string>;
-}
-
-interface Cursor {
-  schema: Schema;
-  path: string;
-  instance?: string;
-}
-
-/** Serializable invocation snapshot, retained across async presentation/replay. */
-export interface WorkflowToolContext {
-  initial?: Omit<Cursor, "schema"> & {
-    schema: Omit<Schema, "stages" | "inline"> & {
-      stages: Array<[string, Stage]>;
-      inline?: string[];
-    };
-  };
-  schemaFiles?: WorkflowSchemaFiles;
-  declarations: Array<[string, string]>;
-}
+export type {
+  WorkflowAnnotation,
+  WorkflowMarker,
+  WorkflowSchemaFiles,
+  WorkflowToolContext,
+};
 
 interface WorkflowScanState {
   cursor?: Cursor;

@@ -22,11 +22,27 @@
  * gaps/usage-cost-price-table.md.
  */
 
-import type { UsageTokenClasses } from "./user-usage.js";
 import {
   VENDORED_MODEL_PRICES,
   type VendoredModelPrices,
 } from "./vendor/pi-model-prices/prices.generated.js";
+
+/**
+ * The four token classes, kept apart because they do not cost the same: a
+ * cache read is a tenth of a fresh prompt token and a fiftieth of an output
+ * token. One summed "tokens" number would put a cheap re-read of a long
+ * context on the same footing as generation, and report a session as costing
+ * an order of magnitude more than it did.
+ */
+export interface UsageTokenClasses {
+  /** Prompt tokens the provider actually processed. */
+  freshInputTokens: number;
+  /** Prompt tokens served from the provider's cache. */
+  cachedInputTokens: number;
+  /** Prompt tokens written into that cache. */
+  cacheWriteTokens: number;
+  outputTokens: number;
+}
 
 /**
  * Which upstream price list a YA provider reads. `pi` is absent because it

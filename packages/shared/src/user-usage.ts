@@ -12,8 +12,11 @@ import {
   equivalentOutputTokens,
   findModelPrices,
   tokenCostUsd,
+  type UsageTokenClasses,
   unlistedEquivalentOutputTokens,
 } from "./model-prices.js";
+
+export type { UsageTokenClasses };
 
 /** A user is presumed away this long after their last recorded action. */
 export const USAGE_AFK_AFTER_MS = 5 * 60 * 1000;
@@ -65,23 +68,6 @@ export interface UsageEvent {
   c?: number;
   /** Tokens the provider generated, for `tokens`. */
   o?: number;
-}
-
-/**
- * The four token classes, kept apart because they do not cost the same: a
- * cache read is a tenth of a fresh prompt token and a fiftieth of an output
- * token. One summed "tokens" number would put a cheap re-read of a long
- * context on the same footing as generation, and report a session as costing
- * an order of magnitude more than it did.
- */
-export interface UsageTokenClasses {
-  /** Prompt tokens the provider actually processed. */
-  freshInputTokens: number;
-  /** Prompt tokens served from the provider's cache. */
-  cachedInputTokens: number;
-  /** Prompt tokens written into that cache. */
-  cacheWriteTokens: number;
-  outputTokens: number;
 }
 
 /**

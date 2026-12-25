@@ -1,4 +1,10 @@
-import type { ToolOutputFacts } from "./projectionMemo.js";
+export interface ToolOutputFacts {
+  sessionId?: string;
+  cellId?: string;
+  launchId?: string;
+  launchIsSession?: boolean;
+  exited?: boolean;
+}
 
 /**
  * What Conversation View reads from a tool result body, recorded on the

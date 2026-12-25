@@ -3,7 +3,7 @@ import type {
   SessionCreationStatus,
 } from "./session-creation.js";
 import type { SessionInboxVisibility } from "./session-labels.js";
-import type { ProviderChildStatus } from "./provider-child-status.js";
+import type { ProviderChildStatus } from "./provider-child-status-types.js";
 import type { NativeViewerFields } from "./session-identity.js";
 /**
  * App-specific types that extend SDK types with runtime/computed fields.

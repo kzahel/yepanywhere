@@ -1,18 +1,13 @@
 import type { ContentBlock, Message } from "./message.js";
 import type { ToolResultData } from "./items.js";
+import type { ToolOutputFacts } from "./trimmedToolOutput.js";
+
+export type { ToolOutputFacts };
 
 export interface ToolResultProjection {
   data: ToolResultData;
   background: boolean;
   interrupted: boolean;
-}
-
-export interface ToolOutputFacts {
-  sessionId?: string;
-  cellId?: string;
-  launchId?: string;
-  launchIsSession?: boolean;
-  exited?: boolean;
 }
 
 /**

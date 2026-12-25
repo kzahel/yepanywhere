@@ -1,4 +1,4 @@
-import type { ProviderSubagentState } from "./provider-child-status.js";
+import type { ProviderSubagentState } from "./provider-child-status-types.js";
 
 export type SessionLivenessDerivedStatus =
   | "verified-progressing"

@@ -17,7 +17,7 @@ package interfaces, not the v0 conversation response schema.
 | Command text and result measurements that labels quote | `bashCommand.ts`, `bashResult.ts`, `commandActivity.ts`, `pathBasename.ts`, `rawPatchPaths.ts`, `shellPollResult.ts`, `skillRead.ts`, `toolOutputCounts.ts` |
 | Local app links in tool output | `localAppUrls.ts` |
 | Removing hidden bodies from a window, and the facts and marker left behind | `conversationBodyTrim.ts`, `toolBodyReduction.ts`, `trimFacts.ts`, `trimmedToolOutput.ts`, `trimmedBody.ts` |
-| Workflow markers | `workflowTags.ts` |
+| Workflow markers, and the annotation shapes they produce | `workflowTags.ts`, `workflowAnnotation.ts` |
 | Typed projection augment inputs | `types.ts` |
 | Confirmed path-link data decoding | `projectPathLinks.ts` |
 | Web identity cache, diagnostics, DOM path linking and UI grouping | `packages/client/src/lib/` and its existing adapters |
