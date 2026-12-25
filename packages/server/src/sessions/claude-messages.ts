@@ -67,27 +67,8 @@ export function lastRewindableClaudeRowId(
   return undefined;
 }
 
-/**
- * Rows a rewind record dropped. The session is the full sequence of rows in
- * file order (topics/session-rewind.md): a rewind at a cut groups every row
- * after the cut's line through the last row present when it was recorded,
- * not already claimed by an earlier rewind. Membership is positional, not by
- * parent chain, so a compaction inside the cleared span cannot split it.
- */
-function collectRewoundRows(
-  rawMessages: ClaudeSessionEntry[],
-  records: readonly SessionRewindRecord[],
-): {
-  rewoundGroupByUuid: Map<string, string>;
-  rewoundGroupByLine: Map<number, string>;
-  headers: Map<string, RewoundGroupHeader>;
-} {
-  const rewoundGroupByUuid = new Map<string, string>();
-  const rewoundGroupByLine = new Map<number, string>();
-  const headers = new Map<string, RewoundGroupHeader>();
-  if (records.length === 0)
-    return { rewoundGroupByUuid, rewoundGroupByLine, headers };
-
+/** Rows a rewind can claim, in file order, and where each cut is. */
+function indexRewindableRows(rawMessages: readonly ClaudeSessionEntry[]) {
   // Rows without a uuid — a queued message's enqueue/delivery pair is the one
   // that reaches the view — are members too: a queued message delivered into a
   // cleared span was cleared with it (topics/session-rewind.md § /clearloop).
@@ -119,6 +100,32 @@ function collectRewoundRows(
       if (timestamp) timestampByUuid.set(uuid, timestamp);
     }
   }
+  return { rows, lineByUuid, timestampByUuid };
+}
+
+/**
+ * Rows a rewind record dropped. The session is the full sequence of rows in
+ * file order (topics/session-rewind.md): a rewind at a cut groups every row
+ * after the cut's line through the last row present when it was recorded,
+ * not already claimed by an earlier rewind. Membership is positional, not by
+ * parent chain, so a compaction inside the cleared span cannot split it.
+ */
+function collectRewoundRows(
+  rawMessages: ClaudeSessionEntry[],
+  records: readonly SessionRewindRecord[],
+): {
+  rewoundGroupByUuid: Map<string, string>;
+  rewoundGroupByLine: Map<number, string>;
+  headers: Map<string, RewoundGroupHeader>;
+} {
+  const rewoundGroupByUuid = new Map<string, string>();
+  const rewoundGroupByLine = new Map<number, string>();
+  const headers = new Map<string, RewoundGroupHeader>();
+  if (records.length === 0)
+    return { rewoundGroupByUuid, rewoundGroupByLine, headers };
+
+  const { rows, lineByUuid, timestampByUuid } =
+    indexRewindableRows(rawMessages);
 
   const sorted = [...records].sort((left, right) =>
     left.at.localeCompare(right.at),
@@ -316,83 +323,59 @@ function isCompactSummaryEntry(raw: ClaudeSessionEntry): boolean {
   );
 }
 
-export function collectVisibleClaudeEntries(
-  allRawMessages: ClaudeSessionEntry[],
-  options: NormalizeClaudeEntriesOptions = {},
-): VisibleClaudeEntriesResult {
-  const { includeOrphans = true } = options;
-  const {
-    rewoundGroupByUuid,
-    rewoundGroupByLine,
-    headers: rewoundHeaders,
-  } = collectRewoundRows(allRawMessages, options.rewindRecords ?? []);
-  // Rewound rows are withheld from tip selection so the cut is the live tail
-  // until the session writes past it; they rejoin below as grouped extras.
-  // Every entry is ordered by its line in the file, so a position in this
-  // filtered list is mapped back through `fileLine` before it is used.
-  let rawMessages: ClaudeSessionEntry[];
-  let fileLine = (index: number) => index;
-  if (rewoundGroupByUuid.size === 0) {
-    rawMessages = allRawMessages;
+interface LineEntry {
+  lineIndex: number;
+  raw: ClaudeSessionEntry;
+}
+
+/** Entries by the UUID of the row they attach to. */
+type EntriesByRow = Map<string, LineEntry[]>;
+
+function pushEntry(
+  entriesByRow: EntriesByRow,
+  rowUuid: string,
+  raw: ClaudeSessionEntry,
+  lineIndex: number,
+): void {
+  const existing = entriesByRow.get(rowUuid);
+  const entry = { lineIndex, raw };
+  if (existing) {
+    existing.push(entry);
   } else {
-    rawMessages = [];
-    const fileLineByIndex: number[] = [];
-    for (let lineIndex = 0; lineIndex < allRawMessages.length; lineIndex++) {
-      const raw = allRawMessages[lineIndex];
-      if (!raw) continue;
-      const uuid = getEntryUuid(raw);
-      if (uuid && rewoundGroupByUuid.has(uuid)) continue;
-      fileLineByIndex.push(lineIndex);
-      rawMessages.push(raw);
-    }
-    fileLine = (index) => fileLineByIndex[index] ?? index;
+    entriesByRow.set(rowUuid, [entry]);
   }
-  // Queued messages are paired across the whole file: a pair whose enqueue a
-  // rewind claimed renders inside that group, the rest stay live.
-  const historicalQueueEntries = collectHistoricalQueueEntries(allRawMessages);
-  const { activeBranch } = buildDag(rawMessages);
-  const activeBranchUuids = new Set(activeBranch.map((node) => node.uuid));
-  const allToolResultIds = collectAllToolResultIds(rawMessages);
-  const siblingBranches = findSiblingToolBranches(activeBranch, rawMessages);
-  const orphanedToolUses = includeOrphans
-    ? findOrphanedToolUses(
-        [...activeBranch, ...siblingBranches.flatMap(({ nodes }) => nodes)],
-        allToolResultIds,
-      )
-    : new Set<string>();
+}
 
-  const lineIndexByUuid = new Map<string, number>();
-  for (let lineIndex = 0; lineIndex < rawMessages.length; lineIndex++) {
-    const raw = rawMessages[lineIndex];
-    const uuid = raw ? getEntryUuid(raw) : undefined;
-    if (uuid) {
-      lineIndexByUuid.set(uuid, fileLine(lineIndex));
-    }
+/** Rows no rewind claimed, and each one's line in the file. */
+interface LiveRows {
+  rawMessages: ClaudeSessionEntry[];
+  fileLine(index: number): number;
+}
+
+function selectLiveRows(
+  allRawMessages: ClaudeSessionEntry[],
+  rewoundGroupByUuid: ReadonlyMap<string, string>,
+): LiveRows {
+  if (rewoundGroupByUuid.size === 0)
+    return { rawMessages: allRawMessages, fileLine: (index) => index };
+  const rawMessages: ClaudeSessionEntry[] = [];
+  const fileLineByIndex: number[] = [];
+  for (let lineIndex = 0; lineIndex < allRawMessages.length; lineIndex++) {
+    const raw = allRawMessages[lineIndex];
+    if (!raw) continue;
+    const uuid = getEntryUuid(raw);
+    if (uuid && rewoundGroupByUuid.has(uuid)) continue;
+    fileLineByIndex.push(lineIndex);
+    rawMessages.push(raw);
   }
+  return { rawMessages, fileLine: (index) => fileLineByIndex[index] ?? index };
+}
 
-  const extrasByParent = new Map<
-    string,
-    Array<{ lineIndex: number; raw: ClaudeSessionEntry }>
-  >();
-
-  const pushExtra = (
-    parentUuid: string,
-    raw: ClaudeSessionEntry,
-    lineIndex: number,
-  ) => {
-    const existing = extrasByParent.get(parentUuid);
-    const entry = { lineIndex, raw };
-    if (existing) {
-      existing.push(entry);
-    } else {
-      extrasByParent.set(parentUuid, [entry]);
-    }
-  };
-
-  const compactSummariesByParent = new Map<
-    string,
-    Array<{ lineIndex: number; raw: ClaudeSessionEntry }>
-  >();
+function collectCompactSummaries({
+  rawMessages,
+  fileLine,
+}: LiveRows): EntriesByRow {
+  const summariesByParent: EntriesByRow = new Map();
   for (let lineIndex = 0; lineIndex < rawMessages.length; lineIndex++) {
     const raw = rawMessages[lineIndex];
     if (!raw || !isCompactSummaryEntry(raw)) continue;
@@ -400,15 +383,19 @@ export function collectVisibleClaudeEntries(
     const parentUuid = getEntryParentUuid(raw);
     if (!parentUuid) continue;
 
-    const existing = compactSummariesByParent.get(parentUuid);
-    const entry = { lineIndex: fileLine(lineIndex), raw };
-    if (existing) {
-      existing.push(entry);
-    } else {
-      compactSummariesByParent.set(parentUuid, [entry]);
-    }
+    pushEntry(summariesByParent, parentUuid, raw, fileLine(lineIndex));
   }
+  return summariesByParent;
+}
 
+/** Attach compaction boundaries and summaries that the active branch omits. */
+function addCompactionExtras(
+  extrasByParent: EntriesByRow,
+  live: LiveRows,
+  activeBranchUuids: ReadonlySet<string>,
+): void {
+  const { rawMessages, fileLine } = live;
+  const summariesByParent = collectCompactSummaries(live);
   for (let lineIndex = 0; lineIndex < rawMessages.length; lineIndex++) {
     const raw = rawMessages[lineIndex];
     if (!raw || !isCompactBoundary(raw)) continue;
@@ -416,111 +403,102 @@ export function collectVisibleClaudeEntries(
     const uuid = getEntryUuid(raw);
     if (!uuid) continue;
 
-    const summaries = compactSummariesByParent.get(uuid) ?? [];
-    if (activeBranchUuids.has(uuid)) {
-      for (const summary of summaries) {
-        const summaryUuid = getEntryUuid(summary.raw);
-        if (!summaryUuid || !activeBranchUuids.has(summaryUuid)) {
-          pushExtra(uuid, summary.raw, summary.lineIndex);
-        }
+    let attachTo = uuid;
+    if (!activeBranchUuids.has(uuid)) {
+      const logicalParentUuid = getLogicalParentUuid(raw);
+      if (!logicalParentUuid || !activeBranchUuids.has(logicalParentUuid)) {
+        continue;
       }
-      continue;
+      attachTo = logicalParentUuid;
+      pushEntry(extrasByParent, attachTo, raw, fileLine(lineIndex));
     }
 
-    const logicalParentUuid = getLogicalParentUuid(raw);
-    if (!logicalParentUuid || !activeBranchUuids.has(logicalParentUuid)) {
-      continue;
-    }
-
-    pushExtra(logicalParentUuid, raw, fileLine(lineIndex));
-    for (const summary of summaries) {
+    for (const summary of summariesByParent.get(uuid) ?? []) {
       const summaryUuid = getEntryUuid(summary.raw);
       if (!summaryUuid || !activeBranchUuids.has(summaryUuid)) {
-        pushExtra(logicalParentUuid, summary.raw, summary.lineIndex);
+        pushEntry(extrasByParent, attachTo, summary.raw, summary.lineIndex);
       }
     }
   }
+}
 
-  for (const sibling of findSiblingToolResults(activeBranch, rawMessages)) {
-    const uuid = getEntryUuid(sibling.raw);
-    pushExtra(
-      sibling.parentUuid,
-      sibling.raw,
-      uuid ? (lineIndexByUuid.get(uuid) ?? Number.MAX_SAFE_INTEGER) : 0,
-    );
+/**
+ * Rewound rows rejoin as extras under their cut, headed by the group row,
+ * so they render after the kept turn and before the live continuation. A
+ * group whose cut is itself inside an earlier group nests: its header and
+ * rows attach under the outermost live cut, in file order, and carry the
+ * enclosing group as `rewoundParentGroupId` so the client can collapse
+ * the whole span with the outer header.
+ */
+function addRewoundExtras(
+  extrasByParent: EntriesByRow,
+  allRawMessages: readonly ClaudeSessionEntry[],
+  records: readonly SessionRewindRecord[],
+  rewound: ReturnType<typeof collectRewoundRows>,
+  queued: readonly HistoricalQueueEntry[],
+  activeBranchUuids: ReadonlySet<string>,
+): void {
+  const { rewoundGroupByUuid, rewoundGroupByLine, headers } = rewound;
+  if (rewoundGroupByUuid.size === 0) return;
+  const cutByRecord = new Map<string, string>();
+  for (const record of records) {
+    cutByRecord.set(record.id, record.cutMessageId);
   }
-
-  for (const branch of siblingBranches) {
-    for (const node of branch.nodes) {
-      pushExtra(branch.branchPoint, node.raw, fileLine(node.lineIndex));
-    }
+  const parentByRecord = new Map<string, string>();
+  for (const [recordId, cut] of cutByRecord) {
+    const parent = rewoundGroupByUuid.get(cut);
+    if (parent && parent !== recordId) parentByRecord.set(recordId, parent);
   }
-
-  // Rewound rows rejoin as extras under their cut, headed by the group row,
-  // so they render after the kept turn and before the live continuation. A
-  // group whose cut is itself inside an earlier group nests: its header and
-  // rows attach under the outermost live cut, in file order, and carry the
-  // enclosing group as `rewoundParentGroupId` so the client can collapse
-  // the whole span with the outer header.
-  if (rewoundGroupByUuid.size > 0) {
-    const cutByRecord = new Map<string, string>();
-    for (const record of options.rewindRecords ?? []) {
-      cutByRecord.set(record.id, record.cutMessageId);
+  const liveCutFor = (recordId: string): string | undefined => {
+    let current: string | undefined = recordId;
+    const seen = new Set<string>();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      const cut = cutByRecord.get(current);
+      if (cut && activeBranchUuids.has(cut)) return cut;
+      current = parentByRecord.get(current);
     }
-    const parentByRecord = new Map<string, string>();
-    for (const [recordId, cut] of cutByRecord) {
-      const parent = rewoundGroupByUuid.get(cut);
-      if (parent && parent !== recordId) parentByRecord.set(recordId, parent);
-    }
-    const liveCutFor = (recordId: string): string | undefined => {
-      let current: string | undefined = recordId;
-      const seen = new Set<string>();
-      while (current && !seen.has(current)) {
-        seen.add(current);
-        const cut = cutByRecord.get(current);
-        if (cut && activeBranchUuids.has(cut)) return cut;
-        current = parentByRecord.get(current);
-      }
-      return undefined;
+    return undefined;
+  };
+  const pushGrouped = (
+    recordId: string | undefined,
+    raw: ClaudeSessionEntry | undefined,
+    lineIndex: number,
+  ) => {
+    if (!raw || !recordId) return;
+    const cut = liveCutFor(recordId);
+    if (!cut) return;
+    const parent = parentByRecord.get(recordId);
+    const entry: RewoundEntry = {
+      ...raw,
+      rewoundGroupId: recordId,
+      ...(parent && { rewoundParentGroupId: parent }),
     };
-    const grouped = (
-      recordId: string,
-      raw: ClaudeSessionEntry,
-    ): RewoundEntry => {
-      const parent = parentByRecord.get(recordId);
-      return {
-        ...raw,
-        rewoundGroupId: recordId,
-        ...(parent && { rewoundParentGroupId: parent }),
-      };
-    };
-    for (const [recordId, header] of rewoundHeaders) {
-      const cut = liveCutFor(recordId);
-      if (cut) pushExtra(cut, grouped(recordId, header.raw), header.lineIndex);
-    }
-    for (const entry of historicalQueueEntries) {
-      const recordId = rewoundGroupByLine.get(entry.lineIndex);
-      if (!recordId) continue;
-      const cut = liveCutFor(recordId);
-      if (!cut) continue;
-      pushExtra(cut, grouped(recordId, entry.raw), entry.lineIndex);
-    }
-    for (let lineIndex = 0; lineIndex < allRawMessages.length; lineIndex++) {
-      const raw = allRawMessages[lineIndex];
-      const uuid = raw ? getEntryUuid(raw) : undefined;
-      const recordId = uuid ? rewoundGroupByUuid.get(uuid) : undefined;
-      if (!raw || !recordId) continue;
-      const cut = liveCutFor(recordId);
-      if (!cut) continue;
-      pushExtra(cut, grouped(recordId, raw), lineIndex);
-    }
+    pushEntry(extrasByParent, cut, entry, lineIndex);
+  };
+  for (const [recordId, header] of headers) {
+    pushGrouped(recordId, header.raw, header.lineIndex);
   }
-
-  for (const extras of extrasByParent.values()) {
-    extras.sort((left, right) => left.lineIndex - right.lineIndex);
+  for (const entry of queued) {
+    const recordId = rewoundGroupByLine.get(entry.lineIndex);
+    pushGrouped(recordId, entry.raw, entry.lineIndex);
   }
+  for (let lineIndex = 0; lineIndex < allRawMessages.length; lineIndex++) {
+    const raw = allRawMessages[lineIndex];
+    const uuid = raw ? getEntryUuid(raw) : undefined;
+    const recordId = uuid ? rewoundGroupByUuid.get(uuid) : undefined;
+    pushGrouped(recordId, raw, lineIndex);
+  }
+}
 
-  const entries: Array<{ lineIndex: number; raw: ClaudeSessionEntry }> = [];
+/** The active branch with its extras in place, then live queued entries. */
+function orderVisibleEntries(
+  activeBranch: ReturnType<typeof buildDag>["activeBranch"],
+  fileLine: LiveRows["fileLine"],
+  extrasByParent: EntriesByRow,
+  liveQueued: readonly HistoricalQueueEntry[],
+): LineEntry[] {
+  const entries: LineEntry[] = [];
   const includedUuids = new Set<string>();
   const includedNonUuidLineIndices = new Set<number>();
   const pushUnique = (raw: ClaudeSessionEntry, lineIndex: number) => {
@@ -546,8 +524,7 @@ export function collectVisibleClaudeEntries(
     }
   }
 
-  for (const queuedEntry of historicalQueueEntries) {
-    if (rewoundGroupByLine.has(queuedEntry.lineIndex)) continue;
+  for (const queuedEntry of liveQueued) {
     const beforeLength = entries.length;
     pushUnique(queuedEntry.raw, queuedEntry.lineIndex);
     if (entries.length === beforeLength) continue;
@@ -556,6 +533,90 @@ export function collectVisibleClaudeEntries(
     if (!appended) continue;
     insertEntryByLineIndex(entries, appended);
   }
+  return entries;
+}
+
+export function collectVisibleClaudeEntries(
+  allRawMessages: ClaudeSessionEntry[],
+  options: NormalizeClaudeEntriesOptions = {},
+): VisibleClaudeEntriesResult {
+  const { includeOrphans = true } = options;
+  const rewindRecords = options.rewindRecords ?? [];
+  const rewound = collectRewoundRows(allRawMessages, rewindRecords);
+  // Rewound rows are withheld from tip selection so the cut is the live tail
+  // until the session writes past it; they rejoin below as grouped extras.
+  // Every entry is ordered by its line in the file, so a position in this
+  // filtered list is mapped back through `fileLine` before it is used.
+  const live = selectLiveRows(allRawMessages, rewound.rewoundGroupByUuid);
+  const { rawMessages, fileLine } = live;
+  // Queued messages are paired across the whole file: a pair whose enqueue a
+  // rewind claimed renders inside that group, the rest stay live.
+  const historicalQueueEntries = collectHistoricalQueueEntries(allRawMessages);
+  const { activeBranch } = buildDag(rawMessages);
+  const activeBranchUuids = new Set(activeBranch.map((node) => node.uuid));
+  const allToolResultIds = collectAllToolResultIds(rawMessages);
+  const siblingBranches = findSiblingToolBranches(activeBranch, rawMessages);
+  const orphanedToolUses = includeOrphans
+    ? findOrphanedToolUses(
+        [...activeBranch, ...siblingBranches.flatMap(({ nodes }) => nodes)],
+        allToolResultIds,
+      )
+    : new Set<string>();
+
+  const lineIndexByUuid = new Map<string, number>();
+  for (let lineIndex = 0; lineIndex < rawMessages.length; lineIndex++) {
+    const raw = rawMessages[lineIndex];
+    const uuid = raw ? getEntryUuid(raw) : undefined;
+    if (uuid) {
+      lineIndexByUuid.set(uuid, fileLine(lineIndex));
+    }
+  }
+
+  const extrasByParent: EntriesByRow = new Map();
+  addCompactionExtras(extrasByParent, live, activeBranchUuids);
+
+  for (const sibling of findSiblingToolResults(activeBranch, rawMessages)) {
+    const uuid = getEntryUuid(sibling.raw);
+    pushEntry(
+      extrasByParent,
+      sibling.parentUuid,
+      sibling.raw,
+      uuid ? (lineIndexByUuid.get(uuid) ?? Number.MAX_SAFE_INTEGER) : 0,
+    );
+  }
+
+  for (const branch of siblingBranches) {
+    for (const node of branch.nodes) {
+      pushEntry(
+        extrasByParent,
+        branch.branchPoint,
+        node.raw,
+        fileLine(node.lineIndex),
+      );
+    }
+  }
+
+  addRewoundExtras(
+    extrasByParent,
+    allRawMessages,
+    rewindRecords,
+    rewound,
+    historicalQueueEntries,
+    activeBranchUuids,
+  );
+
+  for (const extras of extrasByParent.values()) {
+    extras.sort((left, right) => left.lineIndex - right.lineIndex);
+  }
+
+  const entries = orderVisibleEntries(
+    activeBranch,
+    fileLine,
+    extrasByParent,
+    historicalQueueEntries.filter(
+      ({ lineIndex }) => !rewound.rewoundGroupByLine.has(lineIndex),
+    ),
+  );
   stampQueueDeliveryRows(entries, historicalQueueEntries);
 
   return {
