@@ -4,12 +4,10 @@ import { projectQueueCounts } from "./project-queue-counts.js";
 import type { ProviderChildRelationshipService } from "../sessions/ProviderChildRelationshipService.js";
 import { mergeCreationProjectCards } from "./creation-session-collections.js";
 import { mergeCreationSessionSummaries } from "../sessions/session-creation-view.js";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   isUrlProjectId,
   normalizeProjectCaption,
-  normalizeProjectCodeName,
   normalizeProjectName,
   toUrlProjectId,
   type ProjectCaption,
@@ -25,6 +23,11 @@ import type { NotificationService } from "../notifications/index.js";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import { warmGitAuthorPalette } from "../git/authorPalette.js";
 import {
+  type AddProjectRequest,
+  normalizeAddedProjectPath,
+  parseAddProjectRequest,
+} from "./project-add-request.js";
+import {
   decideProjectCreation,
   ensureProjectDirectory,
   isContainedOnDisk,
@@ -38,7 +41,6 @@ import type { CodexSessionScanner } from "../projects/codex-scanner.js";
 import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.js";
 import {
   CLAUDE_PROJECTS_DIR,
-  canonicalizeProjectPath,
   decodeProjectId,
   getProjectIdentityKey,
   getProjectName,
@@ -75,18 +77,6 @@ import type { Project, SessionSummary } from "../supervisor/types.js";
 import { buildProviderProjectCatalog } from "./provider-catalog.js";
 import { getActiveSessionIndexOptions } from "./session-list-options.js";
 import { sessionListTiming } from "./session-list-timing.js";
-
-/** A typed project path as the server will store it: `~` expanded, no trailing separator. */
-function normalizeAddedProjectPath(typed: string): string {
-  let normalizedPath = typed.trim();
-  if (normalizedPath.startsWith("~")) {
-    normalizedPath = normalizedPath.replace("~", homedir());
-  }
-  if (normalizedPath.length > 1 && /[/\\]$/.test(normalizedPath)) {
-    normalizedPath = normalizedPath.slice(0, -1);
-  }
-  return canonicalizeProjectPath(normalizedPath);
-}
 
 export interface ProjectsDeps {
   providerChildRelationships?: ProviderChildRelationshipService;
@@ -147,6 +137,9 @@ function mayEditSharedProjectMetadata(c: Context, project: Project): boolean {
     principal.kind !== "limited" || project.ownerUsername === principal.username
   );
 }
+
+const CLAIMED_PROJECT_ERROR =
+  "This directory is already a project; ask the superuser for access";
 
 const NOT_PROJECT_OWNER_ERROR =
   "Only the project's owner or the superuser may change this project";
@@ -327,6 +320,65 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       visibleProjects.push(project);
     }
     return visibleProjects;
+  }
+
+  /** Whether the path is someone else's or nobody's project, or a hidden one. */
+  function claimedByOther(
+    path: string,
+    record: { ownerUsername?: string } | null | undefined,
+    owner: { username: string },
+  ): boolean {
+    return (
+      deps.projectMetadataService?.isHiddenProjectPath(path) === true ||
+      (record != null && record.ownerUsername !== owner.username)
+    );
+  }
+
+  /** Persist an added project, with its chosen names, for future listings. */
+  async function registerAddedProject(
+    metadata: ProjectMetadataService,
+    {
+      project,
+      projectId,
+      projectPath,
+      enteredPath,
+      ownerUsername,
+      request,
+    }: {
+      project: Project;
+      projectId: UrlProjectId;
+      projectPath: string;
+      enteredPath: string;
+      ownerUsername: string | undefined;
+      request: AddProjectRequest;
+    },
+  ): Promise<Project> {
+    const enteredOtherSpelling =
+      getProjectIdentityKey(enteredPath) !== getProjectIdentityKey(projectPath);
+    await metadata.addProject(
+      projectId,
+      projectPath,
+      ownerUsername,
+      enteredOtherSpelling ? { displayPath: enteredPath } : undefined,
+    );
+    // A name equal to the path's own is no override at all.
+    if (request.name !== null && request.name !== getProjectName(projectPath)) {
+      await metadata.setProjectNameOverride(project.id, request.name);
+    }
+    deps.scanner.invalidateCache();
+    // Re-read so the response, and the code-name allocation below, see
+    // the chosen name.
+    const registered =
+      (await deps.scanner.getOrCreateProject(projectId)) ?? project;
+    if (request.codeName !== null) {
+      const update = await metadata.setProjectCodeName(
+        registered.id,
+        request.codeName,
+        await codeNameScope(registered),
+      );
+      publishCodeNameChanges(update.changedProjectIds);
+    }
+    return registered;
   }
 
   /** User override first, else the cached README/manifest derivation. */
@@ -722,56 +774,16 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   // POST /api/projects - Add a project by path
   // Validates the path exists on disk and returns project info
   routes.post("/", async (c) => {
-    let body: {
-      path: string;
-      create?: boolean;
-      /** False creates a missing folder without a repository. */
-      gitInit?: unknown;
-      name?: unknown;
-      codeName?: unknown;
-    };
+    let body: Parameters<typeof parseAddProjectRequest>[0];
     try {
       body = await c.req.json();
     } catch {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
+    const request = parseAddProjectRequest(body);
+    if ("error" in request) return c.json({ error: request.error }, 400);
 
-    if (!body.path || typeof body.path !== "string") {
-      return c.json({ error: "path is required" }, 400);
-    }
-    if (body.gitInit !== undefined && typeof body.gitInit !== "boolean") {
-      return c.json({ error: "gitInit must be a boolean" }, 400);
-    }
-
-    // The chosen name and code name are validated before anything is
-    // persisted, so a rejected request adds nothing. An omitted or blank
-    // name keeps the path's last component; an omitted code name is
-    // allocated by the server as before.
-    let chosenName: string | null = null;
-    let chosenCodeName: string | null = null;
-    try {
-      if (body.name !== undefined) {
-        if (typeof body.name !== "string") {
-          return c.json({ error: "name must be a string" }, 400);
-        }
-        chosenName = normalizeProjectName(body.name) || null;
-      }
-      if (body.codeName !== undefined) {
-        if (typeof body.codeName !== "string") {
-          return c.json({ error: "codeName must be a string" }, 400);
-        }
-        chosenCodeName = body.codeName.trim()
-          ? normalizeProjectCodeName(body.codeName)
-          : null;
-      }
-    } catch (error) {
-      if (error instanceof RangeError) {
-        return c.json({ error: error.message }, 400);
-      }
-      throw error;
-    }
-
-    const normalizedPath = normalizeAddedProjectPath(body.path);
+    const normalizedPath = normalizeAddedProjectPath(request.path);
 
     // Validate path is absolute
     if (!isAbsolutePath(normalizedPath)) {
@@ -799,18 +811,8 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       // Registered ownership is authoritative even before discovery catches up.
       const existing = await deps.scanner.getProject(projectId);
       const registered = deps.projectMetadataService?.getMetadata(projectId);
-      if (
-        deps.projectMetadataService?.isHiddenProjectPath(normalizedPath) ||
-        ((registered ?? existing) &&
-          (registered ?? existing)?.ownerUsername !== owner.username)
-      ) {
-        return c.json(
-          {
-            error:
-              "This directory is already a project; ask the superuser for access",
-          },
-          403,
-        );
+      if (claimedByOther(normalizedPath, registered ?? existing, owner)) {
+        return c.json({ error: CLAIMED_PROJECT_ERROR }, 403);
       }
     }
 
@@ -818,9 +820,9 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     // Without it a missing directory is refused exactly as it always was, so
     // no caller creates a directory by accident.
     const directory = await ensureProjectDirectory(normalizedPath, {
-      create: body.create === true,
+      create: request.create,
       projectRoot: owner?.projectRoot,
-      initializeGit: body.gitInit !== false,
+      initializeGit: request.initializeGit,
     });
     if (directory.kind === "error") {
       return c.json({ error: directory.error }, directory.status);
@@ -870,49 +872,17 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       // Another request may have registered or hidden it during directory
       // preparation. Recheck immediately before addProject mutates metadata.
       const registered = deps.projectMetadataService.getMetadata(projectId);
-      if (
-        owner &&
-        (deps.projectMetadataService.isHiddenProjectPath(projectPath) ||
-          (registered && registered.ownerUsername !== owner.username))
-      ) {
-        return c.json(
-          {
-            error:
-              "This directory is already a project; ask the superuser for access",
-          },
-          403,
-        );
+      if (owner && claimedByOther(projectPath, registered, owner)) {
+        return c.json({ error: CLAIMED_PROJECT_ERROR }, 403);
       }
-      const enteredDisplayPath =
-        getProjectIdentityKey(normalizedPath) !==
-        getProjectIdentityKey(projectPath)
-          ? normalizedPath
-          : undefined;
-      await deps.projectMetadataService.addProject(
+      project = await registerAddedProject(deps.projectMetadataService, {
+        project,
         projectId,
         projectPath,
-        owner?.username,
-        enteredDisplayPath ? { displayPath: enteredDisplayPath } : undefined,
-      );
-      // A name equal to the path's own is no override at all.
-      if (chosenName !== null && chosenName !== getProjectName(projectPath)) {
-        await deps.projectMetadataService.setProjectNameOverride(
-          project.id,
-          chosenName,
-        );
-      }
-      deps.scanner.invalidateCache();
-      // Re-read so the response, and the code-name allocation below, see
-      // the chosen name.
-      project = (await deps.scanner.getOrCreateProject(projectId)) ?? project;
-      if (chosenCodeName !== null) {
-        const update = await deps.projectMetadataService.setProjectCodeName(
-          project.id,
-          chosenCodeName,
-          await codeNameScope(project),
-        );
-        publishCodeNameChanges(update.changedProjectIds);
-      }
+        enteredPath: normalizedPath,
+        ownerUsername: owner?.username,
+        request,
+      });
     }
     // Owning a project is what makes it theirs to use; without the grant it
     // would vanish from their own project list the moment it was made.

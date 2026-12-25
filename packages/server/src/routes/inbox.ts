@@ -328,6 +328,147 @@ function enrichedRetainedRow(item: RetainedInboxRow): EnrichedInboxSession {
   };
 }
 
+/** One response row, with the state read live rather than from the walk. */
+function inboxItem(
+  deps: Pick<InboxDeps, "sessionMetadataService" | "supervisor">,
+  item: EnrichedInboxSession,
+  retained: boolean,
+): InboxItem {
+  // Read live per response, outside the retained walk, like the phase.
+  const process = deps.supervisor?.getProcessForSession(item.session.id);
+  // The Supervisor getter also covers terminal failures it retains after
+  // the Process is reaped.
+  const providerRuntimeStatus = summarizeProviderRuntimeStatus(
+    deps.supervisor?.getProviderRuntimeStatusForSession(item.session.id) ??
+      null,
+  );
+  return {
+    modelConfig:
+      inboxModelConfig(item.session.provider, process, undefined) ??
+      item.modelConfig,
+    nonHumanUserTurn:
+      item.nonHumanUserTurn !== undefined
+        ? item.nonHumanUserTurn
+        : nonHumanUserTurnField(deps.sessionMetadataService, item.session.id),
+    sessionId: item.session.id,
+    projectId: item.session.projectId,
+    projectName: item.projectName,
+    sessionTitle:
+      retained && item.session.title == null && !item.customTitle
+        ? undefined
+        : getSessionDisplayTitle({
+            customTitle: item.customTitle,
+            title: item.session.title,
+          }),
+    updatedAt: item.session.updatedAt,
+    customTitle: item.customTitle,
+    creationProvenance: item.creationProvenance,
+    labels: item.labels,
+    inboxVisibility: item.inboxVisibility,
+    creation: item.creation,
+    isStarred: item.isStarred,
+    pendingInputType: item.pendingInputType,
+    activity: item.activity,
+    providerPhase:
+      item.activity === "in-turn"
+        ? sessionProviderPhaseFromProcess(process)
+        : undefined,
+    ...(providerRuntimeStatus ? { providerRuntimeStatus } : {}),
+    hasUnread: item.hasUnread,
+    asyncQuestions: item.session.asyncQuestions,
+  };
+}
+
+type InboxTiers = Pick<
+  InboxResponse,
+  "needsAttention" | "active" | "recentActivity" | "unread8h" | "unread24h"
+>;
+
+/**
+ * Files each session under the first tier that admits it, then keeps the
+ * newest of each tier. `now` decides the age windows.
+ */
+function selectInboxTiers(
+  sessions: EnrichedInboxSession[],
+  options: {
+    now: number;
+    includeHidden: boolean;
+    queueSessionIds: ReadonlySet<string>;
+    toItem: (item: EnrichedInboxSession) => InboxItem;
+  },
+): InboxTiers {
+  const { now, includeHidden, queueSessionIds, toItem } = options;
+  const needsAttention = sessions.filter((item) => item.pendingInputType);
+  const assignedSessionIds = new Set(
+    needsAttention.map((item) => item.session.id),
+  );
+  /** Takes what no earlier tier did. */
+  const takeTier = (
+    candidates: EnrichedInboxSession[],
+    admits: (item: EnrichedInboxSession) => boolean,
+  ): EnrichedInboxSession[] =>
+    candidates.filter((item) => {
+      if (assignedSessionIds.has(item.session.id) || !admits(item))
+        return false;
+      assignedSessionIds.add(item.session.id);
+      return true;
+    });
+  // Ties break by session id, as in `SessionCollectionSql.select`, so the
+  // caps keep the same rows on both paths.
+  const newestRows = (tier: EnrichedInboxSession[]): InboxItem[] =>
+    tier
+      .map(toItem)
+      .sort(
+        (a, b) =>
+          (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
+          a.sessionId.localeCompare(b.sessionId),
+      )
+      .slice(0, MAX_ITEMS_PER_TIER);
+  const updatedWithin = (item: EnrichedInboxSession, windowMs: number) =>
+    now - new Date(item.session.updatedAt).getTime() <= windowMs;
+
+  const listed = includeHidden
+    ? sessions
+    : sessions.filter((item) => item.inboxVisibility !== "attention-only");
+  const recentCandidates = includeHidden
+    ? sessions
+    : sessions.filter(
+        (item) => (item.inboxVisibility ?? "default") === "default",
+      );
+
+  // Evaluated in tier order: a session belongs to the first that takes it.
+  return {
+    needsAttention: newestRows(needsAttention),
+    // Live sessions and sessions with pending Project Queue work.
+    active: newestRows(
+      takeTier(
+        listed,
+        (item) =>
+          item.activity === "in-turn" || queueSessionIds.has(item.session.id),
+      ),
+    ),
+    recentActivity: newestRows(
+      takeTier(recentCandidates, (item) =>
+        updatedWithin(item, THIRTY_MINUTES_MS),
+      ),
+    ),
+    unread8h: newestRows(
+      takeTier(
+        recentCandidates,
+        (item) =>
+          Boolean(item.hasUnread) && updatedWithin(item, EIGHT_HOURS_MS),
+      ),
+    ),
+    unread24h: newestRows(
+      takeTier(
+        recentCandidates,
+        (item) =>
+          Boolean(item.hasUnread) && updatedWithin(item, TWENTY_FOUR_HOURS_MS),
+      ),
+    ),
+  };
+}
+
 export function createInboxRoutes(deps: InboxDeps): Hono {
   const routes = new Hono();
   routes.use("*", sessionListTiming("inbox"));
@@ -607,142 +748,14 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
           filterProjectId,
         );
 
-    const needsAttention: InboxItem[] = [];
-    const active: InboxItem[] = [];
-    const recentActivity: InboxItem[] = [];
-    const unread8h: InboxItem[] = [];
-    const unread24h: InboxItem[] = [];
-
-    const assignedSessionIds = new Set<string>();
-
-    const toInboxItem = (
-      item: EnrichedInboxSession,
-      nonHumanUserTurn = item.nonHumanUserTurn !== undefined
-        ? item.nonHumanUserTurn
-        : nonHumanUserTurnField(deps.sessionMetadataService, item.session.id),
-    ): InboxItem => {
-      // Read live per response, outside the retained walk, like the phase.
-      const process = deps.supervisor?.getProcessForSession(item.session.id);
-      // The Supervisor getter also covers terminal failures it retains after
-      // the Process is reaped.
-      const providerRuntimeStatus = summarizeProviderRuntimeStatus(
-        deps.supervisor?.getProviderRuntimeStatusForSession(item.session.id) ??
-          null,
-      );
-      return {
-        modelConfig:
-          inboxModelConfig(item.session.provider, process, undefined) ??
-          item.modelConfig,
-        nonHumanUserTurn,
-        sessionId: item.session.id,
-        projectId: item.session.projectId,
-        projectName: item.projectName,
-        sessionTitle:
-          retained && item.session.title == null && !item.customTitle
-            ? undefined
-            : getSessionDisplayTitle({
-                customTitle: item.customTitle,
-                title: item.session.title,
-              }),
-        updatedAt: item.session.updatedAt,
-        customTitle: item.customTitle,
-        creationProvenance: item.creationProvenance,
-        labels: item.labels,
-        inboxVisibility: item.inboxVisibility,
-        creation: item.creation,
-        isStarred: item.isStarred,
-        pendingInputType: item.pendingInputType,
-        activity: item.activity,
-        providerPhase:
-          item.activity === "in-turn"
-            ? sessionProviderPhaseFromProcess(process)
-            : undefined,
-        ...(providerRuntimeStatus ? { providerRuntimeStatus } : {}),
-        hasUnread: item.hasUnread,
-        asyncQuestions: item.session.asyncQuestions,
-      };
-    };
-
-    // Tier 1: needsAttention - sessions with pending input
-    for (const item of allSessions) {
-      if (item.pendingInputType) {
-        needsAttention.push(toInboxItem(item));
-        assignedSessionIds.add(item.session.id);
-      }
-    }
-
-    // Tier 2: active - live sessions and sessions with pending Project Queue work
-    for (const item of allSessions) {
-      if (assignedSessionIds.has(item.session.id)) continue;
-      if (!includeHidden && item.inboxVisibility === "attention-only") continue;
-      if (
-        item.activity === "in-turn" ||
-        activeProjectQueueSessionIds.has(item.session.id)
-      ) {
-        active.push(toInboxItem(item));
-        assignedSessionIds.add(item.session.id);
-      }
-    }
-
-    const recentCandidates = includeHidden
-      ? allSessions
-      : allSessions.filter(
-          (item) => (item.inboxVisibility ?? "default") === "default",
-        );
-
-    // Tier 3: recentActivity - updated in last 30 minutes
-    for (const item of recentCandidates) {
-      if (assignedSessionIds.has(item.session.id)) continue;
-      const updatedAt = new Date(item.session.updatedAt).getTime();
-      if (now - updatedAt <= THIRTY_MINUTES_MS) {
-        recentActivity.push(toInboxItem(item));
-        assignedSessionIds.add(item.session.id);
-      }
-    }
-
-    // Tier 4: unread8h - unread and updated within 8 hours
-    for (const item of recentCandidates) {
-      if (assignedSessionIds.has(item.session.id)) continue;
-      if (item.hasUnread) {
-        const updatedAt = new Date(item.session.updatedAt).getTime();
-        if (now - updatedAt <= EIGHT_HOURS_MS) {
-          unread8h.push(toInboxItem(item));
-          assignedSessionIds.add(item.session.id);
-        }
-      }
-    }
-
-    // Tier 5: unread24h - unread and updated within 24 hours
-    for (const item of recentCandidates) {
-      if (assignedSessionIds.has(item.session.id)) continue;
-      if (item.hasUnread) {
-        const updatedAt = new Date(item.session.updatedAt).getTime();
-        if (now - updatedAt <= TWENTY_FOUR_HOURS_MS) {
-          unread24h.push(toInboxItem(item));
-          assignedSessionIds.add(item.session.id);
-        }
-      }
-    }
-
-    // Ties break by session id, as in `SessionCollectionSql.select`, so the
-    // caps keep the same rows on both paths.
-    const sortByUpdatedAt = (a: InboxItem, b: InboxItem) =>
-      (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
-      a.sessionId.localeCompare(b.sessionId);
-
-    needsAttention.sort(sortByUpdatedAt);
-    active.sort(sortByUpdatedAt);
-    recentActivity.sort(sortByUpdatedAt);
-    unread8h.sort(sortByUpdatedAt);
-    unread24h.sort(sortByUpdatedAt);
-
-    const tiers = {
-      needsAttention: needsAttention.slice(0, MAX_ITEMS_PER_TIER),
-      active: active.slice(0, MAX_ITEMS_PER_TIER),
-      recentActivity: recentActivity.slice(0, MAX_ITEMS_PER_TIER),
-      unread8h: unread8h.slice(0, MAX_ITEMS_PER_TIER),
-      unread24h: unread24h.slice(0, MAX_ITEMS_PER_TIER),
-    };
+    const toItem = (item: EnrichedInboxSession) =>
+      inboxItem(deps, item, retained !== undefined);
+    const tiers = selectInboxTiers(allSessions, {
+      now,
+      includeHidden,
+      queueSessionIds: activeProjectQueueSessionIds,
+      toItem,
+    });
 
     // The retained query resolves lineage itself, against the same synchronized
     // rows. The compatibility walk holds every unarchived session in scope.
@@ -756,7 +769,7 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
       );
       ancestors = lineage.ancestorIds.map((id) => byId.get(id)!);
     }
-    const parents = ancestors.map((item) => toInboxItem(item));
+    const parents = ancestors.map(toItem);
     if (lineage?.creators.size)
       for (const row of [...Object.values(tiers).flat(), ...parents])
         row.createdBySessionId = lineage.creators.get(row.sessionId);

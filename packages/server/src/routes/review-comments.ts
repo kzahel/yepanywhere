@@ -12,15 +12,10 @@ import { creationProvenanceForHeaders } from "../sessions/creation-provenance.js
  */
 
 import {
-  ALL_PROVIDERS,
   MAX_REVIEW_COMMENT_TEXT_LENGTH,
-  MAX_REVIEW_SUBMISSION_NAME_LENGTH,
-  type EffortLevel,
+  type ReviewComment,
   type ReviewCommentAnchor,
-  type ReviewNewSessionOptions,
-  type ThinkingConfig,
   parseReviewCommentAnchor,
-  isReviewSubmissionId,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -37,6 +32,10 @@ import { structuredErrorHandler } from "../middleware/error-handler.js";
 import type { ReviewSessionLauncher } from "../review/reviewSessionLauncher.js";
 import { repositoryRelativePath } from "../review/repositoryPath.js";
 import { resolveProjectPath } from "./projectParam.js";
+import {
+  type ReviewSubmitRequest,
+  parseReviewSubmitRequest,
+} from "./review-submit-request.js";
 
 export interface ReviewCommentsDeps {
   signal?: AbortSignal;
@@ -196,40 +195,14 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
     const body = await readJsonBody(c);
     if (!body) return c.json({ error: "Invalid JSON body" }, 400);
 
-    const include = parseStringArray(body.include);
-    if (!include || include.length === 0) {
-      return c.json({ error: "include must be a non-empty string array" }, 400);
-    }
-    const target = body.target;
-    if (target !== "new" && typeof target !== "string") {
-      return c.json({ error: "target must be 'new' or a session id" }, 400);
-    }
-    const newSession = parseNewSessionOptions(body.newSession);
-    if (newSession === null) {
-      return c.json({ error: "Invalid new-session settings" }, 400);
-    }
-    if (target !== "new" && body.newSession !== undefined) {
-      return c.json(
-        { error: "newSession options apply only to a new session" },
-        400,
-      );
-    }
+    const submit = parseReviewSubmitRequest(
+      body,
+      deps.isSubmissionsEnabled?.() === true,
+    );
+    if ("error" in submit) return c.json({ error: submit.error }, 400);
+    const { submissionId } = submit;
 
-    const submissionsWorkflow =
-      deps.isSubmissionsEnabled?.() === true && body.submissionId !== undefined;
-    if (submissionsWorkflow && !isReviewSubmissionId(body.submissionId)) {
-      return c.json({ error: "Invalid submissionId" }, 400);
-    }
-    const name = parseSubmissionName(body.name);
-    if (name === null) {
-      return c.json({ error: "Invalid submission name" }, 400);
-    }
-    if (!submissionsWorkflow && body.name !== undefined) {
-      return c.json({ error: "name requires submissionId" }, 400);
-    }
-
-    if (submissionsWorkflow) {
-      const submissionId = body.submissionId as string;
+    if (submissionId !== undefined) {
       const existing = (
         await service.getStoreFile(projectPath)
       ).submissions.find(
@@ -239,144 +212,45 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
     }
 
     const pending = await service.listPending(projectPath);
-    const includeSet = new Set(include);
+    const includeSet = new Set(submit.include);
     const included = pending.filter((comment) => includeSet.has(comment.id));
     if (included.length === 0) {
       return c.json({ error: "No matching pending comments to submit" }, 400);
     }
 
-    // No request signal: an accepted submission outlives its client.
-    const relocations = await relocateAnchors(
+    const turn = await composeSubmittedTurn(
+      service,
       projectPath,
-      included.map((comment) => comment.anchor),
+      submit,
+      included,
     );
-    const relocationMap = new Map<string, AnchorRelocation>();
-    included.forEach((comment, index) => {
-      relocationMap.set(comment.id, relocations[index] as AnchorRelocation);
+    const releaseReservation = async () => {
+      if (submissionId !== undefined) {
+        await service.releaseSubmission(projectPath, submissionId);
+      }
+    };
+    const delivery = await deliverReviewTurn(deps.launcher, {
+      projectPath,
+      turn,
+      submit,
+      creation: reviewCreation(c.req.raw.headers, deps.signal),
+    }).catch(async (error: unknown) => {
+      await releaseReservation();
+      throw error;
     });
-
-    const request = submissionsWorkflow
-      ? await service.prepareSubmission(projectPath, {
-          submissionId: body.submissionId as string,
-          ...(name ? { name } : {}),
-          commentIds: included.map((comment) => comment.id),
-          requestedTarget: target,
-          relocations: relocationMap,
-        })
-      : null;
-    const turn = request
-      ? composeSubmissionReviewTurn({
-          request,
-          submissionDirectoryRelPath:
-            await service.existingSubmissionDirectoryFor(
-              projectPath,
-              request.submissionId,
-            ),
-          followUp: target !== "new",
-        })
-      : composeReviewTurn({
-          comments: included,
-          relocations: relocationMap,
-          reviewFileRelPath: service.filePathFor(projectPath),
-          followUp: target !== "new",
-        });
-
-    let sessionId: string;
-    if (target === "new") {
-      const result = await deps.launcher
-        .startReviewSession(
-          projectPath,
-          turn,
-          newSession,
-          request?.submissionId,
-          {
-            context: {
-              owner: { kind: "superuser" },
-              source: {
-                kind: "request",
-                provenance: creationProvenanceForHeaders(c.req.raw.headers),
-              },
-            },
-            authorize: async () => {
-              if (deps.signal?.aborted)
-                throw new Error("Review creation owner is shutting down");
-            },
-          },
-        )
-        .catch(async (error: unknown) => {
-          if (request) {
-            await service.releaseSubmission(projectPath, request.submissionId);
-          }
-          throw error;
-        });
-      if (result.status === "queue-full") {
-        if (request) {
-          await service.releaseSubmission(projectPath, request.submissionId);
-        }
-        return c.json(
-          { error: "Queue is full", maxQueueSize: result.maxQueueSize },
-          503,
-        );
-      }
-      if (result.status === "queued") {
-        if (request) {
-          const accepted = await service.acceptSubmission(projectPath, {
-            submissionId: request.submissionId,
-            targetSessionId: result.sessionId,
-            deliveryStatus: "queued",
-            responseTurnLimit: deps.getResponseTurnLimit?.() ?? 8,
-          });
-          if (!accepted) {
-            return c.json({ error: "Submission reservation was lost" }, 409);
-          }
-          return acceptedSubmissionResponse(c, accepted);
-        }
-        // Version-1 behavior: queued but no session id keeps drafts pending.
-        return c.json({ status: "queued" }, 202);
-      }
-      sessionId = result.sessionId;
-    } else {
-      const result = await deps.launcher
-        .deliverFollowUp(projectPath, target, turn, request?.submissionId)
-        .catch(async (error: unknown) => {
-          if (request) {
-            await service.releaseSubmission(projectPath, request.submissionId);
-          }
-          throw error;
-        });
-      if (result.status === "queue-full") {
-        if (request) {
-          await service.releaseSubmission(projectPath, request.submissionId);
-        }
-        return c.json(
-          { error: "Queue is full", maxQueueSize: result.maxQueueSize },
-          503,
-        );
-      }
-      if (result.status === "queued") {
-        if (request) {
-          const accepted = await service.acceptSubmission(projectPath, {
-            submissionId: request.submissionId,
-            targetSessionId: target,
-            deliveryStatus: "queued",
-            responseTurnLimit: deps.getResponseTurnLimit?.() ?? 8,
-          });
-          if (!accepted) {
-            return c.json({ error: "Submission reservation was lost" }, 409);
-          }
-          return acceptedSubmissionResponse(c, accepted);
-        }
-        // Version-1 behavior keeps drafts pending until delivery.
-        return c.json({ status: "queued" }, 202);
-      }
-      sessionId = target;
+    if (delivery.status === "queue-full") {
+      await releaseReservation();
+      return c.json(
+        { error: "Queue is full", maxQueueSize: delivery.maxQueueSize },
+        503,
+      );
     }
 
-    if (request) {
+    if (submissionId !== undefined) {
       const accepted = await service.acceptSubmission(projectPath, {
-        submissionId: request.submissionId,
-        targetSessionId: sessionId,
-        deliveryStatus: "delivered",
+        submissionId,
+        targetSessionId: delivery.sessionId,
+        deliveryStatus: delivery.status,
         responseTurnLimit: deps.getResponseTurnLimit?.() ?? 8,
       });
       if (!accepted) {
@@ -384,7 +258,10 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
       }
       return acceptedSubmissionResponse(c, accepted);
     }
+    // Version-1 behavior keeps drafts pending until delivery.
+    if (delivery.status === "queued") return c.json({ status: "queued" }, 202);
 
+    const { sessionId } = delivery;
     const batch = await service.archiveComments(projectPath, {
       commentIds: included.map((comment) => comment.id),
       targetSessionId: sessionId,
@@ -395,14 +272,118 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
   return routes;
 }
 
-function parseSubmissionName(value: unknown): string | undefined | null {
-  if (value === undefined || value === "") return undefined;
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > MAX_REVIEW_SUBMISSION_NAME_LENGTH) {
-    return null;
+/**
+ * The turn text for the included comments, against anchors relocated now. A
+ * submission also reserves its comments, until it is accepted or released.
+ */
+async function composeSubmittedTurn(
+  service: ReviewCommentService,
+  projectPath: string,
+  submit: ReviewSubmitRequest,
+  included: ReviewComment[],
+): Promise<string> {
+  const { target, submissionId, name } = submit;
+  // No request signal: an accepted submission outlives its client.
+  const relocated = await relocateAnchors(
+    projectPath,
+    included.map((comment) => comment.anchor),
+  );
+  const relocations = new Map<string, AnchorRelocation>();
+  included.forEach((comment, index) => {
+    relocations.set(comment.id, relocated[index] as AnchorRelocation);
+  });
+  const followUp = target !== "new";
+  if (submissionId === undefined) {
+    return composeReviewTurn({
+      comments: included,
+      relocations,
+      reviewFileRelPath: service.filePathFor(projectPath),
+      followUp,
+    });
   }
-  return trimmed;
+  const request = await service.prepareSubmission(projectPath, {
+    submissionId,
+    ...(name ? { name } : {}),
+    commentIds: included.map((comment) => comment.id),
+    requestedTarget: target,
+    relocations,
+  });
+  return composeSubmissionReviewTurn({
+    request,
+    submissionDirectoryRelPath: await service.existingSubmissionDirectoryFor(
+      projectPath,
+      request.submissionId,
+    ),
+    followUp,
+  });
+}
+
+type ReviewCreation = NonNullable<
+  Parameters<ReviewSessionLauncher["startReviewSession"]>[4]
+>;
+
+/** A review session is the owner's, whoever's request started it. */
+function reviewCreation(
+  headers: Headers,
+  signal: AbortSignal | undefined,
+): ReviewCreation {
+  return {
+    context: {
+      owner: { kind: "superuser" },
+      source: {
+        kind: "request",
+        provenance: creationProvenanceForHeaders(headers),
+      },
+    },
+    authorize: async () => {
+      if (signal?.aborted)
+        throw new Error("Review creation owner is shutting down");
+    },
+  };
+}
+
+type ReviewDelivery =
+  | { status: "queue-full"; maxQueueSize?: number }
+  /** A new session still waiting for its launch may have no id yet. */
+  | { status: "queued"; sessionId?: string }
+  | { status: "delivered"; sessionId: string };
+
+/** Starts the review session, or continues the one the request names. */
+async function deliverReviewTurn(
+  launcher: ReviewSessionLauncher,
+  {
+    projectPath,
+    turn,
+    submit: { target, newSession, submissionId },
+    creation,
+  }: {
+    projectPath: string;
+    turn: string;
+    submit: ReviewSubmitRequest;
+    creation: ReviewCreation;
+  },
+): Promise<ReviewDelivery> {
+  if (target !== "new") {
+    const result = await launcher.deliverFollowUp(
+      projectPath,
+      target,
+      turn,
+      submissionId,
+    );
+    return result.status === "queue-full"
+      ? result
+      : { status: result.status, sessionId: target };
+  }
+  const result = await launcher.startReviewSession(
+    projectPath,
+    turn,
+    newSession,
+    submissionId,
+    creation,
+  );
+  return result.status === "started"
+    ? { status: "delivered", sessionId: result.sessionId }
+    : result;
 }
 
 function acceptedSubmissionResponse(
@@ -436,120 +417,6 @@ function reviewAnchorForConfiguredWorkflow(
   const legacyAnchor = { ...anchor };
   delete legacyAnchor.projection;
   return legacyAnchor;
-}
-
-function parseNewSessionOptions(
-  value: unknown,
-): ReviewNewSessionOptions | undefined | null {
-  if (value === undefined) return undefined;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const options: ReviewNewSessionOptions = {};
-  if (record.provider !== undefined) {
-    if (
-      typeof record.provider !== "string" ||
-      !ALL_PROVIDERS.includes(
-        record.provider as NonNullable<ReviewNewSessionOptions["provider"]>,
-      )
-    ) {
-      return null;
-    }
-    options.provider = record.provider as NonNullable<
-      ReviewNewSessionOptions["provider"]
-    >;
-  }
-  if (record.model !== undefined) {
-    if (
-      typeof record.model !== "string" ||
-      record.model.trim().length === 0 ||
-      record.model.length > 200
-    ) {
-      return null;
-    }
-    options.model = record.model;
-  }
-  if (record.thinking !== undefined) {
-    const thinking = parseThinkingConfig(record.thinking);
-    if (!thinking) return null;
-    options.thinking = thinking;
-  }
-  if (record.effort !== undefined) {
-    if (
-      typeof record.effort !== "string" ||
-      !EFFORT_LEVELS.includes(record.effort as EffortLevel)
-    ) {
-      return null;
-    }
-    options.effort = record.effort as EffortLevel;
-  }
-  if (record.sourceSessionId !== undefined) {
-    if (
-      typeof record.sourceSessionId !== "string" ||
-      !/^[A-Za-z0-9_-]{1,200}$/.test(record.sourceSessionId)
-    ) {
-      return null;
-    }
-    options.sourceSessionId = record.sourceSessionId;
-  }
-  return options;
-}
-
-const EFFORT_LEVELS: readonly EffortLevel[] = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
-
-function parseThinkingConfig(value: unknown): ThinkingConfig | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const display =
-    record.display === undefined
-      ? undefined
-      : record.display === "summarized" || record.display === "omitted"
-        ? record.display
-        : null;
-  if (display === null) return null;
-
-  if (record.type === "disabled") {
-    return record.display === undefined ? { type: "disabled" } : null;
-  }
-  if (record.type === "adaptive") {
-    return {
-      type: "adaptive",
-      ...(display ? { display } : {}),
-    };
-  }
-  if (record.type === "enabled") {
-    if (
-      record.budgetTokens !== undefined &&
-      (typeof record.budgetTokens !== "number" ||
-        !Number.isInteger(record.budgetTokens) ||
-        record.budgetTokens <= 0)
-    ) {
-      return null;
-    }
-    return {
-      type: "enabled",
-      ...(typeof record.budgetTokens === "number"
-        ? { budgetTokens: record.budgetTokens }
-        : {}),
-      ...(display ? { display } : {}),
-    };
-  }
-  return null;
-}
-
-function parseStringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") return null;
-    out.push(item);
-  }
-  return out;
 }
 
 async function readJsonBody(c: {
