@@ -6,7 +6,7 @@ import type {
   RelationshipResource,
   SessionRelationshipType,
   StoredRelationship,
-} from "./SessionRelationshipStore.js";
+} from "./session-relationship-records.js";
 
 /** Lazy statements owned by the relationship store; all row maps are request-local. */
 export class RelationshipBatchReader {

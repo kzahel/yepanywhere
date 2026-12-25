@@ -17,10 +17,8 @@ import { reconcileGatewaySettings } from "../../src/services/gatewayServiceSetti
 import { gatewayTokenCounter } from "../../src/services/GatewayTokenCounter.js";
 import type { PublicShareService } from "../../src/services/PublicShareService.js";
 import type { HostAwakeService } from "../../src/services/host-awake/HostAwakeService.js";
-import type {
-  ServerSettings,
-  ServerSettingsService,
-} from "../../src/services/ServerSettingsService.js";
+import type { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../../src/services/server-settings.js";
 import {
   DEFAULT_SERVER_SETTINGS,
   CommittedSettingsSaveError,

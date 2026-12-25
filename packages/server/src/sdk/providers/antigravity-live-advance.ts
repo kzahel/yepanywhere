@@ -18,7 +18,7 @@ import type {
   AntigravitySplitCandidate,
   AntigravitySplitCheck,
 } from "./antigravity-live-projection.js";
-import type { AntigravityLogBoundary } from "./antigravity-owners.js";
+import type { AntigravityLogBoundary } from "./antigravity-log-boundary.js";
 
 /**
  * Where a live owner's window may move its boundary (plan 195 step 6),

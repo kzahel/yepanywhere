@@ -4,11 +4,11 @@ import {
   createHash,
   randomBytes,
 } from "node:crypto";
-import {
-  relationshipResourceKey,
-  type RelationshipResource,
-  type SessionRelationshipType,
-} from "./SessionRelationshipStore.js";
+import { relationshipResourceKey } from "./SessionRelationshipStore.js";
+import type {
+  RelationshipResource,
+  SessionRelationshipType,
+} from "./session-relationship-records.js";
 import {
   projectRelationshipBatch,
   type ProjectedRelationship,

@@ -2,9 +2,9 @@ import { isYaSessionId } from "@yep-anywhere/shared";
 import type { Principal } from "../auth/principal.js";
 import {
   relationshipResourceKey,
-  type RelationshipResource,
   type SessionRelationshipStore,
 } from "./SessionRelationshipStore.js";
+import type { RelationshipResource } from "./session-relationship-records.js";
 
 /** Anchors per bulk read; each anchor's own incoming seek is separately limited. */
 const ANCHOR_BATCH = 64;

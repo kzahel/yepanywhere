@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-owners.js";
+import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import { getLogger } from "../logging/logger.js";
 import type { Message } from "../supervisor/types.js";
 import {

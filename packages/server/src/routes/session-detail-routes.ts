@@ -18,7 +18,6 @@ import {
 import { isRealUserTurn } from "@yep-anywhere/shared/transcript/messageProjection";
 import { getLogger } from "../logging/logger.js";
 import { antigravityOwnerContextUsage } from "../sdk/providers/antigravity-owners.js";
-import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type {
   SessionMetadata,
   SessionMetadataService,
@@ -27,15 +26,9 @@ import {
   goalCommandOf,
   nonHumanUserTurnField,
 } from "../metadata/SessionMetadataService.js";
-import type { NotificationService } from "../notifications/index.js";
-import type { ProjectScanner } from "../projects/scanner.js";
 import { getStaticSlashCommandsForProvider } from "../sdk/providers/staticSlashCommands.js";
-import type { ClearloopService } from "../services/ClearloopService.js";
-import type { ModelInfoService } from "../services/ModelInfoService.js";
-import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { readAntigravityLatestTerminalStatus } from "../sessions/antigravity-runtime-status.js";
 import { readCodexHardwareKeyStatus } from "../sessions/codex-hardware-key-status.js";
-import type { NestedHarnessRelationshipService } from "../sessions/NestedHarnessRelationshipService.js";
 import { sliceAfterMessageIdWithMatch } from "../sessions/pagination.js";
 import {
   projectProviderChildren,
@@ -56,20 +49,20 @@ import {
   savedCreationView,
 } from "../sessions/session-creation-view.js";
 import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
-import type {
-  SessionIdentity,
-  SessionIdentityLookup,
-} from "../sessions/SessionIdentityStore.js";
+import type { SessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { LoadedSession } from "../sessions/types.js";
-import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
-import type { Message, Project, Session } from "../supervisor/types.js";
+import type { Message, Session } from "../supervisor/types.js";
 import { messageId } from "./session-message-id.js";
-import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
 import { recentSupportedCommands } from "./recent-slash-commands.js";
 import { sharedConcurrentGet } from "./shared-concurrent-get.js";
+import type {
+  ResolvedSessionProjects,
+  SessionDetailRouteDeps,
+  SessionDetailRouting,
+} from "./session-detail-route-deps.js";
 import {
   mergeSessionDetailRecords,
   projectDurableSessionMessages,
@@ -244,76 +237,6 @@ function completedPublicShareMessageCount(options: {
     }
   }
   return 0;
-}
-
-interface ResolvedSessionProjects {
-  transcriptProject: Project;
-  transcriptProjectId: UrlProjectId;
-  workingProject: Project;
-  workingProjectId: UrlProjectId;
-  identityLookup: SessionIdentityLookup;
-}
-
-/** The project routing a session-detail read resolved for its request. */
-type SessionProjectRouting =
-  | { error: string; status: 404 }
-  | {
-      redirectProjectId: UrlProjectId;
-    }
-  | ResolvedSessionProjects;
-
-/**
- * Route-factory closures the session-detail reads share with routes that stay
- * in `createSessionsRoutes`; passed in rather than imported back.
- */
-export interface SessionDetailRouting {
-  resolveSessionProjectRouting: (
-    requestProjectId: UrlProjectId,
-    sessionId: string,
-  ) => Promise<SessionProjectRouting>;
-  buildSessionProjectRedirectPath: (
-    canonicalProjectId: UrlProjectId,
-    sessionId: string,
-    suffix: string,
-    requestUrl: string,
-  ) => string;
-  getGrokNativeProjectId: (
-    sessionId: string,
-    currentProjectId: UrlProjectId,
-  ) => Promise<UrlProjectId | null>;
-  buildGrokNativeRedirectPath: (
-    canonicalProjectId: UrlProjectId,
-    sessionId: string,
-    suffix: "" | "/metadata",
-    requestUrl: string,
-  ) => string;
-  rewindRecordIdsFor: (sessionId: string) => string[] | undefined;
-  storedIdentityFor: (sessionId: string) => SessionIdentity | undefined;
-}
-
-/** The `SessionsDeps` fields the session-detail reads use. */
-export interface SessionDetailRouteDeps extends SessionProviderResolutionDeps {
-  supervisor: Supervisor;
-  scanner: ProjectScanner;
-  harnessRelationships?: Pick<
-    NestedHarnessRelationshipService,
-    "observeTranscript"
-  >;
-  onIssueWindow?: (
-    source: { sessionId: string; projectId: string },
-    messages: readonly Message[],
-  ) => void;
-  externalTracker?: ExternalSessionTracker;
-  notificationService?: NotificationService;
-  sessionMetadataService?: SessionMetadataService;
-  modelInfoService?: ModelInfoService;
-  sessionQueuePersistenceService?: SessionQueuePersistenceService;
-  clearloopService?: ClearloopService;
-  toolResultMediaStore?: ToolResultMediaStore;
-  persistedAugmentDelayMs?: number;
-  resolveAbsoluteFilePaths?: (
-    paths: readonly string[],
-  ) => Promise<ReadonlySet<string>>;
 }
 
 type SessionDetailContext = Context<

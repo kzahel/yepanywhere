@@ -4,11 +4,11 @@ import type { ApiOutbound, ApiReceipt } from "../core-api/command-contracts.js";
 import { readServerIdentity } from "../core-api/server-identity.js";
 import type { SessionMetadata } from "../metadata/session-metadata-types.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
-import {
-  SessionRelationshipStore,
-  type RelationshipFact,
-  type RelationshipResource,
-} from "./SessionRelationshipStore.js";
+import { SessionRelationshipStore } from "./SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipResource,
+} from "./session-relationship-records.js";
 
 /** Server-owned lineage, never accepted from descriptive provenance or prompts. */
 export interface CreationLineage {

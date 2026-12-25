@@ -17,10 +17,8 @@ import {
   createThreadStartParams,
   createTurnStartParams,
 } from "../src/sdk/providers/codex-session-config.js";
-import type {
-  ServerSettings,
-  ServerSettingsService,
-} from "../src/services/ServerSettingsService.js";
+import type { ServerSettingsService } from "../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../src/services/server-settings.js";
 import { ScriptedClaudeProvider } from "./support/scripted-provider.js";
 import { createApp } from "./setup/create-app.js";
 

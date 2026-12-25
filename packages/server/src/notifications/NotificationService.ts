@@ -3,17 +3,8 @@ import * as path from "node:path";
 import { sharesDatabaseFile } from "../storage/database-file.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import type { EventBus } from "../watcher/EventBus.js";
-import { SessionLastSeen } from "./session-last-seen.js";
+import { type LastSeenEntry, SessionLastSeen } from "./session-last-seen.js";
 
-export interface LastSeenEntry {
-  timestamp: string;
-  messageId?: string;
-}
-/** Legacy import/export shape; the live service does not retain this map. */
-export interface NotificationState {
-  lastSeen: Record<string, LastSeenEntry>;
-  version: number;
-}
 export interface NotificationServiceOptions {
   database: SqliteDatabase;
   dataDir?: string;

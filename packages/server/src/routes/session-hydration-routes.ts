@@ -20,7 +20,7 @@ import {
 import type {
   SessionDetailRouteDeps,
   SessionDetailRouting,
-} from "./session-detail-routes.js";
+} from "./session-detail-route-deps.js";
 import {
   normalizeLoadedSession,
   type ProviderSessionLoader,

@@ -20,10 +20,12 @@ import {
 import {
   SessionRelationshipStore,
   relationshipResourceKey,
-  type RelationshipFact,
-  type RelationshipResource,
-  type RelationshipMetadata,
 } from "./SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipResource,
+  RelationshipMetadata,
+} from "./session-relationship-records.js";
 
 /** Native addresses are internal. Public projections retain the parent's YA id. */
 export interface ObservedProviderChild {

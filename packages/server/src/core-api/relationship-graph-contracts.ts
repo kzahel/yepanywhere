@@ -1,6 +1,6 @@
 import { ALL_PROVIDERS } from "@yep-anywhere/shared";
 import { z } from "zod";
-import { SESSION_RELATIONSHIP_TYPES } from "../sessions/SessionRelationshipStore.js";
+import { SESSION_RELATIONSHIP_TYPES } from "../sessions/session-relationship-records.js";
 
 const endpointCommon = {
   serverId: z.string(),

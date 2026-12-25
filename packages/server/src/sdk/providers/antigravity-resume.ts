@@ -5,10 +5,8 @@ import type { StartSessionOptions } from "./types.js";
 import { getLogger } from "../../logging/logger.js";
 import { readAntigravityResumePoint } from "../../sessions/antigravity-log-window.js";
 import { EMPTY_ANTIGRAVITY_LOG } from "./antigravity-live-projection.js";
-import type {
-  AntigravityHistoryGap,
-  AntigravityLogBoundary,
-} from "./antigravity-owners.js";
+import type { AntigravityHistoryGap } from "./antigravity-owners.js";
+import type { AntigravityLogBoundary } from "./antigravity-log-boundary.js";
 import type {
   AntigravityRuntime,
   AntigravitySessionSetup,

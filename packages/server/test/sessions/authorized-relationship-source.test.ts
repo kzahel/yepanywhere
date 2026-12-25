@@ -10,8 +10,8 @@ import { SessionIdentityStore } from "../../src/sessions/SessionIdentityStore.js
 import {
   SessionRelationshipStore,
   relationshipResourceKey,
-  type RelationshipResource,
 } from "../../src/sessions/SessionRelationshipStore.js";
+import type { RelationshipResource } from "../../src/sessions/session-relationship-records.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
 import { encodeProjectId } from "../../src/projects/paths.js";

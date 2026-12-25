@@ -13,7 +13,7 @@ import type { ReviewCommentAnchor } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { ReviewCommentService } from "../../src/review/ReviewCommentService.js";
-import type { ProjectDirectoryStorage } from "../../src/services/ServerSettingsService.js";
+import type { ProjectDirectoryStorage } from "../../src/services/server-settings.js";
 
 function anchor(path = "src/a.ts"): ReviewCommentAnchor {
   return {

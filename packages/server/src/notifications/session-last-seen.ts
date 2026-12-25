@@ -1,9 +1,15 @@
 import { readFile, rm } from "node:fs/promises";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
-import type {
-  LastSeenEntry,
-  NotificationState,
-} from "./NotificationService.js";
+
+export interface LastSeenEntry {
+  timestamp: string;
+  messageId?: string;
+}
+/** Legacy import/export shape; the live service does not retain this map. */
+interface NotificationState {
+  lastSeen: Record<string, LastSeenEntry>;
+  version: number;
+}
 
 /** Canonical seen rows. Fixed lazy statements; no resident corpus or miss cache. */
 export class SessionLastSeen {

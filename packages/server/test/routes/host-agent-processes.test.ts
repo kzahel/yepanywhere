@@ -2,10 +2,8 @@ import type { HostAgentProcessesResponse } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import { createHostAgentProcessesRoutes } from "../../src/routes/host-agent-processes.js";
 import type { HostAgentProcessService } from "../../src/services/HostAgentProcessService.js";
-import type {
-  ServerSettings,
-  ServerSettingsService,
-} from "../../src/services/ServerSettingsService.js";
+import type { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../../src/services/server-settings.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 
 function createDeps(enabled: boolean) {

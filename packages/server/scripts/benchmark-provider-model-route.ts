@@ -19,7 +19,7 @@ import {
   getAllProviders,
 } from "../src/sdk/providers/index.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
-import type { ServerSettings } from "../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../src/services/server-settings.js";
 import {
   loadSqliteDriver,
   type SqliteDatabase,

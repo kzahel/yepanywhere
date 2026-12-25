@@ -19,7 +19,7 @@ import { createAuditLog } from "../security/auditLog.js";
 import { enforceOwnerOnlyPathPermissionsStrict } from "../utils/filePermissions.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 import type { ArtifactConfig } from "./config.js";
-import type { AppAccessTarget } from "./VhostAccess.js";
+import type { AppAccessTarget } from "./vhosts.js";
 import { vhostOauthPage } from "./VhostOauthPage.js";
 import {
   VhostOauthProviderClient,

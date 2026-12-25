@@ -1,6 +1,6 @@
 import type { NewSessionDefaults } from "@yep-anywhere/shared";
 import { isUnsupportedProvider } from "../sdk/providers/unsupported-provider.js";
-import type { ServerSettings } from "./ServerSettingsService.js";
+import type { ServerSettings } from "./server-settings.js";
 
 function supportedOnly<T extends object>(byProvider: T): T {
   return Object.fromEntries(

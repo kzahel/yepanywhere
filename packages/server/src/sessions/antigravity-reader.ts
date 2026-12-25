@@ -17,10 +17,10 @@ import {
 } from "../sdk/providers/antigravity-runtime.js";
 import { MergedSessionReader } from "./merged-reader.js";
 import {
-  type AntigravityLogBoundary,
   antigravitySessionOwned,
   takeAntigravityOwnerView,
 } from "../sdk/providers/antigravity-owners.js";
+import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import { physicalProjectPath } from "../projects/launch-project.js";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
 import { SharedReads } from "../lib/sharedReads.js";

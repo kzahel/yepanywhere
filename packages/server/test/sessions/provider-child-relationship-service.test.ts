@@ -12,10 +12,12 @@ import {
 import { SessionIdentityStore } from "../../src/sessions/SessionIdentityStore.js";
 import {
   relationshipResourceKey,
-  type RelationshipResource,
-  type RelationshipFact,
   SessionRelationshipStore,
 } from "../../src/sessions/SessionRelationshipStore.js";
+import type {
+  RelationshipResource,
+  RelationshipFact,
+} from "../../src/sessions/session-relationship-records.js";
 import { resolveProviderChildSessions } from "../../src/sessions/provider-child-sessions.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 

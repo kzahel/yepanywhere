@@ -1,10 +1,12 @@
 import {
   isUnsupportedNativeResource,
-  type RelationshipEvidence,
-  type RelationshipResource,
   type SessionRelationshipStore,
-  type StoredRelationship,
 } from "./SessionRelationshipStore.js";
+import type {
+  RelationshipEvidence,
+  RelationshipResource,
+  StoredRelationship,
+} from "./session-relationship-records.js";
 
 export type RelationshipQuerySource = Pick<
   SessionRelationshipStore,

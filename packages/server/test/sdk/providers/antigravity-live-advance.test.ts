@@ -31,7 +31,7 @@ import {
   EMPTY_ANTIGRAVITY_LOG,
   setAntigravityLiveLimitsForTests,
 } from "../../../src/sdk/providers/antigravity-live-projection.js";
-import type { AntigravityLogBoundary } from "../../../src/sdk/providers/antigravity-owners.js";
+import type { AntigravityLogBoundary } from "../../../src/sdk/providers/antigravity-log-boundary.js";
 import { AntigravityTranscript } from "../../../src/sdk/providers/antigravity-transcript.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 import { LogSource } from "../../../src/sessions/antigravity-log-source.js";

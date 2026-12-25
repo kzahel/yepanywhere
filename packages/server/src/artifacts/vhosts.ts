@@ -24,6 +24,12 @@ export interface ArtifactVhostSite {
   passwordHash?: string;
 }
 
+/** An address whose visitors an access link admits. */
+export type AppAccessTarget =
+  | ArtifactVhost
+  | ArtifactVhostSite
+  | { name: string; projectId: string; generation?: string; public?: boolean };
+
 const MAX_ARTIFACT_VHOSTS = 32;
 const PASSWORD_HASH = /^scrypt\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/;
 const MAX_PASSWORD_BYTES = 1024;

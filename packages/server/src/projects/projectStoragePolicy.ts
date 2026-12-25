@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runGit, runGitBytes } from "../git/gitExec.js";
-import type { ProjectDirectoryStorage } from "../services/ServerSettingsService.js";
+import type { ProjectDirectoryStorage } from "../services/server-settings.js";
 import { syncDirectory } from "../utils/syncDirectory.js";
 import { ensureManagedProjectDir } from "./managedProjectDir.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";

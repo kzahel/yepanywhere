@@ -23,10 +23,8 @@ import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { defaultGatewayServiceExportPaths } from "../sdk/providers/gatewayServiceExport.js";
 import type { PublicShareService } from "../services/PublicShareService.js";
 import type { HostAwakeService } from "../services/host-awake/HostAwakeService.js";
-import type {
-  ServerSettings,
-  ServerSettingsService,
-} from "../services/ServerSettingsService.js";
+import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import type { ServerSettings } from "../services/server-settings.js";
 import { CommittedSettingsSaveError } from "../services/ServerSettingsService.js";
 import { readSettingsUpdate } from "./settings-update-request.js";
 

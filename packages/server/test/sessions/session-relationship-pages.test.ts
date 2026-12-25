@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { nativeSessionRef, parseNativeSessionId } from "@yep-anywhere/shared";
-import {
-  SessionRelationshipStore,
-  type RelationshipFact,
-  type RelationshipResource,
-} from "../../src/sessions/SessionRelationshipStore.js";
+import { SessionRelationshipStore } from "../../src/sessions/SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipResource,
+} from "../../src/sessions/session-relationship-records.js";
 import {
   RelationshipPageError,
   SessionRelationshipPages,

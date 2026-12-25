@@ -1,8 +1,8 @@
 import type {
   AntigravityHistoryGap,
-  AntigravityLogBoundary,
   AntigravityOwnerView,
 } from "../sdk/providers/antigravity-owners.js";
+import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import { getModelContextWindow } from "@yep-anywhere/shared";
 import type {
   ContextUsage,

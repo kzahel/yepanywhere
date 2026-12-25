@@ -75,7 +75,7 @@ import {
   ProjectStoragePolicy,
   type ProjectStorageTransitionParticipant,
 } from "../projects/projectStoragePolicy.js";
-import type { ProjectDirectoryStorage } from "../services/ServerSettingsService.js";
+import type { ProjectDirectoryStorage } from "../services/server-settings.js";
 
 const REVIEW_COMMENTS_FILENAME = "review-comments.json";
 const DEFAULT_MAX_RETAINED_STORE_BYTES = 8 * 1024 * 1024;

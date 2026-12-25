@@ -14,12 +14,12 @@ import type {
   RelationshipReadScope,
 } from "./authorized-relationship-source.js";
 import type { SessionIdentityStore } from "./SessionIdentityStore.js";
+import { relationshipResourceKey } from "./SessionRelationshipStore.js";
 import {
   SESSION_RELATIONSHIP_TYPES,
-  relationshipResourceKey,
   type RelationshipResource,
   type StoredRelationship,
-} from "./SessionRelationshipStore.js";
+} from "./session-relationship-records.js";
 import {
   RelationshipPageError,
   SessionRelationshipPages,

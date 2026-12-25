@@ -42,11 +42,13 @@ import {
 import { isAgentId } from "../sessions/agent-id.js";
 import type { ISessionReader } from "../sessions/types.js";
 import {
-  type SessionDetailRouteDeps,
-  type SessionDetailRouting,
   effectiveModelSettingsFromMetadata,
   getSessionSlashCommands,
 } from "./session-detail-routes.js";
+import type {
+  SessionDetailRouteDeps,
+  SessionDetailRouting,
+} from "./session-detail-route-deps.js";
 import {
   providerResolutionDeps,
   resolveSessionReader,

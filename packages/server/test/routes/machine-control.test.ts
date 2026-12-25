@@ -2,7 +2,7 @@ import { normalize } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createMachineControlRoutes } from "../../src/routes/machine-control.js";
 import { createMachineControlSettingRoutes } from "../../src/routes/machine-control-setting.js";
-import type { ServerSettings } from "../../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../../src/services/server-settings.js";
 import type { InstalledMachineControl } from "../../src/machine-control/installation.js";
 
 const installation: InstalledMachineControl = {

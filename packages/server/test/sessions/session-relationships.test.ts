@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeSessionRef, parseNativeSessionId } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import {
-  SessionRelationshipStore,
-  type RelationshipFact,
-  type RelationshipObservation,
-  type RelationshipResource,
-} from "../../src/sessions/SessionRelationshipStore.js";
+import { SessionRelationshipStore } from "../../src/sessions/SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipObservation,
+  RelationshipResource,
+} from "../../src/sessions/session-relationship-records.js";
 import {
   discoveryMigrationPrefix,
   migrateDiscoveryDatabase,

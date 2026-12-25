@@ -4,7 +4,7 @@ import {
 } from "../../supervisor/replay-window.js";
 import type { ContextUsage } from "../../supervisor/types.js";
 import type { SDKMessage } from "../types.js";
-import type { AntigravityLogBoundary } from "./antigravity-owners.js";
+import type { AntigravityLogBoundary } from "./antigravity-log-boundary.js";
 
 /**
  * A live Antigravity owner's in-memory rows (plan 195 step 6): a bounded

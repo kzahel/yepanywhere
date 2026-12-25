@@ -43,7 +43,7 @@ import {
   type FileAccessSettings,
   normalizeFileAccess,
 } from "../middleware/file-access.js";
-import type { SpeechAudioRetentionSettings } from "../services/ServerSettingsService.js";
+import type { SpeechAudioRetentionSettings } from "../services/server-settings.js";
 import {
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_SPEECH_AUDIO_RETENTION_MAX_AGE_DAYS,

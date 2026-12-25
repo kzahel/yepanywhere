@@ -18,8 +18,12 @@ import {
   projectAppFramePage,
   staticAppFrameSource,
 } from "./ProjectAppFramePage.js";
-import { APP_ACCESS_QUERY, type AppAccessTarget } from "./VhostAccess.js";
-import { configuredVhostNames, hostnameFromHostHeader } from "./vhosts.js";
+import { APP_ACCESS_QUERY } from "./VhostAccess.js";
+import {
+  type AppAccessTarget,
+  configuredVhostNames,
+  hostnameFromHostHeader,
+} from "./vhosts.js";
 import { isFramePdfNavigation, pdfInFrameDocument } from "./pdfInFrame.js";
 import { isUpstreamUnreachable, proxyLoopbackVhost } from "./vhost-proxy.js";
 

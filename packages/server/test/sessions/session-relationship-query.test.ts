@@ -6,12 +6,12 @@ import {
 } from "@yep-anywhere/shared";
 import { encodeProjectId } from "../../src/projects/paths.js";
 import { SessionIdentityStore } from "../../src/sessions/SessionIdentityStore.js";
-import {
-  SessionRelationshipStore,
-  type RelationshipEvidence,
-  type RelationshipFact,
-  type RelationshipResource,
-} from "../../src/sessions/SessionRelationshipStore.js";
+import { SessionRelationshipStore } from "../../src/sessions/SessionRelationshipStore.js";
+import type {
+  RelationshipEvidence,
+  RelationshipFact,
+  RelationshipResource,
+} from "../../src/sessions/session-relationship-records.js";
 import { projectRelationshipBatch } from "../../src/sessions/session-relationship-query.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";

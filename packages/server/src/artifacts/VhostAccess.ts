@@ -14,17 +14,12 @@ import {
 import {
   vhostExternalProtocol,
   vhostPasswordMatches,
-  type ArtifactVhost,
+  type AppAccessTarget,
   type ArtifactVhostSite,
 } from "./vhosts.js";
 
 const COOKIE = "ya_app_access";
 export const APP_ACCESS_QUERY = "ya_access";
-
-export type AppAccessTarget =
-  | ArtifactVhost
-  | ArtifactVhostSite
-  | { name: string; projectId: string; generation?: string; public?: boolean };
 
 /** The password of a Basic `Authorization` header; the user name is ignored. */
 function basicPassword(request: Request): string | undefined {

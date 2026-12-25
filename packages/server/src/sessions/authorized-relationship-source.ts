@@ -3,8 +3,8 @@ import {
   decodeRelationshipResource,
   relationshipResourceKey,
   type SessionRelationshipStore,
-  type SessionRelationshipType,
 } from "./SessionRelationshipStore.js";
+import type { SessionRelationshipType } from "./session-relationship-records.js";
 import type { RelationshipQuerySource } from "./session-relationship-query.js";
 
 const authorizedSource = Symbol("authorizedRelationshipSource");

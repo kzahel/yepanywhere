@@ -4,10 +4,8 @@ import {
   retireLegacyComputerControl,
   type LegacyComputerSettings,
 } from "../../src/machine-control/legacy-retirement.js";
-import type {
-  ServerSettings,
-  ServerSettingsService,
-} from "../../src/services/ServerSettingsService.js";
+import type { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../../src/services/server-settings.js";
 
 const dataDir = "C:\\Example\\YA";
 const instance = `ya-${createHash("sha256").update(dataDir).digest("hex").slice(0, 20)}`;

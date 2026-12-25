@@ -8,7 +8,7 @@ import {
   readOptionalStringSetting,
   readPersistedServerSettings,
 } from "../../scripts/benchmark-provider-model-route.js";
-import type { ServerSettings } from "../../src/services/ServerSettingsService.js";
+import type { ServerSettings } from "../../src/services/server-settings.js";
 import {
   loadSqliteDriver,
   type SqliteDatabase,

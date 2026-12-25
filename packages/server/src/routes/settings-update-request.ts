@@ -49,12 +49,12 @@ import {
   refuseUnconfirmedImpact,
 } from "../network/connection-impact.js";
 import { getRequestConnectionPath } from "../network/connection-path.js";
-import { parseRendezSettings } from "../services/RendezWatchService.js";
+import { parseRendezSettings } from "../services/rendez-settings.js";
 import type {
   CodexUpdatePolicy,
-  ServerSettings,
   ServerSettingsService,
 } from "../services/ServerSettingsService.js";
+import type { ServerSettings } from "../services/server-settings.js";
 import {
   CODEX_UPDATE_POLICIES,
   DEFAULT_SERVER_SETTINGS,

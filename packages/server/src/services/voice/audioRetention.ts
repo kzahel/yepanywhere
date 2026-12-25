@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { SpeechAudioRetentionSettings } from "../ServerSettingsService.js";
+import type { SpeechAudioRetentionSettings } from "../server-settings.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

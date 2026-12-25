@@ -1,6 +1,6 @@
 import { getLogger } from "../logging/logger.js";
 import type { AntigravityLiveProjection } from "../sdk/providers/antigravity-live-projection.js";
-import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-owners.js";
+import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import type { SDKMessage } from "../sdk/types.js";
 import {
   getProviderSqliteWorker,
