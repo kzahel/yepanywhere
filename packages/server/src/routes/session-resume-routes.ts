@@ -4,6 +4,7 @@ import {
   type ProviderName,
   type RecapMode,
   type SessionSandboxLevel,
+  type UrlProjectId,
   isThinkingOption,
   isUrlProjectId,
   isYaSessionId,
@@ -50,6 +51,7 @@ import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
 import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
 import type {
+  ResumeMode,
   SessionReactivationOverrides,
   Supervisor,
 } from "../supervisor/Supervisor.js";
@@ -85,6 +87,7 @@ import {
 } from "../auth/limitedLaunchPolicy.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
 import {
+  type ExistingSessionIdentity,
   continueAfterDeletedClaudeWorktree,
   forgetDeletedClaudeWorktree,
   resolveExistingSessionIdentity,
@@ -372,6 +375,198 @@ function reactivationFailureResponse(c: Context, error: unknown) {
   );
 }
 
+/** A resume body with every field that needs no session checked. */
+async function readResumeRequest(c: Context): Promise<
+  | {
+      body: StartSessionBody & { message: string };
+      helperSettings: ReturnType<typeof parseHelperSettings>;
+      resumeMode: ResumeMode;
+    }
+  | { error: string }
+> {
+  let body: StartSessionBody;
+  try {
+    body = await c.req.json<StartSessionBody>();
+  } catch {
+    return { error: "Invalid JSON body" };
+  }
+
+  if (namesRouterSelection(body)) {
+    return {
+      error:
+        "Router account selection is only supported when creating a session; resumed sessions retain their pin",
+    };
+  }
+  const modeError = permissionModeError(body.mode);
+  if (modeError) return { error: modeError };
+  if (!hasSessionMessageContent(body)) {
+    return { error: "Message is required" };
+  }
+  const executorError = retiredExecutorError(body.executor);
+  if (executorError) return { error: executorError };
+  const helperSettings = parseHelperSettings(body);
+  if (helperSettings.error) return { error: helperSettings.error };
+  const parsedResumeMode = parseOptionalResumeMode(body.resumeMode);
+  if (parsedResumeMode.error) return { error: parsedResumeMode.error };
+  return {
+    body,
+    helperSettings,
+    resumeMode: parsedResumeMode.resumeMode ?? "full",
+  };
+}
+
+/** A resume may restate the session's settled sandbox, never change it. */
+function changedSandboxRefusal(
+  body: StartSessionBody,
+  metadata: SessionMetadata | undefined,
+): { error: string; status: 400 | 409 } | undefined {
+  if (
+    body.sandboxLevel === undefined &&
+    body.sandboxNetworkFirewall === undefined
+  ) {
+    return undefined;
+  }
+  const settledLevel = metadata?.sandboxLevel ?? "none";
+  const settledNetworkFirewall = persistedSandboxNetworkFirewall(metadata);
+  const requested = parseSessionSandboxLevel(
+    body.sandboxLevel,
+    body.sandboxNetworkFirewall,
+    settledLevel,
+    settledNetworkFirewall,
+  );
+  if ("error" in requested) return { error: requested.error, status: 400 };
+  if (
+    requested.sandboxLevel === settledLevel &&
+    requested.sandboxNetworkFirewall === settledNetworkFirewall
+  ) {
+    return undefined;
+  }
+  return {
+    error:
+      "The session sandbox boundary is settled at creation and cannot change on resume",
+    status: 409,
+  };
+}
+
+/** Names the launch in every log line a resume writes. */
+interface ResumeLogContext {
+  sessionId: string;
+  projectId: UrlProjectId;
+  providerName: ProviderName;
+}
+
+/**
+ * The API error the session's transcript ends in, if any. A failed check is
+ * logged and does not stop the resume.
+ */
+async function findClaudeResumeBlocker(
+  deps: Pick<
+    SessionResumeRouteDeps,
+    "readerFactory" | "sessionMetadataService"
+  >,
+  sessionId: string,
+  identity: ExistingSessionIdentity,
+  logContext: ResumeLogContext,
+): Promise<ClaudeResumeApiErrorBlocker | null> {
+  let blocker: ClaudeResumeApiErrorBlocker | null;
+  try {
+    blocker = await getClaudeResumeBlockerFromReader(
+      deps.readerFactory(
+        { ...identity.transcriptProject, provider: identity.provider },
+        identity.native,
+      ),
+      identity.native?.id ?? sessionId,
+      identity.transcriptProjectId,
+      {
+        // The detail read's records, so both use one saved index.
+        rewindRecords:
+          deps.sessionMetadataService?.getRewindRecords?.(sessionId),
+      },
+    );
+  } catch (error) {
+    getLogger().warn(
+      {
+        event: "claude_resume_api_error_check_failed",
+        ...logContext,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Failed to check Claude session for resume-blocking API error",
+    );
+    return null;
+  }
+  if (!blocker) return null;
+
+  const { messageId, apiErrorStatus, resumeAtMessageId } = blocker;
+  if (resumeAtMessageId) {
+    getLogger().info(
+      {
+        event: "claude_resume_truncated_after_api_error",
+        ...logContext,
+        messageId,
+        apiErrorStatus,
+        resumeSessionAt: resumeAtMessageId,
+      },
+      "Resuming Claude session before SDK API-error tail",
+    );
+  } else {
+    getLogger().warn(
+      {
+        event: "claude_resume_blocked_after_api_error",
+        ...logContext,
+        messageId,
+        apiErrorStatus,
+      },
+      "Blocked Claude provider resume after SDK API-error message",
+    );
+  }
+  return blocker;
+}
+
+/** The 409 for a resume the provider refused; undefined for any other error. */
+function resumeFailureResponse(
+  c: Context,
+  error: unknown,
+  resumeDiagnostics: Record<string, unknown>,
+  logContext: ResumeLogContext,
+): Response | undefined {
+  if (error instanceof ResumeCompactionError) {
+    getLogger().warn(
+      {
+        event: "resume_compaction_failed",
+        ...logContext,
+        attempt: error.attempt,
+      },
+      "Compact-first resume failed",
+    );
+    return c.json(
+      {
+        error: error.message,
+        recovery: error.recovery,
+        resume: { ...resumeDiagnostics, compaction: error.attempt },
+      },
+      409,
+    );
+  }
+  if (
+    error instanceof SessionMessageRejectedError ||
+    error instanceof UnsupportedProviderError
+  ) {
+    return c.json({ error: error.message, reason: error.message }, 409);
+  }
+  if (error instanceof RetryableSessionLaunchError) {
+    getLogger().warn(
+      {
+        event: "provider_resume_attachment_failed",
+        ...logContext,
+        error: error.message,
+      },
+      "Provider resume failed before native session attachment",
+    );
+    return c.json({ error: error.message }, 409);
+  }
+  return undefined;
+}
+
 /** What the resume and reactivate routes read from the sessions route deps. */
 export interface SessionResumeRouteDeps
   extends SessionProviderResolutionDeps,
@@ -429,44 +624,9 @@ export function registerSessionResumeRoutes(
       return c.json({ error: "Project not found or path does not exist" }, 404);
     }
 
-    let body: StartSessionBody;
-    try {
-      body = await c.req.json<StartSessionBody>();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    if (namesRouterSelection(body)) {
-      return c.json(
-        {
-          error:
-            "Router account selection is only supported when creating a session; resumed sessions retain their pin",
-        },
-        400,
-      );
-    }
-
-    const modeError = permissionModeError(body.mode);
-    if (modeError) {
-      return c.json({ error: modeError }, 400);
-    }
-
-    if (!hasSessionMessageContent(body)) {
-      return c.json({ error: "Message is required" }, 400);
-    }
-    const executorError = retiredExecutorError(body.executor);
-    if (executorError) {
-      return c.json({ error: executorError }, 400);
-    }
-    const helperSettings = parseHelperSettings(body);
-    if (helperSettings.error) {
-      return c.json({ error: helperSettings.error }, 400);
-    }
-    const parsedResumeMode = parseOptionalResumeMode(body.resumeMode);
-    if (parsedResumeMode.error) {
-      return c.json({ error: parsedResumeMode.error }, 400);
-    }
-    const resumeMode = parsedResumeMode.resumeMode ?? "full";
+    const request = await readResumeRequest(c);
+    if ("error" in request) return c.json({ error: request.error }, 400);
+    const { body, helperSettings, resumeMode } = request;
     const persistedMetadata =
       deps.sessionMetadataService?.getMetadata?.(sessionId);
     const metadataProvider = deps.sessionMetadataService?.getProvider(
@@ -492,35 +652,9 @@ export function registerSessionResumeRoutes(
     if (!identity) {
       return c.json({ error: "Session not found" }, 404);
     }
-    const settledSandboxLevel = persistedMetadata?.sandboxLevel ?? "none";
-    const settledSandboxNetworkFirewall =
-      persistedSandboxNetworkFirewall(persistedMetadata);
-    if (
-      body.sandboxLevel !== undefined ||
-      body.sandboxNetworkFirewall !== undefined
-    ) {
-      const requestedSandbox = parseSessionSandboxLevel(
-        body.sandboxLevel,
-        body.sandboxNetworkFirewall,
-        settledSandboxLevel,
-        settledSandboxNetworkFirewall,
-      );
-      if ("error" in requestedSandbox) {
-        return c.json({ error: requestedSandbox.error }, 400);
-      }
-      if (
-        requestedSandbox.sandboxLevel !== settledSandboxLevel ||
-        requestedSandbox.sandboxNetworkFirewall !==
-          settledSandboxNetworkFirewall
-      ) {
-        return c.json(
-          {
-            error:
-              "The session sandbox boundary is settled at creation and cannot change on resume",
-          },
-          409,
-        );
-      }
+    const sandboxRefusal = changedSandboxRefusal(body, persistedMetadata);
+    if (sandboxRefusal) {
+      return c.json({ error: sandboxRefusal.error }, sandboxRefusal.status);
     }
 
     const serverTimestamp = Date.now();
@@ -554,6 +688,7 @@ export function registerSessionResumeRoutes(
         : null,
     };
 
+    const logContext = { sessionId, projectId, providerName };
     let resumeSessionAt: string | undefined;
     // A recorded same-session rewind is applied by the supervisor at process
     // launch, whichever path starts the process (topics/session-rewind.md);
@@ -562,62 +697,13 @@ export function registerSessionResumeRoutes(
     const pendingRewind =
       deps.sessionMetadataService?.getPendingRewind?.(sessionId);
     if (!pendingRewind && isClaudeSdkProviderName(providerName)) {
-      let blocker: ClaudeResumeApiErrorBlocker | null = null;
-      try {
-        blocker = await getClaudeResumeBlockerFromReader(
-          deps.readerFactory(
-            { ...identity.transcriptProject, provider: identity.provider },
-            identity.native,
-          ),
-          identity.native?.id ?? sessionId,
-          identity.transcriptProjectId,
-          {
-            // The detail read's records, so both use one saved index.
-            rewindRecords:
-              deps.sessionMetadataService?.getRewindRecords?.(sessionId),
-          },
-        );
-      } catch (error) {
-        getLogger().warn(
-          {
-            event: "claude_resume_api_error_check_failed",
-            sessionId,
-            projectId,
-            providerName,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          "Failed to check Claude session for resume-blocking API error",
-        );
-      }
-
-      if (blocker?.resumeAtMessageId) {
-        // Recoverable: resume up to the last good assistant message,
-        // dropping the API-error tail, instead of forcing a handoff.
-        resumeSessionAt = blocker.resumeAtMessageId;
-        getLogger().info(
-          {
-            event: "claude_resume_truncated_after_api_error",
-            sessionId,
-            projectId,
-            providerName,
-            messageId: blocker.messageId,
-            apiErrorStatus: blocker.apiErrorStatus,
-            resumeSessionAt,
-          },
-          "Resuming Claude session before SDK API-error tail",
-        );
-      } else if (blocker) {
-        getLogger().warn(
-          {
-            event: "claude_resume_blocked_after_api_error",
-            sessionId,
-            projectId,
-            providerName,
-            messageId: blocker.messageId,
-            apiErrorStatus: blocker.apiErrorStatus,
-          },
-          "Blocked Claude provider resume after SDK API-error message",
-        );
+      const blocker = await findClaudeResumeBlocker(
+        deps,
+        sessionId,
+        identity,
+        logContext,
+      );
+      if (blocker && !blocker.resumeAtMessageId) {
         return c.json(
           {
             error: blocker.error,
@@ -630,6 +716,9 @@ export function registerSessionResumeRoutes(
           409,
         );
       }
+      // Recoverable: resume up to the last good assistant message,
+      // dropping the API-error tail, instead of forcing a handoff.
+      resumeSessionAt = blocker?.resumeAtMessageId;
     }
 
     const launch = buildResumeLaunch({
@@ -686,48 +775,13 @@ export function registerSessionResumeRoutes(
         { requireProviderSessionId: true },
       );
     } catch (error) {
-      if (error instanceof ResumeCompactionError) {
-        getLogger().warn(
-          {
-            event: "resume_compaction_failed",
-            sessionId,
-            projectId,
-            providerName,
-            attempt: error.attempt,
-          },
-          "Compact-first resume failed",
-        );
-        return c.json(
-          {
-            error: error.message,
-            recovery: error.recovery,
-            resume: {
-              ...resumeDiagnostics,
-              compaction: error.attempt,
-            },
-          },
-          409,
-        );
-      }
-      if (
-        error instanceof SessionMessageRejectedError ||
-        error instanceof UnsupportedProviderError
-      ) {
-        return c.json({ error: error.message, reason: error.message }, 409);
-      }
-      if (error instanceof RetryableSessionLaunchError) {
-        getLogger().warn(
-          {
-            event: "provider_resume_attachment_failed",
-            sessionId,
-            projectId,
-            providerName,
-            error: error.message,
-          },
-          "Provider resume failed before native session attachment",
-        );
-        return c.json({ error: error.message }, 409);
-      }
+      const refusal = resumeFailureResponse(
+        c,
+        error,
+        resumeDiagnostics,
+        logContext,
+      );
+      if (refusal) return refusal;
       throw error;
     }
 

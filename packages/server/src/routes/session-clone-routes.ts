@@ -1,6 +1,13 @@
-import { type ProviderName, isUrlProjectId } from "@yep-anywhere/shared";
-import type { Hono } from "hono";
-import type { SessionMetadataService } from "../metadata/index.js";
+import {
+  type ProviderName,
+  type UrlProjectId,
+  isUrlProjectId,
+} from "@yep-anywhere/shared";
+import type { Context, Hono } from "hono";
+import type {
+  SessionMetadata,
+  SessionMetadataService,
+} from "../metadata/index.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import { inheritedWorkingProject } from "../sessions/session-launch-metadata.js";
@@ -14,6 +21,7 @@ import {
   type Supervisor,
   ForkSettingsPersistenceError,
 } from "../supervisor/Supervisor.js";
+import type { Project } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
 import {
   isClaudeSdkProviderName,
@@ -47,6 +55,210 @@ export interface SessionCloneRouteClosures {
   >["creationForRequest"];
   storedIdentityFor: (sessionId: string) => SessionIdentity | undefined;
   successorTarget: ReturnType<typeof createSuccessorProjectGuard>;
+}
+
+interface CloneRequestBody {
+  title?: string;
+  provider?: ProviderName;
+  parentSessionId?: string;
+  creationProvenance?: unknown;
+}
+
+async function readCloneBody(
+  c: Context,
+): Promise<CloneRequestBody | { error: string }> {
+  let body: Omit<CloneRequestBody, "parentSessionId"> & {
+    parentSessionId?: string | null;
+  } = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    // Body is optional
+  }
+  const parentSessionId = body.parentSessionId;
+  if (
+    parentSessionId !== undefined &&
+    parentSessionId !== null &&
+    typeof parentSessionId !== "string"
+  ) {
+    return { error: "parentSessionId must be a string or null" };
+  }
+  return {
+    title: body.title,
+    provider: body.provider,
+    parentSessionId: parentSessionId?.trim() || undefined,
+    creationProvenance: body.creationProvenance,
+  };
+}
+
+type CloneSourceResolution = NonNullable<
+  Awaited<ReturnType<typeof findSessionListSummaryAcrossProviders>>
+>;
+
+/** What the source session's saved state and native transcript say. */
+interface CloneSource {
+  metadata: SessionMetadata | undefined;
+  resolution: CloneSourceResolution | null;
+}
+
+/** One operation-scoped identity snapshot owns every native source read. */
+async function findCloneSource(
+  deps: SessionCloneRouteDeps,
+  {
+    project,
+    projectId,
+    sessionId,
+    identityLookup,
+    preferredProvider,
+  }: {
+    project: Project;
+    projectId: UrlProjectId;
+    sessionId: string;
+    identityLookup: SessionIdentityLookup;
+    preferredProvider: ProviderName | undefined;
+  },
+): Promise<CloneSource> {
+  const metadata = deps.sessionMetadataService?.getMetadata?.(sessionId);
+  const sourceProject = await resolveExistingSessionIdentity({
+    sessionId,
+    requestProjectId: projectId,
+    identityLookup,
+    preferredProvider,
+    metadata,
+    scanner: deps.scanner,
+    providerDeps: providerResolutionDeps(deps),
+  });
+  // Keep the explicit legacy provider-probe boundary when there is no YA row.
+  const resolution = await findSessionListSummaryAcrossProviders(
+    sourceProject?.transcriptProject ?? project,
+    sessionId,
+    sourceProject?.transcriptProjectId ?? projectId,
+    providerResolutionDeps(deps),
+    preferredProvider,
+    identityLookup,
+  );
+  return { metadata, resolution };
+}
+
+/** Codex copies by forking a thread; Claude copies its transcript verbatim. */
+function clonesThroughCodex(
+  requested: ProviderName | undefined,
+  resolution: CloneSourceResolution | null,
+  project: Project,
+): boolean {
+  return (
+    isCodexProviderName(requested) ||
+    isCodexProviderName(resolution?.source.provider) ||
+    isCodexProviderName(project.provider) ||
+    (!resolution?.summary && project.provider === "claude")
+  );
+}
+
+interface CloneContext extends CloneSource {
+  project: Project;
+  projectId: UrlProjectId;
+  requestedProvider: ProviderName | undefined;
+  /** The provider YA saved with the source session. */
+  recordedProvider: ProviderName | undefined;
+}
+
+/** The copy fields that do not depend on how the copy is made. */
+type CloneCopyOptions = Omit<
+  Parameters<Supervisor["cloneSession"]>[0],
+  "projectPath" | "providerName"
+>;
+
+interface ClonedSession {
+  sessionId: string;
+  entries: number;
+  provider: ProviderName;
+}
+
+async function forkCodexThread(
+  deps: SessionCloneRouteDeps,
+  { project, projectId, metadata, resolution, requestedProvider }: CloneContext,
+  options: CloneCopyOptions,
+): Promise<ClonedSession> {
+  const provider =
+    resolution?.source.provider ??
+    requestedProvider ??
+    (isCodexProviderName(project.provider) ? project.provider : "codex");
+  const fork = await deps.supervisor.forkSession({
+    ...options,
+    projectPath: sandboxWorkingProjectPath(metadata, project.path),
+    // A sandboxed source's clone stays listed with it.
+    ...(metadata?.sandboxLevel === "project-write"
+      ? { workingProjectId: inheritedWorkingProject(metadata, projectId) }
+      : {}),
+    providerName: provider,
+  });
+  return {
+    sessionId: fork.sessionId,
+    // Older /btw clients use this offset only until their prompt marker
+    // arrives. A conservative bound hides inherited text without a scan.
+    entries: Number.MAX_SAFE_INTEGER,
+    provider,
+  };
+}
+
+async function copyClaudeTranscript(
+  deps: SessionCloneRouteDeps,
+  {
+    project,
+    metadata,
+    resolution,
+    requestedProvider,
+    recordedProvider,
+  }: CloneContext,
+  options: CloneCopyOptions,
+): Promise<ClonedSession> {
+  const provider = resolveSessionCloneProvider(
+    resolution?.source.provider ?? project.provider,
+    recordedProvider ?? requestedProvider,
+    resolution?.summary?.provider,
+  );
+  const launchSettings = await deps.supervisor.resolveForkLaunchSettings(
+    options.sessionId,
+    project.path,
+    provider,
+  );
+  const clone = await deps.supervisor.cloneSession({
+    ...options,
+    projectPath: metadata?.sandboxProjectPath ?? project.path,
+    providerName: provider,
+    launchSettings,
+  });
+  // The verbatim copy keeps every uuid, so the source's rewound groups
+  // and any still-pending rewind mean the same rows in the clone
+  // (topics/session-rewind.md).
+  await deps.sessionMetadataService?.copyRewindState?.(
+    options.sessionId,
+    clone.sessionId,
+  );
+  return {
+    sessionId: clone.sessionId,
+    entries: clone.entries ?? Number.MAX_SAFE_INTEGER,
+    provider,
+  };
+}
+
+function cloneFailureResponse(
+  c: Context,
+  error: unknown,
+  projectId: UrlProjectId,
+) {
+  const message =
+    error instanceof Error ? error.message : "Failed to clone session";
+  if (error instanceof ForkSettingsPersistenceError) {
+    return c.json(
+      { error: message, sessionId: error.sessionId, projectId },
+      error.status as 409 | 500,
+    );
+  }
+  return c.json(
+    { error: message },
+    error instanceof RouterUnavailable ? 409 : 500,
+  );
 }
 
 /**
@@ -97,29 +309,9 @@ export function registerSessionCloneRoute(
       );
     }
 
-    let body: {
-      title?: string;
-      provider?: ProviderName;
-      parentSessionId?: string | null;
-      creationProvenance?: unknown;
-    } = {};
-    try {
-      body = await c.req.json();
-    } catch {
-      // Body is optional
-    }
-
-    if (
-      body.parentSessionId !== undefined &&
-      body.parentSessionId !== null &&
-      typeof body.parentSessionId !== "string"
-    ) {
-      return c.json({ error: "parentSessionId must be a string or null" }, 400);
-    }
-    const parentSessionId =
-      typeof body.parentSessionId === "string"
-        ? body.parentSessionId.trim() || undefined
-        : undefined;
+    const body = await readCloneBody(c);
+    if ("error" in body) return c.json({ error: body.error }, 400);
+    const { parentSessionId } = body;
 
     try {
       // A copy of a router-pinned session must be able to keep its account.
@@ -137,158 +329,70 @@ export function registerSessionCloneRoute(
         return c.json({ error: "Session directory not found" }, 500);
       }
 
-      // One operation-scoped identity snapshot owns every native source read.
-      const originalMetadata =
-        deps.sessionMetadataService?.getMetadata?.(sessionId);
-      const sourceProject = await resolveExistingSessionIdentity({
+      const { metadata, resolution } = await findCloneSource(deps, {
+        project,
+        projectId,
         sessionId,
-        requestProjectId: projectId,
         identityLookup: sourceLookup,
         preferredProvider: body.provider,
-        metadata: originalMetadata,
-        scanner: deps.scanner,
-        providerDeps: providerResolutionDeps(deps),
       });
-      // Keep the explicit legacy provider-probe boundary when there is no YA row.
-      const transcriptProject = sourceProject?.transcriptProject ?? project;
-      const transcriptProjectId =
-        sourceProject?.transcriptProjectId ?? projectId;
-      const originalResolution = await findSessionListSummaryAcrossProviders(
-        transcriptProject,
-        sessionId,
-        transcriptProjectId,
-        providerResolutionDeps(deps),
-        body.provider,
-        sourceLookup,
-      );
-      if (sourceIdentity && !originalResolution)
+      if (sourceIdentity && !resolution)
         return c.json({ error: "Session native transcript not found" }, 404);
-      const originalSession = originalResolution?.summary ?? null;
-      let cloneProvider = resolveSessionCloneProvider(
-        originalResolution?.source.provider ?? project.provider,
-        sourceIdentity?.provider ?? originalMetadata?.provider ?? body.provider,
-        originalSession?.provider,
+
+      const throughCodex = clonesThroughCodex(
+        body.provider,
+        resolution,
+        project,
       );
-
-      const originalTitle =
-        originalMetadata?.customTitle ?? originalSession?.title;
-      const cloneTitle =
-        body.title ?? (originalTitle ? `${originalTitle} [cloned]` : undefined);
-
-      let result: { newSessionId: string; entries: number };
-
-      const shouldCloneFromCodex =
-        isCodexProviderName(body.provider) ||
-        isCodexProviderName(originalResolution?.source.provider) ||
-        isCodexProviderName(project.provider) ||
-        (!originalSession && project.provider === "claude");
-
-      const cloneSettings = !shouldCloneFromCodex
-        ? await deps.supervisor.resolveForkLaunchSettings(
-            sessionId,
-            project.path,
-            cloneProvider,
-          )
-        : undefined;
-
-      if (shouldCloneFromCodex) {
-        const codexReader = getCodexReader(project.path);
-        if (!codexReader) {
-          return c.json({ error: "Codex session reader not available" }, 500);
-        }
-        cloneProvider =
-          originalResolution?.source.provider ??
-          body.provider ??
-          (isCodexProviderName(project.provider) ? project.provider : "codex");
-        const forkProjectPath = sandboxWorkingProjectPath(
-          originalMetadata,
-          project.path,
-        );
-        const fork = await deps.supervisor.forkSession({
-          creation: creationForRequest(c, undefined, {
-            asideOf: parentSessionId === sessionId ? sessionId : undefined,
-          }),
-          sessionId,
-          projectPath: forkProjectPath,
-          // A sandboxed source's clone stays listed with it.
-          ...(originalMetadata?.sandboxLevel === "project-write"
-            ? {
-                workingProjectId: inheritedWorkingProject(
-                  originalMetadata,
-                  projectId,
-                ),
-              }
-            : {}),
-          providerName: cloneProvider,
-          title: cloneTitle,
-          ...inheritedSandboxSettings(originalMetadata),
-        });
-        result = {
-          newSessionId: fork.sessionId,
-          // Older /btw clients use this offset only until their prompt marker
-          // arrives. A conservative bound hides inherited text without a scan.
-          entries: Number.MAX_SAFE_INTEGER,
-        };
-      } else {
-        const clone = await deps.supervisor.cloneSession({
-          sessionId,
-          projectPath: originalMetadata?.sandboxProjectPath ?? project.path,
-          providerName: cloneProvider,
-          title: cloneTitle,
-          launchSettings: cloneSettings,
-          creation: creationForRequest(c, body.creationProvenance, {
-            asideOf: parentSessionId === sessionId ? sessionId : undefined,
-          }),
-          ...inheritedSandboxSettings(originalMetadata),
-        });
-        result = {
-          newSessionId: clone.sessionId,
-          entries: clone.entries ?? Number.MAX_SAFE_INTEGER,
-        };
+      if (throughCodex && !getCodexReader(project.path)) {
+        return c.json({ error: "Codex session reader not available" }, 500);
       }
-      if (!shouldCloneFromCodex) {
-        // The verbatim copy keeps every uuid, so the source's rewound groups
-        // and any still-pending rewind mean the same rows in the clone
-        // (topics/session-rewind.md).
-        await deps.sessionMetadataService?.copyRewindState?.(
+      const originalTitle = metadata?.customTitle ?? resolution?.summary?.title;
+      const copy = await (throughCodex
+        ? forkCodexThread
+        : copyClaudeTranscript)(
+        deps,
+        {
+          project,
+          projectId,
+          metadata,
+          resolution,
+          requestedProvider: body.provider,
+          recordedProvider: sourceIdentity?.provider ?? metadata?.provider,
+        },
+        {
           sessionId,
-          result.newSessionId,
-        );
-      }
+          creation: creationForRequest(
+            c,
+            throughCodex ? undefined : body.creationProvenance,
+            { asideOf: parentSessionId === sessionId ? sessionId : undefined },
+          ),
+          title:
+            body.title ??
+            (originalTitle ? `${originalTitle} [cloned]` : undefined),
+          ...inheritedSandboxSettings(metadata),
+        },
+      );
 
       void deps.userUsageService?.recordSession(actingUsername(c));
       // /btw asides pass parentSessionId so the child can jump back into the
       // parent viewport. Creation recorded the clone's title, its source and
       // a link to that source; a link to another parent is recorded here.
       if (parentSessionId && parentSessionId !== sessionId) {
-        await deps.sessionMetadataService?.updateMetadata(result.newSessionId, {
+        await deps.sessionMetadataService?.updateMetadata(copy.sessionId, {
           parentSessionId,
           parentSessionKind: "btw-aside",
         });
       }
 
       return c.json({
-        sessionId: result.newSessionId,
-        messageCount: result.entries,
+        sessionId: copy.sessionId,
+        messageCount: copy.entries,
         clonedFrom: sessionId,
-        provider: cloneProvider,
+        provider: copy.provider,
       });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to clone session";
-      return c.json(
-        {
-          error: message,
-          ...(error instanceof ForkSettingsPersistenceError
-            ? { sessionId: error.sessionId, projectId }
-            : {}),
-        },
-        error instanceof ForkSettingsPersistenceError
-          ? (error.status as 409 | 500)
-          : error instanceof RouterUnavailable
-            ? 409
-            : 500,
-      );
+      return cloneFailureResponse(c, error, projectId);
     }
   });
 }
