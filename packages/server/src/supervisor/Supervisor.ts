@@ -7,21 +7,14 @@ import {
 } from "./session-worker-launches.js";
 import { validateRouterLaunchSelection } from "../services/router-launch-selection.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
-import { recordTurnInterruption } from "../codex/turn-interruption.js";
-import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import {
   instructionLaunchOptions,
   type InstructionLaunchDeps,
 } from "./instruction-launch-options.js";
 import { assertProviderSupported } from "../sdk/providers/unsupported-provider.js";
-import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
 import type { AuthorizeSessionCreation } from "../sessions/session-creation-authority.js";
 import type { CreationAttachments } from "../sessions/creation-attachments.js";
 import { observeAntigravitySummaries } from "../sessions/antigravity-summary-observation.js";
-import {
-  countInterruptibleRestartWorkers,
-  processHasActiveWork,
-} from "./restart-work.js";
 import {
   type AgentAuthRouter,
   RouterRefusedBeforeProvider,
@@ -75,32 +68,20 @@ import { readFile } from "node:fs/promises";
 import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
   type ClaudeSteerBackgroundBashSettings,
-  type DurableSyntheticDoneMessage,
   type PromptSuggestionMode,
   type ProviderName,
   type ProviderRuntimeStatus,
   type RecapMode,
-  type SessionLivenessProbeStatus,
-  type SessionLivenessSnapshot,
   type SyntheticSessionBoundaryCommand,
   type UrlProjectId,
   isYaSessionId,
   parseNativeSessionId,
   nativeSessionRef,
   readGoalDetails,
-  truncateSessionTitle,
-  type AgentActivity,
-  type PendingInputType,
 } from "@yep-anywhere/shared";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import type { ClaudeGoalSnapshot } from "../sdk/providers/claude-goal.js";
-import {
-  isResumeDropsTurnRefusal,
-  type ResumeTruncation,
-  resolveResumeTruncation,
-} from "./resume-truncation.js";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
-import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
 import type {
   EffectiveSessionLaunchSettingsValue,
@@ -120,7 +101,6 @@ import {
 import { getProvider } from "../sdk/providers/index.js";
 import { SessionTokenUsageRecorder } from "../auth/SessionTokenUsageRecorder.js";
 import { CacheMissBillingMonitor } from "../services/CacheMissBillingMonitor.js";
-import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { SessionViewRegistry } from "../services/SessionViewRegistry.js";
 import type {
@@ -130,30 +110,12 @@ import type {
   SummaryGenerationResult,
 } from "../sdk/providers/types.js";
 import {
-  isAwaySummaryMessage,
-  toDurableRecapMessage,
-} from "../sessions/recap-overlays.js";
-import { publishProviderPhaseChange } from "../sessions/session-provider-phase.js";
-import {
-  sessionActivityEventFromProcess,
   sessionOwnershipAfterProcess,
   sessionOwnershipFromProcess,
 } from "../sessions/session-runtime-overlay.js";
 import type { ResumeExemptionResult } from "../sessions/resume-exemption.js";
 import type { PermissionMode, UserMessage } from "../sdk/types.js";
-import type {
-  EventBus,
-  ProcessStateEvent,
-  ProcessTerminatedEvent,
-  ProviderRuntimeStatusChangedEvent,
-  SessionAbortedEvent,
-  SessionCreatedEvent,
-  SessionForkedEvent,
-  SessionStatusEvent,
-  SessionStopRequestedEvent,
-  SessionUpdatedEvent,
-  WorkerActivityEvent,
-} from "../watcher/EventBus.js";
+import type { EventBus } from "../watcher/EventBus.js";
 import {
   Process,
   type ProcessConstructorOptions,
@@ -175,10 +137,6 @@ import {
   restartConfiguredProcess,
   thinkingConfigsEqual,
 } from "./SessionActivationCoordinator.js";
-import {
-  SessionMaintenanceScheduler,
-  earliestDueAt,
-} from "./sessionMaintenanceSchedule.js";
 import { sessionLaunchPlace } from "./session-launch-folder.js";
 import type { SuccessorLaunchOverrides } from "./sessionLaunchInheritance.js";
 import {
@@ -196,8 +154,6 @@ import {
   DEFAULT_IDLE_PREEMPT_THRESHOLD_MS,
   type ProcessAbortResult,
   type ProcessInfo,
-  type SessionOwnership,
-  type SessionSummary,
   encodeProjectId,
 } from "./types.js";
 import type { ModelSettings } from "./model-settings.js";
@@ -210,11 +166,7 @@ import {
   SessionRecapCoordinator,
   type RecapOutcome,
 } from "./SessionRecapCoordinator.js";
-import {
-  isCompactBoundaryMessage,
-  isCompactSuccessStatus,
-  queueAfterResumeCompaction,
-} from "./resume-compaction.js";
+import { queueAfterResumeCompaction } from "./resume-compaction.js";
 import {
   disableSessionAutoResume,
   requestSessionBoundaryAndAbort,
@@ -240,6 +192,21 @@ import {
   assertRouterBindingInheritable,
   inheritRouterBinding,
 } from "./routed-session-copies.js";
+import { AgentAccessLeases } from "./AgentAccessLeases.js";
+import { PatientQueueMaintenance } from "./PatientQueueMaintenance.js";
+import { ProcessEventObserver } from "./ProcessEventObserver.js";
+import { ProcessInterruptCoordinator } from "./ProcessInterruptCoordinator.js";
+import { StoppedProcessHistory } from "./StoppedProcessHistory.js";
+import { SupervisorEventPublisher } from "./SupervisorEventPublisher.js";
+import { TerminalProviderStatuses } from "./TerminalProviderStatuses.js";
+import {
+  consumePendingRewind,
+  resolveLaunchTruncation,
+} from "./pending-rewind.js";
+import {
+  probeLongSilentProcesses,
+  terminateStaleProcesses,
+} from "./silent-process-checks.js";
 
 export type { SessionCopyResult } from "./session-copy-types.js";
 
@@ -249,73 +216,14 @@ export {
   type SessionReactivationOverrides,
 } from "./SessionActivationCoordinator.js";
 
-/** Maximum number of terminated processes to retain */
-const MAX_TERMINATED_PROCESSES = 50;
-
-/** Maximum terminal provider incidents retained until the YA server restarts. */
-const MAX_TERMINAL_PROVIDER_STATUSES = 256;
-
-/** How long to retain terminated process info (10 minutes) */
-const TERMINATED_RETENTION_MS = 10 * 60 * 1000;
-
 /** How often to check for stale processes (60 seconds) */
 const STALE_CHECK_INTERVAL_MS = 60 * 1000;
 
-/** Default in-turn stale threshold for providers with frequent heartbeat/tool events. */
-const DEFAULT_STALE_IN_TURN_THRESHOLD_MS = 5 * 60 * 1000;
-/** Codex sessions can be silent for long periods during backend retries/reconnects. */
-const CODEX_STALE_IN_TURN_THRESHOLD_MS = 60 * 60 * 1000;
-/**
- * Fallback cadence for patient work that cannot prove a later deadline —
- * an unverified liveness status or an entry waiting on a state change. It is the interval the deadline
- * scheduler replaced, so no situation sweeps more often than it used to.
- */
-const MAINTENANCE_RECHECK_MS = 30 * 1000;
 const LIVENESS_PROBE_CHECK_INTERVAL_MS = 30 * 1000;
-const LIVENESS_PROBE_REFRESH_MS = 60 * 1000;
 
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 2000;
-const QUIET_RESET_PROBE_STATUSES: ReadonlySet<SessionLivenessProbeStatus> =
-  new Set(["active", "idle", "waiting-input"]);
-
-function getStaleInTurnThresholdMs(provider: ProviderName): number {
-  return provider === "codex" || provider === "codex-oss"
-    ? CODEX_STALE_IN_TURN_THRESHOLD_MS
-    : DEFAULT_STALE_IN_TURN_THRESHOLD_MS;
-}
-
-function parseFiniteIsoMs(value: string | null | undefined): number | null {
-  if (!value) {
-    return null;
-  }
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function getQuietResetAtMs(
-  liveness: SessionLivenessSnapshot,
-  fallbackMs: number,
-): number {
-  const candidateTimes = [
-    parseFiniteIsoMs(liveness.lastVerifiedIdleAt),
-    parseFiniteIsoMs(liveness.lastVerifiedProgressAt),
-    parseFiniteIsoMs(liveness.lastProviderMessageAt),
-    parseFiniteIsoMs(liveness.lastRawProviderEventAt),
-    liveness.lastLivenessProbeStatus &&
-    QUIET_RESET_PROBE_STATUSES.has(liveness.lastLivenessProbeStatus)
-      ? parseFiniteIsoMs(liveness.lastLivenessProbeAt)
-      : null,
-  ].filter((ms): ms is number => ms !== null);
-
-  return candidateTimes.length > 0
-    ? Math.max(...candidateTimes, fallbackMs)
-    : fallbackMs;
-}
 
 export { RetryableSessionLaunchError } from "./session-worker-launches.js";
-
-/** Delays for initial title/messageCount reconciliation after session creation */
-const INITIAL_RECONCILE_DELAYS_MS = [1000, 3000] as const;
 
 export type { SessionDoneResult };
 
@@ -345,22 +253,23 @@ export class Supervisor {
   readonly sessionViews = new SessionViewRegistry((sessionId, views) =>
     this.getProcessForSession(sessionId)?.publishAgentSessionViews(views),
   );
-  private terminalProviderStatuses = createLruMap<
-    string,
-    Extract<Exclude<ProviderRuntimeStatus, null>, { kind: "terminal" }>
-  >();
   private readonly activationCoordinator: SessionActivationCoordinator;
   private readonly sessionDone: SessionDoneCoordinator;
   private readonly compaction: SessionCompactionCoordinator;
   private readonly recaps: SessionRecapCoordinator;
   private readonly copies: SessionCopyCoordinator;
-  private observedProcessIds: Set<string> = new Set();
+  private readonly events: SupervisorEventPublisher;
+  private readonly patientQueues: PatientQueueMaintenance;
+  private readonly agentAccess: AgentAccessLeases;
+  private readonly interrupts: ProcessInterruptCoordinator;
+  private readonly observer: ProcessEventObserver;
+  private readonly stoppedProcesses = new StoppedProcessHistory();
+  private readonly terminalStatuses = new TerminalProviderStatuses();
   /**
    * Sessions we've ever owned, for orphan detection. Semantic: one session ID
    * per session owned since process start, reset on restart.
    */
   private everOwnedSessions: Set<string> = new Set();
-  private terminatedProcesses: ProcessInfo[] = []; // Recently terminated processes
   private provider: AgentProvider | null;
   private readonly providerDiscoveryEnabled: boolean;
   private idleTimeoutMs: number;
@@ -376,28 +285,7 @@ export class Supervisor {
   private onProcessInventoryChanged?: () => void;
   private onSuccessfulProviderSession?: OnSuccessfulProviderSessionCallback;
   private getSessionChildEnv?: SupervisorOptions["getSessionChildEnv"];
-  private mintAgentServerAccess?: SupervisorOptions["mintAgentServerAccess"];
   private getAgentApiAccess?: SupervisorOptions["getAgentApiAccess"];
-  /** Live-process lifecycle bounds this map, including hosted proxy sessions. */
-  private agentApiEpoch = 0;
-  private peerApiEpoch = 0;
-  private readonly agentApiSessions = new Map<
-    string,
-    {
-      revokeAgentApiAccess?: () => void | Promise<void>;
-      revokePeerAgentApiAccess?: (grantId?: string) => void | Promise<void>;
-    }
-  >();
-  /** Each live process's operator API token, revoked when it unregisters. */
-  private readonly agentServerAccessByProcess = new Map<
-    string,
-    AgentServerAccess
-  >();
-  private onContextWindowObserved?: (
-    model: string,
-    contextWindow: number,
-    provider: ProviderName,
-  ) => void;
   private onSessionSummary?: OnSessionSummaryCallback;
   private recoverSessionLaunchSettings?: RecoverSessionLaunchSettingsCallback;
   private resolveNativeSessionSource?: SupervisorOptions["resolveNativeSessionSource"];
@@ -413,22 +301,13 @@ export class Supervisor {
     | undefined;
   private cacheMissBillingMonitor: CacheMissBillingMonitor;
   private tokenUsageRecorder: SessionTokenUsageRecorder;
-  private maintenanceScheduler: SessionMaintenanceScheduler;
   private livenessProbeTimer: ReturnType<typeof setInterval>;
-  /**
-   * One-shot patient-queue re-checks keyed by process id. Bounded: armed only
-   * while a process holds patient deferred entries; cleared on unregister.
-   */
-  private patientCheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private interruptTimeoutMs: number;
   private agentAuthRouter?: AgentAuthRouter;
   private creationAttachments?: CreationAttachments;
   private sessionMetadataService?: SessionMetadataService;
   private notificationService?: NotificationService;
   private sessionQueuePersistenceService?: SessionQueuePersistenceService;
   private toolResultMediaStore?: ToolResultMediaStore;
-  private dirtyFileEditorService?: DirtyFileEditorService;
-  private harnessRelationships?: HarnessRelationshipObserver;
   private sandboxStateRoot?: string;
   private getLimitedUserInstructions?: SupervisorOptions["getLimitedUserInstructions"];
 
@@ -456,9 +335,7 @@ export class Supervisor {
     this.onProcessInventoryChanged = options.onProcessInventoryChanged;
     this.onSuccessfulProviderSession = options.onSuccessfulProviderSession;
     this.getSessionChildEnv = options.getSessionChildEnv;
-    this.mintAgentServerAccess = options.mintAgentServerAccess;
     this.getAgentApiAccess = options.getAgentApiAccess;
-    this.onContextWindowObserved = options.onContextWindowObserved;
     this.onSessionSummary = options.onSessionSummary;
     this.recoverSessionLaunchSettings = options.recoverSessionLaunchSettings;
     this.resolveNativeSessionSource = options.resolveNativeSessionSource;
@@ -477,8 +354,6 @@ export class Supervisor {
       resolveUsername: (sessionId) =>
         options.sessionMetadataService?.getMetadata(sessionId)?.createdByUser,
     });
-    this.interruptTimeoutMs =
-      options.interruptTimeoutMs ?? DEFAULT_INTERRUPT_TIMEOUT_MS;
     this.sessionMetadataService = options.sessionMetadataService;
     this.creationAttachments = options.creationAttachments;
     this.agentAuthRouter = options.agentAuthRouter;
@@ -486,8 +361,6 @@ export class Supervisor {
     this.sessionQueuePersistenceService =
       options.sessionQueuePersistenceService;
     this.toolResultMediaStore = options.toolResultMediaStore;
-    this.dirtyFileEditorService = options.dirtyFileEditorService;
-    this.harnessRelationships = options.harnessRelationships;
     this.sandboxStateRoot = options.sandboxStateRoot;
     this.getLimitedUserInstructions = options.getLimitedUserInstructions;
     this.activationCoordinator = new SessionActivationCoordinator({
@@ -558,13 +431,47 @@ export class Supervisor {
     });
 
     this.staleCheckTimer = setInterval(
-      () => this.terminateStaleProcesses(),
+      () => terminateStaleProcesses(this.processes.values()),
       STALE_CHECK_INTERVAL_MS,
     );
     this.staleCheckTimer.unref(); // Don't keep process alive for cleanup
-    this.maintenanceScheduler = new SessionMaintenanceScheduler({
-      sweep: (now) => this.runMaintenanceSweep(now),
-      errorRetryMs: MAINTENANCE_RECHECK_MS,
+    this.agentAccess = new AgentAccessLeases({
+      getAgentApiAccess: options.getAgentApiAccess,
+      mintAgentServerAccess: options.mintAgentServerAccess,
+    });
+    this.events = new SupervisorEventPublisher({
+      eventBus: this.eventBus,
+      onSessionSummary: this.onSessionSummary,
+      processes: this.processes,
+      workerQueue: this.workerQueue,
+      pendingCreationStarts: () => this.pendingCreationStarts,
+      requestMaintenanceSweep: () =>
+        this.patientQueues.requestMaintenanceSweep(),
+    });
+    this.patientQueues = new PatientQueueMaintenance({
+      sessionQueuePersistenceService: this.sessionQueuePersistenceService,
+      processes: this.processes,
+      workerQueue: this.workerQueue,
+      isAutomationPausedUntilUserTurn: (sessionId) =>
+        this.isAutomationPausedUntilUserTurn(sessionId),
+      maybeRunPatientCompactionGate: (process) =>
+        this.compaction.maybeRunPatientCompactionGate(process),
+      emitWorkerActivity: () => this.events.emitWorkerActivity(),
+    });
+    this.interrupts = new ProcessInterruptCoordinator({
+      interruptTimeoutMs:
+        options.interruptTimeoutMs ?? DEFAULT_INTERRUPT_TIMEOUT_MS,
+      getProcess: (processId) => this.getProcess(processId),
+      pauseRecapsUntilUserTurn: (processId) =>
+        this.pauseRecapsUntilUserTurn(processId),
+      settleStoppingProcessLaunchSettings: (process) =>
+        this.activationCoordinator.settleStoppingProcessLaunchSettings(process),
+      unregisterProcess: (process) => this.unregisterProcess(process),
+      emitSessionStopRequested: (...args) =>
+        this.events.emitSessionStopRequested(...args),
+      emitSessionAborted: (...args) => this.events.emitSessionAborted(...args),
+      reactivateSession: (...args) => this.reactivateSession(...args),
+      resumeSession: (...args) => this.resumeSession(...args),
     });
     this.compaction = new SessionCompactionCoordinator({
       sessionMetadataService: this.sessionMetadataService,
@@ -574,7 +481,7 @@ export class Supervisor {
         this.isAutomationPausedUntilUserTurn(sessionId),
       resolveProvider: (settings) => this.resolveProvider(settings),
       schedulePatientDeferredCheck: (process, delayMs) =>
-        this.schedulePatientDeferredCheck(process, delayMs),
+        this.patientQueues.schedulePatientDeferredCheck(process, delayMs),
     });
     this.copies = new SessionCopyCoordinator({
       sessionMetadataService: this.sessionMetadataService,
@@ -594,7 +501,7 @@ export class Supervisor {
         this.coalesceCreation(purpose, fence, start),
       runCreationAttempt: (fence, execute) =>
         this.runCreationAttempt(fence, execute),
-      emitSessionForked: (...args) => this.emitSessionForked(...args),
+      emitSessionForked: (...args) => this.events.emitSessionForked(...args),
     });
     this.recaps = new SessionRecapCoordinator({
       sessionMetadataService: this.sessionMetadataService,
@@ -613,11 +520,40 @@ export class Supervisor {
       getProcessForSession: (sessionId) => this.getProcessForSession(sessionId),
       cancelInFlightForkedRecap: (process) =>
         this.recaps.cancelInFlightForkedRecap(process),
-      requestMaintenanceSweep: () =>
-        this.maintenanceScheduler.requestSweepWithin(MAINTENANCE_RECHECK_MS),
+      requestMaintenanceSweep: () => this.patientQueues.requestFallbackSweep(),
+    });
+    this.observer = new ProcessEventObserver({
+      sessionMetadataService: this.sessionMetadataService,
+      eventBus: this.eventBus,
+      sessionInput: this.sessionInput,
+      toolResultMediaStore: this.toolResultMediaStore,
+      dirtyFileEditorService: options.dirtyFileEditorService,
+      harnessRelationships: options.harnessRelationships,
+      onContextWindowObserved: options.onContextWindowObserved,
+      tokenUsageRecorder: this.tokenUsageRecorder,
+      cacheMissBillingMonitor: this.cacheMissBillingMonitor,
+      activation: this.activationCoordinator,
+      compaction: this.compaction,
+      recaps: this.recaps,
+      events: this.events,
+      patientQueues: this.patientQueues,
+      terminalStatuses: this.terminalStatuses,
+      refreshInstructionRestoration: (process) =>
+        this.refreshInstructionRestoration(process),
+      resumeAutomationAfterUserTurn: (process) =>
+        this.resumeAutomationAfterUserTurn(process),
+      finalizePendingDone: (process) =>
+        this.sessionDone.finalizePendingDone(process),
+      unregisterProcess: (process) => this.unregisterProcess(process),
+      launchedProvider: (name) =>
+        this.provider?.name === name ? this.provider : getProvider(name),
     });
     this.livenessProbeTimer = setInterval(
-      () => this.probeLongSilentProcesses(),
+      () =>
+        probeLongSilentProcesses(
+          this.processes.values(),
+          () => this.backgroundTasksStopped,
+        ),
       LIVENESS_PROBE_CHECK_INTERVAL_MS,
     );
     this.livenessProbeTimer.unref();
@@ -629,11 +565,7 @@ export class Supervisor {
     this.backgroundTasksStopped = true;
     clearInterval(this.staleCheckTimer);
     clearInterval(this.livenessProbeTimer);
-    for (const timer of this.patientCheckTimers.values()) clearTimeout(timer);
-    this.patientCheckTimers.clear();
-    this.backgroundStop = (async () => {
-      await this.maintenanceScheduler.stopAndDrain();
-    })();
+    this.backgroundStop = this.patientQueues.stop();
     return this.backgroundStop;
   }
 
@@ -1197,7 +1129,7 @@ export class Supervisor {
       throw error;
     } finally {
       this.pendingCreationStarts--;
-      this.emitWorkerActivity();
+      this.events.emitWorkerActivity();
       // Reuse the incumbent queue after an admission slot settles. A microtask
       // avoids recursive draining when many saved requests fail preflight.
       queueMicrotask(() => {
@@ -1881,11 +1813,12 @@ export class Supervisor {
       managedLaunch?.sessionSandbox ??
       (await prepareProviderSessionSandbox(sessionSandboxOptions));
 
-    const agentServerAccess = this.agentServerAccessForLaunch(
+    const agentServerAccess = this.agentAccess.agentServerAccessForLaunch(
       Boolean(sessionSandbox) ||
         modelSettings?.sandboxLevel === "project-write",
     );
-    const truncation = this.resolveLaunchTruncation(
+    const truncation = resolveLaunchTruncation(
+      { sessionMetadataService: this.sessionMetadataService },
       resumeSessionId,
       activeProvider.name,
       modelSettings,
@@ -1956,12 +1889,12 @@ export class Supervisor {
       releaseMemory = await admit(() =>
         reserveLocalMemory(this.processes, activeProvider, admissionTier),
       );
-      const agentApiEpoch = this.agentApiEpoch;
+      const agentApiEpoch = this.agentAccess.agentApiEpoch;
       const sandboxed =
         Boolean(sessionSandbox) ||
         modelSettings?.sandboxLevel === "project-write";
-      const agentApi = this.agentApiForLaunch(sandboxed);
-      const peerApiEpoch = this.peerApiEpoch;
+      const agentApi = this.agentAccess.agentApiForLaunch(sandboxed);
+      const peerApiEpoch = this.agentAccess.peerApiEpoch;
       const instructions = await instructionLaunchOptions(
         this.instructionOptions,
         activeProvider.name,
@@ -2029,7 +1962,7 @@ export class Supervisor {
         onPermissionModeApplied: (mode) =>
           processHolder.process?.setAppliedPermissionMode(mode),
         onProviderRetentionChange: () =>
-          this.handleProviderRetentionChanged(processHolder),
+          this.observer.handleProviderRetentionChanged(processHolder),
         ...(activeProvider.name === "antigravity" && {
           observeAntigravitySummaries: observeAntigravitySummaries.bind(
             null,
@@ -2092,7 +2025,7 @@ export class Supervisor {
         shouldRetainIdleProcess: (sessionId) =>
           this.shouldRetainIdleProcess(sessionId),
         initialProviderRuntimeStatus: resumeSessionId
-          ? this.terminalProviderStatuses.get(resumeSessionId)
+          ? this.terminalStatuses.get(resumeSessionId)
           : null,
         probeLivenessFn: probeLiveness,
         getProviderActivityFn: getProviderActivity,
@@ -2133,7 +2066,7 @@ export class Supervisor {
               if (!access) return "off";
               if (
                 !result.revokeAgentApiAccess ||
-                agentApiEpoch !== this.agentApiEpoch
+                agentApiEpoch !== this.agentAccess.agentApiEpoch
               )
                 return activeProvider.name === "codex" &&
                   effectiveMode !== "bypassPermissions"
@@ -2188,12 +2121,22 @@ export class Supervisor {
       };
       const process = new Process(iterator, options);
       processHolder.process = process;
-      this.holdAgentServerAccess(process, agentServerAccess);
-      this.holdAgentApiSession(process, result, agentApiEpoch, peerApiEpoch);
+      this.agentAccess.holdAgentServerAccess(process, agentServerAccess);
+      this.agentAccess.holdAgentApiSession(
+        process,
+        result,
+        agentApiEpoch,
+        peerApiEpoch,
+      );
       this.instructionSessions.set(process, result);
-      this.observeProcessEvents(process);
+      this.observer.observeProcessEvents(process);
       activateCallbacks?.();
-      await this.consumePendingRewind(process, resumeSessionId, truncation);
+      await consumePendingRewind(
+        { sessionMetadataService: this.sessionMetadataService },
+        process,
+        resumeSessionId,
+        truncation,
+      );
 
       const queueBeforeProviderSettlement =
         !resumeSessionId && requireProviderSessionId;
@@ -2259,6 +2202,46 @@ export class Supervisor {
     } finally {
       releaseMemory?.(startedProviderAbort !== undefined);
     }
+  }
+
+  /** Keep the provider alive unless the interrupt fails or times out. */
+  interruptProcess(
+    processId: string,
+    source = "ya",
+  ): Promise<{ success: boolean; supported: boolean; hardAborted?: boolean }> {
+    return this.interrupts.interruptProcess(processId, source);
+  }
+
+  getMaintenanceScheduleMetrics(): ReturnType<
+    PatientQueueMaintenance["getMaintenanceScheduleMetrics"]
+  > {
+    return this.patientQueues.getMaintenanceScheduleMetrics();
+  }
+
+  preserveRestartablePatientQueuesForRestart(): Promise<number> {
+    return this.patientQueues.preserveRestartablePatientQueuesForRestart();
+  }
+
+  revokeAgentApiAccess(serverId?: string): Promise<void> {
+    return this.agentAccess.revokeAgentApiAccess(serverId);
+  }
+
+  revokePeerAgentApiAccess(serverId: string, grantId: string): Promise<void> {
+    return this.agentAccess.revokePeerAgentApiAccess(serverId, grantId);
+  }
+
+  /** Recently stopped processes, one per session that is not live again. */
+  getRecentlyTerminatedProcesses(): ProcessInfo[] {
+    return this.stoppedProcesses.getRecentlyTerminatedProcesses(
+      this.processes.values(),
+    );
+  }
+
+  /** Whether any worker is processing or waiting for input, for restarts. */
+  getWorkerActivity(): ReturnType<
+    SupervisorEventPublisher["getWorkerActivity"]
+  > {
+    return this.events.getWorkerActivity();
   }
 
   /** A live process is held from idle teardown until this input reaches it. */
@@ -2698,12 +2681,6 @@ export class Supervisor {
     return this.sessionDone.requestSessionDone(sessionId, command);
   }
 
-  private async finalizePendingDone(
-    process: Process,
-  ): Promise<DurableSyntheticDoneMessage | null> {
-    return this.sessionDone.finalizePendingDone(process);
-  }
-
   async pauseSessionAutomation(sessionId: string): Promise<void> {
     await this.sessionDone.pauseSessionAutomation(sessionId);
     await this.refreshInstructionRestoration(
@@ -2751,7 +2728,7 @@ export class Supervisor {
       throw new Error(sandboxError);
     }
     process.setRecapConfig(config);
-    this.emitOwnershipChange(
+    this.events.emitOwnershipChange(
       process.sessionId,
       process.projectId,
       sessionOwnershipFromProcess(process),
@@ -2777,33 +2754,9 @@ export class Supervisor {
   getProviderRuntimeStatusForSession(sessionId: string): ProviderRuntimeStatus {
     return (
       this.getProcessForSession(sessionId)?.getProviderRuntimeStatus() ??
-      this.terminalProviderStatuses.get(sessionId) ??
+      this.terminalStatuses.get(sessionId) ??
       null
     );
-  }
-
-  private retainTerminalProviderStatus(
-    sessionId: string,
-    status: Extract<Exclude<ProviderRuntimeStatus, null>, { kind: "terminal" }>,
-  ): void {
-    refreshLruMap(this.terminalProviderStatuses, sessionId, status);
-    while (
-      this.terminalProviderStatuses.size > MAX_TERMINAL_PROVIDER_STATUSES
-    ) {
-      const oldestSessionId = this.terminalProviderStatuses.keys().next().value;
-      if (typeof oldestSessionId !== "string") break;
-      this.terminalProviderStatuses.delete(oldestSessionId);
-    }
-  }
-
-  private clearTerminalProviderStatus(
-    sessionId: string,
-    projectId: UrlProjectId,
-  ): void {
-    if (!this.terminalProviderStatuses.delete(sessionId)) {
-      return;
-    }
-    this.emitProviderRuntimeStatusChange(sessionId, projectId, null);
   }
 
   /**
@@ -3118,237 +3071,12 @@ export class Supervisor {
     }
   }
 
-  /**
-   * One patient-maintenance generation. Every source reports the earliest instant it
-   * could next need attention; the scheduler arms one timer for the earliest
-   * of them. Returns null only when nothing on this server can become due
-   * without an event, in which case no timer is armed at all.
-   */
-  private async runMaintenanceSweep(now: number): Promise<number | null> {
-    if (this.backgroundTasksStopped) return null;
-    const log = getLogger();
-    let dueAtMs: number | null = null;
-
-    for (const process of this.processes.values()) {
-      if (this.backgroundTasksStopped) return null;
-      if (this.isAutomationPausedUntilUserTurn(process.sessionId)) {
-        continue;
-      }
-      const patient = this.queuePatientDeferredMessagesForProcess(
-        process,
-        now,
-        log,
-      );
-      dueAtMs = earliestDueAt(dueAtMs, patient.dueAtMs);
-    }
-
-    return dueAtMs;
-  }
-
-  /**
-   * Re-plan patient deadlines after a state or liveness change. The
-   * request never asks for a sweep sooner than the fallback recheck, so event
-   * churn cannot increase patient-check frequency beyond that bound.
-   */
-  private requestMaintenanceSweep(): void {
-    if (this.backgroundTasksStopped) return;
-    if (this.maintenanceScheduler.isArmedWithin(MAINTENANCE_RECHECK_MS)) return;
-    if (!this.hasPatientMaintenanceWork()) return;
-    this.maintenanceScheduler.requestSweepWithin(MAINTENANCE_RECHECK_MS);
-  }
-
-  private hasPatientMaintenanceWork(): boolean {
-    for (const process of this.processes.values()) {
-      if (process.hasPatientDeferredMessages()) return true;
-    }
-    return false;
-  }
-
-  getMaintenanceScheduleMetrics(): ReturnType<
-    SessionMaintenanceScheduler["getMetrics"]
-  > {
-    return this.maintenanceScheduler.getMetrics();
-  }
-
   private shouldRetainIdleProcess(sessionId: string): boolean {
     if (this.isAutomationPausedUntilUserTurn(sessionId)) {
       return false;
     }
     const process = this.getProcessForSession(sessionId);
     return process?.hasPatientDeferredMessages() === true;
-  }
-
-  private queuePatientDeferredMessagesForProcess(
-    process: Process,
-    now: number,
-    log: ReturnType<typeof getLogger>,
-  ): { promoted: boolean; dueAtMs: number | null } {
-    if (this.isAutomationPausedUntilUserTurn(process.sessionId)) {
-      return { promoted: false, dueAtMs: null };
-    }
-    if (!process.hasPatientDeferredMessages()) {
-      return { promoted: false, dueAtMs: null };
-    }
-    // Patient entries exist but the process is not in a shape that can accept
-    // them. Only a state change resolves that, so keep the fallback cadence
-    // rather than inventing a deadline for it.
-    const blocked = { promoted: false, dueAtMs: now + MAINTENANCE_RECHECK_MS };
-    if (
-      process.isTerminated ||
-      process.state.type !== "idle" ||
-      process.queueDepth > 0 ||
-      process.isProcessAlive === false
-    ) {
-      return blocked;
-    }
-
-    const liveness = process.getLivenessSnapshot(new Date(now));
-    if (liveness.derivedStatus !== "verified-idle") {
-      return blocked;
-    }
-
-    const fallbackMs = process.state.since.getTime();
-    const quietSinceMs = getQuietResetAtMs(liveness, fallbackMs);
-    if (!Number.isFinite(quietSinceMs)) {
-      return blocked;
-    }
-
-    // Each patient entry carries its own patience window (seconds of
-    // verified quiet); promote the elapsed ones and schedule a precise
-    // re-check for the shortest remaining wait.
-    const { promoted, nextPatienceMsRemaining } =
-      process.promoteEligiblePatientDeferredMessages({ quietSinceMs, now });
-
-    if (nextPatienceMsRemaining !== null) {
-      this.schedulePatientDeferredCheck(process, nextPatienceMsRemaining);
-    }
-
-    if (!promoted) {
-      void this.compaction.maybeRunPatientCompactionGate(process);
-      // The remaining entries own a precise one-shot re-check of their own.
-      return {
-        promoted: false,
-        dueAtMs: nextPatienceMsRemaining === null ? blocked.dueAtMs : null,
-      };
-    }
-
-    log.info(
-      {
-        event: "patient_deferred_messages_promoted",
-        sessionId: process.sessionId,
-        processId: process.id,
-        projectId: process.projectId,
-        quietMs: Math.max(0, now - quietSinceMs),
-        quietSince: new Date(quietSinceMs).toISOString(),
-        livenessStatus: liveness.derivedStatus,
-      },
-      `Promoted patient deferred messages for session: ${process.sessionId}`,
-    );
-    // Promotion put the process back in turn; its own state change and any
-    // remaining patient entry's one-shot check drive what comes next.
-    return { promoted: true, dueAtMs: null };
-  }
-
-  /**
-   * Arm (or re-arm) the one-shot patient-queue re-check for a process. The
-   * check itself re-derives eligibility and re-arms only while patient
-   * entries remain, so the timer cannot become a standing poll.
-   */
-  private schedulePatientDeferredCheck(
-    process: Process,
-    delayMs: number,
-  ): void {
-    if (this.backgroundTasksStopped) return;
-    const existing = this.patientCheckTimers.get(process.id);
-    if (existing) {
-      clearTimeout(existing);
-    }
-    const delay = Math.max(250, Math.min(delayMs, 60 * 60 * 1000));
-    const timer = setTimeout(() => {
-      this.patientCheckTimers.delete(process.id);
-      if (!this.processes.has(process.id)) {
-        return;
-      }
-      this.queuePatientDeferredMessagesForProcess(
-        process,
-        Date.now(),
-        getLogger(),
-      );
-    }, delay);
-    timer.unref();
-    this.patientCheckTimers.set(process.id, timer);
-  }
-
-  private probeLongSilentProcesses(): void {
-    const now = new Date();
-    const log = getLogger();
-
-    for (const process of this.processes.values()) {
-      if (process.state.type !== "in-turn") {
-        continue;
-      }
-      if (process.isTerminated || !process.canProbeLiveness) {
-        continue;
-      }
-
-      const liveness = process.getLivenessSnapshot(now);
-      if (
-        liveness.derivedStatus !== "long-silent-unverified" &&
-        liveness.derivedStatus !== "verified-waiting-provider"
-      ) {
-        continue;
-      }
-
-      const lastProbeAt = liveness.lastLivenessProbeAt
-        ? Date.parse(liveness.lastLivenessProbeAt)
-        : null;
-      if (
-        lastProbeAt !== null &&
-        Number.isFinite(lastProbeAt) &&
-        now.getTime() - lastProbeAt < LIVENESS_PROBE_REFRESH_MS
-      ) {
-        continue;
-      }
-
-      void process
-        .probeLiveness()
-        .then((probe) => {
-          if (this.backgroundTasksStopped || !probe) {
-            return;
-          }
-          const event =
-            process.state.type === "in-turn" && probe.status !== "active"
-              ? "liveness_probe_attention"
-              : "liveness_probe_completed";
-          log.info(
-            {
-              event,
-              sessionId: process.sessionId,
-              processId: process.id,
-              projectId: process.projectId,
-              provider: process.provider,
-              status: probe.status,
-              source: probe.source,
-              detail: probe.detail,
-              checkedAt: probe.checkedAt.toISOString(),
-            },
-            "Completed active session liveness probe",
-          );
-        })
-        .catch((error) => {
-          log.warn(
-            {
-              event: "liveness_probe_failed",
-              sessionId: process.sessionId,
-              processId: process.id,
-              projectId: process.projectId,
-              provider: process.provider,
-              error: error instanceof Error ? error.message : String(error),
-            },
-            "Active session liveness probe failed",
-          );
-        });
-    }
   }
 
   getProcessInfoList(): ProcessInfo[] {
@@ -3388,7 +3116,7 @@ export class Supervisor {
 
     // Emit session-aborted event BEFORE aborting, so ExternalSessionTracker
     // can set up the grace period before any file changes arrive
-    this.emitSessionAborted(process.sessionId, process.projectId);
+    this.events.emitSessionAborted(process.sessionId, process.projectId);
 
     const result = await process.abort();
     await this.activationCoordinator.settleStoppingProcessLaunchSettings(
@@ -3410,358 +3138,11 @@ export class Supervisor {
     return result;
   }
 
-  /**
-   * The resume truncation every launcher passes to its provider: the
-   * session's pending rewind, else the caller's own cut. Paired with
-   * `consumePendingRewind` once the process exists.
-   */
-  private resolveLaunchTruncation(
-    resumeSessionId: string | undefined,
-    providerName: ProviderName,
-    modelSettings: ModelSettings | undefined,
-  ): ResumeTruncation {
-    return resolveResumeTruncation({
-      resumeSessionId,
-      providerName,
-      pendingRewind: resumeSessionId
-        ? this.sessionMetadataService?.getPendingRewind?.(resumeSessionId)
-        : undefined,
-      requested: modelSettings,
-    });
-  }
-
-  /**
-   * A launch that passed a pending rewind's truncation has applied it: the
-   * record stops being pending and the process remembers which record, so a
-   * later drop-guard refusal from the provider can delete exactly that one.
-   */
-  private async consumePendingRewind(
-    process: Process,
-    resumeSessionId: string | undefined,
-    truncation: { rewindRecordId?: string },
-  ): Promise<void> {
-    if (!resumeSessionId || !truncation.rewindRecordId) return;
-    process.appliedRewindRecordId = truncation.rewindRecordId;
-    await this.sessionMetadataService?.clearPendingRewind?.(resumeSessionId);
-  }
-
-  /**
-   * The provider refused the guarded truncation. The refusal is deterministic
-   * (topics/session-rewind.md), so the record is deleted rather than retried:
-   * the rows it grouped are live again, every viewer reloads, and the next
-   * send resumes the full chain.
-   */
-  private async discardRefusedRewind(process: Process): Promise<void> {
-    const recordId = process.appliedRewindRecordId;
-    if (!recordId) return;
-    process.appliedRewindRecordId = undefined;
-    getLogger().warn(
-      {
-        event: "session_rewind_refused",
-        sessionId: process.sessionId,
-        processId: process.id,
-        projectId: process.projectId,
-        rewindRecordId: recordId,
-      },
-      "Provider refused the same-session rewind; record deleted",
-    );
-    await this.sessionMetadataService?.removeRewindRecord?.(
-      process.sessionId,
-      recordId,
-    );
-    this.eventBus?.emit({
-      type: "session-metadata-changed",
-      sessionId: process.sessionId,
-      projectId: process.projectId,
-      rewindRecordRemoved: recordId,
-      timestamp: new Date().toISOString(),
-    });
-  }
-
   async abortSessionWithVerification(
     sessionId: string,
   ): Promise<ProcessAbortResult | null> {
     const process = this.getProcessForSession(sessionId);
     return process ? this.abortProcessWithVerification(process.id) : null;
-  }
-
-  /** Keep the provider alive unless the interrupt fails or times out. */
-  async interruptProcess(
-    processId: string,
-    source = "ya",
-  ): Promise<{ success: boolean; supported: boolean; hardAborted?: boolean }> {
-    const process = this.processes.get(processId);
-    if (!process) return { success: false, supported: false };
-    // Never turn a compact refusal into interrupt-fallback abort/replay.
-    // Explicit Stop/Kill still uses verified process termination.
-    if (process.queuedCompactionBlocksInput)
-      return { success: false, supported: true };
-
-    if (process.supportsInterrupt) {
-      this.emitSessionStopRequested(process.sessionId, process.projectId);
-    }
-
-    await this.pauseRecapsUntilUserTurn(processId);
-
-    if (!process.supportsInterrupt) return { success: false, supported: false };
-
-    const log = getLogger();
-    const context = {
-      source,
-      sessionId: process.sessionId,
-      processId: process.id,
-      projectId: process.projectId,
-    };
-    log.info(
-      {
-        ...context,
-        event: "session_interrupt_requested",
-        currentState: process.state.type,
-      },
-      `Session interrupt requested: ${process.sessionId}`,
-    );
-
-    const { interrupted, timedOut } = await this.interruptProcessWithTimeout(
-      process,
-      source,
-    );
-    if (interrupted) return { success: true, supported: true };
-
-    if (timedOut) {
-      log.warn(
-        {
-          ...context,
-          event: "session_interrupt_timeout",
-          currentState: process.state.type,
-          timeoutMs: this.interruptTimeoutMs,
-        },
-        `Session interrupt timed out; hard-aborting process: ${process.sessionId}`,
-      );
-    }
-
-    log.warn(
-      {
-        ...context,
-        event: "session_interrupt_incomplete",
-        currentState: process.state.type,
-      },
-      `Session interrupt incomplete; hard-aborting process: ${process.sessionId}`,
-    );
-
-    const deferredMessages = await process.drainPendingUserMessages("promoted");
-    this.emitSessionAborted(process.sessionId, process.projectId);
-    await process.terminateAndWait("interrupt fallback abort");
-    await this.activationCoordinator.settleStoppingProcessLaunchSettings(
-      process,
-    );
-    this.unregisterProcess(process);
-    this.recoverDeferredMessagesAfterHardAbort(process, deferredMessages);
-    return { success: false, supported: true, hardAborted: true };
-  }
-
-  private async interruptProcessWithTimeout(
-    process: Process,
-    source: string,
-  ): Promise<{ interrupted: boolean; timedOut: boolean }> {
-    const log = getLogger();
-    const interruptPromise = process
-      .interrupt({ source })
-      .then((interrupted) => ({ interrupted, timedOut: false }))
-      .catch((error) => {
-        log.warn(
-          {
-            event: "session_interrupt_failed",
-            sessionId: process.sessionId,
-            processId: process.id,
-            projectId: process.projectId,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          `Session interrupt failed: ${process.sessionId}`,
-        );
-        return { interrupted: false, timedOut: false };
-      });
-
-    if (
-      !Number.isFinite(this.interruptTimeoutMs) ||
-      this.interruptTimeoutMs <= 0
-    ) {
-      return interruptPromise;
-    }
-
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<{
-      interrupted: boolean;
-      timedOut: boolean;
-    }>((resolve) => {
-      timeout = setTimeout(() => {
-        resolve({ interrupted: false, timedOut: true });
-      }, this.interruptTimeoutMs);
-      timeout.unref?.();
-    });
-
-    try {
-      return await Promise.race([interruptPromise, timeoutPromise]);
-    } finally {
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-    }
-  }
-
-  private recoverDeferredMessagesAfterHardAbort(
-    sourceProcess: Process,
-    deferredMessages: UserMessage[],
-  ): void {
-    if (deferredMessages.length === 0) {
-      return;
-    }
-
-    void this.resumeDeferredMessagesAfterHardAbort(
-      sourceProcess,
-      deferredMessages,
-    ).catch((error) => {
-      const log = getLogger();
-      log.warn(
-        {
-          event: "deferred_recovery_failed",
-          sessionId: sourceProcess.sessionId,
-          processId: sourceProcess.id,
-          projectId: sourceProcess.projectId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Failed to recover deferred messages after hard abort",
-      );
-    });
-  }
-
-  private async resumeDeferredMessagesAfterHardAbort(
-    sourceProcess: Process,
-    deferredMessages: UserMessage[],
-  ): Promise<void> {
-    const [firstMessage, ...remainingMessages] = deferredMessages;
-    if (!firstMessage) {
-      return;
-    }
-
-    const providerName = sourceProcess.provider;
-
-    const settings: ModelSettings = {
-      model: sourceProcess.resolvedModel ?? sourceProcess.model,
-      thinking: sourceProcess.thinking,
-      effort: sourceProcess.effort,
-      providerName,
-      permissions: sourceProcess.permissions,
-      recapAfterSeconds: sourceProcess.recapAfterSeconds,
-    };
-    // A queued compact is never a cold launch prompt. Reattach without input,
-    // restore the ordered queue, then let its ordinary boundary dispatch it.
-    const compactFirst = !!firstMessage.queuedCompact;
-    const result = compactFirst
-      ? await this.reactivateSession(
-          sourceProcess.projectPath,
-          sourceProcess.sessionId,
-          firstMessage.mode ?? sourceProcess.permissionMode,
-          settings,
-        )
-      : await this.resumeSession(
-          sourceProcess.sessionId,
-          sourceProcess.projectPath,
-          firstMessage,
-          firstMessage.mode ?? sourceProcess.permissionMode,
-          settings,
-        );
-
-    const log = getLogger();
-    if (!("id" in result)) {
-      log.warn(
-        {
-          event: "deferred_recovery_not_started",
-          sessionId: sourceProcess.sessionId,
-          processId: sourceProcess.id,
-          projectId: sourceProcess.projectId,
-          recoveredCount: deferredMessages.length,
-        },
-        "Deferred recovery was queued or rejected after hard abort",
-      );
-      return;
-    }
-
-    for (const message of compactFirst ? deferredMessages : remainingMessages) {
-      if (message.mode) {
-        result.setPermissionMode(message.mode);
-      }
-      const queued = await whilePreparingInput(result, async () => {
-        await result.primeSupportedCommandsForMessage(message);
-        return result.deferMessage(message, { promoteIfReady: false });
-      });
-      if (!queued.success) {
-        log.warn(
-          {
-            event: "deferred_recovery_enqueue_failed",
-            sessionId: sourceProcess.sessionId,
-            processId: result.id,
-            projectId: sourceProcess.projectId,
-            tempId: message.tempId,
-            error: queued.error,
-          },
-          "Failed to recover deferred message on replacement process",
-        );
-      }
-    }
-    if (compactFirst) result.promoteDeferredAfterCompactionGate();
-  }
-
-  private emitSessionForked(
-    sessionId: string,
-    sourceSessionId: string,
-    location: { projectPath: string },
-  ): void {
-    if (!this.eventBus) return;
-
-    const event: SessionForkedEvent = {
-      type: "session-forked",
-      sessionId,
-      sourceSessionId,
-      projectId: encodeProjectId(location.projectPath),
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private emitSessionAborted(
-    sessionId: string,
-    projectId: UrlProjectId,
-    reason?: "idle-reap",
-  ): void {
-    if (!this.eventBus) return;
-
-    const event: SessionAbortedEvent = {
-      type: "session-aborted",
-      sessionId,
-      projectId,
-      ...(reason ? { reason } : {}),
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  /**
-   * Announce an intentional stop of the current turn before the interrupt is
-   * attempted, so a listener sees it ahead of the idle report the stop causes.
-   */
-  private emitSessionStopRequested(
-    sessionId: string,
-    projectId: UrlProjectId,
-  ): void {
-    if (!this.eventBus) return;
-
-    const event: SessionStopRequestedEvent = {
-      type: "session-stop-requested",
-      sessionId,
-      projectId,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
   }
 
   async refreshInstructionRestoration(only?: Process): Promise<void> {
@@ -3788,256 +3169,8 @@ export class Supervisor {
     }
   }
 
-  private observeProcessEvents(process: Process): void {
-    if (this.observedProcessIds.has(process.id)) return;
-    this.observedProcessIds.add(process.id);
-    const harnessContext = {
-      id: process.id,
-      sessionId: process.sessionId,
-      projectPath: process.projectPath,
-      provider: process.provider,
-      confined: !!process.sandboxEnforcement,
-    };
-    this.harnessRelationships?.registerProcess(harnessContext);
-    this.toolResultMediaStore?.observeGalleryProcess(process);
-    process.subscribe((event) => {
-      if (
-        event.type === "state-change" ||
-        event.type === "user-turn-accepted"
-      ) {
-        void this.refreshInstructionRestoration(process);
-      }
-      if (
-        event.type === "non-human-user-turn" ||
-        event.type === "non-human-user-turn-id-resolved"
-      ) {
-        handleNonHumanUserTurnEvent(
-          {
-            sessionMetadataService: this.sessionMetadataService,
-            eventBus: this.eventBus,
-          },
-          process,
-          event,
-        );
-      } else if (event.type === "provider-turn-started") {
-        // A provider that never emits a `result` frame would otherwise let one
-        // turn's charge run into the next; the new turn's start closes it.
-        this.tokenUsageRecorder.flush(process);
-        this.cacheMissBillingMonitor.observeProviderTurnStarted(
-          process,
-          event.turnKind,
-          event.startedAtMs,
-        );
-      } else if (event.type === "user-turn-accepted") {
-        // Server receipt is the fallback boundary for an older reload-safe
-        // worker. A worker that reports provider yield replaces it with the
-        // later authoritative boundary before usage arrives.
-        this.cacheMissBillingMonitor.observeUserTurnStarted(
-          process,
-          event.startedAtMs,
-        );
-        this.recaps.resumeRecapsAfterUserTurn(process);
-        this.resumeAutomationAfterUserTurn(process);
-      } else if (
-        event.type === "mode-change" ||
-        event.type === "configuration-applied"
-      ) {
-        this.activationCoordinator.scheduleLaunchSettingsPersistence(
-          process,
-          event.type === "mode-change" ? "permissionMode" : event.setting,
-        );
-      } else if (event.type === "model-resolved") {
-        // Clients opened on the launch alias learn the served model now,
-        // rather than only on their next reload.
-        this.eventBus?.emit({
-          type: "session-updated",
-          sessionId: process.sessionId,
-          projectId: process.projectId,
-          model: event.model,
-          timestamp: new Date().toISOString(),
-        });
-      } else if (event.type === "idle-reap") {
-        this.emitSessionAborted(
-          process.sessionId,
-          process.projectId,
-          "idle-reap",
-        );
-      } else if (event.type === "complete") {
-        this.dirtyFileEditorService?.forgetProcess(process.id);
-        this.harnessRelationships?.forgetProcess(
-          harnessContext,
-          process.isDetachingForServerReload ? "reload" : "ended",
-        );
-        void this.activationCoordinator.settleStoppingProcessLaunchSettings(
-          process,
-        );
-        this.unregisterProcess(process);
-      } else if (event.type === "message") {
-        this.harnessRelationships?.observeMessage(
-          harnessContext,
-          event.message,
-        );
-        this.dirtyFileEditorService?.observeMessage(process, event.message);
-        recordTurnInterruption(
-          this.sessionMetadataService,
-          process.sessionId,
-          event.message,
-        );
-        if (
-          isCompactBoundaryMessage(event.message) ||
-          isCompactSuccessStatus(event.message)
-        ) {
-          this.compaction.noteCompactionSettled(process);
-          this.sessionInput?.compacted(process.sessionId);
-          this.compaction.notePostCompactAction(process);
-          if (process.state.type === "idle") {
-            void this.compaction.maybePostCompactAction(process);
-          }
-        }
-        if (event.message.type === "user") {
-          this.clearTerminalProviderStatus(
-            process.sessionId,
-            process.projectId,
-          );
-        }
-        if (process.appliedRewindRecordId) {
-          if (isResumeDropsTurnRefusal(event.message)) {
-            void this.discardRefusedRewind(process);
-          } else if (event.message.type === "result") {
-            // The truncating resume was accepted; the record is history now.
-            process.appliedRewindRecordId = undefined;
-          }
-        }
-        this.cacheMissBillingMonitor.observeMessage(process, event.message);
-        this.tokenUsageRecorder.observeMessage(process, event.message);
-        if (event.message.type === "result") {
-          this.tokenUsageRecorder.flush(process);
-        }
-        if (
-          isAwaySummaryMessage(event.message) &&
-          event.message.isSynthetic !== true
-        ) {
-          const durable = toDurableRecapMessage(
-            event.message,
-            "provider-native",
-          );
-          if (durable) {
-            void this.recaps.persistRecapOverlay(process, durable);
-            this.recaps.publishRecapListUpdate(
-              process,
-              durable.content,
-              durable.timestamp,
-            );
-            this.recaps.cancelInFlightForkedRecap(process);
-          }
-        }
-      } else if (event.type === "recap-result") {
-        void this.recaps.handleRecapResult(process, event.result);
-      } else if (event.type === "context-window-observed") {
-        this.onContextWindowObserved?.(
-          event.model,
-          event.contextWindow,
-          event.provider,
-        );
-      } else if (event.type === "state-change") {
-        // Emit agent activity change for all states that clients need to track
-        // This includes in-turn/waiting-input (active) and idle (inactive)
-        if (
-          event.state.type === "in-turn" ||
-          event.state.type === "waiting-input" ||
-          event.state.type === "idle"
-        ) {
-          this.emitProcessActivity(process);
-        }
-        // Emit worker activity on any state change (affects hasActiveWork)
-        this.emitWorkerActivity();
-        // A fresh idle boundary starts the patient-queue quiet clock; arm a
-        // prompt re-check rather than waiting for the fallback deadline.
-        if (
-          event.state.type === "idle" &&
-          process.hasPatientDeferredMessages()
-        ) {
-          this.schedulePatientDeferredCheck(process, 250);
-        }
-        if (event.state.type === "idle") {
-          if (!process.isRetainingProviderWork()) {
-            void this.finalizePendingDone(process);
-          }
-          this.recaps.flushPendingForkedRecapRequest(process);
-          // A held topic shift is delivery-bound; let it claim compaction
-          // before speculative threshold compaction does.
-          void this.compaction.maybeRunPatientCompactionGate(process);
-          void this.compaction.maybeCompactAfterIdle(process);
-          void this.compaction.maybePostCompactAction(process);
-        }
-        // Parent started a new turn: cancel any in-flight/deferred forked recap
-        // so a returning user's live turn is not shadowed by a stale recap.
-        if (event.state.type === "in-turn") {
-          this.recaps.cancelInFlightForkedRecap(process);
-        }
-      } else if (event.type === "deferred-queue" && !event.republished) {
-        // A republished entry moved no queue, so it is not worker activity:
-        // Project Queue restarts its quiet window on every such event, and a
-        // held patient /clearloop republishes on each of its re-checks.
-        if (
-          event.reason === "queued" &&
-          process.state.type === "idle" &&
-          process.hasPatientDeferredMessages()
-        ) {
-          this.schedulePatientDeferredCheck(process, 250);
-        }
-        this.emitWorkerActivity();
-      } else if (event.type === "terminated") {
-        this.dirtyFileEditorService?.forgetProcess(process.id);
-        this.harnessRelationships?.forgetProcess(
-          harnessContext,
-          process.isDetachingForServerReload ? "reload" : "ended",
-        );
-        if (event.failureNotice) {
-          void this.sessionMetadataService
-            ?.addLocalCommandMessage(process.sessionId, event.failureNotice)
-            .catch((error: unknown) => {
-              getLogger().warn(
-                {
-                  event: "provider_failure_notice_persist_failed",
-                  sessionId: process.sessionId,
-                  errorMessage:
-                    error instanceof Error ? error.message : String(error),
-                },
-                `Failed to persist provider failure notice: ${process.sessionId}`,
-              );
-            });
-        }
-        this.emitProcessTerminated(
-          process.sessionId,
-          process.projectId,
-          process.id,
-          process.provider,
-          event.reason,
-        );
-      } else if (event.type === "provider-runtime-status-change") {
-        if (event.status?.kind === "terminal") {
-          this.retainTerminalProviderStatus(process.sessionId, event.status);
-        }
-        this.emitProviderRuntimeStatusChange(
-          process.sessionId,
-          process.projectId,
-          event.status,
-        );
-      }
-    });
-    // After subscribing, so a launch alias resolved here is published too.
-    const provider =
-      this.provider?.name === process.provider
-        ? this.provider
-        : getProvider(process.provider);
-    if (provider?.resolveLaunchModel) {
-      process.useModelResolver((model) => provider.resolveLaunchModel?.(model));
-    }
-  }
-
   private registerProcess(process: Process, isNewSession: boolean): void {
-    this.observeProcessEvents(process);
+    this.observer.observeProcessEvents(process);
 
     const log = getLogger();
     log.info(
@@ -4066,26 +3199,30 @@ export class Supervisor {
 
     // Emit session created event for new sessions
     if (isNewSession) {
-      this.emitSessionCreated(process, ownership);
-      this.scheduleInitialSessionReconciliation(
+      this.events.emitSessionCreated(process, ownership);
+      this.events.scheduleInitialSessionReconciliation(
         process.sessionId,
         process.projectId,
       );
     }
 
     // Emit ownership change event
-    this.emitOwnershipChange(process.sessionId, process.projectId, ownership);
+    this.events.emitOwnershipChange(
+      process.sessionId,
+      process.projectId,
+      ownership,
+    );
 
     // Emit initial agent activity (process starts in in-turn state)
     if (
       process.state.type === "in-turn" ||
       process.state.type === "waiting-input"
     ) {
-      this.emitProcessActivity(process);
+      this.events.emitProcessActivity(process);
     }
 
     // Emit worker activity after registering (new worker added)
-    this.emitWorkerActivity();
+    this.events.emitWorkerActivity();
   }
 
   private assertSessionSandboxSettings(
@@ -4127,113 +3264,18 @@ export class Supervisor {
     }
   }
 
-  /**
-   * An operator API token for a launch that may hold one: outside any YA
-   * session sandbox. A limited user's launch is always sandboxed.
-   */
-  private agentServerAccessForLaunch(
-    sandboxed: boolean,
-  ): AgentServerAccess | undefined {
-    if (sandboxed) return undefined;
-    return this.mintAgentServerAccess?.();
-  }
-
-  private agentApiForLaunch(sandboxed: boolean) {
-    if (sandboxed) return {};
-    const access = this.getAgentApiAccess?.();
-    return access
-      ? {
-          agentApi: {
-            serverId: access.serverId,
-            management: access.management,
-            peerAccess: access.peerAccess,
-            peerGrantId: access.peerGrantId,
-          },
-          onAgentApiRead: access.read,
-        }
-      : {};
-  }
-
-  async revokeAgentApiAccess(serverId?: string): Promise<void> {
-    this.agentApiEpoch++;
-    await Promise.all([
-      import("../sdk/providers/provider-runtime-host.js").then((module) =>
-        serverId ? module.revokeHostedAgentApiAccess(serverId) : undefined,
-      ),
-      ...[...this.agentApiSessions.values()].map((session) =>
-        session.revokeAgentApiAccess?.(),
-      ),
-    ]);
-  }
-
-  async revokePeerAgentApiAccess(
-    serverId: string,
-    grantId: string,
-  ): Promise<void> {
-    this.peerApiEpoch++;
-    await Promise.all([
-      import("../sdk/providers/provider-runtime-host.js").then((module) =>
-        module.revokeHostedPeerAgentApiAccess(serverId, grantId),
-      ),
-      ...[...this.agentApiSessions.values()].map((session) =>
-        session.revokePeerAgentApiAccess?.(grantId),
-      ),
-    ]);
-  }
-
-  private holdAgentApiSession(
-    process: Process,
-    session: {
-      revokeAgentApiAccess?: () => void | Promise<void>;
-      revokePeerAgentApiAccess?: (grantId?: string) => void | Promise<void>;
-    },
-    launchEpoch: number,
-    peerEpoch: number,
-  ) {
-    if (session.revokeAgentApiAccess) {
-      this.agentApiSessions.set(process.id, session);
-      if (
-        peerEpoch !== this.peerApiEpoch ||
-        !this.getAgentApiAccess?.()?.peerAccess
-      )
-        void Promise.resolve(session.revokePeerAgentApiAccess?.()).catch(
-          (error) => getLogger().error({ error }, "Peer API revocation failed"),
-        );
-      if (launchEpoch !== this.agentApiEpoch || !this.getAgentApiAccess?.())
-        void Promise.resolve(session.revokeAgentApiAccess()).catch((error) =>
-          getLogger().error({ error }, "Agent API revocation failed"),
-        );
-    }
-  }
-
-  /** Tie a launch's token to its process, or revoke it if none started. */
-  private holdAgentServerAccess(
-    process: Process | null,
-    access: AgentServerAccess | undefined,
-  ): void {
-    if (!access) return;
-    if (process) this.agentServerAccessByProcess.set(process.id, access);
-    else access.revoke();
-  }
-
   private unregisterProcess(process: Process): void {
     // The provider owner ends the lease. Controller detach must preserve it.
-    this.agentApiSessions.delete(process.id);
+    this.agentAccess.forgetProcess(process.id);
     this.instructionSessions.delete(process);
-    this.agentServerAccessByProcess.get(process.id)?.revoke();
-    this.agentServerAccessByProcess.delete(process.id);
     this.assertProviderOwnershipSettled(process, "unregister");
-    this.observedProcessIds.delete(process.id);
+    this.observer.forgetProcess(process.id);
     this.compaction.forgetProcess(process.id);
     this.cacheMissBillingMonitor.forgetProcess(process.id);
     this.tokenUsageRecorder.forgetProcess(process);
     this.activationCoordinator.discardProcess(process);
     this.recaps.forgetProcess(process.id);
-    const patientTimer = this.patientCheckTimers.get(process.id);
-    if (patientTimer) {
-      clearTimeout(patientTimer);
-      this.patientCheckTimers.delete(process.id);
-    }
+    this.patientQueues.forgetProcess(process.id);
     if (!this.processes.has(process.id)) {
       return;
     }
@@ -4260,7 +3302,7 @@ export class Supervisor {
     if (process.terminationReason) {
       terminatedInfo.terminationReason = process.terminationReason;
     }
-    this.addTerminatedProcess(terminatedInfo);
+    this.stoppedProcesses.addTerminatedProcess(terminatedInfo);
 
     this.processes.delete(process.id);
     this.onProcessInventoryChanged?.();
@@ -4273,7 +3315,7 @@ export class Supervisor {
       }
     }
 
-    this.emitOwnershipChange(
+    this.events.emitOwnershipChange(
       process.sessionId,
       process.projectId,
       sessionOwnershipAfterProcess(process),
@@ -4281,409 +3323,17 @@ export class Supervisor {
 
     // Emit agent activity change to notify clients that this session is no longer running
     // This is needed for real-time updates (e.g., AgentsNavItem indicator)
-    this.emitAgentActivityChange(process.sessionId, process.projectId, "idle");
+    this.events.emitAgentActivityChange(
+      process.sessionId,
+      process.projectId,
+      "idle",
+    );
 
     // Emit worker activity after unregistering (worker removed)
-    this.emitWorkerActivity();
+    this.events.emitWorkerActivity();
 
     // Process queue when a worker becomes available
     void this.processQueue();
-  }
-
-  /**
-   * Add a terminated process to the tracking list.
-   * Prunes old entries and caps at MAX_TERMINATED_PROCESSES.
-   */
-  private addTerminatedProcess(info: ProcessInfo): void {
-    // A YA session has one canonical row. Restarting or reaping another
-    // provider process replaces its older stopped-process snapshot.
-    this.terminatedProcesses = this.terminatedProcesses.filter(
-      (existing) => existing.sessionId !== info.sessionId,
-    );
-    this.terminatedProcesses.push(info);
-
-    // Cap at max entries
-    if (this.terminatedProcesses.length > MAX_TERMINATED_PROCESSES) {
-      this.terminatedProcesses = this.terminatedProcesses.slice(
-        -MAX_TERMINATED_PROCESSES,
-      );
-    }
-  }
-
-  /**
-   * Get recently terminated processes (within retention window).
-   * Prunes expired entries before returning.
-   */
-  getRecentlyTerminatedProcesses(): ProcessInfo[] {
-    const now = Date.now();
-    const cutoff = now - TERMINATED_RETENTION_MS;
-
-    const activeSessionIds = new Set(
-      [...this.processes.values()].map((process) => process.sessionId),
-    );
-    const seenSessionIds = new Set<string>();
-    const canonicalStopped: ProcessInfo[] = [];
-
-    // Walk newest-first so an already-populated history also heals to one
-    // stopped row per session. A currently active row always wins.
-    for (let index = this.terminatedProcesses.length - 1; index >= 0; index--) {
-      const process = this.terminatedProcesses[index];
-      if (!process?.terminatedAt) continue;
-      if (new Date(process.terminatedAt).getTime() <= cutoff) continue;
-      if (activeSessionIds.has(process.sessionId)) continue;
-      if (seenSessionIds.has(process.sessionId)) continue;
-      seenSessionIds.add(process.sessionId);
-      canonicalStopped.push(process);
-    }
-    this.terminatedProcesses = canonicalStopped.reverse();
-
-    return [...this.terminatedProcesses];
-  }
-
-  private emitOwnershipChange(
-    sessionId: string,
-    projectId: UrlProjectId,
-    ownership: SessionOwnership,
-  ): void {
-    if (!this.eventBus) return;
-
-    const event: SessionStatusEvent = {
-      type: "session-status-changed",
-      sessionId,
-      projectId,
-      ownership,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private emitSessionCreated(
-    process: Process,
-    ownership: SessionOwnership,
-  ): void {
-    if (!this.eventBus) return;
-
-    const now = new Date().toISOString();
-    const optimistic = this.buildOptimisticSessionSeed(process);
-    const info = process.getInfo();
-    const session: SessionSummary = {
-      id: process.sessionId,
-      projectId: process.projectId,
-      projectName: info.projectName,
-      title: optimistic.title,
-      fullTitle: optimistic.fullTitle,
-      createdAt: now,
-      updatedAt: now,
-      messageCount: optimistic.messageCount,
-      ownership,
-      provider: process.provider,
-      initialPrompt: optimistic.fullTitle ?? undefined,
-      model: info.model,
-      activity: info.state,
-    };
-
-    const event: SessionCreatedEvent = {
-      type: "session-created",
-      session,
-      timestamp: now,
-    };
-    this.eventBus.emit(event);
-  }
-
-  private buildOptimisticSessionSeed(process: Process): {
-    title: string | null;
-    fullTitle: string | null;
-    messageCount: number;
-  } {
-    const history = process.getMessageHistory();
-    const firstUser = history.find(
-      (msg) => msg.type === "user" && typeof msg.message?.content === "string",
-    );
-    const firstContent = firstUser?.message?.content;
-    const fullTitle =
-      typeof firstContent === "string" ? firstContent.trim() : "";
-    if (!fullTitle) {
-      return { title: null, fullTitle: null, messageCount: 0 };
-    }
-
-    const title = truncateSessionTitle(fullTitle) || null;
-
-    return { title, fullTitle, messageCount: 1 };
-  }
-
-  private scheduleInitialSessionReconciliation(
-    sessionId: string,
-    projectId: UrlProjectId,
-  ): void {
-    if (!this.eventBus || !this.onSessionSummary) return;
-
-    for (const delayMs of INITIAL_RECONCILE_DELAYS_MS) {
-      const timer = setTimeout(() => {
-        void this.emitReconciledSessionUpdate(sessionId, projectId);
-      }, delayMs);
-      timer.unref();
-    }
-  }
-
-  private async emitReconciledSessionUpdate(
-    sessionId: string,
-    projectId: UrlProjectId,
-  ): Promise<void> {
-    if (!this.eventBus || !this.onSessionSummary) return;
-
-    const summary = await this.onSessionSummary(sessionId, projectId);
-    if (!summary) return;
-
-    const event: SessionUpdatedEvent = {
-      type: "session-updated",
-      sessionId,
-      projectId,
-      title: summary.title,
-      messageCount: summary.messageCount,
-      updatedAt: summary.updatedAt,
-      contextUsage: summary.contextUsage,
-      model: summary.model,
-      lastAgentText: summary.lastAgentText,
-      asyncQuestions: summary.asyncQuestions,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private emitAgentActivityChange(
-    sessionId: string,
-    projectId: UrlProjectId,
-    activity: AgentActivity,
-    pendingInputType?: PendingInputType,
-  ): void {
-    // A session settling into idle, draining its queue, or releasing provider
-    // retention can move a patient-maintenance deadline earlier.
-    this.requestMaintenanceSweep();
-    if (!this.eventBus) return;
-
-    const event: ProcessStateEvent = {
-      type: "process-state-changed",
-      sessionId,
-      projectId,
-      activity,
-      pendingInputType,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  /** Publish a live process's activity exactly as its session rows show it. */
-  private emitProcessActivity(process: Process): void {
-    const { activity, pendingInputType } =
-      sessionActivityEventFromProcess(process);
-    this.emitAgentActivityChange(
-      process.sessionId,
-      process.projectId,
-      activity,
-      pendingInputType,
-    );
-  }
-
-  private emitProcessTerminated(
-    sessionId: string,
-    projectId: UrlProjectId,
-    processId: string,
-    provider: ProviderName,
-    reason: string,
-  ): void {
-    if (!this.eventBus) return;
-
-    const event: ProcessTerminatedEvent = {
-      type: "process-terminated",
-      sessionId,
-      projectId,
-      processId,
-      provider,
-      reason,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private emitProviderRuntimeStatusChange(
-    sessionId: string,
-    projectId: UrlProjectId,
-    providerRuntimeStatus: ProviderRuntimeStatus,
-  ): void {
-    if (!this.eventBus) return;
-
-    const event: ProviderRuntimeStatusChangedEvent = {
-      type: "provider-runtime-status-changed",
-      sessionId,
-      projectId,
-      providerRuntimeStatus,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private handleProviderRetentionChanged(processHolder: {
-    process: Process | null;
-  }): void {
-    const process = processHolder.process;
-    if (process) publishProviderPhaseChange(this.eventBus, process);
-    // A snapshot that leaves `retained` alone only refreshes liveness and phase.
-    if (!process?.handleProviderRetentionChanged()) return;
-    this.emitWorkerActivity();
-    // Background work starting/finishing flips an idle session between active
-    // and idle without a state change; publish it so row indicators stay live.
-    if (process.state.type === "idle") {
-      this.emitProcessActivity(process);
-      if (!process.isRetainingProviderWork()) {
-        if (process.hasPatientDeferredMessages())
-          this.schedulePatientDeferredCheck(process, 250);
-        void this.finalizePendingDone(process);
-        process.promoteDeferredAfterCompactionGate();
-        void this.compaction.maybeCompactAfterIdle(process);
-        void this.compaction.maybePostCompactAction(process);
-      }
-    }
-  }
-
-  /**
-   * Emit worker activity event for safe restart indicator.
-   * Called when workers are added, removed, or change state.
-   */
-  private emitWorkerActivity(): void {
-    // Processes appearing and leaving move sessions between the owned and
-    // unowned halves of the sweep.
-    this.requestMaintenanceSweep();
-    if (!this.eventBus) return;
-
-    const interruptibleSessionCount = countInterruptibleRestartWorkers(
-      this.processes.values(),
-    );
-    const queuedSessionMessageCount = this.getQueuedSessionMessageCount();
-
-    const event: WorkerActivityEvent = {
-      type: "worker-activity-changed",
-      activeWorkers: this.processes.size,
-      interruptibleSessionCount,
-      queueLength: this.workerQueue.length,
-      queuedSessionMessageCount,
-      hasActiveWork: interruptibleSessionCount > 0,
-      timestamp: new Date().toISOString(),
-    };
-    this.eventBus.emit(event);
-  }
-
-  private getQueuedSessionMessageCount(): number {
-    let count = this.workerQueue.length + this.pendingCreationStarts;
-    for (const process of this.processes.values()) {
-      count += process.queueDepth;
-      count += process.getDeferredQueueSummary().length;
-    }
-    return count;
-  }
-
-  async preserveRestartablePatientQueuesForRestart(): Promise<number> {
-    if (!this.sessionQueuePersistenceService || this.workerQueue.length > 0) {
-      return 0;
-    }
-
-    const processes = Array.from(this.processes.values()).filter(
-      (process) => !process.isTerminated,
-    );
-    if (processes.some(processHasActiveWork)) {
-      return 0;
-    }
-    if (
-      processes.some(
-        (process) =>
-          process.queueDepth > 0 || process.hasVolatileDeferredMessages(),
-      )
-    ) {
-      return 0;
-    }
-
-    let preservedCount = 0;
-    for (const process of processes) {
-      preservedCount +=
-        await process.preservePatientDeferredMessagesForRestart();
-    }
-    if (preservedCount > 0) {
-      this.emitWorkerActivity();
-    }
-    return preservedCount;
-  }
-
-  // ============ Staleness Detection ============
-
-  /**
-   * Terminate processes stuck in "in-turn" with no SDK messages for too long.
-   * This catches phantom processes where the underlying Claude process died
-   * without the SDK iterator returning done or throwing.
-   *
-   * When process liveness checking is available (via spawn wrapper), use it to
-   * distinguish "process died silently" from "process is busy with a long tool
-   * call". Silence alone is not a termination signal; a turn may legitimately
-   * run for hours.
-   */
-  private terminateStaleProcesses(): void {
-    const now = Date.now();
-
-    for (const process of this.processes.values()) {
-      if (process.state.type !== "in-turn") continue;
-
-      const staleThresholdMs = getStaleInTurnThresholdMs(process.provider);
-      const silentMs = now - process.lastMessageTime.getTime();
-      if (silentMs < staleThresholdMs) continue;
-
-      // If we can check process liveness, only terminate actually-dead processes.
-      // A long-running tool call (e.g., CI wait) will be silent but the process
-      // is still alive — don't kill it.
-      const alive = process.isProcessAlive;
-      if (alive === true) {
-        // Process is alive but silent — likely executing a long tool call. Skip.
-        continue;
-      }
-
-      const log = getLogger();
-
-      if (alive === undefined) {
-        log.warn(
-          {
-            event: "stale_process_liveness_unknown",
-            sessionId: process.sessionId,
-            processId: process.id,
-            projectId: process.projectId,
-            provider: process.provider,
-            silentMs,
-            staleThresholdMs,
-            startedAt: process.startedAt.toISOString(),
-            lastMessageTime: process.lastMessageTime.toISOString(),
-            livenessAvailable: false,
-          },
-          `Leaving long-silent process running without liveness check: ${process.sessionId} (no messages for ${Math.round(silentMs / 1000)}s)`,
-        );
-        continue;
-      }
-
-      // alive === false — process is confirmed dead
-      log.warn(
-        {
-          event: "stale_process_dead",
-          sessionId: process.sessionId,
-          processId: process.id,
-          projectId: process.projectId,
-          provider: process.provider,
-          silentMs,
-          staleThresholdMs,
-          startedAt: process.startedAt.toISOString(),
-          lastMessageTime: process.lastMessageTime.toISOString(),
-        },
-        `Terminating dead process: ${process.sessionId} (exited, silent for ${Math.round(silentMs / 1000)}s)`,
-      );
-
-      process.terminate(
-        `stale: no SDK messages for ${Math.round(silentMs / 1000)}s`,
-      );
-    }
   }
 
   // ============ Worker Pool Methods ============
@@ -4846,29 +3496,6 @@ export class Supervisor {
       activeWorkers: this.processes.size,
       maxWorkers: this.maxWorkers,
       queueLength: this.workerQueue.length,
-    };
-  }
-
-  /**
-   * Get worker activity status for safe restart indicator.
-   * Returns whether any workers are actively processing or waiting for input.
-   */
-  getWorkerActivity(): {
-    activeWorkers: number;
-    interruptibleSessionCount: number;
-    queueLength: number;
-    queuedSessionMessageCount: number;
-    hasActiveWork: boolean;
-  } {
-    const interruptibleSessionCount = countInterruptibleRestartWorkers(
-      this.processes.values(),
-    );
-    return {
-      activeWorkers: this.processes.size,
-      interruptibleSessionCount,
-      queueLength: this.workerQueue.length,
-      queuedSessionMessageCount: this.getQueuedSessionMessageCount(),
-      hasActiveWork: interruptibleSessionCount > 0,
     };
   }
 }
