@@ -1,10 +1,7 @@
 import { undoEntry } from "./appearanceUndo";
 import { AppearanceFontPicker } from "./AppearanceFontPicker";
 import { TypographySpecimen } from "./TypographySpecimen";
-import {
-  getSettingsIconStyleLabel,
-  getQuoteReplyButtonModeLabel,
-} from "./appearanceOptionLabels";
+import { getSettingsIconStyleLabel } from "./appearanceOptionLabels";
 import { settingsIconStyleClasses } from "./SettingsCategoryIcons";
 import rowsStyles from "./SettingsRows.module.css";
 import iconsStyles from "./SettingsCategoryIcons.module.css";
@@ -86,10 +83,7 @@ import {
   TOOLTIP_FONT_SIZE_OFFSET_STEP_PX,
   useOutputAppearance,
 } from "../../hooks/useOutputAppearance";
-import {
-  QUOTE_REPLY_BUTTON_MODES,
-  useQuoteReplyButtonMode,
-} from "../../hooks/useQuoteReplyButtonMode";
+import { useQuoteReplyButtonMode } from "../../hooks/useQuoteReplyButtonMode";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
 import { SettingsSection } from "./SettingsSection";
@@ -122,7 +116,6 @@ import styles from "./AppearanceSettings.module.css";
 import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
 import { CommittedRangeNumberInput } from "../../components/ui/CommittedRangeNumberInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { SelectionActionButton } from "../../components/ui/SelectionActionCluster";
 import { Switch } from "../../components/ui/Switch";
 import {
   DEFAULT_TOOLTIP_DELAY_MS,
@@ -154,6 +147,7 @@ import {
   useGlobalProjectPathLinkSettings,
 } from "../../lib/projectPathLinkPreferences";
 import { useVersion } from "../../hooks/useVersion";
+import { QuoteSelectionActionSettings } from "./QuoteSelectionActionSettings";
 
 const formatNumberSetting = (value: number): string => String(value);
 
@@ -300,8 +294,10 @@ export function AppearanceSettings() {
   } = useGlobalProjectPathLinkSettings();
   const setRecentProjectPathLinksEnabled =
     projectPathLinkStores.recentBasenames.set;
+  const quoteReplyButtonSettings = useQuoteReplyButtonMode();
   const { quoteReplyButtonMode, setQuoteReplyButtonMode } =
-    useQuoteReplyButtonMode();
+    quoteReplyButtonSettings;
+  const selectionActionPreferences = useSelectionActionPreferences();
   const {
     selectionQuoteActionEnabled,
     setSelectionQuoteActionEnabled,
@@ -313,7 +309,7 @@ export function AppearanceSettings() {
     setSelectionRichCopyActionEnabled,
     selectionNewSessionActionEnabled,
     setSelectionNewSessionActionEnabled,
-  } = useSelectionActionPreferences();
+  } = selectionActionPreferences;
   const { funPhrasesEnabled, setFunPhrasesEnabled } = useFunPhrases();
   const sidebarListSettings = useSidebarListSettings();
   const {
@@ -1117,106 +1113,10 @@ export function AppearanceSettings() {
             onCheckedChange={setRecentProjectPathLinksEnabled}
           />
         </SettingsItem>
-        <SettingsItem
-          label={t("appearanceQuoteReplyButtonsTitle")}
-          description={t("appearanceQuoteReplyButtonsDescription")}
-          valueText={getQuoteReplyButtonModeLabel(
-            quoteReplyButtonMode,
-            translate,
-          )}
-          className={rowsStyles.itemWideControl}
-        >
-          <div className={rowsStyles.itemActions}>
-            <SegmentedControl
-              aria-label={t("appearanceQuoteReplyButtonsTitle")}
-              options={QUOTE_REPLY_BUTTON_MODES.map((mode) => ({
-                value: mode,
-                label: getQuoteReplyButtonModeLabel(mode, translate),
-              }))}
-              value={quoteReplyButtonMode}
-              onChange={setQuoteReplyButtonMode}
-            />
-          </div>
-        </SettingsItem>
-        <SettingsItem
-          label={t("appearanceSelectionQuoteActionTitle")}
-          description={t("appearanceSelectionQuoteActionDescription")}
-        >
-          <SelectionActionButton
-            kind="quote"
-            label={t("sessionQuoteSelection")}
-            specimen
-          />
-          <Switch
-            aria-label={t("appearanceSelectionQuoteActionTitle")}
-            checked={selectionQuoteActionEnabled}
-            onCheckedChange={setSelectionQuoteActionEnabled}
-          />
-        </SettingsItem>
-        <SettingsItem
-          label={t("appearanceSelectionTextCopyActionTitle" as never)}
-          description={t(
-            "appearanceSelectionTextCopyActionDescription" as never,
-          )}
-        >
-          <SelectionActionButton
-            kind="text"
-            label={t("sessionCopySelectionText" as never)}
-            specimen
-          />
-          <Switch
-            aria-label={t("appearanceSelectionTextCopyActionTitle" as never)}
-            checked={selectionTextCopyActionEnabled}
-            onCheckedChange={setSelectionTextCopyActionEnabled}
-          />
-        </SettingsItem>
-        <SettingsItem
-          label={t("appearanceSelectionSourceCopyActionTitle")}
-          description={t("appearanceSelectionSourceCopyActionDescription")}
-        >
-          <SelectionActionButton
-            kind="source"
-            label={t("sessionCopySelectionSource")}
-            specimen
-          />
-          <Switch
-            aria-label={t("appearanceSelectionSourceCopyActionTitle")}
-            checked={selectionSourceCopyActionEnabled}
-            onCheckedChange={setSelectionSourceCopyActionEnabled}
-          />
-        </SettingsItem>
-        <SettingsItem
-          label={t("appearanceSelectionRichCopyActionTitle")}
-          description={t("appearanceSelectionRichCopyActionDescription")}
-        >
-          <SelectionActionButton
-            kind="rich"
-            label={t("sessionCopySelectionRich")}
-            specimen
-          />
-          <Switch
-            aria-label={t("appearanceSelectionRichCopyActionTitle")}
-            checked={selectionRichCopyActionEnabled}
-            onCheckedChange={setSelectionRichCopyActionEnabled}
-          />
-        </SettingsItem>
-        <SettingsItem
-          label={t("appearanceSelectionNewSessionActionTitle" as never)}
-          description={t(
-            "appearanceSelectionNewSessionActionDescription" as never,
-          )}
-        >
-          <SelectionActionButton
-            kind="newSession"
-            label={t("sessionNewSessionFromSelection" as never)}
-            specimen
-          />
-          <Switch
-            aria-label={t("appearanceSelectionNewSessionActionTitle" as never)}
-            checked={selectionNewSessionActionEnabled}
-            onCheckedChange={setSelectionNewSessionActionEnabled}
-          />
-        </SettingsItem>
+        <QuoteSelectionActionSettings
+          {...quoteReplyButtonSettings}
+          {...selectionActionPreferences}
+        />
         <SettingsItem
           label={t("appearanceFunPhrasesTitle")}
           description={t("appearanceFunPhrasesDescription")}
