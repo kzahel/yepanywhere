@@ -235,6 +235,10 @@ Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
 
+Recheck, 2026-12-25: `codex update` reinstalled 0.180.0, still npm's latest
+stable release. The protocol subset is unchanged, and a no-turn `model/list`
+returns the same 13 models as the audit below.
+
 On 2026-12-23 the installed CLI and npm `latest` are 0.180.0. The
 regenerated subset adds `fileEnvironment` on `agentMessage` items (the
 working directory and workspace roots for that message's file links, sent
