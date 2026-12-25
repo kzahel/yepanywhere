@@ -3,17 +3,12 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
   SECURITY_CLIENT_KEY_PROTOCOL,
-  SECURITY_CLIENT_MAX_OBSERVATIONS,
   SECURITY_CLIENT_REGISTER_ROUTE,
-  SECURITY_EVENT_ANCHOR_RETENTION_MS,
-  SECURITY_EVENT_MAX_ENTRIES,
-  SECURITY_EVENT_MAX_FAILURE_ENTRIES,
   canonicalizeSecurityClientProofBody,
   securityClientCheckInProofBody,
   securityClientCheckInRoute,
   securityClientRegisterProofBody,
   type CheckInSecurityClientRequest,
-  type LegacyWebSecurityClientDescriptor,
   type PatchSecurityClientRequest,
   type RegisterSecurityClientRequest,
   type SecurityClientAuditEvent,
@@ -21,7 +16,6 @@ import {
   type SecurityClientResponse,
   type SecurityClientSummary,
   type SecurityEvent,
-  type SecurityEventClientSnapshot,
   type PutNativePushSubscriptionRequest,
 } from "@yep-anywhere/shared";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
@@ -34,17 +28,25 @@ import type { PushService } from "../push/PushService.js";
 import type { BrowserProfileService } from "./BrowserProfileService.js";
 import type { ConnectedBrowsersService } from "./ConnectedBrowsersService.js";
 import {
+  appendClientEvent,
+  appendSecurityEvent,
+  clientSnapshot,
+} from "./securityClientAuditEvents.js";
+import {
   importP256PublicKey,
   sha256Base64Url,
   verifyProof,
 } from "./securityClientContinuityProof.js";
+import {
+  legacyClientSnapshot,
+  legacyWebClients,
+} from "./securityClientLegacyWeb.js";
 import { SecurityClientServiceError } from "./securityClientServiceError.js";
 import {
   MAX_CLIENT_RECORDS,
   descriptorMatchesKind,
   emptyState,
   parseState,
-  securityEventIsFailure,
   type StoredNativePushSubscription,
   type StoredSecurityClient,
 } from "./securityClientState.js";
@@ -52,9 +54,6 @@ import { enforceOwnerReadWriteFilePermissions } from "../utils/filePermissions.j
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 export { SecurityClientServiceError, type StoredNativePushSubscription };
-
-const FAILURE_COALESCE_MS = 15 * 60 * 1000;
-const LEGACY_WEB_CLIENT_PREFIX = "legacy-web:";
 
 interface ActiveConnectionBinding {
   clientId: string;
@@ -87,10 +86,6 @@ export interface SrpAuditFacts {
   sessionId?: string;
   transport: "direct" | "relay";
   peerAddress?: string;
-}
-
-function securityEventIsProtectedAnchor(event: SecurityEvent): boolean {
-  return event.type === "client-registered" || event.type === "client-revoked";
 }
 
 export class SecurityClientService {
@@ -228,7 +223,7 @@ export class SecurityClientService {
           client.lastAuthenticationMethod = transport.authenticationMethod;
           client.lastTransport = transport.transport;
           client.lastPeerAddress = transport.peerAddress;
-          this.appendClientEvent(client, {
+          appendClientEvent(client, {
             eventId: randomUUID(),
             type: "checked-in",
             timestamp: client.lastSeenAt,
@@ -298,7 +293,7 @@ export class SecurityClientService {
         lastPeerAddress: transport.peerAddress,
         events: [],
       };
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: "registered",
         timestamp: now,
@@ -315,7 +310,7 @@ export class SecurityClientService {
             type: "client-registered",
             timestamp: now,
             clientId,
-            clientSnapshot: this.clientSnapshot(client),
+            clientSnapshot: clientSnapshot(client),
             authenticationMethod: transport.authenticationMethod,
             transport: transport.transport,
             peerAddress: transport.peerAddress,
@@ -431,7 +426,7 @@ export class SecurityClientService {
         client.descriptorUpdatedAt = now;
       }
       activeProof.lastVerifiedAt = now;
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: descriptorChanged ? "descriptor-changed" : "checked-in",
         timestamp: now,
@@ -523,7 +518,7 @@ export class SecurityClientService {
           type: "client-owner-label-changed",
           timestamp: now,
           clientId,
-          clientSnapshot: this.legacyClientSnapshot(updated),
+          clientSnapshot: legacyClientSnapshot(updated),
         });
         await this.saver.save();
         return { client: updated };
@@ -533,7 +528,7 @@ export class SecurityClientService {
       }
       client.ownerLabel = ownerLabel;
       const now = this.nowIso();
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: "owner-label-changed",
         timestamp: now,
@@ -543,7 +538,7 @@ export class SecurityClientService {
         type: "client-owner-label-changed",
         timestamp: now,
         clientId,
-        clientSnapshot: this.clientSnapshot(client),
+        clientSnapshot: clientSnapshot(client),
       });
       await this.saver.save();
       return { client: this.toSummary(client) };
@@ -583,7 +578,7 @@ export class SecurityClientService {
               type: "client-revoked",
               timestamp: now,
               clientId,
-              clientSnapshot: this.legacyClientSnapshot(legacy),
+              clientSnapshot: legacyClientSnapshot(legacy),
             },
             true,
           )
@@ -627,7 +622,7 @@ export class SecurityClientService {
             type: "client-revoked",
             timestamp: now,
             clientId,
-            clientSnapshot: this.clientSnapshot(client),
+            clientSnapshot: clientSnapshot(client),
           },
           true,
         )
@@ -641,7 +636,7 @@ export class SecurityClientService {
       client.revokedAt = now;
       delete client.nativePush;
       for (const proof of client.proofs) proof.status = "revoked";
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: "revoked",
         timestamp: now,
@@ -727,7 +722,7 @@ export class SecurityClientService {
         client.nativePush = prior;
         throw error;
       }
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: request ? "push-enabled" : "push-disabled",
         timestamp: this.nowIso(),
@@ -824,7 +819,7 @@ export class SecurityClientService {
       if (result.success) client.nativePush!.lastDeliveryAt = now;
       else client.nativePush!.lastFailureAt = now;
       if (result.invalid) delete client.nativePush;
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: result.success
           ? result.test
@@ -881,7 +876,7 @@ export class SecurityClientService {
       const client = this.state.clients[clientId];
       if (!client) return;
       const now = this.nowIso();
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: "resume-session-evicted",
         timestamp: now,
@@ -892,7 +887,7 @@ export class SecurityClientService {
         type: "resume-session-evicted",
         timestamp: now,
         clientId,
-        clientSnapshot: this.clientSnapshot(client),
+        clientSnapshot: clientSnapshot(client),
         sessionId,
       });
       await this.saver.save();
@@ -914,7 +909,7 @@ export class SecurityClientService {
   ): Promise<void> {
     const now = this.nowIso();
     if (client) {
-      this.appendClientEvent(client, {
+      appendClientEvent(client, {
         eventId: randomUUID(),
         type: "continuity-proof-failed",
         timestamp: now,
@@ -929,7 +924,7 @@ export class SecurityClientService {
       type: "continuity-proof-failed",
       timestamp: now,
       clientId: client?.clientId,
-      clientSnapshot: client ? this.clientSnapshot(client) : undefined,
+      clientSnapshot: client ? clientSnapshot(client) : undefined,
       authenticationMethod: transport.authenticationMethod,
       transport: transport.transport,
       peerAddress: transport.peerAddress,
@@ -1039,101 +1034,16 @@ export class SecurityClientService {
     return sha256Base64Url(canonicalizeSecurityClientProofBody(descriptor));
   }
 
-  private appendClientEvent(
-    client: StoredSecurityClient,
-    event: SecurityClientAuditEvent,
-  ): void {
-    if (event.type === "continuity-proof-failed") {
-      const previous = client.events.at(-1);
-      if (
-        previous?.type === event.type &&
-        previous.transport === event.transport &&
-        previous.peerAddress === event.peerAddress &&
-        Date.parse(event.timestamp) - Date.parse(previous.timestamp) <=
-          FAILURE_COALESCE_MS
-      ) {
-        previous.firstOccurredAt ??= previous.timestamp;
-        previous.timestamp = event.timestamp;
-        previous.count = (previous.count ?? 1) + 1;
-        return;
-      }
-    }
-    client.events.push(event);
-    if (client.events.length > SECURITY_CLIENT_MAX_OBSERVATIONS) {
-      client.events.splice(
-        0,
-        client.events.length - SECURITY_CLIENT_MAX_OBSERVATIONS,
-      );
-    }
-  }
-
   private appendSecurityEvent(
     event: SecurityEvent,
     requiredAnchor = false,
   ): boolean {
-    if (securityEventIsFailure(event)) {
-      const existing = [...this.state.securityEvents]
-        .reverse()
-        .find(
-          (candidate) =>
-            candidate.type === event.type &&
-            candidate.clientId === event.clientId &&
-            candidate.transport === event.transport &&
-            candidate.peerAddress === event.peerAddress &&
-            Date.parse(event.timestamp) - Date.parse(candidate.timestamp) <=
-              FAILURE_COALESCE_MS,
-        );
-      if (existing) {
-        existing.firstOccurredAt ??= existing.timestamp;
-        existing.timestamp = event.timestamp;
-        existing.count = (existing.count ?? 1) + 1;
-        return true;
-      }
-      const failures = this.state.securityEvents.filter(securityEventIsFailure);
-      if (failures.length >= SECURITY_EVENT_MAX_FAILURE_ENTRIES) {
-        const oldestFailure = this.state.securityEvents.findIndex(
-          securityEventIsFailure,
-        );
-        if (oldestFailure >= 0)
-          this.state.securityEvents.splice(oldestFailure, 1);
-      }
-    }
-
-    while (this.state.securityEvents.length >= SECURITY_EVENT_MAX_ENTRIES) {
-      const cutoff = this.now().getTime() - SECURITY_EVENT_ANCHOR_RETENTION_MS;
-      const evictable = this.state.securityEvents.findIndex(
-        (candidate) =>
-          !securityEventIsProtectedAnchor(candidate) ||
-          Date.parse(candidate.timestamp) < cutoff,
-      );
-      if (evictable < 0) return !requiredAnchor;
-      this.state.securityEvents.splice(evictable, 1);
-    }
-    this.state.securityEvents.push(event);
-    return true;
-  }
-
-  private clientSnapshot(
-    client: StoredSecurityClient,
-  ): SecurityEventClientSnapshot {
-    const descriptor = client.descriptor;
-    const continuityProof =
-      client.proofs.find(
-        (proof) => proof.type === "continuity-key" && proof.status === "active",
-      ) ?? client.proofs.find((proof) => proof.type === "continuity-key");
-    return {
-      kind: client.kind,
-      reportedLabel: client.reportedLabel,
-      ownerLabel: client.ownerLabel,
-      deviceClass: descriptor.deviceClass,
-      manufacturer:
-        "manufacturer" in descriptor ? descriptor.manufacturer : undefined,
-      model: "model" in descriptor ? descriptor.model : undefined,
-      appName: descriptor.appName,
-      appVersion: descriptor.appVersion,
-      origin: "origin" in descriptor ? descriptor.origin : undefined,
-      keyFingerprint: continuityProof?.keyFingerprint,
-    };
+    return appendSecurityEvent(
+      this.state.securityEvents,
+      event,
+      () => this.now(),
+      requiredAnchor,
+    );
   }
 
   private toSummary(client: StoredSecurityClient): SecurityClientSummary {
@@ -1176,159 +1086,14 @@ export class SecurityClientService {
   }
 
   private legacyWebClients(): SecurityClientSummary[] {
-    if (
-      !this.browserProfileService &&
-      !this.connectedBrowsers &&
-      !this.pushService
-    ) {
-      return [];
-    }
-    const profiles = this.browserProfileService?.getProfiles() ?? [];
-    const sessions = this.remoteSessionService
-      .listSessions()
-      .filter((session) => session.browserProfileId);
-    const subscriptions = this.pushService?.getSubscriptions() ?? {};
-    const connectedIds =
-      this.connectedBrowsers?.getConnectedBrowserProfileIds() ?? [];
-    const ids = new Set<string>([
-      ...profiles.map((profile) => profile.browserProfileId),
-      ...sessions.flatMap((session) =>
-        session.browserProfileId ? [session.browserProfileId] : [],
-      ),
-      ...Object.keys(subscriptions),
-      ...connectedIds,
-    ]);
-
-    return [...ids]
-      .filter(
-        (browserProfileId) =>
-          !this.state.revokedLegacyBrowserProfiles[browserProfileId],
-      )
-      .map((browserProfileId) => {
-        const profile = profiles.find(
-          (candidate) => candidate.browserProfileId === browserProfileId,
-        );
-        const profileSessions = sessions.filter(
-          (session) => session.browserProfileId === browserProfileId,
-        );
-        const subscription = subscriptions[browserProfileId];
-        const ownerLabel = this.state.legacyOwnerLabels[browserProfileId];
-        const latestOrigin = profile?.origins
-          .slice()
-          .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
-        const latestSession = profileSessions
-          .slice()
-          .sort((a, b) => b.lastUsed.localeCompare(a.lastUsed))[0];
-        const descriptor: LegacyWebSecurityClientDescriptor = {
-          installationId: browserProfileId,
-          deviceClass: "browser",
-          appName: "Yep Anywhere Web",
-          supportedProofs: [],
-          ...((latestOrigin?.origin ?? latestSession?.origin)
-            ? { origin: latestOrigin?.origin ?? latestSession?.origin }
-            : {}),
-          ...((latestOrigin?.userAgent ??
-          latestSession?.userAgent ??
-          subscription?.userAgent)
-            ? {
-                userAgent:
-                  latestOrigin?.userAgent ??
-                  latestSession?.userAgent ??
-                  subscription?.userAgent,
-              }
-            : {}),
-        };
-        const createdAt = this.earliestTimestamp([
-          profile?.createdAt,
-          subscription?.createdAt,
-          ...profileSessions.map((session) => session.createdAt),
-        ]);
-        const lastSeenAt = this.latestTimestamp([
-          profile?.lastActiveAt,
-          subscription?.createdAt,
-          ...profileSessions.flatMap((session) => [
-            session.lastUsed,
-            session.lastConnectedAt,
-          ]),
-        ]);
-        return {
-          clientId: this.legacyWebClientId(browserProfileId),
-          kind: "legacy-web",
-          reportedLabel: subscription?.deviceName ?? "Web browser",
-          ownerLabel,
-          displayLabel: ownerLabel ?? subscription?.deviceName ?? "Web browser",
-          descriptorVersion: 0,
-          descriptor,
-          assurance: "authenticated-session",
-          proofs: [],
-          createdAt,
-          lastSeenAt,
-          descriptorUpdatedAt: lastSeenAt,
-          activeConnectionCount:
-            this.connectedBrowsers?.getTabCount(browserProfileId) ?? 0,
-          sessions: profileSessions.map(
-            ({
-              sessionId,
-              createdAt: sessionCreatedAt,
-              lastUsed,
-              lastConnectedAt,
-            }) => ({
-              sessionId,
-              createdAt: sessionCreatedAt,
-              lastUsed,
-              lastConnectedAt,
-            }),
-          ),
-          push: {
-            enabled: !!subscription,
-            ...(subscription ? { updatedAt: subscription.createdAt } : {}),
-          },
-          legacyBrowserProfileId: browserProfileId,
-        };
-      });
-  }
-
-  private legacyWebClientId(browserProfileId: string): string {
-    return `${LEGACY_WEB_CLIENT_PREFIX}${Buffer.from(browserProfileId).toString("base64url")}`;
-  }
-
-  private legacyClientSnapshot(
-    client: SecurityClientSummary,
-  ): SecurityEventClientSnapshot {
-    const descriptor = client.descriptor;
-    return {
-      kind: "legacy-web",
-      reportedLabel: client.reportedLabel,
-      ownerLabel: client.ownerLabel,
-      deviceClass: descriptor.deviceClass,
-      manufacturer:
-        "manufacturer" in descriptor ? descriptor.manufacturer : undefined,
-      model: "model" in descriptor ? descriptor.model : undefined,
-      appName: descriptor.appName,
-      appVersion: descriptor.appVersion ?? "unknown",
-      origin: "origin" in descriptor ? descriptor.origin : undefined,
-    };
-  }
-
-  private earliestTimestamp(values: Array<string | undefined>): string {
-    return this.extremeTimestamp(values, "earliest");
-  }
-
-  private latestTimestamp(values: Array<string | undefined>): string {
-    return this.extremeTimestamp(values, "latest");
-  }
-
-  private extremeTimestamp(
-    values: Array<string | undefined>,
-    direction: "earliest" | "latest",
-  ): string {
-    const valid = values.filter(
-      (value): value is string => !!value && !Number.isNaN(Date.parse(value)),
-    );
-    if (valid.length === 0) return this.nowIso();
-    return valid.sort((a, b) =>
-      direction === "earliest" ? a.localeCompare(b) : b.localeCompare(a),
-    )[0]!;
+    return legacyWebClients({
+      browserProfileService: this.browserProfileService,
+      connectedBrowsers: this.connectedBrowsers,
+      pushService: this.pushService,
+      remoteSessionService: this.remoteSessionService,
+      state: this.state,
+      nowIso: () => this.nowIso(),
+    });
   }
 
   private nowIso(): string {
