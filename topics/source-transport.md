@@ -705,7 +705,7 @@ document**, never as a side effect of a move.
 | # | Behavior | Mechanism today | Pinned by |
 |---|----------|-----------------|-----------|
 | 1 | Wake ping/pong: tab-visible sends ping, 2s pong timeout forces reconnect; suppressed during critical ops | `ConnectionManager._handleBecameVisible` | `ConnectionManager.test.ts` |
-| 2 | Data refresh fires in parallel with the wake health check, not behind it | `visibilityRestored` event before ping resolution; bus refresh events | `ConnectionManager.integration.test.ts` |
+| 2 | Data refresh fires in parallel with the wake health check, not behind it | `visibilityRestored` event before ping resolution; bus refresh events | `ConnectionManager.test.ts` |
 | 3 | Stale detection: 45s without events (heartbeat-gated), 10s check cadence | `_checkStale` | `ConnectionManager.test.ts` |
 | 4 | Backoff: 1s base, ×2 per attempt, 0.3 jitter, 30s cap, 10 attempts, then `disconnected` + `reconnectFailed` | `_scheduleReconnect` | `ConnectionManager.test.ts` |
 | 5 | Non-retryable errors terminal: close 4001/4003, subscription 4xx, terminal relay causes | `isNonRetryableError` | connection type tests |

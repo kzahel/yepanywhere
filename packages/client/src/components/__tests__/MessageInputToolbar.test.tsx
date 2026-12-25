@@ -65,6 +65,8 @@ const toolbarT = ((key: string, params?: Record<string, string>) => {
     newSessionThinkingOff: "Thinking: off",
     newSessionThinkingOn: `Thinking: on (${params?.level ?? ""})`,
     toolbarThinkingTitle: `${params?.current ?? ""}. Click to choose; right-click or long-press to toggle off/on. Applies next turn.`,
+    appearanceToolbarHide: "Hide",
+    toolbarAttachFiles: "Attach files",
     toolbarKeyboardShortcutsAria: "Session keyboard shortcuts",
     toolbarQueueLabel: "Queue message",
     toolbarQueueTooltip: "Queue for the next regular delivery\nCtrl+Enter",
@@ -395,6 +397,32 @@ describe("MessageInputToolbarView", () => {
     expect(
       container.querySelector("[data-composer-liveness-status]"),
     ).toBeNull();
+  });
+
+  it("retains Hide in the attachment share menu on right-click", () => {
+    const onHideControl = vi.fn();
+    render(
+      <MessageInputToolbarView
+        t={toolbarT}
+        visibility={{ ...toolbarVisibility, attachments: true }}
+        attachmentControl={{
+          canAttach: true,
+          attachmentCount: 0,
+          onAttachClick: vi.fn(),
+        }}
+        shortcutsControl={shortcutsControl}
+        actionsControl={{}}
+        onHideControl={onHideControl}
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: /Attach files/ }));
+
+    expect(
+      screen.getByRole("menu", { name: "Share to session" }).textContent,
+    ).toContain("Attach files");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide" }));
+    expect(onHideControl).toHaveBeenCalledWith("attachments");
   });
 
   it("keeps the project queue toolbar action hidden by visibility", () => {

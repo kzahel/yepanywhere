@@ -791,6 +791,10 @@ describe("compileTranscriptProjection", () => {
         linked_command: "watch x",
       });
       expect(merged.toolResult?.content).toContain("[I]: step=2700");
+      expect(merged.sourceMessages.map((message) => message.id)).toEqual([
+        "msg-poll-use",
+        "msg-poll-result",
+      ]);
     }
   });
 
@@ -1613,6 +1617,7 @@ describe("compileTranscriptProjection", () => {
         "# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nfoo\n</INSTRUCTIONS>",
         "<environment_context>\n  <cwd>/repo</cwd>\n</environment_context>",
       ],
+      sourceMessages: [{ id: "msg-setup-1" }, { id: "msg-setup-2" }],
     });
     expect(items[1]).toMatchObject({
       type: "user_prompt",
