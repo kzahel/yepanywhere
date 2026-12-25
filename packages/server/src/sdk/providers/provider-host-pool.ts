@@ -6,7 +6,7 @@ import { warnOfHostWithoutAdmissionTiers } from "./provider-host-features.js";
 import type {
   HostedProviderRuntimeInfo,
   ProviderHostSessionTurnRequest,
-} from "./provider-runtime-host.js";
+} from "./provider-host-types.js";
 
 export const MAX_CONCURRENT_PROVIDER_HOSTS = 2;
 const HOST_REQUEST_TIMEOUT_MS = 15_000;

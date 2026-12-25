@@ -2,7 +2,7 @@ import type {
   PermissionMode,
   SessionSandboxEnforcement,
 } from "@yep-anywhere/shared";
-import type { ApiReadPort } from "../../core-api/service.js";
+import type { ApiReadPort } from "../../core-api/read-port.js";
 import type { AgentApiHttpForward } from "../../agent-api/http-forwarding.js";
 import type {
   CanUseTool,

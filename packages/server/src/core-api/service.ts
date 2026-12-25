@@ -1,7 +1,6 @@
 import { SessionMetadataRequests } from "./session-metadata-requests.js";
 import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
 import { switchRouterAccountRequest } from "./router-account-switch-contracts.js";
-import type { ApiHttpRequest } from "./http-contracts.js";
 import { backingStoreSchema, type ApiBackingStore } from "./backing-store.js";
 import { respondRequest, controlRequest } from "./session-control-contracts.js";
 import {
@@ -15,8 +14,10 @@ import {
 import { type ApiProviderUsage, usageQueryFields } from "./provider-usage.js";
 import { relatedQuery } from "./relationship-graph-contracts.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
+import type { ApiReadInput } from "./read-port.js";
 import { receiptFollowQuery } from "./receipt-follow.js";
-import { followSession, sessionFollowQuery } from "./session-follow.js";
+import { followSession } from "./session-follow.js";
+import { sessionFollowQuery } from "./session-follow-contracts.js";
 import {
   attachmentUploadBody,
   attachmentUploadOffset,
@@ -126,6 +127,7 @@ export interface CoreApiSources {
   subscribeSession?(sessionId: string, onChange: () => void): () => void;
   hiddenProjects?(username: string): Promise<ReadonlySet<string>>;
 }
+export type { ApiReadPort } from "./read-port.js";
 export { CoreApiError } from "./errors.js";
 import { CoreApiError } from "./errors.js";
 
@@ -153,37 +155,7 @@ export class CoreApi {
   async read(
     operation: Operation,
     caller: ApiPrincipal,
-    input: {
-      serverId?: string;
-      projectId?: string;
-      sessionId?: string;
-      receiptId?: string;
-      pendingRequestId?: string;
-      inputId?: string;
-      scheduleId?: string;
-      http?: ApiHttpRequest;
-      unknownRoute?: boolean;
-      body?: unknown;
-      query?: PageQuery &
-        ConversationFollowQuery & {
-          operation?: string;
-          offset?: string;
-          provider?: string;
-          routing?: string;
-          includeRelated?: string;
-          relatedLimit?: string;
-          relatedCursor?: string;
-          relatedDirection?: string;
-          relatedType?: string;
-        };
-      signal?: AbortSignal;
-      /** Established by a trusted launch authenticator, never a request field. */
-      launch?: ApiLaunchContext;
-      /** Independent owner proof from the host, never a public request field. */
-      ownerAuthenticated?: true;
-      /** Internal scheduled-command policy, checked again at native admission. */
-      authorizeCommand?: (projectId: string) => void;
-    } = {},
+    input: ApiReadInput = {},
   ): Promise<unknown> {
     if (input.unknownRoute)
       throw new CoreApiError("not_found", "Unknown v0 resource", 404);
@@ -1455,8 +1427,3 @@ export class CoreApi {
     };
   }
 }
-
-/** Transport-neutral controller port; adapters validate operation result schemas. */
-export type ApiReadPort = (
-  ...args: Parameters<CoreApi["read"]>
-) => Promise<unknown>;

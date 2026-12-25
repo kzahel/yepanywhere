@@ -1,28 +1,13 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import type { Process } from "../supervisor/Process.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import type { ProcessEvent } from "../supervisor/types.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
-import { followQuery } from "./conversation.js";
 import { CoreApiError } from "./errors.js";
+import type { SessionFollowQuery } from "./session-follow-contracts.js";
 
 /** Matches conversation/follow's initial acquisition limit (<= 8s total request). */
 export const SESSION_FOLLOW_INITIAL_DEADLINE_MS = 4000;
-
-export const sessionFollowQuery = z
-  .object({
-    after: z
-      .string()
-      .regex(/^s1\.[a-f0-9]{64}$/)
-      .optional()
-      .describe(
-        "Opaque cursor returned by this same server and session follow response. Changed or foreign cursors return current full session detail.",
-      ),
-    waitMs: followQuery.shape.waitMs,
-  })
-  .strict();
-export type SessionFollowQuery = z.infer<typeof sessionFollowQuery>;
 
 export interface SessionFollowResponse<T> {
   cursor: string;
@@ -74,7 +59,7 @@ function sessionFollowCursor(
  * transcripts or holding a process viewer retention ref.
  */
 export function createSessionStateSubscriber(deps: {
-  supervisor?: Pick<Supervisor, "getProcessForSession">;
+  supervisor?: SessionProcessLookup;
   eventBus?: Pick<EventBus, "subscribe">;
 }): (sessionId: string, onChange: () => void) => () => void {
   return (sessionId, onChange) => {

@@ -329,7 +329,7 @@ export interface StartSessionOptions {
     peerGrantId?: string;
   };
   /** Controller-owned catalog dispatcher, removed at the worker boundary. */
-  onAgentApiRead?: import("../../core-api/service.js").ApiReadPort;
+  onAgentApiRead?: import("../../core-api/read-port.js").ApiReadPort;
   /**
    * Worker-owned opaque v0 forwarder to the attached controller; undefined
    * while that controller only accepts legacy catalog reads.

@@ -8,6 +8,22 @@ export type SessionRouterAccountTarget = {
   accountId: string;
 } | null;
 
+/** Why a session cannot move to the requested router account. */
+export class SessionRouterSwitchError extends Error {
+  constructor(
+    readonly code:
+      | "session_not_found"
+      | "invalid_provider"
+      | "separate_stores"
+      | "session_reconnecting"
+      | "unsupported",
+    readonly status: 404 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** The Web UI route preserves its existing body compatibility. */
 export function parseLegacyRouterAccountTarget(
   body: {

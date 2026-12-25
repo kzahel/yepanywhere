@@ -1,7 +1,7 @@
 import { SUPERUSER } from "../auth/principal.js";
 import type { ApiLaunchContext } from "../core-api/contracts.js";
 import { CoreApiError } from "../core-api/errors.js";
-import type { ApiReadPort } from "../core-api/service.js";
+import type { ApiReadPort } from "../core-api/read-port.js";
 import {
   AGENT_CATALOG_MAX_BYTES,
   agentApiHttpRequest,

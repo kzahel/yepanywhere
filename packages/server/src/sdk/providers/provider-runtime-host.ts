@@ -11,12 +11,7 @@ import { getLogger } from "../../logging/logger.js";
 import { getModuleEnv, harvestYaModuleEnv } from "../../yaModuleEnv.js";
 import { setProviderHostDegraded } from "./provider-host-status.js";
 import { nativeSessionFamily } from "@yep-anywhere/shared";
-import type {
-  PermissionMode,
-  ThinkingConfig,
-  EffortLevel,
-  ImagePreparationProfile,
-} from "@yep-anywhere/shared";
+import type { PermissionMode } from "@yep-anywhere/shared";
 import { HostedMessageQueue } from "./hosted-message-queue.js";
 import { HostedNativeOwnerSync } from "./hosted-native-owner.js";
 import {
@@ -28,7 +23,6 @@ import type {
   ProviderRetentionSnapshot,
   SDKMessage,
   ToolApprovalResult,
-  UserMessage,
 } from "../types.js";
 import {
   launchAgentEnvironment,
@@ -37,12 +31,16 @@ import {
 import type {
   AgentSession,
   ProviderName,
-  ProviderSessionOptions,
   ProviderSessionOptionsUpdateResult,
   StartSessionOptions,
 } from "./types.js";
 import { resolveProviderSessionOptions } from "./types.js";
-import type { ProviderRuntimeSnapshot } from "./index.js";
+import type {
+  HostedProviderReattachSpec,
+  HostedProviderRuntimeInfo,
+  ProviderHostSessionTurnRequest,
+  ProviderRuntimeSnapshot,
+} from "./provider-host-types.js";
 import {
   parseCreationRuntimeEvidence,
   sameCreationRuntimeIdentity,
@@ -77,6 +75,10 @@ import {
 } from "./provider-host-pool.js";
 import { registerProviderHosts } from "./provider-host-rollover.js";
 export { closeProviderRuntimeHostRegistration } from "./provider-host-pool.js";
+export type {
+  HostedProviderRuntimeInfo,
+  ProviderHostSessionTurnRequest,
+} from "./provider-host-types.js";
 
 const HOST_REQUEST_TIMEOUT_MS = 15_000;
 const WORKER_RPC_TIMEOUT_MS = 30_000;
@@ -84,122 +86,6 @@ const HOST_PROTOCOL_VERSION = 3;
 const WORKER_PROTOCOL_VERSION = 1;
 // Keep launch routing pinned beyond the host's 30-second attach deadline.
 const RUNTIME_OWNER_LOSS_GRACE_MS = 31_000;
-
-interface WorkerCapabilities {
-  retentionReadReconciles?: boolean;
-  queueHold?: boolean;
-  consumerIdle?: boolean;
-  steerConsumptionReported?: boolean;
-  agentApi?: boolean;
-  peerAgentApi?: boolean;
-  publishAgentSelfSelection?: boolean;
-  publishAgentSessionViews?: boolean;
-  probeLiveness: boolean;
-  getProviderActivity: boolean;
-  getProviderRetention: boolean;
-  refreshPromptCache: boolean;
-  publishAgentctlSessionId: boolean;
-  steer: boolean;
-  steerUsesMessageQueue?: boolean;
-  appendConversationContext?: boolean;
-  instructionRestoration?: boolean;
-  setMaxThinkingTokens: boolean;
-  setEffort: boolean;
-  effortUpdatesActiveTurn?: boolean;
-  setServiceTier?: boolean;
-  setSessionOptions: boolean;
-  interrupt: boolean;
-  supportedModels: boolean;
-  supportedCommands: boolean;
-  /** Absent from hosts started before the context breakdown existed. */
-  getContextBreakdown?: boolean;
-  setModel: boolean;
-  runProviderCommand: boolean;
-}
-
-interface WorkerMetadata {
-  creation?: CreationRuntimeEvidence;
-  binding?: BoundRuntimeIdentity;
-  sessionId?: string;
-  queueDepth: number;
-  providerActivity?: ProviderActivitySnapshot;
-  providerRetention?: ProviderRetentionSnapshot;
-  capabilities: WorkerCapabilities;
-}
-
-interface HostedProviderReattachSpec {
-  /** Public binding identity only; credentials remain on the private launch channel. */
-  routerBindingId?: string;
-  permissionMode?: PermissionMode;
-  model?: string;
-  serviceTier?: string;
-  thinking?: ThinkingConfig;
-  effort?: EffortLevel;
-  clientName?: string;
-  sandboxLevel?: StartSessionOptions["sessionSandboxOptions"] extends infer T
-    ? T extends { level: infer L }
-      ? L
-      : never
-    : never;
-  sandboxNetworkFirewall?: boolean;
-  sandboxStateKey?: string;
-  /**
-   * Configured model endpoint the worker was launched against. Kept here so a
-   * replacement server still knows it after a reload; a host that predates the
-   * field returns no value, and usage falls back to resolving the model.
-   */
-  gatewayServiceId?: string;
-}
-
-export interface HostedProviderRuntimeInfo {
-  hostId?: string;
-  hostRole?: "active" | "draining";
-  binding?: BoundRuntimeIdentity;
-  creation?: CreationRuntimeEvidence;
-  workerProtocolVersion?: number;
-  hostProtocolVersion: number;
-  runtimeId: string;
-  sessionId?: string;
-  harness: string;
-  providerSessionId?: string;
-  yaSessionId?: string;
-  providerName: ProviderName;
-  projectPath: string;
-  socketPath: string;
-  pid: number;
-  processGroupId: number;
-  providerProcessGroupIds: number[];
-  state: "starting" | "attached" | "detached" | "closing";
-  attachedServerGeneration?: string;
-  startedAt: string;
-  unviewedSince?: string;
-  lifecycleCapabilities?: { viewerPresence?: boolean };
-  detachedAt?: string;
-  reattach: HostedProviderReattachSpec;
-  worker: WorkerMetadata;
-  /** Preparation profile for files delivered to this session; inventory only. */
-  imagePreparationProfile?: ImagePreparationProfile;
-  acceptsSessionTurns: boolean;
-}
-
-interface ProviderHostTurnTarget {
-  harness: string;
-  providerSessionId: string;
-  yaSessionId?: string;
-}
-
-export interface ProviderHostSessionTurnRequest {
-  submissionId: string;
-  target: ProviderHostTurnTarget;
-  message: Pick<UserMessage, "text" | "mode" | "metadata">;
-  /** Omission is normalized to every provider-owned generation option off. */
-  sessionOptions?: ProviderSessionOptions;
-  timeoutMs?: number;
-  /** Queue behind active work instead of refusing a busy runtime. */
-  eventual?: boolean;
-  /** Never revive an inactive target to accept the turn. */
-  liveOnly?: boolean;
-}
 
 export interface ProviderHostSessionTurnRecord {
   id?: string | number;

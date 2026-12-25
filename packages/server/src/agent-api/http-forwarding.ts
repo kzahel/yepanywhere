@@ -13,7 +13,7 @@ import {
   type ApiHttpRequest,
 } from "../core-api/http-contracts.js";
 import type { ApiPrincipal } from "../core-api/peer-policy.js";
-import type { ApiReadPort } from "../core-api/service.js";
+import type { ApiReadPort } from "../core-api/read-port.js";
 import {
   createV0Routes,
   V0_BODY_LIMIT,

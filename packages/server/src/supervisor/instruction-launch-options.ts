@@ -1,21 +1,33 @@
 import { dirname, join } from "node:path";
-import type { ProviderName, UrlProjectId } from "@yep-anywhere/shared";
+import type {
+  InstructionRestorationSettings,
+  ProviderName,
+  UrlProjectId,
+} from "@yep-anywhere/shared";
+import type { SessionMetadataService } from "../metadata/index.js";
 import type { StartSessionOptions } from "../sdk/providers/types.js";
+import type { SDKMessage } from "../sdk/types.js";
 import {
   type BootInstructionsLaunch,
   settledSessionBoot,
 } from "../sessions/session-boot-instructions.js";
-import type { SupervisorOptions } from "./Supervisor.js";
 import type { ModelSettings } from "./model-settings.js";
 
-/** The Supervisor options a launch's instruction settings read. */
-export type InstructionLaunchDeps = Pick<
-  SupervisorOptions,
-  | "getInstructionRestorationSettings"
-  | "readInstructionHistory"
-  | "sessionMetadataService"
-  | "sandboxStateRoot"
->;
+/** What a launch reads to settle its instruction settings. */
+export interface InstructionLaunchDeps {
+  getInstructionRestorationSettings?: () =>
+    | InstructionRestorationSettings
+    | undefined;
+  readInstructionHistory?: (
+    sessionId: string,
+    projectId: UrlProjectId,
+    provider: ProviderName,
+  ) => Promise<SDKMessage[]>;
+  /** Saved launch metadata, for a session's own boot instructions. */
+  sessionMetadataService?: Pick<SessionMetadataService, "getMetadata">;
+  /** Root for persistent project-private provider state. */
+  sandboxStateRoot?: string;
+}
 
 /**
  * Boot homes sit beside the sandbox state root; both are fixed children of

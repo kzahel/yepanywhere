@@ -12,11 +12,8 @@ import {
   type ApiLaunchContext,
   type Operation,
 } from "../core-api/contracts.js";
-import {
-  CoreApi,
-  CoreApiError,
-  type ApiReadPort,
-} from "../core-api/service.js";
+import type { ApiReadPort } from "../core-api/read-port.js";
+import { CoreApi, CoreApiError } from "../core-api/service.js";
 import { agentLeaseRevoked } from "./controller-protocol.js";
 import { createV0Routes, v0ErrorResponse } from "../routes/v0/index.js";
 import {

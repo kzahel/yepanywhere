@@ -14,7 +14,6 @@ import {
   type CodexCyberAccessProgram,
   type CodexPlanToolMode,
   type CodexReasoningSummary,
-  type GatewayService,
   type SubagentMaxDepth,
 } from "@yep-anywhere/shared";
 import {
@@ -23,6 +22,7 @@ import {
   startHostedProviderSession,
 } from "./provider-runtime-host.js";
 // Types
+import type { ProviderRuntimeSnapshot } from "./provider-host-types.js";
 import type { AgentProvider, ProviderName } from "./types.js";
 import { setMachineControlDefault } from "./machine-control.js";
 import { withInstructionRestoration } from "./instruction-restoration.js";
@@ -30,6 +30,7 @@ export type {
   AgentProvider,
   ProviderName,
 } from "./types.js";
+export type { ProviderRuntimeSnapshot } from "./provider-host-types.js";
 
 // Claude provider (uses @anthropic-ai/claude-agent-sdk)
 import { claudeProvider } from "./claude.js";
@@ -75,38 +76,6 @@ export interface ProviderRuntimeConfig {
   isClaudeOllamaVisible?: () => boolean;
   /** Cloneable process-scoped settings supplied to a provider worker. */
   getProviderRuntimeSnapshot?: () => ProviderRuntimeSnapshot;
-}
-
-export interface ProviderRuntimeSnapshot {
-  cliInstallationDataDir?: string;
-  cliInstallations?: import("@yep-anywhere/shared/provider-cli-installations").CliInstallationSelections;
-  steeringModes?: import("@yep-anywhere/shared").SteeringModeSettings;
-  codexCliPath?: string;
-  codexPlanToolMode?: CodexPlanToolMode;
-  codexCyberAccessProgram?: CodexCyberAccessProgram;
-  codexReasoningSummary?: CodexReasoningSummary;
-  /** Host MCP App views: declare the UI extension and serve view requests. */
-  mcpAppViews?: boolean;
-  claudeAdditionalModels?: readonly ClaudeAdditionalModelSelection[];
-  claudeGatewayUrl?: string;
-  claudeGatewayStartCommand?: string;
-  claudeGatewayDisableAgent?: boolean;
-  claudeGatewayDisablePlanMode?: boolean;
-  /** Configured model-serving endpoints; the legacy keys mirror the default. */
-  gatewayServices?: readonly GatewayService[];
-  defaultGatewayServiceId?: string;
-  /** Whether endpoints may be asked which thinking efforts they accept. */
-  gatewayServiceEffortDetection?: boolean;
-  subagentMaxDepth?: SubagentMaxDepth;
-  ollamaUrl?: string;
-  ollamaSystemPrompt?: string;
-  ollamaUseFullSystemPrompt?: boolean;
-  ambientXaiApiKey?: string;
-  grokBuildUseXaiApiKey?: boolean;
-  /** The operator's default advertisement of installed Machine Control. */
-  machineControlEnabled?: boolean;
-  /** Dedicated profile directory for AAR-routed Antigravity sessions. */
-  antigravityRoutedHomeDir?: string;
 }
 
 let isClaudeOllamaVisible = () => false;

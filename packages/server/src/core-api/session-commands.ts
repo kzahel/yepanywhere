@@ -7,6 +7,7 @@ import type { ApiProject, ApiLaunchContext, ApiSession } from "./contracts.js";
 import type {
   ApiReceipt,
   CreateSessionRequest,
+  InputReceiptPatch,
   InputRequest,
   ResumeSessionRequest,
   ApiCreator,
@@ -16,7 +17,6 @@ import type {
   ApiAttachmentUploads,
 } from "./attachment-uploads.js";
 import type { ApiPendingInput } from "./input-contracts.js";
-import type { InputReceiptPatch } from "./native-session-inputs.js";
 import type { ApiReceiptStore } from "./receipt-store.js";
 import type { AutomatedLaunchGuard } from "../supervisor/automated-launch-guard.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
@@ -26,8 +26,10 @@ import {
 } from "../supervisor/provider-launch-admission.js";
 import { CoreApiError } from "./errors.js";
 import type { SwitchRouterAccountRequest } from "./router-account-switch-contracts.js";
-import { SessionRouterSwitchError } from "../services/session-router-account-switch.js";
-import type { SessionRouterAccountTarget } from "../services/session-router-account-target.js";
+import {
+  SessionRouterSwitchError,
+  type SessionRouterAccountTarget,
+} from "../services/session-router-account-target.js";
 import {
   RouterSwitchShutdownFailed,
   RouterUnavailable,

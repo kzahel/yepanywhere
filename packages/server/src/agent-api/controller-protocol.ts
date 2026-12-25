@@ -1,7 +1,7 @@
 import { operations, type Operation } from "../core-api/contracts.js";
 import { httpReplySchema } from "../core-api/http-contracts.js";
 import { CoreApiError } from "../core-api/errors.js";
-import type { ApiReadPort } from "../core-api/service.js";
+import type { ApiReadPort } from "../core-api/read-port.js";
 import { httpRequestSchema } from "../core-api/http-contracts.js";
 import { launchContextSchema } from "../core-api/contracts.js";
 import { z } from "zod";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CoreApiError } from "../core-api/errors.js";
 import { httpReplySchema } from "../core-api/http-contracts.js";
-import type { ApiReadPort } from "../core-api/service.js";
+import type { ApiReadPort } from "../core-api/read-port.js";
 import {
   AGENT_CATALOG_TIMEOUT_MS,
   agentApiHttpRequest,

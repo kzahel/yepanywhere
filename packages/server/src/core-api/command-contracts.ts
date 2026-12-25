@@ -347,7 +347,7 @@ const inputProgressSchema = z.object({
       "Compact inputs only: the requested behavior after compaction. With continue, a model turn on the instructions follows compacted.",
     ),
 });
-export type InputProgress = z.infer<typeof inputProgressSchema>;
+type InputProgress = z.infer<typeof inputProgressSchema>;
 export type CreateSessionRequest = z.infer<typeof createSessionRequest>;
 const creatorSchema = z.object({
   serverId: z
@@ -433,6 +433,10 @@ export const receiptSchema = z.object({
   failure: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 export type ApiReceipt = z.infer<typeof receiptSchema>;
+/** Receipt changes the input owner reports; SessionCommands applies them. */
+export type InputReceiptPatch = Partial<
+  Pick<ApiReceipt, "delivery" | "completion" | "failure">
+> & { input?: Partial<InputProgress> };
 export const receiptBindingSchema = receiptSchema
   .pick({
     id: true,

@@ -1,30 +1,17 @@
-import type { SessionRouterAccountTarget } from "./session-router-account-target.js";
+import {
+  SessionRouterSwitchError,
+  type SessionRouterAccountTarget,
+} from "./session-router-account-target.js";
 import { hasHostedProviderRuntime } from "../sdk/providers/provider-runtime-host.js";
 import {
   ANTIGRAVITY_ROUTER_SWITCH_STORES,
   type AgentAuthRouter,
 } from "./AgentAuthRouter.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionSwitchSupervisorPort } from "../supervisor/session-process-lookup.js";
 
-export type SessionSwitchSupervisor = () => Pick<
-  Supervisor,
-  "getProcessForSession" | "abortSessionWithVerification"
->;
+export { SessionRouterSwitchError } from "./session-router-account-target.js";
 
-export class SessionRouterSwitchError extends Error {
-  constructor(
-    readonly code:
-      | "session_not_found"
-      | "invalid_provider"
-      | "separate_stores"
-      | "session_reconnecting"
-      | "unsupported",
-    readonly status: 404 | 409,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export type SessionSwitchSupervisor = () => SessionSwitchSupervisorPort;
 
 export function prepareSessionRouterAccountSwitch(
   router: AgentAuthRouter,

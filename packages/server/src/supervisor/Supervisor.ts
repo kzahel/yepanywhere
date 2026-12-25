@@ -9,7 +9,10 @@ import { validateRouterLaunchSelection } from "../services/router-launch-selecti
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
 import { recordTurnInterruption } from "../codex/turn-interruption.js";
 import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
-import { instructionLaunchOptions } from "./instruction-launch-options.js";
+import {
+  instructionLaunchOptions,
+  type InstructionLaunchDeps,
+} from "./instruction-launch-options.js";
 import { assertProviderSupported } from "../sdk/providers/unsupported-provider.js";
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
 import { assertClaudeCopyRoot, cloneClaudeSession } from "../sessions/fork.js";
@@ -234,6 +237,9 @@ import {
   encodeProjectId,
 } from "./types.js";
 import type { ModelSettings } from "./model-settings.js";
+import type { SessionCopyResult } from "./session-copy-types.js";
+
+export type { SessionCopyResult } from "./session-copy-types.js";
 
 export {
   SessionConfigurationConflictError,
@@ -432,7 +438,7 @@ export type RecoverSessionLaunchSettingsCallback = (
 /** Delays for initial title/messageCount reconciliation after session creation */
 const INITIAL_RECONCILE_DELAYS_MS = [1000, 3000] as const;
 
-export interface SupervisorOptions {
+export interface SupervisorOptions extends InstructionLaunchDeps {
   getLimitedUserInstructions?: (
     username: string,
   ) => import("@yep-anywhere/shared").ResolvedLimitedUserInstructions;
@@ -466,7 +472,7 @@ export interface SupervisorOptions {
         management?: boolean;
         peerAccess?: boolean;
         peerGrantId?: string;
-        read: import("../core-api/service.js").ApiReadPort;
+        read: import("../core-api/read-port.js").ApiReadPort;
       }
     | undefined;
   /** Callback invoked when a process observes a model's real context window. */
@@ -498,14 +504,6 @@ export interface SupervisorOptions {
   ) => PromptCacheKeepaliveSettings | undefined;
   /** Optional runtime-owned message action after compaction settles safely. */
   postCompactAction?: (process: Process) => UserMessage | undefined;
-  getInstructionRestorationSettings?: () =>
-    | import("@yep-anywhere/shared").InstructionRestorationSettings
-    | undefined;
-  readInstructionHistory?: (
-    sessionId: string,
-    projectId: UrlProjectId,
-    provider: ProviderName,
-  ) => Promise<SDKMessage[]>;
   /** Callback to read live cache-miss billing monitor settings. */
   getCacheMissBillingSettings?: () => CacheMissBillingSettings | undefined;
   /**
@@ -533,8 +531,6 @@ export interface SupervisorOptions {
   /** Tracks the last YA session to mutate each still-dirty project file. */
   dirtyFileEditorService?: DirtyFileEditorService;
   harnessRelationships?: HarnessRelationshipObserver;
-  /** Root for persistent project-private provider state. */
-  sandboxStateRoot?: string;
 }
 
 export type { SessionDoneResult };
@@ -588,14 +584,6 @@ export interface SessionCopyOptions {
   sandboxNetworkFirewall?: boolean;
   sandboxStateKey?: string;
 }
-export interface SessionCopyResult
-  extends Pick<ProviderForkResult, "gatewayRoute"> {
-  sessionId: string;
-  entries?: number;
-  sandboxStateKey?: string;
-  sessionSandbox?: Awaited<ReturnType<typeof prepareProviderSessionSandbox>>;
-  launchSettings: EffectiveSessionLaunchSettingsValue;
-}
 
 interface ManagedProviderLaunch {
   identity: ManagedProcessIdentity;
@@ -605,9 +593,7 @@ interface ManagedProviderLaunch {
 }
 
 export class Supervisor {
-  private readonly instructionOptions: Parameters<
-    typeof instructionLaunchOptions
-  >[0];
+  private readonly instructionOptions: InstructionLaunchDeps;
   private readonly instructionSessions = new Map<
     Process,
     import("../sdk/providers/types.js").AgentSession

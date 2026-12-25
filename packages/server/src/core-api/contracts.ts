@@ -11,7 +11,7 @@ import {
 } from "./selection-contracts.js";
 import { providerUsageSchema, usageQueryFields } from "./provider-usage.js";
 import { receiptFollowQuery, receiptFollowSchema } from "./receipt-follow.js";
-import { sessionFollowQuery } from "./session-follow.js";
+import { sessionFollowQuery } from "./session-follow-contracts.js";
 import { relatedQuery } from "./relationship-graph-contracts.js";
 import {
   createSessionRequest,

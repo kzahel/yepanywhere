@@ -20,7 +20,7 @@ import type {
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import { getLogger } from "../logging/logger.js";
 import type { EventBus } from "../watcher/EventBus.js";
 
@@ -41,7 +41,7 @@ export interface ClearloopRunner {
 }
 
 export interface ClearloopServiceOptions {
-  getSupervisor: () => Supervisor;
+  getSupervisor: () => SessionProcessLookup;
   sessionMetadataService: SessionMetadataService;
   eventBus?: EventBus;
   /** Current server-wide inactivity window, read at every boundary. */

@@ -5,7 +5,7 @@ import type {
 } from "@yep-anywhere/shared";
 import type { UserMessage } from "../sdk/types.js";
 import type { Process } from "../supervisor/Process.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import {
   compactionContinuationRefusal,
@@ -18,7 +18,7 @@ import {
 } from "../routes/session-queue-summaries.js";
 import type {
   ApiReceipt,
-  InputProgress,
+  InputReceiptPatch,
   InputRequest,
 } from "./command-contracts.js";
 import type { ApiPendingInput } from "./input-contracts.js";
@@ -28,13 +28,10 @@ import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { MAX_CALLER_ATTACHMENT_BYTES } from "./attachment-contracts.js";
 import { prepareInputAttachments } from "./input-attachments.js";
 
-/** Receipt changes the input owner reports; SessionCommands applies them. */
-export type InputReceiptPatch = Partial<
-  Pick<ApiReceipt, "delivery" | "completion" | "failure">
-> & { input?: Partial<InputProgress> };
+export type { InputReceiptPatch } from "./command-contracts.js";
 
 export interface NativeSessionInputDeps extends SessionQueueSummaryDeps {
-  supervisor: Pick<Supervisor, "getProcessForSession">;
+  supervisor: SessionProcessLookup;
   sessionQueuePersistenceService?: SessionQueuePersistenceService;
   attachmentStoragePolicy?: ProjectStoragePolicy;
 }

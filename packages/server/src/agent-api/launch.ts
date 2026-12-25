@@ -1,5 +1,5 @@
 import { SUPERUSER } from "../auth/principal.js";
-import type { ApiReadPort } from "../core-api/service.js";
+import type { ApiReadPort } from "../core-api/read-port.js";
 import {
   createAgentApiRuntime,
   type AgentApiController,

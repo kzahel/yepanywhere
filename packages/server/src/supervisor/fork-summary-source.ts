@@ -1,4 +1,4 @@
-import type { SessionCopyResult } from "./Supervisor.js";
+import type { SessionCopyResult } from "./session-copy-types.js";
 
 export function forkSummarySource(generator: SessionCopyResult) {
   const {
