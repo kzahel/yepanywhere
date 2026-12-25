@@ -19,8 +19,6 @@ import * as path from "node:path";
 import {
   type CacheMissBillingRecord,
   type NonHumanUserTurn,
-  type ProjectBossMembership,
-  type ProjectBossPending,
   type DurableRecapMessage,
   type DurableLocalCommandMessage,
   type DurableSyntheticDoneMessage,
@@ -31,14 +29,12 @@ import {
   type RecapMode,
   type SessionClearloopJob,
   type SessionCreationProvenance,
-  type SessionInboxVisibility,
   type SessionPendingRewind,
   type SessionRewindRecord,
   type SlashCommand,
   type TranscriptDisplayObject,
   type UrlProjectId,
   findGoalCommand,
-  normalizeRecapAfterSeconds,
   readGoalDetails,
   sanitizeSessionTitle,
 } from "@yep-anywhere/shared";
@@ -64,6 +60,11 @@ import type {
   ForkOrdinalClaim,
   SessionMetadata,
 } from "./session-metadata-types.js";
+import {
+  applySessionMetadataUpdates,
+  type SessionMetadataUpdates,
+} from "./session-metadata-updates.js";
+import { savedSessionMetadata } from "./session-metadata-saved-fields.js";
 import { withRequestedSessionModel } from "./session-model-metadata.js";
 
 export type { EffectiveSessionLaunchSettings } from "@yep-anywhere/shared";
@@ -1015,130 +1016,11 @@ export class SessionMetadataService {
   /** Update a session's metadata; a null `routerBinding` removes the pin. */
   async updateMetadata(
     sessionId: string,
-    updates: {
-      routerBinding?: SessionMetadata["routerBinding"] | null;
-      title?: string;
-      archived?: boolean;
-      starred?: boolean;
-      sidebarCategory?: string | null;
-      projectBoss?: ProjectBossMembership | null;
-      projectBossPending?: ProjectBossPending | null;
-      labels?: string[] | null;
-      inboxVisibility?: SessionInboxVisibility | null;
-      parentSessionId?: string | null;
-      parentSessionKind?: "btw-aside" | null;
-      forkedFromSessionId?: string | null;
-      forkLineageRootId?: string | null;
-      wakeTurnsEnabled?: boolean | null;
-      autoResumeDisabled?: boolean;
-      promptSuggestionMode?: PromptSuggestionMode | null;
-      recapAfterSeconds?: number | null;
-      recapMode?: RecapMode | null;
-      recapPausedUntilUserTurn?: boolean;
-      automationPausedUntilUserTurn?: boolean;
-      pendingSyntheticDone?: SessionMetadata["pendingSyntheticDone"] | null;
-    },
+    updates: SessionMetadataUpdates,
   ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => {
-      const result = { ...metadata };
-      if (updates.routerBinding !== undefined)
-        result.routerBinding = updates.routerBinding ?? undefined;
-
-      if (updates.title !== undefined) {
-        const trimmedTitle = sanitizeSessionTitle(updates.title);
-        result.customTitle = trimmedTitle || undefined;
-      }
-
-      if (updates.archived !== undefined) {
-        result.isArchived = updates.archived || undefined;
-      }
-
-      if (updates.starred !== undefined) {
-        result.isStarred = updates.starred || undefined;
-      }
-
-      if (updates.sidebarCategory !== undefined) {
-        result.sidebarCategory = updates.sidebarCategory || undefined;
-      }
-      const { labels, inboxVisibility, projectBoss, projectBossPending } =
-        updates;
-      if (projectBoss !== undefined)
-        result.projectBoss = projectBoss ?? undefined;
-      if (projectBossPending !== undefined)
-        result.projectBossPending = projectBossPending ?? undefined;
-      if (labels !== undefined) result.labels = labels ?? undefined;
-      if (inboxVisibility !== undefined)
-        result.inboxVisibility = inboxVisibility ?? undefined;
-
-      if (updates.parentSessionId !== undefined) {
-        result.parentSessionId = updates.parentSessionId?.trim() || undefined;
-        result.parentSessionKind = result.parentSessionId
-          ? (updates.parentSessionKind ?? "btw-aside")
-          : undefined;
-      } else if (updates.parentSessionKind !== undefined) {
-        result.parentSessionKind =
-          result.parentSessionId && updates.parentSessionKind === "btw-aside"
-            ? "btw-aside"
-            : undefined;
-      }
-
-      if (updates.forkedFromSessionId !== undefined) {
-        result.forkedFromSessionId =
-          updates.forkedFromSessionId?.trim() || undefined;
-      }
-
-      if (updates.forkLineageRootId !== undefined) {
-        const lineageRootId = updates.forkLineageRootId?.trim() || undefined;
-        // A session is never its own lineage root record: the root's count is
-        // found by the absence of this field.
-        result.forkLineageRootId =
-          lineageRootId === sessionId ? undefined : lineageRootId;
-      }
-
-      if (updates.wakeTurnsEnabled !== undefined) {
-        result.wakeTurnsEnabled = updates.wakeTurnsEnabled ?? undefined;
-      }
-
-      if (updates.autoResumeDisabled !== undefined) {
-        result.autoResumeDisabled = updates.autoResumeDisabled || undefined;
-      }
-
-      // null clears the preference (revert to default); "off"/"native" store
-      // as-is. "off" is a meaningful stored value — it must override the
-      // provider's native default on resume — so it is not collapsed away.
-      if (updates.promptSuggestionMode !== undefined) {
-        result.promptSuggestionMode = updates.promptSuggestionMode ?? undefined;
-      }
-
-      if (updates.recapAfterSeconds !== undefined) {
-        result.recapAfterSeconds =
-          updates.recapAfterSeconds === null
-            ? undefined
-            : normalizeRecapAfterSeconds(updates.recapAfterSeconds);
-      }
-
-      // null clears (revert to default); "off" is meaningful-stored — it must
-      // override the default on resume — so it is not collapsed away.
-      if (updates.recapMode !== undefined) {
-        result.recapMode = updates.recapMode ?? undefined;
-      }
-
-      if (updates.recapPausedUntilUserTurn !== undefined) {
-        result.recapPausedUntilUserTurn =
-          updates.recapPausedUntilUserTurn || undefined;
-      }
-
-      if (updates.automationPausedUntilUserTurn !== undefined) {
-        result.automationPausedUntilUserTurn =
-          updates.automationPausedUntilUserTurn || undefined;
-      }
-
-      if (updates.pendingSyntheticDone !== undefined) {
-        result.pendingSyntheticDone = updates.pendingSyntheticDone ?? undefined;
-      }
-
-      return result;
-    });
+    this.updateSessionMetadata(sessionId, (metadata) =>
+      applySessionMetadataUpdates(sessionId, metadata, updates),
+    );
     await this.save();
   }
 
@@ -1154,143 +1036,11 @@ export class SessionMetadataService {
     const updated = updater(existing);
     this.dirtySessionIds.add(resolvedSessionId);
 
-    // Remove undefined values and check if entry should be deleted
-    const cleaned: SessionMetadata = {};
-    if (updated.creationProvenance) {
-      cleaned.creationProvenance = updated.creationProvenance;
-    }
-    if (updated.createdByUser) cleaned.createdByUser = updated.createdByUser;
-    const apiClient = existing.apiClient ?? updated.apiClient;
-    if (apiClient) cleaned.apiClient = apiClient;
-    if (updated.labels?.length) cleaned.labels = updated.labels;
-    if (updated.inboxVisibility && updated.inboxVisibility !== "default")
-      cleaned.inboxVisibility = updated.inboxVisibility;
-    const boot = existing.bootInstructions ?? updated.bootInstructions;
-    if (boot) cleaned.bootInstructions = boot;
-    if (updated.nonHumanUserTurn) {
-      cleaned.nonHumanUserTurn = updated.nonHumanUserTurn;
-    }
-    if (updated.deliveredUserTurns?.length)
-      cleaned.deliveredUserTurns = updated.deliveredUserTurns;
-    if (updated.customTitle) cleaned.customTitle = updated.customTitle;
-    if (updated.isArchived) cleaned.isArchived = updated.isArchived;
-    if (updated.isStarred) cleaned.isStarred = updated.isStarred;
-    if (updated.sidebarCategory) {
-      cleaned.sidebarCategory = updated.sidebarCategory;
-    }
-    if (updated.projectBoss) cleaned.projectBoss = updated.projectBoss;
-    if (updated.projectBossPending)
-      cleaned.projectBossPending = updated.projectBossPending;
-    if (updated.parentSessionId)
-      cleaned.parentSessionId = updated.parentSessionId;
-    if (updated.parentSessionId && updated.parentSessionKind) {
-      cleaned.parentSessionKind = updated.parentSessionKind;
-    }
-    if (updated.forkedFromSessionId) {
-      cleaned.forkedFromSessionId = updated.forkedFromSessionId;
-    }
-    if (updated.forksCreated) {
-      cleaned.forksCreated = updated.forksCreated;
-    }
-    if (updated.forkLineageRootId) {
-      cleaned.forkLineageRootId = updated.forkLineageRootId;
-    }
-    if (updated.transcriptDisplayObjects?.length) {
-      cleaned.transcriptDisplayObjects = updated.transcriptDisplayObjects;
-    }
-    if (updated.recapMessages?.length) {
-      cleaned.recapMessages = updated.recapMessages;
-    }
-    if (updated.localCommandMessages?.length) {
-      cleaned.localCommandMessages = updated.localCommandMessages;
-    }
-    if (updated.interruptSources)
-      cleaned.interruptSources = updated.interruptSources;
-    if (updated.rewindRecords?.length) {
-      cleaned.rewindRecords = updated.rewindRecords;
-    }
-    if (updated.pendingRewind) {
-      cleaned.pendingRewind = updated.pendingRewind;
-    }
-    if (updated.clearloop) {
-      cleaned.clearloop = updated.clearloop;
-    }
-    if (updated.goalCommand) {
-      cleaned.goalCommand = updated.goalCommand;
-    }
-    if (updated.codexGoalCommand) {
-      cleaned.codexGoalCommand = updated.codexGoalCommand;
-    }
-    if (updated.syntheticDoneMessages?.length) {
-      cleaned.syntheticDoneMessages = updated.syntheticDoneMessages;
-    }
-    if (updated.pendingSyntheticDone) {
-      cleaned.pendingSyntheticDone = updated.pendingSyntheticDone;
-    }
-    if (updated.requestedModel) cleaned.requestedModel = updated.requestedModel;
-    if (updated.requestedEffort)
-      cleaned.requestedEffort = updated.requestedEffort;
-    if (updated.effectiveLaunchSettings) {
-      cleaned.effectiveLaunchSettings = updated.effectiveLaunchSettings;
-    }
-    if (updated.provider) cleaned.provider = updated.provider;
-    if (updated.routerBinding) cleaned.routerBinding = updated.routerBinding;
-    if (updated.executor) cleaned.executor = updated.executor;
-    if (updated.initialPrompt) cleaned.initialPrompt = updated.initialPrompt;
-    if (updated.wakeTurnsEnabled !== undefined) {
-      cleaned.wakeTurnsEnabled = updated.wakeTurnsEnabled;
-    }
-    if (updated.autoResumeDisabled) {
-      cleaned.autoResumeDisabled = updated.autoResumeDisabled;
-    }
-    if (updated.promptSuggestionMode) {
-      cleaned.promptSuggestionMode = updated.promptSuggestionMode;
-    }
-    if (updated.recapAfterSeconds !== undefined) {
-      cleaned.recapAfterSeconds = updated.recapAfterSeconds;
-    }
-    if (updated.recapMode) {
-      cleaned.recapMode = updated.recapMode;
-    }
-    if (updated.recapPausedUntilUserTurn) {
-      cleaned.recapPausedUntilUserTurn = updated.recapPausedUntilUserTurn;
-    }
-    if (updated.automationPausedUntilUserTurn) {
-      cleaned.automationPausedUntilUserTurn =
-        updated.automationPausedUntilUserTurn;
-    }
-    if (updated.sandboxLevel) {
-      cleaned.sandboxLevel = updated.sandboxLevel;
-    }
-    if (
-      existing.sandboxEverConfined === true ||
-      updated.sandboxEverConfined === true
-    )
-      cleaned.sandboxEverConfined = true;
-    else if (updated.sandboxEverConfined === false)
-      cleaned.sandboxEverConfined = false;
-    if (updated.sandboxNetworkFirewall !== undefined) {
-      cleaned.sandboxNetworkFirewall = updated.sandboxNetworkFirewall;
-    }
-    if (updated.sandboxStateKey) {
-      cleaned.sandboxStateKey = updated.sandboxStateKey;
-    }
-    if (updated.sandboxProjectPath) {
-      cleaned.sandboxProjectPath = updated.sandboxProjectPath;
-    }
-    if (updated.workingProjectId) {
-      cleaned.workingProjectId = updated.workingProjectId;
-    }
-    if (updated.transcriptProjectId) {
-      cleaned.transcriptProjectId = updated.transcriptProjectId;
-    }
-
-    if (Object.keys(cleaned).length === 0) {
-      // Remove the entry entirely if empty
-      this.workingSet.set(resolvedSessionId, undefined);
-    } else {
-      this.workingSet.set(resolvedSessionId, cleaned);
-    }
+    const saved = savedSessionMetadata(existing, updated);
+    this.workingSet.set(
+      resolvedSessionId,
+      Object.keys(saved).length === 0 ? undefined : saved,
+    );
     this.rows.pendingChanged(resolvedSessionId);
   }
 
