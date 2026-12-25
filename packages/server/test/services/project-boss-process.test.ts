@@ -219,7 +219,7 @@ it("tells of additions again when their note is lost unread", async () => {
   const sent: string[] = [];
   boss.subscribe((event) => {
     if (event.type === "message" && event.message.tempId)
-      sent.push(event.message.tempId);
+      sent.push(String(event.message.tempId));
   });
   await bosses.addMember("another", project);
   await quiet(20_000);

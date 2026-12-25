@@ -948,6 +948,15 @@ it("keeps the ending before a turn that goes on, and nothing read or let go", as
   lose("boss", unread);
   expect(send("boss", "next")).toBe("next");
 
+  // An ending that goes on does not take an earlier one, on its way, with it.
+  turn("b");
+  const onItsWay = prepare("boss", "next");
+  await quiet(10_000);
+  turn("b");
+  activity("b", "in-turn");
+  lose("boss", onItsWay);
+  expect(send("boss", "next")).toContain("ended a turn");
+
   // A stopping server lets go of a session that still works.
   activity("b", "in-turn");
   bosses.dispose();

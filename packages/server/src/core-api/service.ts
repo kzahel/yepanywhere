@@ -489,10 +489,9 @@ export class CoreApi {
         (caller.kind === "peer" && peerProject(caller, projectId)),
       session: async (sessionId) =>
         sessionSchema.parse(
-          await this.read("session", caller, {
+          await this.lookUpSession(caller, {
             serverId: input.serverId,
             sessionId,
-            launch: input.launch,
             signal: input.signal,
           }),
         ),
@@ -718,14 +717,7 @@ export class CoreApi {
         400,
       );
     const readSession = async () =>
-      sessionDetailSchema.parse(
-        await this.read("session", caller, {
-          ...input,
-          query: undefined,
-          http: undefined,
-          launch: undefined,
-        }),
-      );
+      sessionDetailSchema.parse(await this.lookUpSession(caller, input));
     return followSession(
       this.serverId,
       readSession,
@@ -993,18 +985,25 @@ export class CoreApi {
     });
   }
 
+  /**
+   * A session some other operation needs. Without the caller's launch it does
+   * not count as the caller having read that session, which it is not shown.
+   */
+  private lookUpSession(caller: ApiPrincipal, input: ApiReadInput) {
+    return this.read("session", caller, {
+      ...input,
+      query: undefined,
+      http: undefined,
+      launch: undefined,
+    });
+  }
+
   private async readReadySession(
     caller: ApiPrincipal,
     input: NonNullable<Parameters<CoreApi["read"]>[2]>,
   ) {
     const session = sessionDetailSchema.parse(
-      await this.read("session", caller, {
-        ...input,
-        query: undefined,
-        http: undefined,
-        // The caller is not shown this read, so it does not count as its own.
-        launch: undefined,
-      }),
+      await this.lookUpSession(caller, input),
     );
     if (
       session.state === "launching" &&
@@ -1048,7 +1047,7 @@ export class CoreApi {
       return;
     const sessionId = receipt.sessionId;
     try {
-      await this.read("session", caller, {
+      await this.lookUpSession(caller, {
         serverId: this.serverId,
         sessionId,
         signal,

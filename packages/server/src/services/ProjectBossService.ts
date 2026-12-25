@@ -657,7 +657,9 @@ export class ProjectBossService {
       ...pending,
       sent: sent && {
         ...sent,
-        reports: withoutReport(sent.reports, sessionId),
+        reports: sent.reports?.filter(
+          (entry) => entry.sessionId !== sessionId || entry.at < after,
+        ),
       },
       reports: [...withoutReport(reports, sessionId), ...kept],
     });

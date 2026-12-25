@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PendingAsk } from "./project-boss-asks.js";
 
 /** After a message was lost or refused, how long before YA sends another. */
-export const WAKE_RETRY_MS = 10 * 60_000;
+const WAKE_RETRY_MS = 10 * 60_000;
 /** Lets what happens together go in one message, also when told at once. */
 const SETTLE_MS = 5_000;
 const MINUTE_MS = 60_000;

@@ -27,7 +27,7 @@ const oneLine = (text: string) =>
   text.replace(/\s+/g, " ").trim().slice(0, MAX_ASK_TEXT);
 
 /** What a request asks, short enough for a list. */
-export function describeAsk(request: InputRequest): string {
+function describeAsk(request: InputRequest): string {
   const input = request.toolInput as Record<string, unknown> | undefined;
   if (request.type !== "tool-approval") {
     const questions = Array.isArray(input?.questions)
