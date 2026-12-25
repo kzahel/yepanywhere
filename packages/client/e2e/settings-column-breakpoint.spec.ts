@@ -38,4 +38,19 @@ test("typing continues in the same field across the settings column breakpoint",
           .breakpointProbe === true,
     ),
   ).toBe(true);
+
+  // The detail content stays centered, but the margin to its right must
+  // belong to the same scrollport. The category rail scrolls independently.
+  await page.setViewportSize({ width: 1780, height: 600 });
+  const panel = page.locator("[data-settings-content-panel]");
+  await panel.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  const railTop = await rail.evaluate((element) => element.scrollTop);
+  await page.mouse.move(1755, 300);
+  await page.mouse.wheel(0, 320);
+  await expect
+    .poll(() => panel.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0);
+  expect(await rail.evaluate((element) => element.scrollTop)).toBe(railTop);
 });

@@ -602,7 +602,11 @@ export function SettingsLayout() {
       />
       <main
         ref={useTwoColumnSettings ? undefined : setSettingsScrollContainerRef}
-        className={pageStyles.pageScrollContainer}
+        className={
+          useTwoColumnSettings
+            ? `${pageStyles.pageScrollContainer} ${layoutStyles.wideScroll}`
+            : pageStyles.pageScrollContainer
+        }
         data-page-scroll-container
       >
         <div

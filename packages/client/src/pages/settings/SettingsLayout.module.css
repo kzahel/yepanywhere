@@ -44,20 +44,26 @@
 .categoryListShell {
   padding-inline: 0.25rem;
 }
+/* The columns own scrolling. A gutter on their parent would put a dead
+   strip between the detail scrollbar and the window edge. */
+.wideScroll {
+  scrollbar-gutter: auto;
+}
+
 .twoColumn {
   display: grid;
-  grid-template-columns: max-content minmax(0, var(--content-max-width));
+  /* Center the rail and readable content, then let the scrollport span
+     the right margin too. */
+  grid-template-columns:
+    minmax(1rem, 1fr) max-content
+    minmax(0, var(--content-max-width)) minmax(1rem, 1fr);
   /* One row that fills the page, so each column scrolls on its own: choosing
      a category resets the detail pane without moving the category list. */
   grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-4);
   height: 100%;
   min-height: 0;
-  width: fit-content;
-  max-width: 100%;
-  padding: 1rem 1rem 0;
+  padding-top: 1rem;
   box-sizing: border-box;
-  margin: 0 auto;
 }
 .categoryNav,
 .contentPanel {
@@ -67,6 +73,8 @@
   padding: 2px 2px 1rem;
 }
 .categoryNav {
+  grid-column: 2;
+  margin-inline-end: var(--space-4);
   max-width: 18rem;
 }
 /* The rail sizes to its categories' max-content, and none are listed until
@@ -94,8 +102,12 @@
 }
 
 .contentPanel {
+  grid-column: 3 / -1;
   min-width: 0;
-  max-width: var(--content-max-width);
+  padding-inline-end: calc(1rem + 2px);
+}
+.contentPanel > * {
+  max-width: calc(var(--content-max-width) - 4px);
 }
 .twoColumn [data-settings-category-chevron] {
   display: none;
