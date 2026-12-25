@@ -50,6 +50,8 @@ export interface ProjectBossPending {
   joined?: string[];
   left?: string[];
   reports?: ProjectBossReport[];
+  /** Latest explicit finish or reopening per worker, independent of turn reports. */
+  usageChanges?: { sessionId: string; since: number; done: boolean }[];
   /** What a message already carries that the provider has not read yet. */
   sent?: Omit<ProjectBossPending, "sent" | "told">;
   /** Not owed, but known: the boss is told again what differs from this. */
@@ -139,6 +141,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Say in one line which session took a request. After that, report only results, decisions and blockers.
 - Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.
+- [YA-DONE] reports task or step completion. The worker stays available. A session marked Done has been put away. Stop polling it unless the user asks or it reopens.
 - Also read how each session's latest messages end: Yep Anywhere does not report an informal question, a conditional offer ("if you want, I can …") or a session that paused itself for another one.
 
 Sessions under you:
@@ -164,6 +167,8 @@ export interface ProjectBossEntry {
 }
 
 export interface ProjectBossMember {
+  /** Explicitly finished until the next deliberate prompt. */
+  done?: true;
   /** The boss's project. */
   projectId: UrlProjectId;
   sessionId: string;

@@ -15,6 +15,7 @@ import {
 } from "../../src/agent-api/command-instructions.js";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import type { UserMessage } from "../../src/sdk/types.js";
+import { disableSessionAutoResume } from "../../src/supervisor/session-boundary-stop.js";
 import {
   JOINED_QUIET_MS,
   ProjectBossService,
@@ -43,6 +44,8 @@ let queued: Set<string>;
 let reach: AgentApiReach;
 let bosses: ProjectBossService;
 let requests: Record<string, InputRequest>;
+let cacheExpiry: number | undefined;
+let bossState: string | undefined;
 
 const projectOf = (sessionId: string) =>
   sessionId.startsWith("lib-") ? other : project;
@@ -66,7 +69,9 @@ function connect(): ProjectBossService {
             conversation: `/data/${id}.md`,
           },
     refreshConversations: (ids) => refreshed.push(...ids),
-    liveState: (id) => (id === "live" ? "working" : undefined),
+    liveState: (id) =>
+      id === "live" ? "working" : id === "boss" ? bossState : undefined,
+    promptCacheExpiresAt: () => cacheExpiry,
     pendingRequest: (id) => requests[id],
     busy: (id) => busy.has(id),
     queued: (_sessionId, tempId) => queued.has(tempId),
@@ -116,6 +121,8 @@ beforeEach(async () => {
   settings = { enabled: true };
   created = {};
   requests = {};
+  cacheExpiry = undefined;
+  bossState = undefined;
   delivered = [];
   cancelled = [];
   busy = new Set();
@@ -746,6 +753,103 @@ const readWake = (index = 0) => {
   return splitProjectBossNote(send("boss", message.text, message));
 };
 
+it("reports explicit Terminate and /done independently of process and turn endings", async () => {
+  await bossOfTwo();
+  const doneIds = async () =>
+    (await bosses.roster()).members
+      .filter((row) => row.done)
+      .map((row) => row.sessionId);
+  turn("a");
+  bosses.observe({
+    type: "process-terminated",
+    sessionId: "a",
+    projectId: project,
+    processId: "p-a",
+    provider: "claude",
+    reason: "idle timeout",
+    timestamp: "",
+  });
+  expect(await doneIds()).toEqual([]);
+  await disableSessionAutoResume({ sessionMetadataService: metadata }, "a");
+  await metadata.recordSyntheticDone("b", {
+    uuid: "done",
+    id: "done",
+    type: "user",
+    message: { role: "user", content: "/done" },
+    isSynthetic: true,
+    yaSyntheticSource: "done",
+    timestamp: new Date().toISOString(),
+    content: "/done",
+  });
+  expect(await doneIds()).toEqual(["a", "b"]);
+  bosses.dispose();
+  bosses = connect();
+  const note = splitProjectBossNote(send("boss", "next")).note;
+  expect(note?.match(/Session marked Done/g)).toHaveLength(2);
+  expect(note).toContain("Stop polling");
+  await metadata.updateMetadata("a", { automationPausedUntilUserTurn: false });
+  activity("a", "in-turn");
+  expect(await doneIds()).toEqual(["b"]);
+  expect(metadata.getMetadata("a")?.autoResumeDisabled).toBe(true);
+  expect(send("boss", "next")).toContain("Reopened by a new prompt");
+  expect(send("boss", "again")).toBe("again");
+});
+
+it("flushes pending news once before expiry, rechecking a cache refresh", async () => {
+  await bossOfTwo();
+  bossState = "idle";
+  cacheExpiry = Date.now() + 5 * MINUTE;
+  await disableSessionAutoResume({ sessionMetadataService: metadata }, "a");
+  await quiet(269_999);
+  cacheExpiry += MINUTE;
+  await quiet(60_000);
+  expect(delivered).toHaveLength(0);
+  await quiet(1);
+  expect(readWake().note).toContain("Session marked Done");
+  await quiet(35 * MINUTE);
+  expect(delivered).toHaveLength(1);
+});
+
+it("settles inside the lead window and waits for the ordinary deadline if already cold", async () => {
+  await bossOfTwo();
+  bossState = "idle";
+  cacheExpiry = Date.now() + 20_000;
+  turn("a");
+  await quiet(4999);
+  expect(delivered).toHaveLength(0);
+  await quiet(1);
+  expect(readWake().note).toContain("ended a turn");
+  cacheExpiry = Date.now() + 3000;
+  turn("b");
+  await quiet(30 * MINUTE - 1);
+  expect(delivered).toHaveLength(1);
+  await quiet(1);
+  expect(readWake(1).note).toContain("T-b");
+});
+
+it("skips a shelf when busy, absent, disabled or news was consumed", async () => {
+  await bossOfTwo();
+  bossState = "idle";
+  cacheExpiry = Date.now() + MINUTE;
+  turn("a");
+  busy.add("boss");
+  await quiet(30_000);
+  busy.delete("boss");
+  bossState = undefined;
+  bosses.settingsChanged();
+  await quiet(6000);
+  bossState = "idle";
+  settings.newsAfterMinutes = null;
+  bosses.settingsChanged();
+  await quiet(6000);
+  expect(delivered).toHaveLength(0);
+  expect(send("boss", "manual")).toContain("ended a turn");
+  settings.newsAfterMinutes = 30;
+  bosses.settingsChanged();
+  await quiet(31 * MINUTE);
+  expect(delivered).toHaveLength(0);
+});
+
 it("tells the boss of an ask once the user has had time to answer it", async () => {
   await bossOfTwo();
   activity("a", "in-turn");
@@ -1246,6 +1350,8 @@ it("wakes the boss on async asks after newsAfterMinutes without resetting the de
 
 it("wakes the boss at 5s on [YA-DONE scope=all] with inline summary, while scope=step waits for newsAfterMinutes", async () => {
   await bossOfTwo();
+  bossState = "idle";
+  cacheExpiry = Date.now() + 5 * MINUTE;
   // scope=step stays on the 30-minute news wait.
   turn("a");
   bosses.observe({
@@ -1291,9 +1397,12 @@ it("wakes the boss at 5s on [YA-DONE scope=all] with inline summary, while scope
   expect(delivered).toHaveLength(1);
   const { note } = readWake();
   expect(note).toContain(
-    "done (all) just now — Migration verified and committed.",
+    "Task complete just now — Migration verified and committed.",
   );
-  expect(note).toContain("done (step)");
+  expect(note).toContain("Step complete");
+  expect((await bosses.roster()).members.some((member) => member.done)).toBe(
+    false,
+  );
   expect(note).toContain("Phase 1 parser ready.");
 });
 

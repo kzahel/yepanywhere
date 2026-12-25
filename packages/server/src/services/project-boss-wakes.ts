@@ -5,6 +5,7 @@ import type { PendingAsk } from "./project-boss-asks.js";
 const WAKE_RETRY_MS = 10 * 60_000;
 /** Lets what happens together go in one message, also when told at once. */
 const SETTLE_MS = 5_000;
+const CACHE_LEAD_MS = 30_000;
 const MINUTE_MS = 60_000;
 /** At rest this long, a boss has no message of the user's still to read. */
 const REST_MS = 1_000;
@@ -48,9 +49,25 @@ export class BossWakes {
     { tempId: string; lookAt?: number }
   >();
   private readonly notBefore = new Map<string, number>();
+  private readonly shelves = new Map<string, { expiry: number; at: number }>();
   private closed = false;
 
   constructor(private readonly deps: BossWakesDeps) {}
+
+  /** Preserve the settling deadline across schedule(), isDue() and admission. */
+  cacheDeadline(bossId: string, expiry: number | undefined): number[] {
+    const now = Date.now();
+    if (expiry === undefined || !(expiry > now)) {
+      this.shelves.delete(bossId);
+      return [];
+    }
+    let shelf = this.shelves.get(bossId);
+    if (shelf?.expiry !== expiry) {
+      shelf = { expiry, at: Math.max(now + SETTLE_MS, expiry - CACHE_LEAD_MS) };
+      this.shelves.set(bossId, shelf);
+    }
+    return shelf.at < expiry ? [shelf.at] : [];
+  }
 
   /** After any change in what a boss is owed or how long it may wait. */
   schedule(bossId: string): void {
@@ -114,6 +131,7 @@ export class BossWakes {
   carries(bossId: string, tempId: string | undefined): boolean {
     if (!tempId || this.posted.get(bossId)?.tempId !== tempId) return false;
     this.posted.delete(bossId);
+    this.shelves.delete(bossId);
     this.stopTimer(bossId);
     return true;
   }
@@ -149,6 +167,7 @@ export class BossWakes {
     for (const bossId of [...this.timers.keys(), ...this.posted.keys()])
       this.takeBack(bossId);
     this.notBefore.clear();
+    this.shelves.clear();
   }
 
   /** For good, when the server stops. */

@@ -181,6 +181,7 @@ export function createProjectBossService(
     },
     describe,
     refreshConversations: (ids) => deps.conversationFiles().refreshSoon(ids),
+    promptCacheExpiresAt: (id) => deps.supervisor().promptCacheExpiresAt(id),
     liveState(sessionId) {
       const process = deps.supervisor().getProcessForSession(sessionId);
       return process && !process.isTerminated

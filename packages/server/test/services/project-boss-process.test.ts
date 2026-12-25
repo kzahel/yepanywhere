@@ -26,6 +26,7 @@ const quiet = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 let dir: string;
 let metadata: SessionMetadataService;
+let expiry: number | undefined;
 let bosses: ProjectBossService;
 let boss: Process;
 let queue: MessageQueue;
@@ -44,6 +45,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   steered = [];
   running = true;
+  expiry = undefined;
   enabled = true;
   humanTurns = 0;
   provider = createControllableIterator();
@@ -70,6 +72,7 @@ beforeEach(async () => {
     } as never,
     supervisor: () =>
       ({
+        promptCacheExpiresAt: () => expiry,
         getProcessForSession: (id: string) =>
           running && id === "boss" ? boss : undefined,
         resumeSession: (
@@ -147,6 +150,21 @@ async function bossEndsTurn() {
   provider.push({ type: "result", session_id: "boss" } as SDKMessage);
   await quiet(0);
 }
+
+it("flushes one real news message before expiry without keeping an empty session warm", async () => {
+  expiry = Date.now() + 5 * MINUTE;
+  workerEndsTurn();
+  await bossEndsTurn();
+  await quiet(269_999);
+  expect(queue.depth).toBe(0);
+  await quiet(1);
+  expect(queue.depth).toBe(1);
+  expect(await read()).toContain("ended a turn");
+  expiry = Date.now() + 5 * MINUTE;
+  await bossEndsTurn();
+  await quiet(31 * MINUTE);
+  expect(queue.depth).toBe(0);
+});
 
 it("lets the user's queued message bring the news when the turn ends", async () => {
   workerEndsTurn();

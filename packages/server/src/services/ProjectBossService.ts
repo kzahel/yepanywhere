@@ -68,7 +68,10 @@ export interface BossSessionFacts {
 export interface ProjectBossServiceDeps {
   metadata: Pick<
     SessionMetadataService,
-    "getMetadata" | "updateMetadata" | "getProjectBossSessionIds"
+    | "getMetadata"
+    | "updateMetadata"
+    | "getProjectBossSessionIds"
+    | "onAutomationPauseChanged"
   >;
   settings(): ProjectBossSettings | undefined;
   eventBus?: Pick<EventBus, "emit">;
@@ -80,6 +83,7 @@ export interface ProjectBossServiceDeps {
   refreshConversations(sessionIds: readonly string[]): void;
   /** Live state in words, or undefined while the session has no process. */
   liveState(sessionId: string): string | undefined;
+  promptCacheExpiresAt?(sessionId: string): number | undefined;
   /** The approval or question its process waits on. */
   pendingRequest(sessionId: string): InputRequest | null | undefined;
   /** Its process works, or has input waiting to be read. */
@@ -159,7 +163,40 @@ export class ProjectBossService {
   private resuming?: NodeJS.Timeout;
   private lastRead = 0;
 
-  constructor(private readonly deps: ProjectBossServiceDeps) {}
+  private readonly unsubscribePause: () => void;
+
+  constructor(private readonly deps: ProjectBossServiceDeps) {
+    this.unsubscribePause = deps.metadata.onAutomationPauseChanged(
+      (id, done) => {
+        if (!this.enabled) return;
+        if (this.leads(id)) this.wakes.schedule(id);
+        const bossId = this.bossOf(id);
+        if (!bossId) return;
+        this.announce(id, deps.metadata.getMetadata(id)?.projectBoss ?? null);
+        const pending = this.pending(bossId);
+        if (pending.start === "first") return;
+        const changes = pending.usageChanges ?? [];
+        const since =
+          changes.find((change) => change.sessionId === id)?.since ??
+          Date.now();
+        void this.writePending(bossId, {
+          ...pending,
+          usageChanges: [
+            ...changes.filter((change) => change.sessionId !== id),
+            { sessionId: id, since, done },
+          ],
+        });
+        this.wakes.schedule(bossId);
+      },
+    );
+  }
+
+  private isDone(sessionId: string): boolean {
+    return (
+      this.deps.metadata.getMetadata(sessionId)
+        ?.automationPausedUntilUserTurn === true
+    );
+  }
 
   private get enabled(): boolean {
     return this.deps.settings()?.enabled === true;
@@ -277,6 +314,7 @@ export class ProjectBossService {
           sessionId,
           sessionProjectId: this.facts.get(sessionId)?.projectId,
           ...this.rosterTitle(sessionId),
+          ...(this.isDone(sessionId) && { done: true as const }),
           ...(this.isUntold(bosses.get(projectId), sessionId) && {
             pending: true as const,
           }),
@@ -496,6 +534,11 @@ export class ProjectBossService {
         joined: without(joined),
         left: without(left),
         reports: under ? reports : withoutReport(reports, sessionId),
+        usageChanges: under
+          ? rest.usageChanges
+          : rest.usageChanges?.filter(
+              (change) => change.sessionId !== sessionId,
+            ),
       }),
     ]);
     this.wakes.schedule(bossId);
@@ -517,11 +560,15 @@ export class ProjectBossService {
   /** When a boss is next to hear from YA without the user writing. */
   private dueAt(bossId: string): number | undefined {
     // Behind an unread note this is asked again once that one is settled.
-    if (!this.leads(bossId) || this.held.has(bossId)) return undefined;
-    const { start, joined, left, reports } = this.unsent(bossId);
+    if (!this.leads(bossId) || this.held.has(bossId)) {
+      this.wakes.cacheDeadline(bossId, undefined);
+      return undefined;
+    }
+    const { start, joined, left, reports, usageChanges } = this.unsent(bossId);
     const joinedDue =
       start || joined?.length ? this.joinedDue.get(bossId) : undefined;
     const due = joinedDue === undefined ? [] : [joinedDue];
+    let expiry: number | undefined;
     // One the user killed or marked done waits for the user's next message.
     if (
       start !== "first" &&
@@ -540,12 +587,19 @@ export class ProjectBossService {
       );
       due.push(
         ...asksDue(this.untoldAsks(bossId), askAfterMinutes),
+        ...untoldDones.flatMap((done) =>
+          done.scope === "all" ? dueAfter(done.since, doneAfterMinutes) : [],
+        ),
+      );
+      const news = [
         ...asksDue(this.untoldAsks(bossId, "asyncAsk"), newsAfterMinutes),
         ...untoldDones.flatMap((done) =>
-          dueAfter(
-            done.since,
-            done.scope === "all" ? doneAfterMinutes : newsAfterMinutes,
-          ),
+          done.scope === "step" ? dueAfter(done.since, newsAfterMinutes) : [],
+        ),
+        ...(usageChanges ?? []).flatMap(({ sessionId, since }) =>
+          this.bossOf(sessionId) === bossId
+            ? dueAfter(since, newsAfterMinutes)
+            : [],
         ),
         ...(reports ?? []).flatMap(({ sessionId, since, outcome }) =>
           this.bossOf(sessionId) === bossId &&
@@ -553,11 +607,19 @@ export class ProjectBossService {
             ? dueAfter(since, newsAfterMinutes)
             : [],
         ),
-      );
+      ];
       if (left?.length)
-        due.push(...dueAfter(this.lostSince(bossId), newsAfterMinutes));
+        news.push(...dueAfter(this.lostSince(bossId), newsAfterMinutes));
       else this.leftSince.delete(bossId);
+      due.push(...news);
+      if (
+        news.length &&
+        this.deps.liveState(bossId) === "idle" &&
+        !this.deps.busy(bossId)
+      )
+        expiry = this.deps.promptCacheExpiresAt?.(bossId);
     }
+    due.push(...this.wakes.cacheDeadline(bossId, expiry));
     return due.length ? Math.min(...due) : undefined;
   }
 
@@ -569,11 +631,12 @@ export class ProjectBossService {
   }
 
   private wakeText(bossId: string): string {
-    const { start, joined, left, reports } = this.unsent(bossId);
+    const { start, joined, left, reports, usageChanges } = this.unsent(bossId);
     if (start === "first") return PROJECT_BOSS_START_TEXT;
     return joined?.length &&
       !left?.length &&
       !reports?.length &&
+      !usageChanges?.length &&
       !this.untoldAsks(bossId).length &&
       !this.untoldAsks(bossId, "asyncAsk").length &&
       !this.untoldDones(bossId).length
@@ -749,6 +812,7 @@ export class ProjectBossService {
   /** The server stops; what is owed is stored. */
   dispose(): void {
     this.disposed = true;
+    this.unsubscribePause();
     clearTimeout(this.resuming);
     this.wakes.close();
   }
@@ -834,9 +898,14 @@ export class ProjectBossService {
           "PROJECT_BOSS: listed sessions could not be described",
         ),
       );
-    const { start, sent, reports } = this.pending(sessionId);
+    const { start, sent, reports, usageChanges } = this.pending(sessionId);
     if (!start && !sent?.start)
-      void this.writePending(sessionId, { start: "again", sent, reports });
+      void this.writePending(sessionId, {
+        start: "again",
+        sent,
+        reports,
+        usageChanges,
+      });
   }
 
   private pending(sessionId: string): ProjectBossPending {
@@ -872,10 +941,11 @@ export class ProjectBossService {
     const { sent, told: _told, ...owed } = this.pending(sessionId);
     if (!sent) return owed;
     const reports = mergeReports(sent.reports, owed.reports);
+    const usageChanges = mergeReports(sent.usageChanges, owed.usageChanges);
     if (this.isBoss(sessionId)) {
       const start =
         sent.start ?? (sent.ended && owed.start ? "again" : owed.start);
-      if (start) return { start, reports };
+      if (start) return { start, reports, usageChanges };
     } else if (sent.start === "first") {
       // Never told it was boss, so there is nothing to take back.
       return {};
@@ -895,6 +965,7 @@ export class ProjectBossService {
         ...without(owed.left, sent.joined),
       ],
       reports,
+      usageChanges,
     };
   }
 
@@ -1040,6 +1111,7 @@ export class ProjectBossService {
       asyncAsks,
       dones,
       pending.start === "first" ? [] : pending.reports,
+      pending.usageChanges,
     );
     if (boss && news) parts.push(this.prompt("news", project, news));
     return {
@@ -1091,6 +1163,7 @@ export class ProjectBossService {
     asyncAsks: readonly PendingAsk[],
     dones: readonly PendingDone[],
     reports: readonly ProjectBossReport[] = [],
+    usageChanges: ProjectBossPending["usageChanges"] = [],
   ): string {
     const members = new Set(this.membersOf(projectId));
     const waiting = new Set(asks.map(({ sessionId }) => sessionId));
@@ -1099,7 +1172,7 @@ export class ProjectBossService {
     );
     const doneBySession = new Map(dones.map((done) => [done.sessionId, done]));
     const formatDone = (done: PendingDone) =>
-      `done (${done.scope}) ${ago(done.since)} — ${done.summary}`;
+      `${done.scope === "all" ? "Task" : "Step"} complete ${ago(done.since)} — ${done.summary}`;
     const entries: Array<{ sessionId: string; event?: string }> = [
       ...asks.map(({ sessionId, text, since }) => ({
         sessionId,
@@ -1127,6 +1200,14 @@ export class ProjectBossService {
     }
     for (const sessionId of asking.keys())
       if (!listed.has(sessionId)) entries.push({ sessionId });
+    const changes = new Map(
+      usageChanges
+        .filter((change) => members.has(change.sessionId))
+        .map((change) => [change.sessionId, change.done]),
+    );
+    for (const sessionId of changes.keys())
+      if (!entries.some((entry) => entry.sessionId === sessionId))
+        entries.push({ sessionId });
     this.refreshCopies(entries.map(({ sessionId }) => sessionId));
     return entries
       .map(({ sessionId, event }) => {
@@ -1137,6 +1218,13 @@ export class ProjectBossService {
           : undefined;
         return [
           `${this.heading(sessionId)}${event ? `: ${event}` : ""}`,
+          ...(changes.has(sessionId)
+            ? [
+                changes.get(sessionId)
+                  ? "  Session marked Done. Stop polling unless the user asks or the session reopens."
+                  : "  Reopened by a new prompt.",
+              ]
+            : []),
           ...(waitingDone ? [`  ${waitingDone.text}`] : []),
           ...(asyncAsk ? [`  ${asyncAsk}`] : []),
           ...(conversation ? [`  conversation: ${conversation}`] : []),
@@ -1217,7 +1305,9 @@ export class ProjectBossService {
     const facts = [
       `session ${sessionId}`,
       this.providerOf(sessionId),
-      this.deps.liveState(sessionId) ?? "not running",
+      this.isDone(sessionId)
+        ? "Done"
+        : (this.deps.liveState(sessionId) ?? "not running"),
     ];
     return `- ${title} (${facts.filter(Boolean).join(", ")})`;
   }
@@ -1273,8 +1363,12 @@ export class ProjectBossService {
     };
     if (!pending[opposite]?.includes(sessionId))
       next[change] = [...(without(pending[change]) ?? []), sessionId];
-    if (change === "left")
+    if (change === "left") {
       next.reports = withoutReport(pending.reports, sessionId);
+      next.usageChanges = pending.usageChanges?.filter(
+        (item) => item.sessionId !== sessionId,
+      );
+    }
     const saved = this.writePending(bossId, next);
     this.wakes.schedule(bossId);
     await saved;
@@ -1350,10 +1444,10 @@ const withoutReport = (
 ) => reports.filter((report) => report.sessionId !== sessionId);
 
 /** Later endings replace earlier ones, but keep how long they are news. */
-function mergeReports(
-  earlier: readonly ProjectBossReport[] = [],
-  later: readonly ProjectBossReport[] = [],
-): ProjectBossReport[] {
+function mergeReports<T extends { sessionId: string; since: number }>(
+  earlier: readonly T[] = [],
+  later: readonly T[] = [],
+): T[] {
   return [
     ...earlier.filter(
       ({ sessionId }) =>

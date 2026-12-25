@@ -102,6 +102,8 @@ export async function disableSessionAutoResume(
   }
   await metadata.updateMetadata(sessionId, {
     autoResumeDisabled: true,
+    // A deliberate prompt ends Done without revoking the cold-start ban.
+    automationPausedUntilUserTurn: true,
   });
   return {
     heartbeatDisabled: false,

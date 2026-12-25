@@ -104,6 +104,18 @@ export function goalCommandOf(
 }
 
 export class SessionMetadataService {
+  private readonly pauseListeners = new Set<
+    (sessionId: string, paused: boolean) => void
+  >();
+
+  /** Includes both queued and immediately recorded synthetic boundaries. */
+  onAutomationPauseChanged(
+    listener: (sessionId: string, paused: boolean) => void,
+  ): () => void {
+    this.pauseListeners.add(listener);
+    return () => this.pauseListeners.delete(listener);
+  }
+
   private identityStore?: SessionIdentityStore;
   private creationStore?: SessionCreationStore;
   private relationshipWriter?: SessionRelationshipWriter;
@@ -1042,6 +1054,12 @@ export class SessionMetadataService {
       Object.keys(saved).length === 0 ? undefined : saved,
     );
     this.rows.pendingChanged(resolvedSessionId);
+    if (
+      !!existing.automationPausedUntilUserTurn !==
+      !!saved.automationPausedUntilUserTurn
+    )
+      for (const listener of this.pauseListeners)
+        listener(sessionId, !!saved.automationPausedUntilUserTurn);
   }
 
   /**
