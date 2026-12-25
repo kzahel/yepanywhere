@@ -484,7 +484,7 @@ heartbeat behavior.
 
 | Slice | Status | Target | Intent | Tripwires / Notes |
 |---|---|---|---|---|
-| 5.1 | Deferred | `Process.ts` pure helper extraction | Move static/pure helpers for message text, API retry status, permission pattern matching, and formatting when touched. | Move-only; no stream/replay/timer changes. Tripwire matrix: architecture-mandates row. |
+| 5.1 | Done 2026-12-25 | `Process.ts` pure helper extraction | Move message and failure classification, abort waits, permission pattern matching, delivery grouping, queue summaries and turn-text markers to domain modules. | `provider-message-classification.ts`, `provider-failure-classification.ts`, `provider-abort-verification.ts`, `tool-permission-rules.ts`, `deferred-delivery-groups.ts`, `deferred-queue-summary.ts`, `message-timestamp.ts`, plus `composeTimeAnchor.ts`, `deferredDeliverySettings.ts` and `provider-input.ts`. Pure functions; `this` reads became parameters. |
 | 5.1a | Done 2026-11-21 | Process mode tool decisions | Move standing-mode permission decisions and question prompts to `modeToolApproval.ts`. | Pure helpers and constants. Focused Process approval tests exercise the existing call sites. |
 | 5.2 | Deferred | `Process.ts` recap helper boundary | Consider extracting recap generation helpers if recap work resumes. | Preserve native recap waiters and pending recap flow. |
 | 5.3 | Deferred | `Process.ts` queue persistence helpers | Consider extracting patient/deferred queue persistence helpers only with queue-specific tests. | Idle sessions must not retain repeating work. |

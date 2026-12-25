@@ -73,3 +73,50 @@ export function resolveDeferredDeliverySettings(): DeferredDeliverySettings {
     turnTimestamps: published.turnTimestamps ?? config.turnTimestamps,
   };
 }
+
+/**
+ * Deferred (queued-while-busy) delivery behavior overrides (tests). Unset
+ * fields resolve from server settings then env config — both default off, so
+ * vanilla delivery promotes one verbatim deferred turn per delivery boundary
+ * (see topics/vanilla-defaults.md and supervisor/deferredDeliverySettings.ts).
+ */
+export interface DeferredDeliveryOptions {
+  /**
+   * Max seconds between consecutive compose times for deferred turns to join
+   * into one provider turn with `--------` separators. 0 = never join.
+   */
+  joinWindowSeconds?: number;
+  /** Prepend `(Ns ago)` / `(Ms later)` compose-time staleness anchors. */
+  composeAnchors?: boolean;
+  /** Absolute `[sent <ISO>]` markers on provider-bound user turns. */
+  turnTimestamps?: "off" | "before" | "after";
+}
+
+/**
+ * Deferred-delivery knobs, resolved per call (so live settings changes
+ * apply) from constructor overrides, then published server settings, then
+ * env config. Both default off: vanilla delivery is one verbatim deferred
+ * turn per delivery boundary (topics/vanilla-defaults.md).
+ */
+export function resolveDeferredDelivery(
+  overrides: DeferredDeliveryOptions | undefined,
+): DeferredDeliverySettings {
+  if (
+    overrides?.joinWindowSeconds !== undefined &&
+    overrides?.composeAnchors !== undefined &&
+    overrides?.turnTimestamps !== undefined
+  ) {
+    return {
+      joinWindowSeconds: overrides.joinWindowSeconds,
+      composeAnchors: overrides.composeAnchors,
+      turnTimestamps: overrides.turnTimestamps,
+    };
+  }
+  const resolved = resolveDeferredDeliverySettings();
+  return {
+    joinWindowSeconds:
+      overrides?.joinWindowSeconds ?? resolved.joinWindowSeconds,
+    composeAnchors: overrides?.composeAnchors ?? resolved.composeAnchors,
+    turnTimestamps: overrides?.turnTimestamps ?? resolved.turnTimestamps,
+  };
+}

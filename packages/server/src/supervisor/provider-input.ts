@@ -31,3 +31,18 @@ export function providerUserEchoContent(
     ? userMessageWithInlineImages(text, images)
     : text;
 }
+
+/**
+ * Single decision point for whether a queued user message is hidden from the
+ * transcript UI. Currently true only for YA-injected control commands — the
+ * `/compact` YA queues for compaction, which native auto-compaction shows no
+ * user turn for. This is deliberately NOT folded into `shouldEmitMessage`
+ * (which must stay an unconditional `return true` for provider-stream
+ * messages); it gates only the optimistic user echo at queue time. Routing
+ * every hide through this one predicate lets a future "show hidden" UI render
+ * these consistently (e.g. hyper-collapsed) instead of each call site
+ * suppressing ad hoc. See topics/injected-message-visibility.md.
+ */
+export function isHiddenInjectedMessage(message: UserMessage): boolean {
+  return message.metadata?.hidden === true;
+}

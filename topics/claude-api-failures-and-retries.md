@@ -265,7 +265,8 @@ The `api_retry` messages never reach the UI, for two stacked reasons:
   `stop_hook_summary`; zero `api_retry`. So they are live-stream-only and absent
   from any reload / catch-up / resume (all of which read the transcript).
 - **Dropped by the client even live.** The server forwards everything
-  (`shouldEmitMessage()` is hardcoded `true`, Process.ts:159), so the client
+  (`shouldEmitMessage()` in `provider-message-classification.ts` is
+  hardcoded `true`), so the client
   does receive `api_retry` on the live stream. But `messageProjection.ts`
   (`packages/shared/src/transcript/messageProjection.ts`) renders
   only an allowlist of `system` subtypes (`compact_boundary`, `turn_aborted`,

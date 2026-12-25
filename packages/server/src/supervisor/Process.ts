@@ -79,11 +79,40 @@ import type {
   PersistedSessionQueuedMessage,
   SessionQueuePersistenceService,
 } from "../services/SessionQueuePersistenceService.js";
-import { composeSeenNeedle, composeTimeAnchors } from "./composeTimeAnchor.js";
+import {
+  applyComposeAnchor,
+  applyTurnTimestamp,
+  composeSeenNeedle,
+} from "./composeTimeAnchor.js";
+import {
+  deferredComposeAnchors,
+  leadingJoinGroup,
+} from "./deferred-delivery-groups.js";
+import { summarizeDeferredEntry } from "./deferred-queue-summary.js";
+import { withMessageTimestamp } from "./message-timestamp.js";
+import {
+  PROCESS_ABORT_TIMEOUT_MS,
+  waitForLocalPidExit,
+  waitUntilAbortDeadline,
+} from "./provider-abort-verification.js";
+import {
+  describeClaudeSdkApiError,
+  isProcessTerminationError,
+  providerFailureNotice,
+} from "./provider-failure-classification.js";
+import {
+  type ClaudeSessionState,
+  getClaudeSessionStateChange,
+  getSdkMessageSubtype,
+  isProviderContentMessage,
+  isProviderWorkWakeMessage,
+  shouldEmitMessage,
+} from "./provider-message-classification.js";
+import { checkPermissionRules } from "./tool-permission-rules.js";
 import { applyModelAndEffort, ConfigurationHold } from "./configurationHold.js";
 import {
-  type DeferredDeliverySettings,
-  resolveDeferredDeliverySettings,
+  type DeferredDeliveryOptions,
+  resolveDeferredDelivery,
 } from "./deferredDeliverySettings.js";
 import {
   ProcessViewerLifecycle,
@@ -104,7 +133,6 @@ import type {
   ProviderRetentionRead,
   ProviderRetentionSnapshot,
   SDKMessage,
-  TimestampedSDKMessage,
   ToolApprovalResult,
   UserMessage,
 } from "../sdk/types.js";
@@ -143,9 +171,12 @@ import {
   getModeBasedToolApproval,
   isAskUserQuestionTool,
 } from "./modeToolApproval.js";
-import { providerInput, providerUserEchoContent } from "./provider-input.js";
+import {
+  isHiddenInjectedMessage,
+  providerInput,
+  providerUserEchoContent,
+} from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
-import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
 import { ReplayBuffer } from "./replay-buffer.js";
 import { SteerHandoff } from "./steer-handoff.js";
 import type {
@@ -159,7 +190,6 @@ import type {
 } from "./types.js";
 
 type Listener = (event: ProcessEvent) => void | Promise<void>;
-type ClaudeSessionState = "idle" | "running" | "requires_action";
 
 export type PendingYaCommand = {
   command: SessionQueuedYaCommand;
@@ -196,69 +226,8 @@ export interface RecapRequestResult {
   /** YA-owned message row to persist as a viewer-only overlay. */
   syntheticMessage?: DurableRecapMessage;
 }
-
-const PROCESS_ABORT_TIMEOUT_MS = 5_000;
-const PID_EXIT_POLL_INTERVAL_MS = 25;
 const MODEL_SWITCH_RETRY_INTERRUPT_PREAMBLE =
   "The previous provider request was interrupted because the model changed while the provider was retrying. Continue under the newly selected model.";
-
-function isLocalPidRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-      return false;
-    }
-    if ((error as NodeJS.ErrnoException).code === "EPERM") {
-      return true;
-    }
-    throw error;
-  }
-}
-
-async function waitForLocalPidExit(
-  pid: number,
-  timeoutMs: number,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (isLocalPidRunning(pid)) {
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      return false;
-    }
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, Math.min(PID_EXIT_POLL_INTERVAL_MS, remainingMs)),
-    );
-  }
-  return true;
-}
-
-async function waitUntilAbortDeadline<T>(
-  promise: Promise<T>,
-  deadline: number,
-  timeoutMessage: string,
-): Promise<T> {
-  const remainingMs = deadline - Date.now();
-  if (remainingMs <= 0) {
-    throw new Error(timeoutMessage);
-  }
-
-  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_resolve, reject) => {
-        timeoutHandle = setTimeout(
-          () => reject(new Error(timeoutMessage)),
-          remainingMs,
-        );
-      }),
-    ]);
-  } finally {
-    if (timeoutHandle) clearTimeout(timeoutHandle);
-  }
-}
 
 const PROMPT_CACHE_KEEPALIVE_RECHECK_MS = 30_000;
 const PROMPT_CACHE_KEEPALIVE_MIN_DELAY_MS = 1_000;
@@ -270,158 +239,12 @@ function parseIsoMs(value: string | null | undefined): number | null {
 }
 
 /**
- * IMPORTANT: Never filter out messages by type before emitting to SSE!
- *
- * Tool results are user-type messages containing tool_result content blocks.
- * If you filter out user messages, tool calls will appear stuck in "pending"
- * state until the page is refreshed (when JSONL is fetched from disk).
- *
- * The client-side mergeMessages handles deduplication by UUID, so duplicate
- * emissions are safe and expected (queueMessage emits user messages, and
- * the iterator also yields them).
- *
- * @returns true - always emit the message
- */
-export function shouldEmitMessage(_message: SDKMessage): boolean {
-  // Always emit. DO NOT add filtering here!
-  // See docstring above for why this is critical.
-  return true;
-}
-
-/**
- * Single decision point for whether a queued user message is hidden from the
- * transcript UI. Currently true only for YA-injected control commands — the
- * `/compact` YA queues for compaction, which native auto-compaction shows no
- * user turn for. This is deliberately NOT folded into `shouldEmitMessage`
- * (which must stay an unconditional `return true` for provider-stream
- * messages); it gates only the optimistic user echo at queue time. Routing
- * every hide through this one predicate lets a future "show hidden" UI render
- * these consistently (e.g. hyper-collapsed) instead of each call site
- * suppressing ad hoc. See topics/injected-message-visibility.md.
- */
-function isHiddenInjectedMessage(message: UserMessage): boolean {
-  return message.metadata?.hidden === true;
-}
-
-/** Control-plane updates are observable, but do not make a transcript unread. */
-function isProviderContentMessage(message: SDKMessage): boolean {
-  if (message.type === "system") {
-    switch (message.subtype) {
-      case "init":
-      case "commands_changed":
-      case "config_ack":
-      case "session_state_changed":
-      case "token_usage":
-        return false;
-    }
-  }
-  return true;
-}
-
-function getClaudeSessionStateChange(
-  message: SDKMessage,
-): ClaudeSessionState | null {
-  if (
-    message.type !== "system" ||
-    message.subtype !== "session_state_changed"
-  ) {
-    return null;
-  }
-  const state = message.state;
-  return state === "idle" || state === "running" || state === "requires_action"
-    ? state
-    : null;
-}
-
-function getSdkMessageSubtype(message: SDKMessage): string | undefined {
-  return typeof message.subtype === "string" ? message.subtype : undefined;
-}
-
-// Top-level SDK message types that represent real turn content. Each one is part
-// of a model/tool turn that is guaranteed to eventually reach a `result`, so
-// waking on them can never pin the process `in-turn` forever.
-const WAKE_WORK_MESSAGE_TYPES = new Set<string>([
-  "assistant",
-  "user",
-  "stream_event",
-]);
-
-// `system` message subtypes that represent live Claude-owned background work
-// which can wake the session later. Mirrors the task lifecycle tracked for
-// reap-retention in ClaudeProviderRetentionTracker.observeMessage.
-const WAKE_WORK_SYSTEM_SUBTYPES = new Set<string>([
-  "task_started",
-  "task_progress",
-  "task_updated",
-  "task_notification",
-]);
-
-/**
- * Decide whether a post-idle provider message should promote a coarse-idle owned
- * process back to `in-turn` (see promoteIdleForProviderWork and doc
- * tactical/015-claude-background-task-idle-reap.md).
- *
- * This is an allowlist (default-deny) on purpose. The original blacklist ("wake
- * on everything except result / session_state_changed / init") woke the process
- * on any message the SDK introduced that we did not model. That included
- * `prompt_suggestion` — a post-turn, predicted-next-prompt message that is never
- * followed by a `result` — so finished sessions got pinned as "thinking" forever
- * and were never idle-reaped. To add a wake trigger, name it here.
- *
- * Reap-safety is owned separately by ClaudeProviderRetentionTracker; this
- * predicate only governs the cosmetic `in-turn` activity flip. So an unmodeled
- * future message type degrades safely to "no wake" rather than "stuck", and a
- * genuine background task still shows as live via the retention overlay
- * (verified-waiting-provider) regardless of this flip.
- */
-function isProviderWorkWakeMessage(message: SDKMessage): boolean {
-  // Replayed history and native state notifications do not start a turn.
-  if (message.isReplay || message._passiveProviderUpdate) return false;
-  if (getClaudeSessionStateChange(message)) return false;
-  if (message.type === "system") {
-    const subtype = getSdkMessageSubtype(message);
-    return subtype !== undefined && WAKE_WORK_SYSTEM_SUBTYPES.has(subtype);
-  }
-  return WAKE_WORK_MESSAGE_TYPES.has(message.type);
-}
-
-function describeClaudeSdkApiError(message: SDKMessage): string {
-  const status = message.apiErrorStatus;
-  const statusText =
-    typeof status === "number" || typeof status === "string"
-      ? `status ${status}`
-      : "unknown status";
-  const detail = extractMessageText(message);
-  return detail
-    ? `Claude SDK API error (${statusText}): ${detail}`
-    : `Claude SDK API error (${statusText})`;
-}
-
-/**
  * Pending tool approval request.
  * The SDK's canUseTool callback creates this and waits for respondToInput.
  */
 interface PendingToolApproval {
   request: InputRequest;
   resolve: (result: ToolApprovalResult) => void;
-}
-
-/**
- * Deferred (queued-while-busy) delivery behavior overrides (tests). Unset
- * fields resolve from server settings then env config — both default off, so
- * vanilla delivery promotes one verbatim deferred turn per delivery boundary
- * (see topics/vanilla-defaults.md and supervisor/deferredDeliverySettings.ts).
- */
-export interface DeferredDeliveryOptions {
-  /**
-   * Max seconds between consecutive compose times for deferred turns to join
-   * into one provider turn with `--------` separators. 0 = never join.
-   */
-  joinWindowSeconds?: number;
-  /** Prepend `(Ns ago)` / `(Ms later)` compose-time staleness anchors. */
-  composeAnchors?: boolean;
-  /** Absolute `[sent <ISO>]` markers on provider-bound user turns. */
-  turnTimestamps?: "off" | "before" | "after";
 }
 
 /** Synchronous control-plane boundary; unconfirmed deltas do no store work. */
@@ -2464,16 +2287,7 @@ export class Process {
   private publishProviderFailureNotice(
     error: Error,
   ): Promise<DurableLocalCommandMessage> {
-    // A refused rewind also ends the process, but deliberately: the dropped
-    // range held content outside the declared turn, so the turns were kept.
-    const content = isResumeDropsTurnRefusalText(error.message)
-      ? "Claude refused the rewind and exited; the dropped turns were kept"
-      : "Provider process ended unexpectedly; this turn was not interrupted by you";
-    return this.publishLocalNotice({
-      content,
-      details: [error.message],
-      detailsOpen: true,
-    });
+    return this.publishLocalNotice(providerFailureNotice(error));
   }
 
   /**
@@ -2888,7 +2702,7 @@ export class Process {
     subtype: "away_summary",
     content: string,
   ): DurableRecapMessage {
-    const synthetic = this.withTimestamp<SDKMessage>({
+    const synthetic = withMessageTimestamp<SDKMessage>({
       type: "system",
       subtype,
       content,
@@ -3132,25 +2946,6 @@ export class Process {
   }
 
   /**
-   * Ensure every emitted/replayed message has a timestamp.
-   * Some providers (notably Codex stream messages) omit this field.
-   */
-  private withTimestamp<T extends SDKMessage>(
-    message: T,
-  ): TimestampedSDKMessage<T> {
-    if (
-      typeof message.timestamp === "string" &&
-      message.timestamp.trim().length > 0
-    ) {
-      return message as TimestampedSDKMessage<T>;
-    }
-    return {
-      ...message,
-      timestamp: new Date().toISOString(),
-    } as TimestampedSDKMessage<T>;
-  }
-
-  /**
    * Add initial user message to history without queuing to SDK.
    * Used for real SDK sessions where the initial message is passed directly
    * to the SDK but needs to be in history for SSE replay to late-joining clients.
@@ -3165,7 +2960,7 @@ export class Process {
     tempId?: string,
   ): void {
     this.recordApiInput(message, uuid);
-    const sdkMessage = this.withTimestamp({
+    const sdkMessage = withMessageTimestamp({
       type: "user",
       uuid,
       tempId,
@@ -3313,51 +3108,15 @@ export class Process {
     this.noteSettledFn?.(this._sessionId, heldNote.id, read);
   }
 
-  /**
-   * Prefix a delivered message with a compose-time context anchor (e.g.
-   * `(45s ago)`). Applied after slash-command expansion so a queued `/command`
-   * is still detected; the anchor rides ahead of the expanded provider text and
-   * the matching echo. No-op when `anchor` is absent — including always, by
-   * default, since anchors are opt-in (YEP_COMPOSE_ANCHORS=1).
-   */
-  private applyComposeAnchor(
-    message: UserMessage,
-    anchor?: string | null,
-  ): UserMessage {
-    if (!anchor) return message;
-    return { ...message, text: `${anchor}\n\n${message.text}` };
-  }
-
-  /**
-   * Absolute compose-time marker on provider-bound user turns
-   * (YEP_TURN_TIMESTAMPS=before|after; default off). Experimental: the
-   * model gets a wall-clock anchor in the same ISO-8601 format as the
-   * provider session jsonl; the client hides `[sent …]` in presentation.
-   * Applied after slash-command expansion (same placement invariant as
-   * applyComposeAnchor); "before" placement stays inside the compose
-   * anchor so a leading `(Ns ago)` still opens the delivered text.
-   */
-  private applyTurnTimestamp(message: UserMessage): UserMessage {
-    const placement = this.resolveDeferredDelivery().turnTimestamps;
-    if (placement === "off") return message;
-    const composedAt =
-      message.metadata?.serverReceivedAt ?? new Date().toISOString();
-    const marker = `[sent ${composedAt}]`;
-    return {
-      ...message,
-      text:
-        placement === "before"
-          ? `${marker}\n\n${message.text}`
-          : `${message.text}\n\n${marker}`,
-    };
-  }
-
   private prepareProviderMessage(
     message: UserMessage,
     composeAnchor?: string | null,
   ): UserMessage {
-    const prepared = this.applyComposeAnchor(
-      this.applyTurnTimestamp(this.expandEmulatedSlashCommand(message)),
+    const prepared = applyComposeAnchor(
+      applyTurnTimestamp(
+        this.expandEmulatedSlashCommand(message),
+        resolveDeferredDelivery(this.deferredDeliveryOverrides).turnTimestamps,
+      ),
       composeAnchor,
     );
     return {
@@ -3483,7 +3242,7 @@ export class Process {
       providerMessage.images,
     );
 
-    const sdkMessage = this.withTimestamp({
+    const sdkMessage = withMessageTimestamp({
       type: "user",
       uuid,
       tempId: providerMessage.tempId,
@@ -4081,57 +3840,9 @@ export class Process {
    * Get a summary of the live deferred queue for canonical server projection.
    */
   getDeferredQueueSummary(): SessionQueuedMessageSummary[] {
-    const deferred = this.deferredQueue.map((entry) => {
-      const attachmentCount =
-        (entry.message.attachments?.length ?? 0) +
-        (entry.message.images?.length ?? 0) +
-        (entry.message.documents?.length ?? 0);
-
-      return {
-        ...(entry.compact
-          ? {
-              operation: "compact" as const,
-              cancellable: this.queuedCompaction?.entry !== entry,
-              ...(entry.compact.state !== "pending"
-                ? {
-                    compactionGate: {
-                      state: entry.compact.state,
-                      ...(entry.compact.reason
-                        ? { reason: entry.compact.reason }
-                        : {}),
-                    },
-                  }
-                : {}),
-            }
-          : {}),
-        ...(entry.persistedQueueId
-          ? {
-              id: entry.persistedQueueId,
-              kind: "patient" as const,
-              status: "queued" as const,
-            }
-          : {}),
-        tempId: entry.message.tempId,
-        content: entry.message.text,
-        timestamp: entry.timestamp,
-        ...(entry.message.metadata ? { metadata: entry.message.metadata } : {}),
-        ...(entry.message.attachments?.length
-          ? { attachments: entry.message.attachments }
-          : {}),
-        ...(attachmentCount > 0 ? { attachmentCount } : {}),
-        ...(entry.compactionGate?.state === "compacting" ||
-        entry.compactionGate?.state === "failed"
-          ? {
-              compactionGate: {
-                state: entry.compactionGate.state,
-                ...(entry.compactionGate.reason
-                  ? { reason: entry.compactionGate.reason }
-                  : {}),
-              },
-            }
-          : {}),
-      };
-    });
+    const deferred = this.deferredQueue.map((entry) =>
+      summarizeDeferredEntry(entry, this.queuedCompaction?.entry !== entry),
+    );
     const yaCommands = this.pendingYaCommands.map((entry) => ({
       tempId: entry.tempId,
       content: entry.content,
@@ -4213,86 +3924,6 @@ export class Process {
   }
 
   /**
-   * Convert a simple glob pattern (with * wildcards) to a RegExp.
-   * Only supports * as wildcard (matches any characters).
-   */
-  private static globToRegex(glob: string): RegExp {
-    const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    const pattern = escaped.replace(/\*/g, ".*");
-    return new RegExp(`^${pattern}$`);
-  }
-
-  /**
-   * Check if a tool invocation matches a permission pattern like "Bash(curl *)".
-   * Returns true if the pattern matches the tool name and input.
-   */
-  private static matchesPermissionPattern(
-    pattern: string,
-    toolName: string,
-    input: unknown,
-  ): boolean {
-    // Parse "ToolName(glob)" pattern
-    const match = pattern.match(/^([\w.:-]+)\((.+)\)$/);
-    if (!match) return false;
-    const patternTool = match[1];
-    const glob = match[2];
-    if (!patternTool || !glob || patternTool !== toolName) return false;
-
-    // Extract the string to match against from the tool input
-    let commandStr = "";
-    if (toolName === "Bash") {
-      commandStr = (input as { command?: string })?.command ?? "";
-    } else {
-      // For non-Bash tools, match against JSON-stringified input
-      commandStr = typeof input === "string" ? input : JSON.stringify(input);
-    }
-
-    return Process.globToRegex(glob).test(commandStr);
-  }
-
-  /**
-   * Check permission rules (deny/allow patterns) against a tool invocation.
-   * Returns a ToolApprovalResult if a rule matches, or undefined to fall through.
-   * Evaluation order: deny first, then allow.
-   */
-  private checkPermissionRules(
-    toolName: string,
-    input: unknown,
-  ): ToolApprovalResult | undefined {
-    if (!this._permissions) return undefined;
-
-    // Check deny rules first
-    if (this._permissions.deny) {
-      for (const pattern of this._permissions.deny) {
-        if (Process.matchesPermissionPattern(pattern, toolName, input)) {
-          const command =
-            toolName === "Bash"
-              ? ((input as { command?: string })?.command ?? "")
-              : "";
-          getLogger().warn(
-            `[permissions] Denied ${toolName}: "${command}" matched deny pattern "${pattern}"`,
-          );
-          return {
-            behavior: "deny",
-            message: `Blocked by permission rule: ${pattern}`,
-          };
-        }
-      }
-    }
-
-    // Check allow rules
-    if (this._permissions.allow) {
-      for (const pattern of this._permissions.allow) {
-        if (Process.matchesPermissionPattern(pattern, toolName, input)) {
-          return { behavior: "allow" };
-        }
-      }
-    }
-
-    return undefined;
-  }
-
-  /**
    * Handle tool approval request from SDK's canUseTool callback.
    * This is called by the Supervisor when creating the session.
    * Behavior depends on current permission mode:
@@ -4328,7 +3959,11 @@ export class Process {
     // Always surface them so allow/deny rules cannot silently answer them.
     if (!isUserQuestion) {
       // Check permission rules (deny/allow patterns) before mode-based logic
-      const permissionResult = this.checkPermissionRules(toolName, input);
+      const permissionResult = checkPermissionRules(
+        this._permissions,
+        toolName,
+        input,
+      );
       if (permissionResult) {
         return permissionResult;
       }
@@ -4867,7 +4502,7 @@ export class Process {
           break;
         }
 
-        let message = this.withTimestamp(result.value);
+        let message = withMessageTimestamp(result.value);
         if (
           this.managedIdentity &&
           isClaudeSdkApiErrorMessage(this.provider, message)
@@ -5118,7 +4753,7 @@ export class Process {
 
       if (
         this.viewerLifecycle.hasUnverifiedProviderOwnership &&
-        this.isProcessTerminationError(err)
+        isProcessTerminationError(err)
       ) {
         return;
       }
@@ -5144,7 +4779,7 @@ export class Process {
         Boolean(this.managedIdentity) ||
         err instanceof NativeSessionBindingError;
       const providerTerminated =
-        verifyOwnership || this.isProcessTerminationError(err);
+        verifyOwnership || isProcessTerminationError(err);
       if (providerTerminated) this.transportFailed = true;
       if (verifyOwnership) {
         // Close replacement ownership before synchronous error listeners run.
@@ -5207,32 +4842,6 @@ export class Process {
         this._exitResolve = null;
       }
     }
-  }
-
-  /**
-   * Check if an error indicates the underlying Claude process was terminated.
-   */
-  private isProcessTerminationError(error: Error): boolean {
-    // SDK initialization may wrap a missing executable without preserving
-    // ENOENT in its outer message. Bound cause traversal also handles cycles.
-    let cause: unknown = error;
-    for (let depth = 0; depth < 4 && cause instanceof Error; depth++) {
-      const message = cause.message || "";
-      if (
-        message.includes("ProcessTransport is not ready") ||
-        message.includes("not ready for writing") ||
-        message.includes("process exited") ||
-        message.includes("SIGTERM") ||
-        message.includes("SIGKILL") ||
-        message.includes("Claude Code native binary not found") ||
-        message.includes("Claude Code executable not found") ||
-        // SDK wraps spawn errors; the executable spelling varies.
-        message.includes("ENOENT")
-      )
-        return true;
-      cause = cause.cause;
-    }
-    return false;
   }
 
   /**
@@ -5403,99 +5012,6 @@ export class Process {
   }
 
   /**
-   * Deferred-delivery knobs, resolved per call (so live settings changes
-   * apply) from constructor overrides, then published server settings, then
-   * env config. Both default off: vanilla delivery is one verbatim deferred
-   * turn per delivery boundary (topics/vanilla-defaults.md).
-   */
-  private resolveDeferredDelivery(): DeferredDeliverySettings {
-    const overrides = this.deferredDeliveryOverrides;
-    if (
-      overrides?.joinWindowSeconds !== undefined &&
-      overrides?.composeAnchors !== undefined &&
-      overrides?.turnTimestamps !== undefined
-    ) {
-      return {
-        joinWindowSeconds: overrides.joinWindowSeconds,
-        composeAnchors: overrides.composeAnchors,
-        turnTimestamps: overrides.turnTimestamps,
-      };
-    }
-    const resolved = resolveDeferredDeliverySettings();
-    return {
-      joinWindowSeconds:
-        overrides?.joinWindowSeconds ?? resolved.joinWindowSeconds,
-      composeAnchors: overrides?.composeAnchors ?? resolved.composeAnchors,
-      turnTimestamps: overrides?.turnTimestamps ?? resolved.turnTimestamps,
-    };
-  }
-
-  /**
-   * Leading run of entries whose consecutive compose times are within the
-   * join window. With the default window of 0 the group is always a single
-   * entry, so queued turns deliver one per boundary. A mode change always
-   * starts a new group; otherwise a large window approximates "always join".
-   */
-  private leadingJoinGroup(
-    entries: DeferredQueueEntry[],
-    joinWindowSeconds: number,
-  ): DeferredQueueEntry[] {
-    const group = [entries[0]!];
-    const windowMs = joinWindowSeconds * 1000;
-    // 0 means never join, even for sends composed in the same millisecond.
-    if (windowMs <= 0 || entries[0]!.message.metadata?.turnEffort) return group;
-    for (let i = 1; i < entries.length; i++) {
-      if (entries[i]!.message.metadata?.turnEffort) break;
-      if (entries[i]!.message.mode !== entries[0]!.message.mode) break;
-      const gapMs =
-        this.composedAtMsForEntry(entries[i]!) -
-        this.composedAtMsForEntry(entries[i - 1]!);
-      // NaN gaps (unparseable timestamps) compare false and end the group.
-      if (!(gapMs <= windowMs)) break;
-      group.push(entries[i]!);
-    }
-    return group;
-  }
-
-  /**
-   * Server-clock epoch ms a deferred message was composed/queued. Prefers the
-   * route-stamped `serverReceivedAt` and falls back to the queue-entry
-   * timestamp — both server clock, so the delta against delivery time (now) has
-   * no skew.
-   */
-  private composedAtMsForEntry(entry: DeferredQueueEntry): number {
-    const serverReceivedAt = entry.message.metadata?.serverReceivedAt;
-    const fromMetadata = serverReceivedAt ? Date.parse(serverReceivedAt) : NaN;
-    if (Number.isFinite(fromMetadata)) return fromMetadata;
-    return Date.parse(entry.timestamp);
-  }
-
-  /**
-   * Compose-time anchor string per deferred entry, computed at delivery (now).
-   * Parallel to `entries`; each element is the `(Ns ago)` / `(Ms later)` prefix
-   * or null when below threshold — or always null when anchors are off
-   * (the default; YEP_COMPOSE_ANCHORS=1 opts in). See
-   * topics/compose-time-context-anchors.md.
-   */
-  private deferredComposeAnchors(
-    entries: DeferredQueueEntry[],
-  ): (string | null)[] {
-    if (!this.resolveDeferredDelivery().composeAnchors) {
-      return entries.map(() => null);
-    }
-    // With absolute [sent …] stamps on every chunk, relative elapsed text
-    // is derivable and suppressed; only the had-seen needle survives.
-    const elapsedVisible =
-      this.resolveDeferredDelivery().turnTimestamps === "off";
-    return composeTimeAnchors(
-      entries.map((entry) => this.composedAtMsForEntry(entry)),
-      Date.now(),
-      entries.map((entry) => entry.lastSeenHead ?? null),
-      elapsedVisible,
-    );
-  }
-
-  /**
    * Promote deferred messages that may run after the completed turn.
    * Returns true when at least one message was accepted by the direct queue.
    *
@@ -5524,12 +5040,14 @@ export class Process {
       return false;
     }
 
-    const { joinWindowSeconds } = this.resolveDeferredDelivery();
+    const { joinWindowSeconds } = resolveDeferredDelivery(
+      this.deferredDeliveryOverrides,
+    );
     if (eligible[0]?.compact) return this.startQueuedCompaction(eligible[0]);
     const compactIndex = eligible.findIndex((entry) => entry.compact);
     const deliverable =
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
-    const joined = this.leadingJoinGroup(deliverable, joinWindowSeconds);
+    const joined = leadingJoinGroup(deliverable, joinWindowSeconds);
     const sends = leadingSends(deliverable);
     return this.deliverDeferredGroup(
       sends.length > joined.length ? sends : joined,
@@ -5552,7 +5070,10 @@ export class Process {
     group: DeferredQueueEntry[],
     options: { allowSteer?: boolean },
   ): boolean {
-    const anchors = this.deferredComposeAnchors(group);
+    const anchors = deferredComposeAnchors(
+      group,
+      resolveDeferredDelivery(this.deferredDeliveryOverrides),
+    );
     const providerMessages = group.map((entry, index) =>
       this.prepareProviderMessage(entry.message, anchors[index]),
     );
@@ -5863,14 +5384,16 @@ export class Process {
     // process back in-turn for this turn, and when it finishes the Supervisor
     // re-arms this check on the fresh idle boundary (observeProcessEvents). That
     // is what makes "fully done" + "never batch" pop one message at a time.
-    const { joinWindowSeconds } = this.resolveDeferredDelivery();
+    const { joinWindowSeconds } = resolveDeferredDelivery(
+      this.deferredDeliveryOverrides,
+    );
     if (eligible[0]?.compact)
       return {
         promoted: this.startQueuedCompaction(eligible[0]),
         nextPatienceMsRemaining,
       };
     const compactIndex = eligible.findIndex((entry) => entry.compact);
-    const group = this.leadingJoinGroup(
+    const group = leadingJoinGroup(
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
       joinWindowSeconds,
     );
@@ -5918,7 +5441,10 @@ export class Process {
             : "Effort modifiers require a new turn and remain queued",
       };
     }
-    const anchors = this.deferredComposeAnchors(group);
+    const anchors = deferredComposeAnchors(
+      group,
+      resolveDeferredDelivery(this.deferredDeliveryOverrides),
+    );
     const steerMessages = group.map((entry, index) =>
       this.prepareProviderMessage(
         toSteeredPatientMessage(entry.message),
@@ -5926,7 +5452,9 @@ export class Process {
       ),
     );
 
-    const { joinWindowSeconds } = this.resolveDeferredDelivery();
+    const { joinWindowSeconds } = resolveDeferredDelivery(
+      this.deferredDeliveryOverrides,
+    );
     const turns =
       joinWindowSeconds > 0 && steerMessages.length > 1
         ? [{ providerTurn: this.concatMessages(steerMessages), entries: group }]

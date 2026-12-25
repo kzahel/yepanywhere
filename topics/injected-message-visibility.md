@@ -25,7 +25,7 @@ deciding ad hoc:
 
 - `UserMessageMetadata.hidden?: boolean` (`packages/shared/src/user-message-metadata.ts`)
   is the only signal.
-- `Process.isHiddenInjectedMessage(message)` (`packages/server/src/supervisor/Process.ts`)
+- `isHiddenInjectedMessage(message)` (`packages/server/src/supervisor/provider-input.ts`)
   is the only reader. It gates the optimistic **user echo** in
   `queuePreparedMessage` (both the SSE-replay bucket push and the live emit) —
   and nothing else. It is deliberately **not** folded into `shouldEmitMessage`,
