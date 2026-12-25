@@ -1,5 +1,5 @@
 import type { EffortLevel } from "@yep-anywhere/shared";
-import type { SessionMetadata } from "./SessionMetadataService.js";
+import type { SessionMetadata } from "./session-metadata-types.js";
 
 export function withRequestedSessionModel(
   metadata: SessionMetadata,

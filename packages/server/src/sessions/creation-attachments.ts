@@ -20,9 +20,9 @@ import {
 } from "../uploads/manager.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type {
+  CreationAttachmentClaims,
   CreationOwner,
-  SessionCreationStore,
-} from "./SessionCreationStore.js";
+} from "./session-creation-types.js";
 
 export type CreationAttachmentSource =
   | {
@@ -126,7 +126,7 @@ export class CreationAttachments {
     private readonly root: string,
     private readonly staging: AttachmentStagingService,
     private readonly policy: ProjectStoragePolicy,
-    private readonly store: SessionCreationStore,
+    private readonly claims: CreationAttachmentClaims,
   ) {}
 
   async seal(
@@ -348,7 +348,7 @@ export class CreationAttachments {
       );
       if (manifest.createdAt >= cutoff) continue;
       if (
-        this.store.getAttachmentGroupId(manifest.owner, manifest.requestId) !==
+        this.claims.getAttachmentGroupId(manifest.owner, manifest.requestId) !==
         entry.name
       )
         await rm(path, { recursive: true, force: true });

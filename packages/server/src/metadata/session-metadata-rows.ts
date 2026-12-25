@@ -8,7 +8,7 @@ import { CollectionMetadataChanges } from "./collection-metadata-changes.js";
  * encodes back to the stored row and is never rewritten for nothing.
  */
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
-import type { SessionMetadata } from "./SessionMetadataService.js";
+import type { SessionMetadata } from "./session-metadata-types.js";
 
 /** `[key, column, kind]` in table order; `initial_prompt` is stored last. */
 const COLUMNS = [

@@ -41,10 +41,7 @@ import {
   type UrlProjectId,
   type YaSessionId,
 } from "@yep-anywhere/shared";
-import type {
-  EffectiveSessionLaunchSettingsValue,
-  SessionMetadataService,
-} from "../metadata/SessionMetadataService.js";
+import type { EffectiveSessionLaunchSettingsValue } from "../metadata/session-metadata-types.js";
 import {
   validateNativeSessionNamespace,
   type NativeSessionNamespace,
@@ -54,12 +51,15 @@ import {
   isUnsupportedProvider,
 } from "../sdk/providers/unsupported-provider.js";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
+import type {
+  CreationOwner,
+  SessionCreationMetadataPort,
+  SessionCreationProjection,
+} from "./session-creation-types.js";
 import type { CreationLineage } from "./SessionRelationshipWriter.js";
 
-/** Trusted ownership, separate from descriptive client hints. Never stores grants. */
-export type CreationOwner =
-  | { kind: "superuser" }
-  | { kind: "limited"; username: string };
+export type { CreationOwner, SessionCreationProjection };
+
 export type CreationContext = {
   owner: CreationOwner;
   source:
@@ -94,17 +94,6 @@ export interface SavedCreationRequest {
 }
 export type CreationState = SessionCreationStatus["state"];
 export type CreationDelivery = SessionCreationStatus["delivery"];
-export interface SessionCreationProjection {
-  order: number;
-  sessionId: YaSessionId;
-  projectId: UrlProjectId;
-  provider: ProviderName;
-  createdAt: string;
-  updatedAt: string;
-  nativeBound: boolean;
-  deleted: boolean;
-  creation: SessionCreationStatus;
-}
 export interface CreationAttemptFence {
   readonly creationId: string;
   readonly attemptId: string;
@@ -508,7 +497,7 @@ export class SessionCreationStore {
   >;
   constructor(
     private readonly database: SqliteDatabase,
-    private readonly metadata: SessionMetadataService,
+    private readonly metadata: SessionCreationMetadataPort,
   ) {
     metadata.assertProfileConnection(database);
     this.statements = {

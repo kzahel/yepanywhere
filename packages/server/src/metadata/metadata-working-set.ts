@@ -1,4 +1,4 @@
-import type { SessionMetadata } from "./SessionMetadataService.js";
+import type { SessionMetadata } from "./session-metadata-types.js";
 
 /** Clean objects/misses are LRU-bounded; dirty mutations stay pinned until commit.
  * Returned objects are read-only projections. Callers mutate through the service.

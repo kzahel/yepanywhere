@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isYaSessionId } from "@yep-anywhere/shared";
 import type { ApiOutbound, ApiReceipt } from "../core-api/command-contracts.js";
 import { readServerIdentity } from "../core-api/server-identity.js";
-import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
+import type { SessionMetadata } from "../metadata/session-metadata-types.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import {
   SessionRelationshipStore,

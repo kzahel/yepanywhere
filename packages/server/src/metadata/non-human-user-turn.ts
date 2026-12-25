@@ -1,5 +1,5 @@
 import type { NonHumanUserTurn } from "@yep-anywhere/shared";
-import type { SessionMetadata } from "./SessionMetadataService.js";
+import type { SessionMetadata } from "./session-metadata-types.js";
 
 /** Pending (unacknowledged) non-human user turn stored on session metadata. */
 export function pendingNonHumanUserTurn(

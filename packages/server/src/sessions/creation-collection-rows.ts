@@ -4,7 +4,7 @@ import {
   type ProviderName,
   type SessionCreationStatus,
 } from "@yep-anywhere/shared";
-import type { SessionCreationProjection } from "./SessionCreationStore.js";
+import type { SessionCreationProjection } from "./session-creation-types.js";
 export interface ProjectionRow {
   control_order: number;
   creation_id: string;
