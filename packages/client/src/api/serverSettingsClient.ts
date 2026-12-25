@@ -13,6 +13,7 @@ import type {
   HostAwakeMode,
   HostAwakeStatus,
   HostIdentity,
+  LaunchModelNames,
   NewSessionDefaults,
   ProjectBossSettings,
   ProjectQueueReadinessCommand,
@@ -138,6 +139,8 @@ export interface ServerSettings {
   newSessionDefaults?: NewSessionDefaults;
   /** Boss sessions; absent before the operator turns them on. */
   projectBoss?: ProjectBossSettings;
+  /** Short model names a launch through the API may use. */
+  launchModelNames?: LaunchModelNames;
   /** Provider-scoped prompt-cache keepalive settings */
   promptCacheKeepalive?: PromptCacheKeepaliveSettings;
   /**

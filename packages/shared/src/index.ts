@@ -610,6 +610,7 @@ export type {
   SessionSandboxBlocker,
   SessionSandboxHostPackage,
   ProviderSessionDefaults,
+  LaunchModelNames,
   NewSessionDefaults,
   BusyComposerDefaultAction,
   RendezDelivery,

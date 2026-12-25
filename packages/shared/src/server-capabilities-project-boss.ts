@@ -9,9 +9,9 @@ export const projectBoss = {
   introducedIn: "0.15.2",
   advertisement: { kind: "version-implied" },
   description:
-    "Record one boss session per project and the sessions under it, send the boss its editable prompts, and store the default-off projectBoss setting.",
+    "Record one boss session per project and the sessions under it, send the boss its editable prompts, and store the default-off projectBoss setting and the short model names API launches accept.",
   clientFallback:
-    "Hide the boss menu entries, sidebar section, session bar, rail entry and settings section, and send no boss request.",
+    "Hide the boss menu entries, sidebar section, session bar, rail entry, settings section and short model names, and send no boss request.",
   serverContract: {
     routeModules: ["packages/server/src/routes/project-boss.ts"],
     routes: [
@@ -19,8 +19,19 @@ export const projectBoss = {
       "PUT /api/sessions/:sessionId/project-boss",
       "DELETE /api/sessions/:sessionId/project-boss",
     ],
-    requestFields: ["role", "projectId", "settings.projectBoss"],
-    responseFields: ["enabled", "bosses", "members", "settings.projectBoss"],
+    requestFields: [
+      "role",
+      "projectId",
+      "settings.projectBoss",
+      "settings.launchModelNames",
+    ],
+    responseFields: [
+      "enabled",
+      "bosses",
+      "members",
+      "settings.projectBoss",
+      "settings.launchModelNames",
+    ],
     events: ["session-metadata-changed"],
   },
   lifecycle: {

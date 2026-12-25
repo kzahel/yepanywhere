@@ -21,6 +21,12 @@ export interface IssueReadOptions {
   cursor?: string;
   signal: AbortSignal;
   maxRecords?: number;
+  /**
+   * Also return what the user typed while Claude was working, which it saves
+   * as an attachment row. Those have no display ID here, so a consumer that
+   * links to messages leaves this off.
+   */
+  midTurn?: boolean;
 }
 export interface IssueTextBatch {
   messages: VisibleMessageText[];
@@ -38,6 +44,27 @@ function decodeClaude(value: unknown): ClaudeSessionEntry {
   if (value === null || typeof value !== "object")
     throw new TypeError("Record is not a JSON object");
   return value as ClaudeSessionEntry;
+}
+/** A message Claude took in mid-turn, as the user row it would have been. */
+function midTurnUserEntry(value: unknown): ClaudeSessionEntry | undefined {
+  const { type, uuid, timestamp, attachment } = value as {
+    type?: unknown;
+    uuid?: unknown;
+    timestamp?: unknown;
+    attachment?: Record<string, unknown>;
+  };
+  if (
+    type !== "attachment" ||
+    attachment?.type !== "queued_command" ||
+    attachment.commandMode !== "prompt"
+  )
+    return undefined;
+  return {
+    type: "user",
+    uuid: attachment.source_uuid ?? uuid,
+    timestamp,
+    message: { role: "user", content: attachment.prompt },
+  } as ClaudeSessionEntry;
 }
 const decodeCodex = (value: unknown) =>
   (value !== null &&
@@ -108,6 +135,10 @@ export async function readIssueTextBatch(
       const entry = record.entry as ClaudeSessionEntry;
       if (entry.type === "user" || entry.type === "assistant")
         entries.push(entry);
+      else if (options.midTurn) {
+        const typed = midTurnUserEntry(entry);
+        if (typed) entries.push(typed);
+      }
     }
     kept.push(entries.length);
   }

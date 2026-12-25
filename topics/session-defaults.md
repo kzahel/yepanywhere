@@ -52,6 +52,11 @@ currently selected provider lacks the feature.
   whether to open the forked session in a new tab when ready. This is a
   session-UI preference, not a provider/model economics choice.
 
+Two callers read these outside the New Session form. A launch through the
+[HTTP API](http-api-v0.md#what-a-launch-can-leave-out) that names neither
+provider nor model uses them. [Boss sessions](project-boss.md), and the sessions
+a boss starts, each have choices of their own that fall back to these.
+
 ### Provider-specific defaults
 
 Provider-specific defaults depend on provider/model capabilities, cost, latency,

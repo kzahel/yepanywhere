@@ -36,6 +36,8 @@ In proposed order:
    skipping the boss's turn and leaving it a note.
 6. **The boss cannot ask for its roster.** It has what YA sent and `ya-v0
    sessions`. One v0 call would return the sessions under it with their state.
+   What one session is about is built:
+   [scope read](../../topics/http-api-v0.md#session-scope).
 
 Workers that edit in parallel need
 [a worktree target at creation](../v0-create-session-worktree-target.md).

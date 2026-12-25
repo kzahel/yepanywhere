@@ -1,8 +1,10 @@
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { SUPERUSER } from "../auth/principal.js";
+import type { ApiBackingStore } from "../core-api/backing-store.js";
 import type { ApiSession } from "../core-api/contracts.js";
 import { CoreApiError } from "../core-api/errors.js";
 import { apiSessionState } from "../core-api/owned-sessions.js";
+import type { LaunchDefaults } from "../core-api/launch-resolution.js";
 import type { CoreApi } from "../core-api/service.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { deferSessionInput } from "../routes/session-input-admission.js";
@@ -33,6 +35,24 @@ interface ProjectBossRuntimeDeps {
   projectName(projectId: UrlProjectId): string;
 }
 
+/** Saved choices that complete a launch through the API. */
+export function apiLaunchDefaults(deps: {
+  metadata?: SessionMetadataService;
+  settings?: ServerSettingsService;
+  bosses?: Pick<ProjectBossService, "leads">;
+}) {
+  return (callerSessionId: string | undefined): LaunchDefaults => ({
+    newSession: deps.settings?.getSetting("newSessionDefaults"),
+    modelNames: deps.settings?.getSetting("launchModelNames"),
+    ...(callerSessionId && {
+      callerProvider: deps.metadata?.getProvider(callerSessionId),
+      ...(deps.bosses?.leads(callerSessionId) && {
+        boss: { workers: deps.settings?.getSetting("projectBoss")?.workers },
+      }),
+    }),
+  });
+}
+
 /** Connects the boss relation to this server's sessions. */
 export function createProjectBossService(
   deps: ProjectBossRuntimeDeps,
@@ -43,11 +63,14 @@ export function createProjectBossService(
     try {
       const session = (await deps
         .core()
-        .read("session", SUPERUSER, { sessionId })) as ApiSession;
+        .read("session", SUPERUSER, { sessionId })) as ApiSession & {
+        backingStore?: ApiBackingStore;
+      };
       return {
         projectId: session.projectId as UrlProjectId,
         provider: session.provider ?? undefined,
         title: session.title ?? undefined,
+        transcript: session.backingStore?.path ?? undefined,
       };
     } catch (error) {
       if (error instanceof CoreApiError && error.status === 404)

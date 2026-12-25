@@ -14,6 +14,7 @@ import type {
   ConversationFollowQuery,
   ConversationReadQuery,
 } from "./conversation.js";
+import type { LaunchDefaults } from "./launch-resolution.js";
 import type { ApiProviderUsage } from "./provider-usage.js";
 import type { ScheduleApi } from "./schedule-handlers.js";
 import type {
@@ -22,6 +23,7 @@ import type {
   SelectionQuery,
 } from "./selection-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
+import type { SessionScopeQuery, SessionScopeText } from "./session-scope.js";
 import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
 
 /** What a server supplies to the v0 dispatcher; absent members are unavailable. */
@@ -77,6 +79,15 @@ export interface CoreApiSources {
     query: ConversationReadQuery,
     signal?: AbortSignal,
   ): Promise<ApiConversation>;
+  /** Saved choices for a launch from this session, or from no session. */
+  launchDefaults?(callerSessionId: string | undefined): LaunchDefaults;
+  /** Sessions that sent a message in the user's place, by message id. */
+  messageSenders?(sessionId: string): ReadonlyMap<string, string>;
+  sessionScope?(
+    sessionId: string,
+    query: SessionScopeQuery,
+    signal?: AbortSignal,
+  ): Promise<SessionScopeText>;
   followConversation?(
     sessionId: string,
     query: ConversationFollowQuery,

@@ -225,7 +225,7 @@ export class SessionCommands {
     };
   }
   replayCreate(
-    request: CreateSessionRequest,
+    request: Pick<CreateSessionRequest, "requestId" | "projectId">,
     launch?: ApiLaunchContext,
     authenticated?: ApiCreator,
     checkPayload = true,
@@ -249,6 +249,8 @@ export class SessionCommands {
     authenticated?: ApiCreator,
     authorize?: () => Promise<void>,
     attachments?: readonly ApiAttachment[],
+    /** The request as sent, which a retry repeats. */
+    payload: unknown = request,
   ) {
     if (!this.enabled())
       throw new CoreApiError(
@@ -270,8 +272,8 @@ export class SessionCommands {
       sessionId: null,
       creator: this.creator(launch, authenticated),
       destinationServerId: this.serverId,
-      payload: request,
-      launchProvider: request.provider,
+      payload,
+      launch: request,
     });
     if (!reserved.created) return reserved.receipt;
     const receipt = reserved.receipt;

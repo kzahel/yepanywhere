@@ -2,6 +2,7 @@ import { Switch } from "../../components/ui/Switch";
 import type { useServerSettings } from "../../hooks/useServerSettings";
 import { useI18n } from "../../i18n";
 import { agentApiBootstrapInstructions } from "@yep-anywhere/shared";
+import { LaunchModelNamesSetting } from "./LaunchModelNamesSetting";
 import styles from "./LocalAccessSettings.module.css";
 import { SettingsItem } from "./SettingsItem";
 
@@ -40,9 +41,14 @@ export function ApprovalAuditSetting({
 export function AgentApiSettings({
   showApi,
   showManagement,
+  showModelNames,
   serverSettings,
   updateServerSetting,
-}: Props & { showApi: boolean; showManagement: boolean }) {
+}: Props & {
+  showApi: boolean;
+  showManagement: boolean;
+  showModelNames: boolean;
+}) {
   const { t } = useI18n();
   return (
     <>
@@ -89,6 +95,13 @@ export function AgentApiSettings({
             aria-label={t("localAccessAgentApiManagementTitle")}
           />
         </SettingsItem>
+      )}
+
+      {showModelNames && serverSettings?.agentApiManagementEnabled && (
+        <LaunchModelNamesSetting
+          names={serverSettings.launchModelNames}
+          updateServerSetting={updateServerSetting}
+        />
       )}
     </>
   );

@@ -4,6 +4,7 @@ import {
   parseNativeSessionId,
   type ProviderName,
 } from "@yep-anywhere/shared";
+import type { ReadSessionText } from "../core-api/session-scope.js";
 import type { SessionIndexService } from "../indexes/SessionIndexService.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
@@ -21,6 +22,56 @@ import {
   type ConversationSourceDependencies,
 } from "./conversation-source.js";
 import { placeQueuedInputsAtDelivery } from "./live-rows.js";
+
+type ConversationSourceRow = NonNullable<
+  Awaited<ReturnType<ConversationSourceDependencies["resolve"]>>
+>;
+
+/** The app's native reader for one saved session. */
+function rowReader(
+  readerFactory: SessionReaderFactory,
+  row: ConversationSourceRow,
+) {
+  const nativeId = row.nativeSessionId ?? row.sessionId;
+  const scope =
+    row.nativeStorageScope ??
+    (row.catalogFamily === "claude" && row.location.kind === "file"
+      ? dirname(row.location.path)
+      : undefined);
+  if (!scope) throw new Error("Conversation native scope unavailable");
+  const reader = readerFactory(
+    {
+      id: row.projectId,
+      path: row.projectPath,
+      name: basename(row.projectPath),
+      provider: (row.provider ?? row.catalogFamily) as ProviderName,
+      sessionDir: scope,
+      sessionCount: 0,
+      activeOwnedCount: 0,
+      activeExternalCount: 0,
+      lastActivity: row.updatedAt,
+    },
+    nativeSessionRef(row.catalogFamily, scope, parseNativeSessionId(nativeId)),
+  );
+  return { reader, nativeId, scope };
+}
+
+/** Forward text reads of one saved session, where its harness has them. */
+export function createConversationTextReader(deps: {
+  resolve: ConversationSourceDependencies["resolve"];
+  readerFactory: SessionReaderFactory;
+}) {
+  return async (
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<ReadSessionText | undefined> => {
+    const row = await deps.resolve(sessionId, signal);
+    if (row?.location.kind !== "file") return undefined;
+    const { reader, nativeId } = rowReader(deps.readerFactory, row);
+    const read = reader.readIssueTextBatch?.bind(reader);
+    return read && ((options) => read(nativeId, options));
+  };
+}
 
 /** Reuse the app's native readers; never create a second parser or index owner. */
 export function createProviderConversationSource(
@@ -55,32 +106,7 @@ export function createProviderConversationSource(
         !["claude", "codex", "antigravity", "pi"].includes(row.catalogFamily)
       )
         throw new Error("Unsupported conversation source");
-      const nativeId = row.nativeSessionId ?? row.sessionId;
-      const scope =
-        row.nativeStorageScope ??
-        (row.catalogFamily === "claude"
-          ? dirname(row.location.path)
-          : undefined);
-      if (!scope) throw new Error("Conversation native scope unavailable");
-      const provider = (row.provider ?? row.catalogFamily) as ProviderName;
-      const reader = deps.readerFactory(
-        {
-          id: row.projectId,
-          path: row.projectPath,
-          name: basename(row.projectPath),
-          provider,
-          sessionDir: scope,
-          sessionCount: 0,
-          activeOwnedCount: 0,
-          activeExternalCount: 0,
-          lastActivity: row.updatedAt,
-        },
-        nativeSessionRef(
-          row.catalogFamily,
-          scope,
-          parseNativeSessionId(nativeId),
-        ),
-      );
+      const { reader, nativeId, scope } = rowReader(deps.readerFactory, row);
       const rewindRecords = deps.metadata?.getMetadata(
         row.sessionId,
       )?.rewindRecords;

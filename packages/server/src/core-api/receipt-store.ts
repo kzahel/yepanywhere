@@ -238,7 +238,10 @@ export class ApiReceiptStore {
     creator: ApiCreator;
     destinationServerId: string;
     payload: unknown;
-    launchProvider?: CreateSessionRequest["provider"];
+    launch?: Pick<
+      CreateSessionRequest,
+      "provider" | "model" | "thinking" | "permissionMode"
+    >;
   }) {
     input = {
       ...input,
@@ -269,13 +272,21 @@ export class ApiReceiptStore {
       updatedAt: now,
       delivery: "unknown",
       completion: "unknown",
+      ...(input.launch && {
+        launch: {
+          provider: input.launch.provider,
+          model: input.launch.model,
+          thinking: input.launch.thinking,
+          permissionMode: input.launch.permissionMode,
+        },
+      }),
     };
     this.recordCreator(receipt);
     this.receipts.set(receipt.id, {
       receipt,
       scope,
       hash: payloadHash(input.payload),
-      launchProvider: input.launchProvider,
+      launchProvider: input.launch?.provider,
     });
     this.scopes.set(scope, receipt.id);
     if (receipt.kind === "resumeSession" && receipt.sessionId)

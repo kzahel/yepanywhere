@@ -13,7 +13,7 @@ import { receiptFollowQuery } from "./receipt-follow.js";
 import { followSession, subscribeSessionChanges } from "./session-follow.js";
 import { sessionFollowQuery } from "./session-follow-contracts.js";
 import {
-  createSessionRequest,
+  sentCreateSessionRequest,
   inputRequest,
   resumeSessionRequest,
 } from "./command-contracts.js";
@@ -21,6 +21,7 @@ import type { SessionCommands } from "./session-commands.js";
 import { isScheduleOperation } from "./schedule-handlers.js";
 import type { ScheduleOperation } from "./schedule-contracts.js";
 import { conversationQuery, followQuery } from "./conversation.js";
+import { scopeQuery, sessionScopeSchema } from "./session-scope.js";
 import {
   assertPeerOperation,
   callerSignal,
@@ -212,7 +213,7 @@ export class CoreApi {
         switch (operation) {
           case "createSession":
             receipt = commands.replayCreate(
-              createSessionRequest.parse(input.body),
+              sentCreateSessionRequest.parse(input.body),
               input.launch,
               creator,
               false,
@@ -416,6 +417,8 @@ export class CoreApi {
         return this.followSessionState(caller, input);
       case "followConversation":
         return this.followConversation(caller, input);
+      case "sessionScope":
+        return this.readSessionScope(caller, input);
       case "conversation":
         return this.readConversation(caller, input);
       case "sessions":
@@ -886,6 +889,43 @@ export class CoreApi {
     const receipt = this.sources.commands?.store.resumingSession(id);
     if (!receipt || !this.receiptVisible(caller, receipt)) return;
     return receipt;
+  }
+
+  private async readSessionScope(
+    caller: ApiPrincipal,
+    input: NonNullable<Parameters<CoreApi["read"]>[2]>,
+  ) {
+    const parsed = scopeQuery.safeParse(input.query ?? {});
+    if (!parsed.success)
+      throw new CoreApiError("invalid_request", "Invalid maxChars", 400);
+    const session = await this.readReadySession(caller, input);
+    if (!this.sources.sessionScope)
+      throw new CoreApiError(
+        "conversation_unavailable",
+        "Session scope is not configured",
+        503,
+      );
+    const text = await this.sources.sessionScope(
+      session.id,
+      parsed.data,
+      input.signal,
+    );
+    const senders =
+      caller.kind === "superuser"
+        ? this.sources.messageSenders?.(session.id)
+        : undefined;
+    return sessionScopeSchema.parse({
+      ...text,
+      userMessages: text.userMessages.map((message) => ({
+        ...message,
+        sentBySessionId: senders?.get(message.id),
+      })),
+      sessionId: session.id,
+      title: session.title,
+      provider: session.provider,
+      state: session.state,
+      transcript: session.backingStore,
+    });
   }
 
   private async readReadySession(

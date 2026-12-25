@@ -21,6 +21,7 @@ test.skip(!nativeCli, "Requires the pinned native Claude CLI");
 const LOGIN = "Fix the login redirect loop";
 const QUERY = "Speed up the session list query";
 const NOTES = "Write the release notes";
+const TIDY = "Tidy the changelog";
 const desktop = { width: 1200, height: 600 };
 const phone = { width: 375, height: 812 };
 
@@ -167,14 +168,23 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     const enable = page.getByRole("switch", { name: "Boss sessions" });
     await enable.scrollIntoViewIfNeeded();
     await enable.click();
-    await page
-      .getByLabel("Provider", { exact: true })
-      .selectOption({ value: "claude" });
+    for (const title of [
+      "New boss sessions start with",
+      "Sessions a boss starts",
+    ])
+      await page
+        .getByRole("group", { name: title })
+        .getByLabel("Provider", { exact: true })
+        .selectOption({ value: "claude" });
     await expect
       .poll(
         async () => (await request("GET", "/settings")).settings.projectBoss,
       )
-      .toMatchObject({ enabled: true, launch: { provider: "claude" } });
+      .toMatchObject({
+        enabled: true,
+        launch: { provider: "claude" },
+        workers: { provider: "claude" },
+      });
 
     // What is typed while an earlier save is on its way stays typed.
     let answer!: () => void;
@@ -215,7 +225,60 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
         .evaluate((element) => element.scrollIntoView({ block: "start" })),
     );
 
-    await page.goto(sessionUrl(ids[LOGIN]));
+    // A saved short name decides what a launch through the API starts.
+    await page.goto(`${origin}/settings/local-access`);
+    await page.getByRole("switch", { name: "Agent session commands" }).click();
+    const names = page.getByLabel("One per line: name = provider model");
+    await names.pressSequentially("quick = nobody haiku");
+    const namesForm = page.locator("form").filter({ has: names });
+    const saveNames = namesForm.getByRole("button", { name: "Save" });
+    await saveNames.click();
+    await expect(namesForm.getByText(/^Line 1 is not/)).toBeVisible();
+    await names.fill("");
+    await names.pressSequentially("quick = claude haiku");
+    await saveNames.click();
+    await expect(saveNames).toBeDisabled();
+    await expect(names).toHaveValue("quick = claude haiku");
+    await capture(page, "model-names", () => names.scrollIntoViewIfNeeded());
+    // Asking again with the same key returns the one launch, once it has an id.
+    const launchKey = randomUUID();
+    const launch = async () => {
+      const response = await fetch(`${origin}/v0/servers/self/sessions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Yep-Anywhere": "true",
+          "Idempotency-Key": launchKey,
+        },
+        body: JSON.stringify({ projectId, prompt: TIDY, model: "quick" }),
+      });
+      return response.json();
+    };
+    await expect.poll(launch).toMatchObject({
+      sessionId: expect.any(String),
+      launch: { provider: "claude", model: "haiku" },
+    });
+    await expect
+      .poll(() => model.requests.some((body) => body.includes(TIDY)))
+      .toBe(true);
+    const receipt = await launch();
+    await request("PUT", `/sessions/${receipt.sessionId}/metadata`, {
+      archived: true,
+    });
+    await expect
+      .poll(async () => {
+        const scope = await fetch(
+          `${origin}/v0/servers/self/sessions/${ids[LOGIN]}/scope`,
+        );
+        return scope.json();
+      })
+      .toMatchObject({
+        userMessages: [{ text: LOGIN }],
+        latestAgentMessage: { text: "On it." },
+        complete: true,
+      });
+
+    await page.goto(sessionUrl(ids[LOGIN]!));
     const header = page.locator("header").filter({ hasText: LOGIN });
     const openMenu = () =>
       header.getByRole("button", { name: "Session options" }).click();
@@ -320,7 +383,7 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.reload();
     await expect(notes).toHaveCount(2);
 
-    await page.goto(sessionUrl(ids[LOGIN]));
+    await page.goto(sessionUrl(ids[LOGIN]!));
     await expect(page.getByText("Boss:")).toBeVisible();
     await capture(page, "member");
     await page.getByRole("button", { name: "Remove", exact: true }).click();

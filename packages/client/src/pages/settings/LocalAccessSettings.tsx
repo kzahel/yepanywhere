@@ -1383,6 +1383,10 @@ export function LocalAccessSettings() {
             <AgentApiSettings
               showApi={supportsAgentApi}
               showManagement={supportsAgentApiManagement}
+              showModelNames={serverHasCapability(
+                versionInfo,
+                SERVER_CAPABILITIES.projectBoss,
+              )}
               serverSettings={serverSettings}
               updateServerSetting={updateServerSetting}
             />

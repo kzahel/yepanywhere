@@ -760,6 +760,15 @@ export interface NewSessionDefaults {
   providers?: Partial<Record<ProviderName, ProviderSessionDefaults>>;
 }
 
+/**
+ * What a short model name, in lower case, starts through the API. Without a
+ * model the harness's own default is used.
+ */
+export type LaunchModelNames = Record<
+  string,
+  { provider: ProviderName; model?: string }
+>;
+
 export interface SpeechSmartTurnClientDefault {
   enabled: boolean;
   threshold: number;

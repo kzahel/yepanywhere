@@ -97,8 +97,18 @@ export function ProjectBossSettings() {
         {boss.enabled && (
           <>
             <LaunchChoices
+              title={t("projectBossLaunchTitle")}
+              description={t("projectBossLaunchDescription")}
+              none={t("projectBossLaunchAsk")}
               launch={boss.launch}
               onChange={(launch) => void save({ launch })}
+            />
+            <LaunchChoices
+              title={t("projectBossWorkersTitle")}
+              description={t("projectBossWorkersDescription")}
+              none={t("projectBossLaunchUsual")}
+              launch={boss.workers}
+              onChange={(workers) => void save({ workers })}
             />
             <Prompts
               saved={boss.prompts}
@@ -113,9 +123,16 @@ export function ProjectBossSettings() {
 }
 
 function LaunchChoices({
+  title,
+  description,
+  none,
   launch,
   onChange,
 }: {
+  title: string;
+  description: string;
+  /** What it means to choose no provider. */
+  none: string;
   launch: NewSessionDefaults | undefined;
   onChange: (launch: NewSessionDefaults | undefined) => void;
 }) {
@@ -151,14 +168,15 @@ function LaunchChoices({
   return (
     <SettingsItem
       shared
-      label={t("projectBossLaunchTitle")}
-      description={t("projectBossLaunchDescription")}
+      label={title}
+      description={description}
       layout="custom"
       className={styles.stacked}
+      containerProps={{ role: "group", "aria-label": title }}
     >
       <div className={rowsStyles.itemInfo} data-settings-info>
-        <strong>{t("projectBossLaunchTitle")}</strong>
-        <p>{t("projectBossLaunchDescription")}</p>
+        <strong>{title}</strong>
+        <p>{description}</p>
       </div>
       <div className={styles.choices}>
         <Field label={t("projectBossLaunchProvider")}>
@@ -175,7 +193,7 @@ function LaunchChoices({
               )
             }
           >
-            <option value="">{t("projectBossLaunchAsk")}</option>
+            <option value="">{none}</option>
             {available.map(({ name, displayName }) => (
               <option key={name} value={name}>
                 {displayName}

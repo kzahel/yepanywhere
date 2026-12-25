@@ -12,6 +12,7 @@ import {
   HELPER_SIDE_MODEL_CHEAPEST,
   HELPER_SIDE_MODEL_SAME_AS_MAIN,
   type HostIdentity,
+  type LaunchModelNames,
   type NewSessionDefaults,
   type PermissionMode,
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
@@ -410,12 +411,42 @@ export function parseProjectBossSettings(
       parsed.prompts = { ...parsed.prompts, [key]: prompt };
   }
 
-  if (input.launch !== undefined && input.launch !== null) {
-    const launch = parseNewSessionDefaults(input.launch);
-    if (launch === null) return null;
-    if (launch) parsed.launch = launch;
+  for (const key of ["launch", "workers"] as const) {
+    if (input[key] === undefined || input[key] === null) continue;
+    const choices = parseNewSessionDefaults(input[key]);
+    if (choices === null) return null;
+    if (choices) parsed[key] = choices;
   }
   return parsed;
+}
+
+const MAX_LAUNCH_MODEL_NAMES = 100;
+
+/** Undefined clears the setting; null means the value is invalid. */
+export function parseLaunchModelNames(
+  raw: unknown,
+): LaunchModelNames | undefined | null {
+  if (raw === null) return undefined;
+  const input = asRecord(raw);
+  if (!input) return null;
+  const entries = Object.entries(input);
+  if (entries.length > MAX_LAUNCH_MODEL_NAMES) return null;
+  const parsed: LaunchModelNames = {};
+  for (const [name, value] of entries) {
+    const target = asRecord(value);
+    const model = parseOptionalString(target?.model, 256);
+    if (
+      !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) ||
+      !ALL_PROVIDERS.includes(target?.provider as ProviderName) ||
+      model === null
+    )
+      return null;
+    parsed[name] = {
+      provider: target?.provider as ProviderName,
+      ...(model ? { model } : {}),
+    };
+  }
+  return entries.length ? parsed : undefined;
 }
 
 export function parseNewSessionDefaults(

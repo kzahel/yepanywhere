@@ -26,6 +26,7 @@ import type { SessionWakeDeliveryResult } from "./SessionWakeService.js";
 /** Longest roster written into a prompt; the rest is counted. */
 const MAX_LISTED_SESSIONS = 60;
 const MAX_LISTED_TITLE = 120;
+const MAX_LISTED_PROMPT = 240;
 /** What a session made boss from its menu, or by a bare `/boss`, is asked. */
 const START_TEXT = "Start as this project's boss session.";
 
@@ -33,6 +34,8 @@ export interface BossSessionFacts {
   projectId: UrlProjectId;
   provider?: string;
   title?: string;
+  /** Where the harness saves the session, on this server. */
+  transcript?: string;
 }
 
 export interface ProjectBossServiceDeps {
@@ -142,6 +145,30 @@ export class ProjectBossService {
     return facts;
   }
 
+  /** Facts not known yet; a new session's transcript appears after it starts. */
+  private async learn(sessionIds: readonly string[]): Promise<void> {
+    await Promise.all(
+      sessionIds
+        .filter((id) => {
+          const facts = this.facts.get(id);
+          return (
+            !facts ||
+            (!facts.transcript && this.deps.liveState(id) !== undefined)
+          );
+        })
+        .map((id) => this.describe(id)),
+    );
+  }
+
+  /** Before a prompt that lists a project's sessions is composed. */
+  private learnMembers(projectId: UrlProjectId): Promise<void> {
+    return this.learn(
+      [...this.relations().members].flatMap(([id, project]) =>
+        project === projectId ? [id] : [],
+      ),
+    );
+  }
+
   private title(sessionId: string): string | undefined {
     const metadata = this.deps.metadata.getMetadata(sessionId);
     return (
@@ -157,11 +184,7 @@ export class ProjectBossService {
     const asOf = this.lastRead;
     if (!this.enabled) return { enabled: false, bosses: [], members: [], asOf };
     const { bosses, members, removed } = this.relations();
-    await Promise.all(
-      [...bosses.values(), ...members.keys()]
-        .filter((id) => !this.facts.has(id))
-        .map((id) => this.describe(id)),
-    );
+    await this.learn([...bosses.values(), ...members.keys()]);
     return {
       enabled: true,
       bosses: [...bosses].map(([projectId, sessionId]) => ({
@@ -191,6 +214,7 @@ export class ProjectBossService {
     if (current)
       throw new ProjectBossError(409, "This project already has a boss");
     await this.recordBoss(sessionId, facts.projectId);
+    await this.learnMembers(facts.projectId);
     const tempId = `project-boss-${randomUUID()}`;
     this.starts.set(sessionId, tempId);
     const wanted = () =>
@@ -231,6 +255,15 @@ export class ProjectBossService {
       [...this.relations().bosses].flatMap(([projectId, bossId]) =>
         this.keepCreated(bossId, projectId),
       ),
+    );
+  }
+
+  /** Whether launches from this session get the boss's own defaults. */
+  leads(sessionId: string): boolean {
+    return (
+      this.enabled &&
+      this.isBoss(sessionId) &&
+      !this.deps.metadata.getMetadata(sessionId)?.isArchived
     );
   }
 
@@ -347,6 +380,15 @@ export class ProjectBossService {
   /** The boss lost its instructions; send them again with its next message. */
   compacted(sessionId: string): void {
     if (!this.isBoss(sessionId)) return;
+    const project =
+      this.deps.metadata.getMetadata(sessionId)?.projectBoss?.projectId;
+    if (project)
+      void this.learnMembers(project).catch((error: unknown) =>
+        getLogger().warn(
+          { sessionId, error },
+          "PROJECT_BOSS: listed sessions could not be described",
+        ),
+      );
     const { start, sent } = this.pending(sessionId);
     if (!start && !sent?.start)
       void this.writePending(sessionId, { start: "again", sent });
@@ -498,8 +540,8 @@ export class ProjectBossService {
   ): string {
     const template =
       this.deps.settings()?.prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
-    const sessions = sessionIds ? this.list(sessionIds) : "";
-    const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)})`;
+    const sessions = sessionIds ? this.list(sessionIds, projectId) : "";
+    const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)}, projectId ${projectId})`;
     // An edited prompt without the placeholder still carries the sessions.
     const body =
       sessions && !template.includes("{{sessions}}")
@@ -510,7 +552,7 @@ export class ProjectBossService {
       .replaceAll("{{sessions}}", () => sessions);
   }
 
-  private list(sessionIds: readonly string[]): string {
+  private list(sessionIds: readonly string[], projectId: UrlProjectId): string {
     if (!sessionIds.length) return "(none yet)";
     const lines = sessionIds.slice(0, MAX_LISTED_SESSIONS).map((id) => {
       const title = (this.title(id) ?? "Untitled")
@@ -524,7 +566,24 @@ export class ProjectBossService {
         provider,
         this.deps.liveState(id) ?? "not running",
       ];
-      return `- ${title} (${facts.filter(Boolean).join(", ")})`;
+      const known = this.facts.get(id);
+      const prompt = this.deps.metadata
+        .getMetadata(id)
+        ?.initialPrompt?.replace(/\s+/g, " ")
+        .trim();
+      const start = prompt?.slice(0, MAX_LISTED_PROMPT);
+      return [
+        `- ${title} (${facts.filter(Boolean).join(", ")})`,
+        ...(prompt && start && !title.startsWith(start)
+          ? [
+              `  first prompt: ${start}${prompt.length > start.length ? "…" : ""}`,
+            ]
+          : []),
+        ...(known && known.projectId !== projectId
+          ? [`  works in: ${fromUrlProjectId(known.projectId)}`]
+          : []),
+        ...(known?.transcript ? [`  transcript: ${known.transcript}`] : []),
+      ].join("\n");
     });
     const rest = sessionIds.length - lines.length;
     if (rest > 0) lines.push(`- and ${rest} more`);

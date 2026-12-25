@@ -364,6 +364,30 @@ proposed shared architecture and consumer inventory for that follow-up,
 including reuse of the implemented Claude durable index and Codex windows.
 [Simple Client API](simple-client-api.md) owns projection and observation rules.
 
+### Session scope
+
+`GET /v0/servers/{serverId}/sessions/{sessionId}/scope` answers what a session
+was asked to do, for a reader who did not brief it: a [project
+boss](project-boss.md#what-the-boss-is-told), a peer or a script. A
+conversation window shows the latest messages of a long session and misses the
+request that started it.
+
+- It returns every message the user wrote in order, each with its id and time
+  and the sending session when one sent it through the API; the latest
+  compaction summary; the latest agent message; and the native transcript's
+  descriptor. It is composed from saved text, with no model.
+- `maxChars` limits the text, 20,000 by default and 2,000 to 100,000 applied.
+  Messages are shortened before any is left out, then middle ones go first,
+  because the first and latest say most. `truncated` and `omittedUserMessages`
+  say what happened.
+- Claude, Codex and Pi transcripts are read forward in bounded batches. A read
+  stops after 3.5 seconds with `complete: false`; asking again continues where it
+  stopped. The last 32 sessions are kept in memory, so a repeated read covers only
+  what was appended. Other harnesses use the largest conversation window, and
+  `complete` says whether that reached the start.
+- Access is that of the conversation read. An older server answers 404; use
+  `/conversation` there.
+
 ### Native backing-store descriptors
 
 In revision `2026-11-14.1`, authorized single-session detail includes
@@ -603,10 +627,12 @@ dispatch. The v0 receipt tracks admission and delivery and lasts for the
 controller process. It carries no prompt or attachment bytes.
 
 `POST /v0/servers/{serverId}/sessions` accepts an `Idempotency-Key` header
-and strict JSON with `projectId`, `provider`, exact initial `prompt` and optional
-`attachmentIds`. Optional model,
+and strict JSON with `projectId`, exact initial `prompt` and optional
+`provider` and `attachmentIds`. Optional model,
 thinking/effort, permission mode and service tier map to incumbent native
-launch controls. Permission mode defaults to `default`; bypass must be explicit.
+launch controls. With a provider or model named, permission mode defaults to
+`default` and bypass must be explicit; otherwise
+[saved defaults](#what-a-launch-can-leave-out) apply.
 Catalog projects can launch the target server's enabled providers. Claude,
 Codex and Antigravity support AAR routing. Pi, Claude Gateway, Claude Ollama,
 CodexOSS, Grok and OpenCode launch directly. For these direct-only providers,
@@ -754,6 +780,47 @@ reference/request schema; the full reference remains available without it.
 Request bodies are limited to 256 KiB before command dispatch. When an early
 network rejection closes an upload, clients may observe a transport error;
 no oversized request may reserve or launch work.
+
+### What a launch can leave out
+
+A caller can name a model by a short name, and can leave the provider out. One
+resolver on the target server does this for bosses, scripts and
+[schedules](#schedules), so they agree. The receipt's `launch` states the
+provider, model, thinking and permission mode that were used.
+
+**A model without a provider** is looked up in this order:
+
+1. the operator's short names (Settings → Local Access → Short model names);
+2. a harness's own name, such as `codex`, with its default model;
+3. a vendor's prefix, such as `claude-` or `gpt-`;
+4. the catalogs of the vendors' own harnesses (Claude, Codex, Antigravity,
+   Grok), as an exact id or one word of it: `sol` is the newest `gpt-…-sol`;
+5. an exact id in any other enabled harness.
+
+An unknown name is refused with the names that are known. With a provider named,
+short names work within it. A request with router fields is never renamed.
+
+**Saved defaults** fill in the rest:
+
+- A caller that names neither provider nor model gets the operator's New Session
+  defaults, including the permission mode. Naming either means the provider's own
+  defaults, as before.
+- A [boss session](project-boss.md) also gets defaults for each thing it leaves
+  out, from the settings for sessions a boss starts and then from the New Session
+  defaults.
+- An effort level is a default only for a model that has it. A service tier or
+  router pool applies only to the model it was saved with. When the harness
+  differs from the caller's, the launch goes direct instead of inheriting the
+  caller's router account.
+- A permission mode saved together with a sandbox is not used, because an API
+  launch has no sandbox.
+
+A retry is matched on the request as it was sent, so changing a default between
+two attempts neither starts a second session nor reports a conflict.
+
+The `projectBoss` capability covers `launchModelNames` and `projectBoss.workers`
+in the server settings; the client shows neither without it. An older server
+answers 400 to a request without a provider.
 
 ### Project-scoped attachments
 

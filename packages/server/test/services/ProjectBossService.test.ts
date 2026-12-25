@@ -42,7 +42,12 @@ function connect(): ProjectBossService {
     describe: async (id) =>
       id === "missing"
         ? undefined
-        : { projectId: projectOf(id), provider: "claude", title: `T-${id}` },
+        : {
+            projectId: projectOf(id),
+            provider: "claude",
+            title: `T-${id}`,
+            transcript: `/native/${id}.jsonl`,
+          },
     liveState: (id) => (id === "live" ? "working" : undefined),
     deliver: async (sessionId, message, wanted) => {
       delivered.push({ sessionId, message, wanted });
@@ -106,7 +111,7 @@ it("sends the boss prompt and roster once, with the boss's first message", async
 
   const first = splitProjectBossNote(send("boss", "What is running?"));
   expect(first.text).toBe("What is running?");
-  expect(first.note).toContain("boss session for the project App (/work/app)");
+  expect(first.note).toContain("boss session for the project App (/work/app, ");
   expect(first.note).toContain("- T-live (session live, claude, working)");
   expect(first.note).toContain(
     "- T-lib-1 (session lib-1, claude, not running)",
@@ -131,6 +136,25 @@ it("tells the boss who joined or left with the user's next message", async () =>
   expect(left).toContain("took these sessions out");
   expect(left).toContain("session a");
   expect((await bosses.roster()).members).toEqual([]);
+});
+
+it("says where each session is saved, how it began and where else it runs", async () => {
+  await metadata.setInitialPrompt(
+    "lib-a",
+    `Port the parser\n${"x".repeat(400)}`,
+  );
+  await bosses.addMember("lib-a", project);
+  await bosses.makeBoss("boss");
+  const { note } = splitProjectBossNote(send("boss", "go"));
+  expect(note).toContain(
+    [
+      "- T-lib-a (session lib-a, claude, not running)",
+      `  first prompt: Port the parser ${"x".repeat(224)}…`,
+      "  works in: /work/lib",
+      "  transcript: /native/lib-a.jsonl",
+    ].join("\n"),
+  );
+  expect(note).toContain(`projectId ${project}`);
 });
 
 it("moves a session between two projects' bosses and tells both", async () => {
@@ -253,7 +277,9 @@ it("uses an edited prompt and still names the sessions", async () => {
   send("boss", "hi");
   await bosses.addMember("a", project);
   const { note } = splitProjectBossNote(send("boss", "hi"));
-  expect(note).toContain("New for App (/work/app), costs $& each.");
+  expect(note).toContain(
+    `New for App (/work/app, projectId ${project}), costs $& each.`,
+  );
   expect(note).toContain("session a");
 });
 

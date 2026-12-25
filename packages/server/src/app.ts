@@ -9,7 +9,13 @@ import { createSessionRelationshipServices } from "./sessions/session-relationsh
 import { createSessionSummaryReads } from "./sessions/session-summary-reads.js";
 import { createSessionWakeService } from "./services/session-wake-delivery.js";
 import { createProjectQueueScheduler } from "./services/project-queue-scheduling.js";
-import { createCatalogConversationSubscriptions } from "./conversation/catalog-conversation-subscriptions.js";
+import {
+  catalogConversationRows,
+  createCatalogConversationSubscriptions,
+} from "./conversation/catalog-conversation-subscriptions.js";
+import { createConversationTextReader } from "./conversation/provider-conversation-source.js";
+import { createConversationRead } from "./core-api/conversation.js";
+import { createSessionScopeRead } from "./core-api/session-scope.js";
 import { createLocalAgentApi } from "./core-api/local-agent-api.js";
 import { AuthorizedRelationshipSource } from "./sessions/authorized-relationship-source.js";
 import { CreationAttachments } from "./sessions/creation-attachments.js";
@@ -150,7 +156,10 @@ import {
 } from "./routes/browser-debug.js";
 import { createDesktopBootstrapRoutes } from "./routes/desktop-bootstrap.js";
 import { createProjectBossRoutes } from "./routes/project-boss.js";
-import { createProjectBossService } from "./services/project-boss-runtime.js";
+import {
+  apiLaunchDefaults,
+  createProjectBossService,
+} from "./services/project-boss-runtime.js";
 import { BangCommandService } from "./services/BangCommandService.js";
 import {
   type ClearloopBadgeResolver,
@@ -2079,6 +2088,23 @@ export function createApp(options: AppOptions): AppResult {
     projectStoragePolicy,
     effectiveDataDir,
     sessionReadLifetime,
+    extraSources: {
+      launchDefaults: apiLaunchDefaults({
+        metadata: options.sessionMetadataService,
+        settings: options.serverSettingsService,
+        bosses: projectBosses,
+      }),
+      sessionScope: createSessionScopeRead({
+        textReader: createConversationTextReader({
+          resolve: catalogConversationRows(options, {
+            retainedCollections,
+            sessionReadLifetime,
+          }),
+          readerFactory,
+        }),
+        conversation: createConversationRead(conversationSubscriptions),
+      }),
+    },
   });
   const { scheduleRuntime } = localAgentApi;
   ({ apiReceipts, apiCommands, agentApiController } = localAgentApi);

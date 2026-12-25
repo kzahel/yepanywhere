@@ -7,6 +7,7 @@ import {
   inputRequest,
   requestIdSchema,
   resumeSessionRequest,
+  sentCreateSessionRequest,
   type ApiReceipt,
 } from "./command-contracts.js";
 import type { ApiSessionDetail } from "./contracts.js";
@@ -17,8 +18,10 @@ import {
   projectVisible,
   type ApiPrincipal,
 } from "./peer-policy.js";
+import { resolveLaunch } from "./launch-resolution.js";
 import type { ApiReadInput } from "./read-port.js";
 import { switchRouterAccountRequest } from "./router-account-switch-contracts.js";
+import { selectionQuery } from "./selection-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
 import {
   controlRequest,
@@ -31,7 +34,10 @@ import type { CoreApiSources } from "./sources.js";
 export interface SessionCommandRequest {
   readonly caller: ApiPrincipal;
   readonly input: ApiReadInput;
-  readonly sources: Pick<CoreApiSources, "projects" | "providers">;
+  readonly sources: Pick<
+    CoreApiSources,
+    "launchDefaults" | "projects" | "providers" | "selection"
+  >;
   /**
    * The command owner, or a refusal. Authority can be revoked during any
    * asynchronous read, so call this again before acting on the result.
@@ -197,17 +203,23 @@ export async function uploadAttachment(request: SessionCommandRequest) {
 export async function createSession(request: SessionCommandRequest) {
   const { caller, input, sources } = request;
   const commands = request.access();
-  const body = createSessionRequest.safeParse(input.body);
-  if (!body.success)
-    throw new CoreApiError(
+  const sent = sentCreateSessionRequest.safeParse(input.body);
+  const invalid = () =>
+    new CoreApiError(
       "invalid_request",
       "Invalid native session creation request; inspect this operation's schema",
       400,
     );
-  if (!projectVisible(caller, body.data.projectId))
+  if (!sent.success) throw invalid();
+  if (!projectVisible(caller, sent.data.projectId))
     throw new CoreApiError("project_not_found", "Project not found", 404);
   const authenticated = authenticatedCreator(caller);
-  const replay = commands.replayCreate(body.data, input.launch, authenticated);
+  const replay = commands.replayCreate(
+    sent.data,
+    input.launch,
+    authenticated,
+    true,
+  );
   if (replay) {
     await request.assertReceipt(replay);
     return replay;
@@ -216,6 +228,22 @@ export async function createSession(request: SessionCommandRequest) {
     sources.projects(input.signal),
     sources.providers(input.signal),
   ]);
+  const body = createSessionRequest.safeParse(
+    await resolveLaunch(input.body as Record<string, unknown>, {
+      ...sources.launchDefaults?.(input.launch?.id ?? undefined),
+      providers,
+      catalog: async (provider) =>
+        (
+          await sources
+            .selection?.(
+              selectionQuery.parse({ provider, routing: "direct" }),
+              input.signal,
+            )
+            .catch(() => undefined)
+        )?.models,
+    }),
+  );
+  if (!body.success) throw invalid();
   const project = catalogProject(
     projects,
     body.data.projectId,
@@ -256,6 +284,7 @@ export async function createSession(request: SessionCommandRequest) {
         );
     },
     attachments,
+    sent.data,
   );
 }
 

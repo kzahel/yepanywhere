@@ -1197,7 +1197,8 @@ it("forwards schedule operations to an authorized peer within its projects and f
     (operation) =>
       !/schedule/i.test(operation) &&
       operation !== "updateSessionMetadata" &&
-      operation !== "providerUsage",
+      operation !== "providerUsage" &&
+      operation !== "sessionScope",
   );
   expect(legacyOperations.length).toBeLessThanOrEqual(32);
   b.directory.put({ ...grant, operations: legacyOperations });

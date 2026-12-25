@@ -246,6 +246,23 @@ export const createSessionRequest = z
       (body.provider === "codex" && !!body.routerPoolId),
     "routerAllowCredits requires a Codex routerPoolId",
   );
+/** As sent; the server fills in what a launch can leave out. */
+export const createSessionBody = z
+  .strictObject(createSessionRequest.shape)
+  .omit({ requestId: true })
+  .extend({
+    provider: createSessionRequest.shape.provider
+      .optional()
+      .describe(
+        "Enabled native provider. Omit it to have the model name choose one, or to use the saved defaults. Only Claude, Codex and Antigravity support router fields; other providers always launch directly.",
+      ),
+    model: createSessionRequest.shape.model.describe(
+      "Model id, or a short name such as opus or sol: first one saved in Settings, then the newest matching model of the vendor's own harness. Omit to use the direct provider default or the inherited router binding's model; a boss session gets its saved default. With routerPoolId or routerAccountId, supply a model id from that selection's catalog.",
+    ),
+  });
+export const sentCreateSessionRequest = createSessionBody.extend({
+  requestId: requestIdSchema,
+});
 const resumeFields = z.strictObject({
   prompt: z.string().max(100000),
   attachmentIds,
@@ -420,6 +437,17 @@ export const receiptSchema = z.object({
     .enum(["unknown", "compacted", "failed", "unconfirmed"])
     .describe(
       "Prompts stay unknown: no completion claim is inferred from idle activity or unrelated replies, so follow the conversation. Compact inputs report the observed compaction outcome; unconfirmed means no outcome after 180 seconds.",
+    ),
+  launch: z
+    .object({
+      provider: z.string(),
+      model: z.string().optional(),
+      thinking: z.string().optional(),
+      permissionMode: z.string(),
+    })
+    .optional()
+    .describe(
+      "On createSession, what was asked of the harness after names and defaults were filled in. No model means the harness's or the inherited router binding's own.",
     ),
   input: inputProgressSchema
     .optional()

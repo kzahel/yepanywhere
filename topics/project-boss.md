@@ -32,6 +32,8 @@ See also:
   another project. Archived sessions are not listed.
 - **Relations are not authority.** The boss reaches other sessions only through
   the API access it already has. Approvals stay with the user.
+- **Starting sessions needs the API.** The boss can start sessions only with
+  Agent session commands on, and only if it was launched after that.
 - **Superuser only.** The routes are not in the limited-user policy, a limited
   user's activity stream carries no change of a relation, since a boss can be in
   a project hidden from them, and a message they sent never starts a boss.
@@ -43,8 +45,30 @@ See also:
 
 YA sends four prompts, edited in Settings → Agent Context: becoming boss (with
 the roster), sessions added, sessions removed, no longer boss. No skill has to
-be installed. The first prompt also says how to start a session the user can
-open and type in, through the [HTTP API](http-api-v0.md).
+be installed. The first prompt also says how to read what a session is about and
+how to start a session the user can open and type in, both through the
+[HTTP API](http-api-v0.md).
+
+**Each listed session** has its title, id, provider and live state, the start of
+its first prompt when the title does not already say it, its project when that is
+another one, and the path of its native transcript. That is enough to tell
+sessions apart, not to know their scope. For that the prompts send the boss to
+the [scope read](http-api-v0.md#session-scope): all the user asked of the
+session, its latest compaction summary and its latest reply, in a few pages. The
+conversation read gives recent detail, and the transcript is for searching exact
+commands and output. The boss then says in a line what it takes each scope to be,
+so the user can correct it before it sends anything. The latest reply is not in
+the note itself, because a note can wait long enough for it to be out of date.
+
+**What a session the boss starts runs on.** The boss turns the user's words into
+the launch call's own arguments: "have opus high look at X" is
+`"model":"opus","thinking":"on:high"`. The server, not the boss, supplies
+[what is left out](http-api-v0.md#what-a-launch-can-leave-out), first from
+**Sessions a boss starts** in the boss settings and then from the New Session
+defaults, and resolves short model names. The boss tells the user what the
+receipt says was used.
+
+**Delivery:**
 
 - What the boss is owed is stored, and goes ahead of the session's **next user
   message**, in a `<ya-boss>` block the transcript folds under that message.
@@ -114,6 +138,8 @@ reported its commands; a session's first message goes out before that, so there
   `Process` reports when the provider reads or loses a message's `heldNote`.
 - Shared types, default prompts and the block format:
   `packages/shared/src/projectBoss.ts`.
+- Scope read and launch defaults: `core-api/session-scope.ts` and
+  `core-api/launch-resolution.ts`.
 - API: `GET /api/project-bosses`; `PUT` and `DELETE
   /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The
   client asks nothing of a server without it.

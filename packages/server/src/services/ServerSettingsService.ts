@@ -34,6 +34,7 @@ import type {
   HostIdentity,
   HostAwakeMode,
   LongContextEffortWarningSettings,
+  LaunchModelNames,
   NewSessionDefaults,
   ProjectBossSettings,
   PromptCacheKeepaliveSettings,
@@ -253,6 +254,8 @@ export interface ServerSettings {
   newSessionDefaults?: NewSessionDefaults;
   /** Boss sessions: enablement, edited prompts and launch choices. */
   projectBoss?: ProjectBossSettings;
+  /** Short model names a launch through the API may use. */
+  launchModelNames?: LaunchModelNames;
   /** Defaults applied by browser clients when their local value is unset. */
   clientDefaults?: ClientDefaults;
   /** Server-routed speech audio retention policy. */

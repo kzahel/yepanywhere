@@ -569,6 +569,7 @@ export function peerGrantOperations(operations: readonly string[]) {
         "followSession",
         "conversation",
         "followConversation",
+        "sessionScope",
         "receipt",
         "followReceipt",
         "relationships",

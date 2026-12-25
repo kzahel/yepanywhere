@@ -59,6 +59,8 @@ interface LocalAgentApiDeps {
   projectStoragePolicy: ProjectStoragePolicy;
   effectiveDataDir: string;
   sessionReadLifetime: AbortController;
+  /** What other services of this server add to the read sources. */
+  extraSources: Partial<CoreApiSources>;
 }
 
 /**
@@ -84,6 +86,7 @@ export function createLocalAgentApi(
     projectStoragePolicy,
     effectiveDataDir,
     sessionReadLifetime,
+    extraSources,
   }: LocalAgentApiDeps,
 ) {
   const apiReceipts = new ApiReceiptStore(
@@ -110,6 +113,7 @@ export function createLocalAgentApi(
         options.serverSettingsService?.getSetting("hostIdentity")?.icon,
       ),
     commands: apiCommands,
+    ...extraSources,
     ...productionApiSources({
       supervisor,
       eventBus: options.eventBus,

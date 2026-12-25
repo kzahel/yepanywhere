@@ -72,6 +72,7 @@ import {
   parseFileAccess,
   parseHostAliasList,
   parseHostIdentity,
+  parseLaunchModelNames,
   parseNewSessionDefaults,
   parseProjectBossSettings,
   parsePromptCacheKeepalive,
@@ -559,6 +560,11 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
     "Invalid newSessionDefaults setting",
   ),
   readClientDefaults,
+  parsedField(
+    "launchModelNames",
+    parseLaunchModelNames,
+    "Invalid launchModelNames setting",
+  ),
   parsedField(
     "projectBoss",
     parseProjectBossSettings,

@@ -775,3 +775,38 @@ it("evicts the oldest finished receipts at capacity and never an in-flight one",
     database.close();
   }
 });
+
+it("starts what a launch leaves out from saved choices, and replays the request as sent", async () => {
+  const start = vi.fn<SessionCommandOwner["start"]>(async () => ({
+    sessionId: "worker",
+  }));
+  const f = fixture({ start } as unknown as SessionCommandOwner);
+  try {
+    f.enable();
+    let model = "gpt-6.2-sol";
+    f.sources.launchDefaults = () => ({
+      boss: { workers: { provider: "codex", providers: { codex: { model } } } },
+    });
+    const sent = { requestId: "review-0002", projectId: "p", prompt: "Look" };
+    const create = () =>
+      f.core.call("createSession", SUPERUSER, { body: { ...sent } });
+    const receipt = await create();
+    expect(receipt).toMatchObject({
+      launch: {
+        provider: "codex",
+        model: "gpt-6.2-sol",
+        permissionMode: "default",
+      },
+    });
+    // The saved choice changed before the lost response was asked for again.
+    model = "gpt-6.3-astra";
+    expect(await create()).toMatchObject({
+      id: (receipt as { id: string }).id,
+      launch: { model: "gpt-6.2-sol" },
+    });
+    expect(start).toHaveBeenCalledOnce();
+    expect(start.mock.calls[0]![1]).toMatchObject({ model: "gpt-6.2-sol" });
+  } finally {
+    f.close();
+  }
+});

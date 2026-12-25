@@ -210,7 +210,7 @@ function isPostCompactReplayMessage(msg: Message): boolean {
   return msg.type === "user" || role === "user";
 }
 
-function isCompactSummaryMessage(msg: UserTurnCandidate): boolean {
+export function isCompactSummaryMessage(msg: UserTurnCandidate): boolean {
   if (msg.isCompactSummary === true) {
     return true;
   }

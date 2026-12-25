@@ -29,6 +29,7 @@ export function withoutUnsupportedProviders(
   const {
     newSessionDefaults,
     projectBoss,
+    launchModelNames,
     clientDefaults,
     promptCacheKeepalive,
     cacheMissBilling,
@@ -37,11 +38,22 @@ export function withoutUnsupportedProviders(
   } = settings;
   if (newSessionDefaults)
     result.newSessionDefaults = supportedDefaults(newSessionDefaults);
-  if (projectBoss?.launch)
+  if (projectBoss)
     result.projectBoss = {
       ...projectBoss,
-      launch: supportedDefaults(projectBoss.launch),
+      ...(projectBoss.launch && {
+        launch: supportedDefaults(projectBoss.launch),
+      }),
+      ...(projectBoss.workers && {
+        workers: supportedDefaults(projectBoss.workers),
+      }),
     };
+  if (launchModelNames)
+    result.launchModelNames = Object.fromEntries(
+      Object.entries(launchModelNames).filter(
+        ([, { provider }]) => !isUnsupportedProvider(provider),
+      ),
+    );
   if (clientDefaults?.steerNowDefaultByProvider)
     result.clientDefaults = {
       ...clientDefaults,

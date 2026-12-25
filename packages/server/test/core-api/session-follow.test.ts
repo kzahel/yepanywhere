@@ -309,7 +309,7 @@ describe("v0 followSession", () => {
       },
       destinationServerId: "A",
       payload: { projectId: "p1", provider: "codex", prompt: "Work" },
-      launchProvider: "codex",
+      launch: { provider: "codex", permissionMode: "default" },
     });
     store.update(receipt.id, { sessionId: "child" });
 
