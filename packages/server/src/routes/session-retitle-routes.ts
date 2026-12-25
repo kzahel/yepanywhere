@@ -17,10 +17,8 @@ import {
   findSessionSummaryAcrossProviders,
 } from "../sessions/provider-resolution.js";
 import { resolveInheritedForkModel } from "../sdk/providers/types.js";
-import {
-  type Supervisor,
-  routedSessionUnsupportedMessage,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import { routedSessionUnsupportedMessage } from "../supervisor/routed-session-copies.js";
 import { forkSummarySource } from "../supervisor/fork-summary-source.js";
 import {
   providerResolutionDeps,

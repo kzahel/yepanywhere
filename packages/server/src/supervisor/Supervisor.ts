@@ -15,7 +15,6 @@ import {
 } from "./instruction-launch-options.js";
 import { assertProviderSupported } from "../sdk/providers/unsupported-provider.js";
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
-import { assertClaudeCopyRoot, cloneClaudeSession } from "../sessions/fork.js";
 import type { AuthorizeSessionCreation } from "../sessions/session-creation-authority.js";
 import type { CreationAttachments } from "../sessions/creation-attachments.js";
 import { observeAntigravitySummaries } from "../sessions/antigravity-summary-observation.js";
@@ -73,7 +72,6 @@ import {
 import { snapshotCreationLaunch } from "../sessions/session-creation-launch.js";
 import { snapshotCreationInput } from "../sessions/session-creation-input.js";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
   type ClaudeSteerBackgroundBashSettings,
@@ -89,7 +87,6 @@ import {
   isYaSessionId,
   parseNativeSessionId,
   nativeSessionRef,
-  parseYaSessionId,
   readGoalDetails,
   truncateSessionTitle,
   type AgentActivity,
@@ -97,8 +94,6 @@ import {
 } from "@yep-anywhere/shared";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import type { ClaudeGoalSnapshot } from "../sdk/providers/claude-goal.js";
-import { discardForkedTranscript } from "../sessions/discard-forked-transcript.js";
-import { registerForkedSessionFile } from "../sessions/fork-discovery.js";
 import {
   isResumeDropsTurnRefusal,
   type ResumeTruncation,
@@ -128,14 +123,11 @@ import { CacheMissBillingMonitor } from "../services/CacheMissBillingMonitor.js"
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { SessionViewRegistry } from "../services/SessionViewRegistry.js";
-import {
-  type AgentProvider,
-  type ProviderForkResult,
-  type ProviderForkSource,
-  resolveInheritedForkModel,
-  type StartSessionOptions,
-  type SummaryGenerationRequest,
-  type SummaryGenerationResult,
+import type {
+  AgentProvider,
+  StartSessionOptions,
+  SummaryGenerationRequest,
+  SummaryGenerationResult,
 } from "../sdk/providers/types.js";
 import {
   isAwaySummaryMessage,
@@ -188,10 +180,7 @@ import {
   earliestDueAt,
 } from "./sessionMaintenanceSchedule.js";
 import { sessionLaunchPlace } from "./session-launch-folder.js";
-import {
-  inheritSuccessorLaunchSettings,
-  type SuccessorLaunchOverrides,
-} from "./sessionLaunchInheritance.js";
+import type { SuccessorLaunchOverrides } from "./sessionLaunchInheritance.js";
 import {
   AGENT_SERVER_TOKEN_ENV,
   type AgentServerAccess,
@@ -212,10 +201,9 @@ import {
   encodeProjectId,
 } from "./types.js";
 import type { ModelSettings } from "./model-settings.js";
-import {
-  type SessionCopyResult,
-  ForkSettingsPersistenceError,
-  type SessionCopyOptions,
+import type {
+  SessionCopyResult,
+  SessionCopyOptions,
 } from "./session-copy-types.js";
 import { SessionCompactionCoordinator } from "./SessionCompactionCoordinator.js";
 import {
@@ -247,6 +235,11 @@ import type {
   SupervisorOptions,
 } from "./supervisor-options.js";
 import { persistProcessSandboxOrAbort } from "./session-sandbox-persistence.js";
+import { SessionCopyCoordinator } from "./SessionCopyCoordinator.js";
+import {
+  assertRouterBindingInheritable,
+  inheritRouterBinding,
+} from "./routed-session-copies.js";
 
 export type { SessionCopyResult } from "./session-copy-types.js";
 
@@ -333,15 +326,6 @@ function agentServerEnvironment(
   return access ? { [AGENT_SERVER_TOKEN_ENV]: access.token } : undefined;
 }
 
-/**
- * Why a successor that starts a fresh session (restart, handoff, a helper)
- * is refused for a router-pinned session: that session would launch without
- * the pin, on the owner's direct provider login.
- */
-export function routedSessionUnsupportedMessage(action: string): string {
-  return `${action} is not available for sessions that use an Agent Auth Router account yet: a new session cannot inherit this session's account pin. Start a new session instead.`;
-}
-
 interface ManagedProviderLaunch {
   identity: ManagedProcessIdentity;
   authorize(): Promise<void>;
@@ -369,6 +353,7 @@ export class Supervisor {
   private readonly sessionDone: SessionDoneCoordinator;
   private readonly compaction: SessionCompactionCoordinator;
   private readonly recaps: SessionRecapCoordinator;
+  private readonly copies: SessionCopyCoordinator;
   private observedProcessIds: Set<string> = new Set();
   /**
    * Sessions we've ever owned, for orphan detection. Semantic: one session ID
@@ -590,6 +575,26 @@ export class Supervisor {
       resolveProvider: (settings) => this.resolveProvider(settings),
       schedulePatientDeferredCheck: (process, delayMs) =>
         this.schedulePatientDeferredCheck(process, delayMs),
+    });
+    this.copies = new SessionCopyCoordinator({
+      sessionMetadataService: this.sessionMetadataService,
+      onSessionSummary: this.onSessionSummary,
+      resolveNativeSessionSource: this.resolveNativeSessionSource,
+      sandboxStateRoot: this.sandboxStateRoot,
+      defaultPermissionMode: this.defaultPermissionMode,
+      snapshotLaunchSettings: (...args) =>
+        this.activationCoordinator.snapshotLaunchSettings(...args),
+      resolveProvider: (settings) => this.resolveProvider(settings),
+      assertRouterBindingInheritable: (sessionId) =>
+        this.assertRouterBindingInheritable(sessionId),
+      inheritRouterBinding: (...args) => this.inheritRouterBinding(...args),
+      newSessionSandboxOptions: (...args) =>
+        this.newSessionSandboxOptions(...args),
+      coalesceCreation: (purpose, fence, start) =>
+        this.coalesceCreation(purpose, fence, start),
+      runCreationAttempt: (fence, execute) =>
+        this.runCreationAttempt(fence, execute),
+      emitSessionForked: (...args) => this.emitSessionForked(...args),
     });
     this.recaps = new SessionRecapCoordinator({
       sessionMetadataService: this.sessionMetadataService,
@@ -2539,22 +2544,6 @@ export class Supervisor {
     );
   }
 
-  private async nativeForkSource(
-    sessionId: string,
-    projectPath: string,
-    provider: ProviderName,
-  ): Promise<ProviderForkSource | undefined> {
-    const source = await this.resolveNativeSessionSource?.(
-      sessionId,
-      projectPath,
-      provider,
-    );
-    if (!source) return undefined;
-    if (!source.filePath)
-      throw new Error("Session native fork transcript is missing");
-    return { ...source, filePath: source.filePath };
-  }
-
   /** Whether the resolved provider has a real transcript-fork primitive. */
   supportsForkSession(providerName?: ProviderName): boolean {
     const provider = this.resolveProvider(
@@ -2570,341 +2559,11 @@ export class Supervisor {
    * topics/session-context-actions.md).
    */
   forkSession(options: SessionCopyOptions): Promise<SessionCopyResult> {
-    return this.copySession(options, "fork");
+    return this.copies.copySession(options, "fork");
   }
+
   cloneSession(options: SessionCopyOptions): Promise<SessionCopyResult> {
-    return this.copySession(options, "clone");
-  }
-  private async copySession(
-    options: SessionCopyOptions,
-    kind: "fork" | "clone",
-  ): Promise<SessionCopyResult> {
-    if (this.sessionMetadataService?.getMetadata(options.sessionId)?.executor) {
-      throw new Error(
-        "SSH executors have been removed; this session cannot be forked locally",
-      );
-    }
-    const provider = this.resolveProvider(
-      options.providerName ? { providerName: options.providerName } : undefined,
-    );
-    if (!provider) {
-      throw new Error("provider is not available");
-    }
-    if (typeof provider.forkSession !== "function" && !(kind === "clone")) {
-      throw new Error(`${provider.name} does not support transcript fork`);
-    }
-    if (
-      kind === "clone" &&
-      !["claude", "claude-gateway", "claude-ollama"].includes(provider.name)
-    )
-      throw new Error("Full JSONL cloning requires Claude");
-    let nativeSource = await this.nativeForkSource(
-      options.sessionId,
-      options.projectPath,
-      provider.name,
-    );
-    if (
-      !nativeSource &&
-      isYaSessionId(options.sessionId) &&
-      this.sessionMetadataService?.identities?.resolveYa(options.sessionId)
-    ) {
-      throw new Error(
-        "Stored session source cannot be forked without native resolution",
-      );
-    }
-    // Retained standalone/legacy provider entry, only after excluding stored YA identity.
-    let nativeSessionId =
-      nativeSource?.native.id ?? parseNativeSessionId(options.sessionId);
-    let launchSettings =
-      options.launchSettings ??
-      (await this.resolveForkLaunchSettings(
-        options.sessionId,
-        options.projectPath,
-        provider.name,
-        options.launchOverrides,
-      ));
-    if (options.launchSettings && options.launchOverrides) {
-      const launch = inheritSuccessorLaunchSettings(
-        options.launchSettings,
-        { sameProvider: true },
-        options.launchOverrides,
-      );
-      launchSettings = {
-        permissionMode: launch.permissionMode ?? this.defaultPermissionMode,
-        requestedModel: launch.requestedModel ?? null,
-        serviceTier: launch.serviceTier ?? null,
-        thinking: launch.thinking ?? null,
-        effort: launch.effort ?? null,
-      };
-    }
-    // A full copy of a session whose rewind has not yet been applied would
-    // carry the dropped tail as its own tip and resume the dropped branch.
-    // The SDK fork slices by file position and remaps uuids, so the rewind
-    // records cannot travel with it; slicing at the cut yields exactly the
-    // kept prefix instead (topics/session-rewind.md).
-    const pendingCut =
-      !options.upToMessageId && !options.boundary
-        ? this.sessionMetadataService?.getPendingRewind?.(options.sessionId)
-            ?.cutMessageId
-        : undefined;
-    const source = this.sessionMetadataService?.getMetadata(options.sessionId);
-    const store = this.sessionMetadataService?.creations;
-    if (store && !options.creation)
-      throw new Error("Transcript copies require trusted creation context");
-    if (store && !nativeSource)
-      throw new Error("Transcript copies require their exact native source");
-    const saved =
-      store && options.creation && nativeSource
-        ? store.admit({
-            requestId: options.creation.requestId ?? randomUUID(),
-            context: options.creation.context,
-            request: {
-              provider: provider.name,
-              projectId: encodeProjectId(options.projectPath),
-              projectPath: options.projectPath,
-              message: options.initialPrompt ?? "",
-              intent: "copy",
-              settings: launchSettings,
-              launch: snapshotCreationLaunch({
-                promptSuggestionMode:
-                  options.creation.context.source.kind === "internal"
-                    ? "off"
-                    : source?.promptSuggestionMode,
-                recapAfterSeconds: source?.recapAfterSeconds,
-                recapMode:
-                  options.creation.context.source.kind === "internal"
-                    ? "off"
-                    : source?.recapMode,
-                sandboxLevel: options.sandboxLevel,
-                sandboxNetworkFirewall: options.sandboxNetworkFirewall,
-                sandboxStateKey: options.sandboxStateKey,
-              }),
-              copy: {
-                kind: kind === "clone" ? "clone" : "fork",
-                sourceSessionId: options.sessionId,
-                source: nativeSource,
-                upToMessageId: options.upToMessageId ?? pendingCut,
-                boundary: options.boundary,
-                title: options.title,
-              },
-              lineage: options.creation.lineage,
-            },
-          })
-        : undefined;
-    if (saved?.request?.copy) {
-      const request = saved.request,
-        copy = request.copy!;
-      options = {
-        ...options,
-        sessionId: copy.sourceSessionId,
-        initialPrompt: request.message,
-        projectPath: request.projectPath,
-        upToMessageId: copy.upToMessageId,
-        boundary: copy.boundary,
-        title: copy.title,
-        sandboxLevel: request.launch?.sandboxLevel,
-        sandboxNetworkFirewall: request.launch?.sandboxNetworkFirewall,
-        sandboxStateKey: request.launch?.sandboxStateKey,
-      };
-      nativeSource = copy.source;
-      nativeSessionId = copy.source.native.id;
-      launchSettings = request.settings;
-    }
-    const execute = async (
-      beginDispatch?: (
-        namespace: import("../sessions/SessionIdentityStore.js").NativeSessionNamespace,
-      ) => CreationAttemptFence,
-    ) => {
-      if (saved)
-        await options.creation!.authorize(store!.assertCurrent(saved.attempt));
-      const sessionSandbox = await prepareProviderSessionSandbox({
-        instructions: this.newSessionSandboxOptions(
-          provider.name,
-          options.projectPath,
-          undefined,
-          options.sessionId,
-        ).instructions,
-        level: options.sandboxLevel,
-        networkFirewall: options.sandboxNetworkFirewall,
-        provider: provider.name,
-        projectPath: options.projectPath,
-        stateKey: options.sandboxStateKey,
-        stateRoot: this.sandboxStateRoot,
-      });
-      if (kind === "clone" && !sessionSandbox && nativeSource)
-        await assertClaudeCopyRoot(nativeSource.native.storageScope);
-      this.assertRouterBindingInheritable(options.sessionId);
-      let fence: CreationAttemptFence | undefined;
-      if (saved) {
-        if (
-          sessionSandbox &&
-          sessionSandbox.transcriptDir !== nativeSource!.native.storageScope
-        )
-          throw new Error("Copy sandbox does not match its native source");
-        fence = beginDispatch!(nativeSource!.native);
-        await options.creation!.authorize(store!.assertCurrent(fence));
-      }
-      let entries: number | undefined;
-      const fork: ProviderForkResult =
-        kind === "clone"
-          ? await (async () => {
-              if (!nativeSource)
-                throw new Error("Clone requires its exact native source");
-              const directory = sessionSandbox
-                ? await sessionSandbox.openTranscriptDirectory()
-                : undefined;
-              try {
-                const result = await cloneClaudeSession(
-                  directory
-                    ? `/proc/self/fd/${directory.fd}`
-                    : nativeSource.native.storageScope,
-                  nativeSessionId,
-                  saved?.sessionId,
-                );
-                entries = result.entries;
-                const nativeId = parseNativeSessionId(result.newSessionId);
-                return {
-                  nativeSessionId: nativeId,
-                  copyBoundary: result.copyBoundary,
-                  native: nativeSessionRef(
-                    "claude",
-                    nativeSource.native.storageScope,
-                    nativeId,
-                  ),
-                  filePath: join(
-                    nativeSource.native.storageScope,
-                    nativeId + ".jsonl",
-                  ),
-                  transcriptProjectId: nativeSource.projectId,
-                };
-              } finally {
-                await directory?.close();
-              }
-            })()
-          : await provider.forkSession!({
-              nativeSessionId,
-              ...(nativeSource ? { nativeSource } : {}),
-              cwd: options.projectPath,
-              upToMessageId: options.upToMessageId ?? pendingCut,
-              boundary: options.boundary,
-              title: options.title,
-              sessionSandbox,
-              launchSettings,
-            });
-      if (fork.nativeSessionId === nativeSessionId)
-        throw new Error("Provider fork reused its source native id");
-      if (fork.native && fork.native.id !== fork.nativeSessionId)
-        throw new Error("Provider fork returned inconsistent native identity");
-      const identities = this.sessionMetadataService?.identities;
-      const childId =
-        saved?.sessionId ??
-        (fork.native
-          ? identities?.lookupNative(fork.native)?.sessionId
-          : undefined) ??
-        parseYaSessionId(fork.nativeSessionId);
-      registerForkedSessionFile(
-        provider.name,
-        fork.nativeSessionId,
-        fork.filePath,
-      );
-      await this.inheritRouterBinding(options.sessionId, childId, () =>
-        discardForkedTranscript(fork.nativeSessionId, fork.filePath),
-      );
-      try {
-        if (saved) {
-          if (!fork.native)
-            throw new Error("Transcript copy lacks native result evidence");
-          store!.bindNative(fence!, fork.native, fork.copyBoundary);
-        } else if (fork.native && identities) {
-          const adopted = identities.adoptCopiedNative({
-            native: fork.native,
-            provider: provider.name,
-            projectId:
-              fork.transcriptProjectId ?? encodeProjectId(options.projectPath),
-            createdAt: new Date().toISOString(),
-          });
-          if (adopted.sessionId !== childId)
-            throw new Error(
-              "Fork child identity changed during account inheritance",
-            );
-        }
-        const workingProjectId = encodeProjectId(options.projectPath);
-        if (
-          fork.transcriptProjectId &&
-          fork.transcriptProjectId !== workingProjectId
-        )
-          await this.sessionMetadataService?.setWorkingProject(
-            childId,
-            workingProjectId,
-            fork.transcriptProjectId,
-          );
-        // Given its project, save the routes' old record at any level.
-        if (sessionSandbox || options.workingProjectId)
-          await this.sessionMetadataService?.setSessionSandbox(childId, {
-            level: sessionSandbox ? "project-write" : "none",
-            networkFirewall: options.sandboxNetworkFirewall !== false,
-            stateKey: sessionSandbox?.stateKey ?? options.sandboxStateKey,
-            projectPath: options.workingProjectId
-              ? options.projectPath
-              : sessionSandbox!.projectPath,
-            projectId: options.workingProjectId ?? workingProjectId,
-            ...(sessionSandbox ? { provider: provider.name } : {}),
-          });
-      } catch (error) {
-        throw new ForkSettingsPersistenceError(childId, error);
-      }
-      this.emitSessionForked(childId, options.sessionId, {
-        projectPath: options.projectPath,
-      });
-      await this.recordForkLaunchSettings(childId, launchSettings);
-      return {
-        sessionId: childId,
-        entries,
-        sandboxStateKey: sessionSandbox?.stateKey,
-        sessionSandbox,
-        launchSettings,
-        ...(fork.gatewayRoute ? { gatewayRoute: fork.gatewayRoute } : {}),
-      };
-    };
-    if (!saved) return execute();
-    return this.coalesceCreation("copy", saved.attempt, async () => {
-      if (saved.attempt.state !== "saved") {
-        await options.creation!.authorize(store!.assertCurrent(saved.attempt));
-        await options.creation!.onAccepted?.(
-          store!.assertCurrent(saved.attempt),
-        );
-        if (saved.attempt.state === "bound")
-          return {
-            sessionId: saved.sessionId,
-            launchSettings,
-            entries: kind === "clone" ? Number.MAX_SAFE_INTEGER : undefined,
-            sandboxStateKey: options.sandboxStateKey,
-          };
-        throw new ForkSettingsPersistenceError(
-          saved.sessionId,
-          undefined,
-          `Saved transcript copy ${saved.sessionId} requires recovery; it will not be copied again.`,
-        );
-      }
-      try {
-        return await this.runCreationAttempt(
-          saved.attempt,
-          async (_saved, begin) => {
-            await options.creation!.onAccepted?.(
-              store!.assertCurrent(saved.attempt),
-            );
-            return execute(begin);
-          },
-        );
-      } catch (error) {
-        if (error instanceof ForkSettingsPersistenceError) throw error;
-        throw new ForkSettingsPersistenceError(
-          saved.sessionId,
-          error,
-          `Transcript copy did not complete: ${error instanceof Error ? error.message : "native copy failed"}. Session ${saved.sessionId} retains its saved intent; the source is unchanged.`,
-        );
-      }
-    });
+    return this.copies.copySession(options, "clone");
   }
 
   /**
@@ -2912,120 +2571,58 @@ export class Supervisor {
    * inherit, before any transcript is written.
    */
   assertRouterBindingInheritable(sourceSessionId: string): void {
-    if (
-      !this.sessionMetadataService?.getMetadata(sourceSessionId)?.routerBinding
-    )
-      return;
-    if (!this.agentAuthRouter)
-      throw new RouterUnavailable(409, "Router integration unavailable");
-    this.agentAuthRouter.assertInheritable(sourceSessionId);
+    assertRouterBindingInheritable(
+      {
+        agentAuthRouter: this.agentAuthRouter,
+        sessionMetadataService: this.sessionMetadataService,
+      },
+      sourceSessionId,
+    );
   }
 
-  /**
-   * Pin a new copy of a router-pinned session to the same account through its
-   * own binding. Call right after the copy exists: until this returns, the
-   * child has no pin. A copy that cannot keep the account is discarded with
-   * `discard`, so it can never launch on the owner's direct login.
-   */
-  async inheritRouterBinding(
+  /** Pin a new copy to its source's router account, or discard the copy. */
+  inheritRouterBinding(
     sourceSessionId: string,
     childSessionId: string,
     discard: () => Promise<void>,
   ): Promise<void> {
-    if (
-      !this.sessionMetadataService?.getMetadata(sourceSessionId)?.routerBinding
-    )
-      return;
-    try {
-      if (!this.agentAuthRouter)
-        throw new RouterUnavailable(409, "Router integration unavailable");
-      await this.agentAuthRouter.inheritBinding(
-        sourceSessionId,
-        childSessionId,
-      );
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const discarded = await discard().then(
-        () => true,
-        () => false,
-      );
-      getLogger().error(
-        {
-          event: "routed_copy_binding_failed",
-          sourceSessionId,
-          childSessionId,
-          discarded,
-          error: reason,
-        },
-        discarded
-          ? "A copy of a router-pinned session could not inherit its account and was discarded"
-          : "A copy of a router-pinned session could not inherit its account, and discarding it failed",
-      );
-      throw new RouterUnavailable(
-        409,
-        `The copy could not keep this session's router account${
-          discarded ? ", so it was discarded" : ""
-        }. ${reason}`,
-      );
-    }
+    return inheritRouterBinding(
+      {
+        agentAuthRouter: this.agentAuthRouter,
+        sessionMetadataService: this.sessionMetadataService,
+      },
+      sourceSessionId,
+      childSessionId,
+      discard,
+    );
   }
 
-  async resolveForkLaunchSettings(
+  resolveForkLaunchSettings(
     sessionId: string,
     projectPath: string,
     providerName: ProviderName,
     overrides: SuccessorLaunchOverrides = {},
   ): Promise<EffectiveSessionLaunchSettingsValue> {
-    const projectId =
-      this.sessionMetadataService?.getMetadata(sessionId)?.workingProjectId ??
-      encodeProjectId(projectPath);
-    const source = await this.activationCoordinator.snapshotLaunchSettings(
-      projectId,
+    return this.copies.resolveForkLaunchSettings(
       sessionId,
+      projectPath,
       providerName,
+      overrides,
     );
-    let model = resolveInheritedForkModel(source.requestedModel ?? undefined);
-    if (!model && providerName !== "codex-oss") {
-      const summary = await this.onSessionSummary?.(sessionId, projectId);
-      model = resolveInheritedForkModel(undefined, summary?.model);
-    }
-    const launch = inheritSuccessorLaunchSettings(
-      source,
-      { sameProvider: true },
-      {
-        ...overrides,
-        requestedModel: overrides.requestedModel ?? model,
-      },
-    );
-    return {
-      permissionMode: launch.permissionMode ?? this.defaultPermissionMode,
-      requestedModel: launch.requestedModel ?? null,
-      serviceTier: launch.serviceTier ?? null,
-      thinking: launch.thinking ?? null,
-      effort: launch.effort ?? null,
-    };
   }
 
-  async recordForkLaunchSettings(
+  recordForkLaunchSettings(
     sessionId: string,
     settings: EffectiveSessionLaunchSettingsValue,
   ): Promise<void> {
-    try {
-      await this.sessionMetadataService?.recordEffectiveLaunchSettings(
-        sessionId,
-        settings,
-      );
-    } catch (error) {
-      getLogger().error(
-        {
-          event: "session_fork_settings_save_failed",
-          sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "A transcript child was created, but its settings could not be saved",
-      );
-      throw new ForkSettingsPersistenceError(sessionId, error);
-    }
+    return this.copies.recordForkLaunchSettings(sessionId, settings);
+  }
+
+  generateSummary(
+    providerName: ProviderName | undefined,
+    request: SummaryGenerationRequest<string>,
+  ): Promise<SummaryGenerationResult> {
+    return this.copies.generateSummary(providerName, request);
   }
 
   /**
@@ -3039,49 +2636,6 @@ export class Supervisor {
     return openClaudeSandboxTranscriptDirectory({
       ...options,
       stateRoot: this.sandboxStateRoot,
-    });
-  }
-
-  async generateSummary(
-    providerName: ProviderName | undefined,
-    request: SummaryGenerationRequest<string>,
-  ): Promise<SummaryGenerationResult> {
-    const provider = this.resolveProvider(
-      providerName ? { providerName } : undefined,
-    );
-    if (!provider) {
-      throw new Error("provider is not available");
-    }
-    if (typeof provider.generateSummary !== "function") {
-      throw new Error(`${provider.name} does not support summary generation`);
-    }
-    if (request.strategy === "side-session")
-      return provider.generateSummary(request);
-    if (request.signal?.aborted)
-      throw new DOMException("Summary generation cancelled", "AbortError");
-    const nativeSource = await this.nativeForkSource(
-      request.generatorSessionId,
-      request.cwd,
-      provider.name,
-    );
-    if (request.signal?.aborted)
-      throw new DOMException("Summary generation cancelled", "AbortError");
-    // Production resolves actual native source facts. Legacy stand-alone owners
-    // without that callback retain equal-id operation only for unclaimed ids.
-    if (
-      !nativeSource &&
-      isYaSessionId(request.generatorSessionId) &&
-      this.sessionMetadataService?.identities?.resolveYa(
-        request.generatorSessionId,
-      )
-    )
-      throw new Error("Summary generator has no qualified native source");
-    return provider.generateSummary({
-      ...request,
-      generatorSessionId:
-        nativeSource?.native.id ??
-        parseNativeSessionId(request.generatorSessionId),
-      nativeSource,
     });
   }
 

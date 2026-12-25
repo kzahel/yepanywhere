@@ -15,10 +15,8 @@ import type { createNewSessionRecorder } from "../sessions/session-launch-metada
 import { sandboxWorkingProjectPath } from "../sessions/session-sandbox-inheritance.js";
 import type { PermissionMode } from "../sdk/types.js";
 import { resolveInheritedForkModel } from "../sdk/providers/types.js";
-import {
-  type Supervisor,
-  routedSessionUnsupportedMessage,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import { routedSessionUnsupportedMessage } from "../supervisor/routed-session-copies.js";
 import type { CompactModelSettingsDeps } from "../sessions/session-compact-thresholds.js";
 import { actingUsername } from "../auth/limitedLaunchPolicy.js";
 import type { UserUsageService } from "../auth/UserUsageService.js";
