@@ -7,7 +7,7 @@ decision, and both only bite when a renderer has *not* been reviewed.
 
 **There is no SVG sanitizer to hand such a renderer.** The shared
 `sanitize-html` configuration in
-`packages/server/src/augments/safe-markdown.ts`
+`packages/server/src/augments/markdown-sanitization.ts`
 lists no SVG elements in `allowedTags` and no SVG attributes in
 `allowedAttributes`. So the options available today are inline it unsanitized,
 or lose it entirely. Nothing in between exists, which makes "sanitize it

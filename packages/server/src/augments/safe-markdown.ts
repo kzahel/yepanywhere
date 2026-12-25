@@ -19,6 +19,7 @@ import sanitizeHtml from "sanitize-html";
 import { installCodexDirectives } from "./codex-directives.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
 import { isWindowsDriveAbsolutePath } from "./markdown-destination-path.js";
+import { HeadingSlugger, headingSlugBaseAt } from "./markdown-heading-slugs.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
 import {
   resolveLocalMarkdownHref,
@@ -46,6 +47,11 @@ import {
   resolveProjectFileCodeReference,
   resolveProjectPath,
 } from "./markdown-project-file-links.js";
+import {
+  DOCUMENT_SANITIZE_OPTIONS,
+  isDocumentAnchorName,
+  MARKDOWN_SANITIZE_OPTIONS,
+} from "./markdown-sanitization.js";
 import { repairWindowsDriveMarkdownDestinations } from "./markdown-windows-drive-paths.js";
 import type { SafeMarkdownRenderOptions } from "./safe-markdown-options.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
@@ -61,7 +67,6 @@ export { renderProjectFileViewerLink } from "./markdown-project-file-links.js";
 export type { SafeMarkdownRenderOptions } from "./safe-markdown-options.js";
 import { sourceLineStartOffsets } from "./source-lines.js";
 import { renderTaskListItems } from "./markdown-task-list-items.js";
-import { MATHML_LAYOUT_ATTRIBUTES, MATHML_TAGS } from "./mathml-allowlist.js";
 import { installTableMathPipes } from "./table-math-pipes.js";
 import { renderUnicodeScripts } from "./unicode-math.js";
 import {
@@ -73,13 +78,6 @@ import {
 
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const ALLOWED_IMAGE_PROTOCOLS = new Set(["http:", "https:"]);
-
-/**
- * Prefix on every id a rendered document defines, as GitHub uses, so a
- * document's `root` or `app` cannot collide with or clobber the page's own
- * elements.
- */
-const DOCUMENT_ANCHOR_ID_PREFIX = "user-content-";
 
 let activeRenderOptions: SafeMarkdownRenderOptions = {};
 let projectFileCodeLinkCache = new Map<string, ProjectFileCodeLink | null>();
@@ -103,210 +101,12 @@ function preserveUnclosedMathBlocks(state: StateCore): void {
   }
 }
 
-const MARKDOWN_SANITIZE_OPTIONS = {
-  allowedTags: [
-    ...MATHML_TAGS,
-    "a",
-    "blockquote",
-    "br",
-    "button",
-    "code",
-    "del",
-    "em",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "img",
-    "input",
-    "li",
-    "ol",
-    "p",
-    "pre",
-    "span",
-    "strong",
-    "table",
-    "tbody",
-    "td",
-    "th",
-    "thead",
-    "tr",
-    "ul",
-  ],
-  allowedAttributes: {
-    a: [
-      "href",
-      "title",
-      "class",
-      "data-media-type",
-      "data-ya-resource",
-      "data-ya-path",
-      "data-ya-project-id",
-      "data-ya-private-project-file-link",
-      "data-ya-line",
-      "data-ya-line-end",
-      "data-ya-column",
-      "data-ya-render-markdown",
-      "data-ya-download",
-      "data-ya-media-type",
-    ],
-    button: [
-      "type",
-      "class",
-      "data-media-path",
-      "data-media-type",
-      "data-expanded",
-      "aria-label",
-      "aria-expanded",
-      "title",
-    ],
-    code: ["class"],
-    img: [
-      "src",
-      "alt",
-      "title",
-      "data-ya-resource",
-      "data-ya-path",
-      "data-ya-media-type",
-    ],
-    input: ["type", "checked", "disabled"],
-    ol: ["start"],
-    span: [
-      "class",
-      "data-media-path",
-      "data-media-type",
-      "data-expanded",
-      "data-ya-script",
-    ],
-    td: ["align", "colspan", "rowspan"],
-    th: ["align", "colspan", "rowspan"],
-    ...Object.fromEntries(
-      MATHML_TAGS.filter((tag) => tag !== "annotation").map((tag) => [
-        tag,
-        MATHML_LAYOUT_ATTRIBUTES,
-      ]),
-    ),
-    annotation: ["encoding"],
-  },
-  allowedSchemes: ["http", "https", "mailto"],
-  allowedSchemesByTag: {
-    a: ["http", "https", "mailto"],
-    img: ["http", "https"],
-  },
-  allowedSchemesAppliedToAttributes: ["href", "src"],
-  allowProtocolRelative: false,
-  disallowedTagsMode: "escape" as const,
-};
-
-const DOCUMENT_ANCHOR_TAGS = ["a", "h1", "h2", "h3", "h4", "h5", "h6"];
-
-/** An id or fragment usable as written: non-empty, no whitespace or controls. */
-function isDocumentAnchorName(name: string): boolean {
-  return name !== "" && !/[\p{C}\s]/u.test(name);
-}
-
-function documentAnchorId(name: string): string {
-  return name.startsWith(DOCUMENT_ANCHOR_ID_PREFIX)
-    ? name
-    : `${DOCUMENT_ANCHOR_ID_PREFIX}${name}`;
-}
-
-/**
- * Keep a target's `id`, or a legacy `<a name>`, as one prefixed `id`, and aim
- * a `#fragment` href at it. Every id and fragment in a document render passes
- * here, generated heading slugs and Markdown links included, so the prefix
- * has one owner.
- */
-function prefixDocumentAnchorId(
-  tagName: string,
-  attribs: sanitizeHtml.Attributes,
-): sanitizeHtml.Tag {
-  const { id, name, ...rest } = attribs;
-  const anchor = id ?? (tagName === "a" ? name : undefined);
-  if (anchor !== undefined && isDocumentAnchorName(anchor)) {
-    rest.id = documentAnchorId(anchor);
-  }
-  const fragment = rest.href?.startsWith("#") ? rest.href.slice(1) : null;
-  if (fragment !== null && isDocumentAnchorName(fragment)) {
-    rest.href = `#${documentAnchorId(fragment)}`;
-  }
-  return { tagName, attribs: rest };
-}
-
-const markdownAllowedAttributes: Record<string, string[]> =
-  MARKDOWN_SANITIZE_OPTIONS.allowedAttributes;
-
-const DOCUMENT_SANITIZE_OPTIONS = {
-  ...MARKDOWN_SANITIZE_OPTIONS,
-  allowedAttributes: {
-    ...markdownAllowedAttributes,
-    ...Object.fromEntries(
-      DOCUMENT_ANCHOR_TAGS.map((tag) => [
-        tag,
-        [...(markdownAllowedAttributes[tag] ?? []), "id"],
-      ]),
-    ),
-  },
-  transformTags: Object.fromEntries(
-    DOCUMENT_ANCHOR_TAGS.map((tag) => [tag, prefixDocumentAnchorId]),
-  ),
-};
-
 const LINK_SUFFIXES: unique symbol = Symbol("safeMarkdownLinkSuffixes");
 const HEADING_SLUGGER: unique symbol = Symbol("safeMarkdownHeadingSlugger");
 
 interface SafeMarkdownEnvironment extends Env {
   [LINK_SUFFIXES]?: string[];
   [HEADING_SLUGGER]?: HeadingSlugger;
-}
-
-/** GitHub's heading slug: lowercase, punctuation dropped, spaces to `-`. */
-function headingSlugBase(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
-    .replace(/ /g, "-");
-}
-
-/** Repeated slugs become `x-1`, `x-2`, skipping any already taken. */
-class HeadingSlugger {
-  private readonly occurrences = new Map<string, number>();
-
-  slug(base: string): string {
-    let slug = base;
-    while (this.occurrences.has(slug)) {
-      const count = (this.occurrences.get(base) ?? 0) + 1;
-      this.occurrences.set(base, count);
-      slug = `${base}-${count}`;
-    }
-    this.occurrences.set(slug, 0);
-    return slug;
-  }
-}
-
-/** Heading text as a reader sees it, including inline code. */
-function inlinePlainText(tokens: readonly Token[]): string {
-  return tokens
-    .map((token) => {
-      if (token.type === "text" || token.type === "code_inline") {
-        return token.content;
-      }
-      if (token.type === "softbreak" || token.type === "hardbreak") {
-        return " ";
-      }
-      return token.children ? inlinePlainText(token.children) : "";
-    })
-    .join("");
-}
-
-function headingSlugBaseAt(tokens: readonly Token[], index: number): string {
-  const inline = tokens[index + 1];
-  return inline?.type === "inline"
-    ? headingSlugBase(inlinePlainText(inline.children ?? []))
-    : "";
 }
 
 function renderHeadingOpen(
