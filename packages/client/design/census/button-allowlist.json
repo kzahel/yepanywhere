@@ -294,13 +294,13 @@
       "count": 1,
       "reason": "The composer toolbar's context-usage popover: plan 182's composer control swaps."
     },
-    "components/MessageList.tsx": {
-      "count": 1,
-      "reason": "A window click on a search match row accepts the match and closes incremental search; it acts on the row, not as an outside dismissal."
-    },
     "hooks/useNewSessionProjectChooser.ts": {
       "count": 2,
       "reason": "The new-session project chooser, a combobox driven by its search field (press and focus leaving it): plan 182's composer control swaps."
+    },
+    "hooks/useTranscriptKeyboard.ts": {
+      "count": 1,
+      "reason": "A window click on a search match row accepts the match and closes incremental search; it acts on the row, not as an outside dismissal."
     },
     "components/SpeechControlMenu.tsx": {
       "count": 1,

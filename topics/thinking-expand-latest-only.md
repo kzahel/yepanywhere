@@ -5,7 +5,7 @@ now also seeds history and reveals hidden thinking). Right-click / long-press
 the thought-transcript toggle in `ProcessingIndicator`; mode persists in
 `localStorage` (`sessionThinkingLatestOnly`), off by default. A subtle dot on
 the toggle marks latest-only when thinking is visible; the tooltip explains it.
-Resolver `resolveThinkingItemExpanded` in `MessageList.tsx` is the single
+Resolver `resolveThinkingItemExpanded` in `useTranscriptThinking.ts` is the single
 source feeding both the render path and the streaming scroll-follow effect.
 
 A second auto-expand policy for the thinking transcript, reachable by
@@ -48,7 +48,7 @@ gesture, not a bare policy bit-flip:
   just the latest).
 
 The expand-all seeds `autoExpandedThinkingItemIds` with all current thinking
-ids (`expandAllThinkingItems` in `MessageList.tsx`) — the same mechanism as
+ids (`expandAllThinkingItems` in `useTranscriptDisclosureActions.ts`) — the same mechanism as
 the pi provider's historical seeding. It also *clears manual-collapse
 (`false`) overrides*: an explicit expand-all outranks an old per-block
 collapse, and keeping the stale `false` would leave one confusing closed
@@ -61,7 +61,7 @@ is re-anchored.
 The tooltip now describes the *action* right-click will take from the current
 state (`processingThinkingRightClick*` i18n keys), not the current mode.
 
-## State model (current, all in `MessageList.tsx`)
+## State model (current, all in `useTranscriptThinking.ts`)
 
 | State | Type | Role | Persisted |
 |---|---|---|---|

@@ -371,6 +371,7 @@ and props stable.
 | 2.68 | Done 2026-12-25 | `MessageInput.tsx` hooks, ordered keyboard dispatch, and composer regions | Move ordered keyboard handling into `lib/messageInputKeys.ts`, composer presentation/defaults/aside helpers into `lib/`, 13 feature hooks into `hooks/`, and 7 presentational regions into `components/Composer*.tsx` (`51f079f62`). | `MessageInput.tsx` 3,172 -> 1,314 lines (retired); complexity `216/166 -> 44/15` (`-282` pts). Both tracked `setTimeout(..., 0)` yield sites stay in `MessageInput.tsx`; 2,800 differential-fuzz sequences (~67k steps) and byte-identical built CSS verified; keystroke-latency browser specs pass. |
 | 2.69 | Done 2026-12-25 | `SessionPage.tsx` feature hooks and page regions | Move 31 cohesive feature hooks (`useSession*`, `useComposer*`, `useBtwComposerExchange`, `useTranscript*`, `usePendingElsewhereWarning`), `lib/stopOwnedSessionProcess.ts`, and 4 page regions (`SessionTranscriptPane.tsx`, `SessionPageRightPane.tsx`, `SessionPageProviders.tsx`, `SessionNotFound.tsx`) out of `SessionPage.tsx` (`310d5f98d`). | `SessionPage.tsx` 3,494 -> 1,315 lines (retired); complexity `109 -> 26` (`-59` pts). All 71 hook calls execute in identical order; memoized external composer stores keep typing off the page render path; zero cycle growth. |
 | 2.70 | Done 2026-12-25 | `MessageList.tsx` render regions | Move the load-older boundary and the mounted transcript rows into two components beside the list. | Move-only: `LoadOlderMessages.tsx` and `TranscriptTimelineRows.tsx`. Refs, row keys and the message list element stay as they were. 4,182 -> 4,005 lines. |
+| 2.71 | Done 2026-12-25 | `MessageList.tsx` projection, disclosure and navigation hooks | Move render-item projection, thinking, Conversation View, progressive hydration, search jumps, the keyboard coordinator and older-page loading into feature hooks. | Twelve hook modules. `MessageList.tsx` 2,596 -> 1,064 lines (retired; 4,182 at the start of the series); complexity `66/52 ->` none over 50 (`-18` pts). All hooks but `useRef`/`useState` slots run in their old order; built CSS byte-identical; zero cycle growth. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -433,6 +434,8 @@ owning behavior:
   `clientSummaryProjectQueues.ts` and `clientSummaryRecordFields.ts`, 1,884 ->
   1,170 lines). Session-id aliasing around `mergeRemappedSessionRecords` stays
   cohesive in the hub.
+- `MessageList.tsx`: retired below 1,500 lines on 2026-12-25 (slices 2.70, 2.5
+  and 2.71, 4,182 -> 1,064 lines; complexity 66/52 -> none over 50).
 - `SessionPage.tsx`: retired below 1,500 lines on 2026-12-25 (slice 2.69,
   `310d5f98d`, 3,494 -> 1,315 lines; complexity 109 -> 26).
 
@@ -536,6 +539,78 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.71 — Message List Projection, Disclosure And Navigation (Landed 2026-12-25, this commit)
+
+Last of the three `MessageList` slices (2.70, 2.5, 2.71).
+
+Moved from `packages/client/src/components/MessageList.tsx`, each to its own
+file in `packages/client/src/hooks/`:
+- Messages to render items -> `useTranscriptRenderItems`; display items and
+  turn groups -> `useTranscriptDisplayItems`; timeline and tail rows ->
+  `useTranscriptTimelineRows`.
+- The searched older page -> `useHistorySearchWindow`; Conversation View's
+  ephemeral state and preference changes -> `useConversationViewState`.
+- Thinking visibility, expansion and arrival -> `useTranscriptThinking`; the
+  activity and thinking controls -> `useTranscriptDisclosureActions`;
+  disclosure pruning -> `useDisclosureOwnerPruning`.
+- Progressive rendering -> `useProgressiveTranscript`.
+- Search jumps -> `useTranscriptSearchJumps`; window keys ->
+  `useTranscriptKeyboard`; older pages -> `useOlderTranscriptPages`.
+Signature conversions (closure -> parameter):
+- As in slice 2.5. The Ctrl+End test in the key handler became
+  `isFollowCurrentShortcut`, which takes the handler from 52 to under 50.
+Behavior changes:
+- None. `MessageList`, its props and its DOM are unchanged.
+- The import of `useTranscriptSearchJumps` sits where
+  `useSearchMatchHighlight` was, which keeps the built CSS byte-identical.
+- The search-match click listener's census entry moved with it to
+  `hooks/useTranscriptKeyboard.ts`; the counts are unchanged.
+Verification, on the whole series:
+- A throwaway test drove the old and new `MessageList` through 69 random
+  sequences of 40 steps each: messages, streaming, sends, older pages, trims,
+  search, keys, wheel, touch, presses, selection, resizes, inert, pause and
+  Conversation View. Markup, scroll position, callbacks, focus and pending
+  timers matched at every step. So did React's hook trace: every hook except
+  `useRef`/`useState` slots matched in order, in source and in when its
+  dependencies changed. Putting back one `ref.current` dependency failed it.
+- Every dependency array kept its entries and gained only refs and setters.
+- Tier 2: every root `pnpm lint` check, `pnpm format:check`,
+  `pnpm typecheck`, `pnpm timers:check`, and the full client unit suite (754
+  files, 8,448 passed). `pnpm cycles:report` stays 0/0; the console budget and
+  `pnpm i18n:scan` are unchanged.
+- Tier 3: the client build, and 54 focused Playwright specs run from
+  `packages/client` on the final tree (176 passed, 5 skipped by their own
+  conditions): `follow-sticky`, `session-switch-scroll`,
+  `page-keys-after-scrollbar-drag`, `selection-during-activity`,
+  `selection-copy`, `source-selection`, `session-history-isearch`,
+  `session-isearch-pointer`, `session-isearch-scope-controls`,
+  `session-transcript-search-button`, `transcript-projection`,
+  `trimmed-conversation`, `conversation-thinking-budget`,
+  `conversation-narration-summary`, `codex-streaming-snapshots`,
+  `session-stream-flood`, `session-streams`, `session-catchup-order`,
+  `async-questions`, `async-questions-jump`, `question-aside`,
+  `queued-compaction`, `queued-message-recall`, `recovered-queue-stream`,
+  `steer-placement`, `prompt-history`, `composer-recall-drawer`,
+  `non-human-user-turn`, `user-turn-presentation`,
+  `explored-group-containment`, `explored-image-strip`,
+  `subagent-launch-row`, `shell-poll-rows`, `tool-display-contracts`,
+  `media-gallery`, `web-citations`, `workflow-tags`, `bang-command`,
+  `acli-commentary`, `public-share-viewer`, `provider-child-session-layout`,
+  `remote-session-startup`, `session-page-navigation-paths`,
+  `session-page-queue-paths`, `session-page-fork-paths`,
+  `session-page-correction-attachment-paths`, `session-horizontal-overflow`,
+  `session-right-pane`, `tooltip-noninterference`, `informational-notices`,
+  `draft-sync`, `speech-caret-insertion`, `mobile-viewport`,
+  `route-lifetime`.
+- Skipped: the manual browser pass. The browser specs above use real wheel,
+  key, press and drag input in Chromium, and the differential test compares
+  scroll positions. Server tests and `pnpm test:e2e:sdk`: no server or shared
+  file changed.
+Follow-ups recorded:
+- `gaps/session-page-react-hub.md` now meets its own deletion rule. Deleting
+  it means updating the nine tactical docs that link to it, so it is left for
+  the maintainer.
 
 ### Slice 2.5 — Message List Scroll And Follow (Landed 2026-12-25, this commit)
 

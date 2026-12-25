@@ -76,9 +76,9 @@ its own commit with a test, and one a user could see is asked about. Proposals
    `SessionPage.tsx` went from 6,560 to 5,157 lines.
 5. **Message list** (move-only). The components, icons and pure helpers
    defined above the `MessageList` function, and the pending and queued
-   rows, moved to their own files on 2026-12-24 (slices 2.54 and 2.55);
-   `MessageList.tsx` is 4,182 lines. What remains, last and with a manual
-   browser pass, is the scroll machinery (slice 2.5).
+   rows, moved to their own files on 2026-12-24 (slices 2.54 and 2.55).
+   The scroll machinery and the rest of the hooks followed on 2026-12-25
+   (slices 2.70, 2.5 and 2.71).
 6. **Toolbar view sections** (move-only). Split `MessageInputToolbarView`
    into a component per toolbar region. Done 2026-12-24 in doc 058 slices
    2.56 to 2.58: `MessageInputToolbar.tsx` went from 3,771 to 1,921 lines.
@@ -116,7 +116,7 @@ its own commit with a test, and one a user could see is asked about. Proposals
 
 ## Progress update (2026-12-25)
 
-Four of the five original hubs are now retired below 1,500 lines with every
+All five original hubs are now retired below 1,500 lines with every
 function at or below cognitive complexity 50:
 
 - `components/MessageInputToolbar.tsx`: 3,804 → 1,149 lines (slice 2.64,
@@ -126,9 +126,11 @@ function at or below cognitive complexity 50:
 - `components/MessageInput.tsx`: 4,543 → 1,314 lines (slice 2.68,
   `51f079f62`)
 - `pages/SessionPage.tsx`: 7,655 → 1,315 lines (slice 2.69, `310d5f98d`)
+- `components/MessageList.tsx`: 5,710 → 1,064 lines (slices 2.70, 2.5 and
+  2.71)
 
-Only `components/MessageList.tsx` (4,182 lines; scroll/follow machinery in
-doc 058 slice 2.5) remains open under this gap.
+The scroll and follow machinery now has its own hooks, so nothing remains open
+under this gap. Delete it together with the plan links that point here.
 
 Ownership and slice rows: [doc 058](../docs/tactical/058-typescript-module-boundary-refactor.md),
 priority-queue item 2. The broader hub-growth record is
