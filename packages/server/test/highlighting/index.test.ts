@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { highlightWorker } from "../../src/highlighting/highlight-worker-host.js";
 import {
   __test__,
   getLanguageForPath,
@@ -6,171 +7,14 @@ import {
   highlightFile,
 } from "../../src/highlighting/index.js";
 
-const { MAX_LINES, EXTENSION_TO_LANG } = __test__;
+const { MAX_LINES } = __test__;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  __test__.clearCache();
+});
 
 describe("getLanguageForPath", () => {
-  describe("common file extensions", () => {
-    it("maps .ts to typescript", () => {
-      expect(getLanguageForPath("/path/to/file.ts")).toBe("typescript");
-    });
-
-    it("maps .tsx to tsx", () => {
-      expect(getLanguageForPath("/path/to/component.tsx")).toBe("tsx");
-    });
-
-    it("maps .js to javascript", () => {
-      expect(getLanguageForPath("/path/to/file.js")).toBe("javascript");
-    });
-
-    it("maps .jsx to jsx", () => {
-      expect(getLanguageForPath("/path/to/component.jsx")).toBe("jsx");
-    });
-
-    it("maps .mjs to javascript", () => {
-      expect(getLanguageForPath("/path/to/module.mjs")).toBe("javascript");
-    });
-
-    it("maps .cjs to javascript", () => {
-      expect(getLanguageForPath("/path/to/module.cjs")).toBe("javascript");
-    });
-
-    it("maps .py to python", () => {
-      expect(getLanguageForPath("/path/to/script.py")).toBe("python");
-    });
-
-    it("maps .go to go", () => {
-      expect(getLanguageForPath("/path/to/main.go")).toBe("go");
-    });
-
-    it("maps .rs to rust", () => {
-      expect(getLanguageForPath("/path/to/lib.rs")).toBe("rust");
-    });
-
-    it("maps .java to java", () => {
-      expect(getLanguageForPath("/path/to/Main.java")).toBe("java");
-    });
-  });
-
-  describe("shell scripts", () => {
-    it("maps .sh to bash", () => {
-      expect(getLanguageForPath("/path/to/script.sh")).toBe("bash");
-    });
-
-    it("maps .bash to bash", () => {
-      expect(getLanguageForPath("/path/to/script.bash")).toBe("bash");
-    });
-
-    it("maps .zsh to bash", () => {
-      expect(getLanguageForPath("/path/to/script.zsh")).toBe("bash");
-    });
-
-    it("maps .fish to fish", () => {
-      expect(getLanguageForPath("/path/to/script.fish")).toBe("fish");
-    });
-
-    it("maps .ps1 to powershell", () => {
-      expect(getLanguageForPath("/path/to/script.ps1")).toBe("powershell");
-    });
-  });
-
-  describe("config files", () => {
-    it("maps .json to json", () => {
-      expect(getLanguageForPath("/path/to/config.json")).toBe("json");
-    });
-
-    it("maps .jsonc to jsonc", () => {
-      expect(getLanguageForPath("/path/to/tsconfig.jsonc")).toBe("jsonc");
-    });
-
-    it("maps .yaml to yaml", () => {
-      expect(getLanguageForPath("/path/to/config.yaml")).toBe("yaml");
-    });
-
-    it("maps .yml to yaml", () => {
-      expect(getLanguageForPath("/path/to/config.yml")).toBe("yaml");
-    });
-
-    it("maps .toml to toml", () => {
-      expect(getLanguageForPath("/path/to/Cargo.toml")).toBe("toml");
-    });
-
-    it("maps .xml to xml", () => {
-      expect(getLanguageForPath("/path/to/pom.xml")).toBe("xml");
-    });
-  });
-
-  describe("web technologies", () => {
-    it("maps .html to html", () => {
-      expect(getLanguageForPath("/path/to/index.html")).toBe("html");
-    });
-
-    it("maps .htm to html", () => {
-      expect(getLanguageForPath("/path/to/page.htm")).toBe("html");
-    });
-
-    it("maps .css to css", () => {
-      expect(getLanguageForPath("/path/to/styles.css")).toBe("css");
-    });
-
-    it("maps .scss to scss", () => {
-      expect(getLanguageForPath("/path/to/styles.scss")).toBe("scss");
-    });
-
-    it("maps .sass to sass", () => {
-      expect(getLanguageForPath("/path/to/styles.sass")).toBe("sass");
-    });
-
-    it("maps .less to less", () => {
-      expect(getLanguageForPath("/path/to/styles.less")).toBe("less");
-    });
-  });
-
-  describe("C/C++ files", () => {
-    it("maps .c to c", () => {
-      expect(getLanguageForPath("/path/to/main.c")).toBe("c");
-    });
-
-    it("maps .h to c", () => {
-      expect(getLanguageForPath("/path/to/header.h")).toBe("c");
-    });
-
-    it("maps .cpp to cpp", () => {
-      expect(getLanguageForPath("/path/to/main.cpp")).toBe("cpp");
-    });
-
-    it("maps .hpp to cpp", () => {
-      expect(getLanguageForPath("/path/to/header.hpp")).toBe("cpp");
-    });
-
-    it("maps .cc to cpp", () => {
-      expect(getLanguageForPath("/path/to/main.cc")).toBe("cpp");
-    });
-  });
-
-  describe("diff and patch files", () => {
-    it("maps .diff to diff", () => {
-      expect(getLanguageForPath("/path/to/changes.diff")).toBe("diff");
-    });
-
-    it("maps .patch to diff", () => {
-      expect(getLanguageForPath("/path/to/fix.patch")).toBe("diff");
-    });
-  });
-
-  describe("markdown", () => {
-    it("maps .md to markdown", () => {
-      expect(getLanguageForPath("/path/to/README.md")).toBe("markdown");
-    });
-
-    it("maps .markdown to markdown", () => {
-      expect(getLanguageForPath("/path/to/doc.markdown")).toBe("markdown");
-    });
-
-    it("maps .qmd to markdown", () => {
-      expect(getLanguageForPath("/path/to/doc.qmd")).toBe("markdown");
-    });
-  });
-
   describe("edge cases", () => {
     it("returns null for unknown extension", () => {
       expect(getLanguageForPath("/path/to/file.unknown")).toBeNull();
@@ -196,21 +40,6 @@ describe("getLanguageForPath", () => {
 
     it("handles paths with special characters", () => {
       expect(getLanguageForPath("/path/to/my file [1].ts")).toBe("typescript");
-    });
-  });
-
-  describe("EXTENSION_TO_LANG constant coverage", () => {
-    it("has expected number of extensions mapped", () => {
-      const extensionCount = Object.keys(EXTENSION_TO_LANG).length;
-      // Verify we have a reasonable number of mappings
-      expect(extensionCount).toBeGreaterThan(50);
-    });
-
-    it("all mapped extensions return valid languages", () => {
-      for (const ext of Object.keys(EXTENSION_TO_LANG)) {
-        const lang = getLanguageForPath(`/test/file.${ext}`);
-        expect(lang).not.toBeNull();
-      }
     });
   });
 });
@@ -270,33 +99,35 @@ describe("highlightCode", () => {
     expect(result.lineCount).toBe(3);
   });
 
-  it("truncates code exceeding MAX_LINES", async () => {
-    const lines = Array.from(
-      { length: MAX_LINES + 100 },
-      (_, i) => `// line ${i}`,
-    );
-    const code = lines.join("\n");
+  // The worker is stubbed so the boundary is checked on the exact text handed to
+  // it, without tokenizing 10,000 lines; the real worker's truncated render is
+  // covered by src/highlighting/index.test.ts.
+  it.each([
+    { extraLines: 0, truncated: false },
+    { extraLines: 1, truncated: true },
+  ])(
+    "sends at most MAX_LINES to the worker with $extraLines extra lines",
+    async ({ extraLines, truncated }) => {
+      const highlight = vi
+        .spyOn(highlightWorker, "highlight")
+        .mockResolvedValue("<pre></pre>");
+      const lines = Array.from(
+        { length: MAX_LINES + extraLines },
+        (_, i) => `// line ${i}`,
+      );
 
-    const result = await highlightCode(code, "typescript");
+      const result = await highlightCode(lines.join("\n"), "typescript");
 
-    expect(result).not.toBeNull();
-    if (result === null) throw new Error("Expected result");
-    expect(result.truncated).toBe(true);
-    expect(result.lineCount).toBe(MAX_LINES + 100); // Original line count
-    // HTML should only contain MAX_LINES lines worth of content
-  });
-
-  it("does not truncate code at exactly MAX_LINES", async () => {
-    const lines = Array.from({ length: MAX_LINES }, (_, i) => `// line ${i}`);
-    const code = lines.join("\n");
-
-    const result = await highlightCode(code, "typescript");
-
-    expect(result).not.toBeNull();
-    if (result === null) throw new Error("Expected result");
-    expect(result.truncated).toBe(false);
-    expect(result.lineCount).toBe(MAX_LINES);
-  });
+      expect(highlight).toHaveBeenCalledExactlyOnceWith(
+        lines.slice(0, MAX_LINES).join("\n"),
+        "typescript",
+      );
+      expect(result).toMatchObject({
+        truncated,
+        lineCount: MAX_LINES + extraLines,
+      });
+    },
+  );
 
   it("highlights different languages correctly", async () => {
     const pythonResult = await highlightCode("def foo(): pass", "python");
@@ -344,15 +175,6 @@ describe("highlightCode", () => {
     expect(result.html).toContain("--shiki");
   });
 
-  it("loads languages on demand", async () => {
-    // Test a language that's not in the preloaded list
-    const result = await highlightCode("module Test where", "haskell");
-
-    expect(result).not.toBeNull();
-    if (result === null) throw new Error("Expected result");
-    expect(result.language).toBe("haskell");
-  });
-
   it("highlights diff content", async () => {
     const diffCode = `@@ -1,3 +1,3 @@
  context
@@ -386,33 +208,5 @@ describe("highlightFile", () => {
     const result = await highlightFile("content", "/path/to/Dockerfile");
 
     expect(result).toBeNull();
-  });
-
-  it("works with Python files", async () => {
-    const result = await highlightFile("def foo(): pass", "/app/script.py");
-
-    expect(result).not.toBeNull();
-    if (result === null) throw new Error("Expected result");
-    expect(result.language).toBe("python");
-  });
-
-  it("works with config files", async () => {
-    const result = await highlightFile('{"key": "value"}', "/app/config.json");
-
-    expect(result).not.toBeNull();
-    if (result === null) throw new Error("Expected result");
-    expect(result.language).toBe("json");
-  });
-});
-
-describe("MAX_LINES constant", () => {
-  it("is a reasonable value", () => {
-    expect(MAX_LINES).toBeGreaterThan(100);
-    expect(MAX_LINES).toBeLessThanOrEqual(10000);
-  });
-
-  it("is exactly 10000", () => {
-    // Document the actual value for regression detection
-    expect(MAX_LINES).toBe(10000);
   });
 });

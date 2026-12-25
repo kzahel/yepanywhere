@@ -976,4 +976,24 @@ describe("Projects Routes", () => {
     );
     expect(response.status).toBe(404);
   });
+
+  it.each(["", "/sessions"])(
+    "returns 404 for GET /:projectId%s on an unknown project",
+    async (suffix) => {
+      const routes = createProjectsRoutes({
+        scanner: {
+          getProject: vi.fn(async () => null),
+          getOrCreateProject: vi.fn(async () => null),
+        } as unknown as ProjectScanner,
+        readerFactory: vi.fn(),
+      });
+
+      const response = await routes.request(
+        `/${toUrlProjectId("/tmp/missing")}${suffix}`,
+      );
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Project not found" });
+    },
+  );
 });

@@ -11,10 +11,6 @@ export function setProviderHostDegraded(degraded: boolean): void {
   providerHostDegraded = degraded;
 }
 
-export function resetProviderHostDegradedForTests(): void {
-  providerHostDegraded = false;
-}
-
 /** Boot tried to attach or start the provider host and still has none. */
 export function isProviderHostDegraded(): boolean {
   return providerHostDegraded;

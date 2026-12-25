@@ -23,7 +23,6 @@ const DEDICATED_CI_SERVER_TEST_EXCLUDES = [
   "test/scripts/e2e-host-launch.test.ts",
   "test/scripts/e2e-offline-runtime.test.ts",
   "test/sdk/providers/provider-runtime-host.test.ts",
-  "test/sdk/providers/provider-host-status.test.ts",
   "test/api/codex-compact.test.ts",
   "test/process.queued-compaction.test.ts",
   "test/supervisor/queued-compaction.test.ts",

@@ -313,7 +313,6 @@ export function highlightCacheDiagnostics() {
  */
 export const __test__ = {
   MAX_LINES,
-  EXTENSION_TO_LANG,
   cacheSize: () => highlightCache.size,
   cacheBytes: () => highlightCacheBytes,
   clearCache: () => {

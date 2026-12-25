@@ -147,11 +147,11 @@ evidence. Scope:
   interrupt). For a deep structural pass, `skills/harsh-review/SKILL.md`.
 - **P0r.3 Audit existing tests vs. reality.** Inventory
   `packages/server/test/sdk/providers/opencode.test.ts`,
-  `test/sessions/opencode-reader.test.ts`,
-  `test/e2e/opencode-permissions.e2e.test.ts`, and the `__mocks__/opencode.ts`
-  mock. Determine what is actually exercised vs. mocked-to-pass, and whether any
-  test asserts against stale 1.15.x shapes. Identify the smallest set of *real*
-  (non-mocked) fixtures that would have caught a regression.
+  `test/sessions/opencode-reader.test.ts`, and
+  `test/e2e/opencode-permissions.e2e.test.ts`. Determine what is actually
+  exercised vs. mocked-to-pass, and whether any test asserts against stale
+  1.15.x shapes. Identify the smallest set of *real* (non-mocked) fixtures that
+  would have caught a regression.
 - **P0r.4 Real-model smoke (free + copilot).** Run at least one live session on a
   free/built-in opencode model and one on `github-copilot/*`, asserting visible
   streaming text, a tool round-trip, thinking/reasoning, and a clean

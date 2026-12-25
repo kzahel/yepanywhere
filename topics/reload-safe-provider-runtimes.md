@@ -1393,7 +1393,6 @@ pnpm --filter @yep-anywhere/server exec vitest run \
   test/scripts/provider-host-ownership.test.mjs \
   test/scripts/provider-host-system.test.mjs \
   test/sdk/providers/provider-runtime-host.test.ts \
-  test/sdk/providers/provider-host-status.test.ts \
   test/sdk/providers/managed-runner.test.ts \
   test/supervisor/sessionActivationCoordinator.test.ts \
   --maxWorkers=1 --testTimeout=20000
