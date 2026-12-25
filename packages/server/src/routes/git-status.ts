@@ -1155,6 +1155,109 @@ function statusChar(xy: string | undefined, index: 0 | 1): string | null {
   return ch && ch !== "." ? ch : null;
 }
 
+/** `git diff --numstat` counts for each side of the index. */
+interface NumstatBySide {
+  staged: ReturnType<typeof parseNumstat>;
+  unstaged: ReturnType<typeof parseNumstat>;
+}
+
+/** One row per side of the index on which a tracked path changed. */
+function trackedFileChanges(
+  xy: string | undefined,
+  path: string,
+  stats: NumstatBySide,
+  rename: Pick<GitFileChange, "origPath"> = {},
+): GitFileChange[] {
+  const changes: GitFileChange[] = [];
+  for (const staged of [true, false]) {
+    const status = statusChar(xy, staged ? 0 : 1);
+    if (!status) continue;
+    const counts = (staged ? stats.staged : stats.unstaged).get(path);
+    changes.push({
+      path,
+      status,
+      staged,
+      linesAdded: counts?.added ?? null,
+      linesDeleted: counts?.deleted ?? null,
+      ...rename,
+    });
+  }
+  return changes;
+}
+
+/** Read `git status --porcelain=v2 --branch` output. */
+function parsePorcelainStatus(
+  stdout: string,
+  stats: NumstatBySide,
+): Pick<GitStatusInfo, "branch" | "upstream" | "ahead" | "behind" | "files"> {
+  let branch: string | null = null;
+  let upstream: string | null = null;
+  let ahead = 0;
+  let behind = 0;
+  const files: GitFileChange[] = [];
+
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+
+    // Branch headers
+    if (line.startsWith("# branch.head ")) {
+      const value = line.slice("# branch.head ".length);
+      branch = value === "(detached)" ? null : value;
+    } else if (line.startsWith("# branch.upstream ")) {
+      upstream = line.slice("# branch.upstream ".length);
+    } else if (line.startsWith("# branch.ab ")) {
+      const match = line.match(/\+(\d+) -(\d+)/);
+      if (match?.[1] && match[2]) {
+        ahead = Number.parseInt(match[1], 10);
+        behind = Number.parseInt(match[2], 10);
+      }
+    }
+    // Ordinary changed entry: "1 XY sub mH mI mW hH hI path"
+    else if (line.startsWith("1 ")) {
+      const parts = line.split(" ");
+      const xy = parts[1];
+      const path = parts.slice(8).join(" ");
+      files.push(...trackedFileChanges(xy, path, stats));
+    }
+    // Renamed/copied entry: "2 XY sub mH mI mW hH hI X score path\torigPath"
+    else if (line.startsWith("2 ")) {
+      const parts = line.split(" ");
+      const xy = parts[1];
+      const pathAndOrig = parts.slice(9).join(" ");
+      const tabIdx = pathAndOrig.indexOf("\t");
+      const path = tabIdx >= 0 ? pathAndOrig.slice(0, tabIdx) : pathAndOrig;
+      const origPath = tabIdx >= 0 ? pathAndOrig.slice(tabIdx + 1) : undefined;
+      files.push(...trackedFileChanges(xy, path, stats, { origPath }));
+    }
+    // Untracked: "? path". Git reports a whole untracked directory as
+    // "path/" until the caller explicitly asks for --untracked-files=all.
+    else if (line.startsWith("? ")) {
+      const path = line.slice(2);
+      files.push({
+        path,
+        status: "?",
+        staged: false,
+        linesAdded: null,
+        linesDeleted: null,
+      });
+    }
+    // Unmerged: "u XY sub m1 m2 m3 mW h1 h2 h3 path"
+    else if (line.startsWith("u ")) {
+      const parts = line.split(" ");
+      const path = parts.slice(10).join(" ");
+      files.push({
+        path,
+        status: "U",
+        staged: false,
+        linesAdded: null,
+        linesDeleted: null,
+      });
+    }
+  }
+
+  return { branch, upstream, ahead, behind, files };
+}
+
 export async function getGitStatus(
   projectPath: string,
   checkedRemoteAt: string | null,
@@ -1204,118 +1307,10 @@ export async function getGitStatus(
   const stagedStats = parseNumstat(numstatStaged.stdout);
   const recentCommits = parseRecentCommits(logResult.stdout);
 
-  let branch: string | null = null;
-  let upstream: string | null = null;
-  let ahead = 0;
-  let behind = 0;
-  const files: GitFileChange[] = [];
-
-  for (const line of statusResult.stdout.split("\n")) {
-    if (!line) continue;
-
-    // Branch headers
-    if (line.startsWith("# branch.head ")) {
-      const value = line.slice("# branch.head ".length);
-      branch = value === "(detached)" ? null : value;
-    } else if (line.startsWith("# branch.upstream ")) {
-      upstream = line.slice("# branch.upstream ".length);
-    } else if (line.startsWith("# branch.ab ")) {
-      const match = line.match(/\+(\d+) -(\d+)/);
-      if (match?.[1] && match[2]) {
-        ahead = Number.parseInt(match[1], 10);
-        behind = Number.parseInt(match[2], 10);
-      }
-    }
-    // Ordinary changed entry: "1 XY sub mH mI mW hH hI path"
-    else if (line.startsWith("1 ")) {
-      const parts = line.split(" ");
-      const xy = parts[1];
-      const path = parts.slice(8).join(" ");
-
-      const stagedStatus = statusChar(xy, 0);
-      const unstagedStatus = statusChar(xy, 1);
-
-      if (stagedStatus) {
-        const stats = stagedStats.get(path);
-        files.push({
-          path,
-          status: stagedStatus,
-          staged: true,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-        });
-      }
-      if (unstagedStatus) {
-        const stats = unstagedStats.get(path);
-        files.push({
-          path,
-          status: unstagedStatus,
-          staged: false,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-        });
-      }
-    }
-    // Renamed/copied entry: "2 XY sub mH mI mW hH hI X score path\torigPath"
-    else if (line.startsWith("2 ")) {
-      const parts = line.split(" ");
-      const xy = parts[1];
-      const pathAndOrig = parts.slice(9).join(" ");
-      const tabIdx = pathAndOrig.indexOf("\t");
-      const path = tabIdx >= 0 ? pathAndOrig.slice(0, tabIdx) : pathAndOrig;
-      const origPath = tabIdx >= 0 ? pathAndOrig.slice(tabIdx + 1) : undefined;
-
-      const stagedStatus = statusChar(xy, 0);
-      const unstagedStatus = statusChar(xy, 1);
-
-      if (stagedStatus) {
-        const stats = stagedStats.get(path);
-        files.push({
-          path,
-          status: stagedStatus,
-          staged: true,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-          origPath,
-        });
-      }
-      if (unstagedStatus) {
-        const stats = unstagedStats.get(path);
-        files.push({
-          path,
-          status: unstagedStatus,
-          staged: false,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-          origPath,
-        });
-      }
-    }
-    // Untracked: "? path". Git reports a whole untracked directory as
-    // "path/" until the caller explicitly asks for --untracked-files=all.
-    else if (line.startsWith("? ")) {
-      const path = line.slice(2);
-      files.push({
-        path,
-        status: "?",
-        staged: false,
-        linesAdded: null,
-        linesDeleted: null,
-      });
-    }
-    // Unmerged: "u XY sub m1 m2 m3 mW h1 h2 h3 path"
-    else if (line.startsWith("u ")) {
-      const parts = line.split(" ");
-      const path = parts.slice(10).join(" ");
-      files.push({
-        path,
-        status: "U",
-        staged: false,
-        linesAdded: null,
-        linesDeleted: null,
-      });
-    }
-  }
+  const { branch, upstream, ahead, behind, files } = parsePorcelainStatus(
+    statusResult.stdout,
+    { staged: stagedStats, unstaged: unstagedStats },
+  );
 
   return {
     isGitRepo: true,

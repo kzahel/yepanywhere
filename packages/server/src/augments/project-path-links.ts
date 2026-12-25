@@ -501,55 +501,88 @@ interface HtmlPathOccurrence extends ProjectPathToken {
 const DIRECTIVE_LABEL =
   /\sclass="(?:[^"]* )?ya-directive-(?:chip|followup|card__location)(?=[ "])/;
 
+/** The open elements that decide how text at the scan position may link. */
+interface HtmlLinkContext {
+  /** Open elements whose text takes no directory context, innermost last. */
+  excluded: string[];
+  codeDepth: number;
+  anchorDepth: number;
+  directiveSpanDepth: number;
+}
+
+const DIRECTORY_CONTEXT_EXCLUDED_TAGS = [
+  "pre",
+  "script",
+  "style",
+  "textarea",
+  "math",
+  "annotation",
+];
+
+/** Whether an opening tag starts an element that takes no directory context. */
+function excludesDirectoryContext(name: string, part: string): boolean {
+  const generatedCodeLink =
+    name === "a" &&
+    part.includes('class="fixed-font-file-link"') &&
+    part.includes('data-ya-resource="project-file"');
+  return (
+    DIRECTORY_CONTEXT_EXCLUDED_TAGS.includes(name) ||
+    (name === "a" && !generatedCodeLink) ||
+    (name === "span" && /class="[^"]*\bkatex\b/.test(part))
+  );
+}
+
+/** Apply one markup part; comments and declarations leave the context as is. */
+function enterHtmlTag(context: HtmlLinkContext, part: string): void {
+  const tag = tagName(part);
+  if (!tag) return;
+  const { excluded } = context;
+  if (tag.name === "span") {
+    if (tag.closing)
+      context.directiveSpanDepth = Math.max(0, context.directiveSpanDepth - 1);
+    else if (context.directiveSpanDepth > 0 || DIRECTIVE_LABEL.test(part))
+      context.directiveSpanDepth++;
+  }
+  if (tag.closing) {
+    if (tag.name === "a")
+      context.anchorDepth = Math.max(0, context.anchorDepth - 1);
+    if (excluded.at(-1) === tag.name) excluded.pop();
+    if (tag.name === "code")
+      context.codeDepth = Math.max(0, context.codeDepth - 1);
+    return;
+  }
+  if (tag.name === "a") context.anchorDepth += 1;
+  if (tag.name === "code") context.codeDepth += 1;
+  if (
+    excludesDirectoryContext(tag.name, part) ||
+    excluded.at(-1) === tag.name
+  ) {
+    excluded.push(tag.name);
+  }
+}
+
 /** Extract once; exact linking and directory resolution consume these offsets. */
 function scanHtmlProjectPaths(
   html: string,
   mentionedDirectories: boolean,
 ): HtmlPathOccurrence[] {
   const tokens: HtmlPathOccurrence[] = [];
-  const excluded: string[] = [];
-  let codeDepth = 0;
-  let anchorDepth = 0;
-  let directiveSpanDepth = 0;
+  const context: HtmlLinkContext = {
+    excluded: [],
+    codeDepth: 0,
+    anchorDepth: 0,
+    directiveSpanDepth: 0,
+  };
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<[^>]*>|[^<]+/g)) {
     const part = match[0];
     if (part.startsWith("<")) {
-      const tag = tagName(part);
-      if (!tag) continue;
-      if (tag.name === "span") {
-        if (tag.closing)
-          directiveSpanDepth = Math.max(0, directiveSpanDepth - 1);
-        else if (directiveSpanDepth > 0 || DIRECTIVE_LABEL.test(part))
-          directiveSpanDepth++;
-      }
-      if (tag.closing) {
-        if (tag.name === "a") anchorDepth = Math.max(0, anchorDepth - 1);
-        if (excluded.at(-1) === tag.name) excluded.pop();
-        if (tag.name === "code") codeDepth = Math.max(0, codeDepth - 1);
-      } else {
-        if (tag.name === "a") anchorDepth += 1;
-        if (tag.name === "code") codeDepth += 1;
-        const generatedCodeLink =
-          tag.name === "a" &&
-          part.includes('class="fixed-font-file-link"') &&
-          part.includes('data-ya-resource="project-file"');
-        if (
-          ["pre", "script", "style", "textarea", "math", "annotation"].includes(
-            tag.name,
-          ) ||
-          (tag.name === "a" && !generatedCodeLink) ||
-          (tag.name === "span" && /class="[^"]*\bkatex\b/.test(part))
-        ) {
-          excluded.push(tag.name);
-        } else if (excluded.at(-1) === tag.name) {
-          excluded.push(tag.name);
-        }
-      }
+      enterHtmlTag(context, part);
       continue;
     }
-    if (directiveSpanDepth > 0) continue;
-    const directoryContext = mentionedDirectories && excluded.length === 0;
-    if (anchorDepth > 0 && !directoryContext) continue;
+    if (context.directiveSpanDepth > 0) continue;
+    const directoryContext =
+      mentionedDirectories && context.excluded.length === 0;
+    if (context.anchorDepth > 0 && !directoryContext) continue;
     for (const token of findProjectPathTokens(part)) {
       tokens.push({
         ...token,
@@ -557,9 +590,9 @@ function scanHtmlProjectPaths(
           token.kind === "absolute" ? decodeHtmlText(token.text) : token.text,
         start: match.index + token.start,
         end: match.index + token.end,
-        exact: anchorDepth === 0,
+        exact: context.anchorDepth === 0,
         directoryContext: directoryContext && token.kind === "relative",
-        code: codeDepth > 0,
+        code: context.codeDepth > 0,
       });
     }
   }

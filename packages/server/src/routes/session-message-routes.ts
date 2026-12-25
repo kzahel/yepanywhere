@@ -48,6 +48,14 @@ export interface SessionMessageRouteClosures {
   getGlobalInstructions: () => string | undefined;
 }
 
+/** Why a live session refuses the settings a message asks for, if it does. */
+function messageSettingsError(body: StartSessionBody): string | undefined {
+  if (namesRouterSelection(body)) {
+    return "Router account selection is only supported when creating a session; resumed sessions retain their pin";
+  }
+  return permissionModeError(body.mode);
+}
+
 /**
  * `POST /sessions/:sessionId/messages`, which delivers, steers or defers one
  * message to a live session. Registered at the route's old position in the
@@ -76,19 +84,9 @@ export function registerSessionMessageRoute(
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (namesRouterSelection(body)) {
-      return c.json(
-        {
-          error:
-            "Router account selection is only supported when creating a session; resumed sessions retain their pin",
-        },
-        400,
-      );
-    }
-
-    const modeError = permissionModeError(body.mode);
-    if (modeError) {
-      return c.json({ error: modeError }, 400);
+    const settingsError = messageSettingsError(body);
+    if (settingsError) {
+      return c.json({ error: settingsError }, 400);
     }
 
     if (!hasSessionMessageContent(body)) {
@@ -217,13 +215,10 @@ export function registerSessionMessageRoute(
     const metadataProvider = deps.sessionMetadataService?.getProvider(
       sessionId,
     ) as ProviderName | undefined;
-    const metadataExecutorError = retiredExecutorError(
-      deps.sessionMetadataService?.getExecutor(sessionId),
-    );
-    if (metadataExecutorError) {
-      return c.json({ error: metadataExecutorError }, 400);
-    }
-    const executorError = retiredExecutorError(body.executor);
+    const executorError =
+      retiredExecutorError(
+        deps.sessionMetadataService?.getExecutor(sessionId),
+      ) || retiredExecutorError(body.executor);
     if (executorError) {
       return c.json({ error: executorError }, 400);
     }

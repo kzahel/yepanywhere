@@ -144,23 +144,48 @@ export function accessibleProjectIdsForRequest(c: {
   ].sort();
 }
 
+/** Count one session; an archived one counts only as archived and starred. */
+function countSession(
+  stats: GlobalSessionStats,
+  session: Pick<
+    GlobalSessionItem,
+    "isArchived" | "isStarred" | "hasUnread" | "executor"
+  > & { provider?: GlobalSessionItem["provider"] },
+): void {
+  if (session.isStarred) stats.starredCount += 1;
+  if (session.isArchived) {
+    stats.archivedCount += 1;
+    return;
+  }
+  stats.totalCount += 1;
+  if (session.hasUnread) stats.unreadCount += 1;
+  if (session.provider) {
+    stats.providerCounts[session.provider] =
+      (stats.providerCounts[session.provider] ?? 0) + 1;
+  }
+  const executor = session.executor ?? "local";
+  stats.executorCounts[executor] = (stats.executorCounts[executor] ?? 0) + 1;
+}
+
+function addStats(stats: GlobalSessionStats, extra: GlobalSessionStats): void {
+  stats.totalCount += extra.totalCount;
+  stats.archivedCount += extra.archivedCount;
+  stats.unreadCount += extra.unreadCount;
+  stats.starredCount += extra.starredCount;
+  for (const provider of ALL_PROVIDERS)
+    if (extra.providerCounts[provider])
+      stats.providerCounts[provider] =
+        (stats.providerCounts[provider] ?? 0) + extra.providerCounts[provider]!;
+  for (const [executor, count] of Object.entries(extra.executorCounts))
+    stats.executorCounts[executor] =
+      (stats.executorCounts[executor] ?? 0) + count;
+}
+
 function statsForSessionItems(
   sessions: readonly GlobalSessionItem[],
 ): GlobalSessionStats {
   const stats = createEmptyStats();
-  for (const session of sessions) {
-    if (session.isStarred) stats.starredCount += 1;
-    if (session.isArchived) {
-      stats.archivedCount += 1;
-      continue;
-    }
-    stats.totalCount += 1;
-    if (session.hasUnread) stats.unreadCount += 1;
-    stats.providerCounts[session.provider] =
-      (stats.providerCounts[session.provider] ?? 0) + 1;
-    const executor = session.executor ?? "local";
-    stats.executorCounts[executor] = (stats.executorCounts[executor] ?? 0) + 1;
-  }
+  for (const session of sessions) countSession(stats, session);
   return stats;
 }
 
@@ -369,7 +394,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           overlaidSession.isArchived ??
           isSessionAutoArchived(overlaidSession, statsAutoArchiveAfterMs);
         const isStarred = metadata?.isStarred ?? session.isStarred ?? false;
-        const executor = metadata?.executor;
         const process = deps.supervisor?.getProcessForSession(session.id);
         const effectiveProviderUpdatedAt = getEffectiveProviderUpdatedAt(
           session.updatedAt,
@@ -383,42 +407,26 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
             effectiveProviderUpdatedAt,
           ) ?? false;
 
-        if (isArchived) {
-          stats.archivedCount++;
-        } else {
-          stats.totalCount++;
-          if (hasUnread) stats.unreadCount++;
-          if (overlaidSession.provider) {
-            stats.providerCounts[overlaidSession.provider] =
-              (stats.providerCounts[overlaidSession.provider] ?? 0) + 1;
-          }
-          const executorKey = executor ?? "local";
-          stats.executorCounts[executorKey] =
-            (stats.executorCounts[executorKey] ?? 0) + 1;
-        }
-        if (isStarred) stats.starredCount++;
+        countSession(stats, {
+          isArchived,
+          isStarred,
+          hasUnread,
+          provider: overlaidSession.provider,
+          executor: metadata?.executor,
+        });
       }
     }
 
-    const extra = statsForSessionItems(
-      mergeCreationGlobalItems([], deps.sessionMetadataService, deps).filter(
-        (item) =>
-          !seen.has(item.id) &&
-          (!accessibleProjectIds || accessibleProjectIds.has(item.projectId)),
+    addStats(
+      stats,
+      statsForSessionItems(
+        mergeCreationGlobalItems([], deps.sessionMetadataService, deps).filter(
+          (item) =>
+            !seen.has(item.id) &&
+            (!accessibleProjectIds || accessibleProjectIds.has(item.projectId)),
+        ),
       ),
     );
-    stats.totalCount += extra.totalCount;
-    stats.archivedCount += extra.archivedCount;
-    stats.unreadCount += extra.unreadCount;
-    stats.starredCount += extra.starredCount;
-    for (const provider of ALL_PROVIDERS)
-      if (extra.providerCounts[provider])
-        stats.providerCounts[provider] =
-          (stats.providerCounts[provider] ?? 0) +
-          extra.providerCounts[provider]!;
-    for (const [executor, count] of Object.entries(extra.executorCounts))
-      stats.executorCounts[executor] =
-        (stats.executorCounts[executor] ?? 0) + count;
     return stats;
   };
 

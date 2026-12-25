@@ -15,6 +15,12 @@ const MAX_SOURCES = 1024;
 const MAX_BYTES = 512 * 1024;
 const MAX_SCAN_CHARS = 4 * 1024 * 1024;
 
+/** What one message's tool results may still spend: characters and values. */
+interface ToolResultScanBudget {
+  remaining: number;
+  nodes: number;
+}
+
 function citationIds(text: string): string[] {
   if (!text.includes("\uE200cite\uE202")) return [];
   const ids = new Set<string>();
@@ -107,55 +113,71 @@ export class CitationSources {
     }
     // Normalized Web results keep refs here after cleaning the display text.
     if (results.length) results.push(msg.toolUseResult, msg.tool_use_result);
-    let remaining = MAX_SCAN_CHARS;
-    let nodes = 4096;
-    const visit = (value: unknown, depth: number): void => {
-      if (depth > 12 || --nodes < 0 || remaining <= 0) return;
-      if (typeof value === "string") {
-        const text = value.slice(0, remaining);
-        remaining -= text.length;
-        // Also finds IDs inside JSON with escaped Unicode marker delimiters.
-        if (!/turn\d+[a-z]+\d+/i.test(text)) return;
-        for (const match of text.matchAll(PAGE)) {
-          this.add(
-            match[3] ?? match[4] ?? "",
-            match[2] ?? "",
-            match[1]?.trim() ?? "",
-          );
-        }
-        // MCP/code-mode output can be JSON, or several printed JSON values.
-        // Decode only JSON-looking lines, never parse the whole transcript.
-        for (const line of text.split("\n")) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) continue;
-          try {
-            visit(JSON.parse(trimmed), depth + 1);
-          } catch {
-            /* Plain tool text. */
-          }
-        }
-      } else if (Array.isArray(value)) {
-        for (const item of value) {
-          if (nodes <= 0 || remaining <= 0) break;
-          visit(item, depth + 1);
-        }
-      } else {
-        const obj = record(value);
-        if (!obj) return;
-        if (typeof obj.ref === "string" && typeof obj.url === "string") {
-          this.add(
-            obj.ref,
-            obj.url,
-            typeof obj.title === "string" ? obj.title : "",
-          );
-        }
-        for (const key in obj) {
-          if (nodes <= 0 || remaining <= 0) break;
-          if (Object.hasOwn(obj, key)) visit(obj[key], depth + 1);
-        }
-      }
+    const budget: ToolResultScanBudget = {
+      remaining: MAX_SCAN_CHARS,
+      nodes: 4096,
     };
-    for (const result of results) visit(result, 0);
+    for (const result of results) this.visit(result, 0, budget);
+  }
+
+  /** Walk one tool-result value for sources, within the message's budget. */
+  private visit(
+    value: unknown,
+    depth: number,
+    budget: ToolResultScanBudget,
+  ): void {
+    if (depth > 12 || --budget.nodes < 0 || budget.remaining <= 0) return;
+    if (typeof value === "string") {
+      this.visitText(value, depth, budget);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (budget.nodes <= 0 || budget.remaining <= 0) break;
+        this.visit(item, depth + 1, budget);
+      }
+    } else {
+      const obj = record(value);
+      if (!obj) return;
+      if (typeof obj.ref === "string" && typeof obj.url === "string") {
+        this.add(
+          obj.ref,
+          obj.url,
+          typeof obj.title === "string" ? obj.title : "",
+        );
+      }
+      for (const key in obj) {
+        if (budget.nodes <= 0 || budget.remaining <= 0) break;
+        if (Object.hasOwn(obj, key)) this.visit(obj[key], depth + 1, budget);
+      }
+    }
+  }
+
+  private visitText(
+    value: string,
+    depth: number,
+    budget: ToolResultScanBudget,
+  ): void {
+    const text = value.slice(0, budget.remaining);
+    budget.remaining -= text.length;
+    // Also finds IDs inside JSON with escaped Unicode marker delimiters.
+    if (!/turn\d+[a-z]+\d+/i.test(text)) return;
+    for (const match of text.matchAll(PAGE)) {
+      this.add(
+        match[3] ?? match[4] ?? "",
+        match[2] ?? "",
+        match[1]?.trim() ?? "",
+      );
+    }
+    // MCP/code-mode output can be JSON, or several printed JSON values.
+    // Decode only JSON-looking lines, never parse the whole transcript.
+    for (const line of text.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) continue;
+      try {
+        this.visit(JSON.parse(trimmed), depth + 1, budget);
+      } catch {
+        /* Plain tool text. */
+      }
+    }
   }
 }
 

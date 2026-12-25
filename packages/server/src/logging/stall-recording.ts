@@ -577,6 +577,113 @@ export async function startStallRecording(
       });
   };
 
+  /**
+   * The stall this tick reports, or null while the histogram has yet to record
+   * one that the timer already shows.
+   */
+  const observeDelay = (latenessMs: number): number | null => {
+    if (!nodeHistogram) return latenessMs;
+    const hasSamples = nodeHistogram.count > 0;
+    const histogramDelayMs = hasSamples
+      ? Math.max(
+          0,
+          Math.round(
+            nodeHistogram.max / NS_PER_MS - NODE_HISTOGRAM_RESOLUTION_MS,
+          ),
+        )
+      : 0;
+    if (histogramDelayMs >= effectiveWarnThresholdMs) {
+      // Reset only after consuming a stall so healthy ticks keep a warm
+      // baseline across all timer phases.
+      nodeHistogram.reset();
+      return histogramDelayMs;
+    }
+    if (!hasSamples) return latenessMs;
+    // setInterval fired before ELDHistogram recorded this stall; wait one
+    // tick for the exact histogram sample before rotating or resetting.
+    return latenessMs >= effectiveWarnThresholdMs ? null : 0;
+  };
+
+  const warnModerateStall = (
+    observedDelayMs: number,
+    tickMonoMs: number,
+  ): void => {
+    if (tickMonoMs - lastModerateWarnMonoMs >= warnCooldownMs) {
+      const suppressed = suppressedModerateCount;
+      lastModerateWarnMonoMs = tickMonoMs;
+      suppressedModerateCount = 0;
+      const loopMetrics = readLoopMetrics?.();
+      getLogger().warn(
+        {
+          event: "server_event_loop_stall",
+          severity: "moderate",
+          loopDelayMaxMs: observedDelayMs,
+          ...(loopMetrics ?? {}),
+          checkIntervalMs,
+          profileMode: mode,
+          profilerArmed: profiling,
+          runtime,
+          pid: process.pid,
+          ...(suppressed > 0 ? { suppressedCount: suppressed } : {}),
+        },
+        `STALL: ${observedDelayMs}ms event-loop delay`,
+      );
+    } else {
+      suppressedModerateCount += 1;
+    }
+  };
+
+  const warnHighStall = (observedDelayMs: number): void => {
+    const willArmLazy =
+      mode === "lazy" && canProfile && !profilingDisabled && !profiling;
+    const loopMetrics = readLoopMetrics?.();
+    getLogger().warn(
+      {
+        event: "server_event_loop_stall",
+        severity: "high",
+        loopDelayMaxMs: observedDelayMs,
+        ...(loopMetrics ?? {}),
+        checkIntervalMs,
+        profileMode: mode,
+        profilerArmed: profiling,
+        ...(willArmLazy ? { lazyProfilerArming: true } : {}),
+        runtime,
+        pid: process.pid,
+      },
+      willArmLazy
+        ? `STALL: ${observedDelayMs}ms event-loop delay; arming lazy V8 CPU profiler for follow-up stalls`
+        : `STALL: ${observedDelayMs}ms event-loop delay`,
+    );
+  };
+
+  /** Arm on a high stall, capture a follow-up one, and disarm when none comes. */
+  const advanceLazyProfiler = (
+    tickMonoMs: number,
+    isHighStall: boolean,
+  ): void => {
+    if (!profiling) {
+      if (isHighStall) {
+        runProfilerOp(async () => {
+          await startProfilerSession();
+          if (!stopped && profiling) {
+            armedUntilMonoMs = clock.monotonicMs() + lazyArmDurationMs;
+          }
+        });
+      }
+      return;
+    }
+
+    if (armedUntilMonoMs !== null && tickMonoMs >= armedUntilMonoMs) {
+      runProfilerOp(() => disarmProfilerSession());
+      return;
+    }
+    if (windowMaxDelayMs >= thresholdMs) {
+      runProfilerOp(() => captureWindow(true));
+      return;
+    }
+    if (tickMonoMs - previousWindowMonoMs >= windowMs) beginWindow();
+  };
+
   const stopTimer = scheduleInterval(() => {
     const tickMonoMs = clock.monotonicMs();
     if (profilerWorkInProgress) {
@@ -588,34 +695,8 @@ export async function startStallRecording(
     previousTickMonoMs = tickMonoMs;
     const latenessMs = Math.max(0, Math.round(elapsedMs - checkIntervalMs));
 
-    let observedDelayMs: number;
-    if (nodeHistogram) {
-      const hasSamples = nodeHistogram.count > 0;
-      const histogramDelayMs = hasSamples
-        ? Math.max(
-            0,
-            Math.round(
-              nodeHistogram.max / NS_PER_MS - NODE_HISTOGRAM_RESOLUTION_MS,
-            ),
-          )
-        : 0;
-      if (histogramDelayMs >= effectiveWarnThresholdMs) {
-        observedDelayMs = histogramDelayMs;
-        // Reset only after consuming a stall so healthy ticks keep a warm
-        // baseline across all timer phases.
-        nodeHistogram.reset();
-      } else if (!hasSamples) {
-        observedDelayMs = latenessMs;
-      } else if (latenessMs >= effectiveWarnThresholdMs) {
-        // setInterval fired before ELDHistogram recorded this stall; wait one
-        // tick for the exact histogram sample before rotating or resetting.
-        return;
-      } else {
-        observedDelayMs = 0;
-      }
-    } else {
-      observedDelayMs = latenessMs;
-    }
+    const observedDelayMs = observeDelay(latenessMs);
+    if (observedDelayMs === null) return;
 
     if (profiling) {
       windowMaxDelayMs = Math.max(windowMaxDelayMs, observedDelayMs);
@@ -627,76 +708,15 @@ export async function startStallRecording(
       !isHighStall && observedDelayMs >= effectiveWarnThresholdMs;
 
     if (isModerateStall) {
-      if (tickMonoMs - lastModerateWarnMonoMs >= warnCooldownMs) {
-        const suppressed = suppressedModerateCount;
-        lastModerateWarnMonoMs = tickMonoMs;
-        suppressedModerateCount = 0;
-        const loopMetrics = readLoopMetrics?.();
-        getLogger().warn(
-          {
-            event: "server_event_loop_stall",
-            severity: "moderate",
-            loopDelayMaxMs: observedDelayMs,
-            ...(loopMetrics ?? {}),
-            checkIntervalMs,
-            profileMode: mode,
-            profilerArmed: profiling,
-            runtime,
-            pid: process.pid,
-            ...(suppressed > 0 ? { suppressedCount: suppressed } : {}),
-          },
-          `STALL: ${observedDelayMs}ms event-loop delay`,
-        );
-      } else {
-        suppressedModerateCount += 1;
-      }
+      warnModerateStall(observedDelayMs, tickMonoMs);
     } else if (isHighStall) {
-      const willArmLazy =
-        mode === "lazy" && canProfile && !profilingDisabled && !profiling;
-      const loopMetrics = readLoopMetrics?.();
-      getLogger().warn(
-        {
-          event: "server_event_loop_stall",
-          severity: "high",
-          loopDelayMaxMs: observedDelayMs,
-          ...(loopMetrics ?? {}),
-          checkIntervalMs,
-          profileMode: mode,
-          profilerArmed: profiling,
-          ...(willArmLazy ? { lazyProfilerArming: true } : {}),
-          runtime,
-          pid: process.pid,
-        },
-        willArmLazy
-          ? `STALL: ${observedDelayMs}ms event-loop delay; arming lazy V8 CPU profiler for follow-up stalls`
-          : `STALL: ${observedDelayMs}ms event-loop delay`,
-      );
+      warnHighStall(observedDelayMs);
     }
 
     if (!canProfile || profilingDisabled || inFlight !== undefined) return;
 
     if (mode === "lazy") {
-      if (!profiling) {
-        if (isHighStall) {
-          runProfilerOp(async () => {
-            await startProfilerSession();
-            if (!stopped && profiling) {
-              armedUntilMonoMs = clock.monotonicMs() + lazyArmDurationMs;
-            }
-          });
-        }
-        return;
-      }
-
-      if (armedUntilMonoMs !== null && tickMonoMs >= armedUntilMonoMs) {
-        runProfilerOp(() => disarmProfilerSession());
-        return;
-      }
-      if (windowMaxDelayMs >= thresholdMs) {
-        runProfilerOp(() => captureWindow(true));
-        return;
-      }
-      if (tickMonoMs - previousWindowMonoMs >= windowMs) beginWindow();
+      advanceLazyProfiler(tickMonoMs, isHighStall);
       return;
     }
 

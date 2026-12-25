@@ -176,6 +176,55 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     };
   };
 
+  /** The retained row for the provider's current configuration, if any. */
+  const acceptedRow = (
+    providerName: ProviderName,
+    catalogCacheKey: string | undefined,
+  ): ProviderInfoCacheValue | undefined => {
+    const row = providerInfoOwner.getAccepted(providerName)?.value;
+    return row?.catalogCacheKey === catalogCacheKey ? row : undefined;
+  };
+
+  /**
+   * What a retained row still answers, or undefined once its missing CLI turns
+   * out to be installed and the provider must be discovered again.
+   */
+  const retainedInfo = async (
+    provider: AgentProvider,
+    row: ProviderInfoCacheValue,
+    installRecheck: "await" | "background",
+  ): Promise<ProviderInfo | undefined> => {
+    if (row.info.installed) return row.info;
+    if (installRecheck === "background") {
+      // The list must not wait on one missing CLI; a later read
+      // sees what this recheck finds.
+      void getProviderInfo(provider, false).catch(() => {});
+      return row.info;
+    }
+    return (await isInstalledNow(provider)) ? undefined : row.info;
+  };
+
+  /** Start the generation later callers join, synchronously with the lookup. */
+  const admitGeneration = (
+    admission: ProviderInfoGeneration,
+    providerName: ProviderName,
+    catalogCacheKey: string | undefined,
+    forced: boolean,
+  ): NonNullable<ProviderInfoGeneration["current"]> => {
+    if (forced) {
+      providerInfoOwner.invalidate(providerName);
+    }
+    const generationNumber = ++admission.nextGeneration;
+    const generation = {
+      sourceVersion: `${generationNumber}\0${catalogCacheKey ?? ""}`,
+      catalogCacheKey,
+      forced,
+      inFlight: true,
+    };
+    admission.current = generation;
+    return generation;
+  };
+
   const getProviderInfo = async (
     provider: AgentProvider,
     forceRefresh: boolean,
@@ -198,17 +247,10 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
 
       if (!canJoinCurrent) {
         if (!requireForce) {
-          const accepted = providerInfoOwner.getAccepted(providerName);
-          if (accepted && accepted.value.catalogCacheKey === catalogCacheKey) {
-            const row = accepted.value;
-            if (row.info.installed) return row.info;
-            if (installRecheck === "background") {
-              // The list must not wait on one missing CLI; a later read
-              // sees what this recheck finds.
-              void getProviderInfo(provider, false).catch(() => {});
-              return row.info;
-            }
-            if (!(await isInstalledNow(provider))) return row.info;
+          const row = acceptedRow(providerName, catalogCacheKey);
+          if (row) {
+            const info = await retainedInfo(provider, row, installRecheck);
+            if (info) return info;
             // Rediscover, unless another caller replaced the row meanwhile.
             requireForce =
               providerInfoOwner.getAccepted(providerName)?.value === row;
@@ -216,17 +258,12 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
           }
         }
 
-        if (requireForce) {
-          providerInfoOwner.invalidate(providerName);
-        }
-        const generationNumber = ++admission.nextGeneration;
-        generation = {
-          sourceVersion: `${generationNumber}\0${catalogCacheKey ?? ""}`,
+        generation = admitGeneration(
+          admission,
+          providerName,
           catalogCacheKey,
-          forced: requireForce,
-          inFlight: true,
-        };
-        admission.current = generation;
+          requireForce,
+        );
       }
       if (!generation) {
         throw new Error(
@@ -248,15 +285,13 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
         if (admission.current?.sourceVersion === sourceVersion) {
           admission.current.inFlight = false;
         }
-        if (result.status !== "stale") {
-          if (result.status === "computed") {
-            deps.modelInfoService?.ingestModels(
-              providerName,
-              result.value.info.models ?? [],
-            );
-          }
-          return result.value.info;
+        if (result.status === "computed") {
+          deps.modelInfoService?.ingestModels(
+            providerName,
+            result.value.info.models ?? [],
+          );
         }
+        if (result.status !== "stale") return result.value.info;
       } catch (error) {
         if (admission.current?.sourceVersion === sourceVersion) {
           admission.current.inFlight = false;

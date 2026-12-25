@@ -329,58 +329,66 @@ export async function openRouterDashboardStream(
                 signal.removeEventListener("abort", onAbortAfterOpen);
               };
 
+              const disconnect = () => {
+                destroyUpstream();
+                removePostOpenAbort();
+                closeDownstream();
+              };
+
+              /** Stop reading until a pull, and drop a consumer that never pulls. */
+              const pauseForConsumer = () => {
+                pausedForBackpressure = true;
+                response.pause();
+                backpressureTimer = setTimeout(() => {
+                  backpressureTimer = undefined;
+                  disconnect();
+                }, slowConsumerTimeoutMs);
+              };
+
+              /** Send one frame downstream; false once the stream has ended. */
+              const deliverFrame = (rawFrame: string): boolean => {
+                const sanitized = sanitizeSseFrame(
+                  rawFrame,
+                  info,
+                  normalizeOverview,
+                );
+                if (!sanitized) return true;
+                try {
+                  controller.enqueue(encoder.encode(sanitized.frame));
+                } catch {
+                  destroyUpstream();
+                  removePostOpenAbort();
+                  streamClosed = true;
+                  clearBackpressureTimer();
+                  cleanup();
+                  return false;
+                }
+                if (sanitized.revoked) {
+                  disconnect();
+                  return false;
+                }
+                if (
+                  controller.desiredSize !== null &&
+                  controller.desiredSize <= 0 &&
+                  !pausedForBackpressure
+                ) {
+                  pauseForConsumer();
+                }
+                return true;
+              };
+
               response.on("data", (chunk: Buffer) => {
                 if (streamClosed) return;
                 buffer += decoder.decode(chunk, { stream: true });
                 if (buffer.length > STREAM_MAX_FRAME_BYTES) {
-                  destroyUpstream();
-                  removePostOpenAbort();
-                  closeDownstream();
+                  disconnect();
                   return;
                 }
                 let boundary = nextFrameBoundary(buffer);
                 while (boundary.index !== -1) {
                   const rawFrame = buffer.slice(0, boundary.index);
                   buffer = buffer.slice(boundary.index + boundary.length);
-                  if (rawFrame.length > 0) {
-                    const sanitized = sanitizeSseFrame(
-                      rawFrame,
-                      info,
-                      normalizeOverview,
-                    );
-                    if (sanitized) {
-                      try {
-                        controller.enqueue(encoder.encode(sanitized.frame));
-                      } catch {
-                        destroyUpstream();
-                        removePostOpenAbort();
-                        streamClosed = true;
-                        clearBackpressureTimer();
-                        cleanup();
-                        return;
-                      }
-                      if (sanitized.revoked) {
-                        destroyUpstream();
-                        removePostOpenAbort();
-                        closeDownstream();
-                        return;
-                      }
-                      if (
-                        controller.desiredSize !== null &&
-                        controller.desiredSize <= 0 &&
-                        !pausedForBackpressure
-                      ) {
-                        pausedForBackpressure = true;
-                        response.pause();
-                        backpressureTimer = setTimeout(() => {
-                          backpressureTimer = undefined;
-                          destroyUpstream();
-                          removePostOpenAbort();
-                          closeDownstream();
-                        }, slowConsumerTimeoutMs);
-                      }
-                    }
-                  }
+                  if (rawFrame.length > 0 && !deliverFrame(rawFrame)) return;
                   boundary = nextFrameBoundary(buffer);
                 }
               });

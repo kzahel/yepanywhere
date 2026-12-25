@@ -37,6 +37,11 @@ export interface VocabularyCatalogScan {
 
 const MESSAGE_BURST = 16;
 
+/** Messages observed since the scan last yielded, carried across sessions. */
+interface ScanPace {
+  burst: number;
+}
+
 /** Shortest interval between two relearns of a full fingerprint filter. */
 const RELEARN_COOLDOWN_MS = 24 * 3600_000;
 /** Shortest interval between two compactions, for a window that cannot fit. */
@@ -192,7 +197,7 @@ export class VocabularyLearning {
       await this.store.load();
       if (this.reference) this.store.setReference(await this.reference());
       if (!active()) return;
-      let burst = 0;
+      const pace: ScanPace = { burst: 0 };
       for await (const session of this.sessions(cutoff, scan)) {
         if (!active()) break;
         if (
@@ -200,23 +205,7 @@ export class VocabularyLearning {
           this.store.hasScanned(session.key, session.version, cutoff)
         )
           continue;
-        for await (const page of session.messages()) {
-          if (!active()) break;
-          for (const message of page) {
-            if (!active()) break;
-            const observed = vocabularyMessage(message);
-            if (!observed || observed.timestamp < cutoff) continue;
-            this.store.observe(session.key, observed, generation);
-            this.progress.messages++;
-            burst++;
-            if (this.store.pendingCount >= this.flushAfter)
-              await this.store.flush();
-            if (burst >= MESSAGE_BURST) {
-              burst = 0;
-              await yieldToLoop();
-            }
-          }
-        }
+        await this.observeSession(session, cutoff, generation, active, pace);
         if (!active()) break;
         this.store.checkpoint(session.key, session.version, cutoff);
         this.progress.sessions++;
@@ -231,20 +220,7 @@ export class VocabularyLearning {
           this.scannedThrough = { mark: scan.reached, generation, cutoff };
       } else this.store.discardPending();
       if (active()) this.progress.state = "idle";
-      // Compaction first: it keeps every learned count, and it triggers far
-      // below the load at which the filter is called full.
-      if (
-        this.store.seenOverloaded &&
-        active() &&
-        Date.now() >= this.compactAfter
-      )
-        await this.compact(active);
-      if (
-        this.store.seenSaturated &&
-        active() &&
-        Date.now() >= this.relearnAfter
-      )
-        await this.makeRoom();
+      await this.maintainFilter(active);
     } catch (error) {
       this.store.discardPending();
       if (!active()) return;
@@ -253,6 +229,47 @@ export class VocabularyLearning {
       this.progress.error =
         error instanceof Error ? error.message : String(error);
     }
+  }
+
+  /** Count one session's messages, yielding to the loop every burst. */
+  private async observeSession(
+    session: VocabularySession,
+    cutoff: number,
+    generation: number,
+    active: () => boolean,
+    pace: ScanPace,
+  ): Promise<void> {
+    for await (const page of session.messages()) {
+      if (!active()) break;
+      for (const message of page) {
+        if (!active()) break;
+        const observed = vocabularyMessage(message);
+        if (!observed || observed.timestamp < cutoff) continue;
+        this.store.observe(session.key, observed, generation);
+        this.progress.messages++;
+        pace.burst++;
+        if (this.store.pendingCount >= this.flushAfter)
+          await this.store.flush();
+        if (pace.burst >= MESSAGE_BURST) {
+          pace.burst = 0;
+          await yieldToLoop();
+        }
+      }
+    }
+  }
+
+  /** Relieve a filter too full to tell new text from old, when off cooldown. */
+  private async maintainFilter(active: () => boolean): Promise<void> {
+    // Compaction first: it keeps every learned count, and it triggers far
+    // below the load at which the filter is called full.
+    if (
+      this.store.seenOverloaded &&
+      active() &&
+      Date.now() >= this.compactAfter
+    )
+      await this.compact(active);
+    if (this.store.seenSaturated && active() && Date.now() >= this.relearnAfter)
+      await this.makeRoom();
   }
 
   /**

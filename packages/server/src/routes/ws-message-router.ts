@@ -1,4 +1,5 @@
 import type {
+  BinaryFormatValue,
   ClientCapabilities,
   RemoteClientMessage,
   RelayRequestCancel,
@@ -59,6 +60,213 @@ interface DecodeFrameDeps {
   ) => Promise<void>;
 }
 
+/** Hand a decrypted JSON payload to the client-message router. */
+async function routeDecryptedJson(
+  ws: WSAdapter,
+  connState: ConnectionState,
+  format: BinaryFormatValue,
+  payload: Uint8Array,
+  routeClientMessage: DecodeFrameDeps["routeClientMessage"],
+): Promise<void> {
+  try {
+    let jsonStr: string;
+    if (format === BinaryFormat.COMPRESSED_JSON) {
+      jsonStr = decompressGzip(payload);
+    } else {
+      jsonStr = new TextDecoder().decode(payload);
+    }
+    const parsed = JSON.parse(jsonStr);
+    const msg = unwrapSequencedClientMessage(ws, connState, parsed);
+    if (!msg) {
+      return;
+    }
+
+    await routeClientMessage(msg);
+  } catch {
+    console.warn("[WS Relay] Failed to parse decrypted binary envelope");
+    ws.close(4004, "Decryption failed");
+  }
+}
+
+/** Decrypt an established session's envelope and dispatch what it carries. */
+async function handleEncryptedBinaryFrame(
+  ws: WSAdapter,
+  bytes: Uint8Array,
+  connState: ConnectionState,
+  {
+    uploads,
+    send,
+    uploadManager,
+    attachmentStagingService,
+    routeClientMessage,
+    handleSpeechAudio,
+    handleBinaryUploadChunk,
+  }: DecodeFrameDeps,
+): Promise<void> {
+  try {
+    const result = connState.sessionKey
+      ? decryptBinaryEnvelopeRaw(bytes, connState.sessionKey)
+      : null;
+    if (!result) {
+      getLogger().warn("[WS Relay] Failed to decrypt binary envelope");
+      ws.close(4004, "Decryption failed");
+      return;
+    }
+
+    const { format, payload } = result;
+
+    if (format === BinaryFormat.BINARY_UPLOAD) {
+      await handleBinaryUploadChunk(
+        uploads,
+        payload,
+        send,
+        uploadManager,
+        attachmentStagingService,
+      );
+      return;
+    }
+
+    if (format === BinaryFormat.SPEECH_AUDIO) {
+      if (handleSpeechAudio) {
+        await handleSpeechAudio(payload);
+      } else {
+        send({
+          type: "speech_event",
+          message: {
+            type: "error",
+            message: "Speech relay is unavailable",
+          },
+        });
+      }
+      return;
+    }
+
+    if (
+      format !== BinaryFormat.JSON &&
+      format !== BinaryFormat.COMPRESSED_JSON
+    ) {
+      const formatByte = format as number;
+      console.warn(
+        `[WS Relay] Unsupported encrypted format: 0x${formatByte.toString(16).padStart(2, "0")}`,
+      );
+      send({
+        type: "response",
+        id: "binary-format-error",
+        status: 400,
+        body: {
+          error: `Unsupported binary format: 0x${formatByte.toString(16).padStart(2, "0")}`,
+        },
+      });
+      return;
+    }
+
+    await routeDecryptedJson(
+      ws,
+      connState,
+      format,
+      payload,
+      routeClientMessage,
+    );
+  } catch (err) {
+    if (err instanceof BinaryEnvelopeError) {
+      console.warn(
+        `[WS Relay] Binary envelope error (${err.code}):`,
+        err.message,
+      );
+      if (err.code === "UNKNOWN_VERSION") {
+        ws.close(4002, err.message);
+      }
+    } else {
+      console.warn("[WS Relay] Failed to process binary envelope:", err);
+    }
+  }
+}
+
+/** Decode an unencrypted binary frame; null when it was handled or refused. */
+async function decodePlaintextBinaryFrame(
+  ws: WSAdapter,
+  bytes: Uint8Array,
+  connState: ConnectionState,
+  {
+    uploads,
+    send,
+    uploadManager,
+    attachmentStagingService,
+    handleBinaryUploadChunk,
+  }: DecodeFrameDeps,
+): Promise<unknown | null> {
+  try {
+    const format = bytes[0] as number;
+    if (
+      format !== BinaryFormat.JSON &&
+      format !== BinaryFormat.BINARY_UPLOAD &&
+      format !== BinaryFormat.COMPRESSED_JSON &&
+      format !== BinaryFormat.SPEECH_AUDIO
+    ) {
+      throw new BinaryFrameError(
+        `Unknown format byte: 0x${format.toString(16).padStart(2, "0")}`,
+        "UNKNOWN_FORMAT",
+      );
+    }
+    const payload = bytes.slice(1);
+    connState.useBinaryFrames = true;
+
+    if (format === BinaryFormat.BINARY_UPLOAD) {
+      await handleBinaryUploadChunk(
+        uploads,
+        payload,
+        send,
+        uploadManager,
+        attachmentStagingService,
+      );
+      return null;
+    }
+
+    if (format === BinaryFormat.SPEECH_AUDIO) {
+      send({
+        type: "speech_event",
+        message: {
+          type: "error",
+          message: "Speech relay requires encrypted transport",
+        },
+      });
+      return null;
+    }
+
+    if (format !== BinaryFormat.JSON) {
+      console.warn(
+        `[WS Relay] Unsupported binary format: 0x${format.toString(16).padStart(2, "0")}`,
+      );
+      send({
+        type: "response",
+        id: "binary-format-error",
+        status: 400,
+        body: {
+          error: `Unsupported binary format: 0x${format.toString(16).padStart(2, "0")}`,
+        },
+      });
+      return null;
+    }
+
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const json = decoder.decode(payload);
+    return JSON.parse(json);
+  } catch (err) {
+    if (err instanceof BinaryFrameError) {
+      getLogger().warn(
+        { code: err.code, error: err.message },
+        "[WS Relay] Binary frame error",
+      );
+      if (err.code === "UNKNOWN_FORMAT") {
+        ws.close(4002, err.message);
+      }
+    } else {
+      console.warn("[WS Relay] Failed to decode binary frame:", err);
+    }
+    return null;
+  }
+}
+
 /**
  * Decode a WS frame into parsed JSON when it needs SRP/auth processing.
  * Returns null when the frame was fully handled.
@@ -71,16 +279,6 @@ export async function decodeFrameToParsedMessage(
   srpRequiredPolicy: boolean,
   deps: DecodeFrameDeps,
 ): Promise<unknown | null> {
-  const {
-    uploads,
-    send,
-    uploadManager,
-    attachmentStagingService,
-    routeClientMessage,
-    handleSpeechAudio,
-    handleBinaryUploadChunk,
-  } = deps;
-
   const isFrameBinary = options.isBinary ?? isBinaryData(data);
 
   if (isFrameBinary) {
@@ -103,97 +301,8 @@ export async function decodeFrameToParsedMessage(
       hasEstablishedSrpTransport(connState) &&
       isBinaryEncryptedEnvelope(bytes, connState)
     ) {
-      try {
-        const result = connState.sessionKey
-          ? decryptBinaryEnvelopeRaw(bytes, connState.sessionKey)
-          : null;
-        if (!result) {
-          getLogger().warn("[WS Relay] Failed to decrypt binary envelope");
-          ws.close(4004, "Decryption failed");
-          return null;
-        }
-
-        const { format, payload } = result;
-
-        if (format === BinaryFormat.BINARY_UPLOAD) {
-          await handleBinaryUploadChunk(
-            uploads,
-            payload,
-            send,
-            uploadManager,
-            attachmentStagingService,
-          );
-          return null;
-        }
-
-        if (format === BinaryFormat.SPEECH_AUDIO) {
-          if (handleSpeechAudio) {
-            await handleSpeechAudio(payload);
-          } else {
-            send({
-              type: "speech_event",
-              message: {
-                type: "error",
-                message: "Speech relay is unavailable",
-              },
-            });
-          }
-          return null;
-        }
-
-        if (
-          format !== BinaryFormat.JSON &&
-          format !== BinaryFormat.COMPRESSED_JSON
-        ) {
-          const formatByte = format as number;
-          console.warn(
-            `[WS Relay] Unsupported encrypted format: 0x${formatByte.toString(16).padStart(2, "0")}`,
-          );
-          send({
-            type: "response",
-            id: "binary-format-error",
-            status: 400,
-            body: {
-              error: `Unsupported binary format: 0x${formatByte.toString(16).padStart(2, "0")}`,
-            },
-          });
-          return null;
-        }
-
-        try {
-          let jsonStr: string;
-          if (format === BinaryFormat.COMPRESSED_JSON) {
-            jsonStr = decompressGzip(payload);
-          } else {
-            jsonStr = new TextDecoder().decode(payload);
-          }
-          const parsed = JSON.parse(jsonStr);
-          const msg = unwrapSequencedClientMessage(ws, connState, parsed);
-          if (!msg) {
-            return null;
-          }
-
-          await routeClientMessage(msg);
-          return null;
-        } catch {
-          console.warn("[WS Relay] Failed to parse decrypted binary envelope");
-          ws.close(4004, "Decryption failed");
-          return null;
-        }
-      } catch (err) {
-        if (err instanceof BinaryEnvelopeError) {
-          console.warn(
-            `[WS Relay] Binary envelope error (${err.code}):`,
-            err.message,
-          );
-          if (err.code === "UNKNOWN_VERSION") {
-            ws.close(4002, err.message);
-          }
-        } else {
-          console.warn("[WS Relay] Failed to process binary envelope:", err);
-        }
-        return null;
-      }
+      await handleEncryptedBinaryFrame(ws, bytes, connState, deps);
+      return null;
     }
 
     if (
@@ -206,76 +315,7 @@ export async function decodeFrameToParsedMessage(
       return null;
     }
 
-    try {
-      const format = bytes[0] as number;
-      if (
-        format !== BinaryFormat.JSON &&
-        format !== BinaryFormat.BINARY_UPLOAD &&
-        format !== BinaryFormat.COMPRESSED_JSON &&
-        format !== BinaryFormat.SPEECH_AUDIO
-      ) {
-        throw new BinaryFrameError(
-          `Unknown format byte: 0x${format.toString(16).padStart(2, "0")}`,
-          "UNKNOWN_FORMAT",
-        );
-      }
-      const payload = bytes.slice(1);
-      connState.useBinaryFrames = true;
-
-      if (format === BinaryFormat.BINARY_UPLOAD) {
-        await handleBinaryUploadChunk(
-          uploads,
-          payload,
-          send,
-          uploadManager,
-          attachmentStagingService,
-        );
-        return null;
-      }
-
-      if (format === BinaryFormat.SPEECH_AUDIO) {
-        send({
-          type: "speech_event",
-          message: {
-            type: "error",
-            message: "Speech relay requires encrypted transport",
-          },
-        });
-        return null;
-      }
-
-      if (format !== BinaryFormat.JSON) {
-        console.warn(
-          `[WS Relay] Unsupported binary format: 0x${format.toString(16).padStart(2, "0")}`,
-        );
-        send({
-          type: "response",
-          id: "binary-format-error",
-          status: 400,
-          body: {
-            error: `Unsupported binary format: 0x${format.toString(16).padStart(2, "0")}`,
-          },
-        });
-        return null;
-      }
-
-      const decoder = new TextDecoder("utf-8", { fatal: true });
-      const json = decoder.decode(payload);
-      return JSON.parse(json);
-    } catch (err) {
-      if (err instanceof BinaryFrameError) {
-        getLogger().warn(
-          { code: err.code, error: err.message },
-          "[WS Relay] Binary frame error",
-        );
-        if (err.code === "UNKNOWN_FORMAT") {
-          ws.close(4002, err.message);
-        }
-      } else {
-        console.warn("[WS Relay] Failed to decode binary frame:", err);
-      }
-      return null;
-    }
+    return decodePlaintextBinaryFrame(ws, bytes, connState, deps);
   }
 
   let textData: string;

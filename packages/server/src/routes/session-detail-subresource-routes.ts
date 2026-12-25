@@ -10,7 +10,10 @@ import {
   isUrlProjectId,
   nativeViewerFields,
 } from "@yep-anywhere/shared";
-import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
+import {
+  nonHumanUserTurnField,
+  type SessionMetadata,
+} from "../metadata/SessionMetadataService.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import { detachSessionMessageProjection } from "../sessions/normalization.js";
 import { augmentPersistedSessionMessages } from "../sessions/persisted-augments.js";
@@ -41,6 +44,7 @@ import {
 } from "../sessions/session-runtime-overlay.js";
 import { isAgentId } from "../sessions/agent-id.js";
 import type { ISessionReader } from "../sessions/types.js";
+import type { Process } from "../supervisor/Process.js";
 import {
   effectiveModelSettingsFromMetadata,
   getSessionSlashCommands,
@@ -54,6 +58,135 @@ import {
   resolveSessionReader,
 } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
+
+type ResolvedSessionRouting = Extract<
+  Awaited<ReturnType<SessionDetailRouting["resolveSessionProjectRouting"]>>,
+  { identityLookup: unknown }
+>;
+
+/** The saved creation of a session YA recorded, when it has one to show. */
+function storedCreationView(
+  deps: SessionDetailRouteDeps,
+  routing: ResolvedSessionRouting,
+  missingNativeTranscript?: boolean,
+) {
+  if (routing.identityLookup.kind !== "stored") return undefined;
+  return savedCreationView(
+    deps.sessionMetadataService,
+    routing.identityLookup.identity,
+    routing.workingProjectId,
+    deps.signal,
+    missingNativeTranscript,
+  );
+}
+
+/**
+ * The provider summary the metadata read shows, with recaps overlaid, and the
+ * provider's own update time. Settles a pending creation the history confirms.
+ */
+async function readMetadataSummary(
+  deps: SessionDetailRouteDeps,
+  {
+    sessionId,
+    routing,
+    process,
+    provider,
+    storedIdentityFor,
+  }: {
+    sessionId: string;
+    routing: ResolvedSessionRouting;
+    process: Process | undefined;
+    provider: ProviderName | undefined;
+    storedIdentityFor: SessionDetailRouting["storedIdentityFor"];
+  },
+) {
+  const sessionSummaryResult = await findSessionSummaryAcrossProviders(
+    routing.transcriptProject,
+    sessionId,
+    routing.transcriptProjectId,
+    providerResolutionDeps(deps),
+    provider,
+    undefined,
+    routing.identityLookup,
+  );
+  // Only an unsettled startup pays for a history read here.
+  if (
+    sessionSummaryResult &&
+    creationAwaitsHistory(
+      deps.sessionMetadataService,
+      storedIdentityFor(sessionId),
+    )
+  ) {
+    const loaded = await sessionSummaryResult.source.reader.getSession(
+      sessionSummaryResult.nativeSessionId ?? sessionId,
+      routing.transcriptProjectId,
+    );
+    if (loaded)
+      confirmCreationFromHistory(
+        deps.sessionMetadataService,
+        storedIdentityFor(sessionId),
+        normalizeSession(loaded).messages,
+      );
+  }
+  const rawSessionSummary = sessionSummaryResult?.summary ?? null;
+  const providerUpdatedAt = getEffectiveProviderUpdatedAt(
+    rawSessionSummary?.updatedAt ?? "",
+    process,
+  );
+  const recapMessages =
+    deps.sessionMetadataService?.getRecapMessages?.(sessionId) ?? [];
+  const sessionSummary = rawSessionSummary
+    ? applyRecapOverlayToSummary(
+        { ...rawSessionSummary, updatedAt: providerUpdatedAt },
+        recapMessages,
+      )
+    : null;
+  return { sessionSummaryResult, sessionSummary, providerUpdatedAt };
+}
+
+/** The provider YA recorded for the session, before any transcript is read. */
+function recordedProvider(
+  deps: SessionDetailRouteDeps,
+  routing: ResolvedSessionRouting,
+  sessionId: string,
+  metadata: SessionMetadata | undefined,
+): ProviderName | undefined {
+  return (
+    (routing.identityLookup.kind === "stored"
+      ? routing.identityLookup.identity.provider
+      : undefined) ??
+    (metadata?.provider as ProviderName | undefined) ??
+    (deps.sessionMetadataService?.getProvider(sessionId) as
+      | ProviderName
+      | undefined)
+  );
+}
+
+async function readMetadataChildren(
+  deps: SessionDetailRouteDeps,
+  sessionId: string,
+  sessionSummaryResult: Awaited<
+    ReturnType<typeof findSessionSummaryAcrossProviders>
+  >,
+  process: Process | undefined,
+) {
+  return projectProviderChildren(
+    await resolveProviderChildSessions(
+      sessionSummaryResult?.source.reader,
+      sessionSummaryResult?.nativeSessionId ?? sessionId,
+      "fresh",
+      deps.providerChildRelationships && sessionSummaryResult?.native
+        ? {
+            service: deps.providerChildRelationships,
+            native: sessionSummaryResult.native,
+            publicSessionId: sessionId,
+          }
+        : undefined,
+    ),
+    sessionId,
+    process,
+  );
+}
 
 /**
  * The agent-mapping, agent-content and metadata reads under
@@ -250,17 +383,10 @@ export function registerSessionDetailSubresourceRoutes(
       routing.identityLookup.kind === "stored" &&
       !routing.identityLookup.identity.native
     ) {
-      const saved = savedCreationView(
-        deps.sessionMetadataService,
-        routing.identityLookup.identity,
-        routing.workingProjectId,
-        deps.signal,
-      );
+      const saved = storedCreationView(deps, routing);
       if (saved) return c.json(saved);
     }
     const project = routing.workingProject;
-    const transcriptProject = routing.transcriptProject;
-    const transcriptProjectId = routing.transcriptProjectId;
 
     // Check if session is actively owned by a process
     const process = deps.supervisor.getProcessForSession(sessionId);
@@ -288,73 +414,30 @@ export function registerSessionDetailSubresourceRoutes(
       null;
 
     // Read minimal session info from disk (just for title/timestamps, no messages)
-    const metadataProvider =
-      (routing.identityLookup.kind === "stored"
-        ? routing.identityLookup.identity.provider
-        : undefined) ??
-      (metadata?.provider as ProviderName | undefined) ??
-      (deps.sessionMetadataService?.getProvider(sessionId) as
-        | ProviderName
-        | undefined);
+    const metadataProvider = recordedProvider(
+      deps,
+      routing,
+      sessionId,
+      metadata,
+    );
     const slashCommands = await getSessionSlashCommands(
       process,
       process?.provider ?? metadataProvider ?? project.provider,
       metadata,
     );
     const deferredMessages = sessionQueueSummaries(deps, sessionId, process);
-    const sessionSummaryResult = await findSessionSummaryAcrossProviders(
-      transcriptProject,
-      sessionId,
-      transcriptProjectId,
-      providerResolutionDeps(deps),
-      metadataProvider ?? process?.provider,
-      undefined,
-      routing.identityLookup,
-    );
-    // Only an unsettled startup pays for a history read here.
-    if (
-      sessionSummaryResult &&
-      creationAwaitsHistory(
-        deps.sessionMetadataService,
-        storedIdentityFor(sessionId),
-      )
-    ) {
-      const loaded = await sessionSummaryResult.source.reader.getSession(
-        sessionSummaryResult.nativeSessionId ?? sessionId,
-        transcriptProjectId,
-      );
-      if (loaded)
-        confirmCreationFromHistory(
-          deps.sessionMetadataService,
-          storedIdentityFor(sessionId),
-          normalizeSession(loaded).messages,
-        );
-    }
-    const rawSessionSummary = sessionSummaryResult?.summary ?? null;
-    const providerUpdatedAt = getEffectiveProviderUpdatedAt(
-      rawSessionSummary?.updatedAt ?? "",
-      process,
-    );
-    const recapMessages =
-      deps.sessionMetadataService?.getRecapMessages?.(sessionId) ?? [];
-    const sessionSummary = rawSessionSummary
-      ? applyRecapOverlayToSummary(
-          { ...rawSessionSummary, updatedAt: providerUpdatedAt },
-          recapMessages,
-        )
-      : null;
+    const { sessionSummaryResult, sessionSummary, providerUpdatedAt } =
+      await readMetadataSummary(deps, {
+        sessionId,
+        routing,
+        process,
+        provider: metadataProvider ?? process?.provider,
+        storedIdentityFor,
+      });
 
     if (!sessionSummary && !process) {
-      if (routing.identityLookup.kind === "stored") {
-        const saved = savedCreationView(
-          deps.sessionMetadataService,
-          routing.identityLookup.identity,
-          routing.workingProjectId,
-          deps.signal,
-          true,
-        );
-        if (saved) return c.json(saved);
-      }
+      const saved = storedCreationView(deps, routing, true);
+      if (saved) return c.json(saved);
 
       const canonicalProjectId = await getGrokNativeProjectId(
         sessionId,
@@ -382,20 +465,10 @@ export function registerSessionDetailSubresourceRoutes(
         )
       : undefined;
 
-    const providerChildren = projectProviderChildren(
-      await resolveProviderChildSessions(
-        sessionSummaryResult?.source.reader,
-        sessionSummaryResult?.nativeSessionId ?? sessionId,
-        "fresh",
-        deps.providerChildRelationships && sessionSummaryResult?.native
-          ? {
-              service: deps.providerChildRelationships,
-              native: sessionSummaryResult.native,
-              publicSessionId: sessionId,
-            }
-          : undefined,
-      ),
+    const providerChildren = await readMetadataChildren(
+      deps,
       sessionId,
+      sessionSummaryResult,
       process,
     );
 

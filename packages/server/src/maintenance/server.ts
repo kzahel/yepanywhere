@@ -88,6 +88,107 @@ export interface MaintenanceServerOptions {
   getDiagnostics?: () => Record<string, unknown>;
 }
 
+/** Answer 403 and return true unless the request is a local, same-origin one. */
+function refuseUntrustedRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  port: number,
+  path: string,
+): boolean {
+  // Security: validate Host before the Origin/Sec-Fetch check. Origin is not
+  // present on every browser request, while Host is the authority the browser
+  // believes it is contacting.
+  if (!isAllowedMaintenanceHost(req.headers.host)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        error: "Forbidden",
+        message: "Maintenance server only accepts loopback Host headers.",
+        hint: `curl http://localhost:${port}${path}`,
+      }),
+    );
+    return true;
+  }
+
+  // Security: Reject cross-origin browser requests to prevent drive-by attacks.
+  // Browsers send Origin header for many cross-origin requests. This is a
+  // secondary check after Host validation for defense in depth.
+  const origin = req.headers.origin;
+  const secFetchSite = req.headers["sec-fetch-site"];
+
+  if (origin) {
+    // Check if it's a same-origin request
+    const isSameOrigin =
+      origin === `http://localhost:${port}` ||
+      origin === `http://127.0.0.1:${port}`;
+
+    // Check Sec-Fetch-Site header (modern browsers)
+    const isAllowedSecFetch =
+      secFetchSite === "same-origin" || secFetchSite === "none";
+
+    if (!isSameOrigin && !isAllowedSecFetch) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "Forbidden",
+          message:
+            "Cross-origin requests not allowed. Use curl or access directly.",
+          hint: `curl http://localhost:${port}${path}`,
+        }),
+      );
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function routeMaintenanceRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  path: string,
+  method: string,
+  sendStatus: () => void,
+): Promise<void> {
+  if (path === "/health" && method === "GET") {
+    handleHealth(res);
+  } else if (path === "/status" && method === "GET") {
+    sendStatus();
+  } else if (path === "/log/level" && method === "GET") {
+    handleGetLogLevel(res);
+  } else if (path === "/log/level" && method === "PUT") {
+    await handleSetLogLevel(req, res);
+  } else if (path === "/proxy/debug" && method === "GET") {
+    handleGetProxyDebug(res);
+  } else if (path === "/proxy/debug" && method === "PUT") {
+    await handleSetProxyDebug(req, res);
+  } else if (path === "/inspector" && method === "GET") {
+    handleGetInspector(res);
+  } else if (path === "/inspector/open" && method === "POST") {
+    await handleOpenInspector(req, res);
+  } else if (path === "/inspector/close" && method === "POST") {
+    handleCloseInspector(res);
+  } else if (path === "/reload" && method === "POST") {
+    await handleReload(res);
+  } else {
+    sendJson(res, 404, {
+      error: "Not found",
+      availableEndpoints: [
+        "GET  /health",
+        "GET  /status",
+        "GET  /log/level",
+        "PUT  /log/level",
+        "GET  /proxy/debug",
+        "PUT  /proxy/debug",
+        "GET  /inspector",
+        "POST /inspector/open",
+        "POST /inspector/close",
+        "POST /reload",
+      ],
+    });
+  }
+}
+
 /**
  * Start the maintenance server.
  * Returns a function to stop the server.
@@ -111,50 +212,7 @@ export function startMaintenanceServer(options: MaintenanceServerOptions): {
     const path = url.pathname;
     const method = req.method || "GET";
 
-    // Security: validate Host before the Origin/Sec-Fetch check. Origin is not
-    // present on every browser request, while Host is the authority the browser
-    // believes it is contacting.
-    if (!isAllowedMaintenanceHost(req.headers.host)) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          error: "Forbidden",
-          message: "Maintenance server only accepts loopback Host headers.",
-          hint: `curl http://localhost:${actualPort}${path}`,
-        }),
-      );
-      return;
-    }
-
-    // Security: Reject cross-origin browser requests to prevent drive-by attacks.
-    // Browsers send Origin header for many cross-origin requests. This is a
-    // secondary check after Host validation for defense in depth.
-    const origin = req.headers.origin;
-    const secFetchSite = req.headers["sec-fetch-site"];
-
-    if (origin) {
-      // Check if it's a same-origin request
-      const isSameOrigin =
-        origin === `http://localhost:${actualPort}` ||
-        origin === `http://127.0.0.1:${actualPort}`;
-
-      // Check Sec-Fetch-Site header (modern browsers)
-      const isAllowedSecFetch =
-        secFetchSite === "same-origin" || secFetchSite === "none";
-
-      if (!isSameOrigin && !isAllowedSecFetch) {
-        res.writeHead(403, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            error: "Forbidden",
-            message:
-              "Cross-origin requests not allowed. Use curl or access directly.",
-            hint: `curl http://localhost:${actualPort}${path}`,
-          }),
-        );
-        return;
-      }
-    }
+    if (refuseUntrustedRequest(req, res, actualPort, path)) return;
 
     // No CORS headers - we don't want to enable cross-origin access
 
@@ -173,43 +231,9 @@ export function startMaintenanceServer(options: MaintenanceServerOptions): {
         if (handled) return;
       }
 
-      if (path === "/health" && method === "GET") {
-        handleHealth(res);
-      } else if (path === "/status" && method === "GET") {
-        handleStatus(res, startTime, mainServerPort, getDiagnostics);
-      } else if (path === "/log/level" && method === "GET") {
-        handleGetLogLevel(res);
-      } else if (path === "/log/level" && method === "PUT") {
-        await handleSetLogLevel(req, res);
-      } else if (path === "/proxy/debug" && method === "GET") {
-        handleGetProxyDebug(res);
-      } else if (path === "/proxy/debug" && method === "PUT") {
-        await handleSetProxyDebug(req, res);
-      } else if (path === "/inspector" && method === "GET") {
-        handleGetInspector(res);
-      } else if (path === "/inspector/open" && method === "POST") {
-        await handleOpenInspector(req, res);
-      } else if (path === "/inspector/close" && method === "POST") {
-        handleCloseInspector(res);
-      } else if (path === "/reload" && method === "POST") {
-        await handleReload(res);
-      } else {
-        sendJson(res, 404, {
-          error: "Not found",
-          availableEndpoints: [
-            "GET  /health",
-            "GET  /status",
-            "GET  /log/level",
-            "PUT  /log/level",
-            "GET  /proxy/debug",
-            "PUT  /proxy/debug",
-            "GET  /inspector",
-            "POST /inspector/open",
-            "POST /inspector/close",
-            "POST /reload",
-          ],
-        });
-      }
+      await routeMaintenanceRequest(req, res, path, method, () =>
+        handleStatus(res, startTime, mainServerPort, getDiagnostics),
+      );
     } catch (err) {
       sendJson(res, 500, {
         error: "Internal error",

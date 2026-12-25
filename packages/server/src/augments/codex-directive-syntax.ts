@@ -52,6 +52,37 @@ function scanLabel(read: (position: number) => string, start: number): number {
   }
 }
 
+/** Read a quoted value from just after its opening quote to past its closing one. */
+function scanQuotedValue(
+  source: string,
+  read: (position: number) => string,
+  start: number,
+  quote: string,
+  escaping: QuoteEscaping,
+  onUnclosedQuote?: (end: number) => void,
+): { value: string; end: number } | null {
+  let pos = start;
+  let hasEscapes = false;
+  for (;;) {
+    const ch = read(pos);
+    if (ch === quote) break;
+    if (!ch || ch === "\r" || ch === "\n") {
+      if (ch || pos === source.length) onUnclosedQuote?.(pos);
+      return null;
+    }
+    if (ch === "\\" && escaping === "backslash" && read(pos + 1) === quote) {
+      pos++;
+      hasEscapes = true;
+    }
+    pos++;
+  }
+  const value = source.slice(start, pos);
+  return {
+    value: hasEscapes ? value.replaceAll("\\" + quote, quote) : value,
+    end: pos + 1,
+  };
+}
+
 /** Parse Codex assistant_directives.rs syntax with a shared UTF-16 scan budget. */
 export function parseAssistantDirectiveWithBudget(
   source: string,
@@ -102,31 +133,17 @@ export function parseAssistantDirectiveWithBudget(
     pos++;
     ch = skipSpace();
     if (ch === '"' || ch === "'") {
-      const quote = ch;
-      const start = ++pos;
-      let hasEscapes = false;
-      for (;;) {
-        ch = read(pos);
-        if (ch === quote) break;
-        if (!ch || ch === "\r" || ch === "\n") {
-          if (ch || pos === source.length) onUnclosedQuote?.(pos);
-          return null;
-        }
-        if (
-          ch === "\\" &&
-          escaping === "backslash" &&
-          read(pos + 1) === quote
-        ) {
-          pos++;
-          hasEscapes = true;
-        }
-        pos++;
-      }
-      const value = source.slice(start, pos++);
-      attributes.set(
-        key,
-        hasEscapes ? value.replaceAll("\\" + quote, quote) : value,
+      const quoted = scanQuotedValue(
+        source,
+        read,
+        pos + 1,
+        ch,
+        escaping,
+        onUnclosedQuote,
       );
+      if (!quoted) return null;
+      attributes.set(key, quoted.value);
+      pos = quoted.end;
     } else {
       const start = pos;
       while (ch && !/[ \t}\r\n]/.test(ch)) ch = read(++pos);

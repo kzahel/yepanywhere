@@ -55,6 +55,15 @@ function identityAllowed(identity: VhostOauthIdentity, patterns: string[]) {
       vhostEmailMatches(identity.email, pattern),
   );
 }
+
+/** One request to a protected app's public host, with the access it must match. */
+interface ProtectedAppVisit {
+  request: Request;
+  url: URL;
+  host: string;
+  fingerprint: string;
+}
+
 const stateSchema = z.object({
   enabled: z.boolean().default(true),
   providerEnabled: z.boolean().default(true),
@@ -564,139 +573,11 @@ export class VhostOauth {
       return authResponse("Unexpected app port", 400);
     this.prune();
     const fingerprint = this.fingerprint(row);
-    if (url.pathname === `${AUTH_PATH}finish`) {
-      if (request.method !== "GET")
-        return authResponse("Method not allowed", 405);
-      const key = url.searchParams.get("ticket") ?? "";
-      const result = this.handoffs.get(key);
-      if (
-        !result ||
-        result.host !== host ||
-        result.fingerprint !== fingerprint ||
-        requestCookie(request, VHOST_OAUTH_FLOW_COOKIE) !== result.browser
-      )
-        return authResponse(
-          "Sign-in did not start in this browser. Return to the app and try again.",
-          400,
-        );
-      this.handoffs.delete(key);
-      const allowed =
-        result.identity && identityAllowed(result.identity, patterns);
-      const revision = this.revision;
-      await this.record({
-        timestamp: new Date().toISOString(),
-        host,
-        ...(result.identity ? { email: result.identity.email } : {}),
-        outcome: result.identity ? (allowed ? "allowed" : "denied") : "error",
-        ...this.visitorAddress(
-          request,
-          peer,
-          result.provider.settings.visitorIp,
-        ),
-      });
-      if (revision !== this.revision)
-        return authResponse("Sign-in settings changed. Try again.", 409);
-      if (!allowed || !result.identity)
-        return this.signInPage(
-          host,
-          result.destination,
-          result.identity
-            ? "This account is not allowed to access this app."
-            : "Sign-in could not be verified. Try again or choose another provider.",
-          403,
-        );
-      if (this.sessions.size >= 2048)
-        return authResponse(
-          "Too many active app sessions. Try again later.",
-          503,
-        );
-      const session = token();
-      this.sessions.set(session, {
-        expiresAt: Date.now() + SESSION_MS,
-        host,
-        fingerprint,
-        identity: result.identity,
-      });
-      const response = authResponse(
-        "Signed in",
-        303,
-        `https://${host}${result.destination}`,
-      );
-      response.headers.append(
-        "Set-Cookie",
-        cookie(VHOST_OAUTH_SESSION_COOKIE, session, SESSION_MS / 1000),
-      );
-      response.headers.append(
-        "Set-Cookie",
-        cookie(VHOST_OAUTH_FLOW_COOKIE, "", 0),
-      );
-      return response;
-    }
-    if (url.pathname === `${AUTH_PATH}start`) {
-      if (request.method !== "GET")
-        return authResponse("Method not allowed", 405);
-      const selected = url.searchParams.get("provider");
-      const provider = selected
-        ? this.providers.get(selected)
-        : this.providers.size === 1
-          ? this.providers.values().next().value
-          : undefined;
-      if (selected && !provider)
-        return authResponse("Unknown or disabled sign-in provider", 400);
-      if (Date.now() - this.startWindow >= 60_000) {
-        this.startWindow = Date.now();
-        this.starts = 0;
-      }
-      if (this.flows.size >= 256 || ++this.starts > 60)
-        return authResponse(
-          "Too many sign-in attempts. Try again in a minute.",
-          429,
-        );
-      const destination = url.searchParams.get("return") ?? "/";
-      if (
-        !destination.startsWith("/") ||
-        destination.startsWith("//") ||
-        /[\\\r\n]/.test(destination) ||
-        destination.length > 4096 ||
-        destination.startsWith(AUTH_PATH)
-      )
-        return authResponse("Invalid return address", 400);
-      if (!provider) return this.signInPage(host, destination);
-      const key = token();
-      const flow: Flow = {
-        expiresAt: Date.now() + FLOW_MS,
-        name: row.name,
-        host,
-        destination,
-        fingerprint,
-        browser: token(),
-        nonce: token(),
-        verifier: token(),
-        provider,
-      };
-      this.flows.set(key, flow);
-      try {
-        const location = await flow.provider.authorizationUrl(
-          key,
-          flow.nonce,
-          flow.verifier,
-        );
-        if (this.flows.get(key) !== flow)
-          return authResponse("Sign-in settings changed. Try again.", 409);
-        const response = authResponse("Sign in", 303, location);
-        response.headers.append(
-          "Set-Cookie",
-          cookie(VHOST_OAUTH_FLOW_COOKIE, flow.browser, FLOW_MS / 1000),
-        );
-        return response;
-      } catch {
-        this.flows.delete(key);
-        return authResponse(
-          "The sign-in provider is unavailable. Try again later.",
-          503,
-        );
-      }
-    }
+    const visit: ProtectedAppVisit = { request, url, host, fingerprint };
+    if (url.pathname === `${AUTH_PATH}finish`)
+      return this.finishSignIn(visit, patterns, peer);
+    if (url.pathname === `${AUTH_PATH}start`)
+      return this.startSignIn(visit, row.name);
     if (url.pathname.startsWith(AUTH_PATH))
       return authResponse("Not found", 404);
     const session = this.sessions.get(
@@ -720,6 +601,146 @@ export class VhostOauth {
       return authResponse("Sign-in required", 401);
     url.searchParams.delete("ya_access");
     return this.signInPage(host, url.pathname + url.search);
+  }
+
+  /** Redeem a callback's one-time ticket for this host's session cookie. */
+  private async finishSignIn(
+    { request, url, host, fingerprint }: ProtectedAppVisit,
+    patterns: string[],
+    peer: string | undefined,
+  ): Promise<Response> {
+    if (request.method !== "GET")
+      return authResponse("Method not allowed", 405);
+    const key = url.searchParams.get("ticket") ?? "";
+    const result = this.handoffs.get(key);
+    if (
+      !result ||
+      result.host !== host ||
+      result.fingerprint !== fingerprint ||
+      requestCookie(request, VHOST_OAUTH_FLOW_COOKIE) !== result.browser
+    )
+      return authResponse(
+        "Sign-in did not start in this browser. Return to the app and try again.",
+        400,
+      );
+    this.handoffs.delete(key);
+    const allowed =
+      result.identity && identityAllowed(result.identity, patterns);
+    const revision = this.revision;
+    await this.record({
+      timestamp: new Date().toISOString(),
+      host,
+      ...(result.identity ? { email: result.identity.email } : {}),
+      outcome: result.identity ? (allowed ? "allowed" : "denied") : "error",
+      ...this.visitorAddress(request, peer, result.provider.settings.visitorIp),
+    });
+    if (revision !== this.revision)
+      return authResponse("Sign-in settings changed. Try again.", 409);
+    if (!allowed || !result.identity)
+      return this.signInPage(
+        host,
+        result.destination,
+        result.identity
+          ? "This account is not allowed to access this app."
+          : "Sign-in could not be verified. Try again or choose another provider.",
+        403,
+      );
+    if (this.sessions.size >= 2048)
+      return authResponse(
+        "Too many active app sessions. Try again later.",
+        503,
+      );
+    const session = token();
+    this.sessions.set(session, {
+      expiresAt: Date.now() + SESSION_MS,
+      host,
+      fingerprint,
+      identity: result.identity,
+    });
+    const response = authResponse(
+      "Signed in",
+      303,
+      `https://${host}${result.destination}`,
+    );
+    response.headers.append(
+      "Set-Cookie",
+      cookie(VHOST_OAUTH_SESSION_COOKIE, session, SESSION_MS / 1000),
+    );
+    response.headers.append(
+      "Set-Cookie",
+      cookie(VHOST_OAUTH_FLOW_COOKIE, "", 0),
+    );
+    return response;
+  }
+
+  /** Begin a sign-in flow, or offer the provider choice when none is named. */
+  private async startSignIn(
+    { url, host, fingerprint, request }: ProtectedAppVisit,
+    name: string,
+  ): Promise<Response> {
+    if (request.method !== "GET")
+      return authResponse("Method not allowed", 405);
+    const selected = url.searchParams.get("provider");
+    const provider = selected
+      ? this.providers.get(selected)
+      : this.providers.size === 1
+        ? this.providers.values().next().value
+        : undefined;
+    if (selected && !provider)
+      return authResponse("Unknown or disabled sign-in provider", 400);
+    if (Date.now() - this.startWindow >= 60_000) {
+      this.startWindow = Date.now();
+      this.starts = 0;
+    }
+    if (this.flows.size >= 256 || ++this.starts > 60)
+      return authResponse(
+        "Too many sign-in attempts. Try again in a minute.",
+        429,
+      );
+    const destination = url.searchParams.get("return") ?? "/";
+    if (
+      !destination.startsWith("/") ||
+      destination.startsWith("//") ||
+      /[\\\r\n]/.test(destination) ||
+      destination.length > 4096 ||
+      destination.startsWith(AUTH_PATH)
+    )
+      return authResponse("Invalid return address", 400);
+    if (!provider) return this.signInPage(host, destination);
+    const key = token();
+    const flow: Flow = {
+      expiresAt: Date.now() + FLOW_MS,
+      name,
+      host,
+      destination,
+      fingerprint,
+      browser: token(),
+      nonce: token(),
+      verifier: token(),
+      provider,
+    };
+    this.flows.set(key, flow);
+    try {
+      const location = await flow.provider.authorizationUrl(
+        key,
+        flow.nonce,
+        flow.verifier,
+      );
+      if (this.flows.get(key) !== flow)
+        return authResponse("Sign-in settings changed. Try again.", 409);
+      const response = authResponse("Sign in", 303, location);
+      response.headers.append(
+        "Set-Cookie",
+        cookie(VHOST_OAUTH_FLOW_COOKIE, flow.browser, FLOW_MS / 1000),
+      );
+      return response;
+    } catch {
+      this.flows.delete(key);
+      return authResponse(
+        "The sign-in provider is unavailable. Try again later.",
+        503,
+      );
+    }
   }
 
   private signInPage(

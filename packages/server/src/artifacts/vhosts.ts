@@ -192,6 +192,66 @@ function vhostNameReserved(name: string): boolean {
   return RESERVED_VHOST_NAMES.has(name) || /^(?:app-|sbx-)/.test(name);
 }
 
+/** The creator scope a row carries or keeps; a creator needs its project. */
+function parseVhostOwner(
+  row: Record<string, unknown>,
+  name: string,
+  prior: ArtifactVhostSite | undefined,
+): Pick<ArtifactVhostSite, "ownerUsername" | "projectId" | "projectRoot"> {
+  const ownerUsername = row.ownerUsername ?? prior?.ownerUsername;
+  const projectId = row.projectId ?? prior?.projectId;
+  const projectRoot = row.projectRoot ?? prior?.projectRoot;
+  if (
+    ownerUsername !== undefined &&
+    (typeof ownerUsername !== "string" ||
+      !ownerUsername ||
+      typeof projectId !== "string" ||
+      !projectId ||
+      typeof projectRoot !== "string" ||
+      !projectRoot)
+  )
+    throw new Error(`Vhost "${name}" needs its creator and project scope`);
+  return ownerUsername
+    ? {
+        ownerUsername: ownerUsername as string,
+        projectId: projectId as string,
+        projectRoot: projectRoot as string,
+      }
+    : {};
+}
+
+/**
+ * `password` sets (a string) or clears (empty or null) the visitor password;
+ * absent keeps the saved one. A stored hash is accepted as is, which is how a
+ * settings file carries it.
+ */
+function parseVhostPasswordHash(
+  row: Record<string, unknown>,
+  name: string,
+  prior: ArtifactVhostSite | undefined,
+): string | undefined {
+  if (typeof row.password === "string" && row.password) {
+    if (Buffer.byteLength(row.password) > MAX_PASSWORD_BYTES)
+      throw new Error(`Vhost "${name}" password is too long`);
+    return hashVhostPassword(row.password);
+  }
+  if (row.password === undefined) {
+    if (row.passwordHash !== undefined) {
+      if (
+        typeof row.passwordHash !== "string" ||
+        !PASSWORD_HASH.test(row.passwordHash)
+      )
+        throw new Error(`Vhost "${name}" has an invalid password hash`);
+      return row.passwordHash;
+    }
+    return prior?.passwordHash;
+  }
+  if (row.password !== "" && row.password !== null) {
+    throw new Error(`Vhost "${name}" password must be text`);
+  }
+  return undefined;
+}
+
 /**
  * File and directory vhost rows. Names are DNS labels unique across these and
  * the port rows (`portRows`); an absent list keeps `previous`, so a client that
@@ -230,53 +290,12 @@ export function parseVhostSites(
     if (row.public !== undefined && typeof row.public !== "boolean")
       throw new Error("Vhost public access must be true or false");
     const prior = previous?.find((site) => site.name === name);
-    const ownerUsername = row.ownerUsername ?? prior?.ownerUsername;
-    const projectId = row.projectId ?? prior?.projectId;
-    const projectRoot = row.projectRoot ?? prior?.projectRoot;
-    if (
-      ownerUsername !== undefined &&
-      (typeof ownerUsername !== "string" ||
-        !ownerUsername ||
-        typeof projectId !== "string" ||
-        !projectId ||
-        typeof projectRoot !== "string" ||
-        !projectRoot)
-    )
-      throw new Error(`Vhost "${name}" needs its creator and project scope`);
-    // `password` sets (a string) or clears (empty or null) the visitor
-    // password; absent keeps the saved one. A stored hash is accepted as is,
-    // which is how a settings file carries it.
-    let passwordHash: string | undefined;
-    if (typeof row.password === "string" && row.password) {
-      if (Buffer.byteLength(row.password) > MAX_PASSWORD_BYTES)
-        throw new Error(`Vhost "${name}" password is too long`);
-      passwordHash = hashVhostPassword(row.password);
-    } else if (row.password === undefined) {
-      if (row.passwordHash !== undefined) {
-        if (
-          typeof row.passwordHash !== "string" ||
-          !PASSWORD_HASH.test(row.passwordHash)
-        )
-          throw new Error(`Vhost "${name}" has an invalid password hash`);
-        passwordHash = row.passwordHash;
-      } else {
-        passwordHash = previous?.find(
-          (site) => site.name === name,
-        )?.passwordHash;
-      }
-    } else if (row.password !== "" && row.password !== null) {
-      throw new Error(`Vhost "${name}" password must be text`);
-    }
+    const owner = parseVhostOwner(row, name, prior);
+    const passwordHash = parseVhostPasswordHash(row, name, prior);
     sites.push({
       name,
       path,
-      ...(ownerUsername
-        ? {
-            ownerUsername: ownerUsername as string,
-            projectId: projectId as string,
-            projectRoot: projectRoot as string,
-          }
-        : {}),
+      ...owner,
       ...(row.public ? { public: true } : {}),
       ...(passwordHash ? { passwordHash } : {}),
     });

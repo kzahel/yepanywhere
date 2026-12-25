@@ -85,6 +85,21 @@ function appEntry(upstream: ProjectServiceUpstream): string {
     : upstream.entry;
 }
 
+interface StaticApp {
+  entry: string;
+  root: string;
+  address?: "redirect" | "frame";
+}
+
+type AuthorizedAppRequest = NonNullable<
+  ReturnType<ArtifactServer["vhostAccess"]["authorize"]>
+>;
+
+type RecoverUpstream = (
+  cause: AutoStartCause,
+  current: ProjectServiceUpstream | null,
+) => Promise<ProjectServiceUpstream | null | typeof STILL_STARTING>;
+
 /** Project services share the existing isolated listeners, never YA's API origin. */
 export class ProjectAppDelivery {
   readonly ready: Promise<void>;
@@ -92,11 +107,9 @@ export class ProjectAppDelivery {
     private readonly artifacts: ArtifactServer,
     private readonly services: ProjectServices,
     private readonly store: ProjectAppStore,
-    private readonly staticApp?: (projectId: string) => Promise<{
-      entry: string;
-      root: string;
-      address?: "redirect" | "frame";
-    } | null>,
+    private readonly staticApp?: (
+      projectId: string,
+    ) => Promise<StaticApp | null>,
     private readonly publicAllowed?: (
       reservation: ProjectAppReservation,
     ) => Promise<boolean>,
@@ -358,21 +371,15 @@ export class ProjectAppDelivery {
     }
   }
 
-  private async dispatchHostResponse(
-    request: Request,
-    clientAddress?: string,
-    proxy = proxyLoopbackVhost,
-  ): Promise<Response> {
-    await this.ready;
-    await this.artifacts.ready;
-    if (
-      !this.artifacts.config.localOrigin &&
-      !this.artifacts.config.vhostPublicRoot
-    )
-      return new Response("App hosting is disabled", { status: 503 });
-    const hostname = hostnameFromHostHeader(
-      request.headers.get("host") ?? new URL(request.url).host,
-    );
+  /** The app a host names, or the response that refuses the host. */
+  private async resolveHost(hostname: string | undefined): Promise<
+    | Response
+    | {
+        reservation?: ProjectAppReservation;
+        target: AppAccessTarget;
+        upstream: ProjectServiceUpstream | null;
+      }
+  > {
     const namespace = this.artifacts.config.vhostPublicRoot ?? "localhost";
     const storedReservation = (await this.store.allReservations()).find(
       (row) =>
@@ -383,8 +390,6 @@ export class ProjectAppDelivery {
     const reservation = storedReservation
       ? await this.effectiveReservation(storedReservation)
       : undefined;
-    let upstream: ProjectServiceUpstream | null;
-    let target: AppAccessTarget;
     if (reservation) {
       if (
         configuredVhostNames(this.artifacts.config).includes(reservation.name)
@@ -393,83 +398,86 @@ export class ProjectAppDelivery {
           "App address configuration conflicts with a reservation",
           { status: 503 },
         );
-      target = {
-        name: reservation.name,
-        projectId: reservation.projectId,
-        public: reservation.public,
+      return {
+        reservation,
+        target: {
+          name: reservation.name,
+          projectId: reservation.projectId,
+          public: reservation.public,
+        },
+        upstream: reservation.serving
+          ? await this.services.upstream(reservation.projectId)
+          : null,
       };
-      upstream = reservation.serving
-        ? await this.services.upstream(reservation.projectId)
-        : null;
-    } else {
-      const match = /^app-([a-f0-9]{48})\./.exec(hostname ?? "");
-      upstream = match ? await this.services.upstreamForToken(match[1]!) : null;
-      if (!upstream)
-        return new Response("Project app unavailable", { status: 503 });
-      const localHost = `app-${upstream.token}.localhost`;
-      const publicHost = `app-${upstream.token}.${this.artifacts.config.vhostPublicRoot}`;
-      if (
-        !(this.artifacts.config.localOrigin && hostname === localHost) &&
-        !(this.artifacts.config.vhostPublicRoot && hostname === publicHost)
-      )
-        return new Response("App host is no longer configured", {
-          status: 503,
-        });
-      target = {
+    }
+    const match = /^app-([a-f0-9]{48})\./.exec(hostname ?? "");
+    const upstream = match
+      ? await this.services.upstreamForToken(match[1]!)
+      : null;
+    if (!upstream)
+      return new Response("Project app unavailable", { status: 503 });
+    const localHost = `app-${upstream.token}.localhost`;
+    const publicHost = `app-${upstream.token}.${this.artifacts.config.vhostPublicRoot}`;
+    if (
+      !(this.artifacts.config.localOrigin && hostname === localHost) &&
+      !(this.artifacts.config.vhostPublicRoot && hostname === publicHost)
+    )
+      return new Response("App host is no longer configured", {
+        status: 503,
+      });
+    return {
+      upstream,
+      target: {
         name: `app-${upstream.token}`,
         projectId: upstream.projectId,
         generation: upstream.generation,
-      };
-    }
-    const authorized = this.artifacts.vhostAccess.authorize(request, target);
-    if (!authorized) return new Response("App link required", { status: 401 });
-    const revealed = this.revealAccessToken(request, target);
-    if (revealed) return revealed;
-    if (!upstream && reservation?.serving && this.staticApp) {
-      const app = await this.staticApp(reservation.projectId);
-      if (app) {
-        const audience = hostname?.endsWith(".localhost") ? "local" : "public";
-        const grant = await this.artifacts.createGrant(
-          app.entry,
-          audience,
-          false,
-          app.root,
-        );
-        // Opt-in `staticAddress: "frame"` keeps the reserved address in the
-        // location bar, but navigation inside the app then never shows its
-        // own URL; the default redirect shows the grant's URL instead.
-        if (app.address === "frame")
-          return projectAppFramePage({
-            src: staticAppFrameSource(
-              grant.url,
-              new URL(authorized.request.url).pathname,
-            ),
-            cookie: authorized.cookie,
-          });
-        return new Response(null, {
-          status: 302,
-          headers: {
-            Location: grant.url,
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            ...(authorized.cookie ? { "Set-Cookie": authorized.cookie } : {}),
-          },
-        });
-      }
-    }
-    // Only a served reservation opts into starting its app on a visit.
-    const recover =
-      reservation?.serving && this.autoStart
-        ? (cause: AutoStartCause, current: ProjectServiceUpstream | null) =>
-            this.recoverWithin(reservation.projectId, cause, current)
-        : undefined;
-    if (!upstream && recover) {
-      const started = await recover("not-running", null);
-      if (started === STILL_STARTING) return stillStarting();
-      upstream = started;
-    }
-    if (!upstream)
-      return new Response("Project app is not serving", { status: 503 });
+      },
+    };
+  }
+
+  /** Grant a declared static app and send the visitor to it. */
+  private async staticAppResponse(
+    app: StaticApp,
+    hostname: string | undefined,
+    authorized: AuthorizedAppRequest,
+  ): Promise<Response> {
+    const audience = hostname?.endsWith(".localhost") ? "local" : "public";
+    const grant = await this.artifacts.createGrant(
+      app.entry,
+      audience,
+      false,
+      app.root,
+    );
+    // Opt-in `staticAddress: "frame"` keeps the reserved address in the
+    // location bar, but navigation inside the app then never shows its
+    // own URL; the default redirect shows the grant's URL instead.
+    if (app.address === "frame")
+      return projectAppFramePage({
+        src: staticAppFrameSource(
+          grant.url,
+          new URL(authorized.request.url).pathname,
+        ),
+        cookie: authorized.cookie,
+      });
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: grant.url,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        ...(authorized.cookie ? { "Set-Cookie": authorized.cookie } : {}),
+      },
+    });
+  }
+
+  /** Proxy one authorized request, restarting an unreachable app at most once. */
+  private async respondFromUpstream(
+    authorized: AuthorizedAppRequest,
+    upstream: ProjectServiceUpstream,
+    clientAddress: string | undefined,
+    proxy: typeof proxyLoopbackVhost,
+    recover: RecoverUpstream | undefined,
+  ): Promise<Response> {
     const url = new URL(authorized.request.url);
     let response: Response;
     if (url.pathname === "/" && appEntry(upstream) !== "/") {
@@ -511,5 +519,54 @@ export class ProjectAppDelivery {
     response.headers.set("Cache-Control", "no-store");
     response.headers.set("Referrer-Policy", "no-referrer");
     return response;
+  }
+
+  private async dispatchHostResponse(
+    request: Request,
+    clientAddress?: string,
+    proxy = proxyLoopbackVhost,
+  ): Promise<Response> {
+    await this.ready;
+    await this.artifacts.ready;
+    if (
+      !this.artifacts.config.localOrigin &&
+      !this.artifacts.config.vhostPublicRoot
+    )
+      return new Response("App hosting is disabled", { status: 503 });
+    const hostname = hostnameFromHostHeader(
+      request.headers.get("host") ?? new URL(request.url).host,
+    );
+    const resolved = await this.resolveHost(hostname);
+    if (resolved instanceof Response) return resolved;
+    const { reservation, target } = resolved;
+    let upstream = resolved.upstream;
+    const authorized = this.artifacts.vhostAccess.authorize(request, target);
+    if (!authorized) return new Response("App link required", { status: 401 });
+    const revealed = this.revealAccessToken(request, target);
+    if (revealed) return revealed;
+    if (!upstream && reservation?.serving && this.staticApp) {
+      const app = await this.staticApp(reservation.projectId);
+      if (app) return this.staticAppResponse(app, hostname, authorized);
+    }
+    // Only a served reservation opts into starting its app on a visit.
+    const recover =
+      reservation?.serving && this.autoStart
+        ? (cause: AutoStartCause, current: ProjectServiceUpstream | null) =>
+            this.recoverWithin(reservation.projectId, cause, current)
+        : undefined;
+    if (!upstream && recover) {
+      const started = await recover("not-running", null);
+      if (started === STILL_STARTING) return stillStarting();
+      upstream = started;
+    }
+    if (!upstream)
+      return new Response("Project app is not serving", { status: 503 });
+    return this.respondFromUpstream(
+      authorized,
+      upstream,
+      clientAddress,
+      proxy,
+      recover,
+    );
   }
 }

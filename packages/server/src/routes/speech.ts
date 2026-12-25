@@ -668,204 +668,185 @@ export function createSpeechWebSocketSession(
   let messageChain = Promise.resolve();
   let closed = false;
 
-  const processMessage = async (data: SpeechWsData): Promise<void> => {
-    const normalized = await normalizeWsData(data);
-    if (closed) return;
-    const msg = parseWsControlMessage(normalized.text);
+  /** Reset for a new recording and open its live stream when it asks for one. */
+  const startRecording = (msg: Extract<ClientMsg, { type: "start" }>): void => {
+    chunks.length = 0;
+    backendId = msg.backendId ?? null;
+    mimeType = msg.mimeType ?? DEFAULT_MIME_TYPE;
+    const split = splitSpeechContext(parseTranscriptionContext(msg.context));
+    sessionTerms = split.sessionTerms;
+    context = split.audit;
+    streamSession?.close();
+    streamSession = null;
+    streamSessionPromise = null;
+    pendingAudio = [];
+    streamRequestId = null;
+    streamingTranscriptTrace = [];
+    streamingTranscriptEvents = [];
+    streamingSpeechFinalTexts = [];
+    streamingStopRequested = false;
 
-    if (!msg) {
-      if (normalized.buffer) {
-        chunks.push(normalized.buffer);
-        if (streamSession) {
-          streamSession.sendAudio(normalized.buffer);
-        } else if (streamSessionPromise !== null) {
-          // Session still handshaking: buffer in order, flushed on resolve.
-          pendingAudio.push(normalized.buffer);
-        }
-      } else {
-        logger.warn("Unparseable speech WS frame");
+    if (msg.streaming && backendId) {
+      const backend = deps.speechBackendRegistry.getBackend(backendId);
+      if (!backend) {
+        sendMessage({ type: "error", message: "No backend selected" });
+        return;
       }
-      return;
-    }
+      if (!supportsStreaming(backend)) {
+        sendMessage({
+          type: "error",
+          message: `Backend does not support streaming: ${backendId}`,
+        });
+        return;
+      }
+      const sampleRate = msg.sampleRate ?? 16_000;
+      const encoding = msg.encoding === "pcm" ? "pcm" : null;
+      if (!encoding) {
+        sendMessage({
+          type: "error",
+          message: "Streaming speech requires pcm encoding",
+        });
+        return;
+      }
+      const smartTurn =
+        backend.capabilities.smartTurn === true ? msg.smartTurn : undefined;
 
-    if (msg.type === "start") {
-      chunks.length = 0;
-      backendId = msg.backendId ?? null;
-      mimeType = msg.mimeType ?? DEFAULT_MIME_TYPE;
-      const split = splitSpeechContext(parseTranscriptionContext(msg.context));
-      sessionTerms = split.sessionTerms;
-      context = split.audit;
-      streamSession?.close();
-      streamSession = null;
-      streamSessionPromise = null;
-      pendingAudio = [];
-      streamRequestId = null;
-      streamingTranscriptTrace = [];
-      streamingTranscriptEvents = [];
-      streamingSpeechFinalTexts = [];
-      streamingStopRequested = false;
+      streamRequestId = randomUUID();
+      streamStartedAtMs = Date.now();
+      streamStartedAt = new Date(streamStartedAtMs).toISOString();
+      logger.info(
+        {
+          component: "speech",
+          requestId: streamRequestId,
+          source: "ws",
+          mode: "stream",
+          backendId,
+          mimeType,
+          sampleRate,
+          encoding,
+          smartTurn:
+            smartTurn?.enabled === true
+              ? {
+                  threshold: smartTurn.threshold ?? null,
+                  timeoutMs: smartTurn.timeoutMs ?? null,
+                }
+              : null,
+          context,
+        },
+        "Speech streaming transcription started",
+      );
 
-      if (msg.streaming && backendId) {
-        const backend = deps.speechBackendRegistry.getBackend(backendId);
-        if (!backend) {
-          sendMessage({ type: "error", message: "No backend selected" });
-          return;
-        }
-        if (!supportsStreaming(backend)) {
-          sendMessage({
-            type: "error",
-            message: `Backend does not support streaming: ${backendId}`,
-          });
-          return;
-        }
-        const sampleRate = msg.sampleRate ?? 16_000;
-        const encoding = msg.encoding === "pcm" ? "pcm" : null;
-        if (!encoding) {
-          sendMessage({
-            type: "error",
-            message: "Streaming speech requires pcm encoding",
-          });
-          return;
-        }
-        const smartTurn =
-          backend.capabilities.smartTurn === true ? msg.smartTurn : undefined;
-
-        streamRequestId = randomUUID();
-        streamStartedAtMs = Date.now();
-        streamStartedAt = new Date(streamStartedAtMs).toISOString();
-        logger.info(
+      // Establish the backend session without blocking the WS message
+      // chain: the xAI handshake can take seconds, and awaiting it here
+      // would stall every audio frame behind it (head-of-line blocking),
+      // dropping the first seconds of speech. Instead, buffer incoming
+      // frames in `pendingAudio` and flush them in order once the session
+      // resolves.
+      // Tie every continuation to this request id. A new `start` can
+      // arrive before the handshake resolves; without this guard a late
+      // resolution would assign `streamSession`, flush the *new* request's
+      // buffered frames into the *old* session, and leak the superseded
+      // upstream socket.
+      const requestId = streamRequestId;
+      const isCurrent = (): boolean => streamRequestId === requestId;
+      streamSessionPromise = deps.speechBackendRegistry
+        .stream(
+          backend,
           {
-            component: "speech",
-            requestId: streamRequestId,
-            source: "ws",
-            mode: "stream",
-            backendId,
             mimeType,
             sampleRate,
             encoding,
-            smartTurn:
-              smartTurn?.enabled === true
-                ? {
-                    threshold: smartTurn.threshold ?? null,
-                    timeoutMs: smartTurn.timeoutMs ?? null,
-                  }
-                : null,
-            context,
+            interimResults: true,
+            endpointingMs: 250,
+            language: "en",
+            smartTurnThreshold: smartTurn?.threshold,
+            smartTurnTimeoutMs: smartTurn?.timeoutMs,
           },
-          "Speech streaming transcription started",
-        );
-
-        // Establish the backend session without blocking the WS message
-        // chain: the xAI handshake can take seconds, and awaiting it here
-        // would stall every audio frame behind it (head-of-line blocking),
-        // dropping the first seconds of speech. Instead, buffer incoming
-        // frames in `pendingAudio` and flush them in order once the session
-        // resolves.
-        // Tie every continuation to this request id. A new `start` can
-        // arrive before the handshake resolves; without this guard a late
-        // resolution would assign `streamSession`, flush the *new* request's
-        // buffered frames into the *old* session, and leak the superseded
-        // upstream socket.
-        const requestId = streamRequestId;
-        const isCurrent = (): boolean => streamRequestId === requestId;
-        streamSessionPromise = deps.speechBackendRegistry
-          .stream(
-            backend,
-            {
-              mimeType,
-              sampleRate,
-              encoding,
-              interimResults: true,
-              endpointingMs: 250,
-              language: "en",
-              smartTurnThreshold: smartTurn?.threshold,
-              smartTurnTimeoutMs: smartTurn?.timeoutMs,
+          {
+            onPartial: (event) => {
+              if (!isCurrent()) return;
+              streamingTranscriptTrace.push(
+                formatStreamingTranscriptTraceLine(
+                  getPartialTraceKind(event),
+                  event.text,
+                ),
+              );
+              streamingTranscriptEvents.push(
+                toStreamingPartialTraceEvent(event),
+              );
+              if (event.speechFinal) {
+                streamingSpeechFinalTexts.push(event.text);
+              }
+              sendMessage({
+                type: "interim",
+                text: event.text,
+                isFinal: event.isFinal,
+                speechFinal: event.speechFinal,
+                start: event.start,
+                duration: event.duration,
+                words: event.words,
+              });
             },
-            {
-              onPartial: (event) => {
-                if (!isCurrent()) return;
-                streamingTranscriptTrace.push(
-                  formatStreamingTranscriptTraceLine(
-                    getPartialTraceKind(event),
-                    event.text,
-                  ),
-                );
-                streamingTranscriptEvents.push(
-                  toStreamingPartialTraceEvent(event),
-                );
-                if (event.speechFinal) {
-                  streamingSpeechFinalTexts.push(event.text);
-                }
-                sendMessage({
-                  type: "interim",
-                  text: event.text,
-                  isFinal: event.isFinal,
-                  speechFinal: event.speechFinal,
-                  start: event.start,
-                  duration: event.duration,
-                  words: event.words,
-                });
-              },
-              onError: (err) => {
-                if (!isCurrent() || streamingStopRequested) return;
-                const message =
-                  err instanceof Error ? err.message : String(err);
-                logger.warn(
-                  {
-                    component: "speech",
-                    requestId,
-                    source: "ws",
-                    mode: "stream",
-                    backendId,
-                  },
-                  `Speech streaming failed mid-session: ${message}`,
-                );
-                sendMessage({ type: "error", message });
-              },
+            onError: (err) => {
+              if (!isCurrent() || streamingStopRequested) return;
+              const message = err instanceof Error ? err.message : String(err);
+              logger.warn(
+                {
+                  component: "speech",
+                  requestId,
+                  source: "ws",
+                  mode: "stream",
+                  backendId,
+                },
+                `Speech streaming failed mid-session: ${message}`,
+              );
+              sendMessage({ type: "error", message });
             },
-            requestId,
-            isCurrent,
-            { ...context, sessionTerms },
-          )
-          .then((session) => {
-            if (!isCurrent()) {
-              // Superseded by a newer start (or a stop/close): do not touch
-              // current buffers; just close this orphaned session.
-              session.close();
-              return session;
-            }
-            streamSession = session;
-            for (const buffered of pendingAudio) {
-              session.sendAudio(buffered);
-            }
-            pendingAudio = [];
+          },
+          requestId,
+          isCurrent,
+          { ...context, sessionTerms },
+        )
+        .then((session) => {
+          if (!isCurrent()) {
+            // Superseded by a newer start (or a stop/close): do not touch
+            // current buffers; just close this orphaned session.
+            session.close();
             return session;
-          });
-        streamSessionPromise.catch((err: unknown) => {
-          if (!isCurrent()) return;
-          const message = err instanceof Error ? err.message : String(err);
-          logger.error(
-            {
-              component: "speech",
-              requestId,
-              source: "ws",
-              mode: "stream",
-              backendId,
-              err,
-            },
-            "Speech streaming session failed to open",
-          );
-          if (!isCurrent()) return;
-          streamSessionPromise = null;
-          pendingAudio = [];
-          if (!streamingStopRequested) {
-            sendMessage({ type: "error", message });
           }
+          streamSession = session;
+          for (const buffered of pendingAudio) {
+            session.sendAudio(buffered);
+          }
+          pendingAudio = [];
+          return session;
         });
-      }
-      return;
+      streamSessionPromise.catch((err: unknown) => {
+        if (!isCurrent()) return;
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error(
+          {
+            component: "speech",
+            requestId,
+            source: "ws",
+            mode: "stream",
+            backendId,
+            err,
+          },
+          "Speech streaming session failed to open",
+        );
+        if (!isCurrent()) return;
+        streamSessionPromise = null;
+        pendingAudio = [];
+        if (!streamingStopRequested) {
+          sendMessage({ type: "error", message });
+        }
+      });
     }
+  };
 
+  /** Transcribe what was recorded, from the live stream when one is open. */
+  const finishRecording = async (): Promise<void> => {
     const audio = Buffer.concat(chunks);
     chunks.length = 0;
 
@@ -951,6 +932,34 @@ export function createSpeechWebSocketSession(
       const message = err instanceof Error ? err.message : String(err);
       sendMessage({ type: "error", message });
     }
+  };
+
+  const processMessage = async (data: SpeechWsData): Promise<void> => {
+    const normalized = await normalizeWsData(data);
+    if (closed) return;
+    const msg = parseWsControlMessage(normalized.text);
+
+    if (!msg) {
+      if (normalized.buffer) {
+        chunks.push(normalized.buffer);
+        if (streamSession) {
+          streamSession.sendAudio(normalized.buffer);
+        } else if (streamSessionPromise !== null) {
+          // Session still handshaking: buffer in order, flushed on resolve.
+          pendingAudio.push(normalized.buffer);
+        }
+      } else {
+        logger.warn("Unparseable speech WS frame");
+      }
+      return;
+    }
+
+    if (msg.type === "start") {
+      startRecording(msg);
+      return;
+    }
+
+    await finishRecording();
   };
 
   return {

@@ -463,6 +463,14 @@ async function publicShareSessionMentionsRenderAsset(
   return false;
 }
 
+type PublicSessionShareRecord = NonNullable<
+  ReturnType<PublicShareService["getRecordBySecret"]>
+>;
+
+type PublicFileShareRecord = NonNullable<
+  ReturnType<PublicShareService["getFileRecordBySecret"]>
+>;
+
 /**
  * Everything a live file share's root links to (`walkLinkedSite`), which is
  * exactly what the share authorizes. A target inside the share's project is
@@ -471,9 +479,7 @@ async function publicShareSessionMentionsRenderAsset(
  */
 async function linkedFileShareSite(
   deps: PublicSharePublicRoutesDeps,
-  fileShare: NonNullable<
-    ReturnType<PublicShareService["getFileRecordBySecret"]>
-  >,
+  fileShare: PublicFileShareRecord,
   projectRoot: string,
 ): Promise<LinkedSite> {
   const flavor = getSharePathFlavor(projectRoot);
@@ -604,6 +610,93 @@ function publicShareFileRawUrl(
   return `/public-api/shares/${encodeURIComponent(secret)}/files/raw?${params}`;
 }
 
+/** Whether a live file share's linked site includes the requested file. */
+async function linkedFileShareAuthorizes(
+  deps: PublicSharePublicRoutesDeps,
+  fileShare: PublicFileShareRecord,
+  projectRoot: string,
+  sharePath: string,
+  outsidePath: string | null,
+): Promise<boolean> {
+  const flavor = getSharePathFlavor(projectRoot);
+  const target =
+    outsidePath ??
+    resolveSharePath(projectRoot, sharePath, flavor).replaceAll("\\", "/");
+  return (
+    (await linkedFileShareSite(deps, fileShare, projectRoot)).files.some(
+      (file) => file.path === target,
+    ) &&
+    // A reused walk predates any policy change; the read must not.
+    (!outsidePath ||
+      (await deps.localFilePolicy?.resolveAllowedFilePath(outsidePath))?.ok ===
+        true)
+  );
+}
+
+/** Whether the session presentation this viewer sees refers to the file. */
+async function sessionShareAuthorizes(
+  deps: PublicSharePublicRoutesDeps,
+  record: PublicSessionShareRecord,
+  projectRoot: string,
+  relativePath: string,
+  viewerId: string | undefined,
+): Promise<boolean> {
+  const viewerHasSnapshot = Boolean(
+    viewerId && deps.publicShareService.hasViewerSnapshot(record, viewerId),
+  );
+  if (record.mode === "frozen" || viewerHasSnapshot) {
+    const presentation = await deps.publicShareService.getFrozenPresentation(
+      record,
+      viewerId,
+    );
+    return presentation?.authorizedPaths.includes(relativePath) ?? false;
+  }
+  const shareResponse = await loadLivePublicShareResponse(deps, record);
+  if (!shareResponse) return false;
+  const directPresentation = buildDirectPublicSharePresentation(
+    shareResponse.session,
+    projectRoot,
+    record.source.projectId,
+    deps.dataDir,
+  );
+  return (
+    directPresentation.authorizedPaths.includes(relativePath) ||
+    (await publicShareSessionMentionsRenderAsset(
+      shareResponse.session,
+      relativePath,
+      projectRoot,
+      record.source.projectId,
+      deps.dataDir,
+    ))
+  );
+}
+
+/** The read a viewer's query asks for, before any root is chosen. */
+function projectFileReadOptions(
+  c: Context,
+  raw: boolean,
+): Parameters<NonNullable<PublicShareRoutesDeps["fetchProjectFile"]>>[2] {
+  const lineNumber = parsePositiveIntegerQuery(c.req.query("line"));
+  const lineEnd = parsePositiveIntegerQuery(c.req.query("lineEnd"));
+  const fileOptions: Parameters<
+    NonNullable<PublicShareRoutesDeps["fetchProjectFile"]>
+  >[2] = {
+    download: c.req.query("download") === "true",
+    highlight: c.req.query("highlight") === "true",
+    raw,
+  };
+  if (lineNumber !== undefined) {
+    fileOptions.lineNumber = lineNumber;
+  }
+  if (lineEnd !== undefined) {
+    fileOptions.lineEnd = lineEnd;
+  }
+  if (c.req.query("view") === "range") {
+    fileOptions.viewMode = "range";
+  }
+  return fileOptions;
+}
+
 export async function servePublicShareProjectFile(
   c: Context,
   deps: PublicSharePublicRoutesDeps,
@@ -674,84 +767,29 @@ export async function servePublicShareProjectFile(
     return c.json({ error: "Invalid file path" }, 400);
   }
 
-  let authorized: boolean;
+  let authorized = false;
   if (fileShare) {
-    const flavor = getSharePathFlavor(projectRoot);
-    const target =
-      outsidePath ??
-      resolveSharePath(projectRoot, sharePath, flavor).replaceAll("\\", "/");
-    authorized =
-      (await linkedFileShareSite(deps, fileShare, projectRoot)).files.some(
-        (file) => file.path === target,
-      ) &&
-      // A reused walk predates any policy change; the read must not.
-      (!outsidePath ||
-        (await deps.localFilePolicy?.resolveAllowedFilePath(outsidePath))
-          ?.ok === true);
-  } else if (!relativePath) {
-    return notFound(c);
-  } else {
-    if (!record) return notFound(c);
-    const sessionRecord = record;
-    authorized = false;
-    const viewerHasSnapshot = Boolean(
-      viewerId &&
-        deps.publicShareService.hasViewerSnapshot(sessionRecord, viewerId),
+    authorized = await linkedFileShareAuthorizes(
+      deps,
+      fileShare,
+      projectRoot,
+      sharePath,
+      outsidePath,
     );
-    if (sessionRecord.mode === "frozen" || viewerHasSnapshot) {
-      const presentation = await deps.publicShareService.getFrozenPresentation(
-        sessionRecord,
-        viewerId,
-      );
-      authorized =
-        presentation?.authorizedPaths.includes(relativePath) ?? false;
-    } else {
-      const shareResponse = await loadLivePublicShareResponse(
-        deps,
-        sessionRecord,
-      );
-      if (shareResponse) {
-        const directPresentation = buildDirectPublicSharePresentation(
-          shareResponse.session,
-          projectRoot,
-          sessionRecord.source.projectId,
-          deps.dataDir,
-        );
-        authorized =
-          directPresentation.authorizedPaths.includes(relativePath) ||
-          (await publicShareSessionMentionsRenderAsset(
-            shareResponse.session,
-            relativePath,
-            projectRoot,
-            sessionRecord.source.projectId,
-            deps.dataDir,
-          ));
-      }
-    }
+  } else if (record && relativePath) {
+    authorized = await sessionShareAuthorizes(
+      deps,
+      record,
+      projectRoot,
+      relativePath,
+      viewerId,
+    );
   }
   if (!authorized) {
     return notFound(c);
   }
 
-  const lineNumber = parsePositiveIntegerQuery(c.req.query("line"));
-  const lineEnd = parsePositiveIntegerQuery(c.req.query("lineEnd"));
-  const fileOptions: Parameters<
-    NonNullable<PublicShareRoutesDeps["fetchProjectFile"]>
-  >[2] = {
-    download: c.req.query("download") === "true",
-    highlight: c.req.query("highlight") === "true",
-    raw: options.raw,
-  };
-  if (lineNumber !== undefined) {
-    fileOptions.lineNumber = lineNumber;
-  }
-  if (lineEnd !== undefined) {
-    fileOptions.lineEnd = lineEnd;
-  }
-  if (c.req.query("view") === "range") {
-    fileOptions.viewMode = "range";
-  }
-
+  const fileOptions = projectFileReadOptions(c, options.raw);
   const attachmentPath =
     deps.dataDir && relativePath
       ? canonicalizeManagedAttachmentPath(relativePath, deps.dataDir)

@@ -240,6 +240,36 @@ export function routerTransportFailure(
     "unavailable",
   );
 }
+/** The error a non-200 router answer means to the operation at `path`. */
+function routerRejection(
+  path: string,
+  statusCode: number | undefined,
+  body: Buffer,
+): Error {
+  if (rejectedForLogin(statusCode, body)) return routerLoginRequired();
+  const turnedOff = disabledProvider(statusCode, body);
+  if (turnedOff) return routerProviderDisabled(turnedOff);
+  const balances = creditBalances(statusCode, body);
+  if (balances) return routerCreditsRequired(balances);
+  const reason = rejectionReason(statusCode, body);
+  const Refusal =
+    path === "/v1/bindings/commit" &&
+    statusCode === 409 &&
+    reason === "pool evidence changed; refresh and start a new session"
+      ? RouterPoolEvidenceChanged
+      : RouterUnavailable;
+  return new Refusal(
+    statusCode ?? 503,
+    statusCode === 401
+      ? "Router connection revoked. Finish disconnecting in Settings → Providers, then reconnect for new sessions. Existing sessions cannot adopt a new pairing."
+      : `Router rejected the operation${reason ? ` (${reason})` : ""}. Check the pinned account and model in Settings → Providers, then retry. No account was substituted.`,
+    statusCode === 401
+      ? "revoked"
+      : statusCode === 403 && pendingPairing(body)
+        ? "pairing-pending"
+        : "operation-rejected",
+  );
+}
 /** Neither transport follows redirects or changes credential surfaces. */
 export async function routerRequest<T>(
   endpoint: RouterEndpoint,
@@ -286,42 +316,8 @@ export async function routerRequest<T>(
         response.on("error", () => reject(routerTransportFailure(endpoint)));
         response.on("end", () => {
           if (response.statusCode !== 200) {
-            if (rejectedForLogin(response.statusCode, Buffer.concat(chunks)))
-              return reject(routerLoginRequired());
-            const turnedOff = disabledProvider(
-              response.statusCode,
-              Buffer.concat(chunks),
-            );
-            if (turnedOff) return reject(routerProviderDisabled(turnedOff));
-            const balances = creditBalances(
-              response.statusCode,
-              Buffer.concat(chunks),
-            );
-            if (balances) return reject(routerCreditsRequired(balances));
-            const reason = rejectionReason(
-              response.statusCode,
-              Buffer.concat(chunks),
-            );
-            const Refusal =
-              path === "/v1/bindings/commit" &&
-              response.statusCode === 409 &&
-              reason ===
-                "pool evidence changed; refresh and start a new session"
-                ? RouterPoolEvidenceChanged
-                : RouterUnavailable;
             return reject(
-              new Refusal(
-                response.statusCode ?? 503,
-                response.statusCode === 401
-                  ? "Router connection revoked. Finish disconnecting in Settings → Providers, then reconnect for new sessions. Existing sessions cannot adopt a new pairing."
-                  : `Router rejected the operation${reason ? ` (${reason})` : ""}. Check the pinned account and model in Settings → Providers, then retry. No account was substituted.`,
-                response.statusCode === 401
-                  ? "revoked"
-                  : response.statusCode === 403 &&
-                      pendingPairing(Buffer.concat(chunks))
-                    ? "pairing-pending"
-                    : "operation-rejected",
-              ),
+              routerRejection(path, response.statusCode, Buffer.concat(chunks)),
             );
           }
           try {

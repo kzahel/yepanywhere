@@ -221,6 +221,65 @@ async function copyJsonValue(
     }
     await emit(token);
   };
+  const parseObject = async (opening: string): Promise<void> => {
+    await emit(opening);
+    let next = await nextNonWhitespace(reader);
+    if (next === "}") {
+      await emit(next);
+      return;
+    }
+    if (next !== '"') {
+      throw new Error("Invalid legacy public share JSON object key");
+    }
+    while (true) {
+      await parseString();
+      if ((await nextNonWhitespace(reader)) !== ":") {
+        throw new Error("Invalid legacy public share JSON object separator");
+      }
+      await emit(":");
+      await parseValue();
+      next = await nextNonWhitespace(reader);
+      if (next === "}") {
+        await emit(next);
+        break;
+      }
+      if (next !== ",") {
+        throw new Error("Invalid legacy public share JSON object separator");
+      }
+      await emit(next);
+      next = await nextNonWhitespace(reader);
+      if (next !== '"') {
+        throw new Error("Invalid legacy public share JSON object key");
+      }
+    }
+  };
+  const parseArray = async (opening: string): Promise<void> => {
+    await emit(opening);
+    let next = await nextNonWhitespace(reader);
+    if (next === "]") {
+      await emit(next);
+      return;
+    }
+    if (next === null) {
+      throw new Error("Invalid legacy public share JSON array");
+    }
+    while (true) {
+      await parseValue(next);
+      next = await nextNonWhitespace(reader);
+      if (next === "]") {
+        await emit(next);
+        break;
+      }
+      if (next !== ",") {
+        throw new Error("Invalid legacy public share JSON array separator");
+      }
+      await emit(next);
+      next = await nextNonWhitespace(reader);
+      if (next === null) {
+        throw new Error("Invalid legacy public share JSON array");
+      }
+    }
+  };
   const parseValue = async (first?: string): Promise<void> => {
     const opening = first ?? (await nextNonWhitespace(reader));
     if (opening === null) {
@@ -231,64 +290,11 @@ async function copyJsonValue(
       return;
     }
     if (opening === "{") {
-      await emit(opening);
-      let next = await nextNonWhitespace(reader);
-      if (next === "}") {
-        await emit(next);
-        return;
-      }
-      if (next !== '"') {
-        throw new Error("Invalid legacy public share JSON object key");
-      }
-      while (true) {
-        await parseString();
-        if ((await nextNonWhitespace(reader)) !== ":") {
-          throw new Error("Invalid legacy public share JSON object separator");
-        }
-        await emit(":");
-        await parseValue();
-        next = await nextNonWhitespace(reader);
-        if (next === "}") {
-          await emit(next);
-          break;
-        }
-        if (next !== ",") {
-          throw new Error("Invalid legacy public share JSON object separator");
-        }
-        await emit(next);
-        next = await nextNonWhitespace(reader);
-        if (next !== '"') {
-          throw new Error("Invalid legacy public share JSON object key");
-        }
-      }
+      await parseObject(opening);
       return;
     }
     if (opening === "[") {
-      await emit(opening);
-      let next = await nextNonWhitespace(reader);
-      if (next === "]") {
-        await emit(next);
-        return;
-      }
-      if (next === null) {
-        throw new Error("Invalid legacy public share JSON array");
-      }
-      while (true) {
-        await parseValue(next);
-        next = await nextNonWhitespace(reader);
-        if (next === "]") {
-          await emit(next);
-          break;
-        }
-        if (next !== ",") {
-          throw new Error("Invalid legacy public share JSON array separator");
-        }
-        await emit(next);
-        next = await nextNonWhitespace(reader);
-        if (next === null) {
-          throw new Error("Invalid legacy public share JSON array");
-        }
-      }
+      await parseArray(opening);
       return;
     }
     await parsePrimitive(opening);

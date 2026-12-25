@@ -518,6 +518,44 @@ export function createProjectAppRoutes(deps: {
     return c.json({ stopped: true });
   });
 
+  /** The named or latest associated artifact, if this reader may open its file. */
+  const openableArtifact = async (
+    c: Context,
+    project: Project,
+    artifactId: string | undefined,
+  ): Promise<{ path: string; id: string }> => {
+    const association = artifactId
+      ? await deps.store.artifact(project.id, artifactId)
+      : await deps.store.latestArtifact(project.id);
+    if (!association)
+      throw new HTTPException(404, {
+        message: "Artifact association is unavailable",
+      });
+    const scope = association.sessionId
+      ? await deps.sessionPathScope(c, association.path, association.sessionId)
+      : { allowedPaths: () => [project.path], includeProjects: () => false };
+    if ("status" in scope)
+      throw new HTTPException(404, {
+        message: "Artifact source session is unavailable",
+      });
+    if (
+      association.sessionId &&
+      (await deps.sessionAccess.resolve(association.sessionId))?.projectId !==
+        project.id
+    )
+      throw new HTTPException(404, {
+        message: "Artifact source session is unavailable",
+      });
+    // The retained path is already host-canonical; do not remap private /tmp a second time.
+    const allowed = await createLocalResourcePathPolicy({
+      ...scope,
+      scanner: deps.scanner,
+    }).resolveAllowedFilePath(association.path);
+    if (!allowed.ok)
+      throw new HTTPException(allowed.status, { message: allowed.error });
+    return { path: allowed.file.resolvedPath, id: association.id };
+  };
+
   routes.post("/projects/:projectId/app/open", async (c) => {
     const project = await authorize(c);
     const parsed = openRequest.safeParse(await c.req.json().catch(() => null));
@@ -544,41 +582,7 @@ export function createProjectAppRoutes(deps: {
     let id: string;
     let kind: ProjectAppView["kind"];
     if (request.target === "artifact") {
-      const association = request.artifactId
-        ? await deps.store.artifact(project.id, request.artifactId)
-        : await deps.store.latestArtifact(project.id);
-      if (!association)
-        throw new HTTPException(404, {
-          message: "Artifact association is unavailable",
-        });
-      const scope = association.sessionId
-        ? await deps.sessionPathScope(
-            c,
-            association.path,
-            association.sessionId,
-          )
-        : { allowedPaths: () => [project.path], includeProjects: () => false };
-      if ("status" in scope)
-        throw new HTTPException(404, {
-          message: "Artifact source session is unavailable",
-        });
-      if (
-        association.sessionId &&
-        (await deps.sessionAccess.resolve(association.sessionId))?.projectId !==
-          project.id
-      )
-        throw new HTTPException(404, {
-          message: "Artifact source session is unavailable",
-        });
-      // The retained path is already host-canonical; do not remap private /tmp a second time.
-      const allowed = await createLocalResourcePathPolicy({
-        ...scope,
-        scanner: deps.scanner,
-      }).resolveAllowedFilePath(association.path);
-      if (!allowed.ok)
-        throw new HTTPException(allowed.status, { message: allowed.error });
-      path = allowed.file.resolvedPath;
-      id = association.id;
+      ({ path, id } = await openableArtifact(c, project, request.artifactId));
       kind = "artifact";
     } else {
       if (await deps.services.upstream(project.id))

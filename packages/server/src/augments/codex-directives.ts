@@ -145,6 +145,59 @@ function projectPath(path: string, root: string) {
   return { absolute, relative };
 }
 
+/** A share names a file by project path at most, never by its host path. */
+function fileLabel(
+  citation: FileCitation,
+  filename: string,
+  share: boolean,
+  relative: string | undefined,
+): string {
+  if (share) {
+    return citation.label === "project" ? filename : (relative ?? filename);
+  }
+  if (citation.label === "basename") return filename;
+  return citation.label === "project" && relative !== undefined
+    ? relative
+    : citation.path;
+}
+
+function sharedFileDestination(
+  project: NonNullable<SafeMarkdownRenderOptions["projectFileLinks"]>,
+  relative: string,
+  lineStart: number | undefined,
+  label: string,
+): Destination | undefined {
+  if (project.index?.knownFile(relative) !== true) return undefined;
+  return {
+    href: buildProjectFileViewerHref({
+      projectId: project.projectId,
+      filePath: relative,
+      lineNumber: lineStart,
+    }),
+    title: label,
+    sharedProject: {
+      projectId: project.projectId,
+      path: relative,
+      line: lineStart,
+    },
+  };
+}
+
+function localFileDestination(
+  { path, lineStart, titleDetails }: FileCitation,
+  resolved: string | undefined,
+  fileUrl: boolean,
+): Destination | undefined {
+  // Resolving parent segments can expose a filename with a locator suffix.
+  if (!resolved || INVALID_FILE_PATH.test(resolved)) return undefined;
+  return {
+    href:
+      resolved.replaceAll("%", "%25") +
+      (lineStart === undefined ? "" : ":" + lineStart),
+    title: [fileUrl ? path : resolved, ...(titleDetails ?? [])].join(" · "),
+  };
+}
+
 function filePresentation(
   citation: FileCitation,
   options: SafeMarkdownRenderOptions,
@@ -184,16 +237,8 @@ function filePresentation(
       ? projectPath(localPath, project.projectPath)
       : null;
   const filename = basename(localPath ?? path);
-  const fileLabel = share
-    ? citation.label === "project"
-      ? filename
-      : (target?.relative ?? filename)
-    : citation.label === "basename"
-      ? filename
-      : citation.label === "project" && target
-        ? target.relative
-        : path;
-  const label = fileLabel + position;
+  const label =
+    fileLabel(citation, filename, share, target?.relative) + position;
   let destination: Destination | undefined;
   if (
     localPath &&
@@ -201,37 +246,15 @@ function filePresentation(
     !INVALID_FILE_PATH.test(localPath) &&
     !/[\\/]$/.test(localPath)
   ) {
-    if (share) {
-      if (target && project.index?.knownFile(target.relative) === true) {
-        destination = {
-          href: buildProjectFileViewerHref({
-            projectId: project.projectId,
-            filePath: target.relative,
-            lineNumber: lineStart,
-          }),
-          title: label,
-          sharedProject: {
-            projectId: project.projectId,
-            path: target.relative,
-            line: lineStart,
-          },
-        };
-      }
-    } else {
-      const resolved = absolute || home ? localPath : target?.absolute;
-      // Resolving parent segments can expose a filename with a locator suffix.
-      if (resolved && !INVALID_FILE_PATH.test(resolved)) {
-        destination = {
-          href:
-            resolved.replaceAll("%", "%25") +
-            (lineStart === undefined ? "" : ":" + lineStart),
-          title: [
-            fileUrl ? path : resolved,
-            ...(citation.titleDetails ?? []),
-          ].join(" · "),
-        };
-      }
-    }
+    destination = share
+      ? target
+        ? sharedFileDestination(project, target.relative, lineStart, label)
+        : undefined
+      : localFileDestination(
+          citation,
+          absolute || home ? localPath : target?.absolute,
+          fileUrl,
+        );
   }
   return { label, destination };
 }
