@@ -85,7 +85,7 @@ function clampSmartTurnNumber(
 
 /** Normalize possibly partial/stored Smart Turn settings to valid values. */
 export function cleanSpeechSmartTurnSettings(
-  settings: Partial<SpeechSmartTurnSettings>,
+  settings: { [Field in keyof SpeechSmartTurnSettings]?: unknown },
 ): SpeechSmartTurnSettings {
   return {
     enabled: settings.enabled === true,

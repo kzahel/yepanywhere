@@ -26,7 +26,7 @@ import { installModifierChordTracking } from "../lib/modifierChords";
 import { initializeUnicodeProseMath } from "../lib/unicodeProseMath";
 import "../styles/purposeGlobals";
 import { DemoBanner } from "./DemoBanner";
-import { type DemoFixture, DemoWorkspace } from "./demoWorkspace";
+import { DemoWorkspace } from "./demoWorkspace";
 
 const NavigationLayout = lazy(() =>
   import("../layouts").then(({ NavigationLayout }) => ({
@@ -110,7 +110,7 @@ function startDemo(rootElement: HTMLElement): void {
     import("./fixtures/workspace.json"),
     import("./DemoApp"),
   ]).then(([{ default: fixture }, { DemoApp }]) => {
-    const workspace = new DemoWorkspace(fixture as unknown as DemoFixture);
+    const workspace = new DemoWorkspace(fixture);
     // A page leaving (or entering the back/forward cache) stops playback; a
     // page restored from that cache starts over, as a reload would.
     window.addEventListener("pagehide", () => workspace.dispose());

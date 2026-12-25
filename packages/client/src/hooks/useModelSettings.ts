@@ -173,17 +173,23 @@ function saveSpeechMethod(method: SpeechMethodId) {
   localStorage.setItem(BROWSER_LOCAL_KEYS.speechMethod, method);
 }
 
+/** Fields of a stored settings object, all unvalidated; null when unusable. */
+function parseStoredFields(stored: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (parsed === null) return null;
+    return typeof parsed === "object" ? { ...parsed } : {};
+  } catch {
+    return null;
+  }
+}
+
 function loadSpeechSmartTurnSettingsSetting(): DefaultedValue<SpeechSmartTurnSettings> {
   const stored = localStorage.getItem(BROWSER_LOCAL_KEYS.speechSmartTurn);
   if (!stored || stored === CLIENT_STORAGE_DEFAULT)
     return CLIENT_STORAGE_DEFAULT;
-  try {
-    return cleanSpeechSmartTurnSettings(
-      JSON.parse(stored) as unknown as Partial<SpeechSmartTurnSettings>,
-    );
-  } catch {
-    return CLIENT_STORAGE_DEFAULT;
-  }
+  const fields = parseStoredFields(stored);
+  return fields ? cleanSpeechSmartTurnSettings(fields) : CLIENT_STORAGE_DEFAULT;
 }
 
 function saveSpeechSmartTurnSettings(settings: SpeechSmartTurnSettings) {
@@ -194,7 +200,7 @@ function saveSpeechSmartTurnSettings(settings: SpeechSmartTurnSettings) {
 }
 
 function cleanGrokSpeechAudioSettings(
-  settings: Partial<GrokSpeechAudioSettings>,
+  settings: { [Field in keyof GrokSpeechAudioSettings]?: unknown },
 ): GrokSpeechAudioSettings {
   return {
     uplinkMode:
@@ -208,13 +214,8 @@ function loadGrokSpeechAudioSettingsSetting(): DefaultedValue<GrokSpeechAudioSet
   const stored = localStorage.getItem(BROWSER_LOCAL_KEYS.grokSpeechAudio);
   if (!stored || stored === CLIENT_STORAGE_DEFAULT)
     return CLIENT_STORAGE_DEFAULT;
-  try {
-    return cleanGrokSpeechAudioSettings(
-      JSON.parse(stored) as unknown as Partial<GrokSpeechAudioSettings>,
-    );
-  } catch {
-    return CLIENT_STORAGE_DEFAULT;
-  }
+  const fields = parseStoredFields(stored);
+  return fields ? cleanGrokSpeechAudioSettings(fields) : CLIENT_STORAGE_DEFAULT;
 }
 
 function saveGrokSpeechAudioSettings(settings: GrokSpeechAudioSettings) {

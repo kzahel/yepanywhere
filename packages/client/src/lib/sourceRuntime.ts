@@ -496,18 +496,17 @@ class DefaultSourceRuntimeRegistry implements SourceRuntimeRegistry {
     let runtime = this.runtimes.get(sourceKey);
     if (!runtime) {
       const transport = this.getOrCreateSourceTransport(sourceKey);
-      const createdRuntime: YaSourceRuntime = {
+      const base: Omit<YaSourceRuntime, "summary"> = {
         sourceKey,
         transport,
         api: this.apiClient,
-        summary: null as unknown as SourceSummaryRuntime,
         sessionDetails: this.sessionDetails,
       };
-      createdRuntime.summary = this.createSummaryRuntime(
-        sourceKey,
-        () => createdRuntime.transport,
-      );
-      runtime = createdRuntime;
+      // Extends `base` in place: registering a new transport replaces it on
+      // this same object, which is where the summary runtime reads it.
+      runtime = Object.assign(base, {
+        summary: this.createSummaryRuntime(sourceKey, () => base.transport),
+      });
       this.runtimes.set(sourceKey, runtime);
     }
     return runtime;

@@ -3,7 +3,6 @@ import previewStyles from "./SessionToolbarPreview.module.css";
 import type { KeyboardEvent } from "react";
 import { useEffect, useMemo, useRef } from "react";
 import {
-  SESSION_TOOLBAR_CONTROL_KEYS,
   type SessionToolbarPriority,
   type SessionToolbarVisibility,
   type SessionToolbarVisibilityKey,
@@ -28,9 +27,28 @@ const PREVIEW_CONTEXT_USAGE: ContextUsage = {
 
 const noop = () => {};
 
-const ALL_HIDDEN_VISIBILITY = Object.fromEntries(
-  SESSION_TOOLBAR_CONTROL_KEYS.map((key) => [key, false]),
-) as unknown as SessionToolbarVisibility;
+const ALL_HIDDEN_VISIBILITY: SessionToolbarVisibility = {
+  modeSelector: false,
+  steerNow: false,
+  attachments: false,
+  slashMenu: false,
+  thinkingToggle: false,
+  renderMode: false,
+  conversationView: false,
+  browserDebug: false,
+  microphone: false,
+  waveform: false,
+  shortcutsHelp: false,
+  contextUsage: false,
+  btw: false,
+  sessionStatus: false,
+  projectQueue: false,
+  projectQueueNewSessionShortcut: false,
+  syntheticDone: false,
+  topicShift: false,
+  transcriptSearch: false,
+  composerRecall: false,
+};
 
 function visibilityForOnly(
   key: SessionToolbarVisibilityKey,
@@ -160,11 +178,9 @@ function usePreviewToolbarControls(previewNowMs: number) {
       shortcutsControl: {
         open: false,
         isearchScope: null,
-        setOpen:
-          noop as unknown as MessageInputToolbarViewProps["shortcutsControl"]["setOpen"],
+        setOpen: noop,
         settingsOpen: false,
-        setSettingsOpen:
-          noop as unknown as MessageInputToolbarViewProps["shortcutsControl"]["setSettingsOpen"],
+        setSettingsOpen: noop,
         hasDualActions: true,
         enterActionKind: "steer",
         canSwapEnterAction: false,

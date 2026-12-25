@@ -68,14 +68,15 @@ export function readSessionViewerPath(
 ): SessionViewerPath | null {
   const match = pathname.match(SESSION_PATH);
   if (!match) return null;
-  const [, prefix, rawProject, first, second, slash] = match as unknown as [
-    string,
-    string,
-    string,
-    string,
-    string | undefined,
-    string,
-  ];
+  const [, prefix, rawProject, first, second, slash] = match;
+  // Only the second session segment is optional in SESSION_PATH.
+  if (
+    prefix === undefined ||
+    rawProject === undefined ||
+    first === undefined ||
+    slash === undefined
+  )
+    return null;
   const projectId = decodeURIComponent(rawProject);
   const resource = (sessionId: string | undefined) =>
     sessionId === undefined

@@ -235,8 +235,8 @@ function isSubmissionMetadata(
   return true;
 }
 
-function parseSemanticUiAction(value: unknown): SemanticUiAction | null {
-  if (
+function isSemanticUiAction(value: unknown): value is SemanticUiAction {
+  return !(
     !isRecord(value) ||
     value.schemaVersion !== SEMANTIC_UI_ACTION_SCHEMA_VERSION ||
     value.kind !== "composer.submit" ||
@@ -261,10 +261,7 @@ function parseSemanticUiAction(value: unknown): SemanticUiAction | null {
     typeof value.payload.text !== "string" ||
     (value.payload.metadata !== undefined &&
       !isSubmissionMetadata(value.payload.metadata))
-  ) {
-    return null;
-  }
-  return value as unknown as SemanticUiAction;
+  );
 }
 
 function extractMessageId(data: unknown): string | undefined {
@@ -427,7 +424,7 @@ class SemanticUiActionHarnessRuntime {
       nextPaintMs: 0,
       totalMs: 0,
     };
-    const action = parseSemanticUiAction(input);
+    const action = isSemanticUiAction(input) ? input : null;
     if (!action) {
       const divergence = this.addDivergence({
         stage: "anchor",

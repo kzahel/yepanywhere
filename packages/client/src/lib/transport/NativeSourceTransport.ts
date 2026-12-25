@@ -4,7 +4,6 @@ import {
   type RemoteClientMessage,
   type UploadedFile,
   type StagedAttachmentRef,
-  type YepMessage,
 } from "@yep-anywhere/shared";
 import { generateUUID } from "../uuid";
 import { NativeResponseBodies } from "./nativeResponseBodies";
@@ -183,7 +182,7 @@ export class NativeSourceTransport implements SourceTransport, Connection {
         else upload?.reject(new Error(String(message.error)));
         return;
       }
-      this.protocol.routeMessage(message as unknown as YepMessage);
+      this.protocol.routeMessage(message);
     };
     this.bridge.onClose = (error) => {
       this.bridgeClosed = true;

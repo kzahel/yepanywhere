@@ -1,5 +1,5 @@
 import { generateUUID } from "./uuid";
-import { bytesToUuid } from "@yep-anywhere/shared";
+import { bytesToUuid, type YepMessage } from "@yep-anywhere/shared";
 
 const NATIVE_FRAME_BYTES = 65_536;
 export const NATIVE_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -21,6 +21,20 @@ export interface NativeSourceDescriptor {
   isolatedHtmlPreview?: boolean;
   scopedPreviewFiles?: boolean;
 }
+
+/**
+ * Messages from the native host once the handshake is done: its own events,
+ * whose fields its reader checks, and server messages it relays unchanged.
+ */
+type NativeHostEvent =
+  | NativeHostMessage<"state">
+  | NativeHostMessage<"networkAvailable">
+  | NativeHostMessage<"subscriptionError">
+  | YepMessage;
+type NativeHostMessage<Type extends string> = {
+  type: Type;
+  [field: string]: unknown;
+};
 
 /** Native operation failure, distinct from an HTTP response and bridge closure. */
 export class NativeOperationError extends Error {
@@ -133,7 +147,7 @@ function base64(bytes: Uint8Array): string {
 export class NativeTransportBridge {
   readonly ready: Promise<NativeSourceDescriptor>;
   descriptor: NativeSourceDescriptor | null = null;
-  onEvent: (message: Record<string, unknown>) => void = () => {};
+  onEvent: (message: NativeHostEvent) => void = () => {};
   onClose: (error: Error) => void = () => {};
   private readonly receiver = new NativeFrameReceiver();
   private readonly pending = new Map<
@@ -400,7 +414,7 @@ export class NativeTransportBridge {
     }
     const message = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(result.message),
-    ) as Record<string, unknown>;
+    ) as NativeHostMessage<"reply"> | NativeHostEvent;
     if (message.type === "reply") {
       const pending = this.pending.get(String(message.id));
       if (message.error)

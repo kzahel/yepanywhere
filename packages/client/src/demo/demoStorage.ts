@@ -106,7 +106,7 @@ export function clearDemoStorage(): void {
 }
 
 /** An open request that fails, as IndexedDB does without browser storage. */
-function refusedOpen(): IDBOpenDBRequest {
+function refusedOpen() {
   const request = new EventTarget() as EventTarget & {
     [key: string]: unknown;
   };
@@ -131,7 +131,7 @@ function refusedOpen(): IDBOpenDBRequest {
     if (typeof handler === "function") handler.call(request, event);
     request.dispatchEvent(event);
   });
-  return request as unknown as IDBOpenDBRequest;
+  return request;
 }
 
 const refusingIndexedDb = {
@@ -140,7 +140,7 @@ const refusingIndexedDb = {
   databases: () => Promise.resolve([]),
   deleteDatabase: refusedOpen,
   open: refusedOpen,
-} as unknown as IDBFactory;
+} satisfies Record<keyof IDBFactory, unknown>;
 
 const history = new Map<string, ComposerHistory>();
 
@@ -176,7 +176,7 @@ function install(): boolean {
   if (
     window.localStorage !== local ||
     window.sessionStorage !== session ||
-    window.indexedDB !== refusingIndexedDb
+    !Object.is(window.indexedDB, refusingIndexedDb)
   )
     return false;
   // The demo opens in the dark theme, like the product screenshots.

@@ -74,12 +74,13 @@ export function draftDefaultId(draft: ServicesDraft): string | undefined {
 export function gatewayServicesPayload(
   services: readonly GatewayService[],
 ): GatewayService[] {
-  return services.map(
-    (service) =>
-      Object.fromEntries(
-        Object.entries(service).filter(([, value]) => value !== undefined),
-      ) as unknown as GatewayService,
-  );
+  return services.map((service) => {
+    const payload = { ...service };
+    for (const [field, value] of Object.entries(payload)) {
+      if (value === undefined) Reflect.deleteProperty(payload, field);
+    }
+    return payload;
+  });
 }
 
 function sameEndpoint(left: GatewayService, right: GatewayService): boolean {
