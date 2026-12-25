@@ -6,6 +6,10 @@ import {
   createKnownProjectsForGrants,
 } from "./auth/limited-user-access.js";
 import { startSessionNotifiers } from "./push/session-notifiers.js";
+import { mountAccountAccessRoutes } from "./routes/account-access-mounting.js";
+import { mountCodexUpdateRoutes } from "./routes/codex-update-mounting.js";
+import { mountLimitedUsers } from "./routes/limited-user-mounting.js";
+import { mountProjectTemplateRoutes } from "./routes/project-template-mounting.js";
 import { configureProviderRuntimeSettings } from "./sdk/provider-runtime-settings.js";
 import { createRendezServices } from "./services/rendez-services.js";
 import { createSafeRestartService } from "./services/safe-restart-wiring.js";
@@ -62,22 +66,6 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { join } from "node:path";
 import { createPdfjsRoutes } from "./routes/pdfjs.js";
-import {
-  createLimitedUsersMiddleware,
-  operatorPrincipal,
-} from "./middleware/limited-users.js";
-import { createUsersRoutes } from "./routes/users.js";
-import { createAuthRoutes, SESSION_COOKIE_NAME } from "./auth/routes.js";
-import { getCookie as getRequestCookie } from "hono/cookie";
-import { createProjectTemplateSourceRoutes } from "./routes/project-template-source.js";
-import { createProjectTemplateRoutes } from "./routes/project-templates.js";
-import { TemplateSourceService } from "./projects/TemplateSourceService.js";
-import { TemplateCreationService } from "./projects/TemplateCreationService.js";
-import { createRemoteAccessRoutes } from "./remote-access/index.js";
-import { createSecurityClientRoutes } from "./routes/security-clients.js";
-import { createNativePushRoutes } from "./routes/native-push.js";
-import { CodexUpdateChecker } from "./services/CodexUpdateChecker.js";
-import { createCodexUpdateRoutes } from "./routes/codex-updates.js";
 import { ProjectAppStore } from "./projects/ProjectAppStore.js";
 import { ToolResultMediaStore } from "./media/ToolResultMediaStore.js";
 import { AgentServerTokens } from "./auth/AgentServerTokens.js";
@@ -382,163 +370,24 @@ export function createApp(options: AppOptions): AppResult {
     getSupervisor: () => supervisor,
     getRetainedCollections: () => retainedCollections,
   });
-  if (limitedUsersService && options.authService) {
-    const authService = options.authService;
-    const v0Principal = createLimitedUsersMiddleware({
-      getActiveGrants: getActiveLimitedGrants,
-      getHiddenProjectIds: (username) =>
-        projectAppStore.hiddenProjectIds(username),
-      sessionAccess: sessionAccessResolver,
-      getSuperuserIdentity: () =>
-        options.remoteAccessService?.getUsername() ?? null,
-      getCookieSessionUsername: async (c) =>
-        authService.getSessionUsername(
-          getRequestCookie(c, SESSION_COOKIE_NAME),
-        ),
-      getCookieSecret: () => authService.getCookieSecret(),
-    });
-    app.use("/v0/*", v0Principal);
-    app.use("/api/*", v0Principal);
-    app.route(
-      "/api/users",
-      createUsersRoutes({
-        forgetDrafts: (username) => draftStore?.deleteOwner(username),
-        limitedUsers: limitedUsersService,
-        authService,
-        isEnabled: isLimitedUsersEnabled,
-        setEnabled: async (enabled) => {
-          await options.serverSettingsService?.updateSettings({
-            limitedUsersEnabled: enabled,
-          });
-        },
-        ...(options.userUsageService
-          ? { userUsage: options.userUsageService }
-          : {}),
-        revokeUserLogins: async (username) => {
-          await authService.invalidateUserSessions(username);
-          // Relay sessions are keyed by SRP identity, and a limited name equal
-          // to the superuser's relay identity logs in as the superuser.
-          if (username === options.remoteAccessService?.getUsername()) return;
-          await options.remoteSessionService?.invalidateUserSessions(username);
-        },
-        revokeRelaySession: async (sessionId) => {
-          await options.remoteSessionService?.deleteSession(sessionId);
-        },
-      }),
-    );
-  }
-
-  if (!limitedUsersService || !options.authService) {
-    app.use("/v0/*", operatorPrincipal);
-    app.use("/api/peers/*", operatorPrincipal);
-    app.use("/api/media", operatorPrincipal);
-    app.use("/api/media/*", operatorPrincipal);
-  }
+  mountLimitedUsers(app, options, {
+    projectAppStore,
+    draftStore,
+    isLimitedUsersEnabled,
+    getActiveLimitedGrants,
+    sessionAccessResolver,
+  });
 
   // Mount /api routers only after the security and auth middleware above:
   // Hono runs only the middleware registered before a route, so an earlier
   // mount answers without them (test/auth/api-auth-boundary.test.ts).
   const machineControlMounted = mountMachineControl(app, options);
-  const templateSources = new TemplateSourceService(effectiveDataDir);
-  const templateCreations = new TemplateCreationService(
+  const templateCreations = mountProjectTemplateRoutes(app, options, {
     effectiveDataDir,
-    templateSources,
-  );
-  // Restore the creator a queued preparation start failed to record, so the
-  // session reaches its user's sidebar group and ownership-based reads.
-  if (options.sessionMetadataService) {
-    const metadata = options.sessionMetadataService;
-    void templateCreations
-      .startedSessionOwners()
-      .then(async (owners) => {
-        for (const { sessionId, ownerUsername } of owners) {
-          if (metadata.getMetadata(sessionId)?.createdByUser) continue;
-          await metadata.recordSessionCreator(sessionId, ownerUsername);
-        }
-      })
-      .catch((error: unknown) => {
-        console.error(
-          "[TemplateCreation] Failed to restore preparation session creators:",
-          error,
-        );
-      });
-  }
-  app.route(
-    "/api",
-    createProjectTemplateSourceRoutes(effectiveDataDir, templateSources),
-  );
-  app.route(
-    "/api",
-    createProjectTemplateRoutes(
-      templateSources,
-      templateCreations,
-      async (context, path, body, method = "POST") => {
-        const headers = new Headers(context.req.raw.headers);
-        headers.set("Content-Type", "application/json");
-        headers.delete("Content-Length");
-        // In-process responses are consumed directly, without fetch's decompression.
-        headers.delete("Accept-Encoding");
-        return app.request(
-          new Request(new URL(path, context.req.url), {
-            method,
-            headers,
-            // The dispatcher accepts only POST | PUT, defaulting to POST;
-            // Oxlint's no-invalid-fetch-options incorrectly assumes GET here.
-            body: JSON.stringify(body),
-          }),
-          undefined,
-          context.env,
-        );
-      },
-      getActiveLimitedGrants,
-    ),
-  );
+    getActiveLimitedGrants,
+  });
   app.route("/api", createPdfjsRoutes(new PdfjsAssetCache(effectiveDataDir)));
-  // Auth routes (always mounted if authService is provided)
-  // This allows checking auth status and enabling/disabling from settings
-  if (options.authService) {
-    app.route(
-      "/api/auth",
-      createAuthRoutes({
-        authService: options.authService,
-        authDisabled: options.authDisabled,
-        desktopAuthToken: options.desktopAuthToken,
-        desktopBootstrapService: options.desktopBootstrapService,
-        limitedUsers: limitedUsersService,
-        isLimitedUsersEnabled,
-        getOwnerRelayUsername: () =>
-          options.remoteAccessService?.getUsername() ?? null,
-      }),
-    );
-  }
-
-  // Remote access routes (SRP authentication for relay)
-  if (options.remoteAccessService) {
-    const callbackHolder = options.relayConfigCallbackHolder;
-    app.route(
-      "/api/remote-access",
-      createRemoteAccessRoutes({
-        remoteAccessService: options.remoteAccessService,
-        remoteSessionService: options.remoteSessionService,
-        relayClientService: options.relayClientService,
-        onRelayConfigChanged: callbackHolder
-          ? () => callbackHolder.callback?.() ?? Promise.resolve()
-          : undefined,
-      }),
-    );
-  }
-
-  if (options.securityClientService) {
-    app.route("/", createSecurityClientRoutes(options.securityClientService));
-    if (options.nativePushService)
-      app.route(
-        "/",
-        createNativePushRoutes(
-          options.securityClientService,
-          options.nativePushService,
-        ),
-      );
-  }
+  mountAccountAccessRoutes(app, options, { isLimitedUsersEnabled });
 
   // Create dependencies
   const { getCodexDiscoveryIndex, codexScanner, claudeSandboxSessionDirs } =
@@ -1374,41 +1223,7 @@ export function createApp(options: AppOptions): AppResult {
     supervisor,
   });
 
-  // Codex CLI update checker
-  const codexUpdateChecker = new CodexUpdateChecker({
-    codexCliPath: options.codexCliPath,
-  });
-  app.route(
-    "/api/codex/updates",
-    createCodexUpdateRoutes({ codexUpdateChecker }),
-  );
-  if (
-    options.serverSettingsService?.getSetting("codexUpdatePolicy") === "auto"
-  ) {
-    void (async () => {
-      try {
-        const status = await codexUpdateChecker.getStatus();
-        if (status.updateAvailable && status.updateMethod !== "manual") {
-          const result = await codexUpdateChecker.install();
-          if (result.success) {
-            console.log(
-              `[codex-update] Auto-updated to ${result.status.installed ?? "?"}`,
-            );
-          } else if (result.retryable) {
-            console.info(
-              `[codex-update] Auto-update deferred: ${result.error ?? "provider active"}`,
-            );
-          } else {
-            console.warn(
-              `[codex-update] Auto-update failed: ${result.error ?? "unknown"}`,
-            );
-          }
-        }
-      } catch (err) {
-        console.warn("[codex-update] Auto-update threw:", err);
-      }
-    })();
-  }
+  mountCodexUpdateRoutes(app, options);
 
   // Sharing routes (session snapshot sharing via Worker)
   if (options.sharingService) {
