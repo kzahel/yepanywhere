@@ -1,4 +1,4 @@
-import type { StoredSession } from "./connection/SecureConnection";
+import type { StoredSession } from "./connection/secureConnectionTypes";
 import {
   emitResumeObservation,
   type ResumeObservation,

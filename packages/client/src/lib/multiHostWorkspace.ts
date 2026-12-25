@@ -23,10 +23,8 @@ import {
   RelayMuxCircuitOpenError,
   RelayMuxSocketPool,
 } from "./connection/RelayMuxPool";
-import type {
-  RelaySocketFactory,
-  SecureConnection,
-} from "./connection/SecureConnection";
+import type { SecureConnection } from "./connection/SecureConnection";
+import type { RelaySocketFactory } from "./connection/secureConnectionTypes";
 import { loadSavedHosts, type SavedHost } from "./hostStorage";
 import {
   type MultiHostWorkspacePreferences,

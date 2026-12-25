@@ -1,8 +1,4 @@
-import {
-  SecureConnection,
-  type RelaySocketFactory,
-  type SessionEstablishmentKind,
-} from "./connection/SecureConnection";
+import { SecureConnection } from "./connection/SecureConnection";
 import { openRelayClientSocket } from "./connection/RelayClientSocket";
 import { getResumeError } from "./connection/resumeErrors";
 import { scopeForHost, mutateResumeCredentials } from "./rejectedResumeStorage";
@@ -13,7 +9,11 @@ import {
   type HostCredentialAttempt,
   type SavedHost,
 } from "./hostStorage";
-import type { StoredSession } from "./connection/SecureConnection";
+import type {
+  RelaySocketFactory,
+  SessionEstablishmentKind,
+  StoredSession,
+} from "./connection/secureConnectionTypes";
 
 export class MultiHostSignInRequiredError extends Error {
   constructor(message: string) {

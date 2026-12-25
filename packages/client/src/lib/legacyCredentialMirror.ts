@@ -2,7 +2,7 @@ import type { HostCredentialAttempt } from "./hostStorage";
 import type {
   SessionEstablishmentKind,
   StoredSession,
-} from "./connection/SecureConnection";
+} from "./connection/secureConnectionTypes";
 import { resumeScopeKey } from "./rejectedResumeStorage";
 import { REMOTE_CREDENTIALS_KEY } from "./storageKeys";
 

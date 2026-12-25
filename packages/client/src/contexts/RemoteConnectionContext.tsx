@@ -22,11 +22,11 @@ import {
 import { flushSync } from "react-dom";
 import { useLocation } from "react-router-dom";
 import type { ClientSummarySourceKey } from "../lib/clientSummaryStore";
-import {
-  SecureConnection,
-  type StoredSession,
-  type SessionEstablishmentKind,
-} from "../lib/connection/SecureConnection";
+import { SecureConnection } from "../lib/connection/SecureConnection";
+import type {
+  SessionEstablishmentKind,
+  StoredSession,
+} from "../lib/connection/secureConnectionTypes";
 import {
   mutateResumeCredentials,
   resumeScopeKey,

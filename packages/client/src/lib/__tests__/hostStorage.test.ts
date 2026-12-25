@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StoredSession } from "../connection/SecureConnection";
+import type { StoredSession } from "../connection/secureConnectionTypes";
 import {
   findRelayHostForIdentity,
   getHostByRelayUsername,

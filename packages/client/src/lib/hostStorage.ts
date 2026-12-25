@@ -8,7 +8,7 @@
 import type {
   SessionEstablishmentKind,
   StoredSession,
-} from "./connection/SecureConnection";
+} from "./connection/secureConnectionTypes";
 import {
   forgetRetainedResumes,
   mutateResumeCredentials,

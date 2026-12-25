@@ -1,7 +1,5 @@
-import {
-  SecureConnection,
-  type StoredSession,
-} from "../connection/SecureConnection";
+import { SecureConnection } from "../connection/SecureConnection";
+import type { StoredSession } from "../connection/secureConnectionTypes";
 import { openRelayClientSocket } from "../connection/RelayClientSocket";
 import { createRelayHost, saveHost, type SavedHost } from "../hostStorage";
 

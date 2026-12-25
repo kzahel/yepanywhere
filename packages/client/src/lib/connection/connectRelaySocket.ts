@@ -1,7 +1,7 @@
 import { DEFAULT_RELAY_CHANNEL, type RelayChannel } from "@yep-anywhere/shared";
 import { debugLog } from "../diagnostics/debugLog";
 import { openRelayClientSocket } from "./RelayClientSocket";
-import type { RelaySocketFactory } from "./SecureConnection";
+import type { RelaySocketFactory } from "./secureConnectionTypes";
 import type { SecureConnectionSocket } from "./SecureConnectionSocket";
 
 /**

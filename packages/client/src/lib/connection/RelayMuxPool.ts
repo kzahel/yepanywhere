@@ -16,7 +16,7 @@ import {
   type OpenRelayClientSocketOptions,
 } from "./RelayClientSocket";
 import { relayEndpoints, type RelayEndpoints } from "./relayEndpoints";
-import type { RelaySocketFactory } from "./SecureConnection";
+import type { RelaySocketFactory } from "./secureConnectionTypes";
 import type { SecureConnectionSocket } from "./SecureConnectionSocket";
 
 const DISCOVERY_TIMEOUT_MS = 2000;

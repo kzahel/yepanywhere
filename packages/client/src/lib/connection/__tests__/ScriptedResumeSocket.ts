@@ -1,4 +1,4 @@
-import type { StoredSession } from "../SecureConnection";
+import type { StoredSession } from "../secureConnectionTypes";
 import type { SecureConnectionSocket } from "../SecureConnectionSocket";
 import {
   decryptBinaryEnvelope,

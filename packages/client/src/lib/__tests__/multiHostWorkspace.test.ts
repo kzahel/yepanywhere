@@ -1,9 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  RelaySocketFactory,
-  SecureConnection,
-} from "../connection/SecureConnection";
+import type { SecureConnection } from "../connection/SecureConnection";
+import type { RelaySocketFactory } from "../connection/secureConnectionTypes";
 import type { SavedHost } from "../hostStorage";
 import {
   type MultiHostWorkspaceConnection,

@@ -7,10 +7,8 @@ export { MultiHostSignInRequiredError } from "./savedHostConnection";
 import type { GlobalSessionsResponse } from "../api/globalSessions";
 import type { InboxResponse } from "../api/inbox";
 import { RelayMuxSocketPool } from "./connection/RelayMuxPool";
-import type {
-  SecureConnection,
-  RelaySocketFactory,
-} from "./connection/SecureConnection";
+import type { SecureConnection } from "./connection/SecureConnection";
+import type { RelaySocketFactory } from "./connection/secureConnectionTypes";
 import {
   createGlobalSessionsCollectionQueryDescriptor,
   createGlobalSessionsQueryKey,
