@@ -20,3 +20,22 @@ keeping truthful coverage and truncation flags.
 
 Found 2026-11-14 while reviewing a tilefun session's self-compaction through
 the v0 API.
+
+## Related: 4s acquisition deadline under host load & stale `/scope` (2026-12-25)
+
+Under heavy host load (`load avg ~90` on 16 cores while running a 5-worker
+project boss on `~/draft`), `GET /v0/servers/self/sessions/{id}/conversation`
+returned `503 conversation_unavailable` ("Conversation history is unavailable
+or could not be acquired before its deadline") on 3 of 5 workers — two active
+Claude sessions (`6c952cfa`, `cffa43b0`) and one Antigravity session
+(`d67e1bc5`). At the same time, `GET .../scope` on the two active Claude
+sessions returned `complete: false` pointing at `.md` conversation files that
+were 6.5 hours stale. Meanwhile `~/bin/sessions sync` + SQL read all 5
+sessions cleanly in 28 s.
+
+Likely direction (in addition to post-projection budgeting above): raise or
+make configurable the 4 s acquisition deadline on loaded hosts (or let `/scope`
+refresh past the 4 s cap), and document a read-only fallback when `/scope`
+stays `complete: false` or `/conversation` returns `503`.
+
+Contributing-model: 4-neon-high
