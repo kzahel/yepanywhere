@@ -31,6 +31,7 @@ import {
   parseSlashCommandSubmission,
 } from "../sdk/slashCommandEmulation.js";
 import type { UserMessage } from "../sdk/types.js";
+import { isAutomaticSessionResumeAllowed } from "../sessions/resume-exemption.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
 import {
   type PendingAsk,
@@ -48,6 +49,10 @@ const MAX_LISTED_PROMPT = 240;
 export const JOINED_QUIET_MS = 20_000;
 /** A turn that starts this soon after another carries on the same work. */
 const TURN_GAP_MS = 5_000;
+/** At rest this long, a boss has no message of the user's still to read. */
+const REST_MS = 1_000;
+/** Lets a restarted server find the sessions that kept running. */
+const RESUME_NEWS_MS = 30_000;
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
@@ -76,12 +81,16 @@ export interface ProjectBossServiceDeps {
   liveState(sessionId: string): string | undefined;
   /** The approval or question its process waits on. */
   pendingRequest(sessionId: string): InputRequest | null | undefined;
+  /** Its process works, or has input waiting to be read. */
+  busy(sessionId: string): boolean;
   deliver(
     sessionId: string,
     message: UserMessage,
     /** Asked last thing before the message is queued. */
     wanted: () => boolean,
   ): Promise<SessionWakeDeliveryResult>;
+  /** Whether a delivered message still waits in YA's queue. */
+  queued(sessionId: string, tempId: string): boolean;
   /** Takes back a delivered message that still waits in YA's queue. */
   cancel(sessionId: string, tempId: string): void;
 }
@@ -123,8 +132,10 @@ export class ProjectBossService {
   private readonly toldOf = new WeakMap<PendingAsk, string>();
   private readonly wakes = new BossWakes({
     dueAt: (bossId) => this.dueAt(bossId),
+    busy: (bossId) => this.deps.busy(bossId),
     post: (bossId, tempId, wanted) =>
-      this.post(bossId, this.wakeText(bossId), tempId, wanted),
+      this.post(bossId, this.wakeText(bossId), tempId, wanted, "project-boss"),
+    queued: (bossId, tempId) => this.deps.queued(bossId, tempId),
     cancel: (bossId, tempId) => this.deps.cancel(bossId, tempId),
   });
   private readonly turns = new SessionTurns({
@@ -139,6 +150,7 @@ export class ProjectBossService {
       ),
   });
   private newsResumed = false;
+  private resuming?: NodeJS.Timeout;
   private lastRead = 0;
 
   constructor(private readonly deps: ProjectBossServiceDeps) {}
@@ -287,6 +299,8 @@ export class ProjectBossService {
     text: string,
     tempId: string,
     wanted: () => boolean,
+    /** Absent for a message the user's own click sends. */
+    automaticSource?: UserMessage["automaticSource"],
   ): Promise<boolean> {
     // The note stays owed if this fails, and goes with whatever message the
     // session gets next.
@@ -296,6 +310,7 @@ export class ProjectBossService {
         {
           text,
           tempId,
+          automaticSource,
           metadata: {
             deliveryIntent: "deferred",
             origin: "user",
@@ -494,19 +509,26 @@ export class ProjectBossService {
     const joinedDue =
       start || joined?.length ? this.joinedDue.get(bossId) : undefined;
     const due = joinedDue === undefined ? [] : [joinedDue];
-    if (start !== "first") {
+    // One the user killed or marked done waits for the user's next message.
+    if (
+      start !== "first" &&
+      isAutomaticSessionResumeAllowed(this.deps.metadata.getMetadata(bossId))
+    ) {
       const {
         askAfterMinutes = DEFAULT_PROJECT_BOSS_ASK_MINUTES,
         newsAfterMinutes = DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
       } = this.deps.settings() ?? {};
       due.push(
         ...asksDue(this.untoldAsks(bossId), askAfterMinutes),
-        ...(reports ?? []).flatMap(({ since }) =>
-          dueAfter(since, newsAfterMinutes),
+        ...(reports ?? []).flatMap(({ sessionId, since }) =>
+          this.bossOf(sessionId) === bossId
+            ? dueAfter(since, newsAfterMinutes)
+            : [],
         ),
       );
       if (left?.length)
         due.push(...dueAfter(this.lostSince(bossId), newsAfterMinutes));
+      else this.leftSince.delete(bossId);
     }
     return due.length ? Math.min(...due) : undefined;
   }
@@ -553,9 +575,26 @@ export class ProjectBossService {
   /** Every event of this server's sessions; only those under a boss count. */
   observe(event: BusEvent): void {
     this.turns.observe(event);
-    // A message still in its queue went with the boss's own process.
-    if (event.type === "process-terminated" || event.type === "session-aborted")
-      if (this.leads(event.sessionId)) this.wakes.lost(event.sessionId);
+    switch (event.type) {
+      case "process-terminated":
+      case "session-aborted":
+        if (this.leads(event.sessionId))
+          this.wakes.processEnded(event.sessionId);
+        break;
+      case "process-state-changed":
+        if (event.activity === "idle" && this.leads(event.sessionId))
+          this.wakes.schedule(event.sessionId, REST_MS);
+        break;
+      case "session-metadata-changed":
+        // Archiving takes a boss, or a session with news, out of this.
+        if (event.archived === undefined || !this.enabled) break;
+        for (const bossId of [
+          event.sessionId,
+          ...this.relations().bosses.values(),
+        ])
+          this.wakes.schedule(bossId);
+        break;
+    }
   }
 
   private turnEnded(sessionId: string, outcome: TurnOutcome): void {
@@ -584,7 +623,10 @@ export class ProjectBossService {
     after = 0,
   ): void {
     if (!bossId) return;
-    const { reports, ...pending } = this.pending(bossId);
+    // Without a holder, what is marked sent was lost with an earlier server.
+    const { reports, ...pending } = this.held.has(bossId)
+      ? this.pending(bossId)
+      : this.unsent(bossId);
     const report = reports?.find((entry) => entry.sessionId === sessionId);
     if (!report || report.at < after) return;
     // An earlier ending in the same report is still news.
@@ -606,7 +648,25 @@ export class ProjectBossService {
     this.wakes.schedule(callerId);
   }
 
-  /** What a stopped server still had to say, once somebody looks. */
+  /** After the server starts, also when nobody opens the roster. */
+  resumeSoon(): void {
+    this.resuming = setTimeout(() => {
+      try {
+        if (this.enabled) this.resumeNews(this.relations().bosses.values());
+      } catch (error) {
+        getLogger().warn({ err: error }, "PROJECT_BOSS: news was not resumed");
+      }
+    }, RESUME_NEWS_MS);
+    this.resuming.unref();
+  }
+
+  /** The server stops; what is owed is stored. */
+  dispose(): void {
+    clearTimeout(this.resuming);
+    this.wakes.close();
+  }
+
+  /** What a stopped server still had to say. */
   private resumeNews(bossIds: Iterable<string>): void {
     if (this.newsResumed) return;
     this.newsResumed = true;
@@ -708,6 +768,7 @@ export class ProjectBossService {
       return;
     }
     for (const ask of held.asks) this.toldOf.set(ask, sessionId);
+    this.leftSince.delete(sessionId);
     void this.writePending(sessionId, {
       ...owed,
       ...(held.api && this.isBoss(sessionId) && { api: held.api }),
@@ -771,9 +832,10 @@ export class ProjectBossService {
     const message = carried
       ? { ...rest, text: input.text.replace(carried.block, () => "") }
       : input;
+    const own = this.wakes.carries(sessionId, message.tempId);
     if (
       !this.enabled ||
-      message.automaticSource ||
+      (message.automaticSource && message.automaticSource !== "project-boss") ||
       message.metadata?.hidden ||
       // An API caller's receipt promises that exactly its text was sent.
       message.metadata?.apiSubmissionId
@@ -801,11 +863,9 @@ export class ProjectBossService {
     };
     this.held.set(sessionId, { id: heldNote.id, ...told });
     this.joinedDue.delete(sessionId);
-    this.leftSince.delete(sessionId);
     // Any other message of YA's own is not needed, as this one tells it all.
     // The queue that one may wait in is being read now.
-    if (!this.wakes.carries(sessionId, message.tempId))
-      queueMicrotask(() => this.wakes.schedule(sessionId));
+    if (!own) queueMicrotask(() => this.wakes.schedule(sessionId));
     return { ...message, text: heldNote.block + text, heldNote };
   }
 

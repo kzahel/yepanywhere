@@ -37,6 +37,9 @@ let delivered: Array<{
   wanted: () => boolean;
 }>;
 let cancelled: string[];
+/** Sessions at work, and messages still in YA's queue. */
+let busy: Set<string>;
+let queued: Set<string>;
 let reach: AgentApiReach;
 let bosses: ProjectBossService;
 let requests: Record<string, InputRequest>;
@@ -65,6 +68,8 @@ function connect(): ProjectBossService {
     refreshConversations: (ids) => refreshed.push(...ids),
     liveState: (id) => (id === "live" ? "working" : undefined),
     pendingRequest: (id) => requests[id],
+    busy: (id) => busy.has(id),
+    queued: (_sessionId, tempId) => queued.has(tempId),
     deliver: async (sessionId, message, wanted) => {
       delivered.push({ sessionId, message, wanted });
       return { accepted: true };
@@ -113,6 +118,8 @@ beforeEach(async () => {
   requests = {};
   delivered = [];
   cancelled = [];
+  busy = new Set();
+  queued = new Set();
   reach = "commands";
   bosses = connect();
 });
@@ -164,7 +171,7 @@ const untold = async () =>
     pending ? [sessionId] : [],
   );
 async function tellableBoss() {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   await bosses.makeBoss("boss");
   send("boss", "hello");
   delivered = [];
@@ -827,6 +834,122 @@ it("keeps reports over a restart, with the wait they had", async () => {
   expect(readWake().note).toContain("ended a turn 30 min ago");
 });
 
+it("holds its message while the boss works, so the user's goes first", async () => {
+  await bossOfTwo();
+  busy.add("boss");
+  ask("a", "make");
+  await quiet(20 * MINUTE);
+  expect(delivered).toEqual([]);
+  // The user's queued message is read as the turn ends, and brings the news.
+  activity("boss", "idle");
+  expect(send("boss", "next")).toContain("Bash: make");
+  busy.clear();
+  await quiet(60 * MINUTE);
+  expect(delivered).toEqual([]);
+
+  busy.add("boss");
+  ask("b", "make");
+  await quiet(20 * MINUTE);
+  busy.clear();
+  activity("boss", "idle");
+  await quiet(1_000);
+  expect(readWake().note).toContain("Bash: make");
+  expect(delivered[0]!.message.automaticSource).toBe("project-boss");
+});
+
+it("sends again when its message is taken out of the queue", async () => {
+  await bossOfTwo();
+  turn("a");
+  await quiet(30 * MINUTE - 1);
+  queued.add("any");
+  await quiet(1);
+  const { tempId } = delivered[0]!.message;
+  queued.add(tempId!);
+  await quiet(30 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  queued.clear();
+  await quiet(12 * MINUTE);
+  expect(delivered).toHaveLength(2);
+});
+
+it("goes by the wait of what is still waiting", async () => {
+  await bossOfTwo();
+  ask("a", "make");
+  await quiet(5 * MINUTE);
+  turn("b");
+  activity("a", "in-turn");
+  expect(delivered[0]!.wanted()).toBe(false);
+  await quiet(30 * MINUTE - 1);
+  expect(delivered).toHaveLength(1);
+  settings = { enabled: true, newsAfterMinutes: 60 };
+  bosses.settingsChanged();
+  await quiet(30 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  await quiet(1);
+  expect(delivered).toHaveLength(2);
+});
+
+it("sends nothing for or to an archived session, one marked done, or once stopped", async () => {
+  await bossOfTwo();
+  const archive = async (sessionId: string, archived: boolean) => {
+    await metadata.updateMetadata(sessionId, { archived });
+    bosses.observe({
+      type: "session-metadata-changed",
+      sessionId,
+      archived,
+      timestamp: "",
+    });
+  };
+  turn("a");
+  await archive("a", true);
+  await quiet(60 * MINUTE);
+  expect(delivered).toEqual([]);
+  turn("b");
+  await archive("boss", true);
+  expect(vi.getTimerCount()).toBe(0);
+  await archive("boss", false);
+  await metadata.updateMetadata("boss", {
+    automationPausedUntilUserTurn: true,
+  });
+  await quiet(60 * MINUTE);
+  expect(delivered).toEqual([]);
+  expect(send("boss", "next")).toContain("ended a turn");
+  await metadata.updateMetadata("boss", {
+    automationPausedUntilUserTurn: false,
+  });
+  turn("b");
+  bosses.dispose();
+  turn("b");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("sends a lost removal again after the same rest", async () => {
+  await bossOfTwo();
+  await bosses.end("a");
+  await quiet(30 * MINUTE);
+  const { message } = delivered[0]!;
+  lose("boss", prepare("boss", message.text, message));
+  await quiet(10 * MINUTE);
+  expect(readWake(1).note).toContain("session a");
+});
+
+it("resumes news after a restart without anybody looking, less what the boss read", async () => {
+  await bossOfTwo();
+  turn("a");
+  turn("b");
+  prepare("boss", "lost with the server");
+  const now = Date.now();
+  vi.clearAllTimers();
+  vi.setSystemTime(now);
+  bosses = connect();
+  bosses.resumeSoon();
+  bosses.looked("boss", "a");
+  await quiet(31 * MINUTE);
+  const { note } = readWake();
+  expect(note).toContain("session b");
+  expect(note).not.toContain("session a");
+});
+
 it("tells the boss once when how it reaches sessions has changed", async () => {
   reach = "launched-before";
   await bosses.makeBoss("boss");
@@ -844,7 +967,7 @@ it("tells the boss once when how it reaches sessions has changed", async () => {
 });
 
 it("starts a boss again whose start a stopped server lost unread", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   await bosses.makeBoss("boss");
   prepare("boss", delivered[0]!.message.text);
   await bosses.addMember("a", project);

@@ -80,7 +80,6 @@ const describePrincipal = (principal: ApiPrincipal) =>
       ? { kind: principal.kind, serverId: principal.serverId }
       : { kind: principal.kind };
 
-/** Refuses a limited user; an operator or a granted peer may continue. */
 /** Reads that show a caller how a session's latest turn ended. */
 const SESSION_READS: ReadonlySet<Operation> = new Set([
   "session",
@@ -91,6 +90,7 @@ const SESSION_READS: ReadonlySet<Operation> = new Set([
   "requests",
 ]);
 
+/** Refuses a limited user; an operator or a granted peer may continue. */
 function assertOperator(caller: ApiPrincipal, message: string) {
   if (caller.kind === "limited")
     throw new CoreApiError("forbidden", message, 403);
@@ -999,6 +999,8 @@ export class CoreApi {
         ...input,
         query: undefined,
         http: undefined,
+        // The caller is not shown this read, so it does not count as its own.
+        launch: undefined,
       }),
     );
     if (

@@ -186,7 +186,22 @@ export function createProjectBossService(
         .supervisor()
         .getProcessForSession(sessionId)
         ?.getPendingInputRequest(),
+    busy(sessionId) {
+      const process = deps.supervisor().getProcessForSession(sessionId);
+      return (
+        !!process &&
+        !process.isTerminated &&
+        (process.state.type !== "idle" ||
+          process.getDeferredQueueSummary().length > 0)
+      );
+    },
     deliver,
+    queued: (sessionId, tempId) =>
+      !!deps
+        .supervisor()
+        .getProcessForSession(sessionId)
+        ?.getDeferredQueueSummary()
+        .some((entry) => entry.tempId === tempId),
     cancel(sessionId, tempId) {
       // Not from the provider's queue, where it may be joined to user input.
       deps
@@ -200,5 +215,6 @@ export function createProjectBossService(
     bosses.observe(event);
     if (event.type === "session-created") void bosses.recordCreated();
   });
+  bosses.resumeSoon();
   return bosses;
 }

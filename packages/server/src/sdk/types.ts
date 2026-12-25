@@ -126,7 +126,11 @@ export interface UserMessage {
   queuedCompact?: { command: "compact"; argument: string };
   text: string;
   /** YA-internal automatic-turn source; never treated as fresh user intent. */
-  automaticSource?: "project-queue" | "wake" | "instruction-restoration";
+  automaticSource?:
+    | "project-queue"
+    | "wake"
+    | "instruction-restoration"
+    | "project-boss";
   /** YA-internal guard so deferred/recovered delivery is not re-accepted. */
   recapResumeHandled?: true;
   images?: string[]; // base64 or file paths

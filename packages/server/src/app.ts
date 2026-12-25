@@ -666,6 +666,7 @@ export function createApp(options: AppOptions): AppResult {
     pushNotifier?.dispose();
     inactivityPushNotifier?.dispose();
     safeRestartService?.dispose();
+    projectBosses?.dispose();
     // Fence automation before provider shutdown; reader disposal joins work
     // already admitted before closing its metadata/catalog dependencies.
     void supervisor.stopBackgroundTasks();

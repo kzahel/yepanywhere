@@ -120,9 +120,7 @@ receipt says was used.
   addition (`JOINED_QUIET_MS`) it sends the boss one short message that carries
   the note on all of them. A working boss gets it when its turn ends, and an
   ended one is resumed. If the user writes first, that message carries the note
-  and YA's own is dropped. An addition made while YA's message is still queued
-  starts the wait again. A wait cut off by a server restart starts over when a
-  client next reads the roster. If YA's message is cancelled or cannot be
+  and YA's own is dropped. A wait cut off by a server restart starts over. If YA's message is cancelled or cannot be
   delivered, the note goes with the next one.
 - **News of its sessions reaches the boss without its watching** (graehl,
   2026-12-25). News is a turn that ended, failed or was stopped, a session the
@@ -134,14 +132,23 @@ receipt says was used.
   - everything else: 30 minutes by default, from the oldest item.
 
   Either one brings everything waiting, because each message costs a turn that
-  rereads the boss's context. It never interrupts a working boss. The
-  transcript shows it as the folded note alone, with no user message.
-- **News is dropped when it is no longer news:** an approval once answered, an
-  ended turn once that session is working again, and either once the boss has
-  read that session through the API itself. Each session has one report, its
-  latest. A turn that starts again within 5 seconds was not an end.
-- If YA's own message is lost or refused, it waits 10 minutes before trying
-  again. Reports are stored; a wait for an approval starts over with the server.
+  rereads the boss's context. "At once" is 5 seconds, so that what happens
+  together goes together. The transcript shows the message as the folded note
+  alone, with no user message.
+- **YA's own message waits for the boss to be at rest.** It is not queued behind
+  a working boss, so a message the user has queued is read first and brings the
+  news. It is an automatic turn, not a word from the user: it does not end a
+  pause that lasts until the user writes, and a boss the user killed or marked
+  done gets its news only with the user's next message. Additions, which the
+  user makes, are still told.
+- **News is dropped when it is no longer news:** an approval once answered, and
+  either kind once the boss has read that session through the API and got an
+  answer. Each session has one report, its latest, due from its first ending the
+  boss has not heard of, so a session that keeps starting turns does not put the
+  news off. A turn that starts again within 5 seconds was not an end.
+- If YA's own message is lost, refused or taken out of the queue, it waits 10
+  minutes before trying again. Reports are stored, and a restarted server takes
+  them up after 30 seconds; a wait for an approval starts over with the server.
   YA sees only the sessions this server runs, so a member running in a terminal
   or on another host brings no news.
 - Making a session boss from its menu sends that session a short message right
