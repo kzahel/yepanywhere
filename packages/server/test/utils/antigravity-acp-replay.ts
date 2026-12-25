@@ -5,7 +5,7 @@ import type {
 } from "../../src/sdk/providers/antigravity-runtime.js";
 import { AntigravityTranscript } from "../../src/sdk/providers/antigravity-transcript.js";
 import type { SDKMessage } from "../../src/sdk/types.js";
-import { normalizeAntigravityToolCall } from "../../src/sessions/antigravity-log-projection.js";
+import { normalizeAntigravityToolCall } from "../../src/sessions/antigravity-tool-calls.js";
 
 /**
  * The test oracle for the brain-log projection: ACP `session/load` replay of

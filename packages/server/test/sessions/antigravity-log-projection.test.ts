@@ -8,12 +8,12 @@ import {
   AntigravityLogProjection,
   antigravityUnreadableRecord,
   antigravityLogLines,
-  normalizeAntigravityLogToolCall,
   parseAntigravityLogHead,
   parseAntigravityLogRecord,
   projectAntigravityLog,
   type AntigravityLogRecord,
 } from "../../src/sessions/antigravity-log-projection.js";
+import { normalizeAntigravityLogToolCall } from "../../src/sessions/antigravity-tool-calls.js";
 import type { Message } from "../../src/supervisor/types.js";
 import { agyClippedContent } from "../utils/antigravity-clipped-prompt.js";
 import { writeAntigravityScaleConversation } from "../utils/antigravity-scale-log.js";

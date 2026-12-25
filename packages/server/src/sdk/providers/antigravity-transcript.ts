@@ -11,7 +11,7 @@ import {
   normalizeAntigravityCommandResult,
   normalizeAntigravityToolCall,
   unwrapAntigravityToolOutput,
-} from "../../sessions/antigravity-log-projection.js";
+} from "../../sessions/antigravity-tool-calls.js";
 import {
   type AntigravitySubagentCall,
   formatSpawnAgentResult,

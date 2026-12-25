@@ -15,8 +15,8 @@ import {
   antigravityResultText,
   antigravityStepMessageId,
   antigravityStepToolId,
-  normalizeAntigravityLogToolCall,
 } from "../sessions/antigravity-log-projection.js";
+import { normalizeAntigravityLogToolCall } from "../sessions/antigravity-tool-calls.js";
 import { parseAntigravityUserRequest } from "../sessions/antigravity-user-request.js";
 import { piMessageId } from "../sessions/pi-transcript.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
