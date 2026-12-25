@@ -30,6 +30,8 @@ export interface NestedSidebarSessionSections<T> {
 
 /** The group holding the projects' boss sessions. */
 export const BOSS_SECTION_KEY = "boss:";
+/** Then a boss's id: the group shown inside that boss's row. */
+export const BOSS_MEMBERS_PREFIX = "under-boss:";
 
 const EMPTY_CHILDREN_MAP: ReadonlyMap<string, readonly never[]> = new Map();
 const EMPTY_PARENT_MAP: ReadonlyMap<string, string> = new Map();
@@ -54,6 +56,7 @@ function sessionCollectionRecordsToSidebarSessionItems(
 
 export interface OrderedSidebarRecords {
   bosses: readonly SessionCollectionRecord[];
+  bossMembers: readonly SidebarSessionGroup<SessionCollectionRecord>[];
   starred: readonly SessionCollectionRecord[];
   categories: readonly SidebarSessionGroup<SessionCollectionRecord>[];
   recent: readonly SessionCollectionRecord[];
@@ -93,6 +96,7 @@ export function buildSidebarSessionSections(
       sessionCollectionRecordsToSidebarSessionItems(rows, inboxRowDetails);
   }
   for (const [prefix, groups] of [
+    [BOSS_MEMBERS_PREFIX, ordered.bossMembers],
     [prefixes.creator, ordered.creators],
     [prefixes.apiClient, ordered.apiClients],
   ] as const) {
@@ -248,8 +252,10 @@ export function readProviderChildRouteFromPathname(
  *
  * Rules (strict 1-level nesting cap, O(N) iterative, cycle-safe):
  * - When `enabled` is false, all section lists are returned untouched.
- * - Starred and boss sessions always stay top-level in their own section (never
- *   hidden or nested), and may still act as visible parents for other children.
+ * - Starred and boss sessions, and those listed under a boss, always stay in
+ *   their own section (never hidden or nested here). All but a boss may still
+ *   act as visible parents: what a boss holds is its roster, so a session taken
+ *   off it does not return as something the boss created.
  * - A non-starred session whose `createdBySessionId` is absent, reflexive, or
  *   not present in any visible sidebar section stays top-level.
  * - Any cycle in `createdBySessionId` pointers (`A -> B -> A`, etc.) forces
@@ -286,10 +292,23 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
 
   register(sections.starred, true);
   for (const [key, list] of Object.entries(sections.groupSessionLists)) {
-    register(list, key === BOSS_SECTION_KEY);
+    register(
+      list,
+      key === BOSS_SECTION_KEY || key.startsWith(BOSS_MEMBERS_PREFIX),
+    );
   }
   register(sections.recent);
   register(sections.older);
+
+  const bossIds = new Set(
+    sections.groupSessionLists[BOSS_SECTION_KEY]?.map(({ id }) => id),
+  );
+  const visibleCreator = (id: string): string | undefined => {
+    const creator = sessionsById.get(id)?.createdBySessionId;
+    return creator && !bossIds.has(creator) && sessionsById.has(creator)
+      ? creator
+      : undefined;
+  };
 
   // `null` = confirmed top-level; `string` = top-level ancestor id to nest under.
   const resolvedParent = new Map<string, string | null>();
@@ -315,9 +334,8 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
       rawIndex.set(node, rawPath.length);
       rawPath.push(node);
       cycleVisitState.set(node, "visiting");
-      const next: string | undefined =
-        sessionsById.get(node)?.createdBySessionId;
-      node = next && next !== node && sessionsById.has(next) ? next : undefined;
+      const next = visibleCreator(node);
+      node = next !== node ? next : undefined;
     }
     for (const visited of rawPath) {
       cycleVisitState.set(visited, "done");
@@ -361,16 +379,8 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
         break;
       }
 
-      const session = sessionsById.get(current);
-      const creatorId = session?.createdBySessionId;
-      const isDirectTopLevel =
-        !session ||
-        fixedIds.has(current) ||
-        !creatorId ||
-        creatorId === current ||
-        !sessionsById.has(creatorId);
-
-      if (isDirectTopLevel) {
+      const creatorId = visibleCreator(current);
+      if (fixedIds.has(current) || !creatorId || creatorId === current) {
         resolvedParent.set(current, null);
         for (const nodeId of path) {
           resolvedParent.set(nodeId, current);

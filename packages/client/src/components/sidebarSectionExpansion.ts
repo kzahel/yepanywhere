@@ -1,4 +1,5 @@
 import { UI_KEYS } from "../lib/storageKeys";
+import { BOSS_MEMBERS_PREFIX } from "./sidebarCreatedSessionNesting";
 
 const DEFAULT_SECTION_EXPANSION = {
   projectQueue: true,
@@ -13,7 +14,7 @@ export type SidebarSectionKey = keyof typeof DEFAULT_SECTION_EXPANSION;
 export type SidebarSectionExpansion = Record<SidebarSectionKey, boolean> & {
   /**
    * Named sections the reader toggled away from their default: closed for
-   * `category:…` and `user:…`, opened for `api:…`. The stored name predates
+   * `category:…` and `user:…`, opened for `api:…` and `under-boss:…`. The stored name predates
    * API-client sections.
    */
   collapsedGroups?: readonly string[];
@@ -28,7 +29,10 @@ export function isSidebarGroupExpanded(
   key: string,
 ): boolean {
   const toggled = expansion.collapsedGroups?.includes(key) ?? false;
-  return key.startsWith(API_CLIENT_SECTION_PREFIX) ? toggled : !toggled;
+  const startsClosed =
+    key.startsWith(API_CLIENT_SECTION_PREFIX) ||
+    key.startsWith(BOSS_MEMBERS_PREFIX);
+  return startsClosed ? toggled : !toggled;
 }
 
 function getLocalStorage(): Storage | null {

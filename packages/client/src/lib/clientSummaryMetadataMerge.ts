@@ -185,7 +185,7 @@ export function withMetadataFields(
     isArchived?: boolean;
     isStarred?: boolean;
     sidebarCategory?: string | null;
-    isProjectBoss?: boolean;
+    projectBossRole?: "boss" | "member" | null;
     createdByUser?: string;
     apiClient?: string;
     autoResumeDisabled?: boolean;
@@ -230,10 +230,10 @@ export function withMetadataFields(
       ? { isStarred: fields.isStarred }
       : {}),
     // Recorded only once it matters, so ordinary rows stay as they were.
-    ...(fields.isProjectBoss !== undefined &&
+    ...(fields.projectBossRole !== undefined &&
     isFresh &&
-    fields.isProjectBoss !== Boolean(record.isProjectBoss)
-      ? { isProjectBoss: fields.isProjectBoss || undefined }
+    fields.projectBossRole !== (record.projectBossRole ?? null)
+      ? { projectBossRole: fields.projectBossRole ?? undefined }
       : {}),
     ...(fields.sidebarCategory === null
       ? isFresh

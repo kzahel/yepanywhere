@@ -535,3 +535,11 @@
     transition: opacity 0.15s ease;
   }
 }
+
+/* The rows a boss session holds. Their titles start just past the boss's,
+   which its disclosure chevron has already moved in. */
+.folder {
+  margin: 0;
+  padding: 0 0 0 1.75rem;
+  list-style: none;
+}

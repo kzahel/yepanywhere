@@ -1,3 +1,4 @@
+import { projectBossRowRole } from "../services/sidebar-named-section.js";
 import type { ProjectCardGroup } from "../services/project-card-counts.js";
 import { fromUrlProjectId, assertUrlProjectId } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
@@ -57,7 +58,7 @@ export function mergeCreationGlobalItems(
       createdByUser: stored?.createdByUser,
       apiClient: stored?.apiClient,
       sidebarCategory: stored?.sidebarCategory,
-      isProjectBoss: stored?.projectBoss?.role === "boss" || undefined,
+      projectBossRole: projectBossRowRole(stored?.projectBoss),
       isArchived: stored?.isArchived ?? isSessionAutoArchived(summary, cutoff),
     });
   }

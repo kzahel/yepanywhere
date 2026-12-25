@@ -7,6 +7,7 @@ import type {
   SessionCreationProvenance,
   SessionInboxVisibility,
 } from "@yep-anywhere/shared";
+import type { ProjectBossRowRole } from "./sidebar-named-section.js";
 import type {
   AgentActivity,
   PendingInputType,
@@ -41,8 +42,8 @@ export interface GlobalSessionItem {
   isStarred?: boolean;
   /** User-named sidebar category; absent when the session has none. */
   sidebarCategory?: string;
-  /** Set on a project's boss session. */
-  isProjectBoss?: true;
+  /** A project's boss session, or one the user put under it. */
+  projectBossRole?: ProjectBossRowRole;
   /** Limited user who started the session; absent means the superuser. */
   createdByUser?: string;
   /** API program that created the session (topics/session-boot-instructions.md). */

@@ -62,6 +62,7 @@ export function useSessionChildrenState({
   createdChildren,
   activeNestedSessionId,
   activeProviderChildId,
+  folder,
 }: {
   visibleTitle: string;
   parentActivity?: AgentActivity;
@@ -70,6 +71,11 @@ export function useSessionChildrenState({
   createdChildren: readonly SidebarNestableSession[];
   activeNestedSessionId?: string;
   activeProviderChildId?: string;
+  /**
+   * The created children are the sessions this row holds: they alone are
+   * counted, and the open state is kept outside, where it outlives the row.
+   */
+  folder?: { open: boolean; onOpenChange: (open: boolean) => void };
 }): SessionChildrenSummary {
   const { t } = useI18n();
   const outlineId = useId();
@@ -80,7 +86,9 @@ export function useSessionChildrenState({
       ? `agent:${activeProviderChildId}`
       : null;
 
-  const [userExpanded, setUserExpanded] = useState(false);
+  const [ownExpanded, setOwnExpanded] = useState(false);
+  const userExpanded = folder?.open ?? ownExpanded;
+  const setUserExpanded = folder?.onOpenChange ?? setOwnExpanded;
   const [dismissedActiveKey, setDismissedActiveKey] = useState<string | null>(
     null,
   );
@@ -98,10 +106,11 @@ export function useSessionChildrenState({
       setUserExpanded(true);
       setDismissedActiveKey(null);
     }
-  }, [activeChildKey, expanded]);
+  }, [activeChildKey, expanded, setUserExpanded]);
 
-  const totalCount = createdChildren.length + providerChildren.length;
-  const hasChildren = totalCount > 0;
+  const countedNative = folder ? 0 : providerChildren.length;
+  const totalCount = createdChildren.length + countedNative;
+  const hasChildren = createdChildren.length + providerChildren.length > 0;
 
   let attentionCount = 0;
   let aliveCreatedCount = 0;
@@ -115,52 +124,64 @@ export function useSessionChildrenState({
   }
   const childStatuses = useProviderChildStatuses(providerChildren, childTurn);
   let aliveNativeCount = 0;
-  for (const status of childStatuses.values())
+  for (const status of folder ? [] : childStatuses.values())
     if (status === "running") aliveNativeCount += 1;
   const aliveCount = aliveCreatedCount + aliveNativeCount;
 
   const providerOnly = createdChildren.length === 0;
-  const listLabel = providerOnly
-    ? t(
-        providerChildren.length === 1
-          ? "providerChildrenCountOne"
-          : "providerChildrenCountMany",
-        { count: providerChildren.length },
-      )
-    : t(
-        totalCount === 1
-          ? "sidebarChildrenTotalOne"
-          : "sidebarChildrenTotalMany",
-        {
-          count: totalCount,
-        },
-      );
+  const listLabel = folder
+    ? t("sidebarFolderCount", { count: totalCount })
+    : providerOnly
+      ? t(
+          providerChildren.length === 1
+            ? "providerChildrenCountOne"
+            : "providerChildrenCountMany",
+          { count: providerChildren.length },
+        )
+      : t(
+          totalCount === 1
+            ? "sidebarChildrenTotalOne"
+            : "sidebarChildrenTotalMany",
+          {
+            count: totalCount,
+          },
+        );
 
   const childTitles = [
     ...createdChildren.map((child) => getSessionDisplayTitle(child)),
-    ...providerChildren.map((child) =>
+    ...(folder ? [] : providerChildren).map((child) =>
       providerChildTitle(child, t("providerChildFallback")),
     ),
   ];
   const tooltip = [listLabel, ...childTitles].join("\n");
   const disclosureLabel = t(
-    expanded ? "providerChildrenCollapse" : "providerChildrenExpand",
+    folder
+      ? expanded
+        ? "sidebarFolderCollapse"
+        : "sidebarFolderExpand"
+      : expanded
+        ? "providerChildrenCollapse"
+        : "providerChildrenExpand",
     { title: visibleTitle },
   );
 
   const collapsedAriaLabel =
     attentionCount > 0
       ? t(
-          attentionCount === 1
-            ? "sidebarChildrenAttentionOne"
-            : "sidebarChildrenAttentionMany",
+          folder
+            ? "sidebarFolderAttention"
+            : attentionCount === 1
+              ? "sidebarChildrenAttentionOne"
+              : "sidebarChildrenAttentionMany",
           { count: attentionCount, total: totalCount },
         )
       : aliveCount > 0
         ? t(
-            aliveCount === 1
-              ? "sidebarChildrenActiveOne"
-              : "sidebarChildrenActiveMany",
+            folder
+              ? "sidebarFolderActive"
+              : aliveCount === 1
+                ? "sidebarChildrenActiveOne"
+                : "sidebarChildrenActiveMany",
             { active: aliveCount, total: totalCount },
           )
         : listLabel;
@@ -245,7 +266,7 @@ export function SessionChildrenCollapsedIndicator({
 }
 
 interface SessionChildrenOutlineProps {
-  id: string;
+  id?: string;
   basePath: string;
   projectId: string;
   sessionId: string;

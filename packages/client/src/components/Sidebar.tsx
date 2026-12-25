@@ -64,6 +64,7 @@ import {
 } from "./sidebarSectionExpansion";
 import { getSessionDisplayTitle } from "../utils";
 import {
+  BOSS_MEMBERS_PREFIX,
   BOSS_SECTION_KEY,
   buildSidebarSessionSections,
   getEffectiveSidebarActivity,
@@ -215,13 +216,20 @@ export function Sidebar({
     categorizedSessionRecords,
   } = useSidebarSessionRecords();
 
-  const { bosses } = useProjectBosses();
-  // Keyed by the ids: a change to who is under a boss reorders nothing here.
-  const bossIds = bosses.map(({ sessionId }) => sessionId).join(" ");
-  const bossSessionIds = useMemo(
-    () => new Set(bossIds ? bossIds.split(" ") : []),
-    [bossIds],
-  );
+  const { bosses, members: bossMembers } = useProjectBosses();
+  const bossOf = useMemo(() => {
+    const bossByProject = new Map(
+      bosses.map(({ projectId, sessionId }) => [projectId, sessionId]),
+    );
+    const result = new Map(
+      bosses.map(({ sessionId }) => [sessionId, sessionId]),
+    );
+    for (const { projectId, sessionId } of bossMembers) {
+      const boss = bossByProject.get(projectId);
+      if (boss) result.set(sessionId, boss);
+    }
+    return result;
+  }, [bosses, bossMembers]);
 
   // A limited user sees only their own sessions; grouping them under their
   // own name would just rename Last 24 Hours.
@@ -230,11 +238,11 @@ export function Sidebar({
     starredSessionRecords,
     sidebarCategoriesSupported ? categorizedSessionRecords : EMPTY_RECORDS,
     sidebarCategoriesSupported && !isLimitedUser,
-    bossSessionIds,
+    bossOf,
   );
 
   // A boss is listed however far back its row is.
-  const bossRowMissing = orderedSessions.bosses.length < bossSessionIds.size;
+  const bossRowMissing = orderedSessions.bosses.length < bosses.length;
   // biome-ignore lint/correctness/useExhaustiveDependencies: New records without the row ask for the page after them.
   useEffect(() => {
     if (bossRowMissing && hasMoreCategorizedSessions)
@@ -833,14 +841,21 @@ export function Sidebar({
   // hover card.
   const renderCompactSession = (session: SidebarNestableSession) => {
     const hasProjectQueue = projectQueuedSessionIds.has(session.id);
-    const createdChildren = nestedSections.createdChildrenByParentId.get(
-      session.id,
+    const folderKey = BOSS_MEMBERS_PREFIX + session.id;
+    const members = displayedByKey[folderKey];
+    const createdChildren =
+      members ?? nestedSections.createdChildrenByParentId.get(session.id);
+    // Open in the folder, or nested under a session that is.
+    const activeMember = members?.find(
+      ({ id }) => id === effectiveCurrentSessionId,
     );
     const activeNestedSessionId =
-      currentSessionId &&
+      activeMember?.id ??
+      (currentSessionId &&
       nestedSections.parentIdByChildId.get(currentSessionId) === session.id
         ? currentSessionId
-        : undefined;
+        : undefined);
+    const folderOpen = isSidebarGroupExpanded(sectionExpansion, folderKey);
     const activeProviderChildId =
       currentProviderChild?.sessionId === session.id
         ? currentProviderChild.agentId
@@ -865,6 +880,15 @@ export function Sidebar({
         parentSessionKind={session.parentSessionKind}
         {...listedChildren(session)}
         createdChildren={createdChildren}
+        folder={
+          members && {
+            open: folderOpen,
+            onOpenChange: (open) => {
+              if (open !== folderOpen) toggleSidebarGroupExpanded(folderKey);
+            },
+            renderRows: () => members.map(renderCompactSession),
+          }
+        }
         activeNestedSessionId={activeNestedSessionId}
         activeProviderChildId={activeProviderChildId}
         status={session.ownership}

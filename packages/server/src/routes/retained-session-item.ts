@@ -1,3 +1,4 @@
+import { projectBossRowRole } from "../services/sidebar-named-section.js";
 import { truncateSessionTitle } from "@yep-anywhere/shared";
 import type { ProjectedCatalogRow } from "../sessions/catalog-identity.js";
 import {
@@ -72,7 +73,7 @@ export function retainedNativeItem(
     isArchived,
     isStarred: metadata?.isStarred ?? false,
     sidebarCategory: metadata?.sidebarCategory,
-    isProjectBoss: metadata?.projectBoss?.role === "boss" || undefined,
+    projectBossRole: projectBossRowRole(metadata?.projectBoss),
     createdByUser: metadata?.createdByUser,
     apiClient: metadata?.apiClient,
     customTitle: metadata?.customTitle,

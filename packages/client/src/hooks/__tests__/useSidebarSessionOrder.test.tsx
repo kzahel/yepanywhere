@@ -230,21 +230,39 @@ describe("sidebar named sections", () => {
     expect(ungrouped.older.map(({ id }) => id)).toEqual(["bob-old"]);
   });
 
-  it("files a boss above Starred, and only there", () => {
+  it("files a boss above Starred, with its unstarred sessions inside", () => {
     const rows: SessionCollectionRecord[] = [
       { id: "boss", isStarred: true, sidebarCategory: "Work", observedAt: 0 },
       { id: "worker", isStarred: true, observedAt: 0 },
+      { id: "filed", sidebarCategory: "Work", observedAt: 0 },
+      // Its boss is archived, so nothing shows it.
+      { id: "left", sidebarCategory: "Work", observedAt: 0 },
     ];
+    const starred = rows.filter(({ isStarred }) => isStarred);
+    // Added long ago, so only the categorized feed has it.
+    const old: SessionCollectionRecord = {
+      id: "old-member",
+      projectBossRole: "member",
+      observedAt: 0,
+    };
     // This boss is older than every loaded page of sessions.
     const distant = { id: "old-boss", sidebarCategory: "Work", observedAt: 0 };
     const archived = { id: "gone", isArchived: true, observedAt: 0 };
     const { result } = renderHook(() =>
       useSidebarSessionOrder(
         rows,
-        rows,
-        [distant, archived],
+        starred,
+        [distant, archived, old],
         false,
-        new Set(["boss", "old-boss", "gone"]),
+        new Map([
+          ["boss", "boss"],
+          ["old-boss", "old-boss"],
+          ["gone", "gone"],
+          ["worker", "boss"],
+          ["filed", "boss"],
+          ["old-member", "boss"],
+          ["left", "gone"],
+        ]),
       ),
     );
     expect(result.current.bosses.map((row) => row.id)).toEqual([
@@ -252,7 +270,15 @@ describe("sidebar named sections", () => {
       "old-boss",
     ]);
     expect(result.current.starred.map((row) => row.id)).toEqual(["worker"]);
-    expect(result.current.categories).toEqual([]);
+    expect(
+      result.current.bossMembers.map(({ name, rows }) => [
+        name,
+        rows.map(({ id }) => id),
+      ]),
+    ).toEqual([["boss", ["filed", "old-member"]]]);
+    expect(
+      result.current.categories.flatMap(({ rows }) => rows.map(({ id }) => id)),
+    ).toEqual(["left"]);
   });
 });
 
@@ -273,12 +299,12 @@ it("keeps a boss from the categorized feed, however old it is", () => {
         updatedAt: old,
         provider: "claude",
         messageCount: 1,
-        isProjectBoss: true,
+        projectBossRole: "boss",
       } as never,
     ],
     hasMore: false,
   });
-  const bossIds = new Set(["old-boss"]);
+  const bossIds = new Map([["old-boss", "old-boss"]]);
   const { result } = renderHook(() =>
     useSidebarSessionOrder(
       [],

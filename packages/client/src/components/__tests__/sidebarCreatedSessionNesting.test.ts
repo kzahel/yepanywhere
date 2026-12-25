@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOSS_MEMBERS_PREFIX,
   BOSS_SECTION_KEY,
   compareNestedCreatedSessions,
   nestCreatedSidebarSessions,
@@ -42,23 +43,31 @@ describe("nestCreatedSidebarSessions", () => {
     expect(result.parentIdByChildId.size).toBe(0);
   });
 
-  it("keeps a boss at the top level with its created sessions under it", () => {
+  it("leaves what a boss holds to its roster", () => {
     const boss = makeSession("boss", { createdBySessionId: "starter" });
+    const worker = makeSession("worker", { createdBySessionId: "boss" });
     const result = nestCreatedSidebarSessions(
       {
         starred: [],
         recent: [
           makeSession("starter"),
-          makeSession("worker", { createdBySessionId: "boss" }),
+          makeSession("taken-off", { createdBySessionId: "boss" }),
+          makeSession("helper", { createdBySessionId: "worker" }),
         ],
         older: [],
-        groupSessionLists: { [BOSS_SECTION_KEY]: [boss] },
+        groupSessionLists: {
+          [BOSS_SECTION_KEY]: [boss],
+          [`${BOSS_MEMBERS_PREFIX}boss`]: [worker],
+        },
       },
       true,
     );
     expect(result.groupSessionLists[BOSS_SECTION_KEY]).toEqual([boss]);
-    expect(result.recent.map(({ id }) => id)).toEqual(["starter"]);
-    expect(result.parentIdByChildId.get("worker")).toBe("boss");
+    expect(result.groupSessionLists[`${BOSS_MEMBERS_PREFIX}boss`]).toEqual([
+      worker,
+    ]);
+    expect(result.recent.map(({ id }) => id)).toEqual(["starter", "taken-off"]);
+    expect([...result.parentIdByChildId]).toEqual([["helper", "worker"]]);
   });
 
   it("nests non-starred children under visible creators across sections and omits them from top-level", () => {

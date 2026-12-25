@@ -39,13 +39,13 @@ duplicate-hiding protection without being pinned above other rows.
 The session list shows, top to bottom: **Boss sessions**, **Starred**, manual
 categories, **Last 24 Hours**, one section per limited user, and **Older**. Each
 session appears once, in the first section that claims it: Boss sessions (only
-while a project has a [boss](project-boss.md)), Starred, then its manual
-category, then (for the superuser) the limited user who started it, then Last
-24 Hours or Older by the chronology above. A starred session therefore stays
-in Starred even when filed under a category, and a starred boss stays in Boss
-sessions. Empty sections are not shown.
+while a project has a [boss](project-boss.md)), Starred, then the row of the
+boss it is under, then its manual category, then (for the superuser) the limited
+user who started it, then Last 24 Hours or Older by the chronology above. A
+starred session therefore stays in Starred even when filed under a category, and
+a starred boss stays in Boss sessions. Empty sections are not shown.
 Rows are never indented under a header, so every section keeps the same left
-edge.
+edge. The sessions in a boss's row are the exception.
 
 Clicking a section's name opens or closes it. A chevron after the name points
 down while open and right while closed; a closed section shows its row count

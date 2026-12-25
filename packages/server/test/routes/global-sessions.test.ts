@@ -1416,7 +1416,16 @@ describe("Global Sessions Routes", () => {
         createSession("loose", "proj1", minutesAgo(6)),
         createSession("limited", "proj1", minutesAgo(7)),
         createSession("harness", "proj1", minutesAgo(8)),
+        createSession("under-boss", "proj1", minutesAgo(9)),
+        createSession("taken-off", "proj1", minutesAgo(10)),
       ]);
+      const projectId = project.id;
+      metadataMap.set("under-boss", {
+        projectBoss: { role: "member", projectId },
+      });
+      metadataMap.set("taken-off", {
+        projectBoss: { role: "removed", projectId },
+      });
       metadataMap.set("filed", {
         sidebarCategory: "Paper",
         createdByUser: "archer",
@@ -1439,6 +1448,7 @@ describe("Global Sessions Routes", () => {
         "filed",
         "limited",
         "harness",
+        "under-boss",
       ]);
     });
   });

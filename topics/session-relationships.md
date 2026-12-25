@@ -614,6 +614,9 @@ When enabled:
   Older).
 - Starred sessions remain visible in Starred and are never hidden, while still
   accepting non-starred children created from them.
+- A project's boss never takes children this way. What its row holds is
+  [its roster](project-boss.md#where-the-user-does-it), with or without this
+  setting.
 - Reflexive edges (`id === createdBySessionId`), missing parents, and cycles
   never hide sessions: every cycle participant stays top-level, and deeper
   acyclic chains flatten to one level beneath their visible top-level ancestor.

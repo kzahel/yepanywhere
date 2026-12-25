@@ -178,11 +178,11 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
 
     // What is typed while an earlier save is on its way stays typed.
     let answer!: () => void;
-    const held = new Promise<void>((done) => {
+    const settingsHeld = new Promise<void>((done) => {
       answer = done;
     });
     await page.route("**/api/settings", async (route) => {
-      if (route.request().method() === "PUT") await held;
+      if (route.request().method() === "PUT") await settingsHeld;
       await route.continue();
     });
     const joined = page.getByLabel("When you add sessions");
@@ -267,6 +267,33 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
       page.getByRole("menuitemcheckbox", { name: QUERY }),
     ).toHaveAttribute("aria-checked", "true");
     await capture(page, "add");
+    await page.keyboard.press("Escape");
+
+    // The boss row holds what is under it; a starred session stays put.
+    const recent = sidebar.getByRole("button", { name: /: Last 24 Hours$/ });
+    await expect(recent).toHaveCount(0);
+    await expect(sidebar.getByText(LOGIN)).toHaveCount(0);
+    const drawer = async () => {
+      const open = page.getByRole("button", { name: "Open sidebar" });
+      if (await open.isVisible()) await open.click();
+      await expect(bossRow).toBeVisible();
+    };
+    await capture(page, "folder-closed", drawer);
+    // Resizing leaves the phone drawer mounted.
+    await page.reload();
+    await bossRow.getByRole("button", { name: /^Show the sessions/ }).click();
+    const held = (title: string) =>
+      sidebar.locator("[data-session-list-item]").filter({ hasText: title });
+    for (const title of [LOGIN, QUERY, NOTES])
+      await expect(held(title)).toHaveCount(1);
+    await capture(page, "folder", drawer);
+    await page.reload();
+    await expect(held(QUERY)).toHaveCount(1);
+    await held(QUERY).hover();
+    await held(QUERY).getByRole("button", { name: "Session options" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Remove from boss" }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
 
     // Joining says nothing until the user writes.

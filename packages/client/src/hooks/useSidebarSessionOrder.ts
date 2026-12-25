@@ -3,7 +3,7 @@ import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 import { getSessionInteractionStore } from "../lib/sessionInteractionOrder";
 
-const NO_BOSSES: ReadonlySet<string> = new Set();
+const NO_BOSSES: ReadonlyMap<string, string> = new Map();
 
 /** One named sidebar section: a user-made category, an API client or a limited user. */
 export interface SidebarSessionGroup<T> {
@@ -21,7 +21,7 @@ function compareGroupNames(a: string, b: string): number {
  * Sidebar chronology belongs to the user, independently of agent liveness.
  *
  * Sessions file under exactly one section, first match wins: Bosses, then
- * Starred, then their sidebar category, then the API client that created them, then (when
+ * Starred, then the listed boss they are under, then their sidebar category, then the API client that created them, then (when
  * `groupByCreator`) the limited user who started them, then Last 24 Hours or
  * Older.
  */
@@ -30,7 +30,8 @@ export function useSidebarSessionOrder(
   starred: readonly SessionCollectionRecord[],
   categorized: readonly SessionCollectionRecord[] = [],
   groupByCreator = false,
-  bossSessionIds: ReadonlySet<string> = NO_BOSSES,
+  /** Each boss, and each session under one, to that boss. */
+  bossOf: ReadonlyMap<string, string> = NO_BOSSES,
 ) {
   const sourceKey = useClientSummarySourceKey();
   const store = getSessionInteractionStore(sourceKey);
@@ -72,7 +73,8 @@ export function useSidebarSessionOrder(
     const apiClients = new Map<string, SessionCollectionRecord[]>();
     const creators = new Map<string, SessionCollectionRecord[]>();
     const ordinary: SessionCollectionRecord[] = [];
-    const isBoss = ({ id }: SessionCollectionRecord) => bossSessionIds.has(id);
+    const isBoss = ({ id }: SessionCollectionRecord) => bossOf.get(id) === id;
+    const members = new Map<string, SessionCollectionRecord[]>();
     const bosses = new Map(
       [...merged.values(), ...starred]
         .filter((record) => isBoss(record) && !record.isArchived)
@@ -81,6 +83,11 @@ export function useSidebarSessionOrder(
     for (const record of merged.values()) {
       if (isBoss(record)) continue;
       if (record.isStarred || record.isArchived) continue;
+      const boss = bossOf.get(record.id);
+      if (boss && bosses.has(boss)) {
+        members.set(boss, [...(members.get(boss) ?? []), record]);
+        continue;
+      }
       const group = record.sidebarCategory
         ? categories
         : record.apiClient
@@ -102,6 +109,7 @@ export function useSidebarSessionOrder(
         .map((name) => ({ name, rows: order(byName.get(name) ?? []) }));
     return {
       bosses: order([...bosses.values()]),
+      bossMembers: groups(members),
       starred: order(starred.filter((record) => !isBoss(record))),
       categories: groups(categories),
       recent: order(ordinary.filter((record) => time(record) >= cutoff)),
@@ -109,5 +117,5 @@ export function useSidebarSessionOrder(
       creators: groups(creators),
       older: order(ordinary.filter((record) => time(record) < cutoff)),
     };
-  }, [raw, records, starred, categorized, groupByCreator, bossSessionIds]);
+  }, [raw, records, starred, categorized, groupByCreator, bossOf]);
 }

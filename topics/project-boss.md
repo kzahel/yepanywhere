@@ -89,7 +89,20 @@ reported its commands; a session's first message goes out before that, so there
   session…**, a list of the project's latest sessions to tick.
 - **An added session** shows **Boss:** in its header, with a link and Remove.
 - **The sidebar** has a collapsible **Boss sessions** section above Starred. A
-  boss is listed there only, however old it is.
+  boss is listed there only, however old it is. Its row is a folder: it opens to
+  the sessions under it, which are listed there instead of in their usual
+  sections, as ordinary rows with their own menus and badges. The rows keep the
+  sidebar's [chronology](sidebar-session-ordering.md). A folder starts closed,
+  showing how many sessions it holds, or that some are working or need the user;
+  this browser remembers which are open. Opening a session inside opens it.
+  - A starred session stays in Starred.
+  - A session that leaves the boss, or whose boss ends or is archived, returns to
+    its usual section.
+  - Sessions the user added are found however old they are. One that the boss
+    created shows in the folder once the sidebar has loaded its row; the rail
+    lists all of them.
+  - The all-hosts Recent list is not divided into sections, so it still shows
+    every recent session.
 
 ## Implementation map
 

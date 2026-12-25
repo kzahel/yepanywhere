@@ -38,8 +38,8 @@ export interface GlobalSessionItem
   isStarred?: boolean;
   /** User-named sidebar category; absent when the session has none. */
   sidebarCategory?: string;
-  /** This session is its project's boss (topics/project-boss.md). */
-  isProjectBoss?: boolean;
+  /** Its project's boss, or put under it (topics/project-boss.md). */
+  projectBossRole?: "boss" | "member";
   /** Limited user who started the session; absent means the superuser. */
   createdByUser?: string;
   /** API program that created the session; it lists under its own section. */

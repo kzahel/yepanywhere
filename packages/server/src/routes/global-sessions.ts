@@ -3,7 +3,10 @@ import {
   type SidebarSessionLimits,
 } from "@yep-anywhere/shared/sidebar-snapshot";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
-import { isNamedSidebarSession } from "../services/sidebar-named-section.js";
+import {
+  isNamedSidebarSession,
+  projectBossRowRole,
+} from "../services/sidebar-named-section.js";
 import { mergeCreationGlobalItems } from "./creation-session-collections.js";
 import { creationCollectionRows } from "../sessions/session-creation-view.js";
 /**
@@ -182,7 +185,7 @@ function matchesGlobalSessionQuery(
     | "isArchived"
     | "isStarred"
     | "sidebarCategory"
-    | "isProjectBoss"
+    | "projectBossRole"
   >,
   query: Pick<
     CollectionRequest,
@@ -783,7 +786,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           isArchived,
           isStarred,
           sidebarCategory: metadata?.sidebarCategory,
-          isProjectBoss: metadata?.projectBoss?.role === "boss" || undefined,
+          projectBossRole: projectBossRowRole(metadata?.projectBoss),
           createdByUser: metadata?.createdByUser,
           apiClient: metadata?.apiClient,
           autoResumeDisabled: metadata?.autoResumeDisabled === true,

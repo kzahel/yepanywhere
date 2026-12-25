@@ -63,6 +63,8 @@ import type { BadgeTone } from "./ui/Badge";
 import { Checkbox } from "./ui/Checkbox";
 import { TextInput } from "./ui/Field";
 
+const NO_CHILDREN: readonly SidebarNestableSession[] = [];
+
 export interface SessionNavigationIntent {
   event: React.MouseEvent<HTMLAnchorElement>;
   href: string;
@@ -135,6 +137,8 @@ export interface SessionListItemProps {
   childTurn?: ProviderChildTurn;
   /** Opt-in v0 created sessions nested one level beneath this creator. */
   createdChildren?: readonly SidebarNestableSession[];
+  /** Shows `createdChildren` as rows of their own, listed after this one. */
+  folder?: SessionListItemFolder;
   /** Currently open nested v0 child id (triggers auto-expand and highlight). */
   activeNestedSessionId?: string;
   /** Currently open native provider child id (triggers auto-expand and highlight). */
@@ -209,6 +213,12 @@ export interface SessionListItemProps {
   publicShareManagementAvailable?: boolean;
   /** @deprecated Use publicShareCreationReady. */
   publicShareControlsVisible?: boolean;
+}
+
+interface SessionListItemFolder {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  renderRows: () => ReactNode;
 }
 
 /**
@@ -881,6 +891,7 @@ function SessionListItemRow({
   providerChildren = [],
   childTurn,
   createdChildren = [],
+  folder,
   activeNestedSessionId,
   activeProviderChildId,
   // Feature toggles
@@ -1007,8 +1018,14 @@ function SessionListItemRow({
     createdChildren,
     activeNestedSessionId,
     activeProviderChildId,
+    folder,
   });
   const showChildren = isCompact && childrenSummary.hasChildren;
+  const outlinedChildren = folder ? NO_CHILDREN : createdChildren;
+  const showOutline =
+    isCompact &&
+    childrenSummary.expanded &&
+    outlinedChildren.length + providerChildren.length > 0;
   const compactTrailingProps = {
     childrenSummary,
     projectName: shownProjectName,
@@ -1146,7 +1163,7 @@ function SessionListItemRow({
     />
   ) : null;
 
-  return (
+  const row = (
     <li
       {...rowAttributes}
       ref={rowRef}
@@ -1308,15 +1325,15 @@ function SessionListItemRow({
         />
       </span>
 
-      {showChildren && childrenSummary.expanded && (
+      {showOutline && (
         <SessionChildrenOutline
-          id={childrenSummary.outlineId}
+          id={folder ? undefined : childrenSummary.outlineId}
           basePath={basePath}
           projectId={projectId}
           sessionId={sessionId}
           providerChildren={providerChildren}
           childStatuses={childrenSummary.childStatuses}
-          createdChildren={createdChildren}
+          createdChildren={outlinedChildren}
           activeNestedSessionId={activeNestedSessionId}
           activeProviderChildId={activeProviderChildId}
           label={childrenSummary.listLabel}
@@ -1356,5 +1373,20 @@ function SessionListItemRow({
         />
       )}
     </li>
+  );
+  // A sibling, so this row's hover and current states stay its own.
+  return folder ? (
+    <>
+      {row}
+      {childrenSummary.hasChildren && childrenSummary.expanded && (
+        <li id={childrenSummary.outlineId}>
+          <ul className={styles.folder} aria-label={childrenSummary.listLabel}>
+            {folder.renderRows()}
+          </ul>
+        </li>
+      )}
+    </>
+  ) : (
+    row
   );
 }
