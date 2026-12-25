@@ -11,11 +11,11 @@ choices and resets shared ones such as Recaps.
 for current settings when the display came from a browser snapshot
 (`displayDefaultsPending`). A tab with no snapshot has no such wait.
 
-To reproduce, delay the `/api/settings?bootstrap=...` response by 700 ms in
-`new-session-option-paths.spec.ts` as it was before
-`routeWithoutNewSessionBundle`. Its first provider pick then saved defaults
-without the seeded Claude entry, and with Recaps `off` instead of
-`side-session`.
+To reproduce, seed `newSessionDefaults` with a Claude entry and Recaps
+`side-session`, delay the `/api/settings?bootstrap=...` response by 700 ms, and
+pick another provider on `/new-session` before it arrives. In a browser spec
+removed 2026-12-25, that pick saved defaults without the seeded Claude entry,
+and with Recaps `off`.
 
 Likely fix: hold the write while settings are loading, then merge the user's
 choices over the loaded defaults. It was not fixed in place because the same

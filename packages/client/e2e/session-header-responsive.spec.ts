@@ -10,6 +10,15 @@ import {
   readCollectionsOverRest,
   routeWithDrain,
 } from "./support/managed-routes.js";
+import {
+  json,
+  liveUpdate,
+  openSessionPage,
+  projectId as harnessProjectId,
+  sessionId as harnessSessionId,
+  streamResponses,
+  typeEachKeyWithin100ms,
+} from "./support/session-page-harness.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test.use({ serviceWorkers: "block", hasTouch: true });
@@ -495,4 +504,53 @@ test("header preserves identity, overflow actions and rename typing during live 
   } finally {
     await mousePage.close();
   }
+});
+
+test.describe("retitle field", () => {
+  // Wide enough that the retitle field stays inline in the header.
+  test.use({ hasTouch: false, viewport: { width: 1600, height: 900 } });
+
+  // The retitle field holds page state, so each key re-renders the page,
+  // unlike the rename editor typed into above.
+  test("keys typed into the retitle field each show within 100 ms during live updates", async ({
+    page,
+    baseURL,
+  }) => {
+    await streamResponses(page);
+    const session = await openSessionPage(page, baseURL, { owner: "self" });
+    const metadataPath = `/sessions/${harnessSessionId}/metadata`;
+    const retitlePath = `/projects/${harnessProjectId}/sessions/${harnessSessionId}/retitle`;
+    // A refused proposal leaves the field editable in retitle mode.
+    await session.answer("POST", retitlePath, (route) =>
+      json(route, 500, { error: "Retitle refused" }),
+    );
+    await session.answer("PUT", metadataPath, (route) =>
+      json(route, 200, { updated: true }),
+    );
+    await session.header
+      .getByRole("button", { name: "Session options" })
+      .click();
+    await page
+      .getByRole("menuitem", {
+        name: "Generate Title (uses tokens)",
+        exact: true,
+      })
+      .click();
+    const field = session.header.locator("input[data-session-title-input]");
+    await expect(field).toBeEditable();
+    await field.fill("");
+    await typeEachKeyWithin100ms(field, "parser notes", (typed) =>
+      session.emit("message", liveUpdate(typed.length)),
+    );
+    await expect(
+      page
+        .locator("[data-message-list]")
+        .getByText("Live update 11.", { exact: true }),
+    ).toBeVisible();
+    await field.press("Control+Enter");
+    await expect
+      .poll(session.requests)
+      .toEqual([`POST ${retitlePath}`, `PUT ${metadataPath}`]);
+    expect(session.calls[1]?.body).toEqual({ title: "parser notes" });
+  });
 });

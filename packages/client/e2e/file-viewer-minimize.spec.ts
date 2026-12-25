@@ -450,8 +450,6 @@ test("finds past a wide table, and a reload keeps the viewer where it was", asyn
 
 for (const viewport of [
   { name: "desktop", width: 1920, height: 1080 },
-  { name: "desktop-1024", width: 1024, height: 768 },
-  { name: "tablet-800", width: 800, height: 900 },
   { name: "mobile", width: 375, height: 812 },
 ] as const) {
   test(`minimizes and restores an external file viewer at ${viewport.name} width`, async ({

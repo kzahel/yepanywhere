@@ -247,6 +247,17 @@ function Fixture() {
         </div>
         <output data-menu-clicks={menuClicks} />
       </Site>
+      <Site name="pending-exec">
+        <ToolCallRow
+          id="pending-exec"
+          toolName="Exec"
+          toolInput={{
+            source: "text(await tools.clock__curr_time({}))",
+            calls: [],
+          }}
+          status="pending"
+        />
+      </Site>
       <Corrections />
       <Site name="last">
         <Action name="Restore last file" className={lastStyles.reopen!} />

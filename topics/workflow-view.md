@@ -210,11 +210,12 @@ projection, plus default-off behavior, exact matching, malformed/quoted
 markers, streaming lines, lifecycle, inherited tool context, and reload.
 `e2e/workflow-tags.spec.ts` loads simulated persisted sessions through the real
 server and browser, toggles the Appearance setting, checks both views and
-original output, and captures desktop/phone layouts. The file-only fixture's
-decoded tool stdout contains just the announcement: the schema exists separately as
-an actual JSON file on desktop and fenced Markdown file on phone. Both browser
-traces use code-mode envelopes, including a fulfilled result on phone. The browser
-test observes the real raw response, verifies no read before enabling the
+original output, and checks publish progress at desktop and phone widths. The
+file-only fixture's decoded tool stdout contains just the announcement: the
+schema exists separately as an actual JSON file, and the trace uses a code-mode
+command envelope. `workflowProjection.test.ts` covers fenced Markdown schemas
+and the other envelopes. The desktop browser test observes the real raw
+response, verifies no read before enabling the
 setting or within the TTL, then advances the client cache clock to exercise
 an unchanged `304` and a changed file's `200` and new labels. Inline and nested
 traces require no file requests. `workflowSchemaFiles.test.ts` also covers

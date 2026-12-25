@@ -48,6 +48,12 @@ records the measurements.
   measurement went from 626 to 430 case-seconds on one busy 14-core Mac (one
   run before, the mean of two after). Biome now rejects `networkidle` and
   forced clicks.
+- 2026-12-25: the browser specs that pinned SessionPage and New Session behavior
+  for finished plans 179-182, 187 and 188 are gone, except their sequential
+  typing cases. Four specs that repeated component tests are gone too, and the
+  ACLI, workflow, reveal and file-viewer matrices are smaller. The deleted specs
+  held 167 of 2,907 planned seconds. The trimmed specs keep their old weights
+  until the record is next refreshed from a green `main` run.
 
 November 11 hosted follow-up: source `23021f5e6` confirms the account and
 copy-control repairs, but still fails removed menu/retained-layer selectors,
