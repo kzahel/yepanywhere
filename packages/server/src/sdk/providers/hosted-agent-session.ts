@@ -2,6 +2,7 @@ import { createConnection, type Socket } from "node:net";
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import type { PermissionMode } from "@yep-anywhere/shared";
 import { AgentApiControllerService } from "../../agent-api/controller-service.js";
+import { getLogger } from "../../logging/logger.js";
 import type {
   ProviderActivitySnapshot,
   ProviderRetentionSnapshot,
@@ -383,6 +384,24 @@ export class HostedAgentSession {
             : [],
         );
         return;
+      case "queuePushRejected": {
+        const error = String(
+          message.error ?? "Provider worker rejected queued input",
+        );
+        const uuid =
+          typeof message.uuid === "string" ? message.uuid : undefined;
+        getLogger().warn(
+          {
+            event: "provider_worker_queue_push_rejected",
+            runtimeId: this.runtime.runtimeId,
+            uuid,
+            error,
+          },
+          "Provider worker rejected queued input",
+        );
+        this.queue.rejectPendingPush(uuid, error);
+        return;
+      }
       case "permissionMode":
         this.pendingAppliedPermissionMode = message.mode as PermissionMode;
         if (this.callbacksActive) {
@@ -535,7 +554,29 @@ export class HostedAgentSession {
   private resolveRpc(message: Record<string, unknown>): void {
     const id = Number(message.id);
     const pending = this.pendingRpc.get(id);
-    if (!pending) return;
+    if (!pending) {
+      if (message.ok === false) {
+        const error = String(message.error ?? "Provider worker RPC failed");
+        const rejected = Number.isFinite(id)
+          ? this.queue.rejectPushById(id, error)
+          : undefined;
+        getLogger().warn(
+          {
+            event: rejected
+              ? "provider_worker_queue_push_rejected"
+              : "provider_worker_unmatched_rpc_error",
+            runtimeId: this.runtime.runtimeId,
+            rpcId: message.id,
+            ...(rejected?.uuid ? { uuid: rejected.uuid } : {}),
+            error,
+          },
+          rejected
+            ? "Provider worker rejected queued input"
+            : "Provider worker returned an unmatched error response",
+        );
+      }
+      return;
+    }
     this.pendingRpc.delete(id);
     clearTimeout(pending.timeout);
     if (message.ok === false) {

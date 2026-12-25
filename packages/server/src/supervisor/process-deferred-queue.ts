@@ -76,6 +76,9 @@ export class ProcessDeferredQueue {
   /** Patient entry whose pending compaction gate last held a delivery. */
   private dueCompactionGateEntry: DeferredQueueEntry | null = null;
 
+  /** Recently promoted groups kept briefly so a rejected worker push can restore them. */
+  private recentlyPromoted = new Map<string, DeferredQueueEntry[]>();
+
   constructor(private readonly host: ProcessDeferredQueueHost) {
     const queue = this;
     this.compaction = new QueuedCompactionRun({
@@ -492,11 +495,72 @@ export class ProcessDeferredQueue {
     const promotedEntries = new Set(group);
     this.entries = this.entries.filter((entry) => !promotedEntries.has(entry));
     this.host.persistence.deleteEntries(group, "promoted");
+    this.rememberPromoted(providerTurn, group);
     this.emitChange(
       "promoted",
       group.length === 1 ? group[0]!.message.tempId : undefined,
     );
     return true;
+  }
+
+  private rememberPromoted(
+    providerTurn: UserMessage,
+    group: DeferredQueueEntry[],
+  ): void {
+    const promotionKey = providerTurn.uuid ?? providerTurn.tempId;
+    if (!promotionKey) return;
+    this.recentlyPromoted.set(promotionKey, group);
+    while (this.recentlyPromoted.size > 16) {
+      const oldest = this.recentlyPromoted.keys().next().value;
+      if (oldest !== undefined) this.recentlyPromoted.delete(oldest);
+    }
+  }
+
+  /** Clear rollback snapshots once the provider queue confirms consumption. */
+  observeYieldedMessages(messages: readonly UserMessage[]): void {
+    for (const message of messages) {
+      if (message.uuid) this.recentlyPromoted.delete(message.uuid);
+      if (message.tempId) this.recentlyPromoted.delete(message.tempId);
+    }
+  }
+
+  /** Undo optimistic delivery and restore a rejected worker push if the process is still live. */
+  handleRejectedPush(message: UserMessage, error: string): void {
+    this.host.delivery.revertRejectedPush(message);
+    const requeued =
+      this.host.lifecycle.state.type !== "terminated" &&
+      !this.host.admission.rejectionError();
+    if (requeued) this.requeueRejectedPush(message);
+    this.host.delivery.notifyApiInputPushRejected(message, error, requeued);
+  }
+
+  /** Restore a rejected worker push to the front of the deferred queue. */
+  requeueRejectedPush(message: UserMessage): void {
+    const key =
+      (message.uuid && this.recentlyPromoted.has(message.uuid)
+        ? message.uuid
+        : undefined) ??
+      (message.tempId && this.recentlyPromoted.has(message.tempId)
+        ? message.tempId
+        : undefined);
+    const restored = key ? this.recentlyPromoted.get(key) : undefined;
+    if (key) this.recentlyPromoted.delete(key);
+    const entries: DeferredQueueEntry[] = restored
+      ? restored.map((entry) => ({
+          ...entry,
+          persistedQueueId: undefined,
+        }))
+      : [
+          {
+            message,
+            timestamp: new Date().toISOString(),
+          },
+        ];
+    this.entries.unshift(...entries);
+    for (const entry of entries) {
+      this.host.persistence.persistEntry(entry);
+    }
+    this.emitChange("queued", entries[0]?.message.tempId);
   }
 
   private noteDueCompactionGate(held: DeferredQueueEntry | null): void {
@@ -720,6 +784,7 @@ export class ProcessDeferredQueue {
       const sentEntries = new Set(turn.entries);
       this.entries = this.entries.filter((entry) => !sentEntries.has(entry));
       this.host.persistence.deleteEntries(turn.entries, "promoted");
+      this.rememberPromoted(turn.providerTurn, turn.entries);
       steered += turn.entries.length;
     }
 

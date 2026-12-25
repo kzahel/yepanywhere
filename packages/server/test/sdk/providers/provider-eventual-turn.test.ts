@@ -115,3 +115,140 @@ it("queues two receipt-keyed turns behind busy provider work without steering or
     await owner.shutdown("test cleanup");
   }
 });
+
+it("buffers controller queuePush behind an active auxiliary session-turn and delivers it next", async () => {
+  let ledger: InstanceType<typeof ProviderRuntimeTurnLedger>;
+  const records: Record<string, unknown>[] = [];
+  const controllerFrames: Record<string, unknown>[] = [];
+  const owner = new ProviderSessionOwner({
+    runtimeId: "runtime-race",
+    emitSupervisor: (message) => ledger.handleWorkerMessage(runtime, message),
+  });
+  const runtime = {
+    runtimeId: "runtime-race",
+    harness: "codex",
+    providerSessionId: "target",
+    child: {
+      connected: true,
+      send: (message: unknown) => owner.handleSupervisorMessage(message),
+    },
+  };
+  ledger = new ProviderRuntimeTurnLedger({
+    resolveRuntime: async () => runtime,
+    writeReceipts: () => {},
+  });
+  await owner.start(async (hooks) => ({
+    session: await startFakeProviderSession({}, hooks),
+  }));
+  owner.attach("controller", "generation", (frame) => {
+    controllerFrames.push(frame as Record<string, unknown>);
+  });
+  owner.begin();
+  const send = async (submissionId: string, text = submissionId) => {
+    const socket = new PassThrough();
+    socket.on("data", (data) => records.push(JSON.parse(data.toString())));
+    await ledger.open(
+      {
+        id: submissionId,
+        submissionId,
+        target: { harness: "codex", providerSessionId: "target" },
+        message: { text },
+        eventual: true,
+      },
+      socket,
+    );
+  };
+  try {
+    // 1. Occupy the provider with an active turn and queue two auxiliary turns.
+    // aux-1 uses text "hold" so it stays actively in-turn (auxiliarySubmission !== null)
+    // while Hono's queuePush arrives.
+    await owner.handleControllerRequest("controller", {
+      type: "queuePush",
+      message: { uuid: "hold-1", text: "hold" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await send("aux-1", "hold");
+    await send("aux-2");
+
+    // 2. End hold-1; drainDeferredSubmissions() immediately starts aux-1.
+    await owner.handleControllerRequest("controller", {
+      type: "rpc",
+      id: 1,
+      method: "interrupt",
+      args: [],
+    });
+    await expect.poll(() => ledger.status("aux-1").delivery).toBe("started");
+
+    // 3. While aux-1 is active (auxiliarySubmission !== null), Hono
+    // promotes a queued prompt and also cancels another buffered prompt.
+    await owner.handleControllerRequest("controller", {
+      type: "queuePush",
+      message: {
+        uuid: "hono-boss-1",
+        tempId: "hono-boss-1",
+        text: "boss-prompt",
+      },
+    });
+    await owner.handleControllerRequest("controller", {
+      type: "queuePush",
+      message: {
+        uuid: "hono-cancel-me",
+        tempId: "hono-cancel-me",
+        text: "cancel-me",
+      },
+    });
+    await owner.handleControllerRequest("controller", {
+      type: "removeQueued",
+      tempId: "hono-cancel-me",
+    });
+
+    // 4. End aux-1; buffered hono-boss-1 must drain and run before aux-2.
+    await owner.handleControllerRequest("controller", {
+      type: "rpc",
+      id: 2,
+      method: "interrupt",
+      args: [],
+    });
+    await expect.poll(() => ledger.status("aux-2").state).toBe("terminal");
+
+    // Both auxiliary turns completed, and hono-boss-1 was yielded between them
+    // while hono-cancel-me was removed cleanly without ever running.
+    const yieldedUuids = controllerFrames
+      .filter((frame) => frame.type === "queueYielded")
+      .flatMap((frame) => frame.uuids as string[]);
+    expect(yieldedUuids).toContain("hono-boss-1");
+    expect(yieldedUuids).not.toContain("hono-cancel-me");
+
+    const assistantTexts = controllerFrames
+      .filter(
+        (frame) =>
+          frame.type === "event" &&
+          (frame.message as { type?: string }).type === "assistant",
+      )
+      .map((frame) => JSON.stringify(frame.message));
+    const bossIdx = assistantTexts.findIndex((t) =>
+      t.includes("echo:boss-prompt"),
+    );
+    const aux2Idx = assistantTexts.findIndex((t) => t.includes("echo:aux-2"));
+    expect(bossIdx).toBeGreaterThanOrEqual(0);
+    expect(aux2Idx).toBeGreaterThan(bossIdx);
+
+    // Structured queuePushRejected frame when emitControllerError handles queuePush.
+    owner.emitControllerError(
+      {
+        type: "queuePush",
+        message: { uuid: "bad-1", tempId: "bad-1", text: "bad" },
+      },
+      new Error("Provider session is not ready"),
+    );
+    expect(controllerFrames.at(-1)).toEqual({
+      type: "queuePushRejected",
+      uuid: "bad-1",
+      tempId: "bad-1",
+      error: "Provider session is not ready",
+    });
+  } finally {
+    ledger.shutdown();
+    await owner.shutdown("test cleanup");
+  }
+});

@@ -229,7 +229,7 @@ export class Process {
   private readonly teardown: ProcessTeardown;
   private readonly agentPublisher: AgentSessionPublisher;
   private readonly stream: ProviderMessageStream;
-  private unsubscribeMessageQueueYielded: (() => void) | undefined;
+  private unsubscribeMessageQueue: (() => void) | undefined;
   private liveDeltaSubscriberCount = 0;
   readonly viewerLifecycle: ProcessViewerLifecycle;
 
@@ -446,13 +446,19 @@ export class Process {
       continueAfterTurnBoundary: () => this.turns.continueAfterTurnBoundary(),
     });
 
-    this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
-      (messages) => {
-        this.delivery.settleTakenInput(messages);
-        this.deferred.compaction.observeTakenInput(messages);
-        this.delivery.publishTakenTurn(messages);
-      },
+    const unsubYielded = this.messageQueue.subscribeYielded?.((messages) => {
+      this.delivery.settleTakenInput(messages);
+      this.deferred.observeYieldedMessages(messages);
+      this.deferred.compaction.observeTakenInput(messages);
+      this.delivery.publishTakenTurn(messages);
+    });
+    const unsubRejected = this.messageQueue.subscribePushRejected?.(
+      (message, error) => this.deferred.handleRejectedPush(message, error),
     );
+    this.unsubscribeMessageQueue = () => {
+      unsubYielded?.();
+      unsubRejected?.();
+    };
 
     this.turns = new ProcessTurnBoundary(
       {
@@ -536,8 +542,8 @@ export class Process {
         },
         abort: () => this.abort(),
         stopObservingInputQueue: () => {
-          this.unsubscribeMessageQueueYielded?.();
-          this.unsubscribeMessageQueueYielded = undefined;
+          this.unsubscribeMessageQueue?.();
+          this.unsubscribeMessageQueue = undefined;
         },
       },
       options,
@@ -1225,6 +1231,12 @@ export class Process {
 
   observeApiInputConsumed(listener: (id: string) => void): () => void {
     return this.delivery.observeApiInputConsumed(listener);
+  }
+
+  observeApiInputPushRejected(
+    listener: (id: string, error: string, requeued: boolean) => void,
+  ): () => void {
+    return this.delivery.observeApiInputPushRejected(listener);
   }
 
   /**

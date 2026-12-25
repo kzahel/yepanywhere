@@ -61,6 +61,10 @@ export interface AgentMessageQueue {
   removeByTempId(tempId: string): UserMessage[];
   /** Observe messages when the provider input iterator actually consumes them. */
   subscribeYielded?(listener: (messages: UserMessage[]) => void): () => void;
+  /** Observe a remote worker rejecting a previously pushed message. */
+  subscribePushRejected?(
+    listener: (message: UserMessage, error: string) => void,
+  ): () => void;
   /** Positive bounded API-input evidence; false never proves nondelivery. */
   hasYieldedApiInput?(id: string): boolean;
   /** This provider reported taking an input to an earlier server. */

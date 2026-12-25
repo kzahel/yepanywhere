@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ApiAttachmentUploads } from "../../src/core-api/attachment-uploads.js";
+import { HostedMessageQueue } from "../../src/sdk/providers/hosted-message-queue.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { SessionQueuePersistenceService } from "../../src/services/SessionQueuePersistenceService.js";
 import { runIdleSweeps } from "../../src/lib/processIdleSweep.js";
@@ -588,4 +589,198 @@ it("keeps a restart-paused patient attachment after its reusable staged ID expir
   const [file] = paused?.message.attachments ?? [];
   expect(await readFile(file!.path)).toEqual(bytes);
   expect(f.queue.depth).toBe(0);
+});
+
+it("re-queues and restores receipt/persistence when a hosted worker rejects queuePush", async () => {
+  await withSessionQueuePersistence(async ({ service: persistence }) => {
+    const c = createControllableIterator();
+    controllers.push(c);
+    const sentFrames: unknown[] = [];
+    const hostedQueue = new HostedMessageQueue(
+      0,
+      (frame) => sentFrames.push(frame),
+      async () => Promise.reject(new Error("unused")),
+    );
+    const process = new Process(c.iterator, {
+      projectPath: "/test",
+      projectId: "p" as UrlProjectId,
+      sessionId: "target",
+      provider: "codex",
+      queue: hostedQueue,
+      sessionQueuePersistenceService: persistence,
+      abortFn: async () => c.finish(),
+      interruptFn: async () => true,
+      idleTimeoutMs: 60_000,
+    });
+    const database = openSqliteOrThrow(":memory:");
+    migrateDiscoveryDatabase(database);
+    const store = new ApiReceiptStore(database);
+    const commands = new SessionCommands(
+      "A",
+      store,
+      nativeSessionCommandOwner({
+        supervisor: {
+          startSession: async () => {
+            throw new Error("Unexpected launch");
+          },
+          getAllProcesses: () => [process],
+          getProcessForSession: (id) => (id === "target" ? process : undefined),
+        },
+        sessionQueuePersistenceService: persistence,
+        globalInstructions: () => undefined,
+      }),
+      () => true,
+    );
+    const core = new CoreApi("A", {
+      commands,
+      projects: async () => ({ items: [] }),
+      providers: async () => [],
+      sessions: async () => ({
+        items: [
+          {
+            id: "target",
+            projectId: "p",
+            provider: "codex",
+            title: null,
+            updatedAt: "",
+            state: "in-turn",
+          },
+        ],
+      }),
+    });
+    cleanup.push(async () => {
+      commands.close();
+      await commands.idle();
+      store.close();
+      database.close();
+    });
+    const emitResult = async () => {
+      const marker = Math.random();
+      let resolve!: () => void;
+      const seen = new Promise<void>((r) => (resolve = r));
+      const off = process.subscribe((e) => {
+        if (e.type === "message" && e.message.marker === marker) resolve();
+      });
+      c.push({ type: "result", marker, session_id: "target" } as SDKMessage);
+      await seen;
+      off();
+      await Promise.resolve();
+    };
+
+    // 1. Queue a patient prompt while Codex is in-turn.
+    const receipt = (await core.call("createInput", SUPERUSER, {
+      sessionId: "target",
+      launch,
+      body: {
+        requestId: "hosted-reject-requeue-01",
+        type: "prompt",
+        text: "BOSS_PROMPT",
+        delivery: "patient",
+      },
+    })) as ApiReceipt;
+    expect(receipt.input).toMatchObject({ status: "queued" });
+    expect(persistence.listSession("target")).toHaveLength(1);
+
+    // 2. Turn ends -> Hono promotes and sends queuePush with a numeric id.
+    await emitResult();
+    await waitFor(() =>
+      expect(
+        sentFrames.filter(
+          (frame) => (frame as { type?: string }).type === "queuePush",
+        ),
+      ).toHaveLength(1),
+    );
+    const firstPush = sentFrames.find(
+      (frame) => (frame as { type?: string }).type === "queuePush",
+    ) as { id: number };
+    expect(typeof firstPush.id).toBe("number");
+    expect(store.get(receipt.id)?.input?.status).toBe("released");
+
+    // An unrelated queued input cancelled before consumption must not cancel
+    // the already-promoted prompt, and an unmatched push id must not reject it.
+    const unrelated = (await core.call("createInput", SUPERUSER, {
+      sessionId: "target",
+      launch,
+      body: {
+        requestId: "hosted-unrelated-cancel-01",
+        type: "prompt",
+        text: "UNRELATED",
+        delivery: "deferred",
+      },
+    })) as ApiReceipt;
+    await core.call("cancelInput", SUPERUSER, {
+      sessionId: "target",
+      launch,
+      inputId: unrelated.id,
+      body: { requestId: "hosted-unrelated-cancel-02" },
+    });
+    expect(
+      hostedQueue.rejectPushById(-9999, "unrelated error"),
+    ).toBeUndefined();
+    expect(store.get(receipt.id)?.input?.status).toBe("released");
+
+    // 3. Simulate an incumbent worker echoing the push id in rpcResult error.
+    hostedQueue.rejectPushById(
+      firstPush.id,
+      "A provider-host session turn is already active",
+    );
+    await process.waitForPatientQueuePersistenceIdle();
+    expect(store.get(receipt.id)).toMatchObject({
+      delivery: "unknown",
+      input: { status: "queued" },
+    });
+    expect(persistence.listSession("target")).toHaveLength(1);
+    const pending = (await core.call("inputs", SUPERUSER, {
+      sessionId: "target",
+      launch,
+    })) as { items: ApiPendingInput[] };
+    expect(pending.items.map((item) => item.id)).toEqual([receipt.id]);
+
+    // 4. Next turn ends -> promoted again and confirmed yielded by the worker.
+    await emitResult();
+    await waitFor(() =>
+      expect(
+        sentFrames.filter(
+          (frame) => (frame as { type?: string }).type === "queuePush",
+        ),
+      ).toHaveLength(2),
+    );
+    hostedQueue.notifyYielded([receipt.id]);
+    expect(store.get(receipt.id)).toMatchObject({
+      state: "accepted",
+      delivery: "consumed",
+      input: { status: "released" },
+    });
+
+    // 5. If the process is no longer admitting input when a push is rejected,
+    // the receipt records a terminal input_rejected failure instead of staying
+    // silently at released/unknown.
+    const second = (await core.call("createInput", SUPERUSER, {
+      sessionId: "target",
+      launch,
+      body: {
+        requestId: "hosted-reject-terminal-02",
+        type: "prompt",
+        text: "SECOND_PROMPT",
+        delivery: "patient",
+      },
+    })) as ApiReceipt;
+    await emitResult();
+    await waitFor(() =>
+      expect(
+        sentFrames.filter(
+          (frame) => (frame as { type?: string }).type === "queuePush",
+        ),
+      ).toHaveLength(3),
+    );
+    // End the process before the worker rejection arrives.
+    await process.abort();
+    hostedQueue.rejectPendingPush(second.id, "Provider worker exited");
+    expect(store.get(second.id)).toMatchObject({
+      delivery: "uncertain",
+      failure: {
+        code: expect.stringMatching(/^(input_rejected|delivery_uncertain)$/),
+      },
+    });
+  });
 });

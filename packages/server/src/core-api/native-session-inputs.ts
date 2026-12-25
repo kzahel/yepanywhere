@@ -80,6 +80,9 @@ function observeQueuedInput(
     done = true;
     active.delete(finish);
     unsubscribe();
+    unsubscribeConsumed();
+    unsubscribeCancelled();
+    unsubscribePushRejected();
   };
   const report = (key: string, patch: InputReceiptPatch) => {
     if (reported === key) return;
@@ -126,6 +129,12 @@ function observeQueuedInput(
     // A queued event never removes input; absence then is a requeue in
     // progress (an interrupt drains, then queues entries one by one).
     if (reason === "queued") return;
+    // Once handed to the provider queue, later deferred-queue events belong
+    // to other entries; stay subscribed for consumption or push rejection.
+    if (type === "prompt" && process.hasAcceptedApiInput(tempId)) {
+      report("released", { input: { status: "released" } });
+      return;
+    }
     if (reason === "cancelled") {
       report("cancelled", {
         delivery: "cancelled",
@@ -144,8 +153,6 @@ function observeQueuedInput(
         completion: "compacted",
         input: { status: "released", compaction: "compacted" },
       });
-    } else if (type === "prompt" && process.hasAcceptedApiInput(tempId)) {
-      report("released", { input: { status: "released" } });
     } else if (reason === "promoted" && eventTempId === undefined) {
       // A grouped promotion or an interrupt drain that requeues: keep
       // watching. Requeued input reappears; delivered input reports
@@ -187,6 +194,40 @@ function observeQueuedInput(
       finish();
     }
   });
+  const unsubscribeConsumed =
+    type === "prompt"
+      ? process.observeApiInputConsumed((id) => {
+          if (!armed || done || id !== tempId) return;
+          report("released", { input: { status: "released" } });
+          finish();
+        })
+      : () => {};
+  const unsubscribeCancelled =
+    type === "prompt"
+      ? process.observeApiInputCancelled((id) => {
+          if (!armed || done || id !== tempId) return;
+          finish();
+        })
+      : () => {};
+  const unsubscribePushRejected =
+    type === "prompt"
+      ? process.observeApiInputPushRejected((id, error, requeued) => {
+          if (!armed || done || id !== tempId) return;
+          if (requeued) {
+            reported = undefined;
+            report("queued", { input: { status: "queued" } });
+          } else {
+            report("rejected", {
+              delivery: "uncertain",
+              failure: {
+                code: "input_rejected",
+                message: error,
+              },
+            });
+            finish();
+          }
+        })
+      : () => {};
   const observer = {
     /** Start classifying queue changes; call just before admission mutates the queue. */
     arm() {
@@ -200,7 +241,7 @@ function observeQueuedInput(
         .some((item) => item.tempId === tempId);
       if (!queued) {
         report("released", { input: { status: "released" } });
-        finish();
+        if (type !== "prompt" || process.hasConsumedApiInput(tempId)) finish();
       }
     },
     release: finish,

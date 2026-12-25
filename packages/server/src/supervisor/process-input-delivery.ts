@@ -104,6 +104,10 @@ export class ProcessInputDelivery {
 
   private readonly apiInputCancelled = new Set<(id: string) => void>();
 
+  private readonly apiInputPushRejected = new Set<
+    (id: string, error: string, requeued: boolean) => void
+  >();
+
   /** Monotonic marker for accepted real user turns. */
   private _userTurnVersion = 0;
 
@@ -420,6 +424,7 @@ export class ProcessInputDelivery {
             "Could not deliver queued work after a steer",
           ),
       );
+      this.recordApiInput(messageWithUuid, uuid);
       return { success: true, position: 0 };
     }
 
@@ -490,6 +495,60 @@ export class ProcessInputDelivery {
     };
   }
 
+  observeApiInputPushRejected(
+    listener: (id: string, error: string, requeued: boolean) => void,
+  ): () => void {
+    this.apiInputPushRejected.add(listener);
+    return () => {
+      this.apiInputPushRejected.delete(listener);
+    };
+  }
+
+  /** Undo optimistic local state when a remote worker rejects a pushed input. */
+  revertRejectedPush(message: UserMessage): void {
+    this.settleNote(message, false);
+    this.steerHandoff.dequeued([message]);
+    for (const id of apiInputIds(message)) {
+      this.acceptedApiInputs.delete(id);
+    }
+    const echoed = this.host.transcript
+      .getMessageHistory()
+      .filter(
+        (candidate) =>
+          (message.uuid && candidate.uuid === message.uuid) ||
+          (message.tempId && hasTempId(candidate, message.tempId)),
+      );
+    if (echoed.length > 0) {
+      this.host.transcript.replay.remove(echoed);
+      const ids = [
+        ...(message.uuid ? [message.uuid] : []),
+        ...echoed.flatMap(({ uuid }) => uuid ?? []),
+      ];
+      for (const id of ids) this.host.transcript.inputOrder.forget(id);
+      this.host.lifecycle.emit({
+        type: "inputs-cancelled",
+        ids: [...new Set(ids)],
+      });
+    }
+    this.host.releaseHeldTurnBoundary();
+  }
+
+  notifyApiInputPushRejected(
+    message: UserMessage,
+    error: string,
+    requeued: boolean,
+  ): void {
+    for (const id of apiInputIds(message)) {
+      for (const listener of Array.from(this.apiInputPushRejected)) {
+        try {
+          listener(id, error, requeued);
+        } catch {
+          /* Rejection must release all observers. */
+        }
+      }
+    }
+  }
+
   hasAcceptedApiInput(id: string) {
     return this.acceptedApiInputs.has(id);
   }
@@ -510,8 +569,8 @@ export class ProcessInputDelivery {
   }
 
   private recordApiInput(message: UserMessage, uuid: string) {
-    const id = message.metadata?.apiSubmissionId;
-    if (id === uuid && id.length <= 128) {
+    const ids = apiInputIds({ ...message, uuid: message.uuid ?? uuid });
+    for (const id of ids) {
       this.acceptedApiInputs.add(id);
       while (this.acceptedApiInputs.size > 512)
         this.acceptedApiInputs.delete(
