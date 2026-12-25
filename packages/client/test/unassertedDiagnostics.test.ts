@@ -50,8 +50,14 @@ function runCases(): Map<string, Report["testResults"][number]> {
   );
 }
 
+// The case is one nested Vitest run: about 1s locally, and killed at Vitest's
+// 5s default on a loaded CI runner (run 51750708329). 4x that limit.
+const FIXTURE_RUN_TIMEOUT_MS = 20_000;
+
 describe("unasserted diagnostics gate", () => {
-  it("fails exactly the test or file that emitted one", () => {
+  it("fails exactly the test or file that emitted one", {
+    timeout: FIXTURE_RUN_TIMEOUT_MS,
+  }, () => {
     const files = runCases();
 
     const tests = files.get("tests")?.assertionResults ?? [];
