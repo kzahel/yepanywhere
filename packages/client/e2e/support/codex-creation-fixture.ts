@@ -123,6 +123,8 @@ export async function createCodexCreationFixture(
     releaseAck: () => writeFile(`${gate}.ack`, "release"),
     releaseBinding: () => writeFile(`${gate}.binding`, "release"),
     releaseReply: () => writeFile(`${gate}.reply`, "release"),
+    releaseTurnCompletion: () =>
+      writeFile(`${gate}.turn-completion`, "release"),
     async crashServer() {
       const child = server.process;
       if (!child.pid || child.exitCode !== null || child.signalCode !== null)

@@ -23,11 +23,15 @@ let native = "019a0000-cccc-7ccc-8ccc-cccccccccccc";
 const cwd = process.env.YEP_E2E_CREATION_CWD;
 let file = process.env.YEP_E2E_CREATION_NATIVE_FILE;
 const store = dirname(file);
+// The turn that takes steers. Codex drops it once the reply is final, which is
+// before it reports the completed turn.
+let steerableTurnId = null;
 const log = process.env.YEP_E2E_CREATION_REQUESTS;
 appendFileSync(`${log}.launches`, `${JSON.stringify(process.argv.slice(2))}\n`);
 const gate = process.env.YEP_E2E_CREATION_GATE;
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const respond = (id, result) => write({ id, result });
+const refuse = (id, message) => write({ id, error: { code: -32600, message } });
 const notify = (method, params) => write({ method, params });
 const row = (type, payload) =>
   appendFileSync(
@@ -189,6 +193,17 @@ async function handle(message) {
       break;
     }
     case "turn/steer": {
+      if (steerableTurnId === null) {
+        refuse(id, "no active turn to steer");
+        break;
+      }
+      if (steerableTurnId !== params.expectedTurnId) {
+        refuse(
+          id,
+          `expected active turn id \`${params.expectedTurnId}\` but found \`${steerableTurnId}\``,
+        );
+        break;
+      }
       const text = params.input.map((item) => item.text).join("\n");
       row("event_msg", {
         type: "user_message",
@@ -199,6 +214,7 @@ async function handle(message) {
       break;
     }
     case "turn/interrupt": {
+      steerableTurnId = null;
       respond(id, {});
       row("event_msg", {
         type: "turn_aborted",
@@ -249,6 +265,7 @@ async function handle(message) {
         items: [],
         error: null,
       };
+      steerableTurnId = turn.id;
       respond(id, { turn });
       notify("turn/started", { threadId: native, turn });
       if (text === "AUTO_COMPACT_WORK") {
@@ -261,6 +278,7 @@ async function handle(message) {
       if (process.env.YEP_E2E_HOLD_FOR_INTERRUPT === "true") break;
       while (!existsSync(`${gate}.reply`))
         await new Promise((resolve) => setTimeout(resolve, 20));
+      steerableTurnId = null;
       row("response_item", {
         type: "message",
         id: `answer-${inputId}`,
@@ -276,6 +294,11 @@ async function handle(message) {
           text: "OWNED_CODEX_CREATION_REPLY",
         },
       });
+      while (
+        process.env.YEP_E2E_HOLD_TURN_COMPLETION === "true" &&
+        !existsSync(`${gate}.turn-completion`)
+      )
+        await new Promise((resolve) => setTimeout(resolve, 20));
       notify("turn/completed", {
         threadId: native,
         turn: { ...turn, status: "completed" },
