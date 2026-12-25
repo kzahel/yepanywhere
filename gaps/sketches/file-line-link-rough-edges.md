@@ -8,7 +8,7 @@ pursue unless they start to annoy:
 
 - **Stale tooltip on the path half.** Server-rendered Markdown anchors carry
   a `title` of `relativePath:line` (`renderProjectFileLinkOpen` in
-  `packages/server/src/augments/safe-markdown.ts`). After the client split
+  `packages/server/src/augments/markdown-project-file-links.ts`). After the client split
   (`splitOwnCitedPosition` in `packages/client/src/lib/projectPathLinks.ts`),
   the path half keeps that title even though clicking it opens the file at
   the top. A suffix created from following text (`linkFollowingCitedPosition`)

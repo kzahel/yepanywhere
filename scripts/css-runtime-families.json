@@ -31,7 +31,7 @@
   },
   {
     "pattern": "^local-media-(link|link-group|inline-toggle|type|inline-preview)$",
-    "source": "packages/server/src/augments/safe-markdown.ts",
+    "source": "packages/server/src/augments/markdown-local-links.ts",
     "reason": "Server markdown media renderer emits media links, toggles and preview placeholders.",
     "generated": true
   },

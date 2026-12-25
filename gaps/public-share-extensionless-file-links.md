@@ -7,7 +7,7 @@ name has no extension:
 
 - Linking asks the project path index / `statSync` whether the file exists —
   `renderProjectFileCodeLink()` in
-  `packages/server/src/augments/safe-markdown.ts` applies no name-shape rule at
+  `packages/server/src/augments/markdown-project-file-links.ts` applies no name-shape rule at
   all, and `linkifyProjectPaths()` still links a shape-gated token when the
   index already holds the answer.
 - Serving asks whether the session text *mentions* the path, and

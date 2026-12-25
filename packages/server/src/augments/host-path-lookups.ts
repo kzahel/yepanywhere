@@ -1,4 +1,4 @@
-import type { ProjectFileLinkOptions } from "./safe-markdown.js";
+import type { ProjectFileLinkOptions } from "./project-file-link-options.js";
 
 export interface HostPathLookupOptions {
   /**

@@ -2,7 +2,7 @@
   "$comment": "Shrink-only ledger of hot-path synchronous node:fs (*Sync) calls and server-reachable synchronous subprocess calls (execSync/execFileSync/spawnSync), keyed by file::owner::api. Checked by scripts/check-sync-io-ownership.mjs. Lower with `pnpm sync-io:check --record`; new hot-path entries are banned without maintainer approval.",
   "updated": "2026-12-24",
   "hotPathFs": {
-    "packages/server/src/augments/safe-markdown.ts::defaultProjectFileExists::statSync": {
+    "packages/server/src/augments/markdown-project-file-links.ts::defaultProjectFileExists::statSync": {
       "count": 1,
       "reason": "Synchronous fallback file-existence probe used when no prebuilt project path index is supplied."
     },

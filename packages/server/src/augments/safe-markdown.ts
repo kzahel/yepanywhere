@@ -1,14 +1,10 @@
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, normalize, posix, win32 } from "node:path";
+import { readFileSync } from "node:fs";
 import { katex as markdownItKatex } from "@mdit/plugin-katex";
 import katex from "katex";
 import {
-  buildProjectFileViewerHref,
-  type LocalResourceMediaType,
   linkifyToHtml,
   normalizeTexForKatex,
   paperKatexMacros,
-  parseLineColumn,
 } from "@yep-anywhere/shared";
 import { attachTexSource } from "@yep-anywhere/shared/tex-source";
 import MarkdownIt, {
@@ -20,27 +16,49 @@ import MarkdownIt, {
   type Token,
 } from "markdown-it";
 import sanitizeHtml from "sanitize-html";
-import type { CitationRenderOptions } from "./citation-sources.js";
-import {
-  type HostPathLookupOptions,
-  mayStatPaths,
-} from "./host-path-lookups.js";
 import { installCodexDirectives } from "./codex-directives.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
-import {
-  decodeMarkdownDestinationPath,
-  isWindowsDriveAbsolutePath,
-} from "./markdown-destination-path.js";
+import { isWindowsDriveAbsolutePath } from "./markdown-destination-path.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
 import {
-  EXTENSIONLESS_IMAGE_CANDIDATES,
-  IMAGE_EXTENSIONS,
-  localMediaType,
-  MEDIA_EXTENSIONS,
-} from "./markdown-media-types.js";
+  resolveLocalMarkdownHref,
+  resolveLocalMarkdownImage,
+  siteRelativeReference,
+} from "./markdown-local-destinations.js";
+import {
+  formatLocalPathReference,
+  getExtension,
+  getFileName,
+  isMarkdownExtension,
+  type LocalPathReference,
+  renderDirectLocalImage,
+  renderLocalFileLink,
+  renderLocalFileLinkOpen,
+  renderLocalMediaLink,
+  renderLocalMediaLinkParts,
+} from "./markdown-local-links.js";
+import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS } from "./markdown-media-types.js";
+import {
+  getProjectPathFlavor,
+  type ProjectFileCodeLink,
+  renderProjectFileCodeLink,
+  renderProjectFileLinkOpen,
+  resolveProjectFileCodeReference,
+  resolveProjectPath,
+} from "./markdown-project-file-links.js";
+import { repairWindowsDriveMarkdownDestinations } from "./markdown-windows-drive-paths.js";
+import type { SafeMarkdownRenderOptions } from "./safe-markdown-options.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
-import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
-import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
+export {
+  getExtension as getLocalPathExtension,
+  isLocalFilePath,
+  localMediaApiUrl,
+  renderLocalFileLink,
+  renderLocalFileLinkOpen,
+  renderLocalMediaLink,
+} from "./markdown-local-links.js";
+export { renderProjectFileViewerLink } from "./markdown-project-file-links.js";
+export type { SafeMarkdownRenderOptions } from "./safe-markdown-options.js";
 import { sourceLineStartOffsets } from "./source-lines.js";
 import { renderTaskListItems } from "./markdown-task-list-items.js";
 import { MATHML_LAYOUT_ATTRIBUTES, MATHML_TAGS } from "./mathml-allowlist.js";
@@ -56,56 +74,6 @@ import {
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const ALLOWED_IMAGE_PROTOCOLS = new Set(["http:", "https:"]);
 
-const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "qmd"]);
-
-export interface SafeMarkdownRenderOptions
-  extends CitationRenderOptions,
-    HostPathLookupOptions {
-  /**
-   * Directory that relative local markdown links are resolved against.
-   *
-   * Links and images may climb out of it with `..`; the project, local-file
-   * and share endpoints they reach perform their own access checks. Quarto
-   * includes, which inline the target's text, stay within it.
-   */
-  localFileBasePath?: string;
-  /**
-   * Directory for relative links and images in conversation prose. Unlike
-   * `localFileBasePath` it does not make the text a document: `file://` links
-   * keep working and Quarto includes gain nothing.
-   */
-  messageFileBasePath?: string;
-  localHomePaths?: boolean;
-  /**
-   * Emit direct <img> tags for local images instead of the interactive YA
-   * inline-media placeholder. Used by standalone rendered documents that do
-   * not run the React inline-preview hydrator.
-   */
-  inlineLocalImages?: boolean;
-  /** Interpret supported Quarto Markdown syntax without executing Quarto. */
-  quartoMarkdown?: boolean;
-  /**
-   * Keep relative and fragment link and image references as written. A
-   * document served by URL beside the files it names, as a file vhost serves
-   * one, lets the browser resolve them, and its server decides what each
-   * reaches.
-   */
-  siteRelativeReferences?: boolean;
-  /**
-   * Render as a whole document whose in-page links work: headings get slug
-   * ids, author `id`/`name` targets survive, and `#fragment` links point at
-   * them, all under `DOCUMENT_ANCHOR_ID_PREFIX`. Off for message fragments,
-   * which share one page and would collide.
-   */
-  documentAnchors?: DocumentAnchorOptions;
-  /**
-   * Project context for turning assistant inline-code filename references into
-   * project-file viewer links. Public shares supply it too, with `publicShare`
-   * set and no absolute-path resolver.
-   */
-  projectFileLinks?: ProjectFileLinkOptions;
-}
-
 /**
  * Prefix on every id a rendered document defines, as GitHub uses, so a
  * document's `root` or `app` cannot collide with or clobber the page's own
@@ -113,304 +81,8 @@ export interface SafeMarkdownRenderOptions
  */
 const DOCUMENT_ANCHOR_ID_PREFIX = "user-content-";
 
-interface DocumentAnchorOptions {
-  /**
-   * Base heading slugs of the same document's earlier text, in order, when
-   * the document is rendered in parts; duplicate headings then keep the ids
-   * a whole-document render gives them.
-   */
-  precedingHeadingSlugs?: readonly string[];
-}
-
 let activeRenderOptions: SafeMarkdownRenderOptions = {};
 let projectFileCodeLinkCache = new Map<string, ProjectFileCodeLink | null>();
-
-export interface ProjectFileLinkOptions {
-  projectId: string;
-  projectPath: string;
-  /** Bare-path annotation may use only facts already cached in the index. */
-  pathDiscovery?: "known-only" | "resolve";
-  /**
-   * Watcher-backed membership oracle for this project.
-   *
-   * Supplying it makes the trie the authority for "is this a file", so an
-   * inline-code reference and a bare prose path are decided by one cache rather
-   * than by two that can disagree. `statSync` stays only as the backstop for
-   * what the trie cannot prove.
-   */
-  index?: ProjectPathIndex;
-  fileExists?: (absolutePath: string, relativePath: string) => boolean;
-  /**
-   * Resolve bounded batches of absolute-path tokens through the authenticated
-   * local-file allow-set. Omit for every public-share rendering path.
-   */
-  resolveAbsoluteFilePaths?: (
-    paths: readonly string[],
-  ) => Promise<ReadonlySet<string>>;
-  /** Positive allow-set facts already resolved without starting new I/O. */
-  knownAbsoluteFilePaths?: (paths: readonly string[]) => ReadonlySet<string>;
-  /** Marks a synchronous filesystem fallback that cannot back retained HTML. */
-  onUnversionedLookup?: () => void;
-  /**
-   * Render for a public share viewer rather than the authenticated owner.
-   *
-   * A share already serves the project files its session mentions, through its
-   * own share-scoped endpoint, so an in-project link is one the viewer can
-   * follow. The href keeps its `/projects/:id/file` form — the share client
-   * rewrites that to a share file URL — and drops the private marker that
-   * client unwraps back into plain code. Absolute-path resolution stays absent
-   * for shares, so nothing outside the project becomes a link.
-   */
-  publicShare?: boolean;
-}
-
-interface LocalPathReference {
-  filePath: string;
-  lineNumber?: number;
-  columnNumber?: number;
-}
-
-interface LocalResourceAttributeOptions {
-  mediaType?: LocalResourceMediaType;
-  renderMarkdown?: boolean;
-}
-
-interface ProjectFileCodeLink {
-  absolutePath: string;
-  columnNumber?: number;
-  lineNumber?: number;
-  relativePath: string;
-}
-
-function stripHrefSuffix(href: string): string {
-  return href.split(/[?#]/, 1)[0] ?? "";
-}
-
-function parseLocalPathReference(path: string): LocalPathReference {
-  const parsed = parseLineColumn(stripHrefSuffix(path.trim()));
-  return {
-    filePath: parsed.path,
-    lineNumber: parsed.line,
-    columnNumber: parsed.column,
-  };
-}
-
-function toLocalPathReference(
-  reference: LocalPathReference | string,
-): LocalPathReference {
-  return typeof reference === "string"
-    ? parseLocalPathReference(reference)
-    : reference;
-}
-
-function formatLocalPathReference(reference: LocalPathReference): string {
-  let display = reference.filePath;
-  if (reference.lineNumber !== undefined) {
-    display += `:${reference.lineNumber}`;
-    if (reference.columnNumber !== undefined) {
-      display += `:${reference.columnNumber}`;
-    }
-  }
-  return display;
-}
-
-/**
- * Check if a string looks like an absolute local file path.
- * Must be a POSIX or Windows absolute path and contain a file extension.
- */
-function isLocalFilePath(href: string): boolean {
-  const trimmed = parseLocalPathReference(href).filePath;
-  const isPosixAbsolute = trimmed.startsWith("/") && !trimmed.startsWith("//");
-  const isWindowsDriveAbsolute = isWindowsDriveAbsolutePath(trimmed);
-  if (!isPosixAbsolute && !isWindowsDriveAbsolute) return false;
-
-  // Must have a file extension after the last path separator.
-  const basename = trimmed.split(/[\\/]/).pop() ?? "";
-  return basename.includes(".");
-}
-
-function getExtension(path: string): string {
-  return (
-    parseLocalPathReference(path).filePath.split(".").pop() ?? ""
-  ).toLowerCase();
-}
-
-/**
- * Get the filename from a path.
- */
-function getFileName(path: string): string {
-  return parseLocalPathReference(path).filePath.split(/[\\/]/).pop() ?? path;
-}
-
-function isMarkdownExtension(ext: string): boolean {
-  return MARKDOWN_EXTENSIONS.has(ext);
-}
-
-interface RawMarkdownDestination {
-  enclosed: boolean;
-  pathStart: number;
-}
-
-function findRawWindowsDriveDestination(
-  raw: string,
-  kind: "definition" | "inline",
-): RawMarkdownDestination | null {
-  const match =
-    kind === "definition"
-      ? /^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*(<?)([A-Za-z]:[\\/])/.exec(raw)
-      : /\]\([ \t]*(<?)([A-Za-z]:[\\/])/.exec(raw);
-  if (!match || match.index === undefined) {
-    return null;
-  }
-
-  const drivePrefix = match[2];
-  if (!drivePrefix) {
-    return null;
-  }
-
-  return {
-    enclosed: match[1] === "<",
-    pathStart: match.index + match[0].length - drivePrefix.length,
-  };
-}
-
-function canonicalizeRawWindowsDriveDestination(
-  raw: string,
-  kind: "definition" | "inline",
-): string | null {
-  const destination = findRawWindowsDriveDestination(raw, kind);
-  if (!destination) {
-    return null;
-  }
-
-  let pathEnd = destination.pathStart;
-  let parenthesisDepth = 0;
-  while (pathEnd < raw.length) {
-    const character = raw[pathEnd];
-    if (destination.enclosed) {
-      if (character === ">") break;
-    } else {
-      if (/\s/.test(character ?? "") && parenthesisDepth === 0) break;
-      if (character === "(") {
-        parenthesisDepth += 1;
-      } else if (character === ")") {
-        if (parenthesisDepth === 0) break;
-        parenthesisDepth -= 1;
-      }
-    }
-    pathEnd += 1;
-  }
-
-  const filePath = raw.slice(destination.pathStart, pathEnd);
-  if (!filePath.includes("\\") || !isWindowsDriveAbsolutePath(filePath)) {
-    return null;
-  }
-
-  return filePath.replace(/\\+/g, "/");
-}
-
-function repairWindowsDriveInlineDestinations(source: string): string {
-  let result = "";
-  let cursor = 0;
-
-  while (cursor < source.length) {
-    if (source[cursor] === "`") {
-      let markerEnd = cursor + 1;
-      while (source[markerEnd] === "`") markerEnd += 1;
-      const marker = source.slice(cursor, markerEnd);
-      const closing = source.indexOf(marker, markerEnd);
-      if (closing >= 0) {
-        const end = closing + marker.length;
-        result += source.slice(cursor, end);
-        cursor = end;
-        continue;
-      }
-      result += marker;
-      cursor = markerEnd;
-      continue;
-    }
-
-    const remainder = source.slice(cursor);
-    const destination = findRawWindowsDriveDestination(remainder, "inline");
-    if (!destination) {
-      result += remainder;
-      break;
-    }
-
-    const nextBacktick = source.indexOf("`", cursor);
-    if (nextBacktick >= 0 && nextBacktick - cursor < destination.pathStart) {
-      result += source.slice(cursor, nextBacktick);
-      cursor = nextBacktick;
-      continue;
-    }
-
-    const corrected = canonicalizeRawWindowsDriveDestination(
-      remainder,
-      "inline",
-    );
-    if (!corrected) {
-      result += remainder;
-      break;
-    }
-
-    const pathStart = cursor + destination.pathStart;
-    let pathEnd = pathStart;
-    let parenthesisDepth = 0;
-    while (pathEnd < source.length) {
-      const character = source[pathEnd];
-      if (destination.enclosed) {
-        if (character === ">") break;
-      } else {
-        if (/\s/.test(character ?? "") && parenthesisDepth === 0) break;
-        if (character === "(") {
-          parenthesisDepth += 1;
-        } else if (character === ")") {
-          if (parenthesisDepth === 0) break;
-          parenthesisDepth -= 1;
-        }
-      }
-      pathEnd += 1;
-    }
-
-    result += source.slice(cursor, pathStart);
-    result += corrected;
-    cursor = pathEnd;
-  }
-
-  return result;
-}
-
-/**
- * Repair drive-letter destinations before markdown-it consumes backslash
- * escapes. Block parsing has already excluded fenced/indented code; the inline
- * scanner additionally skips matching backtick spans.
- */
-function repairWindowsDriveMarkdownDestinations(state: StateCore): void {
-  const seenReferences = new Set<string>();
-  let lineStarts: number[] | undefined;
-
-  for (const token of state.tokens) {
-    if (token.type === "inline") {
-      token.content = repairWindowsDriveInlineDestinations(token.content);
-      continue;
-    }
-
-    if (token.type !== "reference_definition" || !token.map) continue;
-    const label = token.meta?.label;
-    if (typeof label !== "string" || seenReferences.has(label)) continue;
-    seenReferences.add(label);
-
-    lineStarts ??= sourceLineStartOffsets(state.src);
-    const start = lineStarts[token.map[0]] ?? state.src.length;
-    const end = lineStarts[token.map[1]] ?? state.src.length;
-    const raw = state.src.slice(start, end);
-    const corrected = canonicalizeRawWindowsDriveDestination(raw, "definition");
-    const reference = state.env.references?.[label];
-    if (corrected && reference) {
-      reference.href = corrected;
-    }
-  }
-}
 
 const LITERAL_MATH_META = "yaLiteralMath";
 
@@ -429,512 +101,6 @@ function preserveUnclosedMathBlocks(state: StateCore): void {
     token.meta ??= {};
     token.meta[LITERAL_MATH_META] = raw;
   }
-}
-
-function getProjectPathFlavor(path: string): "posix" | "windows" {
-  return isWindowsDriveAbsolutePath(path) || path.includes("\\")
-    ? "windows"
-    : "posix";
-}
-
-function isProjectAbsolutePath(
-  path: string,
-  flavor: "posix" | "windows",
-): boolean {
-  return flavor === "windows" ? win32.isAbsolute(path) : posix.isAbsolute(path);
-}
-
-function resolveProjectPath(
-  basePath: string,
-  path: string,
-  flavor: "posix" | "windows",
-): string {
-  return flavor === "windows"
-    ? win32.resolve(basePath, path)
-    : posix.resolve(basePath, path.replaceAll("\\", "/"));
-}
-
-function relativeProjectPath(
-  fromPath: string,
-  toPath: string,
-  flavor: "posix" | "windows",
-): string {
-  return flavor === "windows"
-    ? win32.relative(fromPath, toPath)
-    : posix.relative(fromPath, toPath);
-}
-
-function isPathInsideProject(
-  absolutePath: string,
-  projectRoot: string,
-  flavor: "posix" | "windows",
-): boolean {
-  const relativePath = relativeProjectPath(projectRoot, absolutePath, flavor);
-  return (
-    relativePath !== "" &&
-    !relativePath.startsWith("..") &&
-    !isProjectAbsolutePath(relativePath, flavor)
-  );
-}
-
-function resolveLocalRelativePath(
-  basePath: string,
-  relativePath: string,
-): string {
-  if (isWindowsDriveAbsolutePath(basePath) || basePath.includes("\\")) {
-    return win32.resolve(basePath, relativePath);
-  }
-  return posix.resolve(basePath, relativePath.replaceAll("\\", "/"));
-}
-
-/**
- * Rewrite a local media path to the local-image API endpoint.
- */
-function localMediaApiUrl(path: string): string {
-  return `/api/local-image?path=${encodeURIComponent(
-    parseLocalPathReference(path).filePath,
-  )}`;
-}
-
-/**
- * Rewrite a local text file path to the local-file API endpoint.
- */
-function localFileApiUrl(
-  reference: LocalPathReference | string,
-  options: { renderMarkdown?: boolean } = {},
-): string {
-  const parsed = toLocalPathReference(reference);
-  let url = `/api/local-file?path=${encodeURIComponent(parsed.filePath)}`;
-  if (options.renderMarkdown) {
-    url += "&render=1";
-  }
-  if (parsed.lineNumber !== undefined) {
-    url += `&line=${parsed.lineNumber}`;
-  }
-  if (parsed.columnNumber !== undefined) {
-    url += `&column=${parsed.columnNumber}`;
-  }
-  return url;
-}
-
-function localResourceDataAttributes(
-  kind: "local-file" | "local-media",
-  reference: LocalPathReference | string,
-  options: LocalResourceAttributeOptions = {},
-): string {
-  const parsed = toLocalPathReference(reference);
-  const attributes: Array<[string, string]> = [
-    ["data-ya-resource", kind],
-    ["data-ya-path", parsed.filePath],
-  ];
-
-  if (parsed.lineNumber !== undefined) {
-    attributes.push(["data-ya-line", String(parsed.lineNumber)]);
-  }
-  if (parsed.columnNumber !== undefined) {
-    attributes.push(["data-ya-column", String(parsed.columnNumber)]);
-  }
-  if (options.renderMarkdown !== undefined) {
-    attributes.push([
-      "data-ya-render-markdown",
-      options.renderMarkdown ? "true" : "false",
-    ]);
-  }
-  if (options.mediaType) {
-    attributes.push(["data-ya-media-type", options.mediaType]);
-  }
-
-  return attributes
-    .map(([name, value]) => `${name}="${escapeHtml(value)}"`)
-    .join(" ");
-}
-
-function renderLocalFileLink(
-  reference: LocalPathReference | string,
-  labelHtml: string,
-  options: { renderMarkdown?: boolean; title?: string } = {},
-): string {
-  return `${renderLocalFileLinkOpen(reference, options)}${labelHtml}</a>`;
-}
-
-function renderLocalFileLinkOpen(
-  reference: LocalPathReference | string,
-  options: { renderMarkdown?: boolean; title?: string } = {},
-): string {
-  const parsed = toLocalPathReference(reference);
-  const apiUrl = escapeHtml(
-    localFileApiUrl(parsed, { renderMarkdown: options.renderMarkdown }),
-  );
-  const title = options.title ?? formatLocalPathReference(parsed);
-  const titleAttr = ` title="${escapeHtml(title)}"`;
-  const resourceAttrs = localResourceDataAttributes("local-file", parsed, {
-    renderMarkdown: options.renderMarkdown,
-  });
-  return `<a href="${apiUrl}"${titleAttr} ${resourceAttrs}>`;
-}
-
-function defaultProjectFileExists(absolutePath: string): boolean {
-  if (!mayStatPaths(activeRenderOptions)) return false;
-  try {
-    return statSync(absolutePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Whether this reference names a file, preferring the watcher-backed trie.
- *
- * The trie answers from cache with no filesystem call, and `undefined` means it
- * proves nothing — which includes every path under a directory whose watch was
- * lost. That degrades to a `statSync`, so an unproven path re-asks rather than
- * going unlinked, except for a reader who may not have paths `stat`ed.
- */
-function projectFileExists(
-  options: ProjectFileLinkOptions,
-  absolutePath: string,
-  relativePath: string,
-): boolean {
-  const known = options.index?.knownFile(relativePath);
-  if (known !== undefined) return known;
-  if (options.pathDiscovery === "known-only") return false;
-  options.onUnversionedLookup?.();
-  activeRenderOptions.onUnprovenFile?.(relativePath);
-  return options.fileExists
-    ? options.fileExists(absolutePath, relativePath)
-    : defaultProjectFileExists(absolutePath);
-}
-
-function localMarkdownImageExists(absolutePath: string): boolean {
-  const projectOptions = activeRenderOptions.projectFileLinks;
-  if (!projectOptions) {
-    return defaultProjectFileExists(absolutePath);
-  }
-
-  const flavor = getProjectPathFlavor(projectOptions.projectPath);
-  const projectRoot = resolveProjectPath(
-    projectOptions.projectPath,
-    "",
-    flavor,
-  );
-  const normalizedPath = resolveProjectPath(absolutePath, "", flavor);
-  if (!isPathInsideProject(normalizedPath, projectRoot, flavor)) {
-    projectOptions.onUnversionedLookup?.();
-    return defaultProjectFileExists(normalizedPath);
-  }
-
-  const relativePath = relativeProjectPath(
-    projectRoot,
-    normalizedPath,
-    flavor,
-  ).replaceAll("\\", "/");
-  return projectFileExists(projectOptions, normalizedPath, relativePath);
-}
-
-function resolveLocalMarkdownImage(
-  reference: LocalPathReference,
-): { ext: string; reference: LocalPathReference } | null {
-  const exactExtension = getExtension(reference.filePath);
-  if (MEDIA_EXTENSIONS.has(exactExtension)) {
-    return { ext: exactExtension, reference };
-  }
-
-  const fileName = getFileName(reference.filePath);
-  if (fileName.includes(".")) {
-    return null;
-  }
-
-  for (const ext of EXTENSIONLESS_IMAGE_CANDIDATES) {
-    const candidate = {
-      ...reference,
-      filePath: `${reference.filePath}.${ext}`,
-    };
-    if (localMarkdownImageExists(candidate.filePath)) {
-      return { ext, reference: candidate };
-    }
-  }
-  return null;
-}
-
-function resolveProjectFileCodeReference(
-  text: string,
-  options: ProjectFileLinkOptions,
-): ProjectFileCodeLink | null {
-  const trimmed = text.trim();
-  if (
-    !trimmed ||
-    trimmed.includes("\n") ||
-    trimmed.startsWith("#") ||
-    trimmed.startsWith("//")
-  ) {
-    return null;
-  }
-
-  const parsed = parseLocalPathReference(trimmed);
-  const filePath = parsed.filePath;
-  if (
-    !filePath ||
-    filePath === "." ||
-    isHomeRelativePath(filePath) ||
-    filePath.endsWith("/") ||
-    filePath.endsWith("\\") ||
-    (/^[a-z][a-z0-9+.-]*:/i.test(filePath) &&
-      !isWindowsDriveAbsolutePath(filePath))
-  ) {
-    return null;
-  }
-
-  const cacheKey = `${options.projectId}\0${options.projectPath}\0${trimmed}`;
-  // This module-level map never invalidates, so it memoizes only the `statSync`
-  // oracle: over the trie an answer would outlive the fact behind it, and a
-  // confined reader must not be handed that oracle's answers.
-  const memoize = !options.index && mayStatPaths(activeRenderOptions);
-  if (memoize && projectFileCodeLinkCache.has(cacheKey)) {
-    return projectFileCodeLinkCache.get(cacheKey) ?? null;
-  }
-
-  const flavor = getProjectPathFlavor(options.projectPath);
-  const projectRoot = resolveProjectPath(options.projectPath, "", flavor);
-  const absolutePath = isProjectAbsolutePath(filePath, flavor)
-    ? resolveProjectPath(filePath, "", flavor)
-    : resolveProjectPath(projectRoot, filePath, flavor);
-
-  if (!isPathInsideProject(absolutePath, projectRoot, flavor)) {
-    if (memoize) projectFileCodeLinkCache.set(cacheKey, null);
-    return null;
-  }
-
-  const relativePath = relativeProjectPath(
-    projectRoot,
-    absolutePath,
-    flavor,
-  ).replaceAll("\\", "/");
-  if (!relativePath || relativePath.startsWith("..")) {
-    if (memoize) projectFileCodeLinkCache.set(cacheKey, null);
-    return null;
-  }
-
-  const exists = projectFileExists(options, absolutePath, relativePath);
-  if (!exists) {
-    if (memoize) projectFileCodeLinkCache.set(cacheKey, null);
-    return null;
-  }
-
-  const target: ProjectFileCodeLink = {
-    absolutePath,
-    relativePath: isHomeRelativePath(relativePath)
-      ? `./${relativePath}`
-      : relativePath,
-    lineNumber: parsed.lineNumber,
-    columnNumber: parsed.columnNumber,
-  };
-  if (memoize) projectFileCodeLinkCache.set(cacheKey, target);
-  return target;
-}
-
-function renderProjectFileLinkOpen(
-  options: ProjectFileLinkOptions,
-  target: ProjectFileCodeLink,
-  linkOptions: {
-    className?: string;
-    privateReference?: boolean;
-    title?: string;
-  } = {},
-): string {
-  const attributes: Array<[string, string]> = [
-    [
-      "href",
-      buildProjectFileViewerHref({
-        projectId: options.projectId,
-        filePath: target.relativePath,
-        lineNumber: target.lineNumber,
-        columnNumber: target.columnNumber,
-      }),
-    ],
-    ["data-ya-resource", "project-file"],
-    ["data-ya-project-id", options.projectId],
-    ["data-ya-path", target.relativePath],
-    [
-      "title",
-      linkOptions.title ??
-        `${target.relativePath}${target.lineNumber !== undefined ? `:${target.lineNumber}` : ""}\nClick to view, or use a browser link gesture to open this file`,
-    ],
-  ];
-  if (linkOptions.className) {
-    attributes.unshift(["class", linkOptions.className]);
-  }
-  if (linkOptions.privateReference) {
-    attributes.push(["data-ya-private-project-file-link", "true"]);
-  }
-  if (target.lineNumber !== undefined) {
-    attributes.push(["data-ya-line", String(target.lineNumber)]);
-  }
-  if (target.columnNumber !== undefined) {
-    attributes.push(["data-ya-column", String(target.columnNumber)]);
-  }
-
-  const attrs = attributes
-    .map(([name, value]) => `${name}="${escapeHtml(value)}"`)
-    .join(" ");
-  return `<a ${attrs}>`;
-}
-
-/** Render one already-authorized path through the project FileViewer route. */
-export function renderProjectFileViewerLink(
-  projectId: string,
-  target: { filePath: string; lineNumber?: number; columnNumber?: number },
-  label: string,
-): string {
-  const { filePath, lineNumber, columnNumber } = target;
-  const open = renderProjectFileLinkOpen(
-    { projectId, projectPath: "" },
-    {
-      absolutePath: filePath,
-      relativePath: filePath,
-      lineNumber,
-      columnNumber,
-    },
-    { privateReference: true },
-  );
-  return `${open}${escapeHtml(label)}</a>`;
-}
-
-function renderProjectFileCodeLink(text: string): string | null {
-  const options = activeRenderOptions.projectFileLinks;
-  if (!options) {
-    return null;
-  }
-
-  const target = resolveProjectFileCodeReference(text, options);
-  if (!target) {
-    return null;
-  }
-  const open = renderProjectFileLinkOpen(options, target, {
-    className: "fixed-font-file-link",
-    privateReference: !options.publicShare,
-  });
-  return `${open}<code>${escapeHtml(text)}</code></a>`;
-}
-
-/**
- * Render a local media file as a clickable placeholder link.
- * The client intercepts clicks on .local-media-link to open a modal.
- */
-function renderLocalMediaLink(
-  reference: LocalPathReference | string,
-  label: string,
-  ext: string,
-): string {
-  const parts = renderLocalMediaLinkParts(reference, ext);
-  const parsed = toLocalPathReference(reference);
-  const escapedLabel = escapeHtml(label || getFileName(parsed.filePath));
-  return `${parts.open}${escapedLabel}${parts.close}`;
-}
-
-function renderLocalMediaLinkParts(
-  reference: LocalPathReference | string,
-  ext: string,
-): { close: string; open: string } {
-  const parsed = toLocalPathReference(reference);
-  const apiUrl = escapeHtml(localMediaApiUrl(parsed.filePath));
-  const escapedPath = escapeHtml(parsed.filePath);
-  const mediaType = localMediaType(ext);
-  const typeLabel = mediaType;
-  const defaultExpanded = false;
-  const toggleVerb = defaultExpanded ? "Collapse" : "Expand";
-  const toggleTitle = defaultExpanded
-    ? "Collapse inline preview"
-    : "Expand inline preview";
-  const toggleText = defaultExpanded ? "-" : "+";
-  const resourceAttrs = localResourceDataAttributes("local-media", parsed, {
-    mediaType,
-  });
-  return {
-    open: `<span class="local-media-link-group"><button type="button" class="local-media-inline-toggle" data-media-path="${escapedPath}" data-media-type="${mediaType}" data-expanded="${defaultExpanded}" aria-label="${toggleVerb} ${mediaType}" aria-expanded="${defaultExpanded}" title="${toggleTitle}">${toggleText}</button><a href="${apiUrl}" class="local-media-link" data-media-type="${mediaType}" ${resourceAttrs}>`,
-    close: `<span class="local-media-type">(${typeLabel})</span></a></span><span class="local-media-inline-preview" data-media-path="${escapedPath}" data-media-type="${mediaType}" data-expanded="${defaultExpanded}"></span>`,
-  };
-}
-
-function renderDirectLocalImage(path: string, altText: string, title?: string) {
-  const src = escapeHtml(localMediaApiUrl(path));
-  const parsed = parseLocalPathReference(path);
-  const mediaType = localMediaType(getExtension(path));
-  const altAttr = altText ? ` alt="${escapeHtml(altText)}"` : ' alt=""';
-  const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-  const resourceAttrs = localResourceDataAttributes("local-media", parsed, {
-    mediaType,
-  });
-  return `<img src="${src}"${altAttr}${titleAttr} ${resourceAttrs}>`;
-}
-
-/**
- * `href` as written when rendering with `siteRelativeReferences` and it names
- * a path or fragment on the serving site; null otherwise.
- */
-function siteRelativeReference(href: string): string | null {
-  if (!activeRenderOptions.siteRelativeReferences) return null;
-  const trimmed = href.trim();
-  if (
-    !trimmed ||
-    /[\p{C}\s]/u.test(trimmed) ||
-    trimmed.startsWith("//") ||
-    /^[a-z][a-z0-9+.-]*:/i.test(trimmed)
-  )
-    return null;
-  return trimmed;
-}
-
-/** Links reach an endpoint for authorization. Includes stay in their base. */
-function resolveLocalMarkdownHref(
-  href: string,
-  options: { parentSegments?: boolean; fileUrls?: boolean } = {},
-): LocalPathReference | null {
-  const decoded = decodeMarkdownDestinationPath(href, options.fileUrls);
-  if (!decoded) return null;
-
-  const parsed = parseLocalPathReference(decoded);
-  const { filePath } = parsed;
-  if (filePath === "~") return null;
-  const { projectFileLinks } = activeRenderOptions;
-  const basePath =
-    activeRenderOptions.localFileBasePath ??
-    (options.parentSegments
-      ? activeRenderOptions.messageFileBasePath
-      : undefined);
-  if (isHomeRelativePath(filePath)) {
-    if (
-      !options.parentSegments ||
-      projectFileLinks?.publicShare ||
-      !(
-        activeRenderOptions.localHomePaths ||
-        projectFileLinks?.resolveAbsoluteFilePaths
-      ) ||
-      /[\\/]$/.test(filePath)
-    )
-      return null;
-    const expanded = expandHomePath(filePath);
-    return isLocalFilePath(expanded) ? { ...parsed, filePath: expanded } : null;
-  }
-  if (isLocalFilePath(decoded)) return parsed;
-  if (
-    !basePath ||
-    isAbsolute(decoded) ||
-    decoded.startsWith("#") ||
-    /^[a-z][a-z0-9+.-]*:/i.test(decoded)
-  ) {
-    return null;
-  }
-
-  const normalized = normalize(filePath);
-  if (
-    !normalized ||
-    normalized === "." ||
-    (!options.parentSegments && normalized.split(/[\\/]+/).includes(".."))
-  ) {
-    return null;
-  }
-  const resolved = resolveLocalRelativePath(basePath, normalized);
-  return { ...parsed, filePath: resolved };
 }
 
 const MARKDOWN_SANITIZE_OPTIONS = {
@@ -1271,10 +437,12 @@ function renderLinkOpen(
   const href = String(token.attrGet("href") ?? "");
   const title = token.attrGet("title")?.toString();
   const projectOptions = activeRenderOptions.projectFileLinks;
-  const siteHref = documentFragmentHref(href) ?? siteRelativeReference(href);
+  const siteHref =
+    documentFragmentHref(href) ??
+    siteRelativeReference(href, activeRenderOptions);
   const localPath =
     siteHref === null
-      ? resolveLocalMarkdownHref(href, {
+      ? resolveLocalMarkdownHref(href, activeRenderOptions, {
           parentSegments: true,
           fileUrls:
             !!projectOptions &&
@@ -1296,6 +464,8 @@ function renderLinkOpen(
         ? resolveProjectFileCodeReference(
             formatLocalPathReference(localPath),
             projectOptions,
+            activeRenderOptions,
+            projectFileCodeLinkCache,
           )
         : null;
       open =
@@ -1356,8 +526,11 @@ function escapeCodeWithLinks(text: string): string {
 function renderCodeInline(tokens: Token[], index: number): string {
   const text = tokens[index]?.content ?? "";
   return (
-    renderProjectFileCodeLink(text) ??
-    `<code>${escapeCodeWithLinks(text)}</code>`
+    renderProjectFileCodeLink(
+      text,
+      activeRenderOptions,
+      projectFileCodeLinkCache,
+    ) ?? `<code>${escapeCodeWithLinks(text)}</code>`
   );
 }
 
@@ -1390,15 +563,20 @@ function renderImage(
     options,
     environment,
   );
-  const siteSrc = siteRelativeReference(href);
+  const siteSrc = siteRelativeReference(href, activeRenderOptions);
   if (siteSrc !== null) {
     const altAttr = text ? ` alt="${escapeHtml(text)}"` : ' alt=""';
     const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
     return `<img src="${escapeHtml(siteSrc)}"${altAttr}${titleAttr}>`;
   }
-  const localPath = resolveLocalMarkdownHref(href, { parentSegments: true });
+  const localPath = resolveLocalMarkdownHref(href, activeRenderOptions, {
+    parentSegments: true,
+  });
   if (localPath) {
-    const resolvedImage = resolveLocalMarkdownImage(localPath);
+    const resolvedImage = resolveLocalMarkdownImage(
+      localPath,
+      activeRenderOptions,
+    );
     if (resolvedImage) {
       const { ext, reference } = resolvedImage;
       if (activeRenderOptions.inlineLocalImages && IMAGE_EXTENSIONS.has(ext)) {
@@ -1473,7 +651,7 @@ function resolveQuartoIncludeTarget(target: string): LocalPathReference | null {
       ),
     };
   }
-  return resolveLocalMarkdownHref(target);
+  return resolveLocalMarkdownHref(target, activeRenderOptions);
 }
 
 function renderQuartoInclude(tokens: Token[], index: number): string {
@@ -1490,6 +668,8 @@ function renderQuartoInclude(tokens: Token[], index: number): string {
     ? resolveProjectFileCodeReference(
         formatLocalPathReference(localPath),
         projectOptions,
+        activeRenderOptions,
+        projectFileCodeLinkCache,
       )
     : null;
   const title = formatLocalPathReference(localPath);
@@ -1761,12 +941,3 @@ export function renderSafeMarkdown(
     activeRenderOptions = {};
   }
 }
-
-export {
-  getExtension as getLocalPathExtension,
-  isLocalFilePath,
-  localMediaApiUrl,
-  renderLocalFileLink,
-  renderLocalFileLinkOpen,
-  renderLocalMediaLink,
-};

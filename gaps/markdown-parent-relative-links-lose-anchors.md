@@ -5,7 +5,7 @@ as plain text even when the target exists in the same project. This was
 reproduced through the real E2E file route using a document under `topics/`.
 Both ordinary and inline-code labels lost their anchors.
 
-`resolveLocalMarkdownHref` in `packages/server/src/augments/safe-markdown.ts`
+`resolveLocalMarkdownHref` in `packages/server/src/augments/markdown-local-destinations.ts`
 rejects every normalized path containing a `..` segment before resolving it
 against `localFileBasePath`. The fallback URL sanitizer does not preserve the
 relative link. This is separate from the faint clickable-code affordance:

@@ -21,7 +21,7 @@ import {
   isWindowsDriveAbsolutePath,
 } from "./markdown-destination-path.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
-import type { SafeMarkdownRenderOptions } from "./safe-markdown.js";
+import type { SafeMarkdownRenderOptions } from "./safe-markdown-options.js";
 
 type Markdown = ReturnType<typeof MarkdownIt>;
 
