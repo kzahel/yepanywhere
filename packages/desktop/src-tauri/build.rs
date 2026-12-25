@@ -1,7 +1,5 @@
 fn main() {
     const COMMANDS: &[&str] = &[
-        "get_config",
-        "save_app_config",
         "get_data_dir",
         "is_dev_mode",
         "start_server",
@@ -13,7 +11,6 @@ fn main() {
         "open_dashboard_window",
         "open_server_output_window",
         "open_diagnostics_window",
-        "open_updater_window",
         "quit_app",
     ];
     tauri_build::try_build(

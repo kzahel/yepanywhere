@@ -314,6 +314,7 @@ receives feedback and a fresh check once the dismissed request finishes.
 The tray action and macOS application-menu **Check for Updates…** share a
 Rust-owned updater controller. Its macOS window uses AppKit controls; Windows
 uses a Common Controls v6 Task Dialog. There is no updater webview or changelog.
+Packaged webviews hold no permission to open, check or install updates.
 The controller owns single-flight checks, dismissal, progress and installation.
 Hidden, unloaded or suspended webviews cannot discard a manual request. The
 startup check runs after five seconds, and periodic checks run every 24 hours
