@@ -30,7 +30,7 @@ is *derived* purely from method presence:
 
 - `routes/providers.ts:101` — `supportsForkSession: typeof
   provider.forkSession === "function"`.
-- `Supervisor.supportsForkSession` (`Supervisor.ts:1919`) — same
+- `Supervisor.supportsForkSession` (`Supervisor.ts`) — same
   `typeof provider?.forkSession === "function"` test.
 
 So enabling a provider means implementing the method; the flag flips on by

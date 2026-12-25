@@ -8,7 +8,7 @@ but sent no ACP permission frame and no follow-up model request.
 
 YA's handling is therefore set by the root session alone. The supervisor
 routes every Antigravity approval to the root YA Process
-([`Supervisor.ts`](../packages/server/src/supervisor/Supervisor.ts#L2956)),
+([`ProviderSessionLauncher.ts`](../packages/server/src/supervisor/ProviderSessionLauncher.ts)),
 which shows one approval queue and goes idle when the root's result is
 published. The provider matches that: one runtime connection is one YA
 session. A root Stop withdraws every waiting request on the connection,

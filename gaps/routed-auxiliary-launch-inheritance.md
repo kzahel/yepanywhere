@@ -9,7 +9,7 @@ restart/handoff unavailable for routed work.
 The remaining scope is recorded in
 [the router topic](../topics/agent-auth-router.md#supported-slice-and-limits)
 and its [inheritance follow-up](../topics/agent-auth-router.md#deferred-follow-ups).
-`packages/server/src/supervisor/Supervisor.ts` owns
+`packages/server/src/supervisor/routed-session-copies.ts` owns
 `routedSessionUnsupportedMessage`; `session-restart-routes.ts`,
 `session-retitle-routes.ts` and `session-fork-summary-routes.ts` in
 `packages/server/src/routes/` use it to refuse restart/handoff, title

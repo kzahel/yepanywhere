@@ -24,7 +24,7 @@ delivered only once the agent is genuinely done — all work and background task
 finished, no self-revival.** In code this is the `patient` delivery intent,
 promoted only at `verified-idle`
 (`promoteEligiblePatientDeferredMessages`, gated on
-`liveness.derivedStatus === "verified-idle"` in `Supervisor.ts`). When this doc
+`liveness.derivedStatus === "verified-idle"` in `PatientQueueMaintenance.ts`). When this doc
 says "the queue," it means this one.
 
 ### Terminology aside (do not let this dominate)
@@ -83,7 +83,7 @@ message handler). When that happens the queue is lost:
 - `markTerminated` does **not** drain or hand off `this.deferredQueue` (it clears
   timers and pending tool approvals only).
 - The Supervisor's `terminated` event handler only emits a notification
-  (`Supervisor.ts`, `event.type === "terminated"` → `emitProcessTerminated`); it
+  (`ProcessEventObserver.ts`, `terminated` → `emitProcessTerminated`); it
   does **not** recover queued messages.
 - The recovery routine that *would* preserve them
   (`recoverDeferredMessagesAfterHardAbort` via

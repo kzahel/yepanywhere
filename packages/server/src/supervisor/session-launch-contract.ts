@@ -7,6 +7,9 @@ import type { CreationAttachmentSource } from "../sessions/creation-attachments.
 import type { AuthorizeSessionCreation } from "../sessions/session-creation-authority.js";
 import type { WorkerLaunchOptions } from "./WorkerQueue.js";
 import type { UrlProjectId } from "@yep-anywhere/shared";
+import type { StartSessionOptions } from "../sdk/providers/types.js";
+import type { ManagedProcessIdentity } from "./Process.js";
+import type { prepareProviderSessionSandbox } from "./provider-launch-admission.js";
 
 export class SessionMessageRejectedError extends Error {}
 
@@ -34,4 +37,12 @@ export interface SessionLaunchOptions extends WorkerLaunchOptions {
 export interface QueueFullResponse {
   error: "queue_full";
   maxQueueSize: number;
+}
+
+/** The saved identity and owner a launch must start or attach to. */
+export interface ManagedProviderLaunch {
+  identity: ManagedProcessIdentity;
+  authorize(): Promise<void>;
+  runtime?: StartSessionOptions["creationRuntime"];
+  sessionSandbox?: Awaited<ReturnType<typeof prepareProviderSessionSandbox>>;
 }

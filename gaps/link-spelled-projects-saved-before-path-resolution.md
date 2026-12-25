@@ -36,8 +36,8 @@ disposable probe, not a retained test):
   Inbox, opens, and reports no warning.
 - **Linux, project-write sandbox:** a later resume records the working
   project as the real path, so the session moves from the link's project list
-  to the real folder's (`persistProcessSandboxOrAbort` in `Supervisor.ts`
-  saves `process.projectId`, which the resume derives from the run path). The
+  to the real folder's (`persistProcessSandboxOrAbort` in
+  `session-sandbox-persistence.ts` saves `process.projectId`, which the resume derives from the run path). The
   characterization in `test/routes/session-launch-records-sandboxed.test.ts`
   now pins the consistent records of a session started under the rule, so
   nothing pins this older case any more.

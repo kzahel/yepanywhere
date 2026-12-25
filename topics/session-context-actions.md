@@ -214,7 +214,7 @@ Manual compaction is available wherever the provider advertises a
 compact slash command; YA already has the machinery:
 
 - The Supervisor's compact-first resume (`ResumeMode =
-  "full" | "compact-first"`, `Supervisor.ts`) discovers an advertised
+  "full" | "compact-first"`, `resume-compaction.ts`) discovers an advertised
   `compact`/`compress` slash command, queues it, and waits for the
   compact boundary before submitting the user turn.
 - Claude (`supportsSlashCommands = true`) documents `/compact

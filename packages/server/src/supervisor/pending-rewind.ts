@@ -17,7 +17,6 @@ type PendingRewindHost = Pick<SupervisorOptions, "sessionMetadataService">;
  */
 export function resolveLaunchTruncation(
   host: PendingRewindHost,
-
   resumeSessionId: string | undefined,
   providerName: ProviderName,
   modelSettings: ModelSettings | undefined,
@@ -39,7 +38,6 @@ export function resolveLaunchTruncation(
  */
 export async function consumePendingRewind(
   host: PendingRewindHost,
-
   process: Process,
   resumeSessionId: string | undefined,
   truncation: { rewindRecordId?: string },

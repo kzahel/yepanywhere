@@ -13,6 +13,7 @@ import type {
 import { encodeProjectId } from "../src/projects/paths.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
 import type { PrepareSessionSandboxOptions } from "../src/session-sandbox.js";
+import { ProviderSessionLauncher } from "../src/supervisor/ProviderSessionLauncher.js";
 import { sessionLaunchPlace } from "../src/supervisor/session-launch-folder.js";
 import { Supervisor } from "../src/supervisor/Supervisor.js";
 
@@ -292,21 +293,19 @@ describe("Supervisor settled launch folder", () => {
 
     const launches: string[] = [];
     const supervisor = movedSession("antigravity");
-    vi.spyOn(
-      supervisor as unknown as {
-        startProviderSession: (path: string, project: string) => unknown;
-      },
-      "startProviderSession",
-    ).mockImplementation((path, project) => {
-      launches.push(path, project);
-      throw new Error("launched");
-    });
+    const start = vi
+      .spyOn(ProviderSessionLauncher.prototype, "startProviderSession")
+      .mockImplementation((path, project) => {
+        launches.push(path, project);
+        throw new Error("launched");
+      });
     await expect(
       supervisor.reactivateSession(FILED_UNDER, "moved-session"),
     ).rejects.toThrow("launched");
     await expect(
       supervisor.resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
     ).rejects.toThrow("launched");
+    start.mockRestore();
     expect(launches).toEqual([STARTED_IN, filed, STARTED_IN, filed]);
   });
 });

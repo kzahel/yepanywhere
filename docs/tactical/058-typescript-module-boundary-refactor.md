@@ -489,13 +489,14 @@ heartbeat behavior.
 | 5.5 | Done 2026-12-25 | `Process.ts` state owners | Move the state value and event fan-out, live transcript, prompt-cache keepalive, liveness evidence, runtime status and native id binding to one module each. | `process-lifecycle-state.ts`, `process-live-transcript.ts`, `prompt-cache-keepalive.ts`, `provider-liveness-tracker.ts`, `provider-runtime-status-tracker.ts`, `native-session-binding.ts`. Timers keep their handles and `unref`; `scripts/timer-ownership.json` unchanged. |
 | 5.6 | Done 2026-12-25 | `Process.ts` input, queue and settings owners | Move input admission, input delivery, the deferred queue, queued compaction, YA-local commands, tool approvals, model and effort control and the slash-command catalog to one module each. | `process-input-admission.ts`, `process-input-delivery.ts`, `process-deferred-queue.ts`, `queued-compaction-run.ts`, `pending-ya-commands.ts`, `process-tool-approvals.ts`, `process-model-selection.ts`, `process-effort-control.ts`, `provider-command-catalog.ts`. The effort write tail and the 180 s compaction timer moved with their owners. |
 | 5.7 | Done 2026-12-25 | `Process.ts` message loop, turn boundary and teardown | Split the provider message loop into per-event handlers in `provider-message-stream.ts`, and move turn endings and interrupts, provider teardown, agent-session publication and the `getInfo()` projection to one module each. | `process-turn-boundary.ts`, `process-teardown.ts`, `agent-session-publisher.ts`, `process-info.ts`. `Process.ts` 6,093 -> 1,498 lines over rows 5.1-5.7 (retired); loop complexity `148 -> <=50` (`-98` points). Every `await` of the loop stays in `ProviderMessageStream.run`; `scripts/timer-ownership.json` untouched. |
-| 5.4 | Deferred | `Supervisor.ts` recap/compaction helpers | Extract pure compaction threshold, heartbeat candidate, and recap helper functions opportunistically. | Do not alter worker pool, preemption, liveness, or heartbeat scheduling. |
+| 5.4 | Done 2026-12-25 | `Supervisor.ts` | Retire below 1,500 lines through slices 5.4a-g. | `Supervisor.ts` 6,676 -> 1,362 across 5.4d-g, with none of its five complexity findings (114, 104, 77, 58, 58) left. It keeps the process map, registration, preemption, the two sweep intervals and the wiring. |
 | 5.4a | Done 2026-11-21 | Supervisor launch model validation | Move Claude Gateway catalog validation to `providerLaunchModel.ts`. | Retains the new-session-only gateway check; no routing change in the move. |
 | 5.4b | Done 2026-12-16 | Worker launch dispatch | Move cold worker admission and queue dispatch into `session-worker-launches.ts`. | Supervisor supplies the existing worker-pool, activation, and launch dependencies. |
 | 5.4c | Done 2026-12-23 | Compaction threshold helpers | Move the pure threshold, native limit and launch override helpers to `compact-threshold.ts`. | Pure functions; `compactThreshold.test.ts` covers them unchanged. |
 | 5.4d | Done 2026-12-25 | Supervisor compaction, recaps and boundary stop | Move resume/idle/patient compaction to `resume-compaction.ts` and `SessionCompactionCoordinator.ts`, recaps to `SessionRecapCoordinator.ts` and `helper-fork-archive.ts`, and boundary stop to `session-boundary-stop.ts`. | Each coordinator owns its per-process records and drops them in `forgetProcess`. The option, launch and copy types moved to `supervisor-options.ts`, `session-launch-contract.ts` and `session-copy-types.ts` first, so no extracted module imports `Supervisor.ts`. `Supervisor.ts` 6,676 -> 5,320. |
 | 5.4e | Done 2026-12-25 | Supervisor transcript copies and router pins | Move fork, clone, inherited fork settings and fork-backed summaries to `SessionCopyCoordinator.ts`, and router-pin inheritance to `routed-session-copies.ts`. | `copySession` splits into admission, execution, identity and place records around one `SessionCopyPlan` (its inner function scored 58). Creation fencing stays with the dispatcher and is reached through the host. `Supervisor.ts` 5,320 -> 4,874. |
 | 5.4f | Done 2026-12-25 | Supervisor events, patient queues, access leases, interruption and process observation | Move event publishing to `SupervisorEventPublisher.ts`, patient-queue delivery to `PatientQueueMaintenance.ts`, stale and silent checks to `silent-process-checks.ts`, API access to `AgentAccessLeases.ts`, interrupt and hard-abort recovery to `ProcessInterruptCoordinator.ts`, process event routing to `ProcessEventObserver.ts`, rewind records to `pending-rewind.ts`, and the stopped-process and terminal-status records to `StoppedProcessHistory.ts` and `TerminalProviderStatuses.ts`. | Both sweep intervals stay in `Supervisor.ts`, so `timer-ownership.json` is unchanged. `observeProcessEvents` (104) is one `switch` over the event type with a method per larger case. `Supervisor.ts` 4,874 -> 3,501. |
+| 5.4g | Done 2026-12-25 | Supervisor saved creations, provider launch and resume | Move saved-creation admission and dispatch to `SavedCreationDispatcher.ts`, provider startup to `ProviderSessionLauncher.ts`, and reactivation, resume and live delivery to `SessionResumeCoordinator.ts`, with `settled-session-launch.ts`, `live-configuration-request.ts` and `prompt-suggestion-launch.ts` beside them. | `startProviderSession` (114), `resumeOrDeliver` (77) and `configureAndQueue` (58) split along their existing order of effects: settle, router, admit, start, complete or abandon. `Supervisor.ts` 3,501 -> 1,362. |
 
 ## Phase 6: Tests And Fixtures Organization
 
@@ -736,6 +737,39 @@ Follow-ups recorded:
 - `NATIVE_RECAP_FALLBACK_GRACE_MS` and `RecapRequestResult` still live in
   `Process.ts` because `Supervisor.ts` imports them there; move them to
   `process-recaps.ts` once the parallel `Supervisor.ts` split has landed.
+
+### Slices 5.4d-g — `Supervisor.ts` retired (Landed 2026-12-25)
+
+`Supervisor.ts` went from 6,676 to 1,362 lines and has no function over
+complexity 50; it had five. Four commits, each checked on its own:
+
+- **5.4d** compaction, recaps, boundary stop, and the option, launch and copy
+  types every later module needs.
+- **5.4e** transcript copies and router pins.
+- **5.4f** event publishing, patient queues, API access leases, interruption
+  and process observation.
+- **5.4g** saved creations, provider launch, resume and live delivery.
+
+`Supervisor` stays the only public entry. Its public methods, signatures and
+error text are unchanged, and it still owns the process map, the worker queue,
+preemption, `registerProcess`/`unregisterProcess` and both sweep intervals. No
+extracted module imports it. Each takes a `Supervisor*Host` interface, and the
+constructor wires each host with arrow functions, so a replaced public method
+is still the one that runs.
+
+Signature conversions: private methods that only read state became functions
+that take that state (`withSettledLaunch`, `newSessionSandboxOptions`,
+`persistProcessSandboxOrAbort`, `archiveHelperFork`,
+`resolvePromptSuggestionMode`). `startProviderSession` gathers what it settles
+in one `ProviderLaunchPlan`. Importers of the moved types and constants name
+the new modules; nothing re-exports them for compatibility.
+
+Tests: `supervisor-recaps.test.ts` and `supervisor-settled-sandbox.test.ts`
+reached private methods through casts and now use the public method, the moved
+function or the launcher. No assertion changed.
+
+Behavior changes:
+- None.
 
 ### Batch 6 Hub Retirements & Complexity Burn-Down — Wave 10 (Landed 2026-12-25)
 
