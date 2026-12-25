@@ -1,25 +1,26 @@
-import { recapSideModelOptions } from "./recap-side-model.js";
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
   buildNonHumanUserTurn,
   isProviderToolResult,
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
-import { hasTempId, InputOrder, type InputPlacement } from "./input-order.js";
+import { hasTempId, type InputPlacement } from "./input-order.js";
 import { isInputTakenNotice, takenInputIds } from "../sdk/input-taken.js";
 import {
-  buildAntigravityTerminalStatus,
-  buildClaudeApiRetryStatus,
-  buildClaudeApiTerminalStatus,
-  buildClaudeGatewayCompactionQuotaStatus,
-  buildCodexRetryStatus,
-  buildCodexTerminalStatus,
   extractMessageText,
   isClaudeSdkApiErrorMessage,
-  isClaudeSdkApiRetryMessage,
-  isProviderRuntimeProgressMessage,
-  providerRuntimeStatusesEqual,
 } from "./provider-runtime-status.js";
+import { ProviderRuntimeStatusTracker } from "./provider-runtime-status-tracker.js";
+import { ProcessLifecycleState } from "./process-lifecycle-state.js";
+import { ProcessLiveTranscript } from "./process-live-transcript.js";
+import { ProcessRecaps } from "./process-recaps.js";
+import { PromptCacheKeepalive } from "./prompt-cache-keepalive.js";
+import { ProviderLivenessTracker } from "./provider-liveness-tracker.js";
+import {
+  NativeSessionBinding,
+  NativeSessionBindingError,
+} from "./native-session-binding.js";
+import { PatientQueuePersistence } from "./patient-queue-persistence.js";
 import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
 import { randomUUID } from "node:crypto";
 import type {
@@ -41,8 +42,6 @@ import type {
   SessionSandboxEnforcement,
   SyntheticSessionBoundaryCommand,
   BusyComposerDefaultAction,
-  SessionWakeReason,
-  SessionWakeReasonSnapshot,
   SlashCommand,
   ThinkingConfig,
   UserQuestionAnswers,
@@ -51,13 +50,9 @@ import type {
   YaSessionId,
 } from "@yep-anywhere/shared";
 import {
-  DEFAULT_RECAP_AFTER_SECONDS,
-  HELPER_SIDE_MODEL_CHEAPEST,
   hasInvocationCandidate,
   isClaudeProviderName,
   isLocalCommandEchoTurn,
-  normalizeRecapAfterSeconds,
-  parseNativeSessionId,
 } from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
 import { getLogger } from "../logging/logger.js";
@@ -75,15 +70,8 @@ import {
   INTERRUPT_PREAMBLE,
 } from "../sdk/messageQueue.js";
 import type { AgentMessageQueue } from "../sdk/messageQueue.js";
-import type {
-  PersistedSessionQueuedMessage,
-  SessionQueuePersistenceService,
-} from "../services/SessionQueuePersistenceService.js";
-import {
-  applyComposeAnchor,
-  applyTurnTimestamp,
-  composeSeenNeedle,
-} from "./composeTimeAnchor.js";
+import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
+import { applyComposeAnchor, applyTurnTimestamp } from "./composeTimeAnchor.js";
 import {
   deferredComposeAnchors,
   leadingJoinGroup,
@@ -103,9 +91,6 @@ import {
 import {
   type ClaudeSessionState,
   getClaudeSessionStateChange,
-  getSdkMessageSubtype,
-  isProviderContentMessage,
-  isProviderWorkWakeMessage,
   shouldEmitMessage,
 } from "./provider-message-classification.js";
 import { checkPermissionRules } from "./tool-permission-rules.js";
@@ -136,17 +121,7 @@ import type {
   ToolApprovalResult,
   UserMessage,
 } from "../sdk/types.js";
-import {
-  getSystemMessageText,
-  isAwaySummaryMessage,
-  messageTimestampMs,
-  toDurableRecapMessage,
-} from "../sessions/recap-overlays.js";
-import {
-  buildSessionLivenessSnapshot,
-  type LivenessProbeResult,
-  type LivenessProcessState,
-} from "./liveness.js";
+import type { LivenessProbeResult } from "./liveness.js";
 import {
   type DeferredQueueEntry,
   deliversAtTurnEnd,
@@ -165,7 +140,6 @@ import {
   waitsBehindHeldSends,
   withoutSendsBehindCompaction,
 } from "./held-sends.js";
-import { type LocalNotice, buildLocalNoticeMessage } from "./local-notice.js";
 import {
   buildAskUserQuestionPrompt,
   getModeBasedToolApproval,
@@ -177,19 +151,15 @@ import {
   providerUserEchoContent,
 } from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
-import { ReplayBuffer } from "./replay-buffer.js";
 import { SteerHandoff } from "./steer-handoff.js";
 import type {
   AgentActivity,
   InputRequest,
   ProcessAbortResult,
-  ProcessEvent,
   ProcessInfo,
   ProcessOptions,
   ProcessState,
 } from "./types.js";
-
-type Listener = (event: ProcessEvent) => void | Promise<void>;
 
 export type PendingYaCommand = {
   command: SessionQueuedYaCommand;
@@ -198,22 +168,6 @@ export type PendingYaCommand = {
   timestamp: string;
   userTurnVersion: number;
   completionStarted: boolean;
-};
-type RecentAssistantRecapEntry = {
-  completedAtMs: number;
-  text: string;
-};
-type NativeRecapRecord = {
-  receivedAtMs: number;
-  text: string;
-  message: SDKMessage;
-};
-type PendingRecapRequest = {
-  provider: AgentProvider;
-  sinceMs: number | null;
-};
-type PromptCacheKeepaliveLease = {
-  getInactivityMs: () => number | null;
 };
 export const NATIVE_RECAP_FALLBACK_GRACE_MS = 2_000;
 
@@ -228,15 +182,6 @@ export interface RecapRequestResult {
 }
 const MODEL_SWITCH_RETRY_INTERRUPT_PREAMBLE =
   "The previous provider request was interrupted because the model changed while the provider was retrying. Continue under the newly selected model.";
-
-const PROMPT_CACHE_KEEPALIVE_RECHECK_MS = 30_000;
-const PROMPT_CACHE_KEEPALIVE_MIN_DELAY_MS = 1_000;
-
-function parseIsoMs(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
 
 /**
  * Pending tool approval request.
@@ -387,8 +332,6 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   toolResultMediaStore?: ToolResultMediaStore;
 }
 
-class NativeSessionBindingError extends Error {}
-
 export class Process {
   private steering:
     | import("@yep-anywhere/shared").ProviderSteeringState
@@ -412,20 +355,23 @@ export class Process {
    */
   appliedRewindRecordId: string | undefined;
 
+  private readonly lifecycle: ProcessLifecycleState;
+  private readonly runtimeStatus: ProviderRuntimeStatusTracker;
+  private readonly transcript: ProcessLiveTranscript;
+  private readonly recaps: ProcessRecaps;
+  private readonly keepalive: PromptCacheKeepalive;
+  private readonly livenessTracker: ProviderLivenessTracker;
+  private readonly nativeBinding: NativeSessionBinding;
+  private readonly patientPersistence: PatientQueuePersistence;
+
   private readonly messageQueue: AgentMessageQueue;
   private unsubscribeMessageQueueYielded: (() => void) | undefined;
   private deferredDeliveryOverrides: DeferredDeliveryOptions | undefined;
-  private sessionQueuePersistenceService:
-    | SessionQueuePersistenceService
-    | undefined;
   private toolResultMediaMaterializer:
     | ToolResultMediaMessageMaterializer
     | undefined;
-  private patientQueuePersistenceTail: Promise<void> = Promise.resolve();
   private abortFn: (() => void | Promise<void>) | null;
   private detachForServerReloadFn: (() => void | Promise<void>) | null;
-  private _state: ProcessState = { type: "in-turn" };
-  private listeners: Set<Listener> = new Set();
   private liveDeltaSubscriberCount = 0;
   readonly viewerLifecycle: ProcessViewerLifecycle;
   private iteratorDone = false;
@@ -433,43 +379,7 @@ export class Process {
   /** Set synchronously when transport/spawn fails to prevent race with queueMessage */
   private transportFailed = false;
 
-  private readonly replay = new ReplayBuffer();
-
-  /** Retained steer echoes, and where the provider took each input. */
-  private readonly inputOrder = new InputOrder(
-    () => this.messageQueue.reportsTakenInputs === true,
-  );
-
-  /** Accumulated streaming text for catch-up when clients connect mid-stream */
-  private _streamingText = "";
-  /** Message ID for current streaming response */
-  private _streamingMessageId: string | null = null;
-  /** Preserve provider/notice ordering while a local notice is saved. */
-  private localNoticePublication: Promise<void> | null = null;
-
-  /**
-   * Rolling buffer of recent assistant text turns used as context for
-   * server-synthesized recaps. See topics/recaps.md. We capture text here
-   * rather than reading the JSONL because the recap path is hot and the
-   * buffer is bounded; older entries are dropped as new ones arrive.
-   */
-  private recentAssistantRecapEntries: RecentAssistantRecapEntry[] = [];
-  private static readonly RECENT_TEXT_MAX_ENTRIES = 15;
-  private static readonly RECENT_TEXT_MAX_CHARS_PER_ENTRY = 1500;
-  /**
-   * Guard against overlapping recap requests for the same process; the
-   * route handler short-circuits when a generation is already in flight.
-   */
-  private recapInFlight = false;
-  private pendingRecapRequest: PendingRecapRequest | null = null;
-  private recapPausedUntilUserTurn = false;
-  private lastNativeRecap: NativeRecapRecord | null = null;
-  private nativeRecapWaiters = new Set<() => void>();
-  private providerRuntimeStatus: ProviderRuntimeStatus = null;
-  private _recapMode: RecapMode;
-  private _recapAfterSeconds: number;
-  private _promptSuggestionMode: PromptSuggestionMode;
-  private _helperSideModel: string;
+  readonly promptSuggestionMode: PromptSuggestionMode;
 
   /** Pending tool approval requests (from canUseTool callback) - supports concurrent approvals */
   private pendingToolApprovals: Map<string, PendingToolApproval> = new Map();
@@ -552,48 +462,10 @@ export class Process {
     | ((sessionId: string) => void | Promise<void>)
     | null;
   private readonly providerStartsOnFirstMessage: boolean;
-  private nativeSessionIdResolved = false;
   private readonly managedIdentity: ManagedProcessIdentity | undefined;
-  private nativeSessionId: NativeSessionId | undefined;
-  private readonly providerSessionIdSettlement: Promise<string>;
-  private resolveProviderSessionIdSettlement: ((id: string) => void) | null =
-    null;
-  private rejectProviderSessionIdSettlement: ((error: Error) => void) | null =
-    null;
-
-  /** Timestamp of last SDK message received (for staleness detection) */
-  private _lastMessageTime: Date;
-  /** Timestamp of last real provider/SDK message; null until one arrives. */
-  private _lastProviderMessageTime: Date | null;
-  /** Last provider content receipt, excluding command/configuration telemetry. */
-  private _lastProviderContentTime: Date | null = null;
-  /** Timestamp of last Process state transition. */
-  private _lastStateChangeTime: Date;
 
   /** Check if underlying CLI process is still alive (undefined = not available). */
   private _isProcessAlive: (() => boolean) | null;
-  /** Provider-specific active liveness probe, when available. */
-  private probeLivenessFn: (() => Promise<ProviderLivenessProbeResult>) | null;
-  private getProviderActivityFn: (() => ProviderActivitySnapshot) | null;
-  private getProviderRetentionFn: ProviderRetentionRead | null = null;
-  /** Starts at what the adopted provider retains, so its release is a flip. */
-  private lastPublishedProviderRetained = false;
-  private refreshPromptCacheFn:
-    | ((options: { sessionId: string }) => Promise<PromptCacheRefreshResult>)
-    | null = null;
-  private isAutomationPausedFn: () => boolean;
-  private promptCacheKeepaliveLeases = new Map<
-    string,
-    PromptCacheKeepaliveLease
-  >();
-  private promptCacheKeepaliveTimer: ReturnType<typeof setTimeout> | null =
-    null;
-  private promptCacheKeepaliveInFlight = false;
-  private lastPromptCacheKeepaliveAt: Date | null = null;
-  private lastWakeReason: SessionWakeReasonSnapshot | null = null;
-  private _lastLivenessProbe: LivenessProbeResult | null = null;
-  private _livenessProbeInFlight: Promise<LivenessProbeResult | null> | null =
-    null;
 
   /** OS PID of the spawned agent child process (supports deferred resolution) */
   private _pidResolver: number | (() => number | undefined) | undefined;
@@ -687,16 +559,41 @@ export class Process {
     this.projectId = options.projectId;
     this.projectDisplayName = options.projectDisplayName ?? getProjectName;
     this.startedAt = new Date();
-    this._state =
+    this.lifecycle = new ProcessLifecycleState(
+      this,
       options.initialState === "idle"
         ? { type: "idle", since: this.startedAt }
-        : { type: "in-turn" };
+        : { type: "in-turn" },
+      this.startedAt,
+      {
+        beforePublish: (state) =>
+          this.viewerLifecycle.observeProcessState(state),
+        afterPublish: (state) => {
+          this.keepalive.schedule();
+          if (state.type === "idle") this.messageQueue.onConsumerIdle?.();
+        },
+      },
+    );
 
     this.messageQueue = options.queue;
     this.steering = options.initialSteering;
     this.deferredDeliveryOverrides = options.deferredDelivery;
-    this.sessionQueuePersistenceService =
-      options.sessionQueuePersistenceService;
+    this.patientPersistence = new PatientQueuePersistence(
+      this,
+      options.sessionQueuePersistenceService,
+    );
+    this.transcript = new ProcessLiveTranscript(
+      this,
+      this.lifecycle,
+      () => this.messageQueue.reportsTakenInputs === true,
+    );
+    this.recaps = new ProcessRecaps(
+      this,
+      this.lifecycle,
+      this.transcript,
+      NATIVE_RECAP_FALLBACK_GRACE_MS,
+      options,
+    );
     this.abortFn = options.abortFn ?? null;
     this.detachForServerReloadFn = options.detachForServerReloadFn ?? null;
     this._permissionMode = options.permissionMode ?? "default";
@@ -752,52 +649,44 @@ export class Process {
     this.publishAgentctlSessionIdFn =
       options.publishAgentctlSessionIdFn ?? null;
     this._isProcessAlive = options.isProcessAlive ?? null;
-    this.probeLivenessFn = options.probeLivenessFn ?? null;
-    this.getProviderActivityFn = options.getProviderActivityFn ?? null;
-    this.getProviderRetentionFn = options.getProviderRetentionFn ?? null;
-    this.lastPublishedProviderRetained = this.getProviderRetentionSnapshot({
-      reconcile: false,
-    }).retained;
-    this.refreshPromptCacheFn = options.refreshPromptCacheFn ?? null;
-    this.isAutomationPausedFn = options.isAutomationPaused ?? (() => false);
-    this.providerRuntimeStatus = options.initialProviderRuntimeStatus ?? null;
-    this._recapMode =
-      options.recapMode ?? (options.recapsEnabled ? "side-session" : "off");
-    this._recapAfterSeconds = normalizeRecapAfterSeconds(
-      options.recapAfterSeconds ?? DEFAULT_RECAP_AFTER_SECONDS,
+    this.livenessTracker = new ProviderLivenessTracker(
+      this,
+      this.lifecycle,
+      () => this.deferredQueueDepth,
+      options,
     );
-    this._promptSuggestionMode = options.promptSuggestionMode ?? "off";
-    this._helperSideModel =
-      options.helperSideModel ?? HELPER_SIDE_MODEL_CHEAPEST;
-    this._lastMessageTime = new Date();
-    this._lastProviderMessageTime = null;
-    this._lastStateChangeTime = this.startedAt;
+    const isAutomationPaused = options.isAutomationPaused ?? (() => false);
+    this.keepalive = new PromptCacheKeepalive(this, {
+      refresh: options.refreshPromptCacheFn,
+      isAutomationPaused,
+      onRetentionChanged: () => this.viewerLifecycle.retentionChanged(),
+    });
+    this.runtimeStatus = new ProviderRuntimeStatusTracker(
+      this.provider,
+      this.lifecycle,
+      options.initialProviderRuntimeStatus ?? null,
+    );
+    this.promptSuggestionMode = options.promptSuggestionMode ?? "off";
 
     // Exit promise resolves when the CLI process fully terminates
     this._exitPromise = new Promise((resolve) => {
       this._exitResolve = resolve;
     });
-    this.providerSessionIdSettlement = new Promise((resolve, reject) => {
-      this.resolveProviderSessionIdSettlement = resolve;
-      this.rejectProviderSessionIdSettlement = reject;
-    });
-    void this.providerSessionIdSettlement.catch(() => undefined);
-    if (options.initializedSessionId) {
-      this.bindNativeId(options.initializedSessionId);
-      this.nativeSessionIdResolved = true;
-      this.resolveProviderSessionId(options.initializedSessionId);
-    }
+    this.nativeBinding = new NativeSessionBinding(
+      this.managedIdentity,
+      options.initializedSessionId,
+    );
 
     const viewerLifecycleOptions: ProcessViewerLifecycleOptions = {
       processId: this.id,
       projectId: this.projectId,
       getSessionId: () => this._sessionId,
       startedAt: this.startedAt,
-      initialState: this._state,
+      initialState: this.lifecycle.state,
       idleTimeoutMs: options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
       shouldRetainIdleProcess: options.shouldRetainIdleProcess,
       hasPromptCacheKeepaliveLease: () =>
-        this.hasPromptCacheKeepaliveLease() && !this.isAutomationPausedFn(),
+        this.keepalive.hasLease && !isAutomationPaused(),
       getProviderRetention: () => this.getProviderRetentionSnapshot(),
       getLivenessSnapshot: () => this.getLivenessSnapshot(),
       getLiveDeltaSubscriberCount: () => this.liveDeltaSubscriberCount,
@@ -849,7 +738,7 @@ export class Process {
             ? "automatic"
             : undefined;
         if (turnKind) {
-          this.emit({
+          this.lifecycle.emit({
             type: "provider-turn-started",
             startedAtMs: Date.now(),
             turnKind,
@@ -892,7 +781,7 @@ export class Process {
     const resolved = resolve(this.requestedModel);
     if (resolved) {
       this._resolvedModel = resolved;
-      this.emit({ type: "model-resolved", model: resolved });
+      this.lifecycle.emit({ type: "model-resolved", model: resolved });
     }
   }
 
@@ -929,25 +818,26 @@ export class Process {
   }
 
   get state(): ProcessState {
-    return this._state;
+    return this.lifecycle.state;
   }
 
   /** When the last SDK message was received (for staleness detection) */
   get lastMessageTime(): Date {
-    return this._lastMessageTime;
+    return this.livenessTracker.lastMessageTime;
   }
 
   /** Last real provider message, or null before this Process observes one. */
   get lastProviderMessageTime(): Date | null {
-    return this._lastProviderMessageTime;
+    return this.livenessTracker.lastProviderMessageTime;
   }
 
+  /** Last provider content receipt, excluding command/configuration telemetry. */
   get lastProviderContentTime(): Date | null {
-    return this._lastProviderContentTime;
+    return this.livenessTracker.lastProviderContentTime;
   }
 
   get lastPromptCacheRefreshTime(): Date | null {
-    return this.lastPromptCacheKeepaliveAt;
+    return this.keepalive.lastRefreshAt;
   }
 
   /**
@@ -982,7 +872,7 @@ export class Process {
   }
 
   get canProbeLiveness(): boolean {
-    return this.probeLivenessFn !== null;
+    return this.livenessTracker.canProbe;
   }
 
   get canSteer(): boolean {
@@ -990,7 +880,7 @@ export class Process {
   }
 
   get lastLivenessProbe(): LivenessProbeResult | null {
-    return this._lastLivenessProbe;
+    return this.livenessTracker.lastProbe;
   }
 
   get liveness(): SessionLivenessSnapshot {
@@ -998,47 +888,68 @@ export class Process {
   }
 
   get recapMode(): RecapMode {
-    return this._recapMode;
+    return this.recaps.recapMode;
   }
 
   get recapAfterSeconds(): number {
-    return this._recapAfterSeconds;
+    return this.recaps.recapAfterSeconds;
   }
 
   get isRecapPausedUntilUserTurn(): boolean {
-    return this.recapPausedUntilUserTurn;
+    return this.recaps.isPausedUntilUserTurn;
   }
 
   pauseRecapsUntilUserTurn(): void {
-    this.recapPausedUntilUserTurn = true;
-    this.pendingRecapRequest = null;
+    this.recaps.pauseRecapsUntilUserTurn();
+  }
+
+  resumeRecapsAfterUserTurn(): void {
+    this.recaps.resumeRecapsAfterUserTurn();
   }
 
   get helperSideModel(): string {
-    return this._helperSideModel;
+    return this.recaps.helperSideModel;
   }
 
-  get promptSuggestionMode(): PromptSuggestionMode {
-    return this._promptSuggestionMode;
+  setRecapConfig(config: Parameters<ProcessRecaps["setRecapConfig"]>[0]): void {
+    this.recaps.setRecapConfig(config);
   }
 
-  setRecapConfig(config: {
-    recapMode?: RecapMode;
-    recapAfterSeconds?: number;
-    helperSideModel?: string;
-  }): void {
-    if (config.recapMode !== undefined) {
-      this._recapMode = config.recapMode;
-    }
-    if (config.recapAfterSeconds !== undefined) {
-      this._recapAfterSeconds = normalizeRecapAfterSeconds(
-        config.recapAfterSeconds,
-      );
-    }
-    if (config.helperSideModel !== undefined) {
-      this._helperSideModel =
-        config.helperSideModel || HELPER_SIDE_MODEL_CHEAPEST;
-    }
+  /** Snapshot of recent assistant text used as context for a recap. */
+  getRecentAssistantText(sinceMs?: number | null): string[] {
+    return this.recaps.getRecentAssistantText(sinceMs);
+  }
+
+  getNativeRecapSince(
+    sinceMs?: number | null,
+  ): ReturnType<ProcessRecaps["getNativeRecapSince"]> {
+    return this.recaps.getNativeRecapSince(sinceMs);
+  }
+
+  waitForNativeRecapSince(
+    sinceMs: number | null,
+    timeoutMs: number,
+  ): ReturnType<ProcessRecaps["waitForNativeRecapSince"]> {
+    return this.recaps.waitForNativeRecapSince(sinceMs, timeoutMs);
+  }
+
+  /**
+   * Run a server-side recap of recent assistant activity and emit it as a
+   * synthetic `away_summary` message. The caller (Supervisor) looks up the
+   * provider. See topics/recaps.md.
+   */
+  requestRecap(
+    provider: AgentProvider,
+    options?: { sinceMs?: number | null },
+  ): Promise<RecapRequestResult> {
+    return this.recaps.requestRecap(provider, options);
+  }
+
+  requestTailedRecapFallback(
+    provider: AgentProvider,
+    options?: { sinceMs?: number | null },
+  ): Promise<RecapRequestResult> {
+    return this.recaps.requestTailedRecapFallback(provider, options);
   }
 
   /** OS PID of the spawned agent child process */
@@ -1076,38 +987,31 @@ export class Process {
     return this.deferredQueue.some((entry) => !hasPatientQueueIntent(entry));
   }
 
-  async waitForPatientQueuePersistenceIdle(): Promise<void> {
-    await this.patientQueuePersistenceTail;
+  waitForPatientQueuePersistenceIdle(): Promise<void> {
+    return this.patientPersistence.waitForIdle();
   }
 
-  getLivenessSnapshot(now = new Date()): SessionLivenessSnapshot {
-    const providerActivity = this.getProviderActivityFn?.();
-    const providerRetention = this.getProviderRetentionSnapshot();
-    return buildSessionLivenessSnapshot({
-      provider: this.provider,
-      state: this.toLivenessState(),
-      startedAt: this.startedAt,
-      lastStateChangeAt: this._lastStateChangeTime,
-      lastProviderMessageAt: this._lastProviderMessageTime,
-      lastRawProviderEventAt: providerActivity?.lastRawProviderEventAt ?? null,
-      lastRawProviderEventSource:
-        providerActivity?.lastRawProviderEventSource ?? null,
-      lastLivenessProbe: this._lastLivenessProbe,
-      processAlive: this.isProcessAlive,
-      providerRetention,
-      lastWakeReason: this.lastWakeReason,
-      queueDepth: this.queueDepth,
-      deferredQueueDepth: this.deferredQueueDepth,
-      now,
+  preservePatientDeferredMessagesForRestart(): Promise<number> {
+    if (!this.patientPersistence.enabled || this.queuedCompactionBlocksInput)
+      return Promise.resolve(0);
+    const entries = this.deferredQueue.filter(
+      (entry) =>
+        hasPatientQueueIntent(entry) &&
+        (!entry.compact || entry.compact.state === "pending"),
+    );
+    if (entries.length === 0) return Promise.resolve(0);
+    return this.patientPersistence.preserveForRestart(entries, (preserved) => {
+      this.deferredQueue = this.deferredQueue.filter(
+        (entry) => !preserved.has(entry),
+      );
+      this.emitDeferredQueueChange();
     });
   }
 
   getProviderRetentionSnapshot(
     ...read: Parameters<ProviderRetentionRead>
   ): ProviderRetentionSnapshot {
-    return (
-      this.getProviderRetentionFn?.(...read) ?? { retained: false, reasons: [] }
-    );
+    return this.livenessTracker.readProviderRetention(...read);
   }
 
   /**
@@ -1118,7 +1022,7 @@ export class Process {
    */
   isRetainingProviderWork(): boolean {
     return (
-      this._state.type === "idle" &&
+      this.lifecycle.state.type === "idle" &&
       this.getProviderRetentionSnapshot().retained
     );
   }
@@ -1126,396 +1030,31 @@ export class Process {
   /** Publish a changed snapshot. Returns whether it flipped `retained`: only
    * that affects idle reaping and row activity; the rest is liveness. */
   handleProviderRetentionChanged(): boolean {
-    this.emit({ type: "liveness-update" });
-    const retained = this.getProviderRetentionSnapshot().retained;
-    if (retained === this.lastPublishedProviderRetained) return false;
-    this.lastPublishedProviderRetained = retained;
+    if (!this.livenessTracker.publishRetentionChange()) return false;
     this.viewerLifecycle.retentionChanged();
     return true;
   }
 
+  getLivenessSnapshot(now = new Date()): SessionLivenessSnapshot {
+    return this.livenessTracker.getLivenessSnapshot(now);
+  }
+
+  probeLiveness(): Promise<LivenessProbeResult | null> {
+    return this.livenessTracker.probeLiveness();
+  }
+
   supportsPromptCacheKeepalive(): boolean {
-    return this.refreshPromptCacheFn !== null;
+    return this.keepalive.supported;
   }
 
   registerPromptCacheKeepaliveLease(
-    lease: PromptCacheKeepaliveLease,
+    lease: Parameters<PromptCacheKeepalive["register"]>[0],
   ): () => void {
-    if (!this.refreshPromptCacheFn) {
-      return () => {};
-    }
-    const leaseId = randomUUID();
-    this.promptCacheKeepaliveLeases.set(leaseId, lease);
-    this.schedulePromptCacheKeepalive();
-    return () => {
-      this.promptCacheKeepaliveLeases.delete(leaseId);
-      if (this.promptCacheKeepaliveLeases.size === 0) {
-        this.clearPromptCacheKeepaliveTimer();
-        this.viewerLifecycle.retentionChanged();
-      } else {
-        this.schedulePromptCacheKeepalive();
-      }
-    };
-  }
-
-  private hasPromptCacheKeepaliveLease(): boolean {
-    return this.promptCacheKeepaliveLeases.size > 0;
-  }
-
-  private resolvePromptCacheKeepaliveInactivityMs(): number | null {
-    let resolved: number | null = null;
-    for (const lease of this.promptCacheKeepaliveLeases.values()) {
-      const value = lease.getInactivityMs();
-      if (value === null || !Number.isFinite(value) || value <= 0) {
-        continue;
-      }
-      resolved = resolved === null ? value : Math.min(resolved, value);
-    }
-    return resolved;
-  }
-
-  private schedulePromptCacheKeepalive(): void {
-    this.clearPromptCacheKeepaliveTimer();
-    if (
-      !this.refreshPromptCacheFn ||
-      this.promptCacheKeepaliveLeases.size === 0 ||
-      this.isAutomationPausedFn() ||
-      this._state.type === "terminated"
-    ) {
-      return;
-    }
-
-    const inactivityMs = this.resolvePromptCacheKeepaliveInactivityMs();
-    if (inactivityMs === null) {
-      return;
-    }
-
-    const now = Date.now();
-    const dueInMs = this.getPromptCacheKeepaliveDueInMs(now, inactivityMs);
-    const timer = setTimeout(
-      () => {
-        this.promptCacheKeepaliveTimer = null;
-        void this.runPromptCacheKeepalive();
-      },
-      Math.max(PROMPT_CACHE_KEEPALIVE_MIN_DELAY_MS, dueInMs),
-    );
-    timer.unref?.();
-    this.promptCacheKeepaliveTimer = timer;
-  }
-
-  private getPromptCacheKeepaliveDueInMs(
-    now: number,
-    inactivityMs: number,
-  ): number {
-    if (this._state.type !== "idle" || this.queueDepth > 0) {
-      return PROMPT_CACHE_KEEPALIVE_RECHECK_MS;
-    }
-    if (this.isProcessAlive === false) {
-      return PROMPT_CACHE_KEEPALIVE_RECHECK_MS;
-    }
-
-    const liveness = this.getLivenessSnapshot(new Date(now));
-    if (liveness.derivedStatus !== "verified-idle") {
-      return PROMPT_CACHE_KEEPALIVE_RECHECK_MS;
-    }
-
-    const candidates = [
-      this._state.since.getTime(),
-      this.lastPromptCacheKeepaliveAt?.getTime() ?? null,
-      parseIsoMs(liveness.lastProviderMessageAt),
-      parseIsoMs(liveness.lastRawProviderEventAt),
-    ].filter((value): value is number => value !== null);
-    const anchorMs =
-      candidates.length > 0
-        ? Math.max(...candidates)
-        : this.startedAt.getTime();
-    return Math.max(0, anchorMs + inactivityMs - now);
-  }
-
-  private async runPromptCacheKeepalive(): Promise<void> {
-    if (this.isAutomationPausedFn()) {
-      this.clearPromptCacheKeepaliveTimer();
-      return;
-    }
-    if (this.promptCacheKeepaliveInFlight) {
-      this.schedulePromptCacheKeepalive();
-      return;
-    }
-    const inactivityMs = this.resolvePromptCacheKeepaliveInactivityMs();
-    if (
-      !this.refreshPromptCacheFn ||
-      inactivityMs === null ||
-      this.promptCacheKeepaliveLeases.size === 0
-    ) {
-      return;
-    }
-
-    const now = Date.now();
-    if (this.getPromptCacheKeepaliveDueInMs(now, inactivityMs) > 0) {
-      this.schedulePromptCacheKeepalive();
-      return;
-    }
-
-    const log = getLogger();
-    this.promptCacheKeepaliveInFlight = true;
-    try {
-      const result = await this.refreshPromptCacheFn({
-        sessionId: this._sessionId,
-      });
-      if (result.refreshed) {
-        this.lastPromptCacheKeepaliveAt = new Date();
-        log.info(
-          {
-            event: "prompt_cache_keepalive_refreshed",
-            sessionId: this._sessionId,
-            processId: this.id,
-            projectId: this.projectId,
-            provider: this.provider,
-            mode: result.mode,
-            inactivityMinutes: Math.round(inactivityMs / 60_000),
-            usage: result.usage,
-          },
-          `Prompt-cache keepalive refreshed: ${this._sessionId}`,
-        );
-      } else {
-        log.warn(
-          {
-            event: "prompt_cache_keepalive_noop",
-            sessionId: this._sessionId,
-            processId: this.id,
-            projectId: this.projectId,
-            provider: this.provider,
-            mode: result.mode,
-            detail: result.detail,
-          },
-          `Prompt-cache keepalive did not refresh: ${this._sessionId}`,
-        );
-      }
-    } catch (error) {
-      log.warn(
-        {
-          event: "prompt_cache_keepalive_failed",
-          sessionId: this._sessionId,
-          processId: this.id,
-          projectId: this.projectId,
-          provider: this.provider,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        `Prompt-cache keepalive failed: ${this._sessionId}`,
-      );
-    } finally {
-      this.promptCacheKeepaliveInFlight = false;
-      this.schedulePromptCacheKeepalive();
-    }
+    return this.keepalive.register(lease);
   }
 
   handleAutomationPauseChanged(): void {
-    this.clearPromptCacheKeepaliveTimer();
-    this.viewerLifecycle.retentionChanged();
-    if (!this.isAutomationPausedFn()) {
-      this.schedulePromptCacheKeepalive();
-    }
-  }
-
-  private recordWakeReason(
-    reason: SessionWakeReason,
-    message?: SDKMessage,
-    at = new Date(),
-  ): void {
-    this.lastWakeReason = {
-      at: at.toISOString(),
-      fromState: this._state.type,
-      reason,
-      ...(message ? { messageType: message.type } : {}),
-      ...(message && getSdkMessageSubtype(message)
-        ? { messageSubtype: getSdkMessageSubtype(message) }
-        : {}),
-    };
-  }
-
-  private transitionToInTurnForWake(
-    reason: SessionWakeReason,
-    message?: SDKMessage,
-    at?: Date,
-  ): void {
-    if (this._state.type === "in-turn") {
-      return;
-    }
-    this.recordWakeReason(reason, message, at);
-    this.setState({ type: "in-turn" });
-  }
-
-  private promoteIdleForProviderWork(
-    message: SDKMessage,
-    receivedAt: Date,
-  ): void {
-    if (this._state.type !== "idle" || !isProviderWorkWakeMessage(message)) {
-      return;
-    }
-    this.transitionToInTurnForWake(
-      "provider-message-after-idle",
-      message,
-      receivedAt,
-    );
-  }
-
-  private observeProviderRuntimeStatus(
-    message: SDKMessage,
-    receivedAt: Date,
-  ): void {
-    if (isClaudeSdkApiRetryMessage(this.provider, message)) {
-      this.setProviderRuntimeStatus(
-        buildClaudeApiRetryStatus(
-          this.provider,
-          this.providerRuntimeStatus,
-          message,
-          receivedAt,
-        ),
-      );
-      return;
-    }
-
-    const claudeCompactionQuotaStatus = buildClaudeGatewayCompactionQuotaStatus(
-      this.provider,
-      message,
-      receivedAt,
-    );
-    if (claudeCompactionQuotaStatus) {
-      this.setProviderRuntimeStatus(claudeCompactionQuotaStatus);
-      return;
-    }
-
-    const claudeTerminalStatus = buildClaudeApiTerminalStatus(
-      this.provider,
-      message,
-      receivedAt,
-    );
-    if (claudeTerminalStatus) {
-      this.setProviderRuntimeStatus(claudeTerminalStatus);
-      return;
-    }
-
-    const codexRetryStatus = buildCodexRetryStatus(
-      this.provider,
-      this.providerRuntimeStatus,
-      message,
-      receivedAt,
-    );
-    if (codexRetryStatus) {
-      this.setProviderRuntimeStatus(codexRetryStatus);
-      return;
-    }
-
-    const terminalStatus = buildCodexTerminalStatus(
-      this.provider,
-      message,
-      receivedAt,
-    );
-    if (terminalStatus) {
-      this.setProviderRuntimeStatus(terminalStatus);
-      return;
-    }
-
-    const antigravityTerminalStatus = buildAntigravityTerminalStatus(
-      this.provider,
-      message,
-      receivedAt,
-    );
-    if (antigravityTerminalStatus) {
-      this.setProviderRuntimeStatus(antigravityTerminalStatus);
-      return;
-    }
-
-    if (message.type === "user") {
-      this.clearProviderRuntimeStatus();
-      return;
-    }
-
-    if (
-      isProviderRuntimeProgressMessage(message) &&
-      this.providerRuntimeStatus?.kind === "retrying"
-    ) {
-      this.clearProviderRuntimeStatus();
-    }
-  }
-
-  private setProviderRuntimeStatus(status: ProviderRuntimeStatus): void {
-    if (providerRuntimeStatusesEqual(this.providerRuntimeStatus, status)) {
-      return;
-    }
-    this.providerRuntimeStatus = status;
-    this.emit({ type: "provider-runtime-status-change", status });
-  }
-
-  private clearProviderRuntimeStatus(): void {
-    this.setProviderRuntimeStatus(null);
-  }
-
-  private clearRetryingProviderRuntimeStatus(): void {
-    if (this.providerRuntimeStatus?.kind === "retrying") {
-      this.clearProviderRuntimeStatus();
-    }
-  }
-
-  private toLivenessState(): LivenessProcessState {
-    switch (this._state.type) {
-      case "waiting-input":
-        return { type: "waiting-input" };
-      case "terminated":
-        return { type: "terminated", reason: this._state.reason };
-      default:
-        return this._state;
-    }
-  }
-
-  async probeLiveness(): Promise<LivenessProbeResult | null> {
-    if (!this.probeLivenessFn) {
-      return null;
-    }
-    if (this._livenessProbeInFlight !== null) {
-      return await this._livenessProbeInFlight;
-    }
-
-    this._livenessProbeInFlight = this.runLivenessProbe();
-    try {
-      return await this._livenessProbeInFlight;
-    } finally {
-      this._livenessProbeInFlight = null;
-    }
-  }
-
-  private async runLivenessProbe(): Promise<LivenessProbeResult> {
-    const checkedAt = new Date();
-    let result: ProviderLivenessProbeResult;
-    try {
-      if (!this.probeLivenessFn) {
-        result = {
-          status: "unavailable",
-          source: "process",
-          detail: "No provider liveness probe is available",
-          checkedAt,
-        };
-      } else {
-        result = await this.probeLivenessFn();
-      }
-    } catch (error) {
-      result = {
-        status: "error",
-        source: `${this.provider}:probe`,
-        detail: error instanceof Error ? error.message : String(error),
-        checkedAt,
-      };
-    }
-
-    const record: LivenessProbeResult = {
-      checkedAt: result.checkedAt ?? checkedAt,
-      status: result.status,
-      source: result.source,
-      ...(result.detail ? { detail: result.detail } : {}),
-    };
-    this._lastLivenessProbe = record;
-    this.emit({ type: "liveness-update" });
-    return record;
+    this.keepalive.automationPauseChanged();
   }
 
   get permissionMode(): PermissionMode {
@@ -1564,7 +1103,7 @@ export class Process {
   updateThinkingConfig(thinking?: ThinkingConfig, effort?: EffortLevel): void {
     this._thinking = thinking;
     this._effort = effort;
-    this.emit({ type: "configuration-applied", setting: "thinking" });
+    this.lifecycle.emit({ type: "configuration-applied", setting: "thinking" });
   }
 
   /**
@@ -1607,7 +1146,10 @@ export class Process {
     );
     await this.setServiceTierFn(serviceTier);
     this._serviceTier = serviceTier;
-    this.emit({ type: "configuration-applied", setting: "serviceTier" });
+    this.lifecycle.emit({
+      type: "configuration-applied",
+      setting: "serviceTier",
+    });
     return true;
   }
 
@@ -1633,7 +1175,7 @@ export class Process {
         sessionId: this._sessionId,
         processId: this.id,
         projectId: this.projectId,
-        currentState: this._state.type,
+        currentState: this.lifecycle.state.type,
       },
       `Interrupting process: ${this._sessionId}`,
     );
@@ -1644,8 +1186,8 @@ export class Process {
     if (interrupted !== false) {
       await options?.beforeQueueDrain?.();
       this.resolvePendingToolApprovals("Operation interrupted");
-      if (this._state.type === "waiting-input") {
-        this.transitionToInTurnForWake("tool-approval-resolved");
+      if (this.lifecycle.state.type === "waiting-input") {
+        this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
       }
     }
 
@@ -1661,7 +1203,7 @@ export class Process {
       const deferredEntries = this.deferredQueue;
       const deferredDrained = deferredEntries.map((e) => e.message);
       this.deferredQueue = [];
-      this.deletePersistedPatientDeferredEntries(deferredEntries, "promoted");
+      this.patientPersistence.deleteEntries(deferredEntries, "promoted");
       this.emitDeferredQueueChange("promoted");
 
       const all = [
@@ -1688,7 +1230,7 @@ export class Process {
               { promoteIfReady: false },
             );
           }
-          if (this._state.type === "idle")
+          if (this.lifecycle.state.type === "idle")
             this.promoteEligibleDeferredAfterTurn();
           this.releaseHeldTurnBoundary();
           return true;
@@ -1771,7 +1313,7 @@ export class Process {
       },
       () => {
         this.messageQueue.setConfigurationInputHeld?.(false);
-        if (this._state.type === "idle" && !this.effortBoundaryBlocked)
+        if (this.lifecycle.state.type === "idle" && !this.effortBoundaryBlocked)
           this.continueAfterTurnBoundary(false);
       },
     );
@@ -1791,8 +1333,8 @@ export class Process {
       pendingEffort: true,
     });
     const canDeferUntilBoundary =
-      (this._state.type === "in-turn" ||
-        this._state.type === "waiting-input") &&
+      (this.lifecycle.state.type === "in-turn" ||
+        this.lifecycle.state.type === "waiting-input") &&
       !this.effortBoundaryBlocked;
     if (canDeferUntilBoundary && !this.effortUpdatesActiveTurn) {
       getLogger().info(
@@ -1853,7 +1395,7 @@ export class Process {
     );
     await this.setEffortFn(effort);
     this._effort = effort;
-    this.emit({ type: "configuration-applied", setting: "effort" });
+    this.lifecycle.emit({ type: "configuration-applied", setting: "effort" });
   }
 
   private async applyPendingEffort(): Promise<void> {
@@ -1986,7 +1528,7 @@ export class Process {
     }
     const result = await this.runProviderCommandFn(command, argument);
     if (result.handled && result.output) {
-      await this.publishLocalNotice(
+      await this.transcript.publishLocalNotice(
         {
           content: result.output.summary,
           details: result.output.details,
@@ -1999,57 +1541,13 @@ export class Process {
     return result;
   }
 
-  /**
-   * Publish a YA local notice row into the live transcript, after the latest
-   * turn content (or the message still streaming). Publications run one at a
-   * time in call order, and a notice with `persist` is shown only once
-   * persisted, so a reload never shows less than the live view did.
-   */
-  private async publishLocalNotice(
-    notice: LocalNotice,
-    persist?: (message: DurableLocalCommandMessage) => Promise<void>,
-  ): Promise<DurableLocalCommandMessage> {
-    const previousPublication = this.localNoticePublication;
-    let releasePublication!: () => void;
-    const publication = new Promise<void>((resolve) => {
-      releasePublication = resolve;
-    });
-    this.localNoticePublication = publication;
-    if (previousPublication !== null) await previousPublication;
-    try {
-      const placementAfterMessageId =
-        this._streamingMessageId ??
-        this.getMessageHistory()
-          .reverse()
-          .find(
-            (message) =>
-              typeof message.uuid === "string" &&
-              !message.isSynthetic &&
-              (message.type === "assistant" || message.type === "user"),
-          )?.uuid;
-      const message = buildLocalNoticeMessage(
-        notice,
-        this._sessionId,
-        placementAfterMessageId,
-      );
-      await persist?.(message);
-      this.replay.append(message as SDKMessage);
-      this.emit({ type: "message", message: message as SDKMessage });
-      return message;
-    } finally {
-      releasePublication();
-      if (this.localNoticePublication === publication)
-        this.localNoticePublication = null;
-    }
-  }
-
   get supportsNativeCommands(): boolean {
     return this.runProviderCommandFn !== null;
   }
 
   /** Whether the provider has reported the canonical session id for this run. */
   get providerSessionIdSettled(): boolean {
-    return this.nativeSessionIdResolved;
+    return this.nativeBinding.settled;
   }
 
   /**
@@ -2058,7 +1556,7 @@ export class Process {
    * be dispatched out of band ahead of that delivery.
    */
   get awaitingFirstMessageToStart(): boolean {
-    return this.providerStartsOnFirstMessage && !this.nativeSessionIdResolved;
+    return this.providerStartsOnFirstMessage && !this.nativeBinding.settled;
   }
 
   async appendConversationContext(
@@ -2167,8 +1665,8 @@ export class Process {
     }
 
     const interruptsRetryingTurn =
-      this._state.type === "in-turn" &&
-      this.providerRuntimeStatus?.kind === "retrying";
+      this.lifecycle.state.type === "in-turn" &&
+      this.runtimeStatus.current?.kind === "retrying";
     if (interruptsRetryingTurn && !this.interruptFn) {
       return false;
     }
@@ -2192,14 +1690,14 @@ export class Process {
       });
       if (
         !interrupted &&
-        this._state.type === "in-turn" &&
-        this.providerRuntimeStatus?.kind === "retrying"
+        this.lifecycle.state.type === "in-turn" &&
+        this.runtimeStatus.current?.kind === "retrying"
       ) {
         throw new Error(
           "Provider retry could not be interrupted before changing models",
         );
       }
-      this.clearRetryingProviderRuntimeStatus();
+      this.runtimeStatus.clearRetrying();
     } else {
       await setModel(model);
     }
@@ -2218,7 +1716,7 @@ export class Process {
     this._resolvedModel =
       model === undefined ? null : (this.resolveModel?.(model) ?? model);
     this._requestedModel = requestedModel;
-    this.emit({ type: "configuration-applied", setting: "model" });
+    this.lifecycle.emit({ type: "configuration-applied", setting: "model" });
   }
 
   /**
@@ -2226,7 +1724,7 @@ export class Process {
    * A terminated process cannot accept new messages.
    */
   get isTerminated(): boolean {
-    return this._state.type === "terminated";
+    return this.lifecycle.state.type === "terminated";
   }
 
   /** A prior provider may still be running, so no replacement may claim this session. */
@@ -2238,8 +1736,8 @@ export class Process {
    * Get the termination reason if the process was terminated.
    */
   get terminationReason(): string | null {
-    if (this._state.type === "terminated") {
-      return this._state.reason;
+    if (this.lifecycle.state.type === "terminated") {
+      return this.lifecycle.state.reason;
     }
     return null;
   }
@@ -2252,7 +1750,11 @@ export class Process {
   setPermissionMode(mode: PermissionMode): void {
     this._permissionMode = mode;
     this._modeVersion++;
-    this.emit({ type: "mode-change", mode, version: this._modeVersion });
+    this.lifecycle.emit({
+      type: "mode-change",
+      mode,
+      version: this._modeVersion,
+    });
     this.applySelectedModeToPendingApprovals();
   }
 
@@ -2265,7 +1767,7 @@ export class Process {
       return;
     }
     this._appliedPermissionMode = mode;
-    this.emit({ type: "mode-applied", mode });
+    this.lifecycle.emit({ type: "mode-applied", mode });
   }
 
   private emitCompletion(): void {
@@ -2274,7 +1776,7 @@ export class Process {
     this.unsubscribeMessageQueueYielded?.();
     this.unsubscribeMessageQueueYielded = undefined;
     this.settleNote({ text: "", heldNote: this.heldNote }, false);
-    this.emit({ type: "complete" });
+    this.lifecycle.emit({ type: "complete" });
   }
 
   /**
@@ -2287,7 +1789,7 @@ export class Process {
   private publishProviderFailureNotice(
     error: Error,
   ): Promise<DurableLocalCommandMessage> {
-    return this.publishLocalNotice(providerFailureNotice(error));
+    return this.transcript.publishLocalNotice(providerFailureNotice(error));
   }
 
   /**
@@ -2299,11 +1801,11 @@ export class Process {
     error?: Error,
     options?: { failureNotice?: DurableLocalCommandMessage },
   ): void {
-    if (this._state.type === "terminated") {
+    if (this.lifecycle.state.type === "terminated") {
       return; // Already terminated
     }
 
-    this.rejectProviderSessionId(
+    this.nativeBinding.reject(
       error ??
         new Error(
           `Process terminated before reporting a provider session id: ${reason}`,
@@ -2325,26 +1827,26 @@ export class Process {
         errorStack: error?.stack,
         durationMs,
         pendingApprovalCount,
-        previousState: this._state.type,
+        previousState: this.lifecycle.state.type,
       },
       `Process terminated: ${this._sessionId} - ${reason}`,
     );
 
     this.viewerLifecycle.stop();
-    this.clearPromptCacheKeepaliveTimer();
-    this.replay.stop();
+    this.keepalive.clearTimer();
+    this.transcript.replay.stop();
     this.iteratorDone = true;
-    this.clearRetryingProviderRuntimeStatus();
+    this.runtimeStatus.clearRetrying();
 
     this.resolvePendingToolApprovals(`Process terminated: ${reason}`);
 
-    this.setState({ type: "terminated", reason, error });
+    this.lifecycle.setState({ type: "terminated", reason, error });
     this.settleNote({ text: "", heldNote: this.heldNote }, false);
     this.failQueuedCompaction(
       "Provider ended before queued compaction completed",
     );
     this.releaseQueuedCompaction();
-    this.emit({
+    this.lifecycle.emit({
       type: "terminated",
       reason,
       error,
@@ -2378,8 +1880,8 @@ export class Process {
       },
       `Provider teardown remains unverified: ${this._sessionId}`,
     );
-    this.setState({ type: "terminated", reason, error: failure });
-    this.emit({ type: "terminated", reason, error: failure });
+    this.lifecycle.setState({ type: "terminated", reason, error: failure });
+    this.lifecycle.emit({ type: "terminated", reason, error: failure });
   }
 
   /**
@@ -2387,61 +1889,75 @@ export class Process {
    * settlement prevents a caller from missing an earlier startup failure.
    */
   waitForProviderSessionId(timeoutMs = 60_000): Promise<string> {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-
-      const finish = (result: { id: string } | { error: Error }) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        if ("id" in result) {
-          resolve(result.id);
-        } else {
-          reject(result.error);
-        }
-      };
-
-      const timeout = setTimeout(
-        () =>
-          finish({
-            error: new Error(
-              `Timed out waiting ${timeoutMs}ms for provider session id`,
-            ),
-          }),
-        timeoutMs,
-      );
-      timeout.unref?.();
-
-      void this.providerSessionIdSettlement.then(
-        (id) => finish({ id }),
-        (error) => finish({ error }),
-      );
-    });
-  }
-
-  private resolveProviderSessionId(id: string): void {
-    this.resolveProviderSessionIdSettlement?.(id);
-    this.resolveProviderSessionIdSettlement = null;
-    this.rejectProviderSessionIdSettlement = null;
-  }
-
-  private rejectProviderSessionId(error: Error): void {
-    this.rejectProviderSessionIdSettlement?.(error);
-    this.resolveProviderSessionIdSettlement = null;
-    this.rejectProviderSessionIdSettlement = null;
+    return this.nativeBinding.wait(timeoutMs);
   }
 
   getProviderRuntimeStatus(): ProviderRuntimeStatus {
-    return this.providerRuntimeStatus;
+    return this.runtimeStatus.current;
+  }
+
+  /**
+   * Recent messages for replay to a late-joining client, including in-turn
+   * steer echoes kept until their turn ends.
+   */
+  getMessageHistory(): SDKMessage[] {
+    return this.transcript.getMessageHistory();
+  }
+
+  /** `getMessageHistory()` with each input where the provider took it. */
+  getInputOrderedHistory(): SDKMessage[] {
+    return this.transcript.getInputOrderedHistory();
+  }
+
+  /** Where an input's echo belongs; undefined leaves it where it was sent. */
+  getInputPlacement(id: string): InputPlacement | undefined {
+    return this.transcript.getInputPlacement(id);
+  }
+
+  /** Replay position of a `getMessageHistory()` entry, if it was buffered. */
+  getReplaySeq(message: SDKMessage): number | undefined {
+    return this.transcript.getReplaySeq(message);
+  }
+
+  /** Replay position of the most recently buffered message (0 before any). */
+  getReplayCursor(): number {
+    return this.transcript.getReplayCursor();
+  }
+
+  /** Text of the message now streaming, or null if none is. */
+  getStreamingContent(): { messageId: string; text: string } | null {
+    return this.transcript.getStreamingContent();
+  }
+
+  /** Keep catch-up text current: append native deltas or replace snapshots. */
+  accumulateStreamingText(
+    messageId: string,
+    text: string,
+    mode?: "delta" | "snapshot",
+  ): void {
+    this.transcript.accumulateStreamingText(messageId, text, mode);
+  }
+
+  /** Clear streaming text accumulator (called when stream ends). */
+  clearStreamingText(): void {
+    this.transcript.clearStreamingText();
+  }
+
+  /** Emit a YA-side system message without touching the provider transcript. */
+  emitSyntheticSystemMessage(
+    subtype: "away_summary",
+    content: string,
+  ): DurableRecapMessage {
+    return this.transcript.emitSyntheticSystemMessage(subtype, content);
   }
 
   getInfo(): ProcessInfo {
     let activity: AgentActivity;
-    if (this._state.type === "terminated") {
+    if (this.lifecycle.state.type === "terminated") {
       activity = "terminated";
-    } else if (this._state.type === "waiting-input") {
+    } else if (this.lifecycle.state.type === "waiting-input") {
       activity = "waiting-input";
-    } else if (this._state.type === "idle") {
+    } else if (this.lifecycle.state.type === "idle") {
       // Idle but with provider-retained background work counts as active.
       activity = this.isRetainingProviderWork() ? "in-turn" : "idle";
     } else {
@@ -2473,476 +1989,20 @@ export class Process {
       effort: this.effort,
       pid: this.pid,
       liveness: this.getLivenessSnapshot(),
-      providerRuntimeStatus: this.providerRuntimeStatus,
-      recapMode: this._recapMode,
-      recapAfterSeconds: this._recapAfterSeconds,
-      promptSuggestionMode: this._promptSuggestionMode,
-      helperSideModel: this._helperSideModel,
+      providerRuntimeStatus: this.runtimeStatus.current,
+      recapMode: this.recapMode,
+      recapAfterSeconds: this.recapAfterSeconds,
+      promptSuggestionMode: this.promptSuggestionMode,
+      helperSideModel: this.helperSideModel,
       sandboxEnforcement: this.sandboxEnforcement,
     };
 
     // Add idleSince if idle
-    if (this._state.type === "idle") {
-      info.idleSince = this._state.since.toISOString();
+    if (this.lifecycle.state.type === "idle") {
+      info.idleSince = this.lifecycle.state.since.toISOString();
     }
 
     return info;
-  }
-
-  /**
-   * Get recent message history for SSE replay.
-   *
-   * Ordinary messages remain available for 15-30 seconds. In-turn steer
-   * echoes remain available through the provider turn so a reconnect cannot
-   * lose an accepted user message before its durable row exists.
-   */
-  getMessageHistory(): SDKMessage[] {
-    const buffered = this.replay.messages();
-    return [...this.inputOrder.expiredSteerEchoes(buffered), ...buffered];
-  }
-
-  /** `getMessageHistory()` with each input where the provider took it. */
-  getInputOrderedHistory(): SDKMessage[] {
-    return this.inputOrder.arrange(
-      this.getMessageHistory(),
-      (message) => this.getReplaySeq(message) ?? 0,
-    );
-  }
-
-  /** Where an input's echo belongs; undefined leaves it where it was sent. */
-  getInputPlacement(id: string): InputPlacement | undefined {
-    return this.inputOrder.placement(id);
-  }
-
-  private publishInputPlacement(ids: string[]): void {
-    if (ids.length > 0) this.emit({ type: "inputs-placed", ids });
-  }
-
-  /** Replay position of a `getMessageHistory()` entry, if it was buffered. */
-  getReplaySeq(message: SDKMessage): number | undefined {
-    return this.replay.positionOf(message);
-  }
-
-  /** Replay position of the most recently buffered message (0 before any). */
-  getReplayCursor(): number {
-    return this.replay.cursor;
-  }
-
-  /**
-   * Get accumulated streaming text for catch-up when clients connect mid-stream.
-   * Returns the message ID and accumulated text, or null if not streaming.
-   */
-  getStreamingContent(): { messageId: string; text: string } | null {
-    if (!this._streamingMessageId || !this._streamingText) {
-      return null;
-    }
-    return {
-      messageId: this._streamingMessageId,
-      text: this._streamingText,
-    };
-  }
-
-  /**
-   * Keep catch-up text current: append native deltas or replace snapshots.
-   * Called by subscriptions while processing provider messages.
-   */
-  accumulateStreamingText(
-    messageId: string,
-    text: string,
-    mode: "delta" | "snapshot" = "delta",
-  ): void {
-    if (mode === "snapshot" || this._streamingMessageId !== messageId) {
-      // A snapshot contains the whole message, including its previous prefix.
-      this._streamingMessageId = messageId;
-      this._streamingText = text;
-    } else {
-      this._streamingText += text;
-    }
-  }
-
-  /**
-   * Clear streaming text accumulator (called when stream ends).
-   */
-  clearStreamingText(): void {
-    this._streamingText = "";
-    this._streamingMessageId = null;
-  }
-
-  /**
-   * Push the text of a completed assistant turn into the recap buffer.
-   * Per-entry length is capped so a long single turn does not dominate the
-   * buffer; total entries are bounded by RECENT_TEXT_MAX_ENTRIES. See
-   * topics/recaps.md.
-   */
-  private pushRecentAssistantText(text: string, completedAtMs: number): void {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return;
-    }
-    const capped =
-      trimmed.length > Process.RECENT_TEXT_MAX_CHARS_PER_ENTRY
-        ? `${trimmed.slice(0, Process.RECENT_TEXT_MAX_CHARS_PER_ENTRY)} …[truncated]`
-        : trimmed;
-    this.recentAssistantRecapEntries.push({ completedAtMs, text: capped });
-    while (
-      this.recentAssistantRecapEntries.length > Process.RECENT_TEXT_MAX_ENTRIES
-    ) {
-      this.recentAssistantRecapEntries.shift();
-    }
-  }
-
-  /**
-   * Snapshot of recent assistant text used as context for a recap.
-   */
-  getRecentAssistantText(sinceMs?: number | null): string[] {
-    return this.recentAssistantRecapEntries
-      .filter(
-        (entry) =>
-          sinceMs === null ||
-          sinceMs === undefined ||
-          entry.completedAtMs > sinceMs,
-      )
-      .map((entry) => entry.text);
-  }
-
-  /**
-   * Needle of the latest assistant output a watching client had seen:
-   * the in-flight streaming text when a turn is underway, else the tail
-   * of the last completed assistant turn. Visible text only — providers
-   * strip prior-turn thinking from real context, so a thinking quote
-   * could anchor nothing (topics/compose-time-context-anchors.md).
-   */
-  private lastSeenAssistantHead(): string | undefined {
-    if (this._streamingText.trim()) {
-      return composeSeenNeedle(this._streamingText) ?? undefined;
-    }
-    const lastCompleted = this.recentAssistantRecapEntries
-      .at(-1)
-      ?.text.replace(/ …\[truncated\]$/, "");
-    if (!lastCompleted) return undefined;
-    return composeSeenNeedle(lastCompleted) ?? undefined;
-  }
-
-  private recordNativeRecap(message: SDKMessage, receivedAt: Date): void {
-    if (!isAwaySummaryMessage(message) || message.isSynthetic === true) {
-      return;
-    }
-    const text = getSystemMessageText(message).trim();
-    if (!text) {
-      return;
-    }
-    this.lastNativeRecap = {
-      receivedAtMs: messageTimestampMs(message) ?? receivedAt.getTime(),
-      text,
-      message,
-    };
-    for (const waiter of this.nativeRecapWaiters) {
-      waiter();
-    }
-  }
-
-  getNativeRecapSince(sinceMs?: number | null): NativeRecapRecord | null {
-    if (!this.lastNativeRecap) {
-      return null;
-    }
-    if (
-      sinceMs !== null &&
-      sinceMs !== undefined &&
-      this.lastNativeRecap.receivedAtMs <= sinceMs
-    ) {
-      return null;
-    }
-    return this.lastNativeRecap;
-  }
-
-  waitForNativeRecapSince(
-    sinceMs: number | null,
-    timeoutMs: number,
-  ): Promise<NativeRecapRecord | null> {
-    const existing = this.getNativeRecapSince(sinceMs);
-    if (existing || timeoutMs <= 0) {
-      return Promise.resolve(existing);
-    }
-
-    return new Promise((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      let onNativeRecap: () => void;
-      const cleanup = () => {
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        this.nativeRecapWaiters.delete(onNativeRecap);
-      };
-      onNativeRecap = () => {
-        const recap = this.getNativeRecapSince(sinceMs);
-        if (!recap) {
-          return;
-        }
-        cleanup();
-        resolve(recap);
-      };
-
-      timer = setTimeout(() => {
-        cleanup();
-        resolve(null);
-      }, timeoutMs);
-      timer.unref?.();
-      this.nativeRecapWaiters.add(onNativeRecap);
-    });
-  }
-
-  /**
-   * Emit a synthetic system message (no provider involvement) into the
-   * session's broadcast stream. Used for YA-side recaps so they reach SSE
-   * subscribers via the same path as provider-emitted messages, without
-   * touching the underlying JSONL transcript.
-   */
-  emitSyntheticSystemMessage(
-    subtype: "away_summary",
-    content: string,
-  ): DurableRecapMessage {
-    const synthetic = withMessageTimestamp<SDKMessage>({
-      type: "system",
-      subtype,
-      content,
-      session_id: this._sessionId,
-      uuid: randomUUID(),
-      isMeta: false,
-      isSynthetic: true,
-    });
-    this.replay.append(synthetic);
-    this.emit({ type: "message", message: synthetic });
-    const durable = toDurableRecapMessage(synthetic, "ya-synthetic");
-    if (!durable) {
-      throw new Error("failed to create durable synthetic recap message");
-    }
-    return durable;
-  }
-
-  /**
-   * Run a server-side recap of recent assistant activity and emit the
-   * result as a synthetic `away_summary` system message. The provider is
-   * looked up by the caller (Supervisor) and passed in to keep Process
-   * free of provider-registry imports. See topics/recaps.md.
-   *
-   * Returns shape:
-   *  - `supported: false` — provider does not implement recaps.
-   *  - `supported: true, emitted: false` — supported but suppressed
-   *    (no recent activity, already in-flight, etc.).
-   *  - `supported: true, emitted: true` — recap was generated and emitted.
-   */
-  async requestRecap(
-    provider: AgentProvider,
-    options?: { sinceMs?: number | null },
-  ): Promise<RecapRequestResult> {
-    if (this.recapPausedUntilUserTurn) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recaps paused until next user turn",
-      };
-    }
-    if (this._recapMode === "off") {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recaps disabled for this session",
-      };
-    }
-    if (this._recapMode === "native") {
-      if (!provider.supportsNativeRecaps) {
-        return {
-          supported: false,
-          emitted: false,
-          reason: "provider does not support native recaps",
-        };
-      }
-      return {
-        supported: true,
-        emitted: false,
-        reason: "native recaps are provider-owned",
-      };
-    }
-    if (this._recapMode === "fork") {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "forked recaps are supervisor-owned",
-      };
-    }
-    if (!provider.supportsRecaps || !provider.generateSummary) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: "provider does not support recaps",
-      };
-    }
-    if (this.recapInFlight) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recap already in flight",
-      };
-    }
-    const sinceMs = options?.sinceMs ?? null;
-    if (this._state.type === "in-turn") {
-      this.pendingRecapRequest = { provider, sinceMs };
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recap deferred until turn completes",
-      };
-    }
-
-    return this.generateAndEmitRecap(provider, sinceMs);
-  }
-
-  async requestTailedRecapFallback(
-    provider: AgentProvider,
-    options?: { sinceMs?: number | null },
-  ): Promise<RecapRequestResult> {
-    if (this.recapPausedUntilUserTurn) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recaps paused until next user turn",
-      };
-    }
-    if (!provider.supportsRecaps || !provider.generateSummary) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: "provider does not support recaps",
-      };
-    }
-
-    if (this.recapInFlight) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recap already in flight",
-      };
-    }
-
-    const sinceMs = options?.sinceMs ?? null;
-    if (this._state.type === "in-turn") {
-      this.pendingRecapRequest = { provider, sinceMs };
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recap deferred until turn completes",
-      };
-    }
-
-    return this.generateAndEmitRecap(provider, sinceMs);
-  }
-
-  private async generateAndEmitRecap(
-    provider: AgentProvider,
-    sinceMs: number | null,
-  ): Promise<RecapRequestResult> {
-    if (!provider.supportsRecaps || !provider.generateSummary) {
-      return {
-        supported: false,
-        emitted: false,
-        reason: "provider does not support recaps",
-      };
-    }
-
-    const nativeRecap = await this.waitForNativeRecapSince(
-      sinceMs,
-      provider.supportsNativeRecaps ? NATIVE_RECAP_FALLBACK_GRACE_MS : 0,
-    );
-    if (this.recapPausedUntilUserTurn) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "recaps paused until next user turn",
-      };
-    }
-    if (nativeRecap) {
-      return {
-        supported: true,
-        emitted: true,
-        reason: "native recap emitted",
-        text: nativeRecap.text,
-      };
-    }
-
-    const recent = this.getRecentAssistantText(sinceMs);
-    if (recent.length === 0) {
-      return {
-        supported: true,
-        emitted: false,
-        reason: "no recent assistant activity to summarize",
-      };
-    }
-
-    if (this._helperSideModel.startsWith("helper-target:")) {
-      return {
-        supported: true,
-        emitted: false,
-        reason:
-          "Helper targets were removed; select a provider-local recap model",
-      };
-    }
-
-    this.recapInFlight = true;
-    try {
-      const text = (
-        await provider.generateSummary({
-          purpose: "recap",
-          strategy: "side-session",
-          recentAssistantText: recent,
-          ...recapSideModelOptions(this._helperSideModel, this),
-        })
-      ).text.trim();
-      if (this.recapPausedUntilUserTurn) {
-        return {
-          supported: true,
-          emitted: false,
-          reason: "recaps paused until next user turn",
-        };
-      }
-      if (!text) {
-        return {
-          supported: true,
-          emitted: false,
-          reason: "provider returned empty recap",
-        };
-      }
-      const lateNativeRecap = this.getNativeRecapSince(sinceMs);
-      if (lateNativeRecap) {
-        return {
-          supported: true,
-          emitted: true,
-          reason: "native recap emitted",
-          text: lateNativeRecap.text,
-        };
-      }
-      const syntheticMessage = this.emitSyntheticSystemMessage(
-        "away_summary",
-        text,
-      );
-      return { supported: true, emitted: true, text, syntheticMessage };
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const log = getLogger();
-      log.warn(
-        {
-          event: "session_recap_failed",
-          sessionId: this._sessionId,
-          processId: this.id,
-          projectId: this.projectId,
-          error: reason,
-        },
-        `Recap generation failed: ${reason}`,
-      );
-      return { supported: true, emitted: false, reason };
-    } finally {
-      this.recapInFlight = false;
-    }
   }
 
   /**
@@ -2975,8 +2035,8 @@ export class Process {
       },
     } as SDKMessage);
 
-    this.replay.append(sdkMessage);
-    this.emit({ type: "message", message: sdkMessage });
+    this.transcript.replay.append(sdkMessage);
+    this.lifecycle.emit({ type: "message", message: sdkMessage });
   }
 
   private emitNonHumanUserTurn(message: UserMessage, uuid: string): void {
@@ -2986,7 +2046,7 @@ export class Process {
       uuid,
       isHiddenInjectedMessage(message),
     );
-    if (turn) this.emit({ type: "non-human-user-turn", turn });
+    if (turn) this.lifecycle.emit({ type: "non-human-user-turn", turn });
   }
 
   /**
@@ -3145,12 +2205,12 @@ export class Process {
     if (this.viewerLifecycle.hasUnverifiedProviderOwnership) {
       return "Process provider teardown is in progress or unverified";
     }
-    if (this._state.type === "terminated") {
-      return `Process terminated: ${this._state.reason}`;
+    if (this.lifecycle.state.type === "terminated") {
+      return `Process terminated: ${this.lifecycle.state.reason}`;
     }
     // Message-driven providers may report false before their first input
     // creates the child. Require an established owner before using that signal.
-    if (this.nativeSessionIdResolved && this.isProcessAlive === false) {
+    if (this.nativeBinding.settled && this.isProcessAlive === false) {
       return "Process terminated: provider process is no longer alive";
     }
     if (this.transportFailed) {
@@ -3181,7 +2241,7 @@ export class Process {
         const harness = isClaudeProviderName(this.provider)
           ? "claude"
           : "codex";
-        void this.providerSessionIdSettlement.then(
+        void this.nativeBinding.settlement.then(
           (providerSessionId) => {
             publishRendezUserTurn({
               projectPath: this.projectPath,
@@ -3198,16 +2258,12 @@ export class Process {
       }
       this._userTurnVersion += 1;
       this.resumeRecapsAfterUserTurn();
-      this.emit({
+      this.lifecycle.emit({
         type: "user-turn-accepted",
         startedAtMs: Number.isFinite(receivedAtMs) ? receivedAtMs : Date.now(),
       });
     }
     return { ...message, recapResumeHandled: true };
-  }
-
-  resumeRecapsAfterUserTurn(): void {
-    this.recapPausedUntilUserTurn = false;
   }
 
   /**
@@ -3260,11 +2316,13 @@ export class Process {
     const hidden = isHiddenInjectedMessage(providerMessage);
     // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
     const steerFn =
-      this._state.type === "in-turn" && options?.allowSteer !== false
+      this.lifecycle.state.type === "in-turn" && options?.allowSteer !== false
         ? this.steerFn
         : null;
     if (steerFn && !hidden)
-      this.publishInputPlacement(this.inputOrder.steerSent(uuid));
+      this.transcript.publishInputPlacement(
+        this.transcript.inputOrder.steerSent(uuid),
+      );
     // Add to history for SSE replay to late-joining clients.
     // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
     // any duplicates when JSONL is later fetched. This is especially important
@@ -3273,11 +2331,11 @@ export class Process {
     if (!hidden && shouldEmitMessage(sdkMessage)) {
       // Check for duplicates before adding
       // This prevents duplicates if the provider echoes the message back with the same UUID
-      const isDuplicate = this.replay
+      const isDuplicate = this.transcript.replay
         .messages()
         .some((m) => m.uuid && m.uuid === sdkMessage.uuid);
       if (!isDuplicate) {
-        this.replay.append(sdkMessage);
+        this.transcript.replay.append(sdkMessage);
       }
     }
 
@@ -3286,7 +2344,7 @@ export class Process {
     // The provider will echo this message back, but if we ensure UUIDs match,
     // the client will merge them.
     if (!hidden && shouldEmitMessage(sdkMessage)) {
-      this.emit({
+      this.lifecycle.emit({
         type: "message",
         message: { ...sdkMessage, session_id: this._sessionId },
       });
@@ -3294,7 +2352,9 @@ export class Process {
 
     if (steerFn) {
       if (!hidden && shouldEmitMessage(sdkMessage))
-        this.publishInputPlacement(this.inputOrder.retain(uuid, sdkMessage));
+        this.transcript.publishInputPlacement(
+          this.transcript.inputOrder.retain(uuid, sdkMessage),
+        );
       const steerMessage: UserMessage = {
         ...messageWithUuid,
         // Mirror MessageQueue's attachment expansion for steer payloads.
@@ -3313,8 +2373,8 @@ export class Process {
     }
 
     // Transition to running if we were idle
-    if (this._state.type === "idle") {
-      this.transitionToInTurnForWake("user-message");
+    if (this.lifecycle.state.type === "idle") {
+      this.lifecycle.transitionToInTurnForWake("user-message");
     }
     // Pass message with UUID so SDK uses the same UUID we emitted via SSE
     const position = this.pushInput(messageWithUuid);
@@ -3382,7 +2442,7 @@ export class Process {
     ) {
       return this.deferMessage(message);
     }
-    if (message.metadata?.turnEffort && this._state.type !== "idle") {
+    if (message.metadata?.turnEffort && this.lifecycle.state.type !== "idle") {
       return this.deferMessage({
         ...message,
         metadata: {
@@ -3399,170 +2459,6 @@ export class Process {
       this.prepareProviderMessage(acceptedMessage, options?.composeAnchor),
       { allowSteer: options?.allowSteer },
     );
-  }
-
-  private enqueuePatientQueuePersistence(
-    action: () => Promise<void>,
-    context: Record<string, unknown>,
-  ): void {
-    this.patientQueuePersistenceTail = this.patientQueuePersistenceTail
-      .then(action, action)
-      .catch((error) => {
-        getLogger().warn(
-          {
-            event: "patient_queue_persistence_failed",
-            sessionId: this._sessionId,
-            processId: this.id,
-            projectId: this.projectId,
-            ...context,
-            error: error instanceof Error ? error.message : String(error),
-          },
-          "Failed to persist patient queued-message state",
-        );
-      });
-  }
-
-  private persistPatientDeferredEntry(entry: DeferredQueueEntry): void {
-    if (!this.sessionQueuePersistenceService || !hasPatientQueueIntent(entry)) {
-      return;
-    }
-
-    const item = this.toPersistedPatientDeferredItem(entry, "queued");
-    if (!item) return;
-
-    this.enqueuePatientQueuePersistence(
-      async () => {
-        await this.sessionQueuePersistenceService?.upsertItem(item);
-      },
-      { action: "upsert", persistedQueueId: item.id },
-    );
-  }
-
-  private toPersistedPatientDeferredItem(
-    entry: DeferredQueueEntry,
-    status: PersistedSessionQueuedMessage["status"],
-    updatedAt = entry.timestamp,
-  ): PersistedSessionQueuedMessage | null {
-    if (!this.sessionQueuePersistenceService || !hasPatientQueueIntent(entry)) {
-      return null;
-    }
-
-    const id = entry.persistedQueueId ?? randomUUID();
-    entry.persistedQueueId = id;
-    const createdAt =
-      entry.message.metadata?.serverReceivedAt ?? entry.timestamp;
-    const source = entry.message.tempId
-      ? { tempId: entry.message.tempId }
-      : undefined;
-    const mode = entry.message.mode ?? this._permissionMode;
-    return {
-      id,
-      sessionId: this._sessionId,
-      projectId: this.projectId,
-      projectPath: this.projectPath,
-      provider: this.provider,
-      ...(this.requestedModel ? { model: this.requestedModel } : {}),
-      ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}),
-      ...(mode ? { mode } : {}),
-      kind: "patient",
-      message: entry.message,
-      createdAt,
-      updatedAt,
-      queuedAt: entry.timestamp,
-      status,
-      ...(source ? { source } : {}),
-    };
-  }
-
-  private deletePersistedPatientDeferredEntries(
-    entries: DeferredQueueEntry[],
-    reason: "cancelled" | "promoted",
-  ): void {
-    if (!this.sessionQueuePersistenceService) {
-      return;
-    }
-    const ids = entries
-      .filter(hasPatientQueueIntent)
-      .map((entry) => entry.persistedQueueId)
-      .filter((id): id is string => Boolean(id));
-    if (ids.length === 0) {
-      return;
-    }
-
-    this.enqueuePatientQueuePersistence(
-      async () => {
-        for (const id of ids) {
-          await this.sessionQueuePersistenceService?.deleteItem(id);
-        }
-      },
-      { action: "delete", reason, persistedQueueIds: ids },
-    );
-  }
-
-  async preservePatientDeferredMessagesForRestart(): Promise<number> {
-    if (!this.sessionQueuePersistenceService) {
-      return 0;
-    }
-
-    if (this.queuedCompactionBlocksInput) return 0;
-    const entries = this.deferredQueue.filter(
-      (entry) =>
-        hasPatientQueueIntent(entry) &&
-        (!entry.compact || entry.compact.state === "pending"),
-    );
-    if (entries.length === 0) {
-      return 0;
-    }
-
-    for (const entry of entries) {
-      if (!entry.persistedQueueId) {
-        this.persistPatientDeferredEntry(entry);
-      }
-    }
-
-    const pausedAt = new Date().toISOString();
-    const preserve = this.patientQueuePersistenceTail.then(async () => {
-      for (const entry of entries) {
-        const item = this.toPersistedPatientDeferredItem(
-          entry,
-          "paused-after-restart",
-          pausedAt,
-        );
-        if (!item) {
-          throw new Error("Failed to serialize patient queue entry");
-        }
-        await this.sessionQueuePersistenceService?.upsertItem(item);
-      }
-    });
-
-    this.patientQueuePersistenceTail = preserve.then(
-      () => undefined,
-      () => undefined,
-    );
-
-    try {
-      await preserve;
-    } catch (error) {
-      getLogger().warn(
-        {
-          event: "patient_queue_preserve_failed",
-          sessionId: this._sessionId,
-          processId: this.id,
-          projectId: this.projectId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Failed to preserve patient queued-message state for restart",
-      );
-      return 0;
-    }
-
-    const preservedEntries = new Set(entries);
-    this.deferredQueue = this.deferredQueue.filter(
-      (entry) => !preservedEntries.has(entry),
-    );
-    this.emitDeferredQueueChange();
-    await this.patientQueuePersistenceTail;
-    return entries.length;
   }
 
   /**
@@ -3613,7 +2509,7 @@ export class Process {
             deliversAtTurnEnd(entry, this.provider, retained)),
       ) &&
       !compactionGateFor(acceptedMessage) &&
-      this._state.type === "idle"
+      this.lifecycle.state.type === "idle"
     );
     if (canPromoteIfReady) {
       const result = this.queueMessage(acceptedMessage);
@@ -3628,18 +2524,7 @@ export class Process {
       // deferred queue, so release its durable row here; nothing else will.
       const persistedQueueId = options?.persistedQueueId;
       if (persistedQueueId) {
-        this.enqueuePatientQueuePersistence(
-          async () => {
-            await this.sessionQueuePersistenceService?.deleteItem(
-              persistedQueueId,
-            );
-          },
-          {
-            action: "delete",
-            reason: "promoted",
-            persistedQueueIds: [persistedQueueId],
-          },
-        );
+        this.patientPersistence.deleteRecoveredItem(persistedQueueId);
       }
       this.emitDeferredQueueChange("promoted", acceptedMessage.tempId);
       return {
@@ -3650,7 +2535,7 @@ export class Process {
       };
     }
 
-    const lastSeenHead = this.lastSeenAssistantHead();
+    const lastSeenHead = this.recaps.lastSeenAssistantHead();
     const compactionGate = compactionGateFor(acceptedMessage);
     const entry: DeferredQueueEntry = {
       message: acceptedMessage,
@@ -3665,12 +2550,12 @@ export class Process {
         : {}),
     };
     this.deferredQueue.push(entry);
-    this.persistPatientDeferredEntry(entry);
+    this.patientPersistence.persistEntry(entry);
     this.emitDeferredQueueChange("queued", acceptedMessage.tempId);
     if (
       acceptedMessage.queuedCompact &&
       options?.promoteIfReady !== false &&
-      this._state.type === "idle"
+      this.lifecycle.state.type === "idle"
     ) {
       this.promoteDeferredAfterCompactionGate();
     }
@@ -3766,7 +2651,7 @@ export class Process {
     this.emitDeferredQueueChange("promoted", tempId, entry.command);
     if (
       this.pendingYaCommands.length === 0 &&
-      this._state.type === "idle" &&
+      this.lifecycle.state.type === "idle" &&
       !this.isRetainingProviderWork()
     ) {
       this.continueAfterTurnBoundary();
@@ -3787,11 +2672,11 @@ export class Process {
     const [removed] = this.deferredQueue.splice(index, 1);
     if (removed) {
       this.settleNote(removed.message, false);
-      this.deletePersistedPatientDeferredEntries([removed], "cancelled");
+      this.patientPersistence.deleteEntries([removed], "cancelled");
     }
     this.emitDeferredQueueChange("cancelled", tempId);
     if (removed?.compact) {
-      if (this._state.type === "idle") void this.transitionToIdle();
+      if (this.lifecycle.state.type === "idle") void this.transitionToIdle();
       else this.steerReleasedSends();
     }
     return true;
@@ -3819,21 +2704,13 @@ export class Process {
     const echoed = this.getMessageHistory().filter((message) =>
       hasTempId(message, tempId),
     );
-    this.replay.remove(echoed);
+    this.transcript.replay.remove(echoed);
     const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
-    for (const id of ids) this.inputOrder.forget(id);
-    this.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
+    for (const id of ids) this.transcript.inputOrder.forget(id);
+    this.lifecycle.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
     this.steerHandoff.dequeued(removed);
     this.releaseHeldTurnBoundary();
     return true;
-  }
-
-  private releaseActiveSteerEchoes(): void {
-    const buffered = this.replay.messages();
-    for (const message of this.inputOrder.expiredSteerEchoes(buffered))
-      this.replay.append(message);
-    this.inputOrder.steerEchoes.clear();
-    this.publishInputPlacement(this.inputOrder.turnEnded(this.replay.cursor));
   }
 
   /**
@@ -3871,7 +2748,7 @@ export class Process {
       .map((entry) => entry.message);
     const firstTempId = drained[0]?.tempId;
     this.deferredQueue = [];
-    this.deletePersistedPatientDeferredEntries(drainedEntries, reason);
+    this.patientPersistence.deleteEntries(drainedEntries, reason);
     this.emitDeferredQueueChange(reason, firstTempId);
     return drained;
   }
@@ -3902,7 +2779,7 @@ export class Process {
    * since the transport re-queries the canonical projection on this event.
    */
   notifyQueueProjectionChanged(yaCommand?: SessionQueuedYaCommand): void {
-    this.emit({
+    this.lifecycle.emit({
       type: "deferred-queue",
       reason: "queued",
       yaCommand,
@@ -3915,7 +2792,7 @@ export class Process {
     tempId?: string,
     yaCommand?: SessionQueuedYaCommand,
   ): void {
-    this.emit({
+    this.lifecycle.emit({
       type: "deferred-queue",
       reason,
       tempId,
@@ -4027,7 +2904,7 @@ export class Process {
       // Only emit state change for the first pending approval
       // Subsequent approvals wait in queue until the first is resolved
       if (isFirstPending) {
-        this.setState({ type: "waiting-input", request });
+        this.lifecycle.setState({ type: "waiting-input", request });
       }
     });
   }
@@ -4040,12 +2917,15 @@ export class Process {
     if (nextId !== undefined) {
       const next = this.pendingToolApprovals.get(nextId);
       if (next) {
-        this.setState({ type: "waiting-input", request: next.request });
+        this.lifecycle.setState({
+          type: "waiting-input",
+          request: next.request,
+        });
         return;
       }
     }
     // No more pending approvals
-    this.transitionToInTurnForWake("tool-approval-resolved");
+    this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
   }
 
   /** Apply a newly selected standing mode to approvals already awaiting input. */
@@ -4083,15 +2963,15 @@ export class Process {
     // still obey Bypass, and obey Accept edits when the mock names its tool.
     if (
       this.pendingToolApprovals.size === 0 &&
-      this._state.type === "waiting-input" &&
+      this.lifecycle.state.type === "waiting-input" &&
       getModeBasedToolApproval(
         this._permissionMode,
-        this._state.request.toolName ?? "",
-        this._state.request.toolInput,
-        this._state.request.type !== "tool-approval",
+        this.lifecycle.state.request.toolName ?? "",
+        this.lifecycle.state.request.toolInput,
+        this.lifecycle.state.request.type !== "tool-approval",
       )
     ) {
-      this.transitionToInTurnForWake("tool-approval-resolved");
+      this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
     }
   }
 
@@ -4113,11 +2993,11 @@ export class Process {
     // For mock SDK: check if requestId matches the state's request
     if (!pending) {
       if (
-        this._state.type === "waiting-input" &&
-        this._state.request.id === requestId
+        this.lifecycle.state.type === "waiting-input" &&
+        this.lifecycle.state.request.id === requestId
       ) {
         // Mock SDK case - just transition back to idle/running
-        this.transitionToInTurnForWake("tool-approval-resolved");
+        this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
         return true;
       }
       return false;
@@ -4195,8 +3075,8 @@ export class Process {
    * Works for both real SDK (canUseTool callback) and mock SDK (input_request message).
    */
   getPendingInputRequest(): InputRequest | null {
-    if (this._state.type === "waiting-input") {
-      return this._state.request;
+    if (this.lifecycle.state.type === "waiting-input") {
+      return this.lifecycle.state.request;
     }
     return null;
   }
@@ -4214,11 +3094,10 @@ export class Process {
     this.pendingToolApprovalQueue = [];
   }
 
-  subscribe(listener: Listener): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+  subscribe(
+    listener: Parameters<ProcessLifecycleState["subscribe"]>[0],
+  ): () => void {
+    return this.lifecycle.subscribe(listener);
   }
 
   hasLiveDeltaSubscribers(): boolean {
@@ -4341,9 +3220,9 @@ export class Process {
 
   private async abortAndVerify(): Promise<ProcessAbortResult> {
     this.viewerLifecycle.stop();
-    this.clearPromptCacheKeepaliveTimer();
-    this.replay.stop();
-    this.clearRetryingProviderRuntimeStatus();
+    this.keepalive.clearTimer();
+    this.transcript.replay.stop();
+    this.runtimeStatus.clearRetrying();
     const pid = this.pid;
     const deadline = Date.now() + PROCESS_ABORT_TIMEOUT_MS;
     const providerAbortOutcome = this.requestProviderAbort().then(
@@ -4403,7 +3282,7 @@ export class Process {
 
     this.viewerLifecycle.completeTeardownVerification();
     this.emitCompletion();
-    this.listeners.clear();
+    this.lifecycle.clearListeners();
 
     return {
       processId: this.id,
@@ -4425,9 +3304,9 @@ export class Process {
     // slip into YA-owned memory after that decision.
     const viewerPresencePublication =
       this.viewerLifecycle.prepareForServerReload();
-    this.clearPromptCacheKeepaliveTimer();
-    this.replay.stop();
-    this.clearRetryingProviderRuntimeStatus();
+    this.keepalive.clearTimer();
+    this.transcript.replay.stop();
+    this.runtimeStatus.clearRetrying();
     await viewerPresencePublication;
     const deadline = Date.now() + PROCESS_ABORT_TIMEOUT_MS;
     await waitUntilAbortDeadline(
@@ -4442,30 +3321,10 @@ export class Process {
       deadline,
       "Timed out waiting for provider iterator to detach",
     );
-    if (this._state.type !== "terminated") {
+    if (this.lifecycle.state.type !== "terminated") {
       this.emitCompletion();
     }
-    this.listeners.clear();
-  }
-
-  private bindNativeId(value: string): void {
-    let nativeId: NativeSessionId;
-    try {
-      nativeId = parseNativeSessionId(value);
-    } catch {
-      throw new NativeSessionBindingError(
-        "Provider reported an invalid native session id",
-      );
-    }
-    if (this.nativeSessionId && this.nativeSessionId !== nativeId) {
-      throw new NativeSessionBindingError(
-        "Provider changed an established native session id",
-      );
-    }
-    // A repeated init still crosses the attempt fence; it must not revive a
-    // deleted/retried session. No control-store call occurs on token deltas.
-    this.managedIdentity?.bindNative(nativeId);
-    this.nativeSessionId = nativeId;
+    this.lifecycle.clearListeners();
   }
 
   private async processMessages(): Promise<void> {
@@ -4476,8 +3335,8 @@ export class Process {
 
         if (result.done) {
           this.iteratorDone = true;
-          if (!this.nativeSessionIdResolved) {
-            this.rejectProviderSessionId(
+          if (!this.nativeBinding.settled) {
+            this.nativeBinding.reject(
               new Error(
                 "Provider session completed before reporting a session id",
               ),
@@ -4496,7 +3355,7 @@ export class Process {
             void this.terminateAndWait("provider stream completed").catch(
               () => undefined,
             );
-          } else if (this._state.type !== "waiting-input") {
+          } else if (this.lifecycle.state.type !== "waiting-input") {
             void this.transitionToIdle({ applyPendingEffort: false });
           }
           break;
@@ -4515,13 +3374,13 @@ export class Process {
 
         if (
           message.session_id &&
-          (!this.nativeSessionId ||
+          (!this.nativeBinding.id ||
             (message.type === "system" && message.subtype === "init"))
         ) {
-          this.bindNativeId(message.session_id);
+          this.nativeBinding.bind(message.session_id);
         }
         if (message.session_id) {
-          if (message.session_id !== this.nativeSessionId) {
+          if (message.session_id !== this.nativeBinding.id) {
             throw new NativeSessionBindingError(
               "Provider output does not match its native binding",
             );
@@ -4532,11 +3391,11 @@ export class Process {
           this.managedIdentity &&
           message.type === "user" &&
           message.uuid &&
-          !this.nativeSessionId
+          !this.nativeBinding.id
         ) {
           throw new Error("Provider input arrived before native binding");
         }
-        if (this.managedIdentity && this.nativeSessionId) {
+        if (this.managedIdentity && this.nativeBinding.id) {
           observeProviderInputIds(
             message,
             isClaudeProviderName(this.provider),
@@ -4550,11 +3409,14 @@ export class Process {
         }
         // A receipt reserves its visible position before awaiting disk. Let it
         // publish before provider output that arrived during that save.
-        while (this.localNoticePublication !== null) {
-          await this.localNoticePublication;
+        while (this.transcript.localNoticePublication !== null) {
+          await this.transcript.localNoticePublication;
         }
-        this.publishInputPlacement(
-          this.inputOrder.taken(takenInputIds(message), this.replay.cursor),
+        this.transcript.publishInputPlacement(
+          this.transcript.inputOrder.taken(
+            takenInputIds(message),
+            this.transcript.replay.cursor,
+          ),
         );
         // YA's own notice says nothing about provider activity.
         if (isInputTakenNotice(message)) continue;
@@ -4565,13 +3427,9 @@ export class Process {
           message.steering
         )
           this.steering = parseProviderSteeringState(message.steering);
-        this._lastMessageTime = receivedAt;
-        this._lastProviderMessageTime = receivedAt;
-        if (isProviderContentMessage(message)) {
-          this._lastProviderContentTime = receivedAt;
-        }
-        this.recordNativeRecap(message, receivedAt);
-        this.observeProviderRuntimeStatus(message, receivedAt);
+        this.livenessTracker.noteProviderMessage(message, receivedAt);
+        this.recaps.recordNativeRecap(message, receivedAt);
+        this.runtimeStatus.observe(message, receivedAt);
         if (Array.isArray(message.slash_command_inventory)) {
           await this.onCommandsObserved?.(
             this.sessionId,
@@ -4587,12 +3445,12 @@ export class Process {
         const userTurnObservation = isProviderUserTurn
           ? observeProviderUserTurn(
               message,
-              [this.replay.messages()],
-              this.inputOrder.steerEchoes,
+              [this.transcript.replay.messages()],
+              this.transcript.inputOrder.steerEchoes,
             )
           : undefined;
         if (userTurnObservation?.resolvedTurnId) {
-          this.emit({
+          this.lifecycle.emit({
             type: "non-human-user-turn-id-resolved",
             ...userTurnObservation.resolvedTurnId,
           });
@@ -4604,7 +3462,7 @@ export class Process {
           message.type !== "stream_event" &&
           !isDuplicateUserEcho
         )
-          this.replay.append(message);
+          this.transcript.replay.append(message);
 
         // Capture completed assistant text for recaps (topics/recaps.md),
         // excluding local slash-command output from recaps and activity counts.
@@ -4612,7 +3470,7 @@ export class Process {
           this._assistantActivityVersion += 1;
           const text = extractMessageText(message);
           if (text) {
-            this.pushRecentAssistantText(text, receivedAt.getTime());
+            this.recaps.pushRecentAssistantText(text, receivedAt.getTime());
           }
         }
 
@@ -4623,16 +3481,13 @@ export class Process {
           message.session_id
         ) {
           const log = getLogger();
-          this.nativeSessionIdResolved = true;
-          this.resolveProviderSessionId(
-            this.nativeSessionId ?? this._sessionId,
-          );
+          this.nativeBinding.report(this.nativeBinding.id ?? this._sessionId);
 
           log.info(
             {
               event: "session_id_received",
               sessionId: this._sessionId,
-              nativeSessionId: this.nativeSessionId,
+              nativeSessionId: this.nativeBinding.id,
               processId: this.id,
               projectId: this.projectId,
             },
@@ -4655,11 +3510,11 @@ export class Process {
           observedModel !== this._resolvedModel
         ) {
           this._resolvedModel = observedModel;
-          this.emit({ type: "model-resolved", model: observedModel });
+          this.lifecycle.emit({ type: "model-resolved", model: observedModel });
         }
 
         this.observeQueuedCompaction(message);
-        this.promoteIdleForProviderWork(message, receivedAt);
+        this.lifecycle.promoteIdleForProviderWork(message, receivedAt);
 
         // See shouldEmitMessage() for why we never filter provider-stream
         // messages by content. Skip only a same-uuid user re-yield: sending
@@ -4667,7 +3522,7 @@ export class Process {
         // drop tempId, after which Grok's differently-id'd jsonl user row
         // cannot confirm it and both bubbles stay.
         if (shouldEmitMessage(message) && !isDuplicateUserEcho) {
-          this.emit({ type: "message", message });
+          this.lifecycle.emit({ type: "message", message });
         }
 
         if (isClaudeSdkApiErrorMessage(this.provider, message)) {
@@ -4721,7 +3576,7 @@ export class Process {
                   this._contextWindow ?? 0,
                   entry.contextWindow,
                 );
-                this.emit({
+                this.lifecycle.emit({
                   type: "context-window-observed",
                   model,
                   contextWindow: entry.contextWindow,
@@ -4744,7 +3599,7 @@ export class Process {
       }
     } catch (error) {
       const err = error as Error;
-      this.rejectProviderSessionId(err);
+      this.nativeBinding.reject(err);
       if (
         this.detachForServerReloadFn &&
         this.viewerLifecycle.isDetachingForServerReload
@@ -4768,7 +3623,7 @@ export class Process {
           projectId: this.projectId,
           errorMessage: err.message,
           errorStack: err.stack,
-          currentState: this._state.type,
+          currentState: this.lifecycle.state.type,
         },
         `Process error: ${this._sessionId} - ${err.message}`,
       );
@@ -4785,13 +3640,13 @@ export class Process {
         // Close replacement ownership before synchronous error listeners run.
         this.viewerLifecycle.beginTeardownVerification();
       }
-      this.clearRetryingProviderRuntimeStatus();
-      this.emit({ type: "error", error: err });
+      this.runtimeStatus.clearRetrying();
+      this.lifecycle.emit({ type: "error", error: err });
 
       if (providerTerminated) {
         const turnWasRunning =
-          this._state.type === "in-turn" ||
-          this._state.type === "waiting-input";
+          this.lifecycle.state.type === "in-turn" ||
+          this.lifecycle.state.type === "waiting-input";
         const failureNotice =
           turnWasRunning && !this.abortInFlight
             ? await this.publishProviderFailureNotice(err)
@@ -4812,7 +3667,10 @@ export class Process {
       // The loop has left the iterator, so no queued steer can run.
       this.iteratorDone = true;
       // Don't transition to idle if we're waiting for input
-      if (this._state.type !== "waiting-input" && !this.effortBoundaryBlocked) {
+      if (
+        this.lifecycle.state.type !== "waiting-input" &&
+        !this.effortBoundaryBlocked
+      ) {
         const effortUpdate = this.transitionToIdle();
         if (effortUpdate !== undefined) {
           await effortUpdate;
@@ -4873,7 +3731,7 @@ export class Process {
       return;
     }
 
-    this.setState({ type: "waiting-input", request });
+    this.lifecycle.setState({ type: "waiting-input", request });
   }
 
   private handleClaudeSessionStateChanged(
@@ -4881,7 +3739,7 @@ export class Process {
   ): Promise<void> | void {
     switch (state) {
       case "idle":
-        if (this._state.type !== "waiting-input") {
+        if (this.lifecycle.state.type !== "waiting-input") {
           return this.transitionToIdle();
         }
         break;
@@ -4889,22 +3747,24 @@ export class Process {
       case "running":
         this.steerHandoff.turnStarted();
         if (
-          this._state.type === "waiting-input" &&
+          this.lifecycle.state.type === "waiting-input" &&
           this.pendingToolApprovals.size > 0
         ) {
           this.viewerLifecycle.suspendIdleDeadline();
           return;
         }
-        if (this._state.type !== "in-turn") {
-          this.transitionToInTurnForWake("session-state-running");
+        if (this.lifecycle.state.type !== "in-turn") {
+          this.lifecycle.transitionToInTurnForWake("session-state-running");
         } else {
           this.viewerLifecycle.suspendIdleDeadline();
         }
         break;
 
       case "requires_action":
-        if (this._state.type === "idle") {
-          this.transitionToInTurnForWake("session-state-requires-action");
+        if (this.lifecycle.state.type === "idle") {
+          this.lifecycle.transitionToInTurnForWake(
+            "session-state-requires-action",
+          );
         } else {
           this.viewerLifecycle.suspendIdleDeadline();
         }
@@ -4916,16 +3776,16 @@ export class Process {
     applyPendingEffort?: boolean;
   }): Promise<void> | void {
     this.viewerLifecycle.suspendIdleDeadline();
-    this.clearRetryingProviderRuntimeStatus();
+    this.runtimeStatus.clearRetrying();
     if (this.queuedCompactionBlocksInput) {
-      this.setState({ type: "idle", since: new Date() });
+      this.lifecycle.setState({ type: "idle", since: new Date() });
       return;
     }
 
     // A provider turn boundary ends the special steering-retention window.
     // Move any aged-out echoes back into the ordinary replay window to cover
     // the short gap before the provider's durable transcript becomes visible.
-    this.releaseActiveSteerEchoes();
+    this.transcript.releaseActiveSteerEchoes();
 
     if (options?.applyPendingEffort !== false && this.pendingEffortUpdate) {
       this.effortBoundaryBlocked = true;
@@ -4947,7 +3807,7 @@ export class Process {
           },
           "Failed to apply effort before queued work",
         );
-        this.emit({
+        this.lifecycle.emit({
           type: "configuration-error",
           setting: "effort",
           requestedValue: requestedEffort,
@@ -4963,7 +3823,10 @@ export class Process {
   /** Ends a turn that waited for a steer which no longer needs one. */
   private releaseHeldTurnBoundary(): void {
     // A reload detaches this process while the provider's turn may go on.
-    if (this._state.type !== "in-turn" || this.isDetachingForServerReload)
+    if (
+      this.lifecycle.state.type !== "in-turn" ||
+      this.isDetachingForServerReload
+    )
       return;
     // From the start of the turn end: settings can change while it is held.
     if (this.steerHandoff.releaseBoundary()) void this.transitionToIdle();
@@ -4971,11 +3834,11 @@ export class Process {
 
   private finishTransitionToIdle(): void {
     if (!this.iteratorDone && this.steerHandoff.holdBoundary()) {
-      this.transitionToInTurnForWake("user-message");
+      this.lifecycle.transitionToInTurnForWake("user-message");
       return;
     }
     if (this.pendingYaCommands.length > 0) {
-      this.setState({ type: "idle", since: new Date() });
+      this.lifecycle.setState({ type: "idle", since: new Date() });
       return;
     }
 
@@ -4986,29 +3849,14 @@ export class Process {
     // Promote deferred messages as the same stitched user turn the provider
     // receives, so the live echo and later transcript catch-up agree.
     if (this.promoteEligibleDeferredAfterTurn()) {
-      this.setState({ type: "in-turn" });
+      this.lifecycle.setState({ type: "in-turn" });
       return;
     }
 
-    if (refreshIdleState || this._state.type !== "idle") {
-      this.setState({ type: "idle", since: new Date() });
+    if (refreshIdleState || this.lifecycle.state.type !== "idle") {
+      this.lifecycle.setState({ type: "idle", since: new Date() });
     }
-    this.flushPendingRecapRequest();
-  }
-
-  private flushPendingRecapRequest(): void {
-    const pending = this.pendingRecapRequest;
-    if (!pending || this.recapInFlight || this._state.type !== "idle") {
-      return;
-    }
-    this.pendingRecapRequest = null;
-    void this.generateAndEmitRecap(pending.provider, pending.sinceMs).then(
-      (result) => {
-        if (result.emitted) {
-          this.emit({ type: "recap-result", result });
-        }
-      },
-    );
+    this.recaps.flushPendingRecapRequest();
   }
 
   /**
@@ -5092,7 +3940,7 @@ export class Process {
     this.deferredQueue = this.deferredQueue.filter(
       (entry) => !promotedEntries.has(entry),
     );
-    this.deletePersistedPatientDeferredEntries(group, "promoted");
+    this.patientPersistence.deleteEntries(group, "promoted");
     this.emitDeferredQueueChange(
       "promoted",
       group.length === 1 ? group[0]!.message.tempId : undefined,
@@ -5130,7 +3978,7 @@ export class Process {
       timer,
     };
     this.queuedCompaction = operation;
-    this.setState({ type: "in-turn" });
+    this.lifecycle.setState({ type: "in-turn" });
     this.emitDeferredQueueChange("queued", entry.message.tempId);
     void this.dispatchQueuedCompaction(operation);
     return true;
@@ -5144,7 +3992,7 @@ export class Process {
       if (this.queuedCompaction !== operation || this.inputRejectionError())
         return;
       if (operation.entry.persistedQueueId) {
-        await this.sessionQueuePersistenceService?.deleteItem(
+        await this.patientPersistence.deleteItem(
           operation.entry.persistedQueueId,
         );
         if (this.queuedCompaction !== operation || this.inputRejectionError())
@@ -5259,7 +4107,7 @@ export class Process {
       this.emitDeferredQueueChange("promoted", operation.entry.message.tempId);
     } else
       this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
-    if (this._state.type === "idle" && !operation.failed)
+    if (this.lifecycle.state.type === "idle" && !operation.failed)
       void this.transitionToIdle();
   }
 
@@ -5316,10 +4164,11 @@ export class Process {
    * YA command holds everything until it completes and resumes delivery.
    */
   promoteDeferredAfterCompactionGate(): boolean {
-    if (this._state.type !== "idle" || this.queueDepth > 0) return false;
+    if (this.lifecycle.state.type !== "idle" || this.queueDepth > 0)
+      return false;
     if (this.hasPendingYaCommand()) return false;
     if (!this.promoteEligibleDeferredAfterTurn()) return false;
-    this.setState({ type: "in-turn" });
+    this.lifecycle.setState({ type: "in-turn" });
     return true;
   }
 
@@ -5344,7 +4193,7 @@ export class Process {
       this.queuedCompactionBlocksInput ||
       this.configurationHold.active ||
       this.deferredQueue.length === 0 ||
-      this._state.type !== "idle"
+      this.lifecycle.state.type !== "idle"
     ) {
       return { promoted: false, nextPatienceMsRemaining: null };
     }
@@ -5477,7 +4326,7 @@ export class Process {
       this.deferredQueue = this.deferredQueue.filter(
         (entry) => !sentEntries.has(entry),
       );
-      this.deletePersistedPatientDeferredEntries(turn.entries, "promoted");
+      this.patientPersistence.deleteEntries(turn.entries, "promoted");
       steered += turn.entries.length;
     }
 
@@ -5554,68 +4403,12 @@ export class Process {
 
   private handleIdleReap(): void {
     this.iteratorDone = true;
-    this.emit({ type: "idle-reap" });
+    this.lifecycle.emit({ type: "idle-reap" });
     void this.abort().catch((error) => {
       this.retainLifecycleTeardownFailure(
         "idle reap provider teardown failed",
         error,
       );
     });
-  }
-
-  private clearPromptCacheKeepaliveTimer(): void {
-    if (this.promptCacheKeepaliveTimer) {
-      clearTimeout(this.promptCacheKeepaliveTimer);
-      this.promptCacheKeepaliveTimer = null;
-    }
-  }
-
-  private setState(state: ProcessState): void {
-    this._state = state;
-    this._lastStateChangeTime = new Date();
-    this.viewerLifecycle.observeProcessState(state);
-    this.emit({ type: "state-change", state });
-    this.schedulePromptCacheKeepalive();
-    if (state.type === "idle") this.messageQueue.onConsumerIdle?.();
-  }
-
-  private emit(event: ProcessEvent): void {
-    if (event.type === "state-change") {
-      getLogger().debug(
-        {
-          component: "process",
-          sessionId: this._sessionId,
-          eventType: "state-change",
-          listenerCount: this.listeners.size,
-          newState: event.state.type,
-        },
-        `Emitting state-change to ${this.listeners.size} listeners`,
-      );
-    }
-    for (const listener of this.listeners) {
-      try {
-        void Promise.resolve(listener(event)).catch((error: unknown) => {
-          this.logListenerError(event, error);
-        });
-      } catch (error) {
-        this.logListenerError(event, error);
-      }
-    }
-  }
-
-  private logListenerError(event: ProcessEvent, error: unknown): void {
-    getLogger().warn(
-      {
-        event: "process_listener_error",
-        sessionId: this._sessionId,
-        processId: this.id,
-        projectId: this.projectId,
-        provider: this.provider,
-        emittedEventType: event.type,
-        error: error instanceof Error ? error.message : String(error),
-        errorStack: error instanceof Error ? error.stack : undefined,
-      },
-      "Process listener failed",
-    );
   }
 }

@@ -72,10 +72,10 @@ describe
     const projection = () =>
       scope ? antigravityOwnerView(scope, f.nativeId()) : undefined;
     const heap = () => {
-      const proc = f.proc as unknown as {
-        replay: ReplayBuffer;
-      };
-      proc.replay.remove(proc.replay.messages());
+      const { replay } = (
+        f.proc as unknown as { transcript: { replay: ReplayBuffer } }
+      ).transcript;
+      replay.remove(replay.messages());
       f.events.length = 0;
       // The scripted model keeps every request body, each the whole history.
       f.model.requests.length = 0;

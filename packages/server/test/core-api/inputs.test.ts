@@ -486,8 +486,9 @@ it("keeps input queued when an interrupt drains and requeues it", async () => {
 
 it("steers exact text without provider-command translation and releases observers on shutdown", async () => {
   const f = fixture();
-  const listeners = (f.process as unknown as { listeners: Set<unknown> })
-    .listeners;
+  const { listeners } = (
+    f.process as unknown as { lifecycle: { listeners: Set<unknown> } }
+  ).lifecycle;
   const baseline = listeners.size;
   await f.create("steer-slash", {
     type: "prompt",
