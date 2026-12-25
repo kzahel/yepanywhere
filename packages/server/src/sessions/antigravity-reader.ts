@@ -57,9 +57,12 @@ import {
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
 import {
-  type AntigravitySubagentCall,
+  collectAntigravitySpawnCalls,
+  mapAntigravityLaunches,
+  mapEmbeddedAntigravityCalls,
+} from "./antigravity-agent-mappings.js";
+import {
   correlateAntigravitySubagentCalls,
-  parseSpawnAgentResultId,
   readAntigravitySubagentLaunches,
 } from "./antigravity-subagent-links.js";
 import {
@@ -766,123 +769,24 @@ export class AntigravitySessionReader implements ISessionReader {
     )?.messages;
     if (!entries || entries.length === 0) return [];
 
-    const calls: AntigravitySubagentCall[] = [];
-    const embeddedByCall = new Map<string, string>();
-    const failedCalls = new Set<string>();
-    for (const entry of entries) {
-      const blocks = Array.isArray(entry.message?.content)
-        ? entry.message.content
-        : [];
-      for (const block of blocks) {
-        if (!block || typeof block !== "object") continue;
-        if (
-          block.type === "tool_use" &&
-          block.name === "spawn_agent" &&
-          typeof block.id === "string"
-        ) {
-          const input =
-            block.input && typeof block.input === "object"
-              ? (block.input as Record<string, unknown>)
-              : {};
-          calls.push({
-            toolUseId: block.id,
-            ...(typeof input.description === "string"
-              ? { role: input.description }
-              : {}),
-            ...(typeof input.subagent_type === "string"
-              ? { typeName: input.subagent_type }
-              : typeof input.role === "string"
-                ? { typeName: input.role }
-                : {}),
-            ...(typeof input.prompt === "string"
-              ? { prompt: input.prompt }
-              : {}),
-          });
-        } else if (
-          block.type === "tool_result" &&
-          typeof block.tool_use_id === "string"
-        ) {
-          if (block.is_error === true) {
-            failedCalls.add(block.tool_use_id);
-            embeddedByCall.delete(block.tool_use_id);
-          } else if (!failedCalls.has(block.tool_use_id)) {
-            const childId = parseSpawnAgentResultId(block.content);
-            if (childId && directChildren.has(childId)) {
-              embeddedByCall.set(block.tool_use_id, childId);
-            }
-          }
-        }
-      }
-    }
-    if (calls.length === 0) return [];
+    const spawned = collectAntigravitySpawnCalls(entries, directChildren);
+    if (spawned.calls.length === 0) return [];
 
-    const mappings: AgentMapping[] = [];
-    const unresolved: AntigravitySubagentCall[] = [];
-    const claimed = new Set<string>();
-    for (const call of calls) {
-      if (failedCalls.has(call.toolUseId)) continue;
-      const embedded = embeddedByCall.get(call.toolUseId);
-      if (embedded) {
-        claimed.add(embedded);
-        const row = directChildren.get(embedded);
-        mappings.push({
-          toolUseId: call.toolUseId,
-          agentId: embedded,
-          ...(row?.agentName
-            ? { agentType: row.agentName }
-            : call.typeName
-              ? { agentType: call.typeName }
-              : {}),
-          ...(call.role
-            ? { description: call.role }
-            : row?.title
-              ? { description: row.title }
-              : {}),
-          ...(row?.nestingDepth !== undefined && row.nestingDepth > 0
-            ? { spawnDepth: row.nestingDepth }
-            : {}),
-        });
-      } else {
-        unresolved.push(call);
-      }
-    }
-
-    if (unresolved.length > 0) {
-      const remainingIds = new Set<string>();
-      for (const id of directChildren.keys()) {
-        if (!claimed.has(id)) remainingIds.add(id);
-      }
-      if (remainingIds.size > 0) {
-        const launches = await readAntigravitySubagentLaunches(
-          metadata.scope,
-          parentSessionId,
-        );
-        const correlated = correlateAntigravitySubagentCalls(
-          unresolved,
-          launches,
-          remainingIds,
-        );
-        for (const [toolUseId, launch] of correlated) {
-          const row = directChildren.get(launch.childId);
-          mappings.push({
-            toolUseId,
-            agentId: launch.childId,
-            ...(row?.agentName
-              ? { agentType: row.agentName }
-              : launch.typeName
-                ? { agentType: launch.typeName }
-                : {}),
-            ...(launch.role
-              ? { description: launch.role }
-              : row?.title
-                ? { description: row.title }
-                : {}),
-            ...(row?.nestingDepth !== undefined && row.nestingDepth > 0
-              ? { spawnDepth: row.nestingDepth }
-              : {}),
-          });
-        }
-      }
+    const { mappings, unresolved, remainingIds } = mapEmbeddedAntigravityCalls(
+      spawned,
+      directChildren,
+    );
+    if (unresolved.length > 0 && remainingIds.size > 0) {
+      const launches = await readAntigravitySubagentLaunches(
+        metadata.scope,
+        parentSessionId,
+      );
+      const correlated = correlateAntigravitySubagentCalls(
+        unresolved,
+        launches,
+        remainingIds,
+      );
+      mappings.push(...mapAntigravityLaunches(correlated, directChildren));
     }
     return mappings;
   }
