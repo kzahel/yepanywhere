@@ -14,6 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type ConversationFileState,
   ConversationFiles,
+  hasConversationFile,
 } from "../../src/conversation/conversation-files.js";
 import {
   type ConversationRowBatch,
@@ -101,7 +102,7 @@ it("keeps both sides' words and the transcript line of each", async () => {
       ),
       row(
         "user",
-        "<command-name>/goal</command-name><command-message>goal</command-message><command-args>ship it</command-args>",
+        "<command-name>/goal</command-name><command-message>goal</command-message><command-args>ship it</command-args>\n\n[sent 2026-12-25T00:00:00Z]",
       ),
       json({
         type: "attachment",
@@ -521,6 +522,19 @@ it("starts over after a failure, with nothing lost", async () => {
   expect(text).toContain("Second");
 });
 
+it("limits the time of each read, not of a long transcript", async () => {
+  await writeFile(path, row("user", "First"));
+  const claude = readerOf("claude");
+  const signals = new Set<AbortSignal>();
+  const files = filesOf(async (query) => {
+    signals.add(query.signal);
+    const batch = await claude(query);
+    return { ...batch, done: signals.size === 3 };
+  });
+  expect((await refreshed(files)).complete).toBe(true);
+  expect(signals.size).toBe(3);
+});
+
 it("shows a new Codex session's first message once, however it is read", async () => {
   const codexRow = (type: string, payload: unknown) =>
     json({ timestamp: at, type, payload });
@@ -551,4 +565,7 @@ it("has no file for a harness without a forward reader", async () => {
     reader: async () => undefined,
   });
   expect(await files.refresh("s", 10_000)).toBeUndefined();
+  expect(hasConversationFile("claude", "/x/s.jsonl")).toBe(true);
+  expect(hasConversationFile("opencode", "/x/s.jsonl")).toBe(false);
+  expect(hasConversationFile("codex", "/x/s.jsonl.zst")).toBe(false);
 });

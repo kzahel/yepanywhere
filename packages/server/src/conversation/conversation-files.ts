@@ -3,7 +3,6 @@ import {
   mkdir,
   open,
   readdir,
-  rename,
   rm,
   stat,
 } from "node:fs/promises";
@@ -30,6 +29,7 @@ import type {
   ConversationRowQuery,
 } from "../sessions/conversation-rows.js";
 import { providerCatalogFamily } from "../sessions/provider-catalog-family.js";
+import { publishStagedFile } from "../utils/writeFileAtomically.js";
 
 /**
  * A readable copy of a saved conversation as a file: what the user and the
@@ -45,7 +45,8 @@ const SENT_STAMP =
 const SENT_STAMP_AFTER = /\n\n\[sent [^\]\n]+\](?=\s*(?:\n-{8}\n|$))/g;
 
 /** The user's own words, or undefined for a row the harness or YA wrote. */
-function authoredText(text: string): string | undefined {
+function authoredText(saved: string): string | undefined {
+  const text = saved.replace(SENT_STAMP_AFTER, "");
   const command = parseCommandTurn(text);
   if (command) return formatCommandTurn(command);
   const message = { type: "user", content: text };
@@ -62,7 +63,6 @@ function authoredText(text: string): string | undefined {
   )
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
     .replace(SENT_STAMP, "$1")
-    .replace(SENT_STAMP_AFTER, "")
     .replace(/^<bash-input>([\s\S]*)<\/bash-input>$/, "! $1")
     .trim();
   return typed && typed !== PROJECT_BOSS_START_TEXT ? typed : undefined;
@@ -153,7 +153,6 @@ class ConversationFile {
   async advance(
     read: (query: ConversationRowQuery) => Promise<ConversationRowBatch>,
     senders: Senders,
-    signal: AbortSignal,
   ): Promise<void> {
     const part = `${this.path}${PART}`;
     let file: FileHandle | undefined;
@@ -161,7 +160,10 @@ class ConversationFile {
     this.complete = false;
     try {
       do {
-        batch = await read({ cursor: this.cursor, signal });
+        batch = await read({
+          cursor: this.cursor,
+          signal: AbortSignal.timeout(READ_LIMIT_MS),
+        });
         if (this.cursor === undefined || batch.restarted) {
           await file?.close();
           file = undefined;
@@ -180,7 +182,7 @@ class ConversationFile {
     } finally {
       await file?.close();
     }
-    if (!this.whole) await rename(part, this.path);
+    if (!this.whole) await publishStagedFile(part, this.path);
     this.whole = true;
     this.complete = !batch.unfinished;
   }
@@ -285,7 +287,8 @@ const PART = ".part";
 /** A copy nobody has asked for in this long is made again when one does. */
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY_MS = 60 * 60 * 1000;
-const REFRESH_LIMIT_MS = 60_000;
+/** For one batch, not the file: a long transcript takes as long as it needs. */
+const READ_LIMIT_MS = 60_000;
 /** Files whose reading position is kept; another is written from the start. */
 const RETAINED = 256;
 
@@ -412,8 +415,10 @@ export class ConversationFiles {
     if (typeof release === "string")
       throw new Error("Too many conversation files are waiting");
     try {
-      const signal = AbortSignal.timeout(REFRESH_LIMIT_MS);
-      const read = await this.deps.reader(sessionId, signal);
+      const read = await this.deps.reader(
+        sessionId,
+        AbortSignal.timeout(READ_LIMIT_MS),
+      );
       const path = this.pathOf(sessionId);
       let file = this.files.get(sessionId);
       this.files.delete(sessionId);
@@ -425,7 +430,7 @@ export class ConversationFiles {
       if (!file || (await file.isStale()))
         file = new ConversationFile(path, `Session ${sessionId}`);
       // Held again only once it is written: after an error it starts over.
-      await file.advance(read, this.deps.senders?.(sessionId), signal);
+      await file.advance(read, this.deps.senders?.(sessionId));
       this.files.set(sessionId, file);
       if (this.files.size > RETAINED)
         this.files.delete(this.files.keys().next().value!);

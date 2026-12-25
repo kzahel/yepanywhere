@@ -40,7 +40,8 @@ import { syncDirectory } from "./syncDirectory.js";
  * - Staging names their owner recognizes and sweeps or ignores:
  *   `MediaThumbnailService` (`.part`), `rendez-protocol.mjs` (dot-prefixed,
  *   and loaded without the TypeScript sources).
- * - Contents that are not one buffer: `voice/blocked-bloom.ts`, copied or
+ * - Contents that are not one buffer: `ConversationFiles` (which shares
+ *   `publishStagedFile`), `voice/blocked-bloom.ts`, copied or
  *   uploaded attachments, and staged directories and symlinks.
  */
 export async function writeFileAtomically(
@@ -69,7 +70,7 @@ export async function writeFileAtomically(
       await writeFile(staging, contents, { mode });
       if (enforceMode) await chmod(staging, mode);
     }
-    await publish(staging, path);
+    await publishStagedFile(staging, path);
     if (options.durable) await syncDirectory(dirname(path));
   } catch (error) {
     await rm(staging, { force: true }).catch(() => {});
@@ -77,7 +78,11 @@ export async function writeFileAtomically(
   }
 }
 
-async function publish(staging: string, path: string): Promise<void> {
+/** Rename a finished file over the one readers have. */
+export async function publishStagedFile(
+  staging: string,
+  path: string,
+): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await rename(staging, path);

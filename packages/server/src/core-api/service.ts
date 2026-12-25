@@ -21,6 +21,7 @@ import type { SessionCommands } from "./session-commands.js";
 import { isScheduleOperation } from "./schedule-handlers.js";
 import type { ScheduleOperation } from "./schedule-contracts.js";
 import { conversationQuery, followQuery } from "./conversation.js";
+import { hasConversationFile } from "../conversation/conversation-files.js";
 import {
   SCOPE_WAIT_MS,
   scopeOfFile,
@@ -906,11 +907,16 @@ export class CoreApi {
         400,
       );
     const session = await this.readReadySession(caller, input);
-    const state = await this.sources.conversationFiles?.refresh(
-      session.id,
-      SCOPE_WAIT_MS,
-      input.signal,
-    );
+    const state = hasConversationFile(
+      session.provider,
+      session.backingStore?.path,
+    )
+      ? await this.sources.conversationFiles?.refresh(
+          session.id,
+          SCOPE_WAIT_MS,
+          input.signal,
+        )
+      : undefined;
     return sessionScopeSchema.parse({
       ...scopeOfFile(state),
       sessionId: session.id,
