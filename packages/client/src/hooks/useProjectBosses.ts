@@ -4,7 +4,10 @@ import {
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useSyncExternalStore } from "react";
-import type { SessionMetadataChangedEvent } from "../lib/activityBus";
+import type {
+  SessionMetadataChangedEvent,
+  SessionUpdatedEvent,
+} from "../lib/activityBus";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
 import {
   applyProjectBosses,
@@ -26,6 +29,7 @@ const REVALIDATE_EVENTS = [
   "refresh",
   "reconnect",
   "session-metadata-changed",
+  "session-updated",
 ] as const;
 
 /**
@@ -36,14 +40,23 @@ function changesRoster(
   { eventType, data }: RetainedClientQueryEvent,
   roster: ProjectBossRoster | undefined,
 ) {
-  if (eventType !== "session-metadata-changed") return true;
-  const event = data as SessionMetadataChangedEvent;
-  if (event.projectBoss !== undefined || event.archived !== undefined)
+  if (
+    eventType !== "session-metadata-changed" &&
+    eventType !== "session-updated"
+  )
+    return true;
+  const event = data as SessionMetadataChangedEvent | SessionUpdatedEvent;
+  if (
+    event.type === "session-metadata-changed" &&
+    (event.projectBoss !== undefined || event.archived !== undefined)
+  )
     return true;
   if (event.title === undefined) return false;
   if (!roster) return true;
   return [...roster.bosses, ...roster.members].some(
-    ({ sessionId }) => sessionId === event.sessionId,
+    ({ sessionId, title }) =>
+      sessionId === event.sessionId &&
+      (event.type !== "session-updated" || title !== event.title),
   );
 }
 

@@ -587,6 +587,17 @@ export class ProjectBossService {
     if (this.disposed) return;
     this.turns.observe(event);
     switch (event.type) {
+      case "session-updated": {
+        // A native title can arrive after the first roster read. Keep the
+        // cached facts current even while a custom title takes precedence.
+        const facts = this.facts.get(event.sessionId);
+        if (facts && event.title !== undefined)
+          this.facts.set(event.sessionId, {
+            ...facts,
+            title: event.title ?? undefined,
+          });
+        break;
+      }
       case "process-terminated":
       case "session-aborted":
         if (this.leads(event.sessionId))

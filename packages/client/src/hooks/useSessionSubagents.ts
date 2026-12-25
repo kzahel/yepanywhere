@@ -69,6 +69,7 @@ interface CreatedSessionRelationship {
   projectId: string;
   provider?: ProviderName;
   title?: string;
+  rosterTitle?: string;
   updatedAt?: string;
 }
 
@@ -199,6 +200,7 @@ function createdSubagent(
     title:
       record?.customTitle ||
       record?.title ||
+      relationship?.rosterTitle ||
       process?.sessionTitle ||
       relationship?.title,
     provider: process?.provider ?? record?.provider ?? relationship?.provider,
@@ -288,12 +290,16 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
     const children: Map<string, CreatedSessionRelationship> = isLimited
       ? new Map()
       : relationshipChildren(page, sessionId);
-    for (const member of underBoss?.members ?? [])
-      if (!children.has(member.sessionId) && member.sessionProjectId)
+    for (const member of underBoss?.members ?? []) {
+      const created = children.get(member.sessionId);
+      const projectId = member.sessionProjectId ?? created?.projectId;
+      if (projectId)
         children.set(member.sessionId, {
-          projectId: member.sessionProjectId,
-          title: member.title,
+          ...created,
+          projectId,
+          rosterTitle: member.title,
         });
+    }
     return children;
   }, [underBoss, isLimited, page, sessionId]);
   const relationshipIds = useMemo(

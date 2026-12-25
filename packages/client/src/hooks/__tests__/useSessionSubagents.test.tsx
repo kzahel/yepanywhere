@@ -414,7 +414,10 @@ describe("useSessionSubagents", () => {
       ],
       nextCursor: "bounded",
     } satisfies SessionRelationshipPage);
-    const { result, rerender } = renderHook(() => useSessionSubagents(props));
+    const { result, rerender } = renderHook(
+      (options: SessionSubagentsOptions = props) =>
+        useSessionSubagents(options),
+    );
     await settle();
     expect(mocks.relationships).not.toHaveBeenCalled();
 
@@ -448,6 +451,25 @@ describe("useSessionSubagents", () => {
       }),
     ]);
 
+    // A stopped cross-project worker has neither a process nor a sidebar row.
+    rerender({
+      ...props,
+      underBoss: {
+        members: [
+          {
+            projectId: PROJECT,
+            sessionId: "older",
+            title: "Current roster title",
+          },
+        ],
+        elsewhere: new Set(),
+      },
+    });
+    expect(result.current.groups.inactive[0]).toMatchObject({
+      title: "Current roster title",
+      provider: "codex",
+      status: "stopped",
+    });
     act(() => publish(row("older", { customTitle: "Renamed worker" })));
     expect(result.current.groups.inactive.map(({ title }) => title)).toEqual([
       "Renamed worker",
