@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { normalizeCodexToolOutputWithContext } from "../codex/normalization.js";
 import { open, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -48,6 +48,19 @@ interface Cached {
   entries: Native[];
   bytes: number;
   records: number;
+}
+/** One file, or the frozen prefix of an ancestor file, in lineage order. */
+interface Segment {
+  path: string;
+  end?: number;
+  startOrdinal?: number;
+  endOrdinal?: number;
+}
+/** Budgets that every segment of one read draws on together. */
+interface LineageTotals {
+  scanBytes: number;
+  records: number;
+  retainedBytes: number;
 }
 
 /** Bound incidental provider detail before retaining it. Prose remains exact.
@@ -249,6 +262,229 @@ async function probe(
   return bytes;
 }
 
+/** Resolves the segments to read, recording the version of each file named. */
+async function resolveSegments(
+  options: ConversationReadOptions,
+  versions: Map<string, Stats>,
+): Promise<Segment[]> {
+  if (options.provider === "codex") {
+    const lineage = await resolveCodexRolloutLineage({
+      requestedSessionId: options.sessionId,
+      leafFilePath: options.path,
+      resolveRolloutPath: async (id) => {
+        const path = await options.resolveRolloutPath?.(id);
+        if (path) versions.set(path, await stat(path));
+        return path ?? null;
+      },
+      maxSegments: 32,
+      signal: options.signal,
+    });
+    if (lineage.referenceBacked)
+      return lineage.segments.map((segment) => ({
+        path: segment.filePath,
+        end: segment.end?.end_byte_offset,
+        startOrdinal: segment.startOrdinal,
+        endOrdinal: segment.end?.end_ordinal_exclusive,
+      }));
+  }
+  return [{ path: options.path }];
+}
+
+/** Admits an opened segment against its resolved version and the scan budget. */
+function admitSegment(
+  segment: Segment,
+  expected: Stats | undefined,
+  before: Stats,
+  totals: LineageTotals,
+): number {
+  if (
+    !expected ||
+    expected.ino !== before.ino ||
+    expected.dev !== before.dev ||
+    expected.size !== before.size ||
+    expected.mtimeMs !== before.mtimeMs ||
+    expected.ctimeMs !== before.ctimeMs
+  )
+    throw new Error("Conversation lineage changed during acquisition");
+  if (!before.isFile() || before.size > MAX_SCAN_BYTES)
+    throw new Error("Conversation acquisition exceeds the scan byte budget");
+  const end = segment.end ?? before.size;
+  totals.scanBytes += end;
+  if (totals.scanBytes > MAX_SCAN_BYTES)
+    throw new Error("Conversation lineage exceeds the scan byte budget");
+  if (end > before.size) throw new Error("Invalid conversation lineage cutoff");
+  return end;
+}
+
+/** Whether file identity and the boundary probe still match a cached scan. */
+async function stillCurrent(
+  file: FileHandle,
+  before: Stats,
+  cached: Cached,
+  metrics: ConversationReadOptions["metrics"],
+) {
+  const { stats } = cached;
+  if (
+    stats.ino !== before.ino ||
+    stats.dev !== before.dev ||
+    before.size < stats.size ||
+    (before.size === stats.size &&
+      (before.mtimeMs !== stats.mtimeMs || before.ctimeMs !== stats.ctimeMs))
+  )
+    return false;
+  return (await probe(file, cached.offset, metrics)).equals(cached.probe);
+}
+
+/** Hashes the committed prefix a grown file is about to reuse. */
+async function hashPrefix(
+  file: FileHandle,
+  length: number,
+  { signal, metrics }: ConversationReadOptions,
+): Promise<Hash> {
+  const hasher = createHash("sha256");
+  let position = 0;
+  while (position < length) {
+    signal.throwIfAborted();
+    const block = Buffer.alloc(Math.min(64 * 1024, length - position));
+    const read = await file.read(block, 0, block.length, position);
+    if (!read.bytesRead)
+      throw new Error("Conversation changed during acquisition");
+    hasher.update(block.subarray(0, read.bytesRead));
+    position += read.bytesRead;
+    if (metrics)
+      metrics.validationBytesRead =
+        (metrics.validationBytesRead ?? 0) + read.bytesRead;
+  }
+  return hasher;
+}
+
+/** Reads one segment's records on from what a cached scan already parsed. */
+class SegmentScan {
+  readonly entries: Native[];
+  bytes: number;
+  records: number;
+  /** Where the record now being read starts; after the scan, the committed end. */
+  lineStart: number;
+  /** The last record's bytes when it has no newline yet. */
+  carry = Buffer.alloc(0);
+  ordinal: number | undefined;
+
+  constructor(
+    private readonly options: ConversationReadOptions,
+    private readonly segment: Segment,
+    private readonly totals: LineageTotals,
+    readonly hasher: Hash,
+    previous: Cached | undefined,
+  ) {
+    this.entries = previous ? [...previous.entries] : [];
+    this.bytes = previous?.bytes ?? 0;
+    this.records = previous?.records ?? 0;
+    this.lineStart = previous?.offset ?? 0;
+  }
+
+  async readTo(file: FileHandle, end: number) {
+    const { signal, metrics } = this.options;
+    let offset = this.lineStart;
+    while (offset < end) {
+      signal.throwIfAborted();
+      const chunk = Buffer.alloc(Math.min(64 * 1024, end - offset));
+      const read = await file.read(chunk, 0, chunk.length, offset);
+      if (!read.bytesRead)
+        throw new Error("Conversation changed during acquisition");
+      if (metrics) metrics.bytesRead += read.bytesRead;
+      this.takeChunk(chunk, read.bytesRead, offset);
+      offset += read.bytesRead;
+    }
+  }
+
+  private takeChunk(chunk: Buffer, length: number, offset: number) {
+    let start = 0;
+    for (;;) {
+      const newline = chunk.indexOf(10, start);
+      const stop = newline < 0 ? length : newline;
+      if (this.carry.length + stop - start > MAX_CONVERSATION_RECORD_BYTES)
+        throw new Error("Conversation acquisition exceeds the record budget");
+      this.carry = Buffer.concat([this.carry, chunk.subarray(start, stop)]);
+      if (newline < 0) break;
+      if (
+        ++this.records > MAX_NATIVE_RECORDS ||
+        ++this.totals.records > MAX_NATIVE_RECORDS
+      )
+        throw new Error("Conversation acquisition exceeds the record budget");
+      this.takeLine();
+      this.lineStart = offset + newline + 1;
+      this.carry = Buffer.alloc(0);
+      start = newline + 1;
+      if (start === length) break;
+    }
+  }
+
+  private takeLine() {
+    this.hasher.update(this.carry).update("\n");
+    const text = this.carry.toString("utf8").trim();
+    if (!text) return;
+    const raw = JSON.parse(text) as Record<string, unknown>;
+    if (!raw || typeof raw !== "object" || typeof raw.type !== "string")
+      throw new Error("Unreadable conversation record");
+    if (this.inSegment(raw)) this.retainRecord(raw);
+    const { metrics } = this.options;
+    if (metrics) metrics.parsedRecords++;
+  }
+
+  /** Checks lineage order, then whether this segment owns the record. */
+  private inSegment(raw: Record<string, unknown>) {
+    const { startOrdinal } = this.segment;
+    if (startOrdinal === undefined) return true;
+    const next = Number(raw.ordinal);
+    if (
+      !Number.isSafeInteger(next) ||
+      (this.ordinal !== undefined && next !== this.ordinal + 1)
+    )
+      throw new Error("Invalid conversation lineage ordinal");
+    this.ordinal = next;
+    return next >= startOrdinal && raw.type !== "session_meta";
+  }
+
+  private retainRecord(raw: Record<string, unknown>) {
+    const { provider } = this.options;
+    const value = retain(raw, provider);
+    if (!value) return;
+    this.bytes += Buffer.byteLength(JSON.stringify(value));
+    if (
+      this.bytes > MAX_PROJECTION_INPUT_BYTES ||
+      this.entries.length >= MAX_PROJECTION_RECORDS
+    )
+      throw new Error(
+        "Conversation retained input exceeds the byte or record budget",
+      );
+    this.entries.push(
+      provider === "codex"
+        ? tagCodexEntrySourceByteOffset(
+            value as CodexSessionEntry,
+            this.lineStart,
+          )
+        : value,
+    );
+  }
+
+  /** Refuses a file that moved during the scan or a cutoff it did not meet. */
+  assertSettled(before: Stats, after: Stats) {
+    if (
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs
+    )
+      throw new Error("Conversation changed during acquisition");
+    const { end, endOrdinal } = this.segment;
+    if (
+      end !== undefined &&
+      (this.carry.length ||
+        (endOrdinal !== undefined && this.ordinal !== endOrdinal - 1))
+    )
+      throw new Error("Invalid conversation lineage cutoff");
+  }
+}
+
 /** Four keyed files, 16 MiB retained in total; no watchers or maintenance loop.
  * Cold acquisition scans at most 256 MiB in 64 KiB chunks; warm reads use file
  * identity and append-prefix hashing, retaining only bounded native detail.
@@ -311,243 +547,29 @@ export class ConversationAcquisition {
       const versions = new Map<string, Stats>([
         [options.path, await stat(options.path)],
       ]);
-      let segments: {
-        path: string;
-        end?: number;
-        startOrdinal?: number;
-        endOrdinal?: number;
-      }[] = [{ path: options.path }];
-      if (options.provider === "codex") {
-        const lineage = await resolveCodexRolloutLineage({
-          requestedSessionId: options.sessionId,
-          leafFilePath: options.path,
-          resolveRolloutPath: async (id) => {
-            const path = await options.resolveRolloutPath?.(id);
-            if (path) versions.set(path, await stat(path));
-            return path ?? null;
-          },
-          maxSegments: 32,
-          signal: options.signal,
-        });
-        if (lineage.referenceBacked)
-          segments = lineage.segments.map((segment) => ({
-            path: segment.filePath,
-            end: segment.end?.end_byte_offset,
-            startOrdinal: segment.startOrdinal,
-            endOrdinal: segment.end?.end_ordinal_exclusive,
-          }));
-      }
+      const segments = await resolveSegments(options, versions);
+      const totals: LineageTotals = {
+        scanBytes: 0,
+        records: 0,
+        retainedBytes: 0,
+      };
       let all: Native[] = [];
       let complete = true;
-      let totalBytes = 0;
-      let scanBytes = 0;
-      let totalRecords = 0;
       for (const segment of segments) {
         options.signal.throwIfAborted();
-        const file = await open(segment.path, "r");
-        try {
-          const before = await file.stat();
-          const expected = versions.get(segment.path);
-          if (
-            !expected ||
-            expected.ino !== before.ino ||
-            expected.dev !== before.dev ||
-            expected.size !== before.size ||
-            expected.mtimeMs !== before.mtimeMs ||
-            expected.ctimeMs !== before.ctimeMs
-          )
-            throw new Error("Conversation lineage changed during acquisition");
-          if (!before.isFile() || before.size > MAX_SCAN_BYTES)
-            throw new Error(
-              "Conversation acquisition exceeds the scan byte budget",
-            );
-          const end = segment.end ?? before.size;
-          scanBytes += end;
-          if (scanBytes > MAX_SCAN_BYTES)
-            throw new Error(
-              "Conversation lineage exceeds the scan byte budget",
-            );
-          if (end > before.size)
-            throw new Error("Invalid conversation lineage cutoff");
-          const key = JSON.stringify([
-            options.provider,
-            options.sessionId,
-            segment.path,
-            end === before.size ? null : end,
-          ]);
-          let previous = this.cache.get(key);
-          if (
-            previous &&
-            (previous.stats.ino !== before.ino ||
-              previous.stats.dev !== before.dev ||
-              before.size < previous.stats.size ||
-              (before.size === previous.stats.size &&
-                (before.mtimeMs !== previous.stats.mtimeMs ||
-                  before.ctimeMs !== previous.stats.ctimeMs)) ||
-              !(await probe(file, previous.offset, metrics)).equals(
-                previous.probe,
-              ))
-          )
-            previous = undefined;
-          let hasher = createHash("sha256");
-          if (previous && before.size > previous.stats.size) {
-            let position = 0;
-            while (position < previous.offset) {
-              options.signal.throwIfAborted();
-              const block = Buffer.alloc(
-                Math.min(64 * 1024, previous.offset - position),
-              );
-              const read = await file.read(block, 0, block.length, position);
-              if (!read.bytesRead)
-                throw new Error("Conversation changed during acquisition");
-              hasher.update(block.subarray(0, read.bytesRead));
-              position += read.bytesRead;
-              if (metrics)
-                metrics.validationBytesRead =
-                  (metrics.validationBytesRead ?? 0) + read.bytesRead;
-            }
-            if (hasher.copy().digest("hex") !== previous.digest) {
-              previous = undefined;
-              hasher = createHash("sha256");
-            }
-          }
-          const entries = previous ? [...previous.entries] : [];
-          let bytes = previous?.bytes ?? 0;
-          let records = previous?.records ?? 0;
-          let offset = previous?.offset ?? 0;
-          let lineStart = offset;
-          let carry = Buffer.alloc(0);
-          let ordinal: number | undefined;
-          if (metrics) metrics.cacheHit = Boolean(previous);
-          while (offset < end) {
-            options.signal.throwIfAborted();
-            const chunk = Buffer.alloc(Math.min(64 * 1024, end - offset));
-            const read = await file.read(chunk, 0, chunk.length, offset);
-            if (!read.bytesRead)
-              throw new Error("Conversation changed during acquisition");
-            if (metrics) metrics.bytesRead += read.bytesRead;
-            let start = 0;
-            for (;;) {
-              const newline = chunk.indexOf(10, start);
-              const stop = newline < 0 ? read.bytesRead : newline;
-              if (carry.length + stop - start > MAX_CONVERSATION_RECORD_BYTES)
-                throw new Error(
-                  "Conversation acquisition exceeds the record budget",
-                );
-              carry = Buffer.concat([carry, chunk.subarray(start, stop)]);
-              if (newline < 0) break;
-              if (
-                ++records > MAX_NATIVE_RECORDS ||
-                ++totalRecords > MAX_NATIVE_RECORDS
-              )
-                throw new Error(
-                  "Conversation acquisition exceeds the record budget",
-                );
-              hasher.update(carry).update("\n");
-              const text = carry.toString("utf8").trim();
-              if (text) {
-                const raw = JSON.parse(text) as Record<string, unknown>;
-                if (
-                  !raw ||
-                  typeof raw !== "object" ||
-                  typeof raw.type !== "string"
-                )
-                  throw new Error("Unreadable conversation record");
-                if (segment.startOrdinal !== undefined) {
-                  const next = Number(raw.ordinal);
-                  if (
-                    !Number.isSafeInteger(next) ||
-                    (ordinal !== undefined && next !== ordinal + 1)
-                  )
-                    throw new Error("Invalid conversation lineage ordinal");
-                  ordinal = next;
-                }
-                if (
-                  segment.startOrdinal === undefined ||
-                  (Number(raw.ordinal) >= segment.startOrdinal &&
-                    raw.type !== "session_meta")
-                ) {
-                  const value = retain(raw, options.provider);
-                  if (value) {
-                    bytes += Buffer.byteLength(JSON.stringify(value));
-                    if (
-                      bytes > MAX_PROJECTION_INPUT_BYTES ||
-                      entries.length >= MAX_PROJECTION_RECORDS
-                    )
-                      throw new Error(
-                        "Conversation retained input exceeds the byte or record budget",
-                      );
-                    entries.push(
-                      options.provider === "codex"
-                        ? tagCodexEntrySourceByteOffset(
-                            value as CodexSessionEntry,
-                            lineStart,
-                          )
-                        : value,
-                    );
-                  }
-                }
-                if (metrics) metrics.parsedRecords++;
-              }
-              lineStart = offset + newline + 1;
-              carry = Buffer.alloc(0);
-              start = newline + 1;
-              if (start === read.bytesRead) break;
-            }
-            offset += read.bytesRead;
-          }
-          const after = await file.stat();
-          if (
-            before.size !== after.size ||
-            before.mtimeMs !== after.mtimeMs ||
-            before.ctimeMs !== after.ctimeMs
-          )
-            throw new Error("Conversation changed during acquisition");
-          if (
-            segment.end !== undefined &&
-            (carry.length ||
-              (segment.endOrdinal !== undefined &&
-                ordinal !== segment.endOrdinal - 1))
-          )
-            throw new Error("Invalid conversation lineage cutoff");
-          complete &&= carry.length === 0;
-          totalBytes += bytes;
-          if (totalBytes > MAX_PROJECTION_INPUT_BYTES)
-            throw new Error(
-              "Conversation retained input exceeds the byte budget",
-            );
-          all = all.concat(entries);
+        const scan = await this.readSegment(
+          options,
+          segment,
+          versions.get(segment.path),
+          totals,
           // Frozen lineage segments are small but not cached against append;
           // ordinary single-file sessions get exact warm/incremental reuse.
-          if (segments.length === 1 && generation === this.generation) {
-            this.cache.delete(key);
-            this.cache.set(key, {
-              digest:
-                previous && before.size === previous.stats.size
-                  ? previous.digest
-                  : hasher.copy().digest("hex"),
-              stats: after,
-              offset: lineStart,
-              probe: await probe(file, lineStart, metrics),
-              entries,
-              bytes,
-              records,
-            });
-            while (
-              this.cache.size > 4 ||
-              [...this.cache.values()].reduce(
-                (sum, item) => sum + item.bytes,
-                0,
-              ) >
-                16 * 1024 * 1024
-            )
-              this.cache.delete(this.cache.keys().next().value!);
-          }
-        } finally {
-          await file.close();
-        }
+          segments.length === 1 ? generation : undefined,
+        );
+        complete &&= scan.carry.length === 0;
+        all = all.concat(scan.entries);
       }
-      if (metrics) metrics.retainedBytes = totalBytes;
+      if (metrics) metrics.retainedBytes = totals.retainedBytes;
       options.signal.throwIfAborted();
       return {
         sessionId: options.sessionId,
@@ -565,5 +587,91 @@ export class ConversationAcquisition {
       this.inFlight.delete(options.path);
       this.dispatch();
     }
+  }
+
+  /** Reads one segment, caching it unless `clear` ran since `generation`. */
+  private async readSegment(
+    options: ConversationReadOptions,
+    segment: Segment,
+    expected: Stats | undefined,
+    totals: LineageTotals,
+    generation: number | undefined,
+  ): Promise<SegmentScan> {
+    const { metrics } = options;
+    const file = await open(segment.path, "r");
+    try {
+      const before = await file.stat();
+      const end = admitSegment(segment, expected, before, totals);
+      const key = JSON.stringify([
+        options.provider,
+        options.sessionId,
+        segment.path,
+        end === before.size ? null : end,
+      ]);
+      const { previous, hasher } = await this.reusable(
+        key,
+        file,
+        before,
+        options,
+      );
+      if (metrics) metrics.cacheHit = Boolean(previous);
+      const scan = new SegmentScan(options, segment, totals, hasher, previous);
+      await scan.readTo(file, end);
+      const after = await file.stat();
+      scan.assertSettled(before, after);
+      totals.retainedBytes += scan.bytes;
+      if (totals.retainedBytes > MAX_PROJECTION_INPUT_BYTES)
+        throw new Error("Conversation retained input exceeds the byte budget");
+      if (generation === this.generation) {
+        this.cache.delete(key);
+        this.remember(key, {
+          digest:
+            previous && before.size === previous.stats.size
+              ? previous.digest
+              : scan.hasher.copy().digest("hex"),
+          stats: after,
+          offset: scan.lineStart,
+          probe: await probe(file, scan.lineStart, metrics),
+          entries: scan.entries,
+          bytes: scan.bytes,
+          records: scan.records,
+        });
+      }
+      return scan;
+    } finally {
+      await file.close();
+    }
+  }
+
+  /** The cached scan this file still extends, and the hash to continue from. */
+  private async reusable(
+    key: string,
+    file: FileHandle,
+    before: Stats,
+    options: ConversationReadOptions,
+  ): Promise<{ previous?: Cached; hasher: Hash }> {
+    const previous = this.cache.get(key);
+    if (
+      previous &&
+      (await stillCurrent(file, before, previous, options.metrics))
+    ) {
+      // An unchanged file has no new records, so its stored digest stands.
+      if (before.size === previous.stats.size)
+        return { previous, hasher: createHash("sha256") };
+      const hasher = await hashPrefix(file, previous.offset, options);
+      if (hasher.copy().digest("hex") === previous.digest)
+        return { previous, hasher };
+    }
+    return { hasher: createHash("sha256") };
+  }
+
+  private remember(key: string, scanned: Cached) {
+    this.cache.set(key, scanned);
+    while (
+      this.cache.size > 4 ||
+      [...this.cache.values()].reduce((sum, item) => sum + item.bytes, 0) >
+        16 * 1024 * 1024
+    )
+      this.cache.delete(this.cache.keys().next().value!);
   }
 }
