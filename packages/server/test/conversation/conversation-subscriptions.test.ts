@@ -433,6 +433,60 @@ describe("shared Conversation subscriptions", () => {
     h.service.close();
   });
 
+  it.each(["shared", "lingering"])(
+    "gives late readers their first view on a busy %s source",
+    async (kind) => {
+      const h = harness();
+      const first = consumer();
+      const stop = h.service.subscribe(query, "first", first);
+      if (kind === "lingering") stop("expired");
+      await vi.advanceTimersByTimeAsync(3_000);
+      outrun(h);
+      h.change(input("New"));
+      const late = consumer();
+      h.service.subscribe(query, "late", late);
+      await vi.advanceTimersByTimeAsync(FIRST_VIEW_PATIENCE_MS - 1);
+      expect(late.frames).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(late.frames[0]).toMatchObject({
+        view: { coverage: { completeForRequest: false } },
+      });
+      expect(first.frames).toHaveLength(kind === "shared" ? 1 : 0);
+      h.service.close();
+    },
+  );
+
+  it("retains an overtaken first read for a retry and then refreshes it", async () => {
+    const h = harness();
+    outrun(h);
+    const stop = h.service.subscribe(query, "first", consumer());
+    await vi.advanceTimersByTimeAsync(100);
+    stop("expired");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(h.source.read).toHaveBeenCalledTimes(1);
+    h.source.read.mockImplementation(async () => input("Fresh"));
+    const retry = consumer();
+    h.service.subscribe(query, "retry", retry);
+    expect(retry.frames[0]).toMatchObject({
+      view: { coverage: { completeForRequest: false } },
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(JSON.stringify(retry.frames.at(-1))).toContain("Fresh");
+    h.service.close();
+  });
+
+  it("starts a fresh read if the expired caller's read failed", async () => {
+    const h = harness();
+    h.source.read.mockRejectedValueOnce(new Error("temporarily offline"));
+    h.service.subscribe(query, "first", consumer())("expired");
+    await vi.advanceTimersByTimeAsync(200);
+    const retry = consumer();
+    h.service.subscribe(query, "retry", retry);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(retry.frames[0]).toMatchObject({ view: { kind: "conversation" } });
+    h.service.close();
+  });
+
   it("does not show an overtaken read its source disowns", async () => {
     const h = harness();
     outrun(h, () => false);

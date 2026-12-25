@@ -58,11 +58,18 @@ export interface ConversationConsumer {
   close(): void;
 }
 interface Subscriber {
+  joinedAt: number;
   query: ConversationQuery;
   subscriptionId: string;
   sequence: number;
   previousView?: string;
   consumer: ConversationConsumer;
+}
+function needsFirstView(subscriber: Subscriber): boolean {
+  return (
+    subscriber.previousView === undefined &&
+    Date.now() - subscriber.joinedAt >= FIRST_VIEW_PATIENCE_MS
+  );
 }
 interface Owner {
   key: string;
@@ -78,7 +85,7 @@ interface Owner {
   opening: boolean;
   lastReadAt: number;
   timer?: ReturnType<typeof setTimeout>;
-  openedAt: number;
+  retryView?: PreparedConversation;
   /** Set while no consumer is left but the acquisition is kept for the next. */
   linger?: ReturnType<typeof setTimeout>;
 }
@@ -127,12 +134,12 @@ export class ConversationSubscriptions {
         reading: false,
         opening: true,
         lastReadAt: -Infinity,
-        openedAt: Date.now(),
       };
       this.owners.set(key, owner);
       this.sourceSlots.add(owner);
     }
     const subscriber: Subscriber = {
+      joinedAt: Date.now(),
       query: parsedQuery,
       subscriptionId,
       sequence: 0,
@@ -148,7 +155,13 @@ export class ConversationSubscriptions {
     else if (owner.preparedRevision === owner.revision)
       this.publish(owner, subscriber);
     // Without a consumer, an invalidated owner had nobody to read for.
-    else this.schedule(owner);
+    else {
+      const retry = owner.retryView;
+      owner.retryView = undefined;
+      if (retry && (owner.source?.readStillHolds?.() ?? true))
+        this.send(owner, subscriber, retry);
+      this.schedule(owner);
+    }
     const acquired = owner;
     return (reason) => this.remove(acquired, subscriber, reason === "expired");
   }
@@ -177,7 +190,8 @@ export class ConversationSubscriptions {
       owner.source = source;
       this.schedule(owner);
     } catch {
-      if (!owner.abort.signal.aborted) {
+      if (owner.linger !== undefined) this.release(owner);
+      else if (!owner.abort.signal.aborted) {
         owner.prepared = this.unavailable();
         owner.preparedRevision = owner.revision;
         this.publishAll(owner);
@@ -217,11 +231,18 @@ export class ConversationSubscriptions {
       const input = await owner.source.read(owner.abort.signal);
       if (owner.abort.signal.aborted) return;
       const overtaken = revision !== owner.revision;
-      if (overtaken && !this.showsOvertaken(owner)) return;
+      if (overtaken && !this.showsOvertaken(owner)) {
+        if (owner.linger !== undefined) this.release(owner);
+        return;
+      }
       const prepared =
         input.sessionId === owner.sessionId
           ? prepareConversation(input, owner.compactions)
           : this.unavailable();
+      if (owner.linger !== undefined && prepared.kind === "error") {
+        this.release(owner);
+        return;
+      }
       if (overtaken) {
         this.publishOvertaken(owner, prepared);
         return;
@@ -230,7 +251,8 @@ export class ConversationSubscriptions {
       owner.preparedRevision = revision;
       this.publishAll(owner);
     } catch {
-      if (!owner.abort.signal.aborted && revision === owner.revision) {
+      if (owner.linger !== undefined) this.release(owner);
+      else if (!owner.abort.signal.aborted && revision === owner.revision) {
         owner.prepared = this.unavailable();
         owner.preparedRevision = revision;
         this.publishAll(owner);
@@ -251,14 +273,13 @@ export class ConversationSubscriptions {
    */
   private showsOvertaken(owner: Owner): boolean {
     return (
-      owner.subscribers.size > 0 &&
-      owner.prepared === undefined &&
-      Date.now() - owner.openedAt >= FIRST_VIEW_PATIENCE_MS &&
+      (owner.linger !== undefined ||
+        [...owner.subscribers].some(needsFirstView)) &&
       (owner.source?.readStillHolds?.() ?? true)
     );
   }
 
-  /** Never kept: the read already queued replaces it for these consumers. */
+  /** An expired caller can collect this partial view on its next try. */
   private publishOvertaken(owner: Owner, prepared: Prepared): void {
     if (prepared.kind === "error") return;
     const view: PreparedConversation = {
@@ -268,9 +289,9 @@ export class ConversationSubscriptions {
         ...new Set([...prepared.sourceLimits, "unavailable"] as const),
       ],
     };
+    if (owner.linger !== undefined) owner.retryView = view;
     for (const subscriber of [...owner.subscribers])
-      if (subscriber.previousView === undefined)
-        this.send(owner, subscriber, view);
+      if (needsFirstView(subscriber)) this.send(owner, subscriber, view);
   }
 
   private unavailable(): ApiError {
@@ -326,17 +347,14 @@ export class ConversationSubscriptions {
     this.subscriberCount--;
     this.closeConsumer(subscriber);
     if (owner.subscribers.size > 0 || owner.abort.signal.aborted) return;
-    if (expired && owner.prepared === undefined) this.keepForRetry(owner);
+    if (expired && subscriber.previousView === undefined)
+      this.keepForRetry(owner);
     else this.release(owner);
   }
 
   private keepForRetry(owner: Owner): void {
     if (this.lingering().length >= MAX_LINGERING_CONVERSATIONS)
       this.releaseOldestLingering();
-    if (owner.lastReadAt !== -Infinity) {
-      clearTimeout(owner.timer);
-      owner.timer = undefined;
-    }
     owner.linger = setTimeout(
       () => this.release(owner),
       CONVERSATION_LINGER_MS,
