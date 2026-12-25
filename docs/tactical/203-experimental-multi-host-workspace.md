@@ -243,7 +243,8 @@ teardown, so a replacement server is never orphaned. Verified:
 - Stopping gamma's server: gamma's row leaves and gamma alone reads Offline
   (chip, banner, Active Hosts) while alpha and beta stay live. A Retry while
   it is down replaces the background reconnect with a fresh dial that fails,
-  so nothing redials it once restarted; Retry then opens a fresh gamma
+  so nothing redials it once restarted (the tab borrows alpha; a borrowed
+  gamma would keep reconnecting and recover); Retry then opens a fresh gamma
   circuit (`mux_open` answered by `mux_opened`), it reconnects, and a new
   turn's row returns. Unchecking beta drops its rows and chip at
   once and the dialog reads `2 / 5 mux`.

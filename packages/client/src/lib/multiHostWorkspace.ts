@@ -191,6 +191,8 @@ interface LiveHost {
   /** Saved credential generation this connection resumed. */
   credential: string | null;
   disposed: boolean;
+  /** Saved host this connection dialed. */
+  host: SavedHost;
   identityLoaded: boolean;
   /** Pending switch to Offline while the transport keeps reconnecting. */
   offlineTimer: ReturnType<typeof setTimeout> | null;
@@ -198,6 +200,8 @@ interface LiveHost {
   reconnectExpired: boolean;
   /** The workspace's own subscriptions; a borrowing route holds its own. */
   releases: Array<() => void>;
+  /** How its latest socket reached the relay, including while retired. */
+  transportKind: MultiHostWorkspaceTransportKind | null;
 }
 
 interface HostEntry {
@@ -813,6 +817,9 @@ export class MultiHostWorkspaceController {
       const current =
         entry.attempt === attempt || entry.live?.attempt === attempt;
       const kind = isRelayMuxCircuitSocket(socket) ? "mux" : "ws";
+      for (const live of [entry.live, ...entry.retired]) {
+        if (live?.attempt === attempt) live.transportKind = kind;
+      }
       if (current && entry.transportKind !== kind) {
         entry.transportKind = kind;
         this.emit();
@@ -844,6 +851,9 @@ export class MultiHostWorkspaceController {
           entry.attempt = null;
           this.applyFailure(entry, error);
           if (!entry.host.session) this.requireSignIn(entry);
+          else if (entry.status !== "sign-in-required") {
+            this.readoptRetired(entry);
+          }
           this.maybeDisposePool();
           this.emit();
         },
@@ -867,13 +877,21 @@ export class MultiHostWorkspaceController {
       connection,
       credential,
       disposed: false,
+      host: entry.host,
       identityLoaded: false,
       offlineTimer: null,
       reconnectExpired: false,
       releases: [],
+      transportKind: entry.transportKind,
     };
+    this.adoptLive(entry, live);
+  }
+
+  /** Make this the host's connection and start the workspace's use of it. */
+  private adoptLive(entry: HostEntry, live: LiveHost): void {
     entry.live = live;
-    const { runtime } = connection;
+    entry.transportKind = live.transportKind;
+    const { runtime } = live.connection;
     live.releases.push(
       () => this.clearOfflineTimer(live),
       runtime.transport.status.subscribe(() =>
@@ -884,6 +902,30 @@ export class MultiHostWorkspaceController {
       subscribeServerSettingsSnapshots(() => this.syncIdentity(entry, live)),
     );
     this.syncLiveStatus(entry, live);
+  }
+
+  /**
+   * A route can still borrow the connection a failed redial was to replace,
+   * and that connection keeps reconnecting. Follow it again, so the host does
+   * not read Offline after the route's own connection has recovered.
+   */
+  private readoptRetired(entry: HostEntry): void {
+    for (const live of [...entry.retired].reverse()) {
+      const { state } = live.connection.runtime.transport.status.getSnapshot();
+      if (
+        (state !== "reconnecting" && state !== "ready") ||
+        live.credential !== entry.credential ||
+        !sameRoute(live.host, entry.host)
+      ) {
+        continue;
+      }
+      entry.retired.delete(live);
+      // The failed redial's status stands until the reconnect succeeds.
+      live.reconnectExpired = state === "reconnecting";
+      live.identityLoaded = false;
+      this.adoptLive(entry, live);
+      return;
+    }
   }
 
   private syncLiveStatus(entry: HostEntry, live: LiveHost): void {

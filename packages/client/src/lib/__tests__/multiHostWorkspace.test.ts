@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RelayMuxCircuitOpenError } from "../connection/RelayMuxPool";
 import type { SecureConnection } from "../connection/SecureConnection";
 import type { RelaySocketFactory } from "../connection/secureConnectionTypes";
 import type { SavedHost } from "../hostStorage";
@@ -439,6 +440,115 @@ describe("MultiHostWorkspaceController", () => {
     expect(
       harness.connector.mock.calls.filter(([host]) => host.id === stuck.id),
     ).toHaveLength(1);
+  });
+
+  it.each([
+    ["offline", "server_offline"],
+    ["error", "circuit_limit"],
+  ] as const)(
+    "follows a borrowed connection that recovers after Retry ends %s",
+    async (failed, reason) => {
+      const stuck = savedHost("stuck");
+      const harness = createHarness([stuck], { reconnectOfflineAfterMs: 20 });
+      mount(harness);
+      harness.setPreferences({ enabled: true });
+      const stuckHost = () => harness.controller.getSnapshot().hosts[0];
+      await vi.waitFor(() => expect(stuckHost()?.status).toBe("connected"));
+      const transport = harness.transports.get(stuck.id)!;
+      const connection = harness.connections.get(stuck.id)!;
+      const lease = harness.controller.borrowHostConnection(stuck.id);
+      expect(lease).not.toBeNull();
+      transport.setState("reconnecting");
+      await vi.waitFor(() => expect(stuckHost()?.status).toBe("offline"));
+
+      harness.outcomes.set(stuck.id, {
+        kind: "fail",
+        error: new RelayMuxCircuitOpenError(reason),
+      });
+      harness.controller.retryHost(stuck.id);
+      expect(stuckHost()?.status).toBe("connecting");
+      await vi.waitFor(() => expect(stuckHost()?.status).toBe(failed));
+
+      // The route's connection still retries, and the host recovers with it.
+      transport.setState("ready");
+      await vi.waitFor(() => expect(stuckHost()?.status).toBe("connected"));
+      expect(stuckHost()?.runtime).toBe(lease!.runtime);
+      expect(harness.activitySubscriptions(stuck.id)).toBe(1);
+      expect(harness.connector).toHaveBeenCalledTimes(2);
+      expect(connection.dispose).not.toHaveBeenCalled();
+      lease!.release();
+      expect(connection.dispose).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["before", "during"] as const)(
+    "restores the socket kind a borrowed connection opened %s a failed Retry",
+    async (opened) => {
+      const stuck = savedHost("stuck");
+      const harness = createHarness([stuck], { reconnectOfflineAfterMs: 20 });
+      mount(harness);
+      harness.setPreferences({ enabled: true });
+      const stuckHost = () => harness.controller.getSnapshot().hosts[0];
+      await vi.waitFor(() => expect(stuckHost()?.status).toBe("connected"));
+      const transport = harness.transports.get(stuck.id)!;
+      const openSocket = harness.socketFactories.get(stuck.id)!;
+      const lease = harness.controller.borrowHostConnection(stuck.id);
+      const open = () =>
+        openSocket({
+          relayUrl: stuck.relayUrl!,
+          relayUsername: stuck.relayUsername!,
+        });
+      if (opened === "before") await open();
+      transport.setState("reconnecting");
+      await vi.waitFor(() => expect(stuckHost()?.status).toBe("offline"));
+
+      const gate = deferred<void>();
+      harness.outcomes.set(stuck.id, { kind: "pending", gate });
+      harness.controller.retryHost(stuck.id);
+      expect(stuckHost()).toMatchObject({
+        status: "connecting",
+        transportKind: null,
+      });
+      // The route's own connection recovers before the fresh dial gives up.
+      if (opened === "during") await open();
+      transport.setState("ready");
+      gate.reject(new RelayMuxCircuitOpenError("server_offline"));
+      await vi.waitFor(() =>
+        expect(stuckHost()).toMatchObject({
+          status: "connected",
+          transportKind: "ws",
+        }),
+      );
+      expect(harness.controller.getSnapshot().sockets.legacySocketCount).toBe(
+        1,
+      );
+      lease!.release();
+    },
+  );
+
+  it("leaves a borrowed connection retired when Retry finds its sign-in refused", async () => {
+    const stuck = savedHost("stuck");
+    const harness = createHarness([stuck], { reconnectOfflineAfterMs: 20 });
+    mount(harness);
+    harness.setPreferences({ enabled: true });
+    const status = () => harness.controller.getSnapshot().hosts[0]?.status;
+    await vi.waitFor(() => expect(status()).toBe("connected"));
+    const transport = harness.transports.get(stuck.id)!;
+    const connection = harness.connections.get(stuck.id)!;
+    const lease = harness.controller.borrowHostConnection(stuck.id);
+    transport.setState("reconnecting");
+    await vi.waitFor(() => expect(status()).toBe("offline"));
+
+    harness.outcomes.set(stuck.id, {
+      kind: "fail",
+      error: new MultiHostSignInRequiredError("refused"),
+    });
+    harness.controller.retryHost(stuck.id);
+    await vi.waitFor(() => expect(status()).toBe("sign-in-required"));
+    transport.setState("ready");
+    expect(status()).toBe("sign-in-required");
+    lease!.release();
+    expect(connection.dispose).toHaveBeenCalledOnce();
   });
 
   it("unchecks one host immediately, but defers a borrowed host until release", async () => {

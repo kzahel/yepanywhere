@@ -317,7 +317,11 @@ behind the real relay.
   reporting it disconnected; the reconnect continues underneath and returns
   the host to connected, and Retry replaces it with a fresh connection.
   Releasing a route's lease does not end that reconnect: the host stays
-  pooled while it is checked and its transport is still retrying.
+  pooled while it is checked and its transport is still retrying. A route
+  that borrows the replaced connection keeps it, still reconnecting. If the
+  fresh dial fails, other than by a refused sign-in, the workspace follows
+  that connection again, so the host returns to connected when the route's
+  connection does. With no borrower, a failed Retry leaves nothing redialing.
 - A connected host keeps its activity stream current. While it is not the
   route's host, its Inbox tiers follow its own activity through the
   source-scoped Inbox query: live collection updates where the server streams

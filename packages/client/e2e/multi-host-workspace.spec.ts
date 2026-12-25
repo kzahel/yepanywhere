@@ -773,7 +773,16 @@ test("one stopped server goes Offline alone and Retry restores it", async ({
   });
   await startReplyTurns(hosts);
   const circuits = observeMuxCircuits(page);
-  await page.goto(`${remoteClientURL}/-/inbox`);
+  // Enter the merged Inbox from alpha, so the tab borrows alpha's connection.
+  // Opened cold, it borrows whichever host answers first; a tab borrowing
+  // gamma keeps that connection reconnecting after a Retry, by design.
+  await page.goto(`${remoteClientURL}${relayPath(alpha, "/sessions")}`);
+  await expect(page.locator("[data-host-scope-trigger]")).toHaveAttribute(
+    "data-host-scope-trigger",
+    hostId(ids, alpha),
+    { timeout: 30_000 },
+  );
+  await openInboxFromSidebar(page);
   await expectChipsConnected(page, hosts, ids);
   const sections = page.locator("[data-multi-host-section]");
   for (const host of hosts) {
