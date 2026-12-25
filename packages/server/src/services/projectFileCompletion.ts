@@ -14,7 +14,7 @@ import {
   pathFingerprint,
   readGitMetadataFingerprint,
   resolveGitMetadata,
-} from "../projects/projectWorktreeSubscriptionManager.js";
+} from "../projects/projectWorktreeGitMetadata.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { enumerateProjectFiles } from "./projectFileEnumeration.js";
 

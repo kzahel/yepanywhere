@@ -73,7 +73,7 @@ YA findings, rather than a runtime compatibility claim:
 | `packages/server/src/routes/git-status.ts`, `getGitStatus` | Runs Git porcelain-v2 status, staged/unstaged numstats, and `git log`; detached HEAD becomes `branch: null`. | Basic colocated changes may display correctly, but this is a Git projection, not jj change/bookmark history. |
 | Same file, pull/push routes | Pull runs `git pull --ff-only`; push requires an upstream or a current branch to publish to origin. | A normal jj detached HEAD does not supply the branch the controls expect. Do not infer a publish target from an arbitrary bookmark. |
 | `packages/server/src/git/gitExec.ts`, `runGit` | All calls disable optional Git locks. | Passive jj observation must preserve the existing no-incidental-mutation boundary. |
-| `packages/server/src/projects/projectWorktreeSubscriptionManager.ts`, Git metadata discovery | Resolves Git administrative/common directories and HEAD refs. | It does not establish freshness of jj-only change/bookmark state. Audit `.jj` exclusions and invalidation before adding awareness. |
+| `packages/server/src/projects/projectWorktreeGitMetadata.ts`, Git metadata discovery | Resolves Git administrative/common directories and HEAD refs. | It does not establish freshness of jj-only change/bookmark state. Audit `.jj` exclusions and invalidation before adding awareness. |
 
 The existing [Source Control contract](../../topics/source-control.md#product-boundary)
 owns inspection, narrow explicit mutations, and passive-read behavior.

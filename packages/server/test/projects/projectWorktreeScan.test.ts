@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveGitMetadata } from "../../src/projects/projectWorktreeSubscriptionManager.js";
+import { resolveGitMetadata } from "../../src/projects/projectWorktreeGitMetadata.js";
 import {
   scanFilesystemWorktree,
   scanGitWorktree,
