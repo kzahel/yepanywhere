@@ -433,8 +433,7 @@ export function withInstructionRestoration(
     );
     return result;
   };
-  const wrapped: AgentSession = {
-    ...session,
+  const overrides: Partial<AgentSession> = {
     hydrateInstructionReadHistory: (messages, complete) =>
       serialize(async () => {
         if (!releaseHistory)
@@ -472,5 +471,13 @@ export function withInstructionRestoration(
       return session.abort();
     },
   };
-  return wrapped;
+  // A copy would drop what the session answers only when asked, such as its
+  // live pid and the revocation of its API access.
+  return new Proxy(session, {
+    get: (target, property) =>
+      Reflect.get(
+        Object.hasOwn(overrides, property) ? overrides : target,
+        property,
+      ),
+  });
 }

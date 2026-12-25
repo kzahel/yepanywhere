@@ -92,6 +92,24 @@ describe("instruction restoration", () => {
     await rm(root, { recursive: true });
   });
 
+  it("keeps what the session answers only when asked", () => {
+    const revoke = vi.fn();
+    let pid = 1;
+    const asked = new Proxy(session, {
+      get: (target, property) =>
+        property === "revokeAgentApiAccess"
+          ? revoke
+          : property === "pid"
+            ? pid
+            : Reflect.get(target, property),
+    });
+    const wrapped = withInstructionRestoration(asked, { cwd: root });
+    expect(wrapped.revokeAgentApiAccess).toBe(revoke);
+    pid = 2;
+    expect(wrapped.pid).toBe(2);
+    expect(wrapped.iterator).not.toBe(session.iterator);
+  });
+
   it("restores through the real adapter wrapper only when enabled", async () => {
     const id = "first-read";
     const messages: SDKMessage[] = [
