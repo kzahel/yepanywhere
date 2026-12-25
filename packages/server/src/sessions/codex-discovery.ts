@@ -157,12 +157,14 @@ export async function readCodexRolloutsInBatches<Session>(
 export async function readCodexRolloutMetadata(
   options: ReadCodexRolloutMetadataOptions,
 ): Promise<CodexDiscoveredSession | null> {
-  const metrics = options.metrics;
-  if (metrics) metrics.statCalls += 1;
+  const count = (key: keyof CodexRolloutDiscoveryStats) => {
+    if (options.metrics) options.metrics[key] += 1;
+  };
+  count("statCalls");
   const stats = await stat(options.filePath);
   const activityTimeMs = getCodexRolloutActivityTimeMs(options.filePath, stats);
   if (options.activeAfterMs && activityTimeMs < options.activeAfterMs) {
-    if (metrics) metrics.activeWindowSkips += 1;
+    count("activeWindowSkips");
     return null;
   }
 
@@ -171,7 +173,7 @@ export async function readCodexRolloutMetadata(
     options.filePath,
   );
   if (identity.representation === "zstd" && !isZstdJsonlSupported()) {
-    if (metrics) metrics.zstdUnsupported += 1;
+    count("zstdUnsupported");
     return null;
   }
 
@@ -182,20 +184,19 @@ export async function readCodexRolloutMetadata(
       identity.key,
     );
   if (!options.discoveryIndex) {
-    if (metrics) metrics.discoveryIndexDisabled += 1;
+    count("discoveryIndexDisabled");
   } else if (!cached) {
-    if (metrics) metrics.discoveryIndexMisses += 1;
+    count("discoveryIndexMisses");
   }
   if (
     cached &&
     isCachedRecordUsable(cached, identity, stats, sourceFingerprint)
   ) {
-    if (metrics) metrics.discoveryIndexHits += 1;
+    count("discoveryIndexHits");
     if (shouldRefreshCachedRecord(cached, identity, stats, sourceFingerprint)) {
-      if (metrics) metrics.discoveryIndexRefreshes += 1;
-      if (cached.representation !== identity.representation) {
-        if (metrics) metrics.representationTransitions += 1;
-      }
+      count("discoveryIndexRefreshes");
+      if (cached.representation !== identity.representation)
+        count("representationTransitions");
       await options.discoveryIndex?.upsertRecord(identity.shardKey, {
         key: identity.key,
         relativePath: identity.relativePath,
@@ -207,20 +208,16 @@ export async function readCodexRolloutMetadata(
         sourceFingerprint,
       });
     }
-    if (identity.representation === "zstd") {
-      if (metrics) metrics.cacheBackedCompressedReads += 1;
-    }
+    if (identity.representation === "zstd") count("cacheBackedCompressedReads");
     return toDiscoveredSession(cached.metadata, options.filePath, stats);
   }
-  if (cached) {
-    if (metrics) metrics.discoveryIndexSuspect += 1;
-  }
+  if (cached) count("discoveryIndexSuspect");
 
-  if (identity.representation === "zstd") {
-    if (metrics) metrics.firstLineReadsZstd += 1;
-  } else {
-    if (metrics) metrics.firstLineReadsPlain += 1;
-  }
+  count(
+    identity.representation === "zstd"
+      ? "firstLineReadsZstd"
+      : "firstLineReadsPlain",
+  );
   let firstLine: string | null;
   try {
     firstLine = await readFirstLine(
@@ -228,17 +225,17 @@ export async function readCodexRolloutMetadata(
       options.maxBytes ?? CODEX_META_READ_MAX_BYTES,
     );
   } catch (error) {
-    if (metrics) metrics.metadataReadFailures += 1;
+    count("metadataReadFailures");
     throw error;
   }
   if (!firstLine) {
-    if (metrics) metrics.metadataReadFailures += 1;
+    count("metadataReadFailures");
     return null;
   }
 
   const metadata = parseCodexSessionMeta(firstLine, stats);
   if (!metadata) {
-    if (metrics) metrics.metadataReadFailures += 1;
+    count("metadataReadFailures");
     return null;
   }
 

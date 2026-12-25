@@ -29,6 +29,139 @@ interface VersionedPath {
   identityOnly?: boolean;
 }
 
+/** The configured root whose real path is the parent's native scope. */
+async function findScopeRoot(
+  roots: readonly string[],
+  storageScope: string,
+): Promise<string | undefined> {
+  for (const candidate of roots) {
+    try {
+      if ((await realpath(candidate)) === storageScope) return candidate;
+    } catch (error) {
+      if (!absent(error)) throw error;
+    }
+  }
+  return undefined;
+}
+
+/** Names in the child directory; an absent directory is an accepted empty. */
+async function listChildDirectory(
+  childDir: string,
+  paths: VersionedPath[],
+): Promise<string[]> {
+  try {
+    const before = await lstat(childDir);
+    if (!before.isDirectory() || (await realpath(childDir)) !== childDir)
+      throw new Error("Claude child directory is not the exact parent scope");
+    paths.push({ path: childDir, value: stamp(before) });
+    return await readdir(childDir);
+  } catch (error) {
+    if (!absent(error)) throw error;
+    paths.push({ path: childDir, value: null });
+    return [];
+  }
+}
+
+function applyChildMetadata(
+  summary: ProviderChildSessionSummary,
+  value: unknown,
+): void {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid Claude child metadata");
+  const meta = value as Record<string, unknown>;
+  if (typeof meta.description === "string")
+    summary.title = truncateSessionTitle(meta.description);
+  if (typeof meta.agentType === "string")
+    summary.agentType = meta.agentType.slice(0, 256);
+  if (typeof meta.toolUseId === "string" && meta.toolUseId.length <= 1024)
+    summary.toolUseId = meta.toolUseId;
+  if (
+    typeof meta.spawnDepth === "number" &&
+    Number.isSafeInteger(meta.spawnDepth) &&
+    meta.spawnDepth >= 0
+  )
+    summary.spawnDepth = meta.spawnDepth;
+}
+
+/** Enriches the summary from one stable metadata file; false if it could not. */
+async function readChildMetadata(
+  metaPath: string,
+  summary: ProviderChildSessionSummary,
+  paths: VersionedPath[],
+): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const link = await lstat(metaPath);
+    if (!link.isFile() || link.size > MAX_META_BYTES)
+      throw new Error("Claude child metadata unavailable");
+    handle = await open(
+      metaPath,
+      constants.O_RDONLY |
+        (process.platform === "win32"
+          ? 0
+          : constants.O_NOFOLLOW | constants.O_NONBLOCK),
+    );
+    const before = await handle.stat();
+    if (stamp(before) !== stamp(link))
+      throw new Error("Claude child metadata changed");
+    const bytes = Buffer.alloc(MAX_META_BYTES + 1);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    const after = await handle.stat();
+    if (
+      bytesRead > MAX_META_BYTES ||
+      bytesRead !== after.size ||
+      stamp(before) !== stamp(after)
+    )
+      throw new Error("Claude child metadata changed");
+    paths.push({ path: metaPath, value: stamp(after) });
+    applyChildMetadata(
+      summary,
+      JSON.parse(bytes.subarray(0, bytesRead).toString("utf8")),
+    );
+    return true;
+  } catch (error) {
+    if (absent(error)) paths.push({ path: metaPath, value: null });
+    return false;
+  } finally {
+    await handle?.close();
+  }
+}
+
+/** One child transcript's facts; undefined when it cannot be identified. */
+async function observeChildTranscript(
+  childDir: string,
+  name: string,
+  parentSessionId: string,
+  paths: VersionedPath[],
+): Promise<ObservedProviderChild | undefined> {
+  const file = join(childDir, name);
+  let id: ReturnType<typeof parseNativeSessionId>;
+  let fileStat: Stats;
+  try {
+    id = parseNativeSessionId(name.slice(6, -6));
+    fileStat = await lstat(file);
+  } catch {
+    return undefined;
+  }
+  if (!fileStat.isFile()) return undefined;
+  paths.push({ path: file, value: inode(fileStat), identityOnly: true });
+  const summary: ProviderChildSessionSummary = {
+    id,
+    parentSessionId,
+    updatedAt: fileStat.mtime.toISOString(),
+  };
+  const metadataAvailable = await readChildMetadata(
+    file.slice(0, -6) + ".meta.json",
+    summary,
+    paths,
+  );
+  return {
+    native: nativeSessionRef("claude", childDir, id),
+    summary,
+    metadataAvailable,
+  };
+}
+
 /** Strict structural acquisition. The tolerant transcript reader remains separate. */
 export function createClaudeChildSource(options: {
   parent: NativeSessionRef;
@@ -165,17 +298,7 @@ export function createClaudeChildSource(options: {
       );
       if (parentDir !== parent.id || parentDir === "." || parentDir === "..")
         throw new Error("Invalid Claude parent directory");
-      let root: string | undefined;
-      for (const candidate of options.roots) {
-        try {
-          if ((await realpath(candidate)) === parent.storageScope) {
-            root = candidate;
-            break;
-          }
-        } catch (error) {
-          if (!absent(error)) throw error;
-        }
-      }
+      const root = await findScopeRoot(options.roots, parent.storageScope);
       if (!root)
         throw new Error("Claude child source does not own the native scope");
       const startGeneration = generation;
@@ -186,27 +309,14 @@ export function createClaudeChildSource(options: {
       const paths: VersionedPath[] = [
         { path: parentPath, value: inode(parentStat), identityOnly: true },
       ];
-      let files: string[];
-      try {
-        const before = await lstat(childDir);
-        if (!before.isDirectory() || (await realpath(childDir)) !== childDir)
-          throw new Error(
-            "Claude child directory is not the exact parent scope",
-          );
-        paths.push({ path: childDir, value: stamp(before) });
-        files = await readdir(childDir);
-      } catch (error) {
-        if (!absent(error)) throw error;
-        paths.push({ path: childDir, value: null });
-        files = [];
-      }
+      const files = await listChildDirectory(childDir, paths);
       provedRoot = root;
       aliases.add(childDir);
       aliases.add(join(root, parent.id, "subagents"));
       let partial = false;
       const names = files
         .filter((name) => /^agent-.+\.jsonl$/.test(name))
-        .sort();
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
       const transcripts = new Set(names.map((name) => name.slice(6, -6)));
       if (
         files.some(
@@ -226,101 +336,16 @@ export function createClaudeChildSource(options: {
             while (through < names.length) {
               const name = names[through++]!;
               check(signal);
-              let id: ReturnType<typeof parseNativeSessionId>;
-              try {
-                id = parseNativeSessionId(name.slice(6, -6));
-              } catch {
-                partial = true;
-                continue;
-              }
-              const file = join(childDir, name);
-              let fileStat: Stats;
-              try {
-                fileStat = await lstat(file);
-                if (!fileStat.isFile()) {
-                  partial = true;
-                  continue;
-                }
-              } catch {
-                partial = true;
-                continue;
-              }
-              paths.push({
-                path: file,
-                value: inode(fileStat),
-                identityOnly: true,
-              });
-              const summary: ProviderChildSessionSummary = {
-                id,
-                parentSessionId: parent.id,
-                updatedAt: fileStat.mtime.toISOString(),
-              };
-              const metaPath = file.slice(0, -6) + ".meta.json";
-              let metadataAvailable = false;
-              let handle: Awaited<ReturnType<typeof open>> | undefined;
-              try {
-                const link = await lstat(metaPath);
-                if (!link.isFile() || link.size > MAX_META_BYTES)
-                  throw new Error("Claude child metadata unavailable");
-                handle = await open(
-                  metaPath,
-                  constants.O_RDONLY |
-                    (process.platform === "win32"
-                      ? 0
-                      : constants.O_NOFOLLOW | constants.O_NONBLOCK),
-                );
-                const before = await handle.stat();
-                if (stamp(before) !== stamp(link))
-                  throw new Error("Claude child metadata changed");
-                const bytes = Buffer.alloc(MAX_META_BYTES + 1);
-                const { bytesRead } = await handle.read(
-                  bytes,
-                  0,
-                  bytes.length,
-                  0,
-                );
-                const after = await handle.stat();
-                if (
-                  bytesRead > MAX_META_BYTES ||
-                  bytesRead !== after.size ||
-                  stamp(before) !== stamp(after)
-                )
-                  throw new Error("Claude child metadata changed");
-                paths.push({ path: metaPath, value: stamp(after) });
-                const value: unknown = JSON.parse(
-                  bytes.subarray(0, bytesRead).toString("utf8"),
-                );
-                if (!value || typeof value !== "object" || Array.isArray(value))
-                  throw new Error("Invalid Claude child metadata");
-                const meta = value as Record<string, unknown>;
-                if (typeof meta.description === "string")
-                  summary.title = truncateSessionTitle(meta.description);
-                if (typeof meta.agentType === "string")
-                  summary.agentType = meta.agentType.slice(0, 256);
-                if (
-                  typeof meta.toolUseId === "string" &&
-                  meta.toolUseId.length <= 1024
-                )
-                  summary.toolUseId = meta.toolUseId;
-                if (
-                  typeof meta.spawnDepth === "number" &&
-                  Number.isSafeInteger(meta.spawnDepth) &&
-                  meta.spawnDepth >= 0
-                )
-                  summary.spawnDepth = meta.spawnDepth;
-                metadataAvailable = true;
-              } catch (error) {
-                partial = true;
-                if (absent(error)) paths.push({ path: metaPath, value: null });
-              } finally {
-                await handle?.close();
-              }
+              const child = await observeChildTranscript(
+                childDir,
+                name,
+                parent.id,
+                paths,
+              );
+              if (!child?.metadataAvailable) partial = true;
+              if (!child) continue;
               check(signal);
-              children.push({
-                native: nativeSessionRef("claude", childDir, id),
-                summary,
-                metadataAvailable,
-              });
+              children.push(child);
             }
           },
         ),

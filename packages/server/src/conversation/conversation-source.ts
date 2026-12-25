@@ -70,6 +70,10 @@ export interface ConversationSourceDependencies {
   ) => Promise<string | null>;
 }
 
+type ObservedProcess = NonNullable<
+  ReturnType<ConversationSourceDependencies["getProcess"]>
+>;
+
 const savedWindow = ({ messages, sourceCoverage }: ConversationInput) => ({
   messages,
   prefixOmitted:
@@ -264,6 +268,40 @@ export function createConversationSource(
       });
       invalidate();
     };
+    /** `Process` stops tracking the oldest inputs past its bound. */
+    const placeUntrackedInputs = (owner: ObservedProcess) => {
+      for (const [id, row] of [...live])
+        if (row.waiting && !owner.getInputPlacement?.(id)) place(id);
+    };
+    const observeProcess = (owner: ObservedProcess, event: ProcessEvent) => {
+      if (signal.aborted) return;
+      switch (event.type) {
+        case "message":
+          add(event.message as Record<string, unknown>);
+          return;
+        case "inputs-placed":
+          for (const id of event.ids)
+            place(id, owner.getInputPlacement?.(id)?.placedAt);
+          invalidate();
+          return;
+        case "inputs-cancelled":
+          for (const id of event.ids) remove(id);
+          invalidate();
+          return;
+        case "liveness-update":
+          if (owner.provider === "antigravity") invalidate();
+          return;
+        case "state-change":
+        case "complete":
+        case "terminated":
+          if (event.type === "terminated" && owner.provider === "antigravity")
+            ownerChanged = true;
+          if (owner.state.type === "idle") placeUntrackedInputs(owner);
+          dirty = true;
+          durableRevision++;
+          invalidate();
+      }
+    };
     const attachProcess = () => {
       const next = deps.getProcess(sessionId);
       if (next === process) return;
@@ -278,36 +316,9 @@ export function createConversationSource(
       durableRevision++;
       if (!next) return;
       const releaseViewer = next.registerViewer();
-      const unsubscribe = next.subscribe((event: ProcessEvent) => {
-        if (signal.aborted) return;
-        if (event.type === "message")
-          add(event.message as Record<string, unknown>);
-        else if (event.type === "inputs-placed") {
-          for (const id of event.ids)
-            place(id, next.getInputPlacement?.(id)?.placedAt);
-          invalidate();
-        } else if (event.type === "inputs-cancelled") {
-          for (const id of event.ids) remove(id);
-          invalidate();
-        } else if (
-          event.type === "liveness-update" &&
-          next.provider === "antigravity"
-        )
-          invalidate();
-        else if (
-          ["state-change", "complete", "terminated"].includes(event.type)
-        ) {
-          if (event.type === "terminated" && next.provider === "antigravity")
-            ownerChanged = true;
-          // `Process` stops tracking the oldest inputs past its bound.
-          if (next.state.type === "idle")
-            for (const [id, row] of [...live])
-              if (row.waiting && !next.getInputPlacement?.(id)) place(id);
-          dirty = true;
-          durableRevision++;
-          invalidate();
-        }
-      });
+      const unsubscribe = next.subscribe((event: ProcessEvent) =>
+        observeProcess(next, event),
+      );
       releaseProcess = () => {
         try {
           unsubscribe();

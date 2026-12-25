@@ -40,6 +40,7 @@ import {
   TranscriptAppendMismatchError,
   type TranscriptAppendFence,
   type TranscriptLineInfo,
+  type TranscriptRangeRead,
 } from "./transcript-ingestion.js";
 
 export class ClaudeProjectionChangedError extends Error {}
@@ -84,6 +85,12 @@ function compact(row: ClaudeSessionEntry) {
     (row as { subtype?: string }).subtype === "compact_boundary"
   );
 }
+/** Whether an enqueued input has anything to deliver. */
+function hasQueuedContent(content: unknown): boolean {
+  return typeof content === "string"
+    ? content.trim() !== ""
+    : Array.isArray(content) && content.length > 0;
+}
 /** A conversation row's content blocks, as saved or as `Message`. */
 export function claudeContentBlocks(
   row: ClaudeSessionEntry | Message,
@@ -97,6 +104,34 @@ export function claudeContentBlocks(
         (b): b is Record<string, unknown> => !!b && typeof b === "object",
       )
     : [];
+}
+
+function taskSnapshotOf(value: unknown): unknown {
+  return value && typeof value === "object"
+    ? (value as Record<string, unknown>)._taskSnapshot
+    : undefined;
+}
+/** Task snapshots come from the whole branch, which one record cannot show. */
+function copyTaskSnapshots(message: Message, projected: Message) {
+  const targetBlocks = claudeContentBlocks(message);
+  for (const [i, source] of claudeContentBlocks(projected).entries()) {
+    const target = targetBlocks[i];
+    if (!target) continue;
+    if (source._taskSnapshot)
+      target._taskSnapshot = structuredClone(source._taskSnapshot);
+    const inputSnapshot =
+      source.type === "tool_use" ? taskSnapshotOf(source.input) : undefined;
+    if (inputSnapshot && target.input && typeof target.input === "object")
+      target.input = {
+        ...target.input,
+        _taskSnapshot: structuredClone(inputSnapshot),
+      };
+  }
+  for (const field of ["toolUseResult", "tool_use_result"]) {
+    const source = (projected as Record<string, unknown>)[field];
+    if (taskSnapshotOf(source))
+      (message as Record<string, unknown>)[field] = structuredClone(source);
+  }
 }
 
 /**
@@ -498,15 +533,41 @@ export class ClaudeSourceIndex {
       );
     if (compact(ref.raw)) this.boundaries.push(ref.position);
   }
+  /** Makes room for a row delivered at `position`. */
+  private shiftVisibleFrom(position: number, addsRealTurn: boolean) {
+    for (let i = position; i < this.visible.length; i++) {
+      const old = this.visible[i]!;
+      if (old.raw.type === "queue-operation")
+        this.byId.delete(
+          `queue-operation-${old.position}-${timestamp(old.raw)}`,
+        );
+      old.position++;
+      if (addsRealTurn) {
+        old.turnPrefix++;
+        if (old.turn !== undefined) old.turn++;
+      }
+      if (old.raw.type === "queue-operation")
+        this.byId.set(
+          `queue-operation-${old.position}-${timestamp(old.raw)}`,
+          old,
+        );
+    }
+  }
+  private shiftBoundariesFrom(position: number) {
+    let lo = 0,
+      hi = this.boundaries.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.boundaries[mid]! < position) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < this.boundaries.length; i++) this.boundaries[i]!++;
+  }
   private queue(record: ClaudeRecordRef) {
     const raw = record.raw;
     if (raw.type !== "queue-operation") return;
     if (raw.operation === "enqueue") {
-      const content = raw.content;
-      if (
-        (typeof content === "string" && content.trim()) ||
-        (Array.isArray(content) && content.length)
-      )
+      if (hasQueuedContent(raw.content))
         this.pendingQueues.push({ record, position: this.visible.length });
     } else if (
       (raw.operation === "remove" || raw.operation === "dequeue") &&
@@ -543,33 +604,10 @@ export class ClaudeSourceIndex {
         ref.turn = ref.turnPrefix;
         this.turnCount++;
       }
-      for (let i = position; i < this.visible.length; i++) {
-        const old = this.visible[i]!;
-        if (old.raw.type === "queue-operation")
-          this.byId.delete(
-            `queue-operation-${old.position}-${timestamp(old.raw)}`,
-          );
-        old.position++;
-        if (pending.record.realTurn) {
-          old.turnPrefix++;
-          if (old.turn !== undefined) old.turn++;
-        }
-        if (old.raw.type === "queue-operation")
-          this.byId.set(
-            `queue-operation-${old.position}-${timestamp(old.raw)}`,
-            old,
-          );
-      }
+      this.shiftVisibleFrom(position, pending.record.realTurn);
       this.visible.splice(position, 0, ref);
       this.remember(ref);
-      let lo = 0,
-        hi = this.boundaries.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (this.boundaries[mid]! < position) lo = mid + 1;
-        else hi = mid;
-      }
-      for (let i = lo; i < this.boundaries.length; i++) this.boundaries[i]!++;
+      this.shiftBoundariesFrom(position);
       for (const queued of this.pendingQueues)
         if (
           queued.position !== undefined &&
@@ -625,11 +663,7 @@ export class ClaudeSourceIndex {
       if (row.type !== "queue-operation") continue;
       const record = (row as IndexedRow)[SOURCE]!;
       if (row.operation === "enqueue") {
-        const c = (row as { content?: unknown }).content;
-        if (
-          (typeof c === "string" && c.trim()) ||
-          (Array.isArray(c) && c.length)
-        )
+        if (hasQueuedContent((row as { content?: unknown }).content))
           this.pendingQueues.push({ record });
       } else if (row.operation === "remove" || row.operation === "dequeue") {
         takePendingClaudeQueue(
@@ -964,6 +998,61 @@ export class ClaudeSourceIndex {
     });
   }
 
+  private keepDecoded(keep: ReadonlySet<ClaudeRecordRef>) {
+    for (const key of this.decoded.keys())
+      if (!keep.has(key)) {
+        this.decodedBytes -= key.length;
+        this.decoded.delete(key);
+      }
+  }
+
+  /** Reads a record's row and message from the file and keeps them decoded. */
+  private async decodeRecord(
+    filePath: string,
+    record: ClaudeRecordRef,
+    position: number,
+    read: TranscriptRangeRead,
+  ): Promise<{ raw: ClaudeSessionEntry; message: Message }> {
+    const bytes = await read(filePath, record.offset, record.length);
+    if (bytes.length !== record.length)
+      throw new Error("Claude source changed during indexed hydration");
+    const raw = JSON.parse(bytes.toString("utf8").trim()) as ClaudeSessionEntry;
+    const message = convertClaudeMessage(raw, position, new Set());
+    if (!this.decoded.has(record)) this.decodedBytes += record.length;
+    this.decoded.set(record, { raw, message });
+    return { raw, message };
+  }
+
+  /** A copy of the message with what the visible projection knows of it. */
+  private presentVisible(ref: ClaudeVisibleRef, decoded: Message): Message {
+    const overlay: Record<string, unknown> = ref.raw;
+    const orphaned = claudeContentBlocks(ref.raw)
+      .filter((b) => b.type === "tool_use" && this.orphans.has(String(b.id)))
+      .map((b) => String(b.id));
+    const message = structuredClone(decoded);
+    delete message.orphanedToolUseIds;
+    if (orphaned.length) message.orphanedToolUseIds = orphaned;
+    if (ref.turn !== undefined) message.turnIndex = ref.turn;
+    for (const key of [
+      "queueDeliveredAt",
+      "queueDeliveredAfterId",
+      "queueDeliveredOrder",
+      "commandUuid",
+      "rewoundGroupId",
+      "rewoundParentGroupId",
+    ])
+      if (key in overlay)
+        (message as Record<string, unknown>)[key] = overlay[key];
+    // Queue IDs depend on their position in the complete visible sequence.
+    if (ref.raw.type === "queue-operation") {
+      message.id = `queue-operation-${ref.position}-${timestamp(ref.raw)}`;
+      const commandUuid = claudeQueueCommandUuid(ref.raw);
+      message.inputMessageIds = commandUuid ? [commandUuid] : undefined;
+    }
+    if (ref.projected) copyTaskSnapshots(message, ref.projected);
+    return message;
+  }
+
   /** Shared payload hydration for in-memory and SQL-selected logical windows. */
   async hydrateSelection(
     filePath: string,
@@ -1011,105 +1100,22 @@ export class ClaudeSourceIndex {
         .map((ref) => ref.record)
         .filter((r): r is ClaudeRecordRef => !!r),
     );
-    for (const key of this.decoded.keys())
-      if (!keep.has(key)) {
-        this.decodedBytes -= key.length;
-        this.decoded.delete(key);
-      }
+    this.keepDecoded(keep);
     try {
       if (!(await valid()))
         throw new TranscriptAppendMismatchError(
           "Claude source changed before hydration",
         );
       for (const ref of selected) {
-        let raw = ref.raw;
-        let message: Message;
-        if (ref.record) {
-          keep.add(ref.record);
-          const known = this.decoded.get(ref.record);
-          if (known) {
-            message = known.message;
-            raw = known.raw;
-          } else {
-            const bytes = await read(
-              filePath,
-              ref.record.offset,
-              ref.record.length,
-            );
-            if (bytes.length !== ref.record.length)
-              throw new Error("Claude source changed during indexed hydration");
-            raw = JSON.parse(
-              bytes.toString("utf8").trim(),
-            ) as ClaudeSessionEntry;
-            message = convertClaudeMessage(raw, ref.position, new Set());
-            if (!this.decoded.has(ref.record))
-              this.decodedBytes += ref.record.length;
-            this.decoded.set(ref.record, { raw, message });
-          }
-        } else message = convertClaudeMessage(raw, ref.position, new Set());
-        const overlay: Record<string, unknown> = ref.raw;
-        const orphaned = claudeContentBlocks(ref.raw)
-          .filter(
-            (b) => b.type === "tool_use" && this.orphans.has(String(b.id)),
-          )
-          .map((b) => String(b.id));
-        message = structuredClone(message);
-        delete message.orphanedToolUseIds;
-        if (orphaned.length) message.orphanedToolUseIds = orphaned;
-        if (ref.turn !== undefined) message.turnIndex = ref.turn;
-        for (const key of [
-          "queueDeliveredAt",
-          "queueDeliveredAfterId",
-          "queueDeliveredOrder",
-          "commandUuid",
-          "rewoundGroupId",
-          "rewoundParentGroupId",
-        ])
-          if (key in overlay)
-            (message as Record<string, unknown>)[key] = overlay[key];
-        // Queue IDs depend on their position in the complete visible sequence.
-        if (ref.raw.type === "queue-operation") {
-          message.id = `queue-operation-${ref.position}-${timestamp(ref.raw)}`;
-          const commandUuid = claudeQueueCommandUuid(ref.raw);
-          message.inputMessageIds = commandUuid ? [commandUuid] : undefined;
-        }
-        if (ref.projected) {
-          const targetBlocks = claudeContentBlocks(message);
-          const originalBlocks = claudeContentBlocks(ref.projected);
-          for (let i = 0; i < originalBlocks.length; i++) {
-            const source = originalBlocks[i]!,
-              target = targetBlocks[i];
-            if (!target) continue;
-            if (source._taskSnapshot)
-              target._taskSnapshot = structuredClone(source._taskSnapshot);
-            if (
-              source.type === "tool_use" &&
-              source.input &&
-              typeof source.input === "object" &&
-              (source.input as Record<string, unknown>)._taskSnapshot &&
-              target.input &&
-              typeof target.input === "object"
-            ) {
-              target.input = {
-                ...(target.input as object),
-                _taskSnapshot: structuredClone(
-                  (source.input as Record<string, unknown>)._taskSnapshot,
-                ),
-              };
-            }
-          }
-          for (const field of ["toolUseResult", "tool_use_result"]) {
-            const source = (ref.projected as Record<string, unknown>)[field];
-            if (
-              source &&
-              typeof source === "object" &&
-              (source as Record<string, unknown>)._taskSnapshot
-            )
-              (message as Record<string, unknown>)[field] =
-                structuredClone(source);
-          }
-        }
-        messages.push(message);
+        if (ref.record) keep.add(ref.record);
+        const { raw, message: decoded } = ref.record
+          ? (this.decoded.get(ref.record) ??
+            (await this.decodeRecord(filePath, ref.record, ref.position, read)))
+          : {
+              raw: ref.raw,
+              message: convertClaudeMessage(ref.raw, ref.position, new Set()),
+            };
+        messages.push(this.presentVisible(ref, decoded));
         entries.push(raw);
       }
       if (!(await valid()))
@@ -1130,11 +1136,7 @@ export class ClaudeSourceIndex {
     } finally {
       await handle.close();
     }
-    for (const key of this.decoded.keys())
-      if (!keep.has(key)) {
-        this.decodedBytes -= key.length;
-        this.decoded.delete(key);
-      }
+    this.keepDecoded(keep);
     return {
       messages,
       entries,

@@ -219,13 +219,7 @@ function mergeDbErrorsInOrder(
   return out;
 }
 
-/**
- * Splice unlogged `step_type = 17` errors from `<id>.db` across a window's
- * step gaps (mid-conversation or behind a resumed owner's `boundary`) and past
- * `window.last.step` on cold reads reaching the end of the log, while avoiding
- * extra DB opens on normal contiguous logs.
- */
-export async function spliceAntigravityDbErrors(options: {
+interface SpliceDbErrorsOptions {
   scope: string;
   workerHost?: ProviderSqliteWorkerHost;
   conversationId: string;
@@ -234,70 +228,94 @@ export async function spliceAntigravityDbErrors(options: {
   boundary?: AntigravityLogBoundary;
   summaryStepCount?: number;
   readLatestWindow: () => Promise<AntigravityLogWindow>;
-}): Promise<AntigravityLogWindow> {
-  const { scope, conversationId, request, window, boundary, summaryStepCount } =
-    options;
-  if (window.status !== "known") return window;
+}
 
-  if (request.kind === "before" && window.anchor === "missed") {
-    const cursorStep = antigravityMessageStep(
-      conversationId,
-      request.messageId,
-    );
-    if (
-      cursorStep === undefined ||
-      request.messageId !== antigravityStepMessageId(conversationId, cursorStep)
-    ) {
-      return window;
-    }
-    if (boundary && cursorStep > boundary.step) return window;
-    if (
-      !boundary &&
-      summaryStepCount !== undefined &&
-      summaryStepCount <= cursorStep
-    ) {
-      return window;
-    }
-    const cursorMatch = await readAntigravityDbErrorSteps({
-      workerHost: options.workerHost,
-      scope,
-      conversationId,
-      afterStep: cursorStep - 1,
-      beforeStep: cursorStep + 1,
-      limit: 1,
-    });
-    if (cursorMatch.length === 0) return window;
-    const latest = await options.readLatestWindow();
-    if (
-      latest.status !== "known" ||
-      !latest.last ||
-      cursorStep <= latest.last.step
-    ) {
-      return window;
-    }
-    const ranges: Array<[number, number]> = [
-      ...(latest.stepGaps ?? []),
-      [latest.last.step, cursorStep],
-    ];
-    const dbErrors = await readAntigravityDbErrorSteps({
-      workerHost: options.workerHost,
-      scope,
-      conversationId,
-      ranges,
-    });
-    const seen = new Set(latest.messages.map((m) => m.uuid));
-    const filtered = dbErrors.filter(
-      (row) => !seen.has(antigravityStepMessageId(conversationId, row.step)),
-    );
-    return {
-      ...latest,
-      messages: mergeDbErrorsInOrder(conversationId, latest.messages, filtered),
-      anchor: "found",
-    };
+type KnownLogWindow = Extract<AntigravityLogWindow, { status: "known" }>;
+
+/** The page before a cursor that names an error only the DB recorded. */
+async function windowBeforeDbError(
+  options: SpliceDbErrorsOptions,
+  messageId: string,
+  window: KnownLogWindow,
+): Promise<AntigravityLogWindow> {
+  const { scope, conversationId, boundary, summaryStepCount } = options;
+  const cursorStep = antigravityMessageStep(conversationId, messageId);
+  if (
+    cursorStep === undefined ||
+    messageId !== antigravityStepMessageId(conversationId, cursorStep)
+  ) {
+    return window;
   }
+  if (boundary && cursorStep > boundary.step) return window;
+  if (
+    !boundary &&
+    summaryStepCount !== undefined &&
+    summaryStepCount <= cursorStep
+  ) {
+    return window;
+  }
+  const cursorMatch = await readAntigravityDbErrorSteps({
+    workerHost: options.workerHost,
+    scope,
+    conversationId,
+    afterStep: cursorStep - 1,
+    beforeStep: cursorStep + 1,
+    limit: 1,
+  });
+  if (cursorMatch.length === 0) return window;
+  const latest = await options.readLatestWindow();
+  if (
+    latest.status !== "known" ||
+    !latest.last ||
+    cursorStep <= latest.last.step
+  ) {
+    return window;
+  }
+  const ranges: Array<[number, number]> = [
+    ...(latest.stepGaps ?? []),
+    [latest.last.step, cursorStep],
+  ];
+  const dbErrors = await readAntigravityDbErrorSteps({
+    workerHost: options.workerHost,
+    scope,
+    conversationId,
+    ranges,
+  });
+  const seen = new Set(latest.messages.map((m) => m.uuid));
+  const filtered = dbErrors.filter(
+    (row) => !seen.has(antigravityStepMessageId(conversationId, row.step)),
+  );
+  return {
+    ...latest,
+    messages: mergeDbErrorsInOrder(conversationId, latest.messages, filtered),
+    anchor: "found",
+  };
+}
 
-  if (request.kind === "head") return window;
+/** The step of the last shown message that names one. */
+function lastShownStep(
+  conversationId: string,
+  messages: readonly Message[],
+): number | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const uuid = messages[i]?.uuid;
+    const step =
+      typeof uuid === "string"
+        ? antigravityMessageStep(conversationId, uuid)
+        : undefined;
+    if (step !== undefined) return step;
+  }
+  return undefined;
+}
 
+/** Exclusive step ranges the window's log lacks and the DB may hold. */
+function unloggedStepRanges(
+  conversationId: string,
+  request: AntigravityLogWindowRequest,
+  window: KnownLogWindow,
+  boundary: AntigravityLogBoundary | undefined,
+  summaryStepCount: number | undefined,
+): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   if (window.stepGaps) {
     for (const [start, end] of window.stepGaps) {
@@ -311,24 +329,13 @@ export async function spliceAntigravityDbErrors(options: {
       conversationId,
       request.messageId,
     );
-    let lastShownStep: number | undefined;
-    for (let i = window.messages.length - 1; i >= 0; i--) {
-      const msgUuid = window.messages[i]?.uuid;
-      const step =
-        typeof msgUuid === "string"
-          ? antigravityMessageStep(conversationId, msgUuid)
-          : undefined;
-      if (step !== undefined) {
-        lastShownStep = step;
-        break;
-      }
-    }
-    if (cursorStep !== undefined && lastShownStep !== undefined) {
+    const shownStep = lastShownStep(conversationId, window.messages);
+    if (cursorStep !== undefined && shownStep !== undefined) {
       const cappedEnd = boundary
         ? Math.min(cursorStep, boundary.step + 1)
         : cursorStep;
-      if (cappedEnd > lastShownStep + 1) {
-        ranges.push([lastShownStep, cappedEnd]);
+      if (cappedEnd > shownStep + 1) {
+        ranges.push([shownStep, cappedEnd]);
       }
     }
   }
@@ -351,6 +358,34 @@ export async function spliceAntigravityDbErrors(options: {
     }
   }
 
+  return ranges;
+}
+
+/**
+ * Splice unlogged `step_type = 17` errors from `<id>.db` across a window's
+ * step gaps (mid-conversation or behind a resumed owner's `boundary`) and past
+ * `window.last.step` on cold reads reaching the end of the log, while avoiding
+ * extra DB opens on normal contiguous logs.
+ */
+export async function spliceAntigravityDbErrors(
+  options: SpliceDbErrorsOptions,
+): Promise<AntigravityLogWindow> {
+  const { scope, conversationId, request, window, boundary, summaryStepCount } =
+    options;
+  if (window.status !== "known") return window;
+
+  if (request.kind === "before" && window.anchor === "missed")
+    return windowBeforeDbError(options, request.messageId, window);
+
+  if (request.kind === "head") return window;
+
+  const ranges = unloggedStepRanges(
+    conversationId,
+    request,
+    window,
+    boundary,
+    summaryStepCount,
+  );
   if (ranges.length === 0) return window;
 
   const seen = new Set(window.messages.map((m) => m.uuid));

@@ -79,148 +79,151 @@ function boundedDetails(value: unknown): unknown {
     );
   return value;
 }
-function retain(
+
+/**
+ * Failure/exit evidence under the native classifications that inspect nested
+ * unified-exec chunks.
+ */
+function outcomeFacts(output: unknown) {
+  const contexts = [
+    undefined,
+    { toolName: "Bash", input: {} },
+    { toolName: "WriteStdin", input: {} },
+  ];
+  return contexts.map((context) => {
+    const normalized = normalizeCodexToolOutputWithContext(output, context);
+    const structured = normalized.structured as
+      | { exitCode?: number; interrupted?: boolean }
+      | undefined;
+    return [normalized.isError, structured?.exitCode, structured?.interrupted];
+  });
+}
+
+/** Shortens a tool's output unless that would change its outcome. */
+function retainCodexToolOutput(
   entry: Record<string, unknown>,
-  provider: "claude" | "codex",
+  payload: Record<string, unknown>,
 ): Native | undefined {
-  if (provider === "codex") {
-    if (
-      !["session_meta", "compacted", "response_item", "event_msg"].includes(
-        String(entry.type),
-      )
-    )
-      return;
-
-    const payload = entry.payload as Record<string, unknown> | undefined;
-    if (
-      entry.type === "response_item" &&
-      (payload?.type === "function_call_output" ||
-        payload?.type === "custom_tool_call_output")
-    ) {
-      // Preserve JSON structure, including the optional shell envelope. Native
-      // normalization may need nested exit codes with the matching call context.
-      // Unknown output formats stay exact rather than being reinterpreted here.
-      const original = payload.output;
-      const marker = "\nOutput:\n";
-      const at = typeof original === "string" ? original.indexOf(marker) : -1;
-      const prefix =
-        typeof original === "string" && at >= 0
-          ? original.slice(0, at + marker.length)
-          : "";
-      try {
-        const parsed: unknown =
-          typeof original === "string"
-            ? JSON.parse(original.slice(prefix.length))
-            : original;
-        const bounded = boundedDetails(parsed);
-        const output =
-          typeof original === "string"
-            ? prefix + JSON.stringify(bounded)
-            : bounded;
-        // Verify failure/exit evidence under native classifications that inspect
-        // nested unified-exec chunks; uncertain shortening remains exact.
-        const contexts = [
-          undefined,
-          { toolName: "Bash", input: {} },
-          { toolName: "WriteStdin", input: {} },
-        ];
-        const facts = (value: unknown) =>
-          contexts.map((context) => {
-            const normalized = normalizeCodexToolOutputWithContext(
-              value,
-              context,
-            );
-            const structured = normalized.structured as
-              | { exitCode?: number; interrupted?: boolean }
-              | undefined;
-            return [
-              normalized.isError,
-              structured?.exitCode,
-              structured?.interrupted,
-            ];
-          });
-        const safe =
-          JSON.stringify(facts(original)) === JSON.stringify(facts(output));
-        return (
-          parseCodexSessionEntry(
-            JSON.stringify({
-              ...entry,
-              payload: { ...payload, output: safe ? output : original },
-            }),
-          ) ?? undefined
-        );
-      } catch {
-        return parseCodexSessionEntry(JSON.stringify(entry)) ?? undefined;
-      }
-    }
-    if (
-      entry.type === "event_msg" &&
-      payload &&
-      ![
-        "user_message",
-        "agent_message",
-        "task_started",
-        "task_complete",
-        "turn_aborted",
-        "sub_agent_activity",
-        "context_compacted",
-        "exec_command_end",
-        "patch_apply_end",
-        "mcp_tool_call_end",
-        "item_completed",
-        "token_count",
-      ].includes(String(payload.type))
-    )
-      return;
-    if (entry.type === "event_msg" && payload?.type === "item_completed") {
-      const item = payload.item as Record<string, unknown> | undefined;
-      if (
-        item?.type === "UserMessage" ||
-        (item?.type === "AgentMessage" && item.delivery === "async")
-      )
-        return parseCodexSessionEntry(JSON.stringify(entry)) ?? undefined;
-      if (item?.type !== "CommandExecution") return;
-      entry = {
-        ...entry,
-        payload: {
-          ...payload,
-          item: {
-            type: item.type,
-            id: item.id,
-            status: item.status,
-            parsed_cmd: item.parsed_cmd,
-            exit_code: item.exit_code,
-          },
-        },
-      };
-    }
-    if (entry.type === "response_item" && payload?.type === "reasoning")
-      entry = {
-        ...entry,
-        payload: { ...payload, encrypted_content: undefined },
-      };
-
-    if (
-      entry.type === "response_item" &&
-      payload &&
-      !["message", "function_call", "custom_tool_call"].includes(
-        String(payload.type),
-      )
-    )
-      entry = { ...entry, payload: boundedDetails(entry.payload) };
-    if (
-      entry.type === "event_msg" &&
-      payload &&
-      ![
-        "user_message",
-        "agent_message",
-        "task_complete",
-        "context_compacted",
-      ].includes(String(payload.type))
-    )
-      entry = { ...entry, payload: boundedDetails(entry.payload) };
+  // Preserve JSON structure, including the optional shell envelope. Native
+  // normalization may need nested exit codes with the matching call context.
+  // Unknown output formats stay exact rather than being reinterpreted here.
+  const original = payload.output;
+  const marker = "\nOutput:\n";
+  const at = typeof original === "string" ? original.indexOf(marker) : -1;
+  const prefix =
+    typeof original === "string" && at >= 0
+      ? original.slice(0, at + marker.length)
+      : "";
+  try {
+    const parsed: unknown =
+      typeof original === "string"
+        ? JSON.parse(original.slice(prefix.length))
+        : original;
+    const bounded = boundedDetails(parsed);
+    const output =
+      typeof original === "string" ? prefix + JSON.stringify(bounded) : bounded;
+    const safe =
+      JSON.stringify(outcomeFacts(original)) ===
+      JSON.stringify(outcomeFacts(output));
+    return (
+      parseCodexSessionEntry(
+        JSON.stringify({
+          ...entry,
+          payload: { ...payload, output: safe ? output : original },
+        }),
+      ) ?? undefined
+    );
+  } catch {
     return parseCodexSessionEntry(JSON.stringify(entry)) ?? undefined;
   }
+}
+
+function retainCodex(entry: Record<string, unknown>): Native | undefined {
+  if (
+    !["session_meta", "compacted", "response_item", "event_msg"].includes(
+      String(entry.type),
+    )
+  )
+    return;
+
+  const payload = entry.payload as Record<string, unknown> | undefined;
+  if (
+    entry.type === "response_item" &&
+    (payload?.type === "function_call_output" ||
+      payload?.type === "custom_tool_call_output")
+  ) {
+    return retainCodexToolOutput(entry, payload);
+  }
+  if (
+    entry.type === "event_msg" &&
+    payload &&
+    ![
+      "user_message",
+      "agent_message",
+      "task_started",
+      "task_complete",
+      "turn_aborted",
+      "sub_agent_activity",
+      "context_compacted",
+      "exec_command_end",
+      "patch_apply_end",
+      "mcp_tool_call_end",
+      "item_completed",
+      "token_count",
+    ].includes(String(payload.type))
+  )
+    return;
+  if (entry.type === "event_msg" && payload?.type === "item_completed") {
+    const item = payload.item as Record<string, unknown> | undefined;
+    if (
+      item?.type === "UserMessage" ||
+      (item?.type === "AgentMessage" && item.delivery === "async")
+    )
+      return parseCodexSessionEntry(JSON.stringify(entry)) ?? undefined;
+    if (item?.type !== "CommandExecution") return;
+    entry = {
+      ...entry,
+      payload: {
+        ...payload,
+        item: {
+          type: item.type,
+          id: item.id,
+          status: item.status,
+          parsed_cmd: item.parsed_cmd,
+          exit_code: item.exit_code,
+        },
+      },
+    };
+  }
+  if (entry.type === "response_item" && payload?.type === "reasoning")
+    entry = {
+      ...entry,
+      payload: { ...payload, encrypted_content: undefined },
+    };
+
+  if (
+    entry.type === "response_item" &&
+    payload &&
+    !["message", "function_call", "custom_tool_call"].includes(
+      String(payload.type),
+    )
+  )
+    entry = { ...entry, payload: boundedDetails(entry.payload) };
+  if (
+    entry.type === "event_msg" &&
+    payload &&
+    ![
+      "user_message",
+      "agent_message",
+      "task_complete",
+      "context_compacted",
+    ].includes(String(payload.type))
+  )
+    entry = { ...entry, payload: boundedDetails(entry.payload) };
+  return parseCodexSessionEntry(JSON.stringify(entry)) ?? undefined;
+}
+
+function retainClaude(entry: Record<string, unknown>): Native {
   // Preserve branch connectors and queued/user prose without alteration.
   if (
     entry.type !== "user" &&
@@ -249,6 +252,14 @@ function retain(
     };
   return entry as ClaudeSessionEntry;
 }
+
+function retain(
+  entry: Record<string, unknown>,
+  provider: "claude" | "codex",
+): Native | undefined {
+  return provider === "codex" ? retainCodex(entry) : retainClaude(entry);
+}
+
 async function probe(
   file: FileHandle,
   offset: number,

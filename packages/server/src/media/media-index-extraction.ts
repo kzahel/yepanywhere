@@ -381,39 +381,76 @@ function userMedia(
     }
 }
 
+type AddMarkdownMedia = (
+  candidate: MediaCandidate,
+  kind: "attachment" | "markdown_path",
+) => void;
+
+/**
+ * YA's formatted upload references carry the media MIME and optional
+ * dimensions on the same line. Keep the user label even after a restart.
+ */
+function uploadedFileMedia(text: string, add: AddMarkdownMedia): Set<string> {
+  const paths = new Set<string>();
+  for (const match of text.matchAll(
+    /^- \[((?:\\.|[^\]\n])+)\]\(<([^>\n]+)>\) \([^,\n]+, ((?:image|video)\/[a-z\d.+-]+)(?:, (\d+)x(\d+))?\)$/gim,
+  )) {
+    if (
+      !match[2] ||
+      !text.slice(0, match.index).includes("User uploaded files:\n")
+    )
+      continue;
+    paths.add(match[2]);
+    add(
+      {
+        path: match[2],
+        label: match[1]?.replace(/\\([[\]])/g, "$1"),
+        mimeType: match[3],
+        width: positive(Number(match[4])),
+        height: positive(Number(match[5])),
+      },
+      "attachment",
+    );
+  }
+  return paths;
+}
+
+/** Media paths a text or code span names. */
+function textMediaPaths(content: string, code: boolean): string[] {
+  if (
+    code &&
+    pathMime(content) &&
+    /^(?:[.~]?[\\/]|[a-z]:[\\/]|[^\s]+[\\/])/i.test(content)
+  )
+    return [content];
+  return detectFilePaths(
+    content,
+    (match) => !!pathMime(parseLineColumn(match).path),
+  )
+    .map(({ filePath }) => filePath)
+    .filter((path) => pathMime(path));
+}
+
+/** The path of a link or image destination, without its query or fragment. */
+function destinationPath(
+  destination: string | number | null,
+): string | undefined {
+  if (typeof destination !== "string" || !destination) return undefined;
+  try {
+    return decodeURIComponent(destination.split(/[?#]/, 1)[0] ?? "");
+  } catch {
+    return undefined;
+  }
+}
+
 function markdownMedia(
   text: string,
   role: "user" | "assistant",
-  add: (
-    candidate: MediaCandidate,
-    kind: "attachment" | "markdown_path",
-  ) => void,
+  add: AddMarkdownMedia,
 ) {
   if (!MEDIA_SUFFIX.test(text)) return;
-  // YA's formatted upload references carry the media MIME and optional
-  // dimensions on the same line. Keep the user label even after a restart.
-  const attachmentPaths = new Set<string>();
-  if (role === "user")
-    for (const match of text.matchAll(
-      /^- \[((?:\\.|[^\]\n])+)\]\(<([^>\n]+)>\) \([^,\n]+, ((?:image|video)\/[a-z\d.+-]+)(?:, (\d+)x(\d+))?\)$/gim,
-    )) {
-      if (
-        !match[2] ||
-        !text.slice(0, match.index).includes("User uploaded files:\n")
-      )
-        continue;
-      attachmentPaths.add(match[2]);
-      add(
-        {
-          path: match[2],
-          label: match[1]?.replace(/\\([[\]])/g, "$1"),
-          mimeType: match[3],
-          width: positive(Number(match[4])),
-          height: positive(Number(match[5])),
-        },
-        "attachment",
-      );
-    }
+  const attachmentPaths =
+    role === "user" ? uploadedFileMedia(text, add) : new Set<string>();
   for (const token of markdown.parse(text, {})) {
     const children = token.children ?? [];
     let insideLink = false;
@@ -424,31 +461,17 @@ function markdownMedia(
         !insideLink &&
         (child.type === "text" || child.type === "code_inline")
       ) {
-        const paths =
-          child.type === "code_inline" &&
-          pathMime(child.content) &&
-          /^(?:[.~]?[\\/]|[a-z]:[\\/]|[^\s]+[\\/])/i.test(child.content)
-            ? [{ filePath: child.content }]
-            : detectFilePaths(
-                child.content,
-                (match) => !!pathMime(parseLineColumn(match).path),
-              );
-        for (const { filePath } of paths) {
-          if (pathMime(filePath) && !attachmentPaths.has(filePath))
-            add({ path: filePath }, "markdown_path");
-        }
+        const paths = textMediaPaths(
+          child.content,
+          child.type === "code_inline",
+        );
+        for (const path of paths)
+          if (!attachmentPaths.has(path)) add({ path }, "markdown_path");
       }
       const image = child.type === "image";
       if (!image && child.type !== "link_open") continue;
-      const destination = child.attrGet(image ? "src" : "href");
-      if (typeof destination !== "string" || !destination) continue;
-      let path: string;
-      try {
-        path = decodeURIComponent(destination.split(/[?#]/, 1)[0] ?? "");
-      } catch {
-        continue;
-      }
-      if (!pathMime(path) || attachmentPaths.has(path)) continue;
+      const path = destinationPath(child.attrGet(image ? "src" : "href"));
+      if (!path || !pathMime(path) || attachmentPaths.has(path)) continue;
       const label = image ? child.content : children[index + 1]?.content;
       add({ path, label: smallString(label) }, "markdown_path");
     }

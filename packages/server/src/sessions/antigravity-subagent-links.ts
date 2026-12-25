@@ -492,6 +492,31 @@ function hasTruncatedContentField(record: Record<string, unknown>): boolean {
   );
 }
 
+interface TranscriptStep {
+  stepIndex: number;
+  record: Record<string, unknown>;
+}
+
+/** A transcript line's record, if it has a valid top-level `step_index`. */
+function parseTranscriptStep(line: string): TranscriptStep | undefined {
+  if (!line.includes("step_index")) return undefined;
+  let step: unknown;
+  try {
+    step = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (!step || typeof step !== "object" || Array.isArray(step)) {
+    return undefined;
+  }
+  const record = step as Record<string, unknown>;
+  const stepIndex = record.step_index;
+  if (typeof stepIndex !== "number" || !Number.isSafeInteger(stepIndex)) {
+    return undefined;
+  }
+  return { stepIndex, record };
+}
+
 const FULL_STEP_PREFIX = /^\{"step_index":(\d+),/;
 const MAX_FULL_PROBE_BYTES = 1024 * 1024;
 
@@ -582,21 +607,9 @@ async function verifyUserInputInFullTranscript(
     let chunkBytes = 64 * 1024;
     let carried: Buffer = Buffer.alloc(0);
     const checkLine = (line: string): "match" | "past" | "continue" => {
-      if (!line.includes("step_index")) return "continue";
-      let step: unknown;
-      try {
-        step = JSON.parse(line);
-      } catch {
-        return "continue";
-      }
-      if (!step || typeof step !== "object" || Array.isArray(step)) {
-        return "continue";
-      }
-      const record = step as Record<string, unknown>;
-      const stepIndex = record.step_index;
-      if (typeof stepIndex !== "number" || !Number.isSafeInteger(stepIndex)) {
-        return "continue";
-      }
+      const step = parseTranscriptStep(line);
+      if (!step) return "continue";
+      const { stepIndex, record } = step;
       if (stepIndex > targetStepIndex) return "past";
       if (stepIndex < targetStepIndex) return "continue";
       if (
@@ -660,18 +673,66 @@ async function verifyUserInputInFullTranscript(
   }
 }
 
+interface PlannerCallInfo {
+  plannerStepIndex: number;
+  role?: string;
+  typeName?: string;
+  prompt?: string;
+}
+
+/** A planner's calls resolve in order, one step each, right after it. */
+function recordPlannedLaunches(
+  plannerStepIndex: number,
+  toolCalls: readonly unknown[],
+  plannedByResultStep: Map<number, PlannerCallInfo>,
+): void {
+  toolCalls.forEach((call, index) => {
+    if (!call || typeof call !== "object") return;
+    const c = call as Record<string, unknown>;
+    if (c.name !== "invoke_subagent") return;
+    const args =
+      c.args && typeof c.args === "object"
+        ? (c.args as Record<string, unknown>)
+        : {};
+    plannedByResultStep.set(plannerStepIndex + 1 + index, {
+      plannerStepIndex,
+      role: decodeTranscriptArg(args.Role),
+      typeName: decodeTranscriptArg(args.TypeName),
+      prompt: decodeTranscriptArg(args.Prompt),
+    });
+  });
+}
+
+/** One launch per child, from its first creation result in step order. */
+function pairSubagentLaunches(
+  genericResults: ReadonlyArray<{ stepIndex: number; childId: string }>,
+  plannedByResultStep: ReadonlyMap<number, PlannerCallInfo>,
+): AntigravitySubagentLaunch[] {
+  const seen = new Set<string>();
+  const launches: AntigravitySubagentLaunch[] = [];
+  for (const result of genericResults) {
+    if (seen.has(result.childId)) continue;
+    seen.add(result.childId);
+    const planned = plannedByResultStep.get(result.stepIndex);
+    launches.push({
+      childId: result.childId,
+      ...(planned?.role ? { role: planned.role } : {}),
+      ...(planned?.typeName ? { typeName: planned.typeName } : {}),
+      ...(planned?.prompt ? { prompt: planned.prompt } : {}),
+      stepIndex: result.stepIndex,
+      ...(planned ? { plannerStepIndex: planned.plannerStepIndex } : {}),
+      pairedWithInvokeSubagent: planned !== undefined,
+    });
+  }
+  return launches;
+}
+
 async function readAntigravitySubagentTailFromHandle(
   handle: FileHandle,
   fileSize: number,
   parentId: string,
   maxBytes = TRANSCRIPT_TAIL_POINT_BYTE_BUDGET,
 ): Promise<ParsedSubagentTail> {
-  interface PlannerCallInfo {
-    plannerStepIndex: number;
-    role?: string;
-    typeName?: string;
-    prompt?: string;
-  }
   // Map expected result step_index -> invoke_subagent args from PLANNER_RESPONSE.
   const plannedByResultStep = new Map<number, PlannerCallInfo>();
   const genericResults: Array<{ stepIndex: number; childId: string }> = [];
@@ -692,21 +753,9 @@ async function readAntigravitySubagentTailFromHandle(
       if (batch.reachedStart) reachedStart = true;
       if (batch.startByte < tailStartByte) tailStartByte = batch.startByte;
       for (const line of batch.lines) {
-        if (!line.includes("step_index")) {
-          continue;
-        }
-        let step: unknown;
-        try {
-          step = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (!step || typeof step !== "object" || Array.isArray(step)) continue;
-        const record = step as Record<string, unknown>;
-        const stepIndex = record.step_index;
-        if (typeof stepIndex !== "number" || !Number.isSafeInteger(stepIndex)) {
-          continue;
-        }
+        const step = parseTranscriptStep(line);
+        if (!step) continue;
+        const { stepIndex, record } = step;
         // Track coverage strictly from validated top-level step_index values so
         // nested `"step_index": 0` text inside tool output cannot forge coverage.
         if (minStepSeen === undefined || stepIndex < minStepSeen) {
@@ -724,21 +773,11 @@ async function readAntigravitySubagentTailFromHandle(
           record.type === "PLANNER_RESPONSE" &&
           Array.isArray(record.tool_calls)
         ) {
-          record.tool_calls.forEach((call, index) => {
-            if (!call || typeof call !== "object") return;
-            const c = call as Record<string, unknown>;
-            if (c.name !== "invoke_subagent") return;
-            const args =
-              c.args && typeof c.args === "object"
-                ? (c.args as Record<string, unknown>)
-                : {};
-            plannedByResultStep.set(stepIndex + 1 + index, {
-              plannerStepIndex: stepIndex,
-              role: decodeTranscriptArg(args.Role),
-              typeName: decodeTranscriptArg(args.TypeName),
-              prompt: decodeTranscriptArg(args.Prompt),
-            });
-          });
+          recordPlannedLaunches(
+            stepIndex,
+            record.tool_calls,
+            plannedByResultStep,
+          );
         } else if (record.type === "GENERIC" && record.status === "DONE") {
           const childId = extractCreatedSubagentId(record.content);
           if (childId) {
@@ -765,24 +804,8 @@ async function readAntigravitySubagentTailFromHandle(
       stepIndex,
       ...entry,
     }));
-  const seen = new Set<string>();
-  const launches: AntigravitySubagentLaunch[] = [];
-  for (const result of genericResults) {
-    if (seen.has(result.childId)) continue;
-    seen.add(result.childId);
-    const planned = plannedByResultStep.get(result.stepIndex);
-    launches.push({
-      childId: result.childId,
-      ...(planned?.role ? { role: planned.role } : {}),
-      ...(planned?.typeName ? { typeName: planned.typeName } : {}),
-      ...(planned?.prompt ? { prompt: planned.prompt } : {}),
-      stepIndex: result.stepIndex,
-      ...(planned ? { plannerStepIndex: planned.plannerStepIndex } : {}),
-      pairedWithInvokeSubagent: planned !== undefined,
-    });
-  }
   return {
-    launches,
+    launches: pairSubagentLaunches(genericResults, plannedByResultStep),
     userInputs,
     reachedStart,
     ...(minStepSeen !== undefined ? { minStepSeen } : {}),

@@ -142,6 +142,32 @@ async function isCurrentSnapshot(
   return sameFileSnapshot(snapshot.stats, current);
 }
 
+/** The same file version described as ending at `size`. */
+function statsThrough(stats: Stats, size: number): Stats {
+  return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+    size,
+  }) as Stats;
+}
+
+/** A range read behind an append fence; null once the prefix was rewritten. */
+async function readFencedRange<T>(
+  ...args: Parameters<typeof readTranscriptFile<T>>
+): Promise<TranscriptRange<T> | null> {
+  try {
+    return await readTranscriptFile(...args);
+  } catch (error) {
+    if (error instanceof TranscriptAppendMismatchError) return null;
+    throw error;
+  }
+}
+
+type DurableAppend =
+  | { kind: "appended"; index: DurableClaudeSourceIndex }
+  /** Rows the durable index declined; the caller applies them in memory. */
+  | { kind: "declined"; parsed: TranscriptRange<ClaudeSessionEntry> }
+  /** The file or this cache entry changed; the append is void. */
+  | { kind: "void" };
+
 interface LoadOptions {
   populate: boolean;
   indexed?: boolean;
@@ -568,158 +594,176 @@ export class ClaudeTranscriptCache {
     token: { invalidated: boolean },
   ): Promise<CacheEntry | null> {
     const startedAt = performance.now();
-    let parsed: TranscriptRange<ClaudeSessionEntry>;
-    try {
-      parsed = await readTranscriptFile(
-        cached.filePath,
-        cached.parsedBytes,
-        stats.size - cached.parsedBytes,
-        (line, offset, info) => {
-          const raw = JSON.parse(line) as ClaudeSessionEntry;
-          if (raw === null) return null;
-          if (cached.sourceIndex)
-            Object.defineProperty(raw, INDEX_RANGE, {
-              value: { offset, info },
-            });
-          return raw;
-        },
-        cached.appendFence,
-      );
-    } catch (error) {
-      if (error instanceof TranscriptAppendMismatchError) return null;
-      throw error;
-    }
+    let parsed = await readFencedRange(
+      cached.filePath,
+      cached.parsedBytes,
+      stats.size - cached.parsedBytes,
+      (line, offset, info) => {
+        const raw = JSON.parse(line) as ClaudeSessionEntry;
+        if (raw === null) return null;
+        if (cached.sourceIndex)
+          Object.defineProperty(raw, INDEX_RANGE, {
+            value: { offset, info },
+          });
+        return raw;
+      },
+      cached.appendFence,
+    );
+    if (!parsed) return null;
     const fence = parsed.appendFence;
     // The source identity and accepted prefix must still describe this read.
     const after = await stat(cached.filePath);
     if (!sameFileIdentity(stats, after) || after.size < stats.size) return null;
-    if (token.invalidated || this.entriesByPath.get(cached.filePath) !== cached)
-      return null;
+    const owned = () =>
+      !token.invalidated && this.entriesByPath.get(cached.filePath) === cached;
+    if (!owned()) return null;
     const fromSql = cached.sourceIndex instanceof DurableClaudeSourceIndex;
     if (cached.sourceIndex instanceof DurableClaudeSourceIndex) {
-      const source = cached.sourceIndex;
-      const owned = () =>
-        !token.invalidated &&
-        this.entriesByPath.get(cached.filePath) === cached;
-      const candidates = parsed.entries.map((raw) => ({
-        raw,
-        ...(raw as IndexedRangeRow)[INDEX_RANGE]!,
-      }));
-      const input = {
+      const append = await this.appendDurable(
+        cached,
+        cached.sourceIndex,
+        parsed,
         stats,
-        parsedBytes: stats.size - parsed.partialLine.length,
-        committedEntries: cached.committedEntries + parsed.committedEntries,
-        malformedLines: cached.malformedLines + parsed.malformedLines,
-        appendFence: fence,
-        hasProvisionalTail: !!parsed.partialLine.length,
-      };
-      let durable: DurableClaudeSourceIndex | null = null;
-      let committed = source;
-      if (parsed.partialLine.length) {
-        // Preflight all new rows without publishing a provisional record.
-        const preview = await source.store.appendRows(
-          source,
-          candidates,
-          input,
-          owned,
-        );
-        if (preview) {
-          if (input.parsedBytes > source.accepted.header.parsedBytes) {
-            let prefix: TranscriptRange<null>;
-            try {
-              prefix = await readTranscriptFile(
-                cached.filePath,
-                input.parsedBytes,
-                0,
-                () => null,
-                fence,
-              );
-            } catch (error) {
-              if (error instanceof TranscriptAppendMismatchError) return null;
-              throw error;
-            }
-            const prefixStats = Object.assign(
-              Object.create(Object.getPrototypeOf(stats)),
-              stats,
-              { size: input.parsedBytes },
-            ) as Stats;
-            const published = await source.store.appendRows(
-              source,
-              candidates.slice(0, parsed.committedEntries),
-              {
-                ...input,
-                stats: prefixStats,
-                appendFence: prefix.appendFence,
-                hasProvisionalTail: false,
-              },
-              owned,
-            );
-            if (published) committed = published;
-            else committed = source;
-          }
-          if (
-            committed !== source ||
-            input.parsedBytes === source.accepted.header.parsedBytes
-          ) {
-            durable = await source.store.appendRows(
-              committed,
-              candidates.slice(parsed.committedEntries),
-              input,
-              owned,
-            );
-            if (!durable && committed !== source) {
-              if (!owned()) return null;
-              this.installDurable(cached, committed);
-              cached.stats = Object.assign(
-                Object.create(Object.getPrototypeOf(stats)),
-                stats,
-                { size: input.parsedBytes },
-              );
-              cached.parsedBytes = input.parsedBytes;
-              cached.committedEntries = committed.sourceHeader.committedEntries;
-              cached.malformedLines = committed.sourceHeader.malformedLines;
-              cached.hasProvisionalTail = false;
-              cached.appendFence = committed.fence;
-              parsed = {
-                ...parsed,
-                entries: parsed.entries.slice(parsed.committedEntries),
-                committedEntries: 0,
-                malformedLines: 0,
-              };
-            }
-          }
-        }
-      } else
-        durable = await source.store.appendRows(
-          source,
-          candidates,
-          { ...input, hasProvisionalTail: false },
-          owned,
-        );
-      if (durable) {
+        owned,
+      );
+      if (append.kind === "void") return null;
+      if (append.kind === "appended") {
         if (!owned()) return null;
-        this.installDurable(cached, durable);
+        this.installDurable(cached, append.index);
         cached.stats = stats;
-        cached.parsedBytes = input.parsedBytes;
-        cached.committedEntries = durable.accepted.header.committedEntries;
-        cached.malformedLines = durable.sourceHeader.malformedLines;
+        cached.parsedBytes = stats.size - parsed.partialLine.length;
+        cached.committedEntries = append.index.accepted.header.committedEntries;
+        cached.malformedLines = append.index.sourceHeader.malformedLines;
         cached.hasProvisionalTail =
           parsed.entries.length > parsed.committedEntries;
         cached.appendFence = fence;
-        this.touch(cached);
-        this.enforceBudget(cached.filePath);
-        this.logOutcome(
-          "incremental",
-          cached.filePath,
-          stats,
-          performance.now() - startedAt,
-        );
+        this.finishIncremental(cached, stats, startedAt);
         return cached;
       }
+      parsed = append.parsed;
     }
     await this.materialize(cached, token);
     if (fromSql) cached.sourceIndex?.rebuildProjection();
     const previousBytes = cached.retainedCharge ?? retainedBytes(cached);
+    this.appendInMemory(cached, parsed, stats);
+    cached.appendFence = fence;
+    cached.stats = stats;
+    cached.retainedCharge = retainedBytes(cached);
+    this.retainedSourceBytes += cached.retainedCharge - previousBytes;
+    this.finishIncremental(cached, stats, startedAt);
+    return cached;
+  }
+
+  private finishIncremental(
+    cached: CacheEntry,
+    stats: Stats,
+    startedAt: number,
+  ): void {
+    this.touch(cached);
+    this.enforceBudget(cached.filePath);
+    this.logOutcome(
+      "incremental",
+      cached.filePath,
+      stats,
+      performance.now() - startedAt,
+    );
+  }
+
+  /**
+   * Appends parsed rows to a durable index. A provisional tail is published
+   * as its own revision, after the committed rows before it.
+   */
+  private async appendDurable(
+    cached: CacheEntry,
+    source: DurableClaudeSourceIndex,
+    parsed: TranscriptRange<ClaudeSessionEntry>,
+    stats: Stats,
+    owned: () => boolean,
+  ): Promise<DurableAppend> {
+    const candidates = parsed.entries.map((raw) => ({
+      raw,
+      ...(raw as IndexedRangeRow)[INDEX_RANGE]!,
+    }));
+    const input = {
+      stats,
+      parsedBytes: stats.size - parsed.partialLine.length,
+      committedEntries: cached.committedEntries + parsed.committedEntries,
+      malformedLines: cached.malformedLines + parsed.malformedLines,
+      appendFence: parsed.appendFence,
+      hasProvisionalTail: !!parsed.partialLine.length,
+    };
+    // With a partial line this preflights all new rows without publishing a
+    // provisional record.
+    const whole = await source.store.appendRows(
+      source,
+      candidates,
+      input,
+      owned,
+    );
+    if (!whole) return { kind: "declined", parsed };
+    if (!parsed.partialLine.length) return { kind: "appended", index: whole };
+
+    let committed = source;
+    if (input.parsedBytes > source.accepted.header.parsedBytes) {
+      const prefix = await readFencedRange(
+        cached.filePath,
+        input.parsedBytes,
+        0,
+        () => null,
+        parsed.appendFence,
+      );
+      if (!prefix) return { kind: "void" };
+      committed =
+        (await source.store.appendRows(
+          source,
+          candidates.slice(0, parsed.committedEntries),
+          {
+            ...input,
+            stats: statsThrough(stats, input.parsedBytes),
+            appendFence: prefix.appendFence,
+            hasProvisionalTail: false,
+          },
+          owned,
+        )) ?? source;
+    }
+    if (
+      committed === source &&
+      input.parsedBytes !== source.accepted.header.parsedBytes
+    )
+      return { kind: "declined", parsed };
+    const durable = await source.store.appendRows(
+      committed,
+      candidates.slice(parsed.committedEntries),
+      input,
+      owned,
+    );
+    if (durable) return { kind: "appended", index: durable };
+    if (committed === source) return { kind: "declined", parsed };
+
+    if (!owned()) return { kind: "void" };
+    this.installDurable(cached, committed);
+    cached.stats = statsThrough(stats, input.parsedBytes);
+    cached.parsedBytes = input.parsedBytes;
+    cached.committedEntries = committed.sourceHeader.committedEntries;
+    cached.malformedLines = committed.sourceHeader.malformedLines;
+    cached.hasProvisionalTail = false;
+    cached.appendFence = committed.fence;
+    return {
+      kind: "declined",
+      parsed: {
+        ...parsed,
+        entries: parsed.entries.slice(parsed.committedEntries),
+        committedEntries: 0,
+        malformedLines: 0,
+      },
+    };
+  }
+
+  private appendInMemory(
+    cached: CacheEntry,
+    parsed: TranscriptRange<ClaudeSessionEntry>,
+    stats: Stats,
+  ): void {
     cached.sourceIndex?.clearProvisional();
     if (cached.hasProvisionalTail)
       cached.entries.length = cached.committedEntries;
@@ -754,19 +798,6 @@ export class ClaudeTranscriptCache {
     }
     if (cached.sourceIndex && !parsed.partialLine.length)
       cached.sourceIndex.clearProvisional();
-    cached.appendFence = fence;
-    cached.stats = stats;
-    cached.retainedCharge = retainedBytes(cached);
-    this.retainedSourceBytes += cached.retainedCharge - previousBytes;
-    this.touch(cached);
-    this.enforceBudget(cached.filePath);
-    this.logOutcome(
-      "incremental",
-      cached.filePath,
-      stats,
-      performance.now() - startedAt,
-    );
-    return cached;
   }
 
   private async fullParse(

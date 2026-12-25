@@ -234,6 +234,93 @@ export function normalizeCodexCustomToolInvocation(
   return normalizeCodexToolInvocation(canonicalToolName, normalizedInput);
 }
 
+type PresentedCodexToolOutput = Pick<
+  NormalizedCodexToolOutput,
+  "content" | "structured" | "isError"
+>;
+
+function presentGrepOutput(
+  output: PresentedCodexToolOutput,
+  input: unknown,
+  exitCode: number | undefined,
+  sessionId: number | undefined,
+): PresentedCodexToolOutput {
+  const content = extractCodexShellOutputContent(output.content);
+  const grepResult = normalizeRipgrepOutput(content, getGrepPattern(input));
+  const isNoMatchesResult = exitCode === 1 && grepResult.numFiles === 0;
+  if (output.isError && !isNoMatchesResult) return output;
+  return {
+    content,
+    structured: sessionId
+      ? { ...grepResult, session_id: sessionId }
+      : grepResult,
+    isError: false,
+  };
+}
+
+function presentBashOutput(
+  output: { content: string; isError: boolean },
+  commandExecution: CodexToolCallContext["commandExecution"],
+  exitCode: number | undefined,
+): PresentedCodexToolOutput {
+  const { content } = output;
+  let { isError } = output;
+  const interrupted = isCodexInterruptedToolOutput(content);
+  let bashContent = extractCodexShellOutputContent(content);
+  let bashExitCode = exitCode;
+  const chunk = parseCodexUnifiedExecChunkOutput(bashContent);
+  if (chunk) {
+    bashContent = chunk.output;
+    if (chunk.exitCode !== undefined) {
+      bashExitCode = chunk.exitCode;
+      isError = chunk.exitCode !== 0;
+    }
+  }
+  // A uniquely matched native execution is stronger evidence than the
+  // outer script's success or anything the script happened to print.
+  if (commandExecution) {
+    bashExitCode = commandExecution.exitCode;
+    isError =
+      commandExecution.status === "failed" ||
+      (bashExitCode !== undefined && bashExitCode !== 0);
+  }
+  const structured = createBashToolResult(
+    interrupted ? "" : bashContent,
+    extractCodexBackgroundTaskId(content),
+    interrupted,
+    // Carry a recoverable exit code so reloaded (function_call_output-only)
+    // Bash results match the live-stream structured result. Equivalence is a
+    // contract — see topics/stream-persisted-render-parity.md.
+    bashExitCode,
+    // Command runtime, from the chunk record or the shell envelope (spec:
+    // topics/provider-output-contract.md § Command execution metadata).
+    chunk?.durationSeconds ?? extractWallTimeSecondsFromText(content),
+  );
+  return { content, structured, isError };
+}
+
+function presentWriteStdinOutput(
+  output: PresentedCodexToolOutput,
+): PresentedCodexToolOutput {
+  const chunk = parseCodexUnifiedExecChunkOutput(output.content);
+  if (!chunk) return output;
+  return {
+    content: chunk.output,
+    // Raw chunk fields pass through; normalized command metadata and a
+    // stdout alias ride alongside so renderers need no chunk knowledge.
+    structured: {
+      ...chunk.record,
+      stdout: chunk.output,
+      ...(chunk.exitCode !== undefined ? { exitCode: chunk.exitCode } : {}),
+      ...(chunk.durationSeconds !== undefined
+        ? { durationSeconds: chunk.durationSeconds }
+        : {}),
+    },
+    isError:
+      chunk.exitCode !== undefined ? chunk.exitCode !== 0 : output.isError,
+  };
+}
+
 export function normalizeCodexToolOutputWithContext(
   output: unknown,
   context?: CodexToolCallContext,
@@ -244,8 +331,6 @@ export function normalizeCodexToolOutputWithContext(
   let isError = normalized.isError;
   const exitCode = normalized.exitCode ?? extractExitCodeFromText(content);
   const sessionId = extractSessionIdFromText(content);
-  const backgroundTaskId = extractCodexBackgroundTaskId(content);
-  const interrupted = isCodexInterruptedToolOutput(content);
 
   if (
     context?.toolName === "UpdatePlan" &&
@@ -258,20 +343,12 @@ export function normalizeCodexToolOutputWithContext(
     content = "Plan updated";
     structured = { message: content };
   } else if (context?.toolName === "Grep") {
-    const grepContent = extractCodexShellOutputContent(content);
-    const grepResult = normalizeRipgrepOutput(
-      grepContent,
-      getGrepPattern(context.input),
-    );
-    const isNoMatchesResult = exitCode === 1 && grepResult.numFiles === 0;
-
-    if (!isError || isNoMatchesResult) {
-      isError = false;
-      structured = sessionId
-        ? { ...grepResult, session_id: sessionId }
-        : grepResult;
-      content = grepContent;
-    }
+    ({ content, structured, isError } = presentGrepOutput(
+      { content, structured, isError },
+      context.input,
+      exitCode,
+      sessionId,
+    ));
   } else if (context?.toolName === "Read" && context.readShellInfo) {
     if (!isError) {
       const readContent = extractCodexShellOutputContent(content);
@@ -292,54 +369,17 @@ export function normalizeCodexToolOutputWithContext(
         : writeResult;
     }
   } else if (context?.toolName === "Bash") {
-    let bashContent = extractCodexShellOutputContent(content);
-    let bashExitCode = exitCode;
-    const chunk = parseCodexUnifiedExecChunkOutput(bashContent);
-    if (chunk) {
-      bashContent = chunk.output;
-      if (chunk.exitCode !== undefined) {
-        bashExitCode = chunk.exitCode;
-        isError = chunk.exitCode !== 0;
-      }
-    }
-    // A uniquely matched native execution is stronger evidence than the
-    // outer script's success or anything the script happened to print.
-    if (context.commandExecution) {
-      bashExitCode = context.commandExecution.exitCode;
-      isError =
-        context.commandExecution.status === "failed" ||
-        (bashExitCode !== undefined && bashExitCode !== 0);
-    }
-    structured = createBashToolResult(
-      interrupted ? "" : bashContent,
-      backgroundTaskId,
-      interrupted,
-      // Carry a recoverable exit code so reloaded (function_call_output-only)
-      // Bash results match the live-stream structured result. Equivalence is a
-      // contract — see topics/stream-persisted-render-parity.md.
-      bashExitCode,
-      // Command runtime, from the chunk record or the shell envelope (spec:
-      // topics/provider-output-contract.md § Command execution metadata).
-      chunk?.durationSeconds ?? extractWallTimeSecondsFromText(content),
-    );
+    ({ content, structured, isError } = presentBashOutput(
+      { content, isError },
+      context.commandExecution,
+      exitCode,
+    ));
   } else if (context?.toolName === "WriteStdin") {
-    const chunk = parseCodexUnifiedExecChunkOutput(content);
-    if (chunk) {
-      content = chunk.output;
-      // Raw chunk fields pass through; normalized command metadata and a
-      // stdout alias ride alongside so renderers need no chunk knowledge.
-      structured = {
-        ...chunk.record,
-        stdout: chunk.output,
-        ...(chunk.exitCode !== undefined ? { exitCode: chunk.exitCode } : {}),
-        ...(chunk.durationSeconds !== undefined
-          ? { durationSeconds: chunk.durationSeconds }
-          : {}),
-      };
-      if (chunk.exitCode !== undefined) {
-        isError = chunk.exitCode !== 0;
-      }
-    }
+    ({ content, structured, isError } = presentWriteStdinOutput({
+      content,
+      structured,
+      isError,
+    }));
   } else if (context?.toolName === "Web") {
     const webRun = parseCodexWebRunOutput(content);
     if (webRun) {
@@ -668,6 +708,74 @@ function extractTextOnlyFunctionCallOutput(
   return content;
 }
 
+/** Output delivered as text, which is often one serialized JSON value. */
+function normalizeTextToolOutput(
+  output: string,
+): NormalizedCodexToolOutputWithExitCode {
+  let structured: unknown;
+  let isError = false;
+  let content = output;
+  let exitCode: number | undefined;
+  let mediaCandidates: ToolResultMediaCandidate[] = [];
+
+  try {
+    structured = JSON.parse(output);
+    if (typeof structured === "string") {
+      const sanitized = sanitizeInlineImageData(structured);
+      mediaCandidates = sanitized.candidates;
+      content =
+        typeof sanitized.value === "string" ? sanitized.value : structured;
+      structured = sanitized.value;
+      exitCode = extractExitCodeFromText(content);
+      if (exitCode !== undefined) {
+        isError = exitCode !== 0;
+      }
+    } else if (isRecord(structured)) {
+      const sanitized = sanitizeInlineImageData(structured);
+      mediaCandidates = sanitized.candidates;
+      const record = isRecord(sanitized.value) ? sanitized.value : structured;
+      if (sanitized.changed) {
+        structured = record;
+        content = JSON.stringify(record, null, 2);
+      }
+      exitCode = extractExitCodeFromRecord(record);
+      isError =
+        record.is_error === true ||
+        (exitCode !== undefined && exitCode !== 0) ||
+        hasFailedStatus(record);
+    } else if (Array.isArray(structured)) {
+      const sanitized = sanitizeInlineImageData(structured);
+      mediaCandidates = sanitized.candidates;
+      structured = sanitized.value;
+      const textContent = extractTextOnlyFunctionCallOutput(structured);
+      if (textContent !== undefined) {
+        content = textContent;
+      } else if (sanitized.changed) {
+        content = JSON.stringify(structured, null, 2);
+      }
+    }
+  } catch {
+    structured = undefined;
+    const sanitized = sanitizeInlineImageText(output);
+    mediaCandidates = sanitized.candidates;
+    content = sanitized.value;
+    exitCode = extractExitCodeFromText(content);
+    if (exitCode !== undefined) {
+      isError = exitCode !== 0;
+    } else {
+      isError = /(?:^|\n)\s*(error|fatal|failed):/i.test(content);
+    }
+  }
+
+  return {
+    content,
+    structured,
+    isError,
+    exitCode,
+    ...(mediaCandidates.length > 0 ? { mediaCandidates } : {}),
+  };
+}
+
 function normalizeCodexToolOutput(
   output: unknown,
 ): NormalizedCodexToolOutputWithExitCode {
@@ -690,70 +798,7 @@ function normalizeCodexToolOutput(
     return normalizeCodexToolOutput(codeModeText);
   }
 
-  if (typeof output === "string") {
-    let structured: unknown;
-    let isError = false;
-    let content = output;
-    let exitCode: number | undefined;
-    let mediaCandidates: ToolResultMediaCandidate[] = [];
-
-    try {
-      structured = JSON.parse(output);
-      if (typeof structured === "string") {
-        const sanitized = sanitizeInlineImageData(structured);
-        mediaCandidates = sanitized.candidates;
-        content =
-          typeof sanitized.value === "string" ? sanitized.value : structured;
-        structured = sanitized.value;
-        exitCode = extractExitCodeFromText(content);
-        if (exitCode !== undefined) {
-          isError = exitCode !== 0;
-        }
-      } else if (isRecord(structured)) {
-        const sanitized = sanitizeInlineImageData(structured);
-        mediaCandidates = sanitized.candidates;
-        const record = isRecord(sanitized.value) ? sanitized.value : structured;
-        if (sanitized.changed) {
-          structured = record;
-          content = JSON.stringify(record, null, 2);
-        }
-        exitCode = extractExitCodeFromRecord(record);
-        isError =
-          record.is_error === true ||
-          (exitCode !== undefined && exitCode !== 0) ||
-          hasFailedStatus(record);
-      } else if (Array.isArray(structured)) {
-        const sanitized = sanitizeInlineImageData(structured);
-        mediaCandidates = sanitized.candidates;
-        structured = sanitized.value;
-        const textContent = extractTextOnlyFunctionCallOutput(structured);
-        if (textContent !== undefined) {
-          content = textContent;
-        } else if (sanitized.changed) {
-          content = JSON.stringify(structured, null, 2);
-        }
-      }
-    } catch {
-      structured = undefined;
-      const sanitized = sanitizeInlineImageText(output);
-      mediaCandidates = sanitized.candidates;
-      content = sanitized.value;
-      exitCode = extractExitCodeFromText(content);
-      if (exitCode !== undefined) {
-        isError = exitCode !== 0;
-      } else {
-        isError = /(?:^|\n)\s*(error|fatal|failed):/i.test(content);
-      }
-    }
-
-    return {
-      content,
-      structured,
-      isError,
-      exitCode,
-      ...(mediaCandidates.length > 0 ? { mediaCandidates } : {}),
-    };
-  }
+  if (typeof output === "string") return normalizeTextToolOutput(output);
 
   if (output === null || output === undefined) {
     return { content: "", isError: false };

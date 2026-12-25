@@ -47,13 +47,12 @@ export type CreationLaunchSnapshot = Pick<
   runtimeOwner?: "local" | "host";
 };
 
-/** Rebuild an allowlist rather than serializing runtime/provider option objects. */
-export function snapshotCreationLaunch(
-  input: ModelSettings & {
-    schemaVersion?: number;
-    runtimeOwner?: "local" | "host";
-  },
-): CreationLaunchSnapshot {
+type CreationLaunchInput = ModelSettings & {
+  schemaVersion?: number;
+  runtimeOwner?: "local" | "host";
+};
+
+function assertCreatableLaunch(input: CreationLaunchInput): void {
   if (
     !input ||
     (input.schemaVersion !== undefined && input.schemaVersion !== 1)
@@ -73,12 +72,13 @@ export function snapshotCreationLaunch(
     throw new Error("New session creation cannot contain resume options");
   const routerError = routerIdError(input);
   if (routerError) throw new Error(routerError);
-  const result: CreationLaunchSnapshot = { schemaVersion: 1 };
-  if (input.runtimeOwner !== undefined) {
-    if (input.runtimeOwner !== "local" && input.runtimeOwner !== "host")
-      throw new Error("Invalid saved runtime owner");
-    result.runtimeOwner = input.runtimeOwner;
-  }
+}
+
+/** Text, boolean and numeric options, each checked for its type. */
+function copyScalarOptions(
+  input: CreationLaunchInput,
+  result: CreationLaunchSnapshot,
+): void {
   for (const key of [
     "model",
     "clientName",
@@ -126,6 +126,38 @@ export function snapshotCreationLaunch(
       throw new Error("Invalid saved launch numeric option");
     result[key] = value;
   }
+}
+
+function snapshotPermissions(
+  rules: NonNullable<ModelSettings["permissions"]>,
+): NonNullable<CreationLaunchSnapshot["permissions"]> {
+  if (!rules || typeof rules !== "object" || Array.isArray(rules))
+    throw new Error("Invalid saved permission rules");
+  const permissions: NonNullable<CreationLaunchSnapshot["permissions"]> = {};
+  for (const key of ["allow", "deny"] as const) {
+    if (rules[key] === undefined) continue;
+    if (
+      !Array.isArray(rules[key]) ||
+      !rules[key].every((value) => typeof value === "string")
+    )
+      throw new Error("Invalid saved permission patterns");
+    permissions[key] = [...rules[key]];
+  }
+  return permissions;
+}
+
+/** Rebuild an allowlist rather than serializing runtime/provider option objects. */
+export function snapshotCreationLaunch(
+  input: CreationLaunchInput,
+): CreationLaunchSnapshot {
+  assertCreatableLaunch(input);
+  const result: CreationLaunchSnapshot = { schemaVersion: 1 };
+  if (input.runtimeOwner !== undefined) {
+    if (input.runtimeOwner !== "local" && input.runtimeOwner !== "host")
+      throw new Error("Invalid saved runtime owner");
+    result.runtimeOwner = input.runtimeOwner;
+  }
+  copyScalarOptions(input, result);
   if (input.routerSessionSize !== undefined) {
     if (
       !(["small", "standard", "large"] as const).includes(
@@ -160,20 +192,7 @@ export function snapshotCreationLaunch(
       throw new Error("Invalid saved sandbox level");
     result.sandboxLevel = input.sandboxLevel;
   }
-  if (input.permissions !== undefined) {
-    const rules = input.permissions;
-    if (!rules || typeof rules !== "object" || Array.isArray(rules))
-      throw new Error("Invalid saved permission rules");
-    result.permissions = {};
-    for (const key of ["allow", "deny"] as const) {
-      if (rules[key] === undefined) continue;
-      if (
-        !Array.isArray(rules[key]) ||
-        !rules[key].every((value) => typeof value === "string")
-      )
-        throw new Error("Invalid saved permission patterns");
-      result.permissions[key] = [...rules[key]];
-    }
-  }
+  if (input.permissions !== undefined)
+    result.permissions = snapshotPermissions(input.permissions);
   return result;
 }

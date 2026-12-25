@@ -191,6 +191,40 @@ export function unwrapCodexShellLauncherCommand(command: string): string {
   return normalized;
 }
 
+/**
+ * Command substitution, grouped shell programs, `||` and background jobs
+ * require a real parser.
+ */
+function needsShellParser(
+  char: string | undefined,
+  next: string | undefined,
+): boolean {
+  switch (char) {
+    case "`":
+    case "(":
+    case ")":
+    case "{":
+    case "}":
+      return true;
+    case "$":
+      return next === "(";
+    case "|":
+      return next === "|";
+    case "&":
+      return next !== "&";
+    default:
+      return false;
+  }
+}
+
+function commandSeparatorLength(
+  char: string | undefined,
+  next: string | undefined,
+): number {
+  if (char === "&" && next === "&") return 2;
+  return char === ";" || char === "\n" ? 1 : 0;
+}
+
 function splitTopLevelCommandSequence(command: string): string[] | null {
   const commands: string[] = [];
   let start = 0;
@@ -234,23 +268,9 @@ function splitTopLevelCommandSequence(command: string): string[] | null {
       continue;
     }
 
-    // Command substitution and grouped shell programs require a real parser.
-    if (char === "`" || (char === "$" && next === "(") || char === "(") {
-      return null;
-    }
-    if (char === ")" || char === "{" || char === "}") {
-      return null;
-    }
+    if (needsShellParser(char, next)) return null;
 
-    if (char === "|" && next === "|") {
-      return null;
-    }
-    if (char === "&" && next !== "&") {
-      return null;
-    }
-
-    const separatorLength =
-      char === "&" && next === "&" ? 2 : char === ";" || char === "\n" ? 1 : 0;
+    const separatorLength = commandSeparatorLength(char, next);
     if (separatorLength === 0) continue;
     if (!pushCommand(i)) {
       // Permit formatting newlines immediately after another separator.
@@ -339,6 +359,81 @@ function parseReadShellCommand(command: string): CodexReadShellInfo | null {
   return parsePowerShellGetContentCommand(tokens);
 }
 
+/** A non-negative line count, or null when the text does not start with one. */
+function parseLineCount(text: string | undefined): number | null {
+  const count = text ? Number.parseInt(text, 10) : Number.NaN;
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}
+
+function parseGetContentArguments(
+  tokens: string[],
+): { filePath: string; totalCount?: number } | null {
+  const flagsWithValue = new Set([
+    "-credential",
+    "-delimiter",
+    "-encoding",
+    "-erroraction",
+    "-exclude",
+    "-filter",
+    "-include",
+    "-readcount",
+    "-stream",
+  ]);
+  let filePath = "";
+  let totalCount: number | undefined;
+
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) continue;
+    const normalized = token.toLowerCase();
+
+    if (normalized === "-path" || normalized === "-literalpath") {
+      const next = tokens[i + 1];
+      if (!next || next.startsWith("-")) return null;
+      filePath = next;
+      i += 1;
+      continue;
+    }
+    if (normalized.startsWith("-path:")) {
+      filePath = token.slice("-path:".length);
+      continue;
+    }
+    if (normalized.startsWith("-literalpath:")) {
+      filePath = token.slice("-literalpath:".length);
+      continue;
+    }
+
+    if (normalized === "-totalcount" || normalized === "-head") {
+      const count = parseLineCount(tokens[i + 1]);
+      if (count === null) return null;
+      totalCount = count;
+      i += 1;
+      continue;
+    }
+    if (normalized.startsWith("-totalcount:")) {
+      const count = parseLineCount(token.slice("-totalcount:".length));
+      if (count === null) return null;
+      totalCount = count;
+      continue;
+    }
+    if (normalized.startsWith("-head:")) {
+      const count = parseLineCount(token.slice("-head:".length));
+      if (count === null) return null;
+      totalCount = count;
+      continue;
+    }
+
+    if (flagsWithValue.has(normalized)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("-")) continue;
+    if (!filePath) filePath = token;
+  }
+
+  return { filePath, ...(totalCount !== undefined ? { totalCount } : {}) };
+}
+
 function parsePowerShellGetContentCommand(
   tokens: string[],
 ): CodexReadShellInfo | null {
@@ -361,71 +456,10 @@ function parsePowerShellGetContentCommand(
     }
   }
 
-  const flagsWithValue = new Set([
-    "-credential",
-    "-delimiter",
-    "-encoding",
-    "-erroraction",
-    "-exclude",
-    "-filter",
-    "-include",
-    "-readcount",
-    "-stream",
-  ]);
-  let filePath = "";
-  let totalCount: number | undefined;
-
-  for (let i = 1; i < getContentTokens.length; i++) {
-    const token = getContentTokens[i];
-    if (!token) continue;
-    const normalized = token.toLowerCase();
-
-    if (normalized === "-path" || normalized === "-literalpath") {
-      const next = getContentTokens[i + 1];
-      if (!next || next.startsWith("-")) return null;
-      filePath = next;
-      i += 1;
-      continue;
-    }
-    if (normalized.startsWith("-path:")) {
-      filePath = token.slice("-path:".length);
-      continue;
-    }
-    if (normalized.startsWith("-literalpath:")) {
-      filePath = token.slice("-literalpath:".length);
-      continue;
-    }
-
-    if (normalized === "-totalcount" || normalized === "-head") {
-      const next = getContentTokens[i + 1];
-      const parsed = next ? Number.parseInt(next, 10) : Number.NaN;
-      if (!Number.isFinite(parsed) || parsed < 0) return null;
-      totalCount = parsed;
-      i += 1;
-      continue;
-    }
-    if (normalized.startsWith("-totalcount:")) {
-      const parsed = Number.parseInt(token.slice("-totalcount:".length), 10);
-      if (!Number.isFinite(parsed) || parsed < 0) return null;
-      totalCount = parsed;
-      continue;
-    }
-    if (normalized.startsWith("-head:")) {
-      const parsed = Number.parseInt(token.slice("-head:".length), 10);
-      if (!Number.isFinite(parsed) || parsed < 0) return null;
-      totalCount = parsed;
-      continue;
-    }
-
-    if (flagsWithValue.has(normalized)) {
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("-")) continue;
-    if (!filePath) filePath = token;
-  }
-
-  filePath = stripOuterQuotes(filePath);
+  const args = parseGetContentArguments(getContentTokens);
+  if (!args) return null;
+  const { totalCount } = args;
+  const filePath = stripOuterQuotes(args.filePath);
   if (!filePath || filePath.startsWith("-")) return null;
 
   if (selectWindow) {
@@ -465,9 +499,8 @@ function parseSelectObjectWindow(
     const normalized = token.toLowerCase();
 
     if (normalized === "-skip" || normalized === "-first") {
-      const next = tokens[i + 1];
-      const parsed = next ? Number.parseInt(next, 10) : Number.NaN;
-      if (!Number.isFinite(parsed) || parsed < 0) return null;
+      const parsed = parseLineCount(tokens[i + 1]);
+      if (parsed === null) return null;
       if (normalized === "-skip") skip = parsed;
       else first = parsed;
       i += 1;
@@ -478,8 +511,8 @@ function parseSelectObjectWindow(
       const prefixLength = normalized.startsWith("-skip:")
         ? "-skip:".length
         : "-first:".length;
-      const parsed = Number.parseInt(token.slice(prefixLength), 10);
-      if (!Number.isFinite(parsed) || parsed < 0) return null;
+      const parsed = parseLineCount(token.slice(prefixLength));
+      if (parsed === null) return null;
       if (normalized.startsWith("-skip:")) skip = parsed;
       else first = parsed;
       continue;
