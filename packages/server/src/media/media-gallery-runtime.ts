@@ -34,7 +34,6 @@ import {
 } from "../sessions/codex-rollout-lineage.js";
 import { readFirstLine } from "../utils/jsonl.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
-import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
   MediaIndexService,
@@ -44,7 +43,10 @@ import {
 } from "./MediaIndexService.js";
 import { MediaIndexStore } from "./MediaIndexStore.js";
 import type { MediaThumbnailService } from "./MediaThumbnailService.js";
-import type { ToolResultMediaStore } from "./ToolResultMediaStore.js";
+import type {
+  GalleryProcess,
+  ToolResultMediaStore,
+} from "./ToolResultMediaStore.js";
 import { detectFfmpeg, extractVideoFramePng } from "./ffmpeg-thumbnail.js";
 import { Hono } from "hono";
 
@@ -148,7 +150,7 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
       ? DEFAULT_MEDIA_GALLERY_SETTINGS
       : normalizeMediaGallerySettings(raw);
   };
-  const processSession = (process: Process): MediaCatalogRow => ({
+  const processSession = (process: GalleryProcess): MediaCatalogRow => ({
     sessionId: process.sessionId,
     projectId: process.projectId,
     provider: process.provider,

@@ -1,7 +1,11 @@
-import type { Process } from "./Process.js";
+/** The live process input is prepared for, told apart by object identity. */
+interface InputProcess {
+  readonly id: string;
+  readonly sessionId: string;
+}
 
 /** Inputs being prepared for each process, before any queue can show them. */
-const preparations = new WeakMap<Process, number>();
+const preparations = new WeakMap<InputProcess, number>();
 
 /**
  * Hold a process against idle teardown while input for it is prepared.
@@ -9,7 +13,7 @@ const preparations = new WeakMap<Process, number>();
  * change, and until it ends the process still reports idle with empty queues.
  */
 export async function whilePreparingInput<T>(
-  process: Process | undefined,
+  process: InputProcess | undefined,
   prepare: () => T | Promise<T>,
 ): Promise<T> {
   if (!process) return prepare();
@@ -21,11 +25,11 @@ export async function whilePreparingInput<T>(
   }
 }
 
-export function isPreparingInput(process: Process): boolean {
+export function isPreparingInput(process: InputProcess): boolean {
   return (preparations.get(process) ?? 0) > 0;
 }
 
 /** Whether input besides the caller's own is being prepared. */
-export function hasOtherInputPreparation(process: Process): boolean {
+export function hasOtherInputPreparation(process: InputProcess): boolean {
   return (preparations.get(process) ?? 0) > 1;
 }

@@ -1,4 +1,3 @@
-import type { Process } from "../supervisor/Process.js";
 import type {
   ProviderName,
   ToolResultMedia,
@@ -11,8 +10,12 @@ import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import type { ProcessEvent } from "../supervisor/types.js";
 import type { ToolResultMediaCandidate } from "./inlineImageData.js";
-import { ToolResultMediaMessageMaterializer } from "./ToolResultMediaMessageMaterializer.js";
+import {
+  type ToolResultMediaContext,
+  ToolResultMediaMessageMaterializer,
+} from "./ToolResultMediaMessageMaterializer.js";
 import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const STORE_VERSION = 1;
@@ -56,13 +59,6 @@ interface ToolResultMediaCatalogEntry {
   contentHash: string;
 }
 
-export interface ToolResultMediaContext {
-  provider: ProviderName;
-  projectId: UrlProjectId;
-  projectPath: string;
-  getSessionId: () => string;
-}
-
 export interface ToolResultMediaFile {
   path?: string;
   bytes?: Buffer;
@@ -89,6 +85,14 @@ export interface ToolResultMediaProviderSourceContext {
   provider: ProviderName;
   projectPath: string;
   sessionId: string;
+}
+
+/** A live session process whose messages the gallery indexes. */
+export interface GalleryProcess {
+  readonly sessionId: string;
+  readonly projectId: UrlProjectId;
+  readonly provider: ProviderName;
+  subscribe(listener: (event: ProcessEvent) => void): () => void;
 }
 
 export class ToolResultMediaStore {
@@ -127,7 +131,7 @@ export class ToolResultMediaStore {
       options.transientMediaTtlMs ?? DEFAULT_TRANSIENT_MEDIA_TTL_MS;
   }
 
-  private galleryObserver?: (process: Process, message: unknown) => void;
+  private galleryObserver?: (process: GalleryProcess, message: unknown) => void;
 
   setGalleryObserver(observer: typeof this.galleryObserver): void {
     this.galleryObserver = observer;
@@ -142,7 +146,7 @@ export class ToolResultMediaStore {
     this.unregisterTransientSweep = null;
   }
 
-  observeGalleryProcess(process: Process): void {
+  observeGalleryProcess(process: GalleryProcess): void {
     if (!this.galleryObserver) return;
     process.subscribe((event) => {
       if (event.type === "message")

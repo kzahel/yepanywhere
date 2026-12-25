@@ -38,7 +38,10 @@ import { createPeerReceiver, PEER_SRP_CONTEXT } from "./http.js";
 import { PeerChannelBudget, PEER_WIRE_BYTES } from "./srp-protocol.js";
 import { PeerSrpRuntime } from "./srp-server.js";
 import { SrpPeerTransport } from "./srp-client.js";
-import { DelegatedPeerAccess } from "../identity-service/peers.js";
+import {
+  DelegatedPeerAccess,
+  type PeerIdentityService,
+} from "../identity-service/peers.js";
 
 /** Composition around the pure API: no provider registry, scanner or HTTP listener. */
 export class PeerAccessManager {
@@ -59,17 +62,8 @@ export class PeerAccessManager {
   private faulted = false;
   private preflights = 0;
   private policyChanges = 0;
-  private identityService?: {
-    authority: NonNullable<
-      Parameters<typeof createPeerReceiver>[2]
-    >["identityServiceAuthority"];
-    transport(
-      peer: Extract<StoredOutgoingPeer, { origin: "fleet" }>,
-    ): NonNullable<ConstructorParameters<typeof SrpPeerTransport>[3]>;
-  };
-  setIdentityService(
-    identityService: NonNullable<PeerAccessManager["identityService"]>,
-  ) {
+  private identityService?: PeerIdentityService;
+  setIdentityService(identityService: PeerIdentityService) {
     this.identityService = identityService;
   }
   protectedTransport(peer: StoredOutgoingPeer) {

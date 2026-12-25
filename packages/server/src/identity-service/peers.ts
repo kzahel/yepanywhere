@@ -8,15 +8,16 @@ import type {
   PeerRequestAuthority,
 } from "../peer-api/directory.js";
 import { hashPeerToken } from "../peer-api/directory.js";
-import type { PeerAccessManager } from "../peer-api/manager.js";
 import {
   invitationSchema,
   peerGrantOperations,
   grantsServerAccountExecution,
   peerRouteSchema,
   type StoredIncomingPeer,
+  type PeerAccessStore,
   type StoredOutgoingPeer,
 } from "../peer-api/state.js";
+import type { PeerTransport } from "../peer-api/transport.js";
 import { accessSchema } from "../core-api/contracts.js";
 import {
   IdentityServiceClient,
@@ -80,6 +81,31 @@ const unavailable = (error: unknown): never => {
   );
 };
 
+/** Identity Service credentials for fleet peers, installed into their owner. */
+export interface PeerIdentityService {
+  authority(
+    grant: IncomingPeerGrant,
+    token: string,
+    signal: AbortSignal,
+  ): Promise<PeerRequestAuthority>;
+  transport(peer: Extract<StoredOutgoingPeer, { origin: "fleet" }>): {
+    token(signal: AbortSignal): Promise<{ token: string; expiresAt: number }>;
+    assertActive(): void;
+  };
+}
+
+/** The peer access owner that delegated access reads and updates. */
+export interface DelegatedPeerHost {
+  readonly serverId: string;
+  readonly store: PeerAccessStore;
+  setIdentityService(identityService: PeerIdentityService): void;
+  protectedTransport(peer: StoredOutgoingPeer): PeerTransport;
+  validateProjects(
+    projectIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<void>;
+}
+
 /** Owner-only enrollment orchestration. Agent workflows remain the existing v0. */
 export class DelegatedPeerAccess {
   private http?: IdentityServiceClient;
@@ -102,7 +128,7 @@ export class DelegatedPeerAccess {
   >();
   private oidcStarts = 0;
   constructor(
-    readonly manager: PeerAccessManager,
+    readonly manager: DelegatedPeerHost,
     private readonly options: {
       allowInsecureLoopback?: boolean;
       fetch?: typeof fetch;

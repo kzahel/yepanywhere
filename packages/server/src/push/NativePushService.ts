@@ -1,6 +1,5 @@
 import type { NativePushVersionInfo } from "@yep-anywhere/shared";
 import { createHash } from "node:crypto";
-import type { SecurityClientService } from "../services/SecurityClientService.js";
 import type { StoredNativePushSubscription } from "../services/securityClientState.js";
 import type { PushPayload, SendResult } from "./types.js";
 
@@ -19,13 +18,35 @@ export function normalizeNativePushBroker(value: string): string {
   return url.origin;
 }
 
+/** The client registry's record of which devices enrolled for native push. */
+export interface NativePushEnrollments {
+  nativePushDestinations(
+    brokerUrl: string,
+  ): { clientId: string; subscription: StoredNativePushSubscription }[];
+  isCurrentNativePush(
+    clientId: string,
+    subscription: StoredNativePushSubscription,
+  ): boolean;
+  rememberNativePushDestination(
+    clientId: string,
+    subscription: StoredNativePushSubscription,
+    sessionId: string,
+    projectId: string,
+  ): Promise<void>;
+  recordNativePushResult(
+    clientId: string,
+    subscription: StoredNativePushSubscription,
+    result: { success: boolean; invalid: boolean; test: boolean },
+  ): Promise<void>;
+}
+
 /** Optional delivery adapter; no provider credentials, retry timers or durable queue. */
 export class NativePushService {
   readonly brokerUrl: string;
   private readonly active = new Set<string>();
   private readonly lifetime = new AbortController();
   constructor(
-    private readonly clients: SecurityClientService,
+    private readonly clients: NativePushEnrollments,
     brokerUrl = process.env.YEP_NATIVE_PUSH_BROKER_URL ??
       "https://push.yepanywhere.com",
     private readonly fetcher: typeof fetch = fetch,

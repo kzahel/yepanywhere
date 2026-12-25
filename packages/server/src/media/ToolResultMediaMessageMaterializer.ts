@@ -1,14 +1,33 @@
-import type { ToolResultMedia } from "@yep-anywhere/shared";
 import type {
-  ToolResultMediaContext,
-  ToolResultMediaStore,
-} from "./ToolResultMediaStore.js";
+  ProviderName,
+  ToolResultMedia,
+  UrlProjectId,
+} from "@yep-anywhere/shared";
 import {
   TOOL_RESULT_MEDIA_CANDIDATES,
   type ToolResultMediaCandidate,
   type ToolResultMediaCandidateCarrier,
   sanitizeInlineImageData,
 } from "./inlineImageData.js";
+
+export interface ToolResultMediaContext {
+  provider: ProviderName;
+  projectId: UrlProjectId;
+  projectPath: string;
+  getSessionId: () => string;
+}
+
+/** Where a materializer files the media it finds in tool results. */
+export interface ToolResultMediaSink {
+  shouldPreserveLiveMedia(): boolean;
+  capture(
+    candidate: ToolResultMediaCandidate,
+    context: ToolResultMediaContext,
+    toolCallId: string,
+    mediaIndex: number,
+    options: { preserve: boolean },
+  ): Promise<ToolResultMedia>;
+}
 
 interface ToolUseContext {
   name: string;
@@ -25,7 +44,7 @@ export class ToolResultMediaMessageMaterializer {
   private readonly toolUses = new Map<string, ToolUseContext>();
 
   constructor(
-    private readonly store: ToolResultMediaStore,
+    private readonly store: ToolResultMediaSink,
     private readonly context: ToolResultMediaContext,
     private readonly live: boolean,
   ) {}

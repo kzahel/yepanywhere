@@ -1,15 +1,19 @@
 import {
   HELPER_SIDE_MODEL_CHEAPEST,
   HELPER_SIDE_MODEL_SAME_AS_MAIN,
+  type ProviderName,
   parseGatewayModelId,
   qualifiedGatewayModelId,
 } from "@yep-anywhere/shared";
-import type { Process } from "./Process.js";
 
-type SessionModel = Pick<
-  Process,
-  "provider" | "requestedModel" | "model" | "resolvedModel" | "gatewayServiceId"
->;
+/** What a live session's process was asked to run and what it resolved to. */
+interface SessionModel {
+  readonly provider: ProviderName;
+  readonly requestedModel: string | undefined;
+  readonly model: string | undefined;
+  readonly resolvedModel: string | undefined;
+  readonly gatewayServiceId: string | undefined;
+}
 
 export function codexOSSModelSelection(
   session: SessionModel,

@@ -8,12 +8,17 @@ import {
 import type { Hono } from "hono";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { creationStatusForSession } from "../sessions/session-creation-view.js";
-import type { SessionsDeps } from "./sessions.js";
+import type { SessionMetadataService } from "../metadata/index.js";
+import type { ProjectScanner } from "../projects/scanner.js";
+import type { SessionReaderFactory } from "../sessions/types.js";
 
-type NativeSessionRoutesDeps = Pick<
-  SessionsDeps,
-  "sessionMetadataService" | "signal" | "scanner" | "readerFactory"
->;
+/** The `SessionsDeps` fields the native-session routes use. */
+interface NativeSessionRoutesDeps {
+  sessionMetadataService?: SessionMetadataService;
+  signal?: AbortSignal;
+  scanner: ProjectScanner;
+  readerFactory: SessionReaderFactory;
+}
 
 /** Routes that map between YA sessions and their provider-native sources. */
 export function registerNativeSessionRoutes(

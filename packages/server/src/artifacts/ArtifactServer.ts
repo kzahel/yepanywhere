@@ -45,7 +45,6 @@ import {
 } from "./vhosts.js";
 import { VhostAccess } from "./VhostAccess.js";
 import { VhostOauth } from "./VhostOauth.js";
-import type { ProjectAppDelivery } from "./ProjectAppDelivery.js";
 import { hostnameFromHostHeader } from "./vhosts.js";
 
 const MAX_GRANTS = 256;
@@ -118,6 +117,24 @@ interface SessionApp {
  */
 export type SessionAppUpstream = (sessionId: string) => Promise<string | null>;
 
+/** The project-app origin this listener hands matching requests to. */
+export interface ProjectAppDispatcher {
+  readonly ready: Promise<void>;
+  validateConfig(config: ArtifactConfig): Promise<void>;
+  /** A request under an app's bearer path. */
+  dispatchPath(
+    request: Request,
+    token: string,
+    proxy?: typeof proxyLoopbackVhost,
+  ): Promise<Response>;
+  /** A request on a host registered through `registerProjectHosts`. */
+  dispatchHost(
+    request: Request,
+    clientAddress?: string,
+    proxy?: typeof proxyLoopbackVhost,
+  ): Promise<Response>;
+}
+
 const MAX_SESSION_APPS = 256;
 
 export class ArtifactServer {
@@ -134,7 +151,7 @@ export class ArtifactServer {
    */
   private readonly mintedSessionAppHosts = new Set<string>();
   private sessionAppUpstream: SessionAppUpstream = async () => null;
-  private projectAppDelivery?: ProjectAppDelivery;
+  private projectAppDelivery?: ProjectAppDispatcher;
   private fileSiteAdmitted: (site: ArtifactVhostSite) => boolean = (site) =>
     !site.ownerUsername;
   /** One host per served project. */
@@ -409,7 +426,7 @@ export class ArtifactServer {
     this.sessionAppUpstream = resolve;
   }
 
-  setProjectAppDelivery(delivery: ProjectAppDelivery): void {
+  setProjectAppDelivery(delivery: ProjectAppDispatcher): void {
     this.projectAppDelivery = delivery;
   }
 
