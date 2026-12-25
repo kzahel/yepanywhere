@@ -123,6 +123,9 @@ export function parseSessionNavigationState(
           asyncQuestion: {
             messageId: value.asyncQuestion.messageId,
             index: value.asyncQuestion.index,
+            ...(typeof value.asyncQuestion.askFingerprint === "string"
+              ? { askFingerprint: value.asyncQuestion.askFingerprint }
+              : {}),
             ...(typeof value.asyncQuestion.title === "string"
               ? { title: value.asyncQuestion.title }
               : {}),

@@ -26,7 +26,11 @@ interface AskingMessage {
   id: string;
   timestamp?: string;
   /** No mode for a harness's own asynchronous question. */
-  questions: ReadonlyArray<{ title: string; mode?: YaAskMode }>;
+  questions: ReadonlyArray<{
+    title: string;
+    mode?: YaAskMode;
+    askFingerprint?: string;
+  }>;
   /** Formal `[YA-DONE]` completion blocks in this message, in order. */
   done?: readonly YaDoneBlock[];
 }
@@ -78,7 +82,7 @@ export class OpenQuestionScan {
       };
     }
     for (let index = questions.length - 1; index >= 0; index--) {
-      const { title, mode } = questions[index]!;
+      const { title, mode, askFingerprint } = questions[index]!;
       if (this.replies.delete(quoteReplyKey(title))) continue;
       if (mode === "blocking" && this.age > 0) continue;
       this.questions.push({
@@ -88,6 +92,7 @@ export class OpenQuestionScan {
         age: this.age,
         ...(askedAt ? { askedAt } : {}),
         ...(mode ? { mode } : {}),
+        ...(askFingerprint ? { askFingerprint } : {}),
       });
       if (this.questions.length === MAX_QUESTIONS) {
         this.full = true;

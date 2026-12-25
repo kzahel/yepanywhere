@@ -646,11 +646,12 @@ export const RenderItemComponent = memo(function RenderItemComponent({
           <AsyncQuestionMessage
             renderId={item.id}
             text={item.text}
+            askProseHtml={item.askProseHtml}
             projectPathLinks={item.projectPathLinks}
             fallback={(text, html) => (
               <TextBlock
                 text={text}
-                isStreaming={html === undefined && item.isStreaming}
+                isStreaming={item.isStreaming}
                 abortedMidStream={item.abortedMidStream}
                 isProgressSummary={item.isProgressSummary}
                 augmentHtml={html ?? item.augmentHtml}

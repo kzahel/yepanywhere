@@ -22,6 +22,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps Markdown on both sides of a question and the full text for cardless readers", async () => {
+  const text =
+    "An *important* detail.\n\n[YA-ASK mode=async]\nQ: Continue?\n[/YA-ASK]\n\n**After**";
+  for (const content of [text, [{ type: "text" as const, text }]]) {
+    const row: Message = {
+      uuid: "ask",
+      type: "assistant",
+      message: { role: "assistant", content },
+    };
+    await augmentTextBlocks([row]);
+    const item = compileTranscriptProjection([row])[0];
+    expect(item).toMatchObject({
+      type: "text",
+      text,
+      augmentHtml: expect.stringContaining("YA-ASK"),
+      askProseHtml: await renderMarkdownToHtml(
+        "An *important* detail.\n\n\n**After**",
+      ),
+    });
+  }
+});
+
 describe("relative file links in messages", () => {
   const render = async (
     text: string,

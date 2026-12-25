@@ -8,6 +8,10 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isClaudeNarrationBlock } from "@yep-anywhere/shared/transcript/narration";
+import {
+  YA_ASK_MARKER,
+  proseWithoutYaAsks,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import {
   type AugmentGenerator,
@@ -414,6 +418,17 @@ export async function augmentTextBlocks(
     // Only process assistant messages
     if (msg.type !== "assistant") return;
 
+    // Keep the full augment for readers without answer cards (including
+    // public shares). Card readers need the same Markdown pipeline and links.
+    async function renderProse(target: object, text: string) {
+      if (!text.includes(YA_ASK_MARKER)) return;
+      const prose = proseWithoutYaAsks(text);
+      if (!prose || prose === text) return;
+      Object.assign(target, {
+        _askProseHtml: await renderMarkdownToHtml(prose, safeMarkdownOptions),
+      });
+    }
+
     // Get content from nested message object (SDK structure) or top-level
     const content = msg.message?.content ?? msg.content;
     if (typeof content === "string") {
@@ -424,6 +439,7 @@ export async function augmentTextBlocks(
         if (msg.message && typeof msg.message === "object") {
           (msg.message as { _html?: string })._html = html;
         }
+        await renderProse(msg, content);
       } catch {
         // Ignore errors during augmentation
       }
@@ -453,6 +469,7 @@ export async function augmentTextBlocks(
             safeMarkdownOptions,
           );
           (block as { _html?: string })._html = html;
+          if (block.type === "text") await renderProse(block, textToRender);
         } catch {
           // Ignore errors during augmentation
         }

@@ -24,6 +24,20 @@ export interface YaAskBlock {
 export const YA_ASK_MARKER = "[YA-ASK";
 export const QUESTION_PREVIEW_TITLE_LIMIT = 320;
 
+/** Bounded comparison hint for logs whose steps and live rows differ.
+ * Include the full title and choices without copying them into the sidebar. */
+export function askFingerprint(ask: {
+  title: string;
+  mode: YaAskMode;
+  options: readonly string[];
+}): string {
+  const value = JSON.stringify([ask.mode, ask.title, ask.options]);
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++)
+    hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+  return (hash >>> 0).toString(16);
+}
+
 const OPEN = /^ {0,3}\[YA-ASK[ \t]+mode=(blocking|async)[ \t]*\][ \t]*$/;
 const CLOSE = /^ {0,3}\[\/YA-ASK\][ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;

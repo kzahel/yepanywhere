@@ -127,7 +127,7 @@ const lines = (records: readonly object[]) =>
 
 it.each(Object.entries(providers))(
   "keeps what %s asks in its text until the user answers",
-  async (_name, provider) => {
+  async (name, provider) => {
     const path = provider.path(root);
     await mkdir(dirname(path), { recursive: true });
     await mkdir(join(root, "conversations"), { recursive: true });
@@ -151,6 +151,9 @@ it.each(Object.entries(providers))(
           messageId: provider.messageId(1),
           index: 0,
           title: "Rename it?",
+          ...(name === "antigravity"
+            ? { askFingerprint: expect.any(String) }
+            : {}),
           mode: "async",
           age: 0,
           askedAt: at,
@@ -159,6 +162,9 @@ it.each(Object.entries(providers))(
           messageId: provider.messageId(2),
           index: 0,
           title: "Drop the column?",
+          ...(name === "antigravity"
+            ? { askFingerprint: expect.any(String) }
+            : {}),
           mode: "blocking",
           age: 0,
           askedAt: at,

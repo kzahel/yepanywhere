@@ -235,11 +235,13 @@ function InlineQuestion({
 export function AsyncQuestionMessage({
   renderId,
   text,
+  askProseHtml,
   projectPathLinks,
   fallback,
 }: {
   renderId: string;
   text: string;
+  askProseHtml?: string;
   projectPathLinks?: readonly ProjectPathLinkTarget[];
   fallback: (text: string, html?: string) => ReactNode;
 }) {
@@ -253,12 +255,14 @@ export function AsyncQuestionMessage({
     if (!body) return;
     return {
       body,
-      html: renderFixedFontRichContent(body, {
-        diffAware: false,
-        linkifyUrls: true,
-      }).html,
+      html:
+        askProseHtml ??
+        renderFixedFontRichContent(body, {
+          diffAware: false,
+          linkifyUrls: true,
+        }).html,
     };
-  }, [embedded, text]);
+  }, [embedded, text, askProseHtml]);
   if (!questions.length) return fallback(text);
   return (
     <>

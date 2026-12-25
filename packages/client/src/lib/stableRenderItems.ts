@@ -124,6 +124,7 @@ export function canReuseRenderItem(
         previous.abortedMidStream === next.abortedMidStream &&
         previous.isProgressSummary === next.isProgressSummary &&
         previous.augmentHtml === next.augmentHtml &&
+        previous.askProseHtml === next.askProseHtml &&
         sameProjectPathLinks(previous.projectPathLinks, next.projectPathLinks)
       );
 

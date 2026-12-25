@@ -11,6 +11,7 @@ import {
 import { contentBlocksText } from "@yep-anywhere/shared/transcript/slashCommandBodies";
 import {
   parseYaAskBlocks,
+  askFingerprint,
   QUESTION_PREVIEW_TITLE_LIMIT,
   type YaAskBlock,
   type YaAskMode,
@@ -28,6 +29,7 @@ export interface AsyncQuestion {
   mode: YaAskMode;
   /** One of the `[YA-ASK]` blocks in a message that says more than it. */
   embedded?: true;
+  askFingerprint?: string;
   age: number;
   /** When the question's message was recorded, when known. */
   askedAtMs?: number;
@@ -41,14 +43,14 @@ export interface AsyncQuestion {
 
 export type QuestionTarget = Pick<
   AsyncQuestion,
-  "messageId" | "index" | "askedAtMs"
+  "messageId" | "index" | "askedAtMs" | "askFingerprint"
 > & {
   title?: string;
 };
 
 /** Antigravity's log names a planner step at creation. Its live transcript
- * names the turn and chunk at delivery. Match only a unique delivery of
- * that question in the same conversation, allowing for generation time. */
+ * timestamps the first chunk of a row that can span multiple planner steps.
+ * Indexes are local to those different containers. */
 export function findQuestionTarget(
   questions: readonly AsyncQuestion[],
   target: QuestionTarget,
@@ -56,20 +58,21 @@ export function findQuestionTarget(
   const exact = questions.find(
     (q) => q.messageId === target.messageId && q.index === target.index,
   );
-  const { title, askedAtMs, index } = target;
+  const { title, askedAtMs } = target;
   if (exact || !title || askedAtMs === undefined) return exact;
   const conversation = /^([^:]+):step-\d+:text$/.exec(target.messageId)?.[1];
   if (!conversation) return;
   const matches = questions.filter(
     (q) =>
       q.embedded &&
-      q.index === index &&
       q.messageId.startsWith(conversation + ":") &&
       /^[^:]+:[^:]+:\d+$/.test(q.messageId) &&
       q.askedAtMs !== undefined &&
-      q.askedAtMs >= askedAtMs &&
-      q.askedAtMs - askedAtMs <= 120_000 &&
-      q.title.slice(0, QUESTION_PREVIEW_TITLE_LIMIT) === title,
+      Math.abs(q.askedAtMs - askedAtMs) <= 120_000 &&
+      q.title.slice(0, QUESTION_PREVIEW_TITLE_LIMIT) === title &&
+      (target.askFingerprint
+        ? askFingerprint(q) === target.askFingerprint
+        : q.index === target.index),
   );
   return matches.length === 1 ? matches[0] : undefined;
 }

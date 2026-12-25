@@ -1,5 +1,6 @@
 import {
   parseYaAskBlocks,
+  askFingerprint,
   YA_ASK_MARKER,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import {
@@ -50,7 +51,10 @@ const previews = createTailPointQuery<QuestionSummary>({
         scan.message({
           id: antigravityStepMessageId(conversationId, record.step, "text"),
           timestamp: record.createdAt,
-          questions: parseYaAskBlocks(record.content),
+          questions: parseYaAskBlocks(record.content).map((ask) => ({
+            ...ask,
+            askFingerprint: askFingerprint(ask),
+          })),
           done: parseYaDoneBlocks(record.content),
         });
     }

@@ -802,7 +802,14 @@ function projectAssistantText(
     sourceMessages: [msg],
     isSubagent: msg.isSubagent,
     augmentHtml: augmentHtmlFor(msg, msgId, augments),
+    ...askProseAugment(msg),
   };
+}
+
+function askProseAugment(source: Message | ContentBlock) {
+  return "_askProseHtml" in source && typeof source._askProseHtml === "string"
+    ? { askProseHtml: source._askProseHtml }
+    : {};
 }
 
 /** Prefer inline _html from the server, fall back to markdownAugments (SSE path). */
@@ -916,6 +923,7 @@ function projectTextBlock(
     // Only show streaming cursor on the last text block
     isStreaming: msg._isStreaming && index === textEnds.streaming,
     augmentHtml: augmentHtmlFor(block, msgId, augments),
+    ...askProseAugment(block),
     ...(index === textEnds.aborted ? { abortedMidStream: true } : {}),
   };
 }

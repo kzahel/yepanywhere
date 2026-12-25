@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
-import { proseWithoutYaAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import {
+  askFingerprint,
+  parseYaAskBlocks,
+  proseWithoutYaAsks,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { buildSessionDetailRenderItems } from "./sessionDetail/renderItems";
 import { parseSessionNavigationState } from "./sessionNavigationState";
 import {
@@ -25,6 +29,7 @@ describe("async question reminders", () => {
           index: 0,
           title,
           askedAtMs,
+          askFingerprint: askFingerprint(parseYaAskBlocks(content)[0]!),
         },
       }).asyncQuestion!;
       const project = (body: string) =>
@@ -41,6 +46,15 @@ describe("async question reminders", () => {
         );
       expect(project(content.slice(0, -1))).toHaveLength(0);
       const questions = project(content);
+      const merged = project(
+        content.replace(title, "First pass?") + "\n" + content,
+      );
+      expect(
+        findQuestionTarget(merged, { ...target, askedAtMs: askedAtMs + 12000 }),
+      ).toMatchObject({ index: 1, title });
+      expect(
+        findQuestionTarget(project(content.replace("Phone", "Tablet")), target),
+      ).toBeUndefined();
       expect(findQuestionTarget(questions, target)).toMatchObject({
         mode,
         renderId: "agy:turn-1:8",

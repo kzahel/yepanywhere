@@ -58,6 +58,8 @@ export interface TextItem extends RenderItemBase {
   isProgressSummary?: boolean;
   /** Pre-rendered HTML from server (for completed messages) */
   augmentHtml?: string;
+  /** Markdown surrounding the questions, for readers that render answer cards. */
+  askProseHtml?: string;
   /** Prefix-causal basename targets noticed by the browser replay. */
   projectPathLinks?: ProjectPathLinkTarget[];
 }

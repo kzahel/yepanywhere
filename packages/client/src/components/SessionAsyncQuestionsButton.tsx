@@ -199,6 +199,7 @@ function QuestionButton({
                 index: question.index,
                 title: question.title,
                 askedAtMs: question.askedAtMs,
+                askFingerprint: question.askFingerprint,
               },
             },
           },
