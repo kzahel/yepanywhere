@@ -567,6 +567,9 @@ async function liveSessionResponse(
     ...(query.trimmedView ? { view: query.trimmedView } : {}),
     messages,
     transcriptSnapshotUpdatedAt,
+    ...(query.publicShare && query.afterMessageId
+      ? { publicShareReplace: true }
+      : {}),
     ownership,
     ...read.liveState,
     ...shareCapture,
@@ -817,6 +820,9 @@ async function durableSessionResponse(
       ? { transcriptComplete: false }
       : {}),
     transcriptSnapshotUpdatedAt: loadedSession.transcriptSnapshotUpdatedAt,
+    ...(query.publicShare && afterMessageId
+      ? { publicShareReplace: !(anchorFound ?? durable.incrementalAnchorFound) }
+      : {}),
     ownership,
     ...read.liveState,
     ...shareCapture,

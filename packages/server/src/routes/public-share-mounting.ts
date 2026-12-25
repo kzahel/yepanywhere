@@ -1,5 +1,9 @@
 import type { HttpBindings } from "@hono/node-server";
-import type { AppSession, UrlProjectId } from "@yep-anywhere/shared";
+import type {
+  AppSession,
+  PublicShareSession,
+  UrlProjectId,
+} from "@yep-anywhere/shared";
 import type { Hono } from "hono";
 import { join } from "node:path";
 import { WS_INTERNAL_AUTHENTICATED } from "../middleware/internal-auth.js";
@@ -15,6 +19,7 @@ import {
 } from "../services/PublicShareService.js";
 import type { RelayClientService } from "../services/RelayClientService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import type { PaginationInfo } from "../sessions/pagination.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import { createFilesRoutes } from "./files.js";
 import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
@@ -63,7 +68,8 @@ export function mountPublicShareRoutes(
   if (options.publicShareService) {
     type PublicShareSessionDetailEnvelope = {
       messages?: AppSession["messages"];
-      pagination?: unknown;
+      pagination?: PaginationInfo;
+      publicShareReplace?: boolean;
       publicShareCapture?: { completedMessageCount?: unknown };
       session?: AppSession;
       transcriptComplete?: unknown;
@@ -72,7 +78,7 @@ export function mountPublicShareRoutes(
     const parsePublicShareSessionDetail = (
       body: PublicShareSessionDetailEnvelope,
       requireCompleteHistory: boolean,
-    ): AppSession | null => {
+    ): PublicShareSession | null => {
       if (!body.session || typeof body.session !== "object") return null;
       if (requireCompleteHistory) {
         const completedMessageCount =
@@ -102,8 +108,17 @@ export function mountPublicShareRoutes(
           messages: body.messages.slice(0, completedMessageCount as number),
         };
       }
+      const page = body.pagination;
+      const history = {
+        ...(page?.hasOlderMessages && page.truncatedBeforeMessageId
+          ? { olderCursor: page.truncatedBeforeMessageId }
+          : {}),
+        ...(page ? { total: page.totalMessageCount } : {}),
+        ...(body.publicShareReplace ? { replace: true } : {}),
+      };
       return {
         ...body.session,
+        history,
         messages: Array.isArray(body.session.messages)
           ? body.session.messages
           : (body.messages ?? []),
@@ -115,12 +130,16 @@ export function mountPublicShareRoutes(
       sessionId: string,
       options: {
         afterMessageId?: string;
+        beforeMessageId?: string;
         requireCompleteHistory?: boolean;
       } = {},
     ): Promise<AppSession | null> => {
       const searchParams = new URLSearchParams({ publicShare: "1" });
       if (options.afterMessageId) {
         searchParams.set("afterMessageId", options.afterMessageId);
+      }
+      if (options.beforeMessageId) {
+        searchParams.set("beforeMessageId", options.beforeMessageId);
       }
       if (options.requireCompleteHistory) {
         searchParams.set("fullHistory", "1");
@@ -163,7 +182,7 @@ export function mountPublicShareRoutes(
     const loadPublicShareSession = (
       projectId: UrlProjectId,
       sessionId: string,
-      options?: { afterMessageId?: string },
+      options?: { afterMessageId?: string; beforeMessageId?: string },
     ): Promise<AppSession | null> =>
       fetchPublicShareSession(projectId, sessionId, options);
 

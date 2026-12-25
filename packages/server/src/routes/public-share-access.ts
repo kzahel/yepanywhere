@@ -19,7 +19,7 @@ export interface PublicSharePublicRoutesDeps {
   loadSession: (
     projectId: UrlProjectId,
     sessionId: string,
-    options?: { afterMessageId?: string },
+    options?: { afterMessageId?: string; beforeMessageId?: string },
   ) => Promise<AppSession | null>;
   loadSessionUpdatedAt?: (
     projectId: UrlProjectId,
