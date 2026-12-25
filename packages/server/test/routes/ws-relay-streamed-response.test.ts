@@ -18,10 +18,10 @@ import {
   createConnectionState,
 } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
-  RELAY_BINARY_RESPONSE_MAX_BYTES,
   createSendFn,
   handleRequest,
 } from "../../src/routes/ws-relay-handlers.js";
+import { RELAY_BINARY_RESPONSE_MAX_BYTES } from "../../src/routes/ws-relay-response-payload.js";
 import {
   handleResponseStreamAck,
   handleResponseStreamCancel,

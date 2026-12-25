@@ -33,11 +33,9 @@ import { captureCompletePublicShare } from "../../src/routes/public-share-captur
 import { createPublicShareManagementFreezeRoutes } from "../../src/routes/public-share-management-freeze.js";
 import { createPublicShareManagementRoutes } from "../../src/routes/public-share-management.js";
 import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
+import { handleRequest } from "../../src/routes/ws-relay-handlers.js";
 import {
   LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
-  handleRequest,
-} from "../../src/routes/ws-relay-handlers.js";
-import {
   LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
   PublicShareService,
 } from "../../src/services/PublicShareService.js";

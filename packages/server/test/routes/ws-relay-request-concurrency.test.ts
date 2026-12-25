@@ -19,14 +19,18 @@ import {
   createConnectionState,
 } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
-  LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
-  LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
-  __relayResponseSerializationTest,
   createSendFn,
   handleMessage,
   handleRequest,
-  relayResponseSerializationDiagnostics,
 } from "../../src/routes/ws-relay-handlers.js";
+import {
+  __relayResponseSerializationTest,
+  relayResponseSerializationDiagnostics,
+} from "../../src/routes/ws-relay-response-payload.js";
+import {
+  LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
+  LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
+} from "../../src/services/PublicShareService.js";
 
 beforeEach(() => {
   __relayResponseSerializationTest.reset();

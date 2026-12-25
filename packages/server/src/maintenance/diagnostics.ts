@@ -4,7 +4,7 @@ import { highlightCacheDiagnostics } from "../highlighting/index.js";
 import type { SessionIndexService } from "../indexes/SessionIndexService.js";
 import type { ProjectWorktreeSubscriptionManager } from "../projects/projectWorktreeSubscriptionManager.js";
 import { projectPathCacheDiagnostics } from "../projects/projectPathIndex.js";
-import { relayResponseSerializationDiagnostics } from "../routes/ws-relay-handlers.js";
+import { relayResponseSerializationDiagnostics } from "../routes/ws-relay-response-payload.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import type { ClaudeTranscriptCache } from "../sessions/claude-transcript-cache.js";
 import { codexEntryCacheBudget } from "../sessions/codex-entry-cache-budget.js";

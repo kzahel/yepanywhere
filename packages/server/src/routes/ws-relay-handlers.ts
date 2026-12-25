@@ -21,7 +21,6 @@ import type {
 import {
   BinaryFormat,
   TRANSPORT_CHUNK_PAYLOAD_MAX_BYTES,
-  TRANSPORT_REASSEMBLY_MAX_BYTES,
   TransportChunkError,
   encodeJsonBytesFrame,
   encodeJsonFrame,
@@ -38,6 +37,7 @@ import {
   encryptBytesToBinaryEnvelopeWithCompression,
   encryptToBinaryEnvelopeWithCompression,
 } from "../crypto/index.js";
+import type { AuthenticatedSrpTransportContext } from "../middleware/authenticated-transport.js";
 import type { DeviceBridgeService } from "../device/DeviceBridgeService.js";
 import { getLogger } from "../logging/logger.js";
 import type { ProjectGlossarySubscriptionManager } from "../projects/projectGlossarySubscriptionManager.js";
@@ -53,10 +53,6 @@ import type {
 import type { SecurityClientService } from "../services/SecurityClientService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
-import {
-  LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES as PUBLIC_SHARE_RELAY_LIMIT_BYTES,
-  LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
-} from "../services/PublicShareService.js";
 import type { SpeechBackendRegistry } from "../services/voice/registry.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -108,9 +104,14 @@ import {
   trackRelayRequest,
 } from "./ws-relay-request-cancel.js";
 import {
-  cancelOversizedResponseBody,
-  readResponseBody,
-} from "./ws-relay-response-body.js";
+  RELAY_RESPONSE_TOO_LARGE_ERROR,
+  type RelayResponseAudience,
+  readRelayResponseBody,
+  relayBodyEncoding,
+  relayResponseSerializationStats,
+  relayedResponseHeaders,
+  sendRelayResponse,
+} from "./ws-relay-response-payload.js";
 import {
   handleSrpHello,
   type SrpLimitedUserLookup,
@@ -129,62 +130,6 @@ import {
   tryLockWsConnectionMode,
 } from "./ws-transport-auth.js";
 import { parseApplicationClientMessage } from "./ws-transport-message-auth.js";
-
-export const LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES =
-  PUBLIC_SHARE_RELAY_LIMIT_BYTES;
-export { LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES };
-
-function isJsonMediaType(contentType: string): boolean {
-  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  return mediaType === "application/json" || mediaType.endsWith("+json");
-}
-
-const relayJsonDecoder = new TextDecoder("utf-8", { fatal: true });
-
-function parseRelayJsonBody(
-  bytes: Uint8Array,
-): { valid: true; text: string; value: unknown } | { valid: false } {
-  try {
-    const text = relayJsonDecoder.decode(bytes);
-    return { valid: true, text, value: JSON.parse(text) };
-  } catch {
-    return { valid: false };
-  }
-}
-
-export interface RelayResponseSerializationStats {
-  eligibleJsonResponses: number;
-  rawFastPathHits: number;
-  rawBodyBytes: number;
-  fallbackResponses: number;
-  invalidJsonFallbacks: number;
-  unsupportedSenderFallbacks: number;
-  rawSendFailures: number;
-}
-
-const relayResponseSerializationStats: RelayResponseSerializationStats = {
-  eligibleJsonResponses: 0,
-  rawFastPathHits: 0,
-  rawBodyBytes: 0,
-  fallbackResponses: 0,
-  invalidJsonFallbacks: 0,
-  unsupportedSenderFallbacks: 0,
-  rawSendFailures: 0,
-};
-
-export function relayResponseSerializationDiagnostics(): RelayResponseSerializationStats {
-  return { ...relayResponseSerializationStats };
-}
-
-export const __relayResponseSerializationTest = {
-  reset(): void {
-    for (const key of Object.keys(relayResponseSerializationStats) as Array<
-      keyof RelayResponseSerializationStats
-    >) {
-      relayResponseSerializationStats[key] = 0;
-    }
-  },
-};
 
 /**
  * Dependencies for relay handlers.
@@ -300,16 +245,6 @@ function concatenateJsonBytes(
   result.set(suffixBytes, prefixBytes.byteLength + body.byteLength);
   return result;
 }
-
-/**
- * Largest file body relayed as one response. A relayed file arrives whole in
- * one transport message, so a body past the reassembly limit cannot be
- * delivered; refusing it before reading also bounds what the server buffers.
- */
-export const RELAY_BINARY_RESPONSE_MAX_BYTES = TRANSPORT_REASSEMBLY_MAX_BYTES;
-
-const RELAY_RESPONSE_TOO_LARGE_ERROR =
-  "This file is too large to transfer over a relay connection; open Yep Anywhere directly to download it";
 
 function isTransportMessageTooLarge(error: unknown): boolean {
   return (
@@ -483,45 +418,182 @@ function isLegacyPublicShareSessionRequest(request: RelayRequest): boolean {
   }
 }
 
-/** Media types relayed as base64 bytes rather than decoded as text. */
-function isRelayBinaryMediaType(contentType: string): boolean {
-  return (
-    contentType.startsWith("image/") ||
-    contentType.startsWith("audio/") ||
-    contentType.startsWith("video/") ||
-    contentType.startsWith("font/") ||
-    contentType === "application/pdf" ||
-    contentType === "application/octet-stream"
-  );
+interface AdmittedRelayRequest {
+  /** Aborts when the client cancels the request or its connection closes. */
+  signal: AbortSignal | undefined;
+  /** An unauthenticated public share viewer's one request at a time. */
+  preauthPublicShare: boolean;
+  release: () => void;
 }
 
-function declaredResponseExceedsLimit(
-  response: Response,
-  maxBytes: number,
-): boolean {
-  const contentLength = response.headers.get("Content-Length");
-  if (!contentLength || !/^\d+$/.test(contentLength)) return false;
-  return Number(contentLength) > maxBytes;
+/**
+ * Takes a request's place on its connection. Null means it was refused, with
+ * whatever answer or close that needs already sent.
+ */
+function admitRelayRequest(
+  request: RelayRequest,
+  send: SendFn,
+  ws: WSAdapter,
+  connState: ConnectionState,
+  responseFrameMode: RequestResponseFrameMode,
+): AdmittedRelayRequest | null {
+  const preauthPublicShare =
+    isPublicShareRequest(request) &&
+    isPolicySrpRequired(connState.connectionPolicy) &&
+    !hasEstablishedSrpTransport(connState);
+  if (preauthPublicShare)
+    return admitPreauthPublicShareRequest(request, ws, connState);
+  if (connState.cleanupStarted) return null;
+
+  const tracked = trackRelayRequest(connState, request.id);
+  if (tracked === "duplicate") return null;
+  if (tracked === "busy") {
+    send(
+      {
+        type: "response",
+        id: request.id,
+        status: 503,
+        body: { error: "Too many active relay requests" },
+      },
+      responseFrameMode,
+    );
+    return null;
+  }
+  return {
+    signal: tracked?.signal,
+    preauthPublicShare: false,
+    release: () => {
+      if (tracked) finishRelayRequest(connState, request.id);
+    },
+  };
 }
 
-/** The response headers a relayed response carries to the client. */
-function relayedResponseHeaders(response: Response): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const [key, value] of response.headers.entries()) {
-    const normalizedKey = key.toLowerCase();
-    if (
-      normalizedKey.startsWith("x-") ||
-      normalizedKey === "content-type" ||
-      normalizedKey === "content-range" ||
-      normalizedKey === "accept-ranges" ||
-      normalizedKey === "etag" ||
-      normalizedKey === "location" ||
-      normalizedKey === "server-timing"
-    ) {
-      headers[key] = value;
+function admitPreauthPublicShareRequest(
+  request: RelayRequest,
+  ws: WSAdapter,
+  connState: ConnectionState,
+): AdmittedRelayRequest | null {
+  if (!tryLockWsConnectionMode(connState, "public_read_only")) {
+    ws.close(1008, "Connection mode already selected");
+    return null;
+  }
+  if (connState.cleanupStarted || connState.preauthPublicShareRequest) {
+    cleanupConnectionState(connState);
+    ws.close(1008, "Public-share requests must be sequential");
+    return null;
+  }
+  const controller = new AbortController();
+  connState.preauthPublicShareRequest = { requestId: request.id, controller };
+  return {
+    signal: controller.signal,
+    preauthPublicShare: true,
+    release: () => {
+      if (connState.preauthPublicShareRequest?.controller === controller) {
+        connState.preauthPublicShareRequest = null;
+      }
+    },
+  };
+}
+
+function isPublicShareRequest(request: RelayRequest): boolean {
+  return request.path.startsWith("/public-api/shares/");
+}
+
+/** The HTTP request a relayed message stands for, as the app routes it. */
+function internalFetchRequest(
+  request: RelayRequest,
+  url: URL,
+  connState: ConnectionState,
+  signal: AbortSignal | undefined,
+): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("Accept-Encoding");
+  headers.set("X-Yep-Anywhere", "true");
+  headers.set("X-Ws-Relay", "true");
+  if (connState.clientVersion) {
+    headers.set("X-Yep-Client-Version", connState.clientVersion);
+  }
+  if (request.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const fetchInit: RequestInit = { method: request.method, headers, signal };
+  if (
+    request.body !== undefined &&
+    request.method !== "GET" &&
+    request.method !== "DELETE"
+  ) {
+    fetchInit.body = JSON.stringify(request.body);
+  }
+  return new Request(url.toString(), fetchInit);
+}
+
+/** What a route asked to happen once its response has been sent. */
+class AfterResponseWork {
+  private readonly tasks: Array<() => Promise<void> | void> = [];
+  private closesConnection = false;
+
+  defer(task: () => Promise<void> | void): void {
+    this.tasks.push(task);
+  }
+
+  closeConnection(): void {
+    this.closesConnection = true;
+  }
+
+  async run(ws: WSAdapter, connState: ConnectionState): Promise<void> {
+    if (this.closesConnection || this.tasks.length)
+      await connState.outbound?.waitForControl();
+    for (const task of this.tasks) {
+      try {
+        await task();
+      } catch (error) {
+        console.error("[WS Relay] After-response task failed:", error);
+      }
+    }
+    if (this.closesConnection) {
+      ws.close(4004, "Security client revoked");
     }
   }
-  return headers;
+}
+
+/** The authenticated tunnel a request arrived on, or null outside one. */
+function srpTransportContext(
+  connState: ConnectionState,
+  ws: WSAdapter,
+  afterResponse: AfterResponseWork,
+  remoteSessionService:
+    | Pick<RemoteSessionService, "getResumeSessionFailure">
+    | undefined,
+): AuthenticatedSrpTransportContext | null {
+  if (
+    !hasEstablishedSrpTransport(connState) ||
+    !connState.username ||
+    !connState.sessionId ||
+    !connState.transportNonce ||
+    !connState.authenticationMethod
+  )
+    return null;
+  const ownerSessionId = connState.sessionId;
+  return {
+    kind: "srp",
+    username: connState.username,
+    sessionId: ownerSessionId,
+    transportNonce: connState.transportNonce,
+    authenticationMethod: connState.authenticationMethod,
+    transport: connState.transport,
+    connectionId: connState.connectionId,
+    isActive: () =>
+      !connState.cleanupStarted &&
+      hasEstablishedSrpTransport(connState) &&
+      connState.sessionId === ownerSessionId &&
+      remoteSessionService?.getResumeSessionFailure(ownerSessionId) === null &&
+      ws.isOpen?.() === true,
+    ...(connState.peerAddress ? { peerAddress: connState.peerAddress } : {}),
+    closeConnection: () => ws.close(4004, "Security client revoked"),
+    closeAfterResponse: () => afterResponse.closeConnection(),
+    deferAfterResponse: (task) => afterResponse.defer(task),
+  };
 }
 
 /**
@@ -540,179 +612,49 @@ export async function handleRequest(
     hasEstablishedSrpTransport(connState)
       ? { kind: "srp_encrypted" }
       : { kind: "plaintext", useBinaryFrames: connState.useBinaryFrames };
+  const encrypted = responseFrameMode.kind === "srp_encrypted";
   const legacyPublicShareRequest = isLegacyPublicShareSessionRequest(request);
-  const publicShareRequest = request.path.startsWith("/public-api/shares/");
-  const preauthPublicShareCandidate =
-    publicShareRequest &&
-    isPolicySrpRequired(connState.connectionPolicy) &&
-    !hasEstablishedSrpTransport(connState);
-  const isPreauthPublicShareRequest =
-    preauthPublicShareCandidate &&
-    tryLockWsConnectionMode(connState, "public_read_only");
-  if (preauthPublicShareCandidate && !isPreauthPublicShareRequest) {
-    ws.close(1008, "Connection mode already selected");
-    return;
-  }
-
-  const trackedRequest =
-    isPreauthPublicShareRequest || connState.cleanupStarted
-      ? undefined
-      : trackRelayRequest(connState, request.id);
-  if (trackedRequest === "duplicate") return;
-  if (trackedRequest === "busy") {
-    send(
-      {
-        type: "response",
-        id: request.id,
-        status: 503,
-        body: { error: "Too many active relay requests" },
-      },
-      responseFrameMode,
-    );
-    return;
-  }
-  let preauthController: AbortController | null = null;
-  if (isPreauthPublicShareRequest) {
-    if (connState.cleanupStarted || connState.preauthPublicShareRequest) {
-      cleanupConnectionState(connState);
-      ws.close(1008, "Public-share requests must be sequential");
-      return;
-    }
-    preauthController = new AbortController();
-    connState.preauthPublicShareRequest = {
-      requestId: request.id,
-      controller: preauthController,
-    };
-  }
-
-  if (connState.cleanupStarted) return;
-  const signal = (preauthController ?? trackedRequest)?.signal;
-  let closeAfterResponse = false;
-  const afterResponseTasks: Array<() => Promise<void> | void> = [];
-  const runAfterResponseTasks = async (): Promise<void> => {
-    if (closeAfterResponse || afterResponseTasks.length)
-      await connState.outbound?.waitForControl();
-    for (const task of afterResponseTasks) {
-      try {
-        await task();
-      } catch (error) {
-        console.error("[WS Relay] After-response task failed:", error);
-      }
-    }
-    if (closeAfterResponse) {
-      ws.close(4004, "Security client revoked");
-    }
-  };
+  const admitted = admitRelayRequest(
+    request,
+    send,
+    ws,
+    connState,
+    responseFrameMode,
+  );
+  if (!admitted) return;
+  const { signal, preauthPublicShare } = admitted;
+  const afterResponse = new AfterResponseWork();
 
   try {
     const url = new URL(request.path, baseUrl);
-    const requestHeaders = new Headers(request.headers);
-    requestHeaders.delete("Accept-Encoding");
-    requestHeaders.set("X-Yep-Anywhere", "true");
-    requestHeaders.set("X-Ws-Relay", "true");
-    if (connState.clientVersion) {
-      requestHeaders.set("X-Yep-Client-Version", connState.clientVersion);
-    }
-    if (request.body !== undefined) {
-      requestHeaders.set("Content-Type", "application/json");
-    }
-
-    const fetchInit: RequestInit = {
-      method: request.method,
-      headers: requestHeaders,
-      signal,
-    };
-
-    if (
-      request.body !== undefined &&
-      request.method !== "GET" &&
-      request.method !== "DELETE"
-    ) {
-      fetchInit.body = JSON.stringify(request.body);
-    }
-
-    const fetchRequest = new Request(url.toString(), fetchInit);
     // Mark requests from authenticated websocket transport as internal auth so
     // cookie middleware does not re-challenge routed API requests.
-    const ownerSessionId = connState.sessionId;
-    const srpTransport =
-      hasEstablishedSrpTransport(connState) &&
-      connState.username &&
-      connState.sessionId &&
-      connState.transportNonce &&
-      connState.authenticationMethod
-        ? {
-            kind: "srp" as const,
-            username: connState.username,
-            sessionId: connState.sessionId,
-            transportNonce: connState.transportNonce,
-            authenticationMethod: connState.authenticationMethod,
-            transport: connState.transport,
-            connectionId: connState.connectionId,
-            isActive: () =>
-              !connState.cleanupStarted &&
-              hasEstablishedSrpTransport(connState) &&
-              connState.sessionId === ownerSessionId &&
-              typeof ownerSessionId === "string" &&
-              remoteSessionService?.getResumeSessionFailure(ownerSessionId) ===
-                null &&
-              ws.isOpen?.() === true,
-            ...(connState.peerAddress
-              ? { peerAddress: connState.peerAddress }
-              : {}),
-            closeConnection: () => ws.close(4004, "Security client revoked"),
-            closeAfterResponse: () => {
-              closeAfterResponse = true;
-            },
-            deferAfterResponse: (task: () => Promise<void> | void) => {
-              afterResponseTasks.push(task);
-            },
-          }
-        : null;
     const response = await responsePolicy.dispatchRelay(
       request,
-      fetchRequest,
-      srpTransport,
+      internalFetchRequest(request, url, connState, signal),
+      srpTransportContext(connState, ws, afterResponse, remoteSessionService),
       app,
       connState,
-      responseFrameMode.kind === "srp_encrypted" && !!send.sendResponseChunk,
+      encrypted && !!send.sendResponseChunk,
     );
     if (signal?.aborted) {
       void response.body?.cancel().catch(() => undefined);
       return;
     }
 
-    let responseStatus = response.status;
-    let body: unknown;
-    let validatedJsonBody: { bytes: Uint8Array; text: string } | undefined;
-    const contentType = response.headers.get("Content-Type") ?? "";
-    const jsonResponse = isJsonMediaType(contentType);
-    const downloadResponse =
-      response.ok &&
-      (url.searchParams.get("download") === "true" ||
-        response.headers
-          .get("Content-Disposition")
-          ?.split(";", 1)[0]
-          ?.trim()
-          .toLowerCase() === "attachment");
-    const binaryResponse =
-      !(legacyPublicShareRequest && !jsonResponse) &&
-      (downloadResponse ||
-        (!jsonResponse && isRelayBinaryMediaType(contentType)));
+    const encoding = relayBodyEncoding(response, url, legacyPublicShareRequest);
     const streamedBody = responsePolicy.relayStreamBody(
       request,
       response,
-      responseFrameMode.kind === "srp_encrypted" &&
-        !isPreauthPublicShareRequest,
-      binaryResponse,
+      encrypted && !preauthPublicShare,
+      encoding === "base64",
     );
     if (streamedBody && send.sendResponseChunk) {
-      const headers = relayedResponseHeaders(response);
       await streamRelayResponse(
         request.id,
         response,
         streamedBody,
-        Object.keys(headers).length > 0 ? headers : undefined,
+        relayedResponseHeaders(response),
         send,
         send.sendResponseChunk,
         connState,
@@ -722,134 +664,31 @@ export async function handleRequest(
       );
       return;
     }
-    const maxBytes = isPreauthPublicShareRequest
-      ? LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES
-      : binaryResponse
-        ? RELAY_BINARY_RESPONSE_MAX_BYTES
-        : undefined;
-    const declaredOverflow =
-      maxBytes !== undefined &&
-      declaredResponseExceedsLimit(response, maxBytes);
-    if (declaredOverflow) {
-      await cancelOversizedResponseBody(response);
-    }
-    const responseBody = declaredOverflow
-      ? {
-          bytes: new Uint8Array(),
-          overflow: true,
-          observedBytes: Number(response.headers.get("Content-Length")),
-        }
-      : await readResponseBody(response, {
-          ...(maxBytes !== undefined ? { maxBytes } : {}),
-          ...(isPreauthPublicShareRequest && legacyPublicShareRequest
-            ? {
-                maxProducerChunkBytes:
-                  LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
-              }
-            : {}),
-          signal,
-        });
 
+    let audience: RelayResponseAudience = "file";
+    if (preauthPublicShare)
+      audience = legacyPublicShareRequest
+        ? "legacy-session"
+        : "public-resource";
+    const body = await readRelayResponseBody(
+      response,
+      encoding,
+      audience,
+      signal,
+    );
     if (signal?.aborted) return;
-    if (responseBody.overflow) {
-      responseStatus = 413;
-      const kind = !isPreauthPublicShareRequest
-        ? "file"
-        : legacyPublicShareRequest
-          ? "legacy-session"
-          : "public-resource";
-      body =
-        kind === "file"
-          ? { error: RELAY_RESPONSE_TOO_LARGE_ERROR, retryable: false }
-          : kind === "legacy-session"
-            ? {
-                error:
-                  "This public share is too large for the legacy relay response; update the public viewer and YA server",
-                retryable: false,
-                updateRequired: true,
-              }
-            : {
-                error:
-                  "This public share resource is too large for relay access; use a direct connection or request a smaller file",
-                retryable: false,
-              };
-      getLogger().warn(
-        `[WS Relay] ${kind === "file" ? "File" : "Public share"} response capped: method=${request.method}, kind=${kind}, status=${response.status}, bytes=${responseBody.observedBytes}`,
-      );
-    } else if (legacyPublicShareRequest && !jsonResponse) {
-      const text = new TextDecoder().decode(responseBody.bytes);
-      body = text || null;
-    } else if (downloadResponse) {
-      // Downloads preserve original bytes, including JSON formatting and
-      // integers that parsing would round. Keep errors on their normal path.
-      body = {
-        _binary: true,
-        data: Buffer.from(responseBody.bytes).toString("base64"),
-      };
-    } else if (jsonResponse) {
-      relayResponseSerializationStats.eligibleJsonResponses += 1;
-      const parsed = parseRelayJsonBody(responseBody.bytes);
-      if (!parsed.valid) {
-        relayResponseSerializationStats.fallbackResponses += 1;
-        relayResponseSerializationStats.invalidJsonFallbacks += 1;
-        body = null;
-      } else if (send.sendValidatedJsonResponse) {
-        validatedJsonBody = {
-          bytes: responseBody.bytes,
-          text: parsed.text,
-        };
-      } else {
-        relayResponseSerializationStats.fallbackResponses += 1;
-        relayResponseSerializationStats.unsupportedSenderFallbacks += 1;
-        body = parsed.value;
-      }
-    } else if (isRelayBinaryMediaType(contentType)) {
-      body = {
-        _binary: true,
-        data: Buffer.from(responseBody.bytes).toString("base64"),
-      };
-    } else {
-      const text = new TextDecoder().decode(responseBody.bytes);
-      body = text || null;
-    }
-
-    const responseHeaders = relayedResponseHeaders(response);
-    if (responseBody.overflow) {
-      responseHeaders["content-type"] = "application/json; charset=UTF-8";
-    }
-
-    const relayHeaders =
-      Object.keys(responseHeaders).length > 0 ? responseHeaders : undefined;
-    if (validatedJsonBody && send.sendValidatedJsonResponse) {
-      relayResponseSerializationStats.rawFastPathHits += 1;
-      relayResponseSerializationStats.rawBodyBytes +=
-        validatedJsonBody.bytes.byteLength;
-      send.sendValidatedJsonResponse(
-        {
-          type: "response",
-          id: request.id,
-          status: responseStatus,
-          headers: relayHeaders,
-          bodyBytes: validatedJsonBody.bytes,
-          bodyText: validatedJsonBody.text,
-        },
-        responseFrameMode,
-      );
-    } else {
-      send(
-        {
-          type: "response",
-          id: request.id,
-          status: responseStatus,
-          headers: relayHeaders,
-          body,
-        },
-        responseFrameMode,
-      );
-    }
+    sendRelayResponse(
+      request,
+      response,
+      body,
+      encoding,
+      audience,
+      send,
+      responseFrameMode,
+    );
   } catch (err) {
     if (signal?.aborted) return;
-    if (publicShareRequest) {
+    if (isPublicShareRequest(request)) {
       getLogger().error(
         `[WS Relay] Public share request failed: method=${request.method}`,
       );
@@ -866,14 +705,8 @@ export async function handleRequest(
       responseFrameMode,
     );
   } finally {
-    if (trackedRequest) finishRelayRequest(connState, request.id);
-    if (
-      preauthController &&
-      connState.preauthPublicShareRequest?.controller === preauthController
-    ) {
-      connState.preauthPublicShareRequest = null;
-    }
-    await runAfterResponseTasks();
+    admitted.release();
+    await afterResponse.run(ws, connState);
   }
 }
 
