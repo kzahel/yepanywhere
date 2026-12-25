@@ -132,8 +132,15 @@ it("opens the subagents Claude's own records place under a shared session", asyn
     return delegation?.members ?? [];
   };
 
-  await expect.poll(async () => (await listed()).length).toBe(3);
-  const [parent, sender, child] = await listed();
+  await expect.poll(async () => (await listed()).length).toBe(4);
+  const [parent, sender, child, workerChild] = await listed();
+  expect(workerChild).toMatchObject({
+    parentKey: worker.key,
+    title: "Task bone",
+  });
+  expect(await (await read("", workerChild!.key)).text()).toContain(
+    "private finding",
+  );
   expect(parent).toMatchObject({ key: "root", state: "stopped" });
   expect(child).toMatchObject({
     kind: "subagent",

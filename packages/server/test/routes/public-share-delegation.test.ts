@@ -377,6 +377,57 @@ describe("a live link to delegated work", () => {
     expect((await transcript(secret, { member: beta.key })).status).toBe(404);
   });
 
+  it("keeps an unread list retryable until the provider can answer", async () => {
+    subagent("alpha", "alpha found it");
+    const { secret } = await create({ includeSubagents: true });
+    const member = (await members(secret)).get("Task alpha")!.key;
+    subagentsKnown = false;
+    for (const route of ["", "/metadata", "/session-chunks", "/files/raw"]) {
+      const result = await get(secret, route, { member });
+      expect(result.status, route).toBe(503);
+      expect(await result.json()).toMatchObject({ retryable: true });
+    }
+    subagentsKnown = true;
+    expect(await text(secret, { member })).toContain("alpha found it");
+  });
+
+  it("keeps children of selected workers within their own project and grant", async () => {
+    subagent("alpha", "worker evidence", { parentSessionId: "worker-1" });
+    subagent("beta", "nested evidence", {
+      parentSessionId: "alpha",
+      launchedBy: "alpha",
+    });
+    deps.loadSubagents = async (_, id) => ({
+      known: true,
+      truncated: false,
+      subagents: id === "worker-1" ? subagents : [],
+    });
+    deps.loadSubagentMessages = async (project, parent, id) =>
+      project === projects.one && parent === "worker-1"
+        ? structuredClone(subagentRows.get(id) ?? null)
+        : null;
+    const all = await create({ ...WORKERS, includeSubagents: true });
+    const other = await create({
+      workerSessionIds: ["worker-2"],
+      includeSubagents: true,
+    });
+    const list = await members(all.secret);
+    const alpha = list.get("Task alpha")!;
+    const beta = list.get("Task beta")!;
+    expect(alpha.parentKey).toBe(list.get("Title of worker-1")!.key);
+    expect(beta.parentKey).toBe(alpha.key);
+    const query = { member: beta.key };
+    expect(await text(all.secret, query)).toContain("nested evidence");
+    const response = await createPublicShareRoutes(deps).request(
+      `/sessions/${projects.boss}/${BOSS}/freeze-live`,
+      { method: "POST" },
+    );
+    expect(response.status).toBe(200);
+    await openService();
+    expect(await text(all.secret, query)).toContain("nested evidence");
+    expect((await transcript(other.secret, query)).status).toBe(404);
+  });
+
   it("sends a subagent's new rows, or all of them after a lost place", async () => {
     subagent("alpha", "row one");
     subagentRows.get("alpha")!.push(row("alpha-m2", "row two"));
@@ -715,6 +766,36 @@ describe("who sent a delivered turn", () => {
   it("says nothing on a link to one session", async () => {
     const { secret } = await create();
     expect(await text(secret)).not.toContain("deliveredBy");
+  });
+
+  it("keeps excluded sender keys out of shared frozen bytes", async () => {
+    const plain = await create();
+    await create(WORKERS);
+    const result = await createPublicShareRoutes(deps).request(
+      `/sessions/${projects.boss}/${BOSS}/freeze-live`,
+      { method: "POST" },
+    );
+    expect(result.status).toBe(200);
+    expect(await text(plain.secret)).not.toContain("deliveredBy");
+  });
+
+  it("retries if a narrower link appears during capture", async () => {
+    const original = await create(WORKERS);
+    const load = deps.loadCompleteSession!;
+    let added = false;
+    deps.loadCompleteSession = async (...args) => {
+      if (!added) {
+        added = true;
+        expect((await create()).status).toBe(200);
+      }
+      return load(...args);
+    };
+    const result = await createPublicShareRoutes(deps).request(
+      `/sessions/${projects.boss}/${BOSS}/freeze-live`,
+      { method: "POST" },
+    );
+    expect(result.status).toBe(409);
+    expect((await metadata(original.secret)).mode).toBe("live");
   });
 });
 

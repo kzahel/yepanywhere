@@ -51,6 +51,7 @@ export interface PublicShareFrozenMember extends PublicShareMemberIdentity {
 /** A live subagent, and where its provider keeps it. */
 export interface PublicShareLiveSubagent extends PublicShareMemberIdentity {
   kind: "subagent";
+  parent: PublicShareSource;
   nativeId: string;
 }
 
@@ -143,7 +144,7 @@ export function publicShareMemberView(
       key: member.key,
       root: grant.source,
       ...("nativeId" in member
-        ? { subagent: { parent: grant.source, nativeId: member.nativeId } }
+        ? { subagent: { parent: member.parent, nativeId: member.nativeId } }
         : {}),
     },
   };

@@ -89,8 +89,12 @@ that passed authorization is the one handed to routing.
 A session link opens one transcript by default. At creation the owner can
 select up to 32 workers from the boss roster. The grant records those
 sessions and their projects. Later roster changes leave the grant alone.
-The independent subagent option follows provider-verified children,
-including nested calls and new calls while live. This opens each included
+The independent subagent option follows provider-verified children of
+the root and selected workers, including nested calls and new calls
+while live. The live list covers up to 256 subagents across the link,
+visiting the root first and then workers in selection order. A freeze
+requires complete provider reads and fails if the set exceeds that limit.
+This opens each included
 transcript's history and viewable files, even work the boss never quotes.
 YA omits private roster notes from new public projections. Ordinary text
 and tool output can still disclose names, secrets and work outside the set.
@@ -101,7 +105,10 @@ Without a member key the viewer gets the root. For any other key the
 server resolves membership under this grant and viewer before serving
 metadata, transcript chunks or files. A session ID in a message confers
 no authority. A sender link uses a member key only when the sender is
-included. Revoking the grant covers the entire set. A link or viewer
+included. When several links freeze together, the shared copy retains
+only sender links common to all its recipients. A link created during
+that capture can require a retry. Revoking the grant covers the entire
+set. A link or viewer
 [freeze](public-share-persistence.md) pins the set and its revisions.
 
 ### Owner management and revocation

@@ -1,10 +1,12 @@
 import {
+  PUBLIC_SHARE_MAX_SUBAGENTS,
   PUBLIC_SHARE_MAX_WORKERS,
   PUBLIC_SHARE_ROOT_MEMBER_KEY,
   type PublicShareDelegation,
   type PublicShareDelegationMember,
   type PublicShareMemberState,
 } from "@yep-anywhere/shared";
+import type { Context } from "hono";
 import { decodeProjectId, getProjectName } from "../projects/paths.js";
 import type { VerifiedSubagent } from "../sessions/verified-subagents.js";
 import type { PublicShareRecord } from "../services/PublicShareService.js";
@@ -35,6 +37,7 @@ function subagentState({
 export function liveSubagentMembers(
   grant: Pick<PublicShareGrant, "source">,
   subagents: readonly VerifiedSubagent[],
+  parentKey: string = PUBLIC_SHARE_ROOT_MEMBER_KEY,
 ): Array<PublicShareLiveSubagent & { state: PublicShareMemberState }> {
   const keyOf = (nativeId: string) => subagentMemberKey(grant.source, nativeId);
   return subagents.map((subagent) => {
@@ -46,15 +49,13 @@ export function liveSubagentMembers(
       ...(launchedBy === undefined
         ? {}
         : {
-            parentKey:
-              launchedBy === null
-                ? PUBLIC_SHARE_ROOT_MEMBER_KEY
-                : keyOf(launchedBy),
+            parentKey: launchedBy === null ? parentKey : keyOf(launchedBy),
           }),
       title: subagent.title ?? subagent.agentType ?? "Subagent",
       ...(subagent.toolUseId ? { toolUseId: subagent.toolUseId } : {}),
       source: { ...grant.source, sessionId: key },
       nativeId: subagent.id,
+      parent: grant.source,
       state: subagentState(subagent),
     };
   });
@@ -71,7 +72,7 @@ function isLiveSubagent(
 /** The transcripts one viewer may open through a share, besides its own. */
 export interface PublicShareMembers {
   /** The share as that member's viewer sees it; null for any other key. */
-  open(key: string): PublicShareRecord | null;
+  open(key: string): PublicShareRecord | null | undefined;
   /** Undefined for a share that opens one session. */
   describe(currentKey: string): PublicShareDelegation | undefined;
 }
@@ -121,20 +122,37 @@ export async function readPublicShareMembers(
   const pinned = pinnedShareMembers(grant, viewerId);
   const { selection } = grant;
   const workers = pinned ? [] : (selection?.workers ?? []);
-  const listed =
-    !pinned && selection?.includeSubagents
-      ? await deps.loadSubagents?.(
-          grant.source.projectId,
-          grant.source.sessionId,
-        )
-      : undefined;
-  const subagents = liveSubagentMembers(grant, listed?.subagents ?? []);
+  const subagents: LiveSubagentMember[] = [];
+  let known = true;
+  if (!pinned && selection?.includeSubagents) {
+    for (const parent of [
+      { key: PUBLIC_SHARE_ROOT_MEMBER_KEY, source: grant.source },
+      ...workers,
+    ]) {
+      const remaining = PUBLIC_SHARE_MAX_SUBAGENTS - subagents.length;
+      if (!remaining) break;
+      const listed = await deps.loadSubagents?.(
+        parent.source.projectId,
+        parent.source.sessionId,
+      );
+      if (!listed?.known) known = false;
+      if (listed)
+        subagents.push(
+          ...liveSubagentMembers(
+            parent,
+            listed.subagents.slice(0, remaining),
+            parent.key,
+          ),
+        );
+    }
+  }
   const members = pinned ?? [...workers, ...subagents];
   return {
     open(key) {
       if (key === PUBLIC_SHARE_ROOT_MEMBER_KEY) return grant;
       const member = members.find((candidate) => candidate.key === key);
-      return member ? publicShareMemberView(grant, viewerId, member) : null;
+      if (member) return publicShareMemberView(grant, viewerId, member);
+      return !known && key.startsWith("s-") ? undefined : null;
     },
     describe(currentKey) {
       if (!selection) return undefined;
@@ -176,13 +194,20 @@ export async function readPublicShareMembers(
   };
 }
 
-/** The share narrowed to the member a request names, or null. */
+export function pendingShareMember(c: Context) {
+  return c.json(
+    { error: "Subagent list temporarily unavailable", retryable: true },
+    503,
+  );
+}
+
+/** Null means absent. Undefined means the provider cannot yet confirm membership. */
 export async function openPublicShareMember(
   deps: PublicSharePublicRoutesDeps,
   grant: PublicShareRecord,
   viewerId: string | undefined,
   key: string | undefined,
-): Promise<PublicShareRecord | null> {
+): Promise<PublicShareRecord | null | undefined> {
   if (key === undefined || key === PUBLIC_SHARE_ROOT_MEMBER_KEY) return grant;
   return (await readPublicShareMembers(deps, grant, viewerId)).open(key);
 }
@@ -234,11 +259,26 @@ export async function resolvePublicShareSelection(
           "Every selected worker must be a session under this boss",
         );
       const source = { projectId: entry.sessionProjectId, sessionId };
+      // The roster names the project but a child transcript also needs
+      // the provider. Resolve it once when granting access.
+      const provider = request.includeSubagents
+        ? (
+            await (deps.loadSessionSummary ?? deps.loadSession)(
+              source.projectId,
+              sessionId,
+            )
+          )?.provider
+        : undefined;
+      if (request.includeSubagents && !provider)
+        throw new PublicShareSelectionError(
+          "Cannot identify a selected worker's provider",
+        );
       workers.push({
         key: workerMemberKey(source),
         title: entry.title ?? "Session",
         source: {
           ...source,
+          ...(provider ? { provider } : {}),
           projectName: (deps.projectDisplayName ?? getProjectName)(
             decodeProjectId(source.projectId),
           ),

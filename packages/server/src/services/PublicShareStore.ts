@@ -736,7 +736,7 @@ export class PublicShareStore {
       const members = new Map(
         matching.map((grant) => [
           grant.secretHash,
-          grant.selection && options.membersFor?.(grant),
+          options.membersFor?.(grant),
         ]),
       );
       if (

@@ -25,7 +25,7 @@ import {
 } from "./public-share-delegation.js";
 
 type MembersFor = (
-  grant: Pick<PublicShareGrant, "selection">,
+  grant: Pick<PublicShareGrant, "selection"> & { shareId?: string },
 ) => PublicShareFrozenMember[] | undefined;
 
 function memberCaptureError(title: string, error: unknown): Error {
@@ -49,6 +49,7 @@ function memberCaptureError(title: string, error: unknown): Error {
 async function selectedSubagents(
   deps: PublicShareCaptureDeps,
   grant: Pick<PublicShareGrant, "source">,
+  parentKey: string,
 ): Promise<LiveSubagentMember[]> {
   const listed = await deps.loadSubagents?.(
     grant.source.projectId,
@@ -65,23 +66,21 @@ async function selectedSubagents(
       `This session has more than ${PUBLIC_SHARE_MAX_SUBAGENTS} subagents, too many to freeze`,
       "too-large",
     );
-  return liveSubagentMembers(grant, listed.subagents);
+  return liveSubagentMembers(grant, listed.subagents, parentKey);
 }
 
-/**
- * What a capture of these grants' session may name as a sender. Links frozen
- * together share that copy, so it can name a worker only one of them opens.
- */
+/** A shared revision may name only senders visible on every recipient link. */
 export function publicShareGrantSenderKeys(
   grants: readonly Pick<PublicShareGrant, "source" | "selection">[],
 ): Map<string, string> {
-  const root = grants[0]?.source;
-  return root
-    ? publicShareSenderKeys(
-        root,
-        grants.map(({ selection }) => selection),
-      )
-    : new Map();
+  const first = grants[0];
+  if (!first) return new Map();
+  const keys = publicShareSenderKeys(first.source, [first.selection]);
+  for (const grant of grants.slice(1)) {
+    const allowed = publicShareSenderKeys(grant.source, [grant.selection]);
+    for (const [id, key] of keys) if (allowed.get(id) !== key) keys.delete(id);
+  }
+  return keys;
 }
 
 /**
@@ -92,13 +91,16 @@ export function publicShareGrantSenderKeys(
  */
 export async function withCapturedMembers<T>(
   deps: PublicShareCaptureDeps,
-  grants: readonly Pick<PublicShareGrant, "source" | "selection">[],
+  grants: readonly (Pick<PublicShareGrant, "source" | "selection"> & {
+    shareId?: string;
+  })[],
   freeze: (membersFor: MembersFor) => Promise<T>,
 ): Promise<T> {
+  const recipients = new Set(grants.map((grant) => grant.shareId));
   const selected = grants.filter(({ selection }) => selection);
   const senderKeys = publicShareGrantSenderKeys(selected);
   const captured = new Map<string, PublicShareFrozenMember>();
-  const subagentKeys: string[] = [];
+  const subagentKeys = new Map<string, string[]>();
   const validators: Array<{ title: string; validate: () => Promise<void> }> =
     [];
   const capture = async (
@@ -151,31 +153,55 @@ export async function withCapturedMembers<T>(
             senderKeys,
           ),
         );
-    const following = selected.find(
-      ({ selection }) => selection?.includeSubagents,
-    );
-    if (following)
-      for (const subagent of await selectedSubagents(deps, following)) {
-        subagentKeys.push(subagent.key);
-        await capture(subagent, () =>
-          capturePublicShareSubagent(deps, following.source, subagent),
-        );
+    for (const { source, selection } of selected) {
+      if (!selection?.includeSubagents) continue;
+      let count = 0;
+      for (const parent of [
+        { source, key: PUBLIC_SHARE_ROOT_MEMBER_KEY },
+        ...(selection.workers ?? []),
+      ]) {
+        let keys = subagentKeys.get(parent.key);
+        if (!keys) {
+          const children = await selectedSubagents(deps, parent, parent.key);
+          keys = children.map(({ key }) => key);
+          subagentKeys.set(parent.key, keys);
+          for (const child of children)
+            await capture(child, () =>
+              capturePublicShareSubagent(deps, child.parent, child),
+            );
+        }
+        count += keys.length;
+        if (count > PUBLIC_SHARE_MAX_SUBAGENTS)
+          throw new PublicShareCaptureError(
+            "Too many subagents across the selected sessions to freeze",
+            "too-large",
+          );
       }
+    }
     for (const { title, validate } of validators)
       await validate().catch((error: unknown) => {
         throw memberCaptureError(title, error);
       });
 
-    return await freeze(({ selection }) => {
+    return await freeze(({ selection, shareId }) => {
+      if (!recipients.has(shareId))
+        throw new PublicShareCaptureError(
+          "A link was created during capture. Please retry.",
+          "source-changed",
+        );
       if (!selection) return undefined;
+      const workers = (selection.workers ?? []).map(({ key }) => key);
+      const parents = selection.includeSubagents
+        ? [PUBLIC_SHARE_ROOT_MEMBER_KEY, ...workers]
+        : [];
       const keys = [
-        ...(selection.workers ?? []).map(({ key }) => key),
-        ...(selection.includeSubagents ? subagentKeys : []),
+        ...workers,
+        ...parents.flatMap((key) => subagentKeys.get(key) ?? []),
       ];
       const members = keys.flatMap((key) => captured.get(key) ?? []);
       if (
         members.length < keys.length ||
-        (selection.includeSubagents && !following)
+        parents.some((key) => !subagentKeys.has(key))
       )
         throw new PublicShareCaptureError(
           "Another link changed what this session shares; retry",

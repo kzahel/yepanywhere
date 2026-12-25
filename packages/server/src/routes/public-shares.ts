@@ -50,6 +50,7 @@ import {
 } from "./public-share-capture.js";
 import {
   openPublicShareMember,
+  pendingShareMember,
   PublicShareSelectionError,
   readPublicShareMembers,
   resolvePublicShareSelection,
@@ -426,26 +427,24 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
     const params = getSessionParams(c);
     if ("error" in params) return params.error;
     try {
+      const recipients = liveSharesOf(deps, params);
       const capture = await captureCompletePublicShare(
         deps,
         params.projectId,
         params.sessionId,
-        publicShareGrantSenderKeys(liveSharesOf(deps, params)),
+        publicShareGrantSenderKeys(recipients),
       );
       if (!capture) {
         return c.json({ error: "Session not found" }, 404);
       }
       const response: FreezePublicSessionLiveSharesResponse =
-        await withCapturedMembers(
-          deps,
-          liveSharesOf(deps, params),
-          (membersFor) =>
-            deps.publicShareService.freezeSessionLiveShares(
-              params.projectId,
-              params.sessionId,
-              capture,
-              membersFor,
-            ),
+        await withCapturedMembers(deps, recipients, (membersFor) =>
+          deps.publicShareService.freezeSessionLiveShares(
+            params.projectId,
+            params.sessionId,
+            capture,
+            membersFor,
+          ),
         );
       return c.json(withDelegationSupport(deps, response));
     } catch (error) {
@@ -480,30 +479,28 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
         );
       }
       try {
+        const recipients = liveSharesOf(deps, params).filter(
+          (record) =>
+            !deps.publicShareService.isViewerDisconnected(record, viewerId),
+        );
         const capture = await captureCompletePublicShare(
           deps,
           params.projectId,
           params.sessionId,
-          publicShareGrantSenderKeys(liveSharesOf(deps, params)),
+          publicShareGrantSenderKeys(recipients),
         );
         if (!capture) {
           return c.json({ error: "Session not found" }, 404);
         }
         const response: PublicSessionShareViewerActionResponse =
-          await withCapturedMembers(
-            deps,
-            liveSharesOf(deps, params).filter(
-              (record) =>
-                !deps.publicShareService.isViewerDisconnected(record, viewerId),
+          await withCapturedMembers(deps, recipients, (membersFor) =>
+            deps.publicShareService.freezeSessionViewerToken(
+              params.projectId,
+              params.sessionId,
+              viewerId,
+              capture,
+              membersFor,
             ),
-            (membersFor) =>
-              deps.publicShareService.freezeSessionViewerToken(
-                params.projectId,
-                params.sessionId,
-                viewerId,
-                capture,
-                membersFor,
-              ),
           );
         return c.json(withDelegationSupport(deps, response));
       } catch (error) {
@@ -711,6 +708,7 @@ export function createPublicSharePublicRoutes(
     const memberKey = c.req.query("member") ?? PUBLIC_SHARE_ROOT_MEMBER_KEY;
     const members = await readPublicShareMembers(deps, grant, viewerId);
     const record = members.open(memberKey);
+    if (record === undefined) return pendingShareMember(c);
     if (!record) return notFound(c);
     const delegation = members.describe(memberKey);
 
@@ -772,6 +770,7 @@ export function createPublicSharePublicRoutes(
       viewerId,
       c.req.query("member"),
     );
+    if (record === undefined) return pendingShareMember(c);
     if (!record) return notFound(c);
     const representationUnavailable = selectedRepresentationUnavailable(
       c,
@@ -888,6 +887,7 @@ export function createPublicSharePublicRoutes(
     const memberKey = c.req.query("member") ?? PUBLIC_SHARE_ROOT_MEMBER_KEY;
     const members = await readPublicShareMembers(deps, grant, viewerId);
     const record = members.open(memberKey);
+    if (record === undefined) return pendingShareMember(c);
     if (!record) return notFound(c);
     const delegation = members.describe(memberKey);
     const representationUnavailable = selectedRepresentationUnavailable(

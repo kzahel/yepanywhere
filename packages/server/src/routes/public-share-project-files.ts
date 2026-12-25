@@ -38,7 +38,10 @@ import {
   type PublicShareRoutesDeps,
 } from "./public-share-access.js";
 import { augmentPublicShareMessages } from "./public-share-augments.js";
-import { openPublicShareMember } from "./public-share-delegation.js";
+import {
+  openPublicShareMember,
+  pendingShareMember,
+} from "./public-share-delegation.js";
 import {
   unescapeHtmlAttribute,
   visibleTranscriptFilePaths,
@@ -679,6 +682,7 @@ export async function servePublicShareProjectFile(
   const record = grant
     ? await openPublicShareMember(deps, grant, viewerId, memberKey)
     : null;
+  if (grant && record === undefined) return pendingShareMember(c);
   // A file share opens no other transcript, so it has no member to name.
   if (grant ? !record : memberKey !== undefined) {
     return notFound(c);
