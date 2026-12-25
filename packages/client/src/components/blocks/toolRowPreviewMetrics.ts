@@ -16,7 +16,7 @@ export const DEFERRED_PREVIEW_HEIGHT = {
   averageCharWidthPx: 7.5,
 } as const;
 
-interface DeferredPreviewTypographyMetrics {
+export interface DeferredPreviewTypographyMetrics {
   averageCharWidthPx: number;
   outputLineHeightPx: number;
   outputRowChromePx: number;

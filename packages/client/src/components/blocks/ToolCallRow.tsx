@@ -1,28 +1,19 @@
 import { toolRowStatusClasses } from "./toolRowStatusClasses";
 import { getBashExitCode } from "./bashExitCode";
 import {
-  getBashResultOutputForRichPreview,
-  getHiddenCommandCount,
-  isRecord,
-} from "./toolRowPreviewMetrics";
-import {
-  clamp,
-  estimatePreviewCharsPerLine,
-  estimateWrappedLineCount,
   estimateDeferredPreviewHeightPx,
   useDeferredPreviewTypographyMetrics,
   isBashLikeToolName,
   canDeferRichToolRow,
+  isRecord,
 } from "./toolRowPreviewMetrics";
 import timelineStyles from "../TranscriptTimeline.module.css";
 import toolLabelStyles from "../ToolLabel.module.css";
-import codeStyles from "../renderers/CodeOutput.module.css";
 import type { PreparedToolDisplay } from "../renderers/tools/defineTool";
 import { RawToolDisplay, ToolDisplayBoundary } from "./ToolDisplayBoundary";
 import { useI18n } from "../../i18n";
 import {
   type CSSProperties,
-  type MouseEvent,
   memo,
   type RefObject,
   useCallback,
@@ -36,25 +27,9 @@ import { useRememberedDisclosureState } from "../../contexts/RememberedDisclosur
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import { useOutputToolPreviewLineCount } from "../../hooks/useOutputAppearance";
 import { useStableToolPreviewRendering } from "../../hooks/useStableToolPreviewRendering";
-import {
-  getTextTooltipAttributes,
-  setElementTextTooltip,
-  useTooltipMode,
-} from "../../hooks/useTooltipAppearance";
-import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
+import { useTooltipMode } from "../../hooks/useTooltipAppearance";
 import { useSchemaValidationContext } from "../../contexts/SchemaValidationContext";
-import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
-import { readProjectPathLinkTargets } from "@yep-anywhere/shared/transcript/projectPathLinks";
 import { PREDICTIVE_SCROLL_ROOT_MARGIN } from "../../lib/predictiveScroll";
-import {
-  formatCommandDuration,
-  getCommandResultMeta,
-  parseShellToolOutput,
-} from "@yep-anywhere/shared/transcript/shellToolOutput";
-import {
-  getVisibilityAwareTooltipText,
-  isElementFullyScrollVisible,
-} from "../../lib/tooltipVisibility";
 import { useToolOutputPreview } from "../../lib/toolOutputPreviews";
 import { validateToolResult } from "../../lib/validateToolResult";
 import type {
@@ -62,29 +37,34 @@ import type {
   ToolResultData,
 } from "@yep-anywhere/shared/transcript/items";
 import { observeViewportActivityAnimation } from "../../lib/viewportActivityAnimation";
-import { ProjectPathLinkedText } from "../ProjectPathLinkedText";
 import {
   getToolResultImageSourcePath,
   ToolResultMediaRows,
 } from "./ToolResultMediaRows";
 import { toolRegistry } from "../renderers/tools";
-import { getOutputTailTooltip } from "../renderers/tools/outputPreview";
-import { ToolOutputNotice } from "../ToolOutputNotice";
-import { parseToolOutputNotice } from "../../lib/toolOutputNotice";
 import { shellPollOutcome } from "../renderers/tools/shellPollOutcome";
 import type { RenderContext } from "../renderers/types";
 import { getToolSummary } from "../tools/summaries";
-import { ButtonBase } from "../ui/Button";
-import { ToolHeaderCopyButton } from "./ToolHeaderCopyButton";
-import { HiddenContentBadge } from "../ui/HiddenContentBadge";
-import { PendingToolSpinner } from "./PendingToolSpinner";
 import type { WorkflowAnnotation } from "@yep-anywhere/shared/transcript/workflowTags";
-import { WorkflowOutput } from "../WorkflowOutput";
 import { ToolCommentaryBoundary } from "../ToolCommentaryBoundary";
-import { TimelineDisclosure } from "../TimelineDisclosure";
 import styles from "./ToolCallRow.module.css";
 import type { McpAppToolCall } from "@yep-anywhere/shared";
 import { McpAppToolCard } from "../McpAppToolCard";
+import {
+  getNoOutputBashResult,
+  shouldSuppressBashCollapsedPreview,
+} from "./noOutputBashResult";
+import {
+  ToolResultExpanded,
+  ToolRowCollapseStrip,
+  ToolRowExpandedBody,
+} from "./ToolRowExpandedContent";
+import { ToolRowHeader } from "./ToolRowHeader";
+import { useBashCommandTarget } from "./useBashCommandTarget";
+import { useToolRowDisclosure } from "./useToolRowDisclosure";
+import { useToolRowPreviewContent } from "./useToolRowPreviewContent";
+import { useCommandTooltips, useToolNameTooltip } from "./useToolRowTooltips";
+
 interface Props {
   id: string;
   toolName: string;
@@ -104,118 +84,6 @@ interface Props {
 type DeferredPreviewStyle = CSSProperties & {
   "--tool-row-deferred-preview-height"?: string;
 };
-
-interface CommandPreview {
-  text: string;
-  hiddenCount: number | null;
-}
-
-interface NoOutputBashResult {
-  exitCode?: number;
-}
-
-const COMMAND_PREVIEW_MAX_CHARS_PER_LINE = 220;
-
-interface CommandElapsed {
-  seconds: number;
-  kind: "running" | "reported" | "approximate";
-}
-
-interface CommandElapsedParams {
-  toolInput: unknown;
-  structuredResult: unknown;
-  status: ToolCallItem["status"];
-  startTimestampMs?: number | null;
-  resultTimestampMs?: number | null;
-  nowMs: number;
-}
-
-/**
- * The command's elapsed time: provider-reported runtime when present, the
- * request→result message-time delta as an approximate fallback, or the
- * still-growing elapsed for pending / backgrounded-running commands.
- * Contract: topics/provider-output-contract.md § Command execution metadata.
- */
-function computeCommandElapsed(
-  params: CommandElapsedParams,
-): CommandElapsed | null {
-  const {
-    toolInput,
-    structuredResult,
-    status,
-    startTimestampMs,
-    resultTimestampMs,
-    nowMs,
-  } = params;
-  const backgroundStatus =
-    toolInput && typeof toolInput === "object"
-      ? (toolInput as Record<string, unknown>)._backgroundTaskStatus
-      : undefined;
-
-  if (status === "pending" || backgroundStatus === "running") {
-    return typeof startTimestampMs === "number"
-      ? { seconds: (nowMs - startTimestampMs) / 1000, kind: "running" }
-      : null;
-  }
-
-  const meta = getCommandResultMeta(structuredResult);
-  if (meta.durationSeconds !== undefined) {
-    return { seconds: meta.durationSeconds, kind: "reported" };
-  }
-  // A backgrounded command's result message is just the launch ack, so its
-  // delta is not the command's runtime.
-  if (backgroundStatus !== undefined) {
-    return null;
-  }
-  if (
-    typeof startTimestampMs === "number" &&
-    typeof resultTimestampMs === "number" &&
-    resultTimestampMs >= startTimestampMs
-  ) {
-    return {
-      seconds: (resultTimestampMs - startTimestampMs) / 1000,
-      kind: "approximate",
-    };
-  }
-  return null;
-}
-
-/** Tooltip for the Ran/Running label. Computed on hover so a running
- * command's elapsed time is fresh without re-rendering the row. */
-function computeCommandElapsedTitle(
-  params: CommandElapsedParams,
-): string | null {
-  const elapsed = computeCommandElapsed(params);
-  if (!elapsed) return null;
-  const duration = formatCommandDuration(elapsed.seconds);
-  if (elapsed.kind === "running") return `running for ${duration}`;
-  return elapsed.kind === "reported" ? `took ${duration}` : `took ~${duration}`;
-}
-
-function getCommandPreview(
-  command: string,
-  visibleLineCount: number,
-): CommandPreview {
-  const maxLines = clamp(Math.round(visibleLineCount), 1, 8);
-  const lines = command.replace(/\r\n/g, "\n").split("\n");
-  const visibleLines = lines.slice(0, maxLines);
-  let hiddenChars = 0;
-  const text = visibleLines
-    .map((line) => {
-      if (line.length <= COMMAND_PREVIEW_MAX_CHARS_PER_LINE) {
-        return line;
-      }
-      hiddenChars += line.length - COMMAND_PREVIEW_MAX_CHARS_PER_LINE;
-      return `${line.slice(0, COMMAND_PREVIEW_MAX_CHARS_PER_LINE)}...`;
-    })
-    .join("\n");
-  const hiddenLines = Math.max(0, lines.length - visibleLines.length);
-
-  return {
-    text,
-    hiddenCount: getHiddenCommandCount({ hiddenChars, hiddenLines }),
-  };
-}
 
 function findNearestScrollContainer(element: HTMLElement): HTMLElement | null {
   let scrollEl = element.parentElement;
@@ -612,42 +480,22 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
     (prepared.kind === "partial" ||
       toolRegistry.hasCollapsedPreview(toolName)) &&
     !suppressCollapsedPreview;
-  const isEditTool = rendererToolName === "Edit";
-  const isReadTool = rendererToolName === "Read";
   const isBashTool = rendererToolName === "Bash";
   const bashExitCode = isBashTool
     ? getBashExitCode(structuredResult, toolResult?.content, status === "error")
     : undefined;
-  const showBashExitCode = bashExitCode !== undefined && bashExitCode !== 0;
-  const isGrepTool = rendererToolName === "Grep";
-  const handleToolNamePointerEnter = useCallback(
-    (event: React.PointerEvent<HTMLSpanElement>) => {
-      const target = event.currentTarget;
-      const textEl = target.lastElementChild as HTMLElement | null;
-      const tip = isBashTool
-        ? computeCommandElapsedTitle({
-            toolInput,
-            structuredResult,
-            status,
-            startTimestampMs,
-            resultTimestampMs,
-            nowMs: Date.now(),
-          })
-        : textEl && textEl.scrollWidth > textEl.clientWidth
-          ? textEl.textContent
-          : null;
-      setElementTextTooltip(target, tip, tooltipMode);
-    },
-    [
-      isBashTool,
-      toolInput,
-      structuredResult,
-      status,
-      startTimestampMs,
-      resultTimestampMs,
-      tooltipMode,
-    ],
-  );
+  const timing = {
+    toolInput,
+    structuredResult,
+    status,
+    startTimestampMs,
+    resultTimestampMs,
+  };
+  const handleToolNamePointerEnter = useToolNameTooltip({
+    isBashTool,
+    timing,
+    tooltipMode,
+  });
   const canRenderInteractiveSummary =
     status === "complete" ||
     (status === "error" && rendererToolName === "WriteStdin") ||
@@ -676,82 +524,23 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
     ],
   );
 
-  const interactiveSummaryContent = useMemo(() => {
-    if (
-      !canRenderInteractiveSummary ||
-      !toolRegistry.hasInteractiveSummary(toolName) ||
-      !shouldHydrateRichContent
-    ) {
-      return null;
-    }
-    return prepared.renderInteractiveSummary(interactiveSummaryContext);
-  }, [
+  const {
+    interactiveSummaryContent,
+    hasInteractiveSummary,
+    collapsedPreviewContent,
+    hasCollapsedPreview,
+  } = useToolRowPreviewContent({
     toolName,
-    interactiveSummaryContext,
-    prepared,
-    shouldHydrateRichContent,
-    canRenderInteractiveSummary,
-  ]);
-
-  const hasInteractiveSummary =
-    interactiveSummaryContent !== null &&
-    interactiveSummaryContent !== undefined &&
-    interactiveSummaryContent !== false;
-
-  const collapsedPreviewContent = useMemo(() => {
-    if (
-      suppressCollapsedPreview ||
-      (prepared.kind !== "partial" &&
-        !toolRegistry.hasCollapsedPreview(toolName) &&
-        !workflow?.view) ||
-      !shouldHydrateRichContent
-    ) {
-      return null;
-    }
-    if (
-      workflow?.view &&
-      toolResult &&
-      (workflow.markers.length > 0 || workflow.view === "matching-lines")
-    ) {
-      return (
-        <WorkflowOutput
-          text={workflow.outputText ?? toolResult.content}
-          workflow={workflow}
-          original={
-            <pre>
-              {typeof originalOutput === "string"
-                ? originalOutput
-                : JSON.stringify(originalOutput, null, 2)}
-            </pre>
-          }
-        />
-      );
-    }
-    const notice = getToolOutputNotice(toolResult);
-    return notice ? (
-      <ToolOutputNotice notice={notice} />
-    ) : (
-      prepared.renderCollapsedPreview(renderContext)
-    );
-  }, [
-    toolName,
-    suppressCollapsedPreview,
+    toolResult,
     workflow,
     originalOutput,
-    toolResult,
-    renderContext,
     prepared,
+    renderContext,
+    interactiveSummaryContext,
+    canRenderInteractiveSummary,
+    suppressCollapsedPreview,
     shouldHydrateRichContent,
-  ]);
-
-  const hasCollapsedPreview =
-    collapsedPreviewContent !== null &&
-    collapsedPreviewContent !== undefined &&
-    collapsedPreviewContent !== false;
-  const hasBashPreviewToggle = isBashTool && hasCollapsedPreview;
-  const hasEditPreviewToggle =
-    isEditTool && hasCollapsedPreview && toolResult !== undefined;
-  const hasPreviewToggle = hasBashPreviewToggle || hasEditPreviewToggle;
+  });
   const hasDeferredPreviewShell =
     !shouldHydrateRichContent &&
     mayHaveCollapsedPreview &&
@@ -759,122 +548,33 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
   const hasDeferredInteractiveShell =
     !shouldHydrateRichContent &&
     (mayHaveCollapsedPreview || mayHaveInteractiveSummary);
-  const [previewExpanded, setPreviewExpanded] = useRememberedDisclosureState(
+  const disclosure = useToolRowDisclosure({
     id,
-    "rich-preview",
-    true,
-  );
-  // Tools with collapsed preview or interactive summary don't expand
-  const isNonExpandable =
-    hasInteractiveSummary || hasCollapsedPreview || hasDeferredInteractiveShell;
-
-  // A shell poll whose whole output fits the output-preview-lines budget
-  // reads inline without a click; the row stays collapsible. The budget
-  // counts wrapped visual lines, not newlines: a single mega-line (a JSON
-  // blob, a progress-bar dump) would otherwise pass a newline count and
-  // flood the timeline.
-  const isShellSessionTool = rendererToolName === "WriteStdin";
-  const shellOutputFitsPreview = useMemo(() => {
-    if (!isShellSessionTool || status !== "complete" || toolResult?.isError) {
-      return false;
-    }
-    const output = parseShellToolOutput(
-      typeof toolResult?.content === "string" ? toolResult.content : "",
-    ).output.trim();
-    if (output.length === 0) {
-      return false;
-    }
-    const charsPerLine = estimatePreviewCharsPerLine(
-      rowWidthPx,
-      deferredPreviewTypography,
-    );
-    return (
-      estimateWrappedLineCount(output, charsPerLine) <=
-      outputToolPreviewLineCount
-    );
-  }, [
-    isShellSessionTool,
-    status,
+    toolName,
+    rendererToolName,
     toolResult,
-    outputToolPreviewLineCount,
-    rowWidthPx,
-    deferredPreviewTypography,
-  ]);
-
-  // Edit and TodoWrite tools are expanded by default
-  const defaultExpanded =
-    !isNonExpandable &&
-    (toolName === "Edit" || toolName === "TodoWrite" || shellOutputFitsPreview);
-  const [expanded, setExpanded, expandedInitiallyOverridden] =
-    useRememberedDisclosureState(id, "tool-result", defaultExpanded);
-  // A live poll completes after mount; expand it then, unless the user
-  // has toggled the row themselves.
-  const userToggledExpandRef = useRef(expandedInitiallyOverridden);
-  useEffect(() => {
-    if (shellOutputFitsPreview && !userToggledExpandRef.current) {
-      setExpanded(true);
-    }
-  }, [setExpanded, shellOutputFitsPreview]);
-
-  // Dot-expanded: inline full result for preview-first rows (starts collapsed).
-  const [dotExpanded, setDotExpanded] = useRememberedDisclosureState(
-    id,
-    "inline-tool-result",
-    false,
-  );
-  const shouldFocusExpandedTopRef = useRef(false);
-  const canInlineExpandToolResult =
-    isNonExpandable &&
-    hasInteractiveSummary &&
-    shouldHydrateRichContent &&
-    isReadTool;
-  const hasSummaryDotToggle = isGrepTool && mayHaveInteractiveSummary;
-
-  // Dot button: expandable rows + preview-first rows with an inline result.
-  const showDotBtn =
-    !isNonExpandable ||
-    canInlineExpandToolResult ||
-    hasPreviewToggle ||
-    hasSummaryDotToggle;
-
-  // Header toggles dotExpanded for preview-first inline result rows.
-  const hasHeaderDotToggle = canInlineExpandToolResult;
-  const hasPreviewHeaderToggle = hasPreviewToggle && shouldHydrateRichContent;
-  const headerIsInteractive =
-    hasDeferredInteractiveShell ||
-    hasPreviewHeaderToggle ||
-    hasHeaderDotToggle ||
-    !isNonExpandable;
-
-  const handleDotClick = (e: MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    hydrateNow();
-    if (hasPreviewToggle) {
-      setPreviewExpanded((v) => {
-        if (!v) {
-          shouldFocusExpandedTopRef.current = true;
-        }
-        return !v;
-      });
-    } else if (hasSummaryDotToggle) {
-      setSummaryExpanded((current) => !current);
-    } else if (!isNonExpandable) {
-      userToggledExpandRef.current = true;
-      setExpanded((v) => {
-        if (!v) {
-          shouldFocusExpandedTopRef.current = true;
-        }
-        return !v;
-      });
-    } else if (canInlineExpandToolResult) {
-      setDotExpanded((v) => {
-        if (!v) {
-          shouldFocusExpandedTopRef.current = true;
-        }
-        return !v;
-      });
-    }
-  };
+    status,
+    measure: {
+      rowWidthPx,
+      typography: deferredPreviewTypography,
+      previewLineCount: outputToolPreviewLineCount,
+    },
+    hasInteractiveSummary,
+    mayHaveInteractiveSummary,
+    hasCollapsedPreview,
+    hasDeferredInteractiveShell,
+    shouldHydrateRichContent,
+    hydrateNow,
+    summaryExpanded,
+    setSummaryExpanded,
+  });
+  const {
+    isNonExpandable,
+    expanded,
+    previewExpanded,
+    dotExpanded,
+    shouldFocusExpandedTopRef,
+  } = disclosure;
 
   const summary = useMemo(() => {
     return getToolSummary(
@@ -895,221 +595,22 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
     sessionMetadata?.projectPath,
     prepared,
   ]);
-  const headerCommand = isBashTool
-    ? getDisplayBashCommandFromInput(toolInput)
-    : "";
-  const commandProjectPathLinks = readProjectPathLinkTargets(
-    isRecord(toolInput) ? toolInput._projectPathLinks : undefined,
-  );
-  const hasBashDescription =
-    isBashTool &&
-    isRecord(toolInput) &&
-    typeof toolInput.description === "string" &&
-    toolInput.description.trim().length > 0;
-  const showBashCommandTarget =
-    isBashTool && !hasBashDescription && headerCommand.length > 0;
-  const bashCommandPreview = useMemo(
-    () => getCommandPreview(headerCommand, outputToolPreviewLineCount),
-    [headerCommand, outputToolPreviewLineCount],
-  );
-  const commandHasHiddenPreviewContent =
-    !bashCommandExpanded &&
-    bashCommandPreview.hiddenCount !== null &&
-    bashCommandPreview.hiddenCount > 0;
-  const bashCommandQuoteRef = useQuoteableTextSource<HTMLSpanElement>(
-    showBashCommandTarget
-      ? !noOutputBashResult && bashCommandExpanded
-        ? headerCommand
-        : bashCommandPreview.text
-      : "",
-  );
-
-  const previousHeaderCommandRef = useRef(headerCommand);
-  useEffect(() => {
-    if (previousHeaderCommandRef.current === headerCommand) return;
-    previousHeaderCommandRef.current = headerCommand;
-    setBashCommandExpanded(false);
-  }, [headerCommand, setBashCommandExpanded]);
-
-  // The command tooltip leads with the elapsed (so-far) time — "[12.5s] cmd"
-  // — refreshed on hover so a running command's elapsed stays current.
-  const handleCommandTitlePointerEnter = useCallback(
-    (event: React.PointerEvent<HTMLElement>) => {
-      const commandText =
-        event.currentTarget.querySelector<HTMLElement>(
-          "[data-tool-summary-command-text]",
-        ) ?? event.currentTarget;
-      const shouldShowTooltip =
-        commandHasHiddenPreviewContent ||
-        !isElementFullyScrollVisible(commandText);
-      if (!headerCommand || !shouldShowTooltip) {
-        setElementTextTooltip(event.currentTarget, null, tooltipMode);
-        return;
-      }
-      const elapsed = computeCommandElapsed({
-        toolInput,
-        structuredResult,
-        status,
-        startTimestampMs,
-        resultTimestampMs,
-        nowMs: Date.now(),
-      });
-      setElementTextTooltip(
-        event.currentTarget,
-        elapsed
-          ? `[${formatCommandDuration(elapsed.seconds)}] ${headerCommand}`
-          : headerCommand,
-        tooltipMode,
-      );
-    },
-    [
-      headerCommand,
-      toolInput,
-      structuredResult,
-      status,
-      startTimestampMs,
-      resultTimestampMs,
-      commandHasHiddenPreviewContent,
-      tooltipMode,
-    ],
-  );
-
-  // A described command shows the description in the header, so the command
-  // itself is only reachable by hover: always offer it (with elapsed), rather
-  // than only when the visible text overflows.
-  const handleDescribedCommandPointerEnter = useCallback(
-    (event: React.PointerEvent<HTMLElement>) => {
-      if (!headerCommand) {
-        setElementTextTooltip(event.currentTarget, null, tooltipMode);
-        return;
-      }
-      const elapsed = computeCommandElapsed({
-        toolInput,
-        structuredResult,
-        status,
-        startTimestampMs,
-        resultTimestampMs,
-        nowMs: Date.now(),
-      });
-      setElementTextTooltip(
-        event.currentTarget,
-        elapsed
-          ? `[${formatCommandDuration(elapsed.seconds)}] ${headerCommand}`
-          : headerCommand,
-        tooltipMode,
-      );
-    },
-    [
-      headerCommand,
-      toolInput,
-      structuredResult,
-      status,
-      startTimestampMs,
-      resultTimestampMs,
-      tooltipMode,
-    ],
-  );
-
-  // The visible preview is the first N output lines; hovering it shows the
-  // tail in the tooltip — "[Ns] ..." followed by the last N lines.
-  const handleOutputPreviewPointerEnter = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!isBashTool) {
-        return;
-      }
-      const output = getBashResultOutputForRichPreview(
-        structuredResult,
-        status === "error",
-      ).trimEnd();
-      const elapsed = computeCommandElapsed({
-        toolInput,
-        structuredResult,
-        status,
-        startTimestampMs,
-        resultTimestampMs,
-        nowMs: Date.now(),
-      });
-      const elapsedPrefix = elapsed
-        ? `[${formatCommandDuration(elapsed.seconds)}] `
-        : "";
-      const tooltip = getOutputTailTooltip(
-        output,
-        outputToolPreviewLineCount,
-        elapsedPrefix,
-      );
-      const outputSurface = event.currentTarget.querySelector<HTMLElement>(
-        "[data-bash-preview-output]",
-      );
-      const visibilityTarget =
-        outputSurface?.querySelector<HTMLElement>(
-          "pre, [data-fixed-font-rendered__content]",
-        ) ??
-        outputSurface ??
-        event.currentTarget;
-      setElementTextTooltip(
-        event.currentTarget,
-        getVisibilityAwareTooltipText(
-          visibilityTarget,
-          `${elapsedPrefix}${output}`,
-          tooltip,
-        ),
-        tooltipMode,
-      );
-    },
-    [
-      isBashTool,
-      structuredResult,
-      outputToolPreviewLineCount,
-      toolInput,
-      status,
-      startTimestampMs,
-      resultTimestampMs,
-      tooltipMode,
-    ],
-  );
-
-  const handleToggle = () => {
-    hydrateNow();
-    if (!isNonExpandable) {
-      userToggledExpandRef.current = true;
-      setExpanded((v) => {
-        if (!v) {
-          shouldFocusExpandedTopRef.current = true;
-        }
-        return !v;
-      });
-    }
-  };
-  const handlePreviewToggle = () => {
-    setPreviewExpanded((v) => {
-      if (!v) {
-        shouldFocusExpandedTopRef.current = true;
-      }
-      return !v;
-    });
-  };
-  const dotAriaLabel = !isNonExpandable
-    ? expanded
-      ? "Collapse"
-      : "Expand"
-    : hasPreviewToggle
-      ? previewExpanded
-        ? "Collapse preview"
-        : "Expand preview"
-      : hasSummaryDotToggle
-        ? summaryExpanded
-          ? "Collapse summary"
-          : "Expand summary"
-        : dotExpanded
-          ? "Collapse inline view"
-          : "Expand inline view";
-  const disclosureExpanded = !isNonExpandable
-    ? expanded
-    : hasPreviewToggle
-      ? previewExpanded
-      : hasSummaryDotToggle
-        ? summaryExpanded
-        : dotExpanded;
+  const command = useBashCommandTarget({
+    toolInput,
+    isBashTool,
+    hasNoOutputResult: noOutputBashResult !== null,
+    previewLineCount: outputToolPreviewLineCount,
+    bashCommandExpanded,
+    setBashCommandExpanded,
+  });
+  const tooltips = useCommandTooltips({
+    isBashTool,
+    headerCommand: command.headerCommand,
+    commandHasHiddenPreviewContent: command.commandHasHiddenPreviewContent,
+    outputToolPreviewLineCount,
+    timing,
+    tooltipMode,
+  });
 
   useLayoutEffect(() => {
     if (
@@ -1120,7 +621,13 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
     }
     shouldFocusExpandedTopRef.current = false;
     queueExpandedToolTopFocus(rowRef);
-  }, [previewExpanded, expanded, dotExpanded, rowRef]);
+  }, [
+    previewExpanded,
+    expanded,
+    dotExpanded,
+    rowRef,
+    shouldFocusExpandedTopRef,
+  ]);
 
   // Inline renderers bypass the entire tool-row structure
   if (hasInlineRenderer) {
@@ -1149,280 +656,34 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
       data-ran-tool-row={isBashTool || undefined}
       data-tool-status={status}
     >
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: interactive header has role, tabIndex, and keyboard handlers when enabled */}
-      <div
-        className={[
-          styles.toolRowHeader,
-          isNonExpandable ? `${styles["non-expandable"]}` : "",
-          showBashCommandTarget ? `${styles["has-command-preview"]}` : "",
-          noOutputBashResult || showBashExitCode
-            ? `${styles["has-result-suffix"]}`
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        data-tool-row-header
-        data-non-expandable={isNonExpandable || undefined}
-        data-has-command-preview={showBashCommandTarget || undefined}
-        data-has-result-suffix={
-          noOutputBashResult || showBashExitCode || undefined
+      <ToolRowHeader
+        toolName={toolName}
+        status={status}
+        prepared={prepared}
+        summary={summary}
+        interactiveSummaryContent={interactiveSummaryContent}
+        showInteractiveSummary={
+          hasInteractiveSummary && canRenderInteractiveSummary
         }
-        onClick={
-          hasDeferredInteractiveShell
-            ? hydrateNow
-            : hasPreviewHeaderToggle
-              ? handlePreviewToggle
-              : hasHeaderDotToggle
-                ? () =>
-                    setDotExpanded((v) => {
-                      if (!v) {
-                        shouldFocusExpandedTopRef.current = true;
-                      }
-                      return !v;
-                    })
-                : isNonExpandable
-                  ? undefined
-                  : handleToggle
-        }
-        onKeyDown={
-          hasDeferredInteractiveShell
-            ? (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  hydrateNow();
-                }
-              }
-            : hasPreviewHeaderToggle
-              ? (e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handlePreviewToggle();
-                  }
-                }
-              : hasHeaderDotToggle
-                ? (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setDotExpanded((v) => {
-                        if (!v) {
-                          shouldFocusExpandedTopRef.current = true;
-                        }
-                        return !v;
-                      });
-                    }
-                  }
-                : isNonExpandable
-                  ? undefined
-                  : (e) => e.key === "Enter" && handleToggle()
-        }
-        role={headerIsInteractive ? "button" : "presentation"}
-        tabIndex={headerIsInteractive ? 0 : undefined}
-      >
-        {!showDotBtn && (
-          <PendingToolSpinner toolName={toolName} status={status} />
-        )}
-        {status === "aborted" && (
-          <span
-            className={styles.toolAbortedIcon}
-            data-tool-aborted-icon
-            role="img"
-            aria-label="Interrupted"
-          >
-            ⨯
-          </span>
-        )}
-        {status === "incomplete" && (
-          <span
-            className={styles.toolIncompleteIcon}
-            data-tool-incomplete-icon
-            role="img"
-            aria-label="Result unavailable"
-          >
-            ?
-          </span>
-        )}
-
-        <span
-          className={toolLabelStyles.toolName}
-          data-tool-name
-          onPointerEnter={handleToolNamePointerEnter}
-        >
-          <span className={styles.disclosureAnchor}>
-            {showDotBtn && (
-              <TimelineDisclosure
-                inline
-                onClick={handleDotClick}
-                label={dotAriaLabel}
-                expanded={disclosureExpanded}
-                status={status}
-              />
-            )}
-          </span>
-          <span className={toolLabelStyles.toolNameText}>
-            {prepared.getDisplayName()}
-          </span>
-        </span>
-
-        {hasInteractiveSummary && canRenderInteractiveSummary ? (
-          <span
-            className={`${styles.toolSummary} ${styles["interactive-summary"]}${hasSummaryDotToggle ? ` ${styles["outline-summary"]}` : ""}`}
-            data-tool-summary
-            data-interactive-summary
-            data-outline-summary={hasSummaryDotToggle || undefined}
-          >
-            {interactiveSummaryContent}
-          </span>
-        ) : showBashCommandTarget && noOutputBashResult ? (
-          <span
-            className={`${styles.toolSummary} ${styles.toolSummaryCommand}`}
-            data-tool-summary
-            data-tool-summary-command
-            {...getTextTooltipAttributes(
-              commandHasHiddenPreviewContent ? headerCommand : null,
-              tooltipMode,
-            )}
-            onPointerEnter={handleCommandTitlePointerEnter}
-          >
-            <span
-              ref={bashCommandQuoteRef}
-              className={styles.toolSummaryCommandText}
-              data-tool-summary-command-text
-            >
-              <ProjectPathLinkedText
-                text={bashCommandPreview.text}
-                links={commandProjectPathLinks}
-              />
-            </span>
-          </span>
-        ) : showBashCommandTarget ? (
-          // A native button cannot contain the file anchors that may appear in
-          // the command. This delegated target preserves both interactions.
-          <span
-            className={[
-              styles.toolSummary,
-              styles.toolSummaryCommand,
-              bashCommandExpanded ? styles.expandedCommand : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            data-tool-summary
-            data-tool-summary-command
-            {...getTextTooltipAttributes(
-              commandHasHiddenPreviewContent ? headerCommand : null,
-              tooltipMode,
-            )}
-            onPointerEnter={handleCommandTitlePointerEnter}
-            aria-label={
-              bashCommandExpanded ? "Collapse command" : "Show full command"
-            }
-            aria-expanded={bashCommandExpanded}
-            onClick={(event) => {
-              if ((event.target as Element | null)?.closest?.("a,button")) {
-                return;
-              }
-              event.preventDefault();
-              event.stopPropagation();
-              setBashCommandExpanded((current) => !current);
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.target === event.currentTarget &&
-                (event.key === "Enter" || event.key === " ")
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-                setBashCommandExpanded((current) => !current);
-              }
-            }}
-            role="button"
-            tabIndex={0}
-          >
-            <span
-              ref={bashCommandQuoteRef}
-              className={styles.toolSummaryCommandText}
-              data-tool-summary-command-text
-            >
-              <ProjectPathLinkedText
-                text={
-                  bashCommandExpanded ? headerCommand : bashCommandPreview.text
-                }
-                links={commandProjectPathLinks}
-              />
-            </span>
-          </span>
-        ) : (
-          <span
-            className={styles.toolSummary}
-            data-tool-summary
-            {...(hasBashDescription && headerCommand
-              ? getTextTooltipAttributes(headerCommand, tooltipMode)
-              : {})}
-            onPointerEnter={
-              hasBashDescription && headerCommand
-                ? handleDescribedCommandPointerEnter
-                : undefined
-            }
-          >
-            {summary}
-            {status === "aborted" && (
-              <span className={styles.toolAbortedLabel} data-tool-aborted-label>
-                {" "}
-                (interrupted)
-              </span>
-            )}
-            {status === "incomplete" && (
-              <span
-                className={styles.toolIncompleteLabel}
-                data-tool-incomplete-label
-              >
-                {" "}
-                (result unavailable)
-              </span>
-            )}
-          </span>
-        )}
-
-        {noOutputBashResult && (
-          <span className={styles.toolResultSuffix} data-tool-result-suffix>
-            (no output)
-          </span>
-        )}
-        {showBashExitCode && (
-          <span
-            className={`${styles.toolResultSuffix} ${styles.toolResultSuffixRc}`}
-            data-tool-result-suffix
-            data-tool-result-suffix-rc
-          >
-            rc={bashExitCode}
-          </span>
-        )}
-
-        {headerCommand && (
-          <ToolHeaderCopyButton text={headerCommand} label="Copy command" />
-        )}
-
-        {showBashCommandTarget &&
-          !bashCommandExpanded &&
-          bashCommandPreview.hiddenCount && (
-            <HiddenContentBadge
-              className={styles.toolSummaryCommandMore}
-              data-tool-summary-command-more
-              count={bashCommandPreview.hiddenCount}
-              tooltip={headerCommand}
-            />
-          )}
-      </div>
+        noOutputBashResult={noOutputBashResult}
+        bashExitCode={bashExitCode}
+        disclosure={disclosure}
+        command={command}
+        tooltips={tooltips}
+        tooltipMode={tooltipMode}
+        onToolNamePointerEnter={handleToolNamePointerEnter}
+      />
 
       {/* Collapsed preview - shown when tool supports it (non-expandable) */}
       {hasCollapsedPreview && previewExpanded && (
         <div
           className={styles.toolRowCollapsedPreview}
           data-tool-row-collapsed-preview
-          onPointerEnter={handleOutputPreviewPointerEnter}
+          onPointerEnter={tooltips.handleOutputPreviewPointerEnter}
         >
-          {hasPreviewToggle && (
+          {disclosure.hasPreviewToggle && (
             <ToolRowCollapseStrip
-              onCollapse={() => setPreviewExpanded(false)}
+              onCollapse={disclosure.collapsePreview}
               ariaLabel="Collapse preview from left gutter"
             />
           )}
@@ -1448,9 +709,9 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
         </div>
       )}
 
-      {dotExpanded && canInlineExpandToolResult && (
+      {dotExpanded && disclosure.canInlineExpandToolResult && (
         <div className={styles.toolRowContent} data-tool-row-content>
-          <ToolRowCollapseStrip onCollapse={() => setDotExpanded(false)} />
+          <ToolRowCollapseStrip onCollapse={disclosure.collapseInlineResult} />
           <ToolResultExpanded
             prepared={prepared}
             toolResult={toolResult}
@@ -1461,23 +722,18 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
 
       {expanded && !isNonExpandable && (
         <div className={styles.toolRowContent} data-tool-row-content>
-          <ToolRowCollapseStrip
-            onCollapse={() => {
-              userToggledExpandRef.current = true;
-              setExpanded(false);
-            }}
+          <ToolRowCollapseStrip onCollapse={disclosure.collapseResult} />
+          <ToolRowExpandedBody
+            status={status}
+            toolResult={toolResult}
+            prepared={prepared}
+            context={renderContext}
+            noOutputCommand={
+              noOutputBashResult && isBashTool
+                ? command.headerCommand
+                : undefined
+            }
           />
-          {noOutputBashResult && isBashTool ? (
-            <BashNoOutputExpanded command={headerCommand} />
-          ) : status !== "error" && (status !== "complete" || !toolResult) ? (
-            <ToolUseExpanded prepared={prepared} context={renderContext} />
-          ) : (
-            <ToolResultExpanded
-              prepared={prepared}
-              toolResult={toolResult}
-              context={renderContext}
-            />
-          )}
         </div>
       )}
 
@@ -1493,152 +749,6 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
     </div>
   );
 });
-
-function ToolRowCollapseStrip({
-  onCollapse,
-  ariaLabel = "Collapse expanded tool row",
-}: {
-  onCollapse: () => void;
-  ariaLabel?: string;
-}) {
-  return (
-    <ButtonBase
-      className={styles.toolRowCollapseStrip}
-      data-tool-row-collapse-strip
-      onClick={(event) => {
-        event.stopPropagation();
-        onCollapse();
-      }}
-      aria-label={ariaLabel}
-      title={ariaLabel}
-    />
-  );
-}
-
-function shouldSuppressBashCollapsedPreview(
-  toolName: string,
-  input: unknown,
-  result: unknown,
-  status?: ToolCallItem["status"],
-  hasNoOutputBashResult = false,
-): boolean {
-  if (!isBashLikeToolName(toolName)) {
-    return false;
-  }
-
-  if (status === "pending") {
-    return !hasBashPreviewResult(input);
-  }
-
-  return result === undefined || hasNoOutputBashResult;
-}
-
-function getNoOutputBashResult(
-  toolName: string,
-  result: unknown,
-  fallbackContent?: string,
-  status?: ToolCallItem["status"],
-): NoOutputBashResult | null {
-  if (
-    !isBashLikeToolName(toolName) ||
-    (status !== "complete" && status !== "error")
-  ) {
-    return null;
-  }
-  if (result === undefined) {
-    return null;
-  }
-  const bareExitCodeIsEnvelope = status === "error";
-  if (
-    getBashResultOutputForRichPreview(result, bareExitCodeIsEnvelope).trim()
-      .length > 0
-  ) {
-    return null;
-  }
-  if (!isRecord(result)) {
-    return {
-      exitCode: getBashExitCode(
-        result,
-        fallbackContent,
-        bareExitCodeIsEnvelope,
-      ),
-    };
-  }
-  if (result.interrupted === true || result.backgroundTaskId !== undefined) {
-    return null;
-  }
-  return {
-    exitCode: getBashExitCode(result, fallbackContent, bareExitCodeIsEnvelope),
-  };
-}
-
-function hasBashPreviewResult(input: unknown): boolean {
-  return isRecord(input) && input._previewResult !== undefined;
-}
-
-function BashNoOutputExpanded({ command }: { command: string }) {
-  const commandRef = useQuoteableTextSource<HTMLPreElement>(command);
-
-  if (!command.trim()) {
-    return null;
-  }
-
-  return (
-    <pre
-      ref={commandRef}
-      className={codeStyles.codeBlock}
-      data-code-block
-      data-bash-no-output-command
-    >
-      <code>{command}</code>
-    </pre>
-  );
-}
-
-function ToolUseExpanded({
-  prepared,
-  context,
-}: {
-  prepared: PreparedToolDisplay;
-  context: RenderContext;
-}) {
-  return (
-    <div className={styles.toolUseExpanded} data-tool-use-expanded>
-      {prepared.renderToolUse(context)}
-    </div>
-  );
-}
-function getToolOutputNotice(result?: ToolResultData) {
-  if (!result || result.isError || result.media?.length) return undefined;
-  return parseToolOutputNotice(result.content);
-}
-
-function ToolResultExpanded({
-  prepared,
-  toolResult,
-  context,
-}: {
-  prepared: PreparedToolDisplay;
-  toolResult: ToolResultData | undefined;
-  context: RenderContext;
-}) {
-  if (!toolResult)
-    return (
-      <div className={styles.toolNoResult} data-tool-no-result>
-        No result data
-      </div>
-    );
-  const notice = getToolOutputNotice(toolResult);
-  return (
-    <div className={styles.toolResultExpanded} data-tool-result-expanded>
-      {notice ? (
-        <ToolOutputNotice notice={notice} expanded />
-      ) : (
-        prepared.renderToolResult(context)
-      )}
-    </div>
-  );
-}
 export {
   DEFERRED_PREVIEW_HEIGHT,
   estimateDeferredPreviewHeightPx,

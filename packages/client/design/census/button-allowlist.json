@@ -194,7 +194,7 @@
     }
   },
   "roleButtons": {
-    "components/blocks/ToolCallRow.tsx": {
+    "components/blocks/ToolRowHeader.tsx": {
       "count": 1,
       "reason": "Inline text that toggles in place (a <span> inside running text), with its own Enter/Space handling; predates the button family."
     },
