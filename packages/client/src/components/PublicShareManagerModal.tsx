@@ -967,6 +967,12 @@ function SourcePublicShareManagerModal({
                       {item.projectName ??
                         t("publicShareManagementUnknownProject")}
                       {` · ${modeLabel}`}
+                      {item.workerCount
+                        ? ` · ${t("sessionShareWorkerCount", { count: item.workerCount })}`
+                        : ""}
+                      {item.includesSubagents
+                        ? ` · ${t("sessionShareWithSubagents")}`
+                        : ""}
                       {bytes ? ` · ${bytes}` : ""}
                     </PublicShareInventoryMeta>
                     <PublicShareInventoryMeta>

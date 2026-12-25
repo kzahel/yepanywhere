@@ -126,6 +126,12 @@ export function createPublicShareManagementRoutes(
       snapshotBytes: record.snapshotBytes,
       activeViewerCount: deps.publicShareService.getActiveViewerCount(record),
       hasViewerSnapshots: Object.keys(record.viewerSnapshots ?? {}).length > 0,
+      ...(record.selection?.workers?.length
+        ? { workerCount: record.selection.workers.length }
+        : {}),
+      ...(record.selection?.includeSubagents
+        ? { includesSubagents: true }
+        : {}),
     }));
     const last = page.at(-1);
     const hasMore = start >= 0 && start + page.length < records.length;

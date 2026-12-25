@@ -224,6 +224,8 @@ export interface PublicShareManagementItem {
   snapshotBytes?: number;
   activeViewerCount: number;
   hasViewerSnapshots: boolean;
+  workerCount?: number;
+  includesSubagents?: boolean;
 }
 
 export interface PublicShareManagementListResponse {

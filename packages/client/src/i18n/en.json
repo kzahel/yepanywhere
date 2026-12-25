@@ -1743,6 +1743,8 @@
   "sessionShareCopyFrozenReadOnly": "Copy Frozen Snapshot Link",
   "sessionShareCopyLiveReadOnly": "Copy Live Link",
   "sessionShareNewLinks": "Include in new links",
+  "sessionShareWorkerCount": "Workers: {count}",
+  "sessionShareWithSubagents": "Subagents included",
   "sessionShareSubagents": "Include subagents",
   "sessionShareWorkers": "Include workers ({count} selected)",
   "sessionShareMissingWorker": "Remove unavailable worker {id}",
