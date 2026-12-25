@@ -4,23 +4,11 @@ import { PeerAccessManager } from "./peer-api/manager.js";
 import { readServerIdentity } from "./core-api/server-identity.js";
 import { revokeHostedPeerAgentApiAccess } from "./sdk/providers/provider-runtime-host.js";
 import "./startupEnv.js";
-import { execFile } from "node:child_process";
 import * as fs from "node:fs";
-import { createServer as createHttpsServer } from "node:https";
 import * as os from "node:os";
 import * as path from "node:path";
-import { serve, upgradeWebSocket } from "@hono/node-server";
-import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
-import { WebSocketServer } from "ws";
-import {
-  SPEECH_RELAY_CHANNEL,
-  idleReapHoursToMs,
-  isClaudeProviderName,
-  isYaSessionId,
-  toUrlProjectId,
-  parseSpeechVoiceBackends,
-  unionSpeechVoiceBackends,
-} from "@yep-anywhere/shared";
+import { upgradeWebSocket } from "@hono/node-server";
+import { idleReapHoursToMs } from "@yep-anywhere/shared";
 import { createApp } from "./app.js";
 import { reattachProviderRuntimes } from "./server-provider-reattach.js";
 import {
@@ -42,23 +30,19 @@ import {
 } from "./codex/correlationDebugLogger.js";
 import { loadConfig } from "./config.js";
 import { registerDevWrapperBackend } from "./dev-wrapper-client.js";
-import { DeviceBridgeService } from "./device/DeviceBridgeService.js";
-import { detectAdb } from "./device/adb.js";
+import type { DeviceBridgeService } from "./device/DeviceBridgeService.js";
+import { createDeviceBridgeIfAvailable } from "./device/device-bridge-startup.js";
 import { DESKTOP_BOOTSTRAP_PROTOCOL_VERSION } from "./desktop/DesktopBootstrapService.js";
 import { readDesktopBootstrapServiceFromStdin } from "./desktop/startup.js";
-import {
-  attachUnifiedUpgradeHandler,
-  createFrontendProxy,
-  createStaticRoutes,
-} from "./frontend/index.js";
+import { createFrontendProxy } from "./frontend/index.js";
 import { ensureSelfSignedCertificate } from "./https/self-signed.js";
 import {
-  getLogFilePath,
   getLogger,
   initLogger,
   interceptConsole,
   startResourceSampling,
 } from "./logging/index.js";
+import { createDebugSessionSource } from "./maintenance/debug-session-source.js";
 import { createMaintenanceDiagnostics } from "./maintenance/diagnostics.js";
 import {
   setDebugContext,
@@ -74,27 +58,29 @@ import { openCodeRelationshipWatcherSpec } from "./sessions/opencode-child-sourc
 import { getOrCreateVapidKeys } from "./push/index.js";
 import { createSpeechRoutes } from "./routes/speech.js";
 import { createUploadRoutes } from "./routes/upload.js";
-import { getServerCompatibilityInfo } from "./routes/version.js";
 import { createWsRelayRoutes } from "./routes/ws-relay.js";
 import { createAcceptRelayConnection } from "./routes/ws-relay.js";
 import { warnIfCodexVersionMismatch } from "./codex-version-advisory.js";
-import { detectClaudeCli } from "./sdk/cli-detection.js";
 import { initMessageLogger } from "./sdk/messageLogger.js";
 import { MockServerClaudeProvider } from "./sdk/mock.js";
 import {
   closeProviderRuntimeHostRegistration,
   ensureProviderRuntimeHost,
-  isProviderRuntimeHostAvailable,
 } from "./sdk/providers/provider-runtime-host.js";
 import { isProviderHostDegraded } from "./sdk/providers/provider-host-status.js";
-import { ClaudeGatewayProvider } from "./sdk/providers/claude-gateway.js";
-import { gatewayEffortProbeCache } from "./services/GatewayEffortProbe.js";
-import { syncGatewayServiceExports } from "./sdk/providers/gatewayServiceExport.js";
-import { ClaudeOllamaProvider } from "./sdk/providers/claude-ollama.js";
-import { grokACPProvider } from "./sdk/providers/grok-acp.js";
 import { configureAuthAudit } from "./security/authAuditLog.js";
+import { openServerInBrowser } from "./server-browser-launch.js";
+import {
+  mountFrontend,
+  mountStableFrontend,
+} from "./server-frontend-routes.js";
 import { announceLocalhostListening } from "./server-instance-record.js";
+import { applySavedProviderSettings } from "./server-provider-settings.js";
+import { syncRelayConnection } from "./server-relay-connection.js";
 import { createServerServices } from "./server-services.js";
+import { logStartupConfig, reportClaudeCli } from "./server-startup-log.js";
+import { createStartupTiming } from "./server-startup-timing.js";
+import { reportUnhandledRejection } from "./server-unhandled-rejection.js";
 import {
   type HostAwakeService,
   type SecurityClientService,
@@ -102,14 +88,10 @@ import {
 } from "./services/index.js";
 import { providerInstallationCoordinator } from "./services/ProviderInstallationCoordinator.js";
 import type { NativePushService } from "./push/NativePushService.js";
-import { configureInboundWebSocketMessageLimit } from "./websocketLimits.js";
 import {
-  type SpeechRegistryInitOptions,
-  SpeechBackendRegistry,
-  getRequestedSpeechBackendIds,
-  registerSpeechBackends,
-} from "./services/voice/registry.js";
-import { SpeechBackendInstallService } from "./services/voice/speechBackendInstall.js";
+  createSpeechBackendInitializer,
+  prepareSpeechBackends,
+} from "./services/voice/speech-startup.js";
 import { observeCodexRolloutTree } from "./sessions/codex-shared-scan-cache.js";
 import { codexSessionWatcherSpec } from "./sessions/codex-thread-index.js";
 import {
@@ -117,12 +99,10 @@ import {
   type NetworkListenerControl,
   NetworkListeners,
 } from "./network/listeners.js";
+import { createServerListenerFactory } from "./network/server-listener.js";
+import { readPerfPersistedAugmentDelayMs } from "./perf-persisted-augment-delay.js";
 import { providerCatalogFamily } from "./sessions/provider-catalog-family.js";
 import { standaloneSessionWatcherSpecs } from "./watcher/provider-observation-wiring.js";
-import {
-  boundSessionSource,
-  resolveLegacySessionSource,
-} from "./sessions/provider-resolution.js";
 import { UploadManager } from "./uploads/manager.js";
 import {
   EventBus,
@@ -138,49 +118,10 @@ process.setMaxListeners(50);
 // The Claude Agent SDK can throw "ProcessTransport is not ready for writing"
 // from its internal streamInput() in a detached async context when a CLI
 // process dies. This isn't catchable from our Process.processMessages() loop.
-process.on("unhandledRejection", (reason) => {
-  const message =
-    reason instanceof Error ? reason.message : String(reason ?? "unknown");
-  const stack = reason instanceof Error ? reason.stack : undefined;
-
-  // Known SDK transport errors — these are already handled by Process via
-  // isProcessTerminationError when they surface through the iterator, but
-  // streamInput failures arrive as unhandled rejections.
-  const isTransportError =
-    message.includes("ProcessTransport is not ready") ||
-    message.includes("not ready for writing");
-
-  if (isTransportError) {
-    console.warn(
-      `[unhandledRejection] SDK transport error (session process likely died): ${message}`,
-    );
-  } else {
-    console.error(`[unhandledRejection] ${message}`);
-    if (stack) {
-      console.error(stack);
-    }
-  }
-});
+process.on("unhandledRejection", reportUnhandledRejection);
 
 const desktopBootstrapService = await readDesktopBootstrapServiceFromStdin();
 const config = loadConfig();
-
-function readPerfPersistedAugmentDelayMs(): number | undefined {
-  const raw = process.env.YA_PERF_PERSISTED_AUGMENT_DELAY_MS;
-  if (raw === undefined) return undefined;
-  if (!process.env.PERF_RUN_ID) {
-    throw new Error(
-      "YA_PERF_PERSISTED_AUGMENT_DELAY_MS requires a tracked performance run",
-    );
-  }
-  const delayMs = Number(raw);
-  if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > 10_000) {
-    throw new Error(
-      "YA_PERF_PERSISTED_AUGMENT_DELAY_MS must be between 0 and 10000",
-    );
-  }
-  return delayMs;
-}
 
 const ATTACHMENT_STAGING_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const PROVIDER_WATCH_ACTIVATION_DELAY_MS = 1_000;
@@ -384,41 +325,9 @@ initCodexCorrelationDebugLogger();
 // Log configuration for discoverability
 console.log(`[Config] Data dir: ${config.dataDir}`);
 configureAuthAudit(config.dataDir);
-console.log(
-  `[Config] Log file: ${getLogFilePath({ logDir: config.logDir, logFile: config.logFile })}`,
-);
-if (config.desktopRuntime) {
-  console.log("[Config] Desktop runtime enabled");
-}
-if (config.codexCliPath) {
-  console.log(`[Config] Codex CLI path: ${config.codexCliPath}`);
-}
-getLogger().info(
-  {
-    event: "summary_parser_worker_config",
-    claudeSummaryParserWorkerMode: config.claudeSummaryParserWorkerMode,
-    codexSummaryParserWorkerMode: config.codexSummaryParserWorkerMode,
-    claudeSummaryParserWorkerEnv:
-      process.env.CLAUDE_SUMMARY_PARSER_WORKER ?? null,
-    codexSummaryParserWorkerEnv:
-      process.env.CODEX_SUMMARY_PARSER_WORKER ?? null,
-  },
-  "SUMMARY_PARSER_WORKER: evaluated config",
-);
+logStartupConfig(config);
 
-// Check for Claude CLI (optional - warn if not found)
-const cliInfo = detectClaudeCli();
-if (cliInfo.found) {
-  console.log(`Claude CLI found: ${cliInfo.path} (${cliInfo.version})`);
-} else {
-  console.warn("Warning: Claude CLI not found.");
-  console.warn("Claude Code sessions will not be available.");
-  console.warn(
-    process.platform === "win32"
-      ? "Install: irm https://claude.ai/install.ps1 | iex"
-      : "Install: curl -fsSL https://claude.ai/install.sh | bash",
-  );
-}
+reportClaudeCli();
 
 await warnIfCodexVersionMismatch(config);
 
@@ -518,27 +427,8 @@ function startAttachmentStagingCleanup(): void {
 }
 
 async function startServer() {
-  const startupStart = Date.now();
-  let lastStartupMark = startupStart;
-  const startupTimings: Array<{
-    phase: string;
-    deltaMs: number;
-    elapsedMs: number;
-  }> = [];
-
-  const markStartup = (phase: string): void => {
-    const now = Date.now();
-    const timing = {
-      phase,
-      deltaMs: now - lastStartupMark,
-      elapsedMs: now - startupStart,
-    };
-    startupTimings.push(timing);
-    lastStartupMark = now;
-    console.log(
-      `[Startup] ${timing.phase} (+${timing.deltaMs}ms, total ${timing.elapsedMs}ms)`,
-    );
-  };
+  const { startupStart, markStartup, logStartupSummary } =
+    createStartupTiming();
 
   markStartup("startup began");
 
@@ -686,52 +576,12 @@ async function startServer() {
   });
   updateFileAccess(serverSettingsService.getSetting("fileAccess"));
 
-  // Seed Claude transport settings from persisted settings
-  gatewayEffortProbeCache.setEnabled(
-    serverSettingsService.getSetting("gatewayServiceEffortDetection") ?? true,
-  );
-  await ClaudeGatewayProvider.configureGatewayServices({
-    services: serverSettingsService.getSetting("gatewayServices") ?? [],
-    defaultServiceId: serverSettingsService.getSetting(
-      "defaultGatewayServiceId",
-    ),
-    disableAgent: serverSettingsService.getSetting("claudeGatewayDisableAgent"),
-    disablePlanMode: serverSettingsService.getSetting(
-      "claudeGatewayDisablePlanMode",
-    ),
+  await applySavedProviderSettings({
+    config,
+    serverSettingsService,
+    modelInfoService,
+    sessionMetadataService,
   });
-  await syncGatewayServiceExports({
-    services: serverSettingsService.getSetting("gatewayServices") ?? [],
-    enabled:
-      serverSettingsService.getSetting("gatewayServiceExportEnabled") ?? false,
-  });
-  const savedOllamaUrl = serverSettingsService.getSetting("ollamaUrl");
-  const savedOllamaSystemPrompt =
-    serverSettingsService.getSetting("ollamaSystemPrompt");
-  const savedOllamaUseFullSystemPrompt =
-    serverSettingsService.getSetting("ollamaUseFullSystemPrompt") ?? false;
-  if (savedOllamaUrl) {
-    ClaudeOllamaProvider.setOllamaUrl(savedOllamaUrl);
-  }
-  ClaudeOllamaProvider.setSystemPrompt(savedOllamaSystemPrompt);
-  ClaudeOllamaProvider.setUseFullSystemPrompt(savedOllamaUseFullSystemPrompt);
-  grokACPProvider.setAmbientXaiApiKey(config.ambientXaiApiKey);
-  grokACPProvider.setUseAmbientXaiApiKey(
-    serverSettingsService.getSetting("grokBuildUseXaiApiKey") ?? false,
-  );
-
-  // Warm configured model catalogs (non-blocking, best-effort).
-  if (ClaudeGatewayProvider.isConfigured()) {
-    modelInfoService.warmProvider("claude-gateway").catch(() => {});
-  }
-  if (
-    ClaudeOllamaProvider.isExplicitlyConfigured() ||
-    savedOllamaSystemPrompt ||
-    savedOllamaUseFullSystemPrompt ||
-    sessionMetadataService.hasRecordedProvider("claude-ollama")
-  ) {
-    modelInfoService.warmProvider("claude-ollama").catch(() => {});
-  }
 
   // Log auth status
   if (config.authDisabled) {
@@ -775,100 +625,16 @@ async function startServer() {
   const effectiveLocalhostUrl = `${serverProtocol}://127.0.0.1:${effectiveServerPort}`;
   console.log(`Server URL: ${effectiveLocalhostUrl}`);
 
-  // Detect ADB and create emulator bridge service (lazy start)
-  const adbPath = await detectAdb();
-  let deviceBridgeService: DeviceBridgeService | undefined;
-  if (adbPath) {
-    deviceBridgeService = new DeviceBridgeService({
-      adbPath,
-      dataDir: config.dataDir,
-    });
-    console.log(`[DeviceBridge] ADB detected at ${adbPath}`);
-    if (deviceBridgeService.hasBinary()) {
-      console.log(
-        "[DeviceBridge] Sidecar binary found (will start on first use)",
-      );
-    } else {
-      console.log(
-        "[DeviceBridge] Sidecar binary not found (feature disabled until binary is available)",
-      );
-    }
-  } else {
-    console.log(
-      "[DeviceBridge] ADB not found, device bridge streaming disabled",
-    );
-  }
+  const deviceBridgeService = await createDeviceBridgeIfAvailable(
+    config.dataDir,
+  );
 
-  const persistedSpeechBackends =
-    parseSpeechVoiceBackends(
-      serverSettingsService.getSetting("speechVoiceBackends"),
-    ) ?? [];
-  const populatedSpeechBackends = unionSpeechVoiceBackends(
-    persistedSpeechBackends,
-    config.voiceBackends,
-  );
-  if (populatedSpeechBackends.join(",") !== persistedSpeechBackends.join(",")) {
-    await serverSettingsService.updateSettings({
-      speechVoiceBackends: populatedSpeechBackends,
-    });
-    console.log(
-      `[Voice] Copied local backends from YEP_VOICE_BACKENDS into server settings: ${populatedSpeechBackends.join(", ")}`,
-    );
-  }
-  const speechBackendOptions: SpeechRegistryInitOptions = {
-    voiceInputEnabled: config.voiceInputEnabled,
-    voiceBackends: [...config.voiceBackends, ...populatedSpeechBackends],
-    deepgramApiKey: config.deepgramApiKey,
-    xaiSttApiKey: config.xaiSttApiKey,
-    whisperModel: config.whisperModel,
-    whisperDevice:
-      serverSettingsService.getSetting("speechWhisperGpu") === undefined
-        ? config.whisperDevice
-        : serverSettingsService.getSetting("speechWhisperGpu")
-          ? "cuda"
-          : "cpu",
-    whisperComputeType: config.whisperComputeType,
-    parakeetModel: config.parakeetModel,
-    parakeetDevice: config.parakeetDevice,
-    nemoModel: config.nemoModel,
-    nemoDevice: config.nemoDevice,
-    graniteModel: config.graniteModel,
-    graniteDevice: config.graniteDevice,
-    qwenModel: config.qwenModel,
-    qwenDevice: config.qwenDevice,
-  };
-  const speechBackendRegistry = new SpeechBackendRegistry();
-  const speechBackendInstallService = new SpeechBackendInstallService(
-    async (id) => {
-      speechBackendRegistry.revalidate(id);
-      await speechBackendRegistry.waitForValidation();
-    },
-  );
-  serverSettingsService.onSettingsChanged((next, previous) => {
-    speechBackendOptions.whisperDevice =
-      next.speechWhisperGpu === undefined
-        ? config.whisperDevice
-        : next.speechWhisperGpu
-          ? "cuda"
-          : "cpu";
-    if (next.speechVoiceBackends === previous.speechVoiceBackends) return;
-    void registerSpeechBackends(speechBackendRegistry, {
-      ...speechBackendOptions,
-      voiceBackends: [
-        ...config.voiceBackends,
-        ...unionSpeechVoiceBackends(next.speechVoiceBackends),
-      ],
-    }).catch((error) => {
-      console.error("[Voice] Could not enable speech backends:", error);
-    });
-  });
-  const requestedSpeechBackends =
-    getRequestedSpeechBackendIds(speechBackendOptions);
-  if (requestedSpeechBackends.length > 0) {
-    console.log(
-      `[Voice] Server-routed backends requested: ${requestedSpeechBackends.join(", ")}`,
-    );
-  }
+  const {
+    speechBackendOptions,
+    speechBackendRegistry,
+    speechBackendInstallService,
+    requestedSpeechBackends,
+  } = await prepareSpeechBackends(config, serverSettingsService);
 
   const savedIdleReapHours = serverSettingsService.getSetting("idleReapHours");
   const idleTimeoutMs =
@@ -1068,47 +834,11 @@ async function startServer() {
   setDebugContext({
     supervisor,
     claudeSessionsDir: config.claudeSessionsDir,
-    getSessionSource: async (projectPath, sessionId) => {
-      const identity = isYaSessionId(sessionId)
-        ? sessionMetadataService.identities.resolveYa(sessionId)
-        : undefined;
-      if (identity && !identity.native) return null;
-      const project = await scanner.getOrCreateProject(
-        identity?.projectId ?? toUrlProjectId(projectPath),
-      );
-      if (
-        !project ||
-        !isClaudeProviderName(identity?.provider ?? project.provider)
-      )
-        return null;
-      const bound = boundSessionSource(
-        project,
-        sessionId,
-        { readerFactory },
-        identity ? { kind: "stored", identity } : { kind: "legacy" },
-      );
-      if (bound === null) return null;
-      const legacy = bound
-        ? undefined
-        : await resolveLegacySessionSource(
-            {
-              reader: readerFactory(project),
-              provider: project.provider,
-              sessionDir: project.sessionDir,
-              kind: "primary",
-            },
-            sessionId,
-            project,
-            { readerFactory, identities: sessionMetadataService.identities },
-          );
-      return bound || legacy
-        ? {
-            reader: bound?.source.reader ?? legacy!.source.reader,
-            nativeSessionId: bound?.nativeSessionId ?? legacy!.nativeSessionId,
-            projectId: bound?.projectId ?? project.id,
-          }
-        : null;
-    },
+    getSessionSource: createDebugSessionSource({
+      scanner,
+      readerFactory,
+      sessionMetadataService,
+    }),
   });
 
   // Upload routes must be mounted before the frontend proxy catch-all.
@@ -1204,206 +934,52 @@ async function startServer() {
 
   // Function to start/restart relay client with current config
   async function updateRelayConnection() {
-    const relayConfig = remoteAccessService.getActiveRelayConfig();
-    if (relayConfig?.url && relayConfig?.username) {
-      const compatibility = await getServerCompatibilityInfo({
-        browserSettingsBackupAvailable: true,
-        securityClientAuditAvailable: true,
-        nativePush: nativePushService.version(),
-        getDeviceBridgeState: () => {
-          if (!deviceBridgeService) return "unavailable";
-          return deviceBridgeService.hasBinary() ? "available" : "downloadable";
-        },
-        isDeviceBridgeEnabled: () =>
-          serverSettingsService.getSetting("deviceBridgeEnabled") ?? false,
-        providerHostControlAvailable: isProviderRuntimeHostAvailable(),
-        isLiveWorktreeMonitoringEnabled: () =>
-          serverSettingsService.getSetting("liveWorktreeMonitoringEnabled"),
-      });
-      relayClientService.start({
-        relayUrl: relayConfig.url,
-        username: relayConfig.username,
-        installId: installService.getInstallId(),
-        appVersion: compatibility.appVersion,
-        resumeProtocolVersion: compatibility.resumeProtocolVersion,
-        renderProtocolVersion: compatibility.renderProtocolVersion,
-        remoteCompatibilityLevel: compatibility.remoteCompatibilityLevel,
-        capabilities: compatibility.capabilities,
-        onRelayConnection: acceptRelayConnection,
-        onStatusChange: (status) => {
-          console.log(`[Relay] Status: ${status}`);
-        },
-      });
-      if (speechBackendRegistry.enabledIds().length > 0) {
-        relaySpeechClientService.start({
-          relayUrl: relayConfig.url,
-          username: relayConfig.username,
-          installId: installService.getInstallId(),
-          channel: SPEECH_RELAY_CHANNEL,
-          appVersion: compatibility.appVersion,
-          resumeProtocolVersion: compatibility.resumeProtocolVersion,
-          renderProtocolVersion: compatibility.renderProtocolVersion,
-          remoteCompatibilityLevel: compatibility.remoteCompatibilityLevel,
-          capabilities: compatibility.capabilities,
-          onRelayConnection: acceptRelayConnection,
-          onStatusChange: (status) => {
-            console.log(`[Relay speech] Status: ${status}`);
-          },
-        });
-      } else {
-        relaySpeechClientService.stop();
-      }
-    } else {
-      relayClientService.stop();
-      relaySpeechClientService.stop();
-    }
+    await syncRelayConnection({
+      remoteAccessService,
+      relayClientService,
+      relaySpeechClientService,
+      installService,
+      nativePushService,
+      serverSettingsService,
+      speechBackendRegistry,
+      deviceBridgeService,
+      getAcceptRelayConnection: () => acceptRelayConnection,
+    });
   }
 
   // Wire up the callback for relay config changes from API routes
   relayConfigCallbackHolder.callback = updateRelayConnection;
 
-  let speechBackendInitializationStarted = false;
-  function startSpeechBackendInitialization(): void {
-    if (
-      speechBackendInitializationStarted ||
-      requestedSpeechBackends.length === 0
-    ) {
-      return;
-    }
-    speechBackendInitializationStarted = true;
-    console.log(
-      `[Voice] Initializing server-routed backends after health is available: ${requestedSpeechBackends.join(", ")}`,
-    );
-    void registerSpeechBackends(speechBackendRegistry, speechBackendOptions)
-      .then(async () => {
-        const enabledSpeechBackends = speechBackendRegistry.enabledIds();
-        if (enabledSpeechBackends.length > 0) {
-          console.log(
-            `[Voice] Enabled server-routed backends: ${enabledSpeechBackends.join(", ")}`,
-          );
-        }
-        await updateRelayConnection();
-      })
-      .catch((error) => {
-        const message =
-          error instanceof Error ? error.message : String(error ?? "unknown");
-        console.error(`[Voice] Backend initialization failed: ${message}`);
-      });
-  }
+  const startSpeechBackendInitialization = createSpeechBackendInitializer({
+    speechBackendOptions,
+    speechBackendRegistry,
+    requestedSpeechBackends,
+    updateRelayConnection,
+  });
 
   // Start relay connection on boot if configured
   await updateRelayConnection();
   markStartup("relay connection update completed");
 
-  // Serve stable (emergency) UI from /_stable/ path if available
-  // This bypasses HMR and serves pre-built assets directly
-  if (config.serveFrontend && fs.existsSync(config.stableDistPath)) {
-    const stableRoutes = createStaticRoutes({
-      distPath: config.stableDistPath,
-      basePath: "/_stable",
-    });
-    app.route("/_stable", stableRoutes);
-    console.log(
-      `[Frontend] Stable UI available at /_stable/ from ${config.stableDistPath}`,
-    );
-  }
+  mountStableFrontend(app, config);
   markStartup("frontend routes configured");
 
-  // Add frontend proxy as the final catch-all (AFTER all API routes including uploads)
-  if (frontendProxy) {
-    const proxy = frontendProxy;
-    app.all("*", (c) => {
-      const { incoming, outgoing } = c.env;
-      if (!incoming || !outgoing) {
-        return c.text("Not found", 404);
-      }
-      proxy.web(incoming, outgoing);
-      return RESPONSE_ALREADY_SENT;
-    });
-  }
-
-  // Production: serve static files (must be added after API routes)
-  if (config.serveFrontend && isProduction) {
-    const distExists = fs.existsSync(config.clientDistPath);
-    if (distExists) {
-      const staticRoutes = createStaticRoutes({
-        distPath: config.clientDistPath,
-      });
-      app.route("/", staticRoutes);
-      console.log(
-        `[Frontend] Serving static files from ${config.clientDistPath}`,
-      );
-    } else {
-      console.warn(
-        `[Frontend] Warning: dist not found at ${config.clientDistPath}. Run 'pnpm build' first.`,
-      );
-    }
-  }
+  mountFrontend(app, config, frontendProxy, isProduction);
 
   // Determine effective port (CLI override or saved setting or default)
   const effectivePort = networkBindingService.getLocalhostPort();
 
-  // Helper to create a server with WebSocket support
-  function createServer(
-    port: number,
-    hostname: string,
-    onReady?: (info: { port: number }) => void,
-    options?: { fatalOnError?: boolean },
-  ): ReturnType<typeof serve> {
-    const { fatalOnError = false } = options ?? {};
-    // Each listener owns its WebSocket server: closing an old network binding
-    // must not close admission on another listener's sockets.
-    const wss = new WebSocketServer({ noServer: true });
-    configureInboundWebSocketMessageLimit(wss);
-    const server = tlsOptions
-      ? serve(
-          {
-            fetch: app.fetch,
-            websocket: { server: wss },
-            port,
-            hostname,
-            createServer: createHttpsServer,
-            serverOptions: tlsOptions,
-          },
-          onReady,
-        )
-      : serve(
-          { fetch: app.fetch, websocket: { server: wss }, port, hostname },
-          onReady,
-        );
-
-    server.on("error", (error: unknown) => {
-      const err = error as NodeJS.ErrnoException;
-      const listenUrl = `${serverProtocol}://${hostname}:${port}`;
-      console.error(
-        `[Server] Failed to bind ${listenUrl}: ${err.message ?? "Unknown error"}`,
-      );
-      if (err.code === "EADDRINUSE") {
-        console.error(
-          `[Server] Port ${port} is already in use. Stop the existing process or run with a different PORT.`,
-        );
-      }
-      if (fatalOnError) {
-        process.exit(1);
-      }
-    });
-
-    attachUnifiedUpgradeHandler(server, {
-      peerUpgrade: (request, socket, head) =>
-        peerAccess?.handleUpgrade(request, socket, head) ?? false,
-      appUpgrade: (request, socket, head) =>
-        artifactServer.handleUpgrade(request, socket, head),
-      frontendProxy,
-      isApiPath: (urlPath) => urlPath.startsWith("/api"),
-    });
-    return server;
-  }
-
   // The listening sockets. A change binds its new sockets before releasing
   // the old ones and never exits on failure (topics/connection-safe-settings.md).
   const networkListeners = new NetworkListeners({
-    create: ({ host, port }, { fatalOnError, onReady }) =>
-      createServer(port, host, onReady, { fatalOnError }),
+    create: createServerListenerFactory({
+      app,
+      artifactServer,
+      peerAccess,
+      frontendProxy,
+      tlsOptions,
+      serverProtocol,
+    }),
     onBound: (address) => {
       console.log(
         `Server URL: ${serverProtocol}://${formatListenerAddress(address)}`,
@@ -1467,37 +1043,7 @@ async function startServer() {
     startSpeechBackendInitialization();
 
     if (config.openBrowser) {
-      const platform = os.platform();
-      let cmd: string;
-      let args: string[];
-      if (platform === "darwin") {
-        cmd = "open";
-        args = [serverUrl];
-      } else if (platform === "win32") {
-        cmd = "cmd";
-        args = ["/c", "start", "", serverUrl];
-      } else {
-        // Detect WSL: use cmd.exe to open in Windows browser
-        let isWsl = false;
-        try {
-          isWsl = fs
-            .readFileSync("/proc/version", "utf-8")
-            .toLowerCase()
-            .includes("microsoft");
-        } catch {}
-        if (isWsl) {
-          cmd = "cmd.exe";
-          args = ["/c", "start", "", serverUrl];
-        } else {
-          cmd = "xdg-open";
-          args = [serverUrl];
-        }
-      }
-      execFile(cmd, args, (err) => {
-        if (err) {
-          console.warn(`Could not open browser: ${err.message}`);
-        }
-      });
+      openServerInBrowser(serverUrl);
     }
 
     // Notify all connected clients that the backend has restarted
@@ -1573,14 +1119,7 @@ async function startServer() {
   });
   queueRestartForShutdown = queueRestartHandoff;
 
-  const totalStartupMs = Date.now() - startupStart;
-  console.log(`[Startup] completed in ${totalStartupMs}ms`);
-  console.log("[Startup] Timing summary:");
-  for (const timing of startupTimings) {
-    console.log(
-      `- ${timing.phase}: +${timing.deltaMs}ms (total ${timing.elapsedMs}ms)`,
-    );
-  }
+  logStartupSummary();
 }
 
 startServer().catch((error) => {
