@@ -46,6 +46,152 @@ export interface PiTailWindow {
   latest?: { model: string | null; usage: PiUsageEvidence | null };
 }
 
+interface PiTailWindowOptions {
+  tailCompactions?: number;
+  tailTurns?: number;
+  afterMessageId?: string;
+  needLatestSummary: boolean;
+}
+
+/** The scan is over; without a window the full branch reducer must read. */
+interface PiScanResult {
+  window?: PiTailWindow;
+}
+
+/** One backward walk over a transcript: what it has certified so far. */
+class PiTailScan {
+  private readonly newestFirst: WindowRecord[] = [];
+  private readonly seen = new Set<string>();
+  /** The parent the next older record must be. */
+  private expected: string | null | undefined;
+  private compactions = 0;
+  private turns = 0;
+  private target?: { index: number; cut: "compactions" | "turns" };
+  private candidateCompaction: number | undefined;
+  private foundAfter = false;
+  private intervalTurn: number | undefined;
+  private safeCompaction: number | undefined;
+  private safeTurn: number | undefined;
+  /** The chosen page, kept while older metadata records are checked. */
+  private page: PiTailWindow | undefined;
+  private model: string | undefined;
+  private usage: PiUsageEvidence | null | undefined;
+
+  constructor(private readonly options: PiTailWindowOptions) {}
+
+  /** Takes the next older record; a result ends the scan. */
+  accept(entry: PiSessionEntry, offset: number): PiScanResult | undefined {
+    if (entry.type === "session") return this.expected ? {} : undefined;
+    if (!this.follow(entry)) return {};
+    this.readSummary(entry);
+    if (this.page)
+      return this.summarySettled() ? this.finish(this.page) : undefined;
+    const index = this.newestFirst.length;
+    this.newestFirst.push({ entry, offset });
+
+    const boundary = isPiUserEntry(entry) || isPiCompaction(entry);
+    const visibleId = piWindowMessageId(entry);
+    if (visibleId && this.candidateCompaction !== undefined)
+      this.safeCompaction = this.candidateCompaction;
+    if (boundary) this.safeTurn = this.intervalTurn ?? this.safeTurn;
+    if (
+      this.target &&
+      (this.target.cut === "compactions" ? visibleId : boundary)
+    ) {
+      this.page = selectedWindow(
+        this.newestFirst,
+        this.target.index,
+        this.target.cut,
+      );
+      return !this.page || this.summarySettled()
+        ? this.finish(this.page)
+        : undefined;
+    }
+    this.chooseTarget(entry, index, visibleId);
+    return undefined;
+  }
+
+  /** The result once the walk stopped, at the first record or at a bound. */
+  end(atStart: boolean): PiScanResult {
+    if (atStart && this.expected) return {};
+    if (this.page) return this.finish(this.page, atStart);
+    if (atStart)
+      return this.finish(
+        selectedWindow(this.newestFirst, undefined, undefined),
+        true,
+      );
+    const start = this.safeCompaction ?? this.safeTurn;
+    if (start === undefined) return {};
+    return this.finish(selectedWindow(this.newestFirst, start, "bytes"));
+  }
+
+  /** Whether the record is the current branch's next physical predecessor. */
+  private follow(entry: Exclude<PiSessionEntry, { type: "session" }>): boolean {
+    if (
+      !entry.id ||
+      this.seen.has(entry.id) ||
+      (!this.page && isPiRetry(entry)) ||
+      (this.seen.size > 0 && entry.id !== this.expected)
+    )
+      return false;
+    this.seen.add(entry.id);
+    this.expected = entry.parentId;
+    return true;
+  }
+
+  private readSummary(entry: PiSessionEntry): void {
+    if (!this.options.needLatestSummary) return;
+    this.model ??= piModelFromEntry(entry);
+    if (this.usage === undefined) this.usage = piUsageFromEntry(entry);
+  }
+
+  private summarySettled(): boolean {
+    return (
+      !this.options.needLatestSummary ||
+      (this.model !== undefined && this.usage !== undefined)
+    );
+  }
+
+  private chooseTarget(
+    entry: PiSessionEntry,
+    index: number,
+    visibleId: string | undefined,
+  ): void {
+    const { afterMessageId, tailTurns, tailCompactions } = this.options;
+    if (afterMessageId && holdsMessage(entry, visibleId, afterMessageId))
+      this.foundAfter = true;
+    if (isPiUserEntry(entry)) {
+      this.intervalTurn = index;
+      if (
+        this.foundAfter ||
+        (isPiUserTurn(entry.message.content) && ++this.turns === tailTurns)
+      )
+        this.target = { index, cut: "turns" };
+    }
+    if (isPiCompaction(entry)) {
+      this.candidateCompaction = index;
+      this.intervalTurn = undefined;
+      if (this.foundAfter || ++this.compactions === tailCompactions)
+        this.target = { index, cut: "compactions" };
+    }
+  }
+
+  private finish(
+    window: PiTailWindow | undefined,
+    reachedRoot = false,
+  ): PiScanResult {
+    if (!window || (!reachedRoot && !this.summarySettled())) return {};
+    return {
+      window: this.options.needLatestSummary
+        ? {
+            ...window,
+            latest: { model: this.model ?? null, usage: this.usage ?? null },
+          }
+        : window,
+    };
+  }
+}
+
 /**
  * Every traversed record must be the child's physical predecessor on the
  * current branch. Pi assigns unique IDs within a file and appends children
@@ -56,39 +202,11 @@ export interface PiTailWindow {
 export async function readPiTailWindow(
   filePath: string,
   endByte: number,
-  options: {
-    tailCompactions?: number;
-    tailTurns?: number;
-    afterMessageId?: string;
-    needLatestSummary: boolean;
-  },
+  options: PiTailWindowOptions,
 ): Promise<PiTailWindow | undefined> {
-  const newestFirst: WindowRecord[] = [];
-  const seen = new Set<string>();
-  let expected: string | null | undefined;
+  const state = new PiTailScan(options);
   let decoded = 0;
-  let compactions = 0;
-  let turns = 0;
-  let target: number | undefined;
-  let targetIsCompaction = false;
-  let candidateCompaction: number | undefined;
-  let foundAfter = false;
-  let intervalTurn: number | undefined;
-  let safeCompaction: number | undefined;
-  let safeTurn: number | undefined;
   let atStart = false;
-  let page: PiTailWindow | undefined;
-  let model: string | undefined;
-  let usage: PiUsageEvidence | null | undefined;
-  const summarySettled = () =>
-    !options.needLatestSummary || (model !== undefined && usage !== undefined);
-  const finish = (window: PiTailWindow | undefined, reachedRoot = false) => {
-    if (!window || (!reachedRoot && !summarySettled())) return;
-    return options.needLatestSummary
-      ? { ...window, latest: { model: model ?? null, usage: usage ?? null } }
-      : window;
-  };
-
   scan: for await (const batch of readLinesBackward(filePath, {
     endByte,
     maxBytes: PI_WINDOW_BYTES,
@@ -98,86 +216,32 @@ export async function readPiTailWindow(
       if (decoded++ >= PI_WINDOW_RECORDS) break scan;
       const entry = parsePiLine(batch.lines[i]!);
       if (!entry) continue;
-      if (entry.type === "session") {
-        if (expected) return;
-        continue;
-      }
-      if (
-        !entry.id ||
-        seen.has(entry.id) ||
-        (!page && isPiRetry(entry)) ||
-        (seen.size > 0 && entry.id !== expected)
-      )
-        return;
-      seen.add(entry.id);
-      expected = entry.parentId;
-      if (options.needLatestSummary) {
-        model ??= piModelFromEntry(entry);
-        if (usage === undefined) usage = piUsageFromEntry(entry);
-      }
-      if (page) {
-        if (summarySettled()) return finish(page);
-        continue;
-      }
-      const index = newestFirst.length;
-      newestFirst.push({ entry, offset: batch.offsets![i]! });
-
-      const user = entry.type === "message" && entry.message?.role === "user";
-      const compaction = isPiCompaction(entry);
-      const visibleId = piWindowMessageId(entry);
-      if (visibleId && candidateCompaction !== undefined)
-        safeCompaction = candidateCompaction;
-      if (user || compaction) safeTurn = intervalTurn ?? safeTurn;
-      if (
-        target !== undefined &&
-        (targetIsCompaction ? visibleId : user || compaction)
-      ) {
-        page = selectedWindow(
-          newestFirst,
-          target,
-          targetIsCompaction ? "compactions" : "turns",
-        );
-        if (!page || summarySettled()) return finish(page);
-        // Preserve the page boundary while checking older metadata records.
-        continue;
-      }
-
-      if (
-        options.afterMessageId &&
-        (visibleId === options.afterMessageId ||
-          (entry.type === "message" &&
-            entry.message?.role === "user" &&
-            piInputMessageIds(entry.message)?.includes(options.afterMessageId)))
-      )
-        foundAfter = true;
-      if (user) {
-        intervalTurn = index;
-        if (
-          foundAfter ||
-          (isPiUserTurn(entry.message.content) && ++turns === options.tailTurns)
-        )
-          target = index;
-      }
-      if (compaction) {
-        candidateCompaction = index;
-        intervalTurn = undefined;
-        if (foundAfter || ++compactions === options.tailCompactions) {
-          target = index;
-          targetIsCompaction = true;
-        }
-      }
+      const result = state.accept(entry, batch.offsets![i]!);
+      if (result) return result.window;
     }
     atStart = batch.reachedStart;
   }
+  return state.end(atStart).window;
+}
 
-  if (atStart && expected) return;
-  if (page) return finish(page, atStart);
-  if (atStart)
-    return finish(selectedWindow(newestFirst, undefined, undefined), true);
-  const start = safeCompaction ?? safeTurn;
-  if (start !== undefined)
-    return finish(selectedWindow(newestFirst, start, "bytes"));
-  return undefined;
+type PiUserEntry = Extract<PiSessionEntry, { type: "message" }> & {
+  message: { role: "user" };
+};
+
+function isPiUserEntry(entry: PiSessionEntry): entry is PiUserEntry {
+  return entry.type === "message" && entry.message?.role === "user";
+}
+
+function holdsMessage(
+  entry: PiSessionEntry,
+  visibleId: string | undefined,
+  messageId: string,
+): boolean {
+  return (
+    visibleId === messageId ||
+    (isPiUserEntry(entry) &&
+      Boolean(piInputMessageIds(entry.message)?.includes(messageId)))
+  );
 }
 
 function piWindowMessageId(entry: PiSessionEntry): string | undefined {
