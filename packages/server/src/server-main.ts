@@ -117,7 +117,7 @@ process.setMaxListeners(50);
 // Prevent unhandled promise rejections from crashing the server.
 // The Claude Agent SDK can throw "ProcessTransport is not ready for writing"
 // from its internal streamInput() in a detached async context when a CLI
-// process dies. This isn't catchable from our Process.processMessages() loop.
+// process dies. This isn't catchable from our ProviderMessageStream.run() loop.
 process.on("unhandledRejection", reportUnhandledRejection);
 
 const desktopBootstrapService = await readDesktopBootstrapServiceFromStdin();

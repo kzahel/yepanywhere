@@ -1,14 +1,15 @@
-import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
-  isProviderToolResult,
-  observeProviderUserTurn,
-} from "./non-human-user-turn.js";
+  type AgentSessionPublisherOptions,
+  AgentSessionPublisher,
+} from "./agent-session-publisher.js";
+import {
+  type ProcessTeardownOptions,
+  ProcessTeardown,
+} from "./process-teardown.js";
+import { ProcessTurnBoundary } from "./process-turn-boundary.js";
+import { ProviderMessageStream } from "./provider-message-stream.js";
+import { describeProcess } from "./process-info.js";
 import type { InputPlacement } from "./input-order.js";
-import { isInputTakenNotice, takenInputIds } from "../sdk/input-taken.js";
-import {
-  extractMessageText,
-  isClaudeSdkApiErrorMessage,
-} from "./provider-runtime-status.js";
 import { ProviderRuntimeStatusTracker } from "./provider-runtime-status-tracker.js";
 import { ProcessLifecycleState } from "./process-lifecycle-state.js";
 import { ProcessLiveTranscript } from "./process-live-transcript.js";
@@ -41,12 +42,8 @@ import {
   type ProviderLivenessOptions,
   ProviderLivenessTracker,
 } from "./provider-liveness-tracker.js";
-import {
-  NativeSessionBinding,
-  NativeSessionBindingError,
-} from "./native-session-binding.js";
+import { NativeSessionBinding } from "./native-session-binding.js";
 import { PatientQueuePersistence } from "./patient-queue-persistence.js";
-import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
 import { randomUUID } from "node:crypto";
 import type {
   ContextBreakdown,
@@ -73,13 +70,7 @@ import type {
   NativeSessionId,
   YaSessionId,
 } from "@yep-anywhere/shared";
-import {
-  isClaudeProviderName,
-  isLocalCommandEchoTurn,
-} from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
-import { getLogger } from "../logging/logger.js";
-import type { ToolResultMediaMessageMaterializer } from "../media/ToolResultMediaMessageMaterializer.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import {
   getProjectName,
@@ -87,22 +78,6 @@ import {
 } from "../projects/paths.js";
 import type { AgentMessageQueue } from "../sdk/messageQueue.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
-import { withMessageTimestamp } from "./message-timestamp.js";
-import {
-  PROCESS_ABORT_TIMEOUT_MS,
-  waitForLocalPidExit,
-  waitUntilAbortDeadline,
-} from "./provider-abort-verification.js";
-import {
-  describeClaudeSdkApiError,
-  isProcessTerminationError,
-  providerFailureNotice,
-} from "./provider-failure-classification.js";
-import {
-  type ClaudeSessionState,
-  getClaudeSessionStateChange,
-  shouldEmitMessage,
-} from "./provider-message-classification.js";
 import {
   ProcessViewerLifecycle,
   type ProcessViewerLifecycleOptions,
@@ -124,7 +99,6 @@ import type {
 import type { LivenessProbeResult } from "./liveness.js";
 import { isPreparingInput } from "./input-preparation.js";
 import type {
-  AgentActivity,
   InputRequest,
   ProcessAbortResult,
   ProcessInfo,
@@ -163,15 +137,13 @@ export interface ProcessConstructorOptions
     ProviderCommandCatalogOptions,
     ProcessModelOptions,
     ProcessEffortOptions,
-    ProcessInputOptions {
+    ProcessInputOptions,
+    AgentSessionPublisherOptions,
+    ProcessTeardownOptions {
   /** Opt-in permanent YA identity. Retained callers keep their remap contract. */
   managedIdentity?: ManagedProcessIdentity;
   /** Provider-owned message queue, shared by real and scripted providers. */
   queue: AgentMessageQueue;
-  /** Abort function from real SDK */
-  abortFn?: () => void | Promise<void>;
-  /** Release a reload-safe proxy without terminating its provider session. */
-  detachForServerReloadFn?: () => void | Promise<void>;
   /**
    * Canonical session id the provider reported in an earlier server
    * generation. A reattached reload-safe runtime never replays that init
@@ -179,8 +151,6 @@ export interface ProcessConstructorOptions
    */
   initializedSessionId?: string;
   initialSteering?: import("@yep-anywhere/shared").ProviderSteeringState;
-  /** Check if underlying CLI process is still alive (for stale detection) */
-  isProcessAlive?: () => boolean;
   /** Return true when an idle process should stay owned for an explicit feature. */
   shouldRetainIdleProcess?: (sessionId: string) => boolean;
   /** Names the project in `getInfo()`; defaults to the path's name. */
@@ -197,10 +167,6 @@ export interface ProcessConstructorOptions
   }) => Promise<PromptCacheRefreshResult>;
   /** Durable YA automation pause owned by session metadata. */
   isAutomationPaused?: () => boolean;
-  /** Replace the per-client views the optional owning-session projection serves. */
-  publishAgentSessionViewsFn?: (
-    views: readonly import("@yep-anywhere/shared").SessionClientView[],
-  ) => void | Promise<void>;
   appendConversationContextFn?: (
     turns: ConversationContextTurn[],
   ) => Promise<boolean>;
@@ -225,11 +191,6 @@ export interface ProcessConstructorOptions
    * for an event that message itself has to trigger.
    */
   providerInitializesOnFirstMessage?: boolean;
-  /**
-   * Publish the provider's real session id to environment bridges that affect
-   * future tool shells spawned by the provider child process.
-   */
-  publishAgentctlSessionIdFn?: (sessionId: string) => void | Promise<void>;
   /** How this process should request native prompt suggestions. */
   promptSuggestionMode?: PromptSuggestionMode;
   /** Durable store for long-lived patient queued messages. */
@@ -239,9 +200,6 @@ export interface ProcessConstructorOptions
 }
 
 export class Process {
-  private steering:
-    | import("@yep-anywhere/shared").ProviderSteeringState
-    | undefined;
   readonly id: string;
   private readonly _sessionId: string;
   readonly projectPath: string;
@@ -277,19 +235,15 @@ export class Process {
   private readonly admission: ProcessInputAdmission;
   private readonly delivery: ProcessInputDelivery;
   private readonly deferred: ProcessDeferredQueue;
+  private readonly turns: ProcessTurnBoundary;
+  private readonly teardown: ProcessTeardown;
+  private readonly agentPublisher: AgentSessionPublisher;
+  private readonly stream: ProviderMessageStream;
   private unsubscribeMessageQueueYielded: (() => void) | undefined;
-  private toolResultMediaMaterializer:
-    | ToolResultMediaMessageMaterializer
-    | undefined;
-  private abortFn: (() => void | Promise<void>) | null;
-  private detachForServerReloadFn: (() => void | Promise<void>) | null;
   private liveDeltaSubscriberCount = 0;
   readonly viewerLifecycle: ProcessViewerLifecycle;
 
   readonly promptSuggestionMode: PromptSuggestionMode;
-  private publishAgentSessionViewsFn: ProcessConstructorOptions["publishAgentSessionViewsFn"];
-
-  private interruptFn: ProcessConstructorOptions["interruptFn"];
   private appendConversationContextFn: ProcessConstructorOptions["appendConversationContextFn"];
   private readonly mcpAppRequestFn: ProcessConstructorOptions["mcpAppRequestFn"];
 
@@ -301,9 +255,6 @@ export class Process {
   private runProviderCommandFn:
     | ((command: string, argument?: string) => Promise<ProviderCommandResult>)
     | null;
-  private publishAgentctlSessionIdFn:
-    | ((sessionId: string) => void | Promise<void>)
-    | null;
   private readonly providerStartsOnFirstMessage: boolean;
   private readonly managedIdentity: ManagedProcessIdentity | undefined;
 
@@ -313,8 +264,6 @@ export class Process {
   /** OS PID of the spawned agent child process (supports deferred resolution) */
   private _pidResolver: number | (() => number | undefined) | undefined;
   private _lastKnownPid: number | undefined;
-  /** Monotonic marker for assistant output observed by this process. */
-  private _assistantActivityVersion = 0;
   /** Monotonic marker for delivery intent received before any async priming. */
   private _inputIntentVersion = 0;
 
@@ -326,20 +275,10 @@ export class Process {
   /** Configured model endpoint the provider bound this session to at launch. */
   readonly gatewayServiceId: string | undefined;
 
-  /** Promise that resolves when the process fully terminates (CLI exits) */
-  private _exitPromise: Promise<void>;
-  private _exitResolve: (() => void) | null = null;
-  private abortInFlight: Promise<ProcessAbortResult> | null = null;
-  /** Registry release is one event, regardless of which terminal path finishes. */
-  private completionEmitted = false;
-
-  private readonly sdkIterator: AsyncIterator<SDKMessage>;
-
   constructor(
     sdkIterator: AsyncIterator<SDKMessage>,
     options: ProcessConstructorOptions,
   ) {
-    this.sdkIterator = coalesceStreamingSnapshots(sdkIterator);
     this.id = randomUUID();
     this._sessionId = options.sessionId;
     this.managedIdentity = options.managedIdentity;
@@ -370,7 +309,6 @@ export class Process {
     );
 
     this.messageQueue = options.queue;
-    this.steering = options.initialSteering;
     this.patientPersistence = new PatientQueuePersistence(
       this,
       options.sessionQueuePersistenceService,
@@ -387,19 +325,7 @@ export class Process {
       NATIVE_RECAP_FALLBACK_GRACE_MS,
       options,
     );
-    this.abortFn = options.abortFn ?? null;
-    this.detachForServerReloadFn = options.detachForServerReloadFn ?? null;
     this.provider = options.provider;
-    this.toolResultMediaMaterializer =
-      options.toolResultMediaStore?.createMaterializer(
-        {
-          provider: this.provider,
-          projectId: this.projectId,
-          projectPath: this.projectPath,
-          getSessionId: () => this._sessionId,
-        },
-        { live: true },
-      );
     this.model = options.model;
     this._compactAtContextPercent = options.compactAtContextPercent;
     this._compactAtContextWindow = options.compactAtContextWindow;
@@ -411,8 +337,6 @@ export class Process {
     this.sandboxEnforcement = options.sandboxEnforcement;
     this.sandboxStateKey = options.sandboxStateKey;
     this.sandboxProjectPath = options.sandboxProjectPath;
-    this.publishAgentSessionViewsFn = options.publishAgentSessionViewsFn;
-    this.interruptFn = options.interruptFn;
     this.appendConversationContextFn = options.appendConversationContextFn;
     this.mcpAppRequestFn = options.mcpAppRequestFn;
     this.supportedModelsFn = options.supportedModelsFn ?? null;
@@ -421,8 +345,6 @@ export class Process {
     this.runProviderCommandFn = options.runProviderCommandFn ?? null;
     this.providerStartsOnFirstMessage =
       options.providerInitializesOnFirstMessage === true;
-    this.publishAgentctlSessionIdFn =
-      options.publishAgentctlSessionIdFn ?? null;
     this._isProcessAlive = options.isProcessAlive ?? null;
     this.livenessTracker = new ProviderLivenessTracker(
       this,
@@ -443,10 +365,6 @@ export class Process {
     );
     this.promptSuggestionMode = options.promptSuggestionMode ?? "off";
 
-    // Exit promise resolves when the CLI process fully terminates
-    this._exitPromise = new Promise((resolve) => {
-      this._exitResolve = resolve;
-    });
     this.nativeBinding = new NativeSessionBinding(
       this.managedIdentity,
       options.initializedSessionId,
@@ -468,7 +386,7 @@ export class Process {
       getRuntimeUnviewedSince: options.getRuntimeUnviewedSinceFn,
       setRuntimeViewerPresence: options.setRuntimeViewerPresenceFn,
       isPreparingInput: () => isPreparingInput(this),
-      onIdleReap: () => this.handleIdleReap(),
+      onIdleReap: () => this.teardown.reapIdle(),
     };
     this.viewerLifecycle = new ProcessViewerLifecycle(viewerLifecycleOptions);
 
@@ -486,9 +404,9 @@ export class Process {
       this.models,
       this.messageQueue,
       {
-        finishTransitionToIdle: () => this.finishTransitionToIdle(),
+        finishTransitionToIdle: () => this.turns.finishTransitionToIdle(),
         continueAfterTurnBoundary: (refresh) =>
-          this.continueAfterTurnBoundary(refresh),
+          this.turns.continueAfterTurnBoundary(refresh),
       },
       options,
     );
@@ -518,7 +436,7 @@ export class Process {
         approvals: this.approvals,
         resumeRecapsAfterUserTurn: () =>
           this.recaps.resumeRecapsAfterUserTurn(),
-        releaseHeldTurnBoundary: () => this.releaseHeldTurnBoundary(),
+        releaseHeldTurnBoundary: () => this.turns.releaseHeldTurnBoundary(),
       },
       options,
     );
@@ -535,8 +453,8 @@ export class Process {
       getProviderRetentionSnapshot: () => this.getProviderRetentionSnapshot(),
       isRetainingProviderWork: () => this.isRetainingProviderWork(),
       lastSeenAssistantHead: () => this.recaps.lastSeenAssistantHead(),
-      transitionToIdle: () => this.transitionToIdle(),
-      continueAfterTurnBoundary: () => this.continueAfterTurnBoundary(),
+      transitionToIdle: () => this.turns.transitionToIdle(),
+      continueAfterTurnBoundary: () => this.turns.continueAfterTurnBoundary(),
     });
 
     this.unsubscribeMessageQueueYielded = this.messageQueue.subscribeYielded?.(
@@ -547,8 +465,94 @@ export class Process {
       },
     );
 
+    this.turns = new ProcessTurnBoundary(
+      {
+        identity: this,
+        lifecycle: this.lifecycle,
+        messageQueue: this.messageQueue,
+        admission: this.admission,
+        approvals: this.approvals,
+        delivery: this.delivery,
+        deferred: this.deferred,
+        effortControl: this.effortControl,
+        recaps: this.recaps,
+        runtimeStatus: this.runtimeStatus,
+        transcript: this.transcript,
+        viewerLifecycle: this.viewerLifecycle,
+      },
+      options,
+    );
+    this.teardown = this.createTeardown(options);
+    this.agentPublisher = new AgentSessionPublisher(this, options);
+    this.stream = new ProviderMessageStream(
+      {
+        identity: this,
+        managedIdentity: this.managedIdentity,
+        lifecycle: this.lifecycle,
+        admission: this.admission,
+        agentPublisher: this.agentPublisher,
+        approvals: this.approvals,
+        commands: this.commands,
+        compaction: this.deferred.compaction,
+        effortControl: this.effortControl,
+        livenessTracker: this.livenessTracker,
+        models: this.models,
+        nativeBinding: this.nativeBinding,
+        recaps: this.recaps,
+        runtimeStatus: this.runtimeStatus,
+        teardown: this.teardown,
+        transcript: this.transcript,
+        turns: this.turns,
+        viewerLifecycle: this.viewerLifecycle,
+      },
+      coalesceStreamingSnapshots(sdkIterator),
+      options.initialSteering,
+      options.toolResultMediaStore?.createMaterializer(
+        {
+          provider: this.provider,
+          projectId: this.projectId,
+          projectPath: this.projectPath,
+          getSessionId: () => this._sessionId,
+        },
+        { live: true },
+      ),
+    );
+
     // Start processing messages from the SDK
-    void this.processMessages();
+    void this.stream.run();
+  }
+
+  private createTeardown(options: ProcessTeardownOptions): ProcessTeardown {
+    const process = this;
+    return new ProcessTeardown(
+      {
+        identity: this,
+        startedAt: this.startedAt,
+        managed: this.managedIdentity !== undefined,
+        lifecycle: this.lifecycle,
+        admission: this.admission,
+        approvals: this.approvals,
+        compaction: this.deferred.compaction,
+        delivery: this.delivery,
+        keepalive: this.keepalive,
+        nativeBinding: this.nativeBinding,
+        replay: this.transcript.replay,
+        runtimeStatus: this.runtimeStatus,
+        viewerLifecycle: this.viewerLifecycle,
+        get pid() {
+          return process.pid;
+        },
+        get isTerminated() {
+          return process.isTerminated;
+        },
+        abort: () => this.abort(),
+        stopObservingInputQueue: () => {
+          this.unsubscribeMessageQueueYielded?.();
+          this.unsubscribeMessageQueueYielded = undefined;
+        },
+      },
+      options,
+    );
   }
 
   get sessionId(): string {
@@ -586,7 +590,7 @@ export class Process {
   }
 
   get assistantActivityVersion(): number {
-    return this._assistantActivityVersion;
+    return this.stream.assistantActivityVersion;
   }
 
   get inputIntentVersion(): number {
@@ -887,93 +891,14 @@ export class Process {
   }
 
   get supportsInterrupt(): boolean {
-    return !!this.interruptFn;
+    return this.turns.supportsInterrupt;
   }
 
   /** Stop this turn while retaining the provider session. */
-  async interrupt(options?: {
-    source?: string;
-    extraMessages?: UserMessage[];
-    preamble?: string;
-    beforeQueueDrain?: () => Promise<void>;
-  }): Promise<boolean> {
-    if (!this.interruptFn) {
-      return false;
-    }
-
-    const log = getLogger();
-    log.info(
-      {
-        event: "process_interrupt",
-        sessionId: this._sessionId,
-        processId: this.id,
-        projectId: this.projectId,
-        currentState: this.lifecycle.state.type,
-      },
-      `Interrupting process: ${this._sessionId}`,
-    );
-
-    if (this.queuedCompactionBlocksInput) return false;
-    const interrupted = await this.interruptFn(options?.source);
-
-    if (interrupted !== false) {
-      await options?.beforeQueueDrain?.();
-      this.approvals.resolvePendingToolApprovals("Operation interrupted");
-      if (this.lifecycle.state.type === "waiting-input") {
-        this.lifecycle.transitionToInTurnForWake("tool-approval-resolved");
-      }
-    }
-
-    // After interrupt, drain all queued messages (direct + deferred) and deliver
-    // as a single concatenated batch with the interrupt preamble so the agent
-    // knows to treat prior work as resumable.
-    if (interrupted !== false) {
-      this.delivery.forgetInputBehindNote();
-      const directDrained = this.messageQueue.drainAsync
-        ? await this.messageQueue.drainAsync()
-        : this.messageQueue.drain();
-      this.delivery.steerHandoff.dequeued(directDrained);
-      const deferredDrained = this.deferred.drainForInterrupt();
-
-      const all = [
-        ...directDrained,
-        ...deferredDrained,
-        ...(options?.extraMessages ?? []),
-      ];
-      if (all.length > 0) {
-        // Effort overrides own a whole turn, including after an interrupt.
-        // Retain order without merging their text into another turn's effort.
-        if (
-          all.some(
-            (message) => message.metadata?.turnEffort || message.queuedCompact,
-          )
-        ) {
-          for (const [index, message] of all.entries()) {
-            this.deferMessage(
-              index === 0 && !message.queuedCompact
-                ? this.delivery.concatMessages([message], {
-                    interrupted: true,
-                    preamble: options?.preamble,
-                  })
-                : message,
-              { promoteIfReady: false },
-            );
-          }
-          if (this.lifecycle.state.type === "idle")
-            this.deferred.promoteEligibleDeferredAfterTurn();
-          this.releaseHeldTurnBoundary();
-          return true;
-        }
-        const combined = this.delivery.concatMessages(all, {
-          interrupted: true,
-          preamble: options?.preamble,
-        });
-        this.queueMessage(combined, { allowSteer: false });
-      }
-      this.releaseHeldTurnBoundary();
-    }
-
-    return interrupted !== false;
+  interrupt(
+    options?: Parameters<ProcessTurnBoundary["interrupt"]>[0],
+  ): Promise<boolean> {
+    return this.turns.interrupt(options);
   }
 
   /**
@@ -1200,120 +1125,6 @@ export class Process {
     return null;
   }
 
-  private emitCompletion(): void {
-    if (this.completionEmitted) return;
-    this.completionEmitted = true;
-    this.unsubscribeMessageQueueYielded?.();
-    this.unsubscribeMessageQueueYielded = undefined;
-    this.delivery.settleHeldNoteUnread();
-    this.lifecycle.emit({ type: "complete" });
-  }
-
-  /**
-   * An unrequested provider death during a turn tears that turn down, and
-   * some providers (Codex) then persist it as an ordinary interrupt. Publish
-   * a notice row so the transcript attributes the stop; Supervisor persists it
-   * with the session's local-command rows from the terminated event. A death
-   * between turns interrupted nothing, so its caller publishes no notice.
-   */
-  private publishProviderFailureNotice(
-    error: Error,
-  ): Promise<DurableLocalCommandMessage> {
-    return this.transcript.publishLocalNotice(providerFailureNotice(error));
-  }
-
-  /**
-   * Mark the process as terminated due to an error or external termination.
-   * Emits a terminated event and cleans up resources.
-   */
-  private markTerminated(
-    reason: string,
-    error?: Error,
-    options?: { failureNotice?: DurableLocalCommandMessage },
-  ): void {
-    if (this.lifecycle.state.type === "terminated") {
-      return; // Already terminated
-    }
-
-    this.nativeBinding.reject(
-      error ??
-        new Error(
-          `Process terminated before reporting a provider session id: ${reason}`,
-        ),
-    );
-
-    const log = getLogger();
-    const durationMs = Date.now() - this.startedAt.getTime();
-    const pendingApprovalCount = this.approvals.pendingCount;
-
-    log.warn(
-      {
-        event: "process_terminated",
-        sessionId: this._sessionId,
-        processId: this.id,
-        projectId: this.projectId,
-        reason,
-        errorMessage: error?.message,
-        errorStack: error?.stack,
-        durationMs,
-        pendingApprovalCount,
-        previousState: this.lifecycle.state.type,
-      },
-      `Process terminated: ${this._sessionId} - ${reason}`,
-    );
-
-    this.viewerLifecycle.stop();
-    this.keepalive.clearTimer();
-    this.transcript.replay.stop();
-    this.admission.streamEnded = true;
-    this.runtimeStatus.clearRetrying();
-
-    this.approvals.resolvePendingToolApprovals(`Process terminated: ${reason}`);
-
-    this.lifecycle.setState({ type: "terminated", reason, error });
-    this.delivery.settleHeldNoteUnread();
-    this.deferred.compaction.fail(
-      "Provider ended before queued compaction completed",
-    );
-    this.deferred.compaction.release();
-    this.lifecycle.emit({
-      type: "terminated",
-      reason,
-      error,
-      ...(options?.failureNotice
-        ? { failureNotice: options.failureNotice }
-        : {}),
-    });
-    if (this.viewerLifecycle.hasUnverifiedProviderOwnership) return;
-
-    this.emitCompletion();
-
-    // Resolve exit promise so abort() callers can wait for full termination
-    if (this._exitResolve) {
-      this._exitResolve();
-      this._exitResolve = null;
-    }
-  }
-
-  private retainLifecycleTeardownFailure(reason: string, error: unknown): void {
-    if (this.completionEmitted) return;
-    const failure = error instanceof Error ? error : new Error(String(error));
-    getLogger().error(
-      {
-        event: "lifecycle_teardown_failed",
-        sessionId: this._sessionId,
-        processId: this.id,
-        projectId: this.projectId,
-        reason,
-        errorMessage: failure.message,
-        errorStack: failure.stack,
-      },
-      `Provider teardown remains unverified: ${this._sessionId}`,
-    );
-    this.lifecycle.setState({ type: "terminated", reason, error: failure });
-    this.lifecycle.emit({ type: "terminated", reason, error: failure });
-  }
-
   /**
    * Wait for provider init to report its canonical session id. The retained
    * settlement prevents a caller from missing an earlier startup failure.
@@ -1382,57 +1193,10 @@ export class Process {
   }
 
   getInfo(): ProcessInfo {
-    let activity: AgentActivity;
-    if (this.lifecycle.state.type === "terminated") {
-      activity = "terminated";
-    } else if (this.lifecycle.state.type === "waiting-input") {
-      activity = "waiting-input";
-    } else if (this.lifecycle.state.type === "idle") {
-      // Idle but with provider-retained background work counts as active.
-      activity = this.isRetainingProviderWork() ? "in-turn" : "idle";
-    } else {
-      activity = "in-turn";
-    }
-
-    const info: ProcessInfo = {
-      steering: this.steering,
-      id: this.id,
-      sessionId: this._sessionId,
-      projectId: this.projectId,
-      projectPath: this.projectPath,
+    return describeProcess(this, {
+      steering: this.stream.steering,
       projectName: this.projectDisplayName(this.projectPath),
-      sessionTitle: null, // Will be populated by Supervisor with session data
-      state: activity,
-      startedAt: this.startedAt.toISOString(),
-      queueDepth: this.queueDepth,
-      provider: this.provider,
-      model: this.resolvedModel,
-      // The requested YA launch alias (e.g. "opus"), distinct from the reported
-      // model above. Keys per-model settings; the route enrichment fills the
-      // persisted/helper fallback when this is absent (non-YA-started sessions).
-      requestedModel: this.requestedModel,
-      ...(this.gatewayServiceId
-        ? { gatewayServiceId: this.gatewayServiceId }
-        : {}),
-      serviceTier: this.serviceTier,
-      thinking: this.thinking,
-      effort: this.effort,
-      pid: this.pid,
-      liveness: this.getLivenessSnapshot(),
-      providerRuntimeStatus: this.runtimeStatus.current,
-      recapMode: this.recapMode,
-      recapAfterSeconds: this.recapAfterSeconds,
-      promptSuggestionMode: this.promptSuggestionMode,
-      helperSideModel: this.helperSideModel,
-      sandboxEnforcement: this.sandboxEnforcement,
-    };
-
-    // Add idleSince if idle
-    if (this.lifecycle.state.type === "idle") {
-      info.idleSince = this.lifecycle.state.since.toISOString();
-    }
-
-    return info;
+    });
   }
 
   /**
@@ -1682,169 +1446,31 @@ export class Process {
   /** True when reload can detach without losing YA-owned queued input. */
   canDetachForServerReload(): boolean {
     return (
-      this.detachForServerReloadFn !== null &&
+      this.teardown.canDetach &&
       this.queueDepth === 0 &&
       !this.hasVolatileDeferredMessages()
     );
   }
 
   /**
-   * Terminate the process with a reason (e.g., staleness detection).
-   * Unlike abort(), this records the reason for logging/debugging.
-   * Also calls abortFn to kill the underlying CLI process, preventing
-   * orphaned processes that continue running after Yep stops tracking them.
+   * Terminate the process with a reason (e.g., staleness detection), and stop
+   * the underlying CLI process so none is orphaned.
    */
   terminate(reason: string): void {
-    if (this.managedIdentity) {
-      void this.terminateAndWait(reason).catch(() => undefined);
-      return;
-    }
-    if (!this.viewerLifecycle.hasUnverifiedProviderOwnership) {
-      // Kill the underlying CLI process first (if available), so it doesn't
-      // continue running as an orphan after we unregister from the Supervisor.
-      this.requestProviderAbortWithoutWaiting(reason);
-    }
-    this.markTerminated(reason);
+    this.teardown.terminate(reason);
   }
 
   /**
    * Mark this process terminated, then wait until its provider runtime is
    * verified gone. Replacement ownership must not begin before this resolves.
    */
-  async terminateAndWait(reason: string): Promise<ProcessAbortResult> {
-    this.viewerLifecycle.beginTeardownVerification();
-    this.markTerminated(reason);
-    try {
-      return await this.abort();
-    } catch (error) {
-      this.retainLifecycleTeardownFailure(
-        `${reason} provider teardown failed`,
-        error,
-      );
-      throw error;
-    }
+  terminateAndWait(reason: string): Promise<ProcessAbortResult> {
+    return this.teardown.terminateAndWait(reason);
   }
 
-  private async requestProviderAbort(): Promise<void> {
-    await this.abortFn?.();
-  }
-
-  private requestProviderAbortWithoutWaiting(reason: string): void {
-    void this.requestProviderAbort().catch((error) => {
-      getLogger().error(
-        {
-          event: "provider_abort_failed",
-          sessionId: this._sessionId,
-          processId: this.id,
-          projectId: this.projectId,
-          reason,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        },
-        `Provider abort failed: ${this._sessionId}`,
-      );
-    });
-  }
-
-  async abort(): Promise<ProcessAbortResult> {
-    if (this.managedIdentity) {
-      this.admission.transportFailed = true;
-      this.viewerLifecycle.beginTeardownVerification();
-    }
-    const activeAbort = this.abortInFlight;
-    if (activeAbort !== null) return activeAbort;
-
-    const attempt = this.abortAndVerify();
-    this.abortInFlight = attempt;
-    try {
-      return await attempt;
-    } catch (error) {
-      if (this.managedIdentity && !this.isTerminated) {
-        this.retainLifecycleTeardownFailure(
-          "managed provider abort teardown failed",
-          error,
-        );
-      }
-      throw error;
-    } finally {
-      if (this.abortInFlight === attempt) {
-        this.abortInFlight = null;
-      }
-    }
-  }
-
-  private async abortAndVerify(): Promise<ProcessAbortResult> {
-    this.viewerLifecycle.stop();
-    this.keepalive.clearTimer();
-    this.transcript.replay.stop();
-    this.runtimeStatus.clearRetrying();
-    const pid = this.pid;
-    const deadline = Date.now() + PROCESS_ABORT_TIMEOUT_MS;
-    const providerAbortOutcome = this.requestProviderAbort().then(
-      () => ({ ok: true as const }),
-      (error: unknown) => ({ ok: false as const, error }),
-    );
-
-    let verification: ProcessAbortResult["verification"] | undefined;
-    if (pid !== undefined) {
-      const remainingMs = Math.max(0, deadline - Date.now());
-      if (!(await waitForLocalPidExit(pid, remainingMs))) {
-        throw new Error(`Provider PID ${pid} is still running after abort`);
-      }
-      // A provider may own descendants in the same process group after its
-      // leader exits. When it exposes stronger liveness, let its shutdown
-      // promise finish and require that group-level check to agree.
-      // Only then does the group's own TERM/KILL ladder start, so it gets the
-      // whole budget again.
-      if (this._isProcessAlive?.()) {
-        const abortOutcome = await waitUntilAbortDeadline(
-          providerAbortOutcome,
-          Date.now() + PROCESS_ABORT_TIMEOUT_MS,
-          `Timed out waiting for provider process group ${pid} to stop`,
-        );
-        if (!abortOutcome.ok) throw abortOutcome.error;
-        if (this._isProcessAlive?.() !== false) {
-          throw new Error(
-            `Provider process group for PID ${pid} is still running after abort`,
-          );
-        }
-      }
-      verification = "pid";
-    } else {
-      const abortOutcome = await waitUntilAbortDeadline(
-        providerAbortOutcome,
-        deadline,
-        "Timed out waiting for provider shutdown",
-      );
-      if (!abortOutcome.ok) throw abortOutcome.error;
-    }
-
-    if (verification === undefined && this._isProcessAlive) {
-      if (this.isProcessAlive !== false) {
-        throw new Error(
-          "Provider still reports its process as running after abort",
-        );
-      }
-      verification = "provider";
-    } else if (verification === undefined) {
-      await waitUntilAbortDeadline(
-        this._exitPromise,
-        deadline,
-        "Timed out waiting for provider iterator to stop",
-      );
-      verification = "iterator";
-    }
-
-    this.viewerLifecycle.completeTeardownVerification();
-    this.emitCompletion();
-    this.lifecycle.clearListeners();
-
-    return {
-      processId: this.id,
-      sessionId: this._sessionId,
-      ...(pid !== undefined ? { pid } : {}),
-      verifiedStopped: true,
-      verification,
-    };
+  /** Stop the provider; resolves only once it is verified stopped. */
+  abort(): Promise<ProcessAbortResult> {
+    return this.teardown.abort();
   }
 
   /**
@@ -1852,472 +1478,8 @@ export class Process {
    * provider runtime itself to exit. Used only for reload-safe runtimes whose
    * next owner is the replacement server generation.
    */
-  async detachForServerReload(): Promise<void> {
-    // Set this before the first await. The shutdown caller checks volatile
-    // queue blockers immediately before entering here, so no client turn can
-    // slip into YA-owned memory after that decision.
-    const viewerPresencePublication =
-      this.viewerLifecycle.prepareForServerReload();
-    this.keepalive.clearTimer();
-    this.transcript.replay.stop();
-    this.runtimeStatus.clearRetrying();
-    await viewerPresencePublication;
-    const deadline = Date.now() + PROCESS_ABORT_TIMEOUT_MS;
-    await waitUntilAbortDeadline(
-      this.detachForServerReloadFn
-        ? Promise.resolve(this.detachForServerReloadFn())
-        : this.requestProviderAbort(),
-      deadline,
-      "Timed out detaching provider client for server reload",
-    );
-    await waitUntilAbortDeadline(
-      this._exitPromise,
-      deadline,
-      "Timed out waiting for provider iterator to detach",
-    );
-    if (this.lifecycle.state.type !== "terminated") {
-      this.emitCompletion();
-    }
-    this.lifecycle.clearListeners();
-  }
-
-  private async processMessages(): Promise<void> {
-    try {
-      while (!this.admission.streamEnded) {
-        const result = await this.sdkIterator.next();
-        if (this.admission.streamEnded) break;
-
-        if (result.done) {
-          this.admission.streamEnded = true;
-          if (!this.nativeBinding.settled) {
-            this.nativeBinding.reject(
-              new Error(
-                "Provider session completed before reporting a session id",
-              ),
-            );
-          }
-          // Reload ends this controller's iterator, not the hosted worker.
-          // Its replacement owns the surviving provider and callbacks.
-          if (
-            this.detachForServerReloadFn &&
-            this.viewerLifecycle.isDetachingForServerReload
-          )
-            break;
-          if (this.managedIdentity) {
-            if (this.abortInFlight || this.completionEmitted) break;
-            // Verify without awaiting this loop or promoting deferred input.
-            void this.terminateAndWait("provider stream completed").catch(
-              () => undefined,
-            );
-          } else if (this.lifecycle.state.type !== "waiting-input") {
-            void this.transitionToIdle({ applyPendingEffort: false });
-          }
-          break;
-        }
-
-        let message = withMessageTimestamp(result.value);
-        if (
-          this.managedIdentity &&
-          isClaudeSdkApiErrorMessage(this.provider, message)
-        ) {
-          // Fatal native frames still publish their useful failure text. Close
-          // both admissions before status/message listeners or materialization.
-          this.admission.transportFailed = true;
-          this.viewerLifecycle.beginTeardownVerification();
-        }
-
-        if (
-          message.session_id &&
-          (!this.nativeBinding.id ||
-            (message.type === "system" && message.subtype === "init"))
-        ) {
-          this.nativeBinding.bind(message.session_id);
-        }
-        if (message.session_id) {
-          if (message.session_id !== this.nativeBinding.id) {
-            throw new NativeSessionBindingError(
-              "Provider output does not match its native binding",
-            );
-          }
-          message = { ...message, session_id: this._sessionId };
-        }
-        if (
-          this.managedIdentity &&
-          message.type === "user" &&
-          message.uuid &&
-          !this.nativeBinding.id
-        ) {
-          throw new Error("Provider input arrived before native binding");
-        }
-        if (this.managedIdentity && this.nativeBinding.id) {
-          observeProviderInputIds(
-            message,
-            isClaudeProviderName(this.provider),
-            (id) => this.managedIdentity!.observeProviderInput(id),
-          );
-        }
-
-        if (this.toolResultMediaMaterializer) {
-          message =
-            await this.toolResultMediaMaterializer.materializeMessage(message);
-        }
-        // A receipt reserves its visible position before awaiting disk. Let it
-        // publish before provider output that arrived during that save.
-        while (this.transcript.localNoticePublication !== null) {
-          await this.transcript.localNoticePublication;
-        }
-        this.transcript.publishInputPlacement(
-          this.transcript.inputOrder.taken(
-            takenInputIds(message),
-            this.transcript.replay.cursor,
-          ),
-        );
-        // YA's own notice says nothing about provider activity.
-        if (isInputTakenNotice(message)) continue;
-        const receivedAt = new Date();
-        if (
-          message.type === "system" &&
-          message.subtype === "init" &&
-          message.steering
-        )
-          this.steering = parseProviderSteeringState(message.steering);
-        this.livenessTracker.noteProviderMessage(message, receivedAt);
-        this.recaps.recordNativeRecap(message, receivedAt);
-        this.runtimeStatus.observe(message, receivedAt);
-        if (Array.isArray(message.slash_command_inventory)) {
-          const inventory = message.slash_command_inventory as SlashCommand[];
-          await this.commands.reportInventory(inventory);
-          this.commands.adopt(inventory);
-        }
-
-        // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
-        const isProviderUserTurn =
-          message.type === "user" && !isProviderToolResult(message);
-        const userTurnObservation = isProviderUserTurn
-          ? observeProviderUserTurn(
-              message,
-              [this.transcript.replay.messages()],
-              this.transcript.inputOrder.steerEchoes,
-            )
-          : undefined;
-        if (userTurnObservation?.resolvedTurnId) {
-          this.lifecycle.emit({
-            type: "non-human-user-turn-id-resolved",
-            ...userTurnObservation.resolvedTurnId,
-          });
-        }
-        const isDuplicateUserEcho =
-          userTurnObservation?.isDuplicateUserEcho ?? false;
-        if (
-          shouldEmitMessage(message) &&
-          message.type !== "stream_event" &&
-          !isDuplicateUserEcho
-        )
-          this.transcript.replay.append(message);
-
-        // Capture completed assistant text for recaps (topics/recaps.md),
-        // excluding local slash-command output from recaps and activity counts.
-        if (message.type === "assistant" && !isLocalCommandEchoTurn(message)) {
-          this._assistantActivityVersion += 1;
-          const text = extractMessageText(message);
-          if (text) {
-            this.recaps.pushRecentAssistantText(text, receivedAt.getTime());
-          }
-        }
-
-        // Extract session ID from init message
-        if (
-          message.type === "system" &&
-          message.subtype === "init" &&
-          message.session_id
-        ) {
-          const log = getLogger();
-          this.nativeBinding.report(this.nativeBinding.id ?? this._sessionId);
-
-          log.info(
-            {
-              event: "session_id_received",
-              sessionId: this._sessionId,
-              nativeSessionId: this.nativeBinding.id,
-              processId: this.id,
-              projectId: this.projectId,
-            },
-            `Session ID received from SDK: ${this._sessionId}`,
-          );
-
-          this.publishAgentctlSessionId(this._sessionId);
-        }
-
-        if (!this.effortControl.configurationHold.active)
-          this.models.observeReplyModel(message);
-
-        this.deferred.compaction.observe(message);
-        this.lifecycle.promoteIdleForProviderWork(message, receivedAt);
-
-        // See shouldEmitMessage() for why we never filter provider-stream
-        // messages by content. Skip only a same-uuid user re-yield: sending
-        // that copy again lets the client replace the optimistic echo and
-        // drop tempId, after which Grok's differently-id'd jsonl user row
-        // cannot confirm it and both bubbles stay.
-        if (shouldEmitMessage(message) && !isDuplicateUserEcho) {
-          this.lifecycle.emit({ type: "message", message });
-        }
-
-        if (isClaudeSdkApiErrorMessage(this.provider, message)) {
-          if (!this.managedIdentity) {
-            this.requestProviderAbortWithoutWaiting(
-              "Claude SDK API error; restart required",
-            );
-          }
-          this.markTerminated(
-            "Claude SDK API error; restart required",
-            new Error(describeClaudeSdkApiError(message)),
-          );
-          if (this.managedIdentity) {
-            void this.terminateAndWait(
-              "Claude SDK API error; restart required",
-            ).catch(() => undefined);
-          }
-          return;
-        }
-
-        const claudeSessionState = getClaudeSessionStateChange(message);
-        if (claudeSessionState) {
-          const effortUpdate =
-            this.handleClaudeSessionStateChanged(claudeSessionState);
-          if (effortUpdate !== undefined) {
-            await effortUpdate;
-          }
-        } else if (
-          message.type === "system" &&
-          message.subtype === "input_request"
-        ) {
-          // Legacy mock SDK behavior - handle input_request message
-          this.approvals.handleInputRequest(message);
-        } else if (message.type === "result") {
-          this.models.observeModelUsage(message);
-          const effortUpdate = this.transitionToIdle();
-          if (effortUpdate !== undefined) {
-            await effortUpdate;
-          }
-        }
-        // Note: deferred messages are intentionally NOT promoted at completed
-        // tool-result boundaries. A queued (`deferred`) item delivers at the
-        // end of the whole turn (transitionToIdle), matching native Codex app
-        // queue semantics; injecting into the live turn is the explicit
-        // `steer` action only. See
-        // topics/message-control-steer-queue-btw-later-interrupt.md.
-      }
-    } catch (error) {
-      const err = error as Error;
-      this.nativeBinding.reject(err);
-      if (
-        this.detachForServerReloadFn &&
-        this.viewerLifecycle.isDetachingForServerReload
-      )
-        return;
-
-      if (
-        this.viewerLifecycle.hasUnverifiedProviderOwnership &&
-        isProcessTerminationError(err)
-      ) {
-        return;
-      }
-
-      const log = getLogger();
-
-      log.error(
-        {
-          event: "process_error",
-          sessionId: this._sessionId,
-          processId: this.id,
-          projectId: this.projectId,
-          errorMessage: err.message,
-          errorStack: err.stack,
-          currentState: this.lifecycle.state.type,
-        },
-        `Process error: ${this._sessionId} - ${err.message}`,
-      );
-
-      // Listeners run synchronously and may submit input from the error event.
-      // Close admission before publishing it or awaiting the failure notice.
-      const verifyOwnership =
-        Boolean(this.managedIdentity) ||
-        err instanceof NativeSessionBindingError;
-      const providerTerminated =
-        verifyOwnership || isProcessTerminationError(err);
-      if (providerTerminated) this.admission.transportFailed = true;
-      if (verifyOwnership) {
-        // Close replacement ownership before synchronous error listeners run.
-        this.viewerLifecycle.beginTeardownVerification();
-      }
-      this.runtimeStatus.clearRetrying();
-      this.lifecycle.emit({ type: "error", error: err });
-
-      if (providerTerminated) {
-        const turnWasRunning =
-          this.lifecycle.state.type === "in-turn" ||
-          this.lifecycle.state.type === "waiting-input";
-        const failureNotice =
-          turnWasRunning && !this.abortInFlight
-            ? await this.publishProviderFailureNotice(err)
-            : undefined;
-        this.markTerminated("underlying process terminated", err, {
-          failureNotice,
-        });
-        if (verifyOwnership) {
-          // terminateAndWait retains/logs failed verification. Do not await here:
-          // no-liveness adapters verify this same iterator's exit promise.
-          void this.terminateAndWait(
-            "provider identity or managed stream failed",
-          ).catch(() => undefined);
-        }
-        return;
-      }
-
-      // The loop has left the iterator, so no queued steer can run.
-      this.admission.streamEnded = true;
-      // Don't transition to idle if we're waiting for input
-      if (
-        this.lifecycle.state.type !== "waiting-input" &&
-        !this.effortControl.effortBoundaryBlocked
-      ) {
-        const effortUpdate = this.transitionToIdle();
-        if (effortUpdate !== undefined) {
-          await effortUpdate;
-        }
-      }
-    } finally {
-      this.deferred.compaction.fail(
-        "Provider stream ended before compaction was confirmed",
-      );
-      this.deferred.compaction.release();
-      try {
-        this.managedIdentity?.ownerExited?.();
-      } catch (error) {
-        getLogger().error(
-          {
-            event: "creation_owner_exit_record_failed",
-            sessionId: this._sessionId,
-            error,
-          },
-          "Could not record creation owner exit",
-        );
-      }
-      // Resolve on every iterator exit so teardown can verify this loop without
-      // circular waiting. markTerminated may already have resolved it.
-      if (this._exitResolve) {
-        this._exitResolve();
-        this._exitResolve = null;
-      }
-    }
-  }
-
-  private handleClaudeSessionStateChanged(
-    state: ClaudeSessionState,
-  ): Promise<void> | void {
-    switch (state) {
-      case "idle":
-        if (this.lifecycle.state.type !== "waiting-input") {
-          return this.transitionToIdle();
-        }
-        break;
-
-      case "running":
-        this.delivery.steerHandoff.turnStarted();
-        if (
-          this.lifecycle.state.type === "waiting-input" &&
-          this.approvals.pendingCount > 0
-        ) {
-          this.viewerLifecycle.suspendIdleDeadline();
-          return;
-        }
-        if (this.lifecycle.state.type !== "in-turn") {
-          this.lifecycle.transitionToInTurnForWake("session-state-running");
-        } else {
-          this.viewerLifecycle.suspendIdleDeadline();
-        }
-        break;
-
-      case "requires_action":
-        if (this.lifecycle.state.type === "idle") {
-          this.lifecycle.transitionToInTurnForWake(
-            "session-state-requires-action",
-          );
-        } else {
-          this.viewerLifecycle.suspendIdleDeadline();
-        }
-        break;
-    }
-  }
-
-  private transitionToIdle(options?: {
-    applyPendingEffort?: boolean;
-  }): Promise<void> | void {
-    this.viewerLifecycle.suspendIdleDeadline();
-    this.runtimeStatus.clearRetrying();
-    if (this.queuedCompactionBlocksInput) {
-      this.lifecycle.setState({ type: "idle", since: new Date() });
-      return;
-    }
-
-    // A provider turn boundary ends the special steering-retention window.
-    // Move any aged-out echoes back into the ordinary replay window to cover
-    // the short gap before the provider's durable transcript becomes visible.
-    this.transcript.releaseActiveSteerEchoes();
-
-    if (
-      options?.applyPendingEffort !== false &&
-      this.effortControl.hasPendingEffort
-    ) {
-      return this.effortControl.applyAtTurnBoundary();
-    }
-
-    this.effortControl.effortBoundaryBlocked = false;
-    this.finishTransitionToIdle();
-  }
-
-  /** Ends a turn that waited for a steer which no longer needs one. */
-  private releaseHeldTurnBoundary(): void {
-    // A reload detaches this process while the provider's turn may go on.
-    if (
-      this.lifecycle.state.type !== "in-turn" ||
-      this.isDetachingForServerReload
-    )
-      return;
-    // From the start of the turn end: settings can change while it is held.
-    if (this.delivery.steerHandoff.releaseBoundary())
-      void this.transitionToIdle();
-  }
-
-  private finishTransitionToIdle(): void {
-    if (
-      !this.admission.streamEnded &&
-      this.delivery.steerHandoff.holdBoundary()
-    ) {
-      this.lifecycle.transitionToInTurnForWake("user-message");
-      return;
-    }
-    if (this.deferred.yaCommands.size > 0) {
-      this.lifecycle.setState({ type: "idle", since: new Date() });
-      return;
-    }
-
-    this.continueAfterTurnBoundary(true);
-  }
-
-  private continueAfterTurnBoundary(refreshIdleState = false): void {
-    // Promote deferred messages as the same stitched user turn the provider
-    // receives, so the live echo and later transcript catch-up agree.
-    if (this.deferred.promoteEligibleDeferredAfterTurn()) {
-      this.lifecycle.setState({ type: "in-turn" });
-      return;
-    }
-
-    if (refreshIdleState || this.lifecycle.state.type !== "idle") {
-      this.lifecycle.setState({ type: "idle", since: new Date() });
-    }
-    this.recaps.flushPendingRecapRequest();
+  detachForServerReload(): Promise<void> {
+    return this.teardown.detachForServerReload();
   }
 
   /**
@@ -2325,70 +1487,12 @@ export class Process {
    * hand-off leaves the agent the previous views until the next publication.
    */
   publishAgentSessionViews(
-    views: readonly import("@yep-anywhere/shared").SessionClientView[],
+    views: Parameters<AgentSessionPublisher["publishViews"]>[0],
   ): void {
-    if (!this.publishAgentSessionViewsFn) return;
-    const fail = (error: unknown) =>
-      getLogger().debug(
-        {
-          event: "agent_session_views_publish_failed",
-          sessionId: this._sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Agent session view publication failed",
-      );
-    try {
-      void Promise.resolve(this.publishAgentSessionViewsFn(views)).catch(fail);
-    } catch (error) {
-      fail(error);
-    }
-  }
-
-  private publishAgentctlSessionId(sessionId: string): void {
-    if (!this.publishAgentctlSessionIdFn) return;
-
-    try {
-      const result = this.publishAgentctlSessionIdFn(sessionId);
-      if (result && typeof result.then === "function") {
-        result.catch((error) => {
-          this.logAgentctlSessionIdPublishError(sessionId, error);
-        });
-      }
-    } catch (error) {
-      this.logAgentctlSessionIdPublishError(sessionId, error);
-    }
-  }
-
-  private logAgentctlSessionIdPublishError(
-    sessionId: string,
-    error: unknown,
-  ): void {
-    getLogger().warn(
-      {
-        event: "agentctl_session_id_publish_error",
-        sessionId,
-        processId: this.id,
-        projectId: this.projectId,
-        provider: this.provider,
-        error: error instanceof Error ? error.message : String(error),
-        errorStack: error instanceof Error ? error.stack : undefined,
-      },
-      "Provider failed to publish AGENTCTL_SESSION_ID",
-    );
+    this.agentPublisher.publishViews(views);
   }
 
   updateIdleTimeoutMs(idleTimeoutMs: number): void {
     this.viewerLifecycle.updateIdleTimeoutMs(idleTimeoutMs);
-  }
-
-  private handleIdleReap(): void {
-    this.admission.streamEnded = true;
-    this.lifecycle.emit({ type: "idle-reap" });
-    void this.abort().catch((error) => {
-      this.retainLifecycleTeardownFailure(
-        "idle reap provider teardown failed",
-        error,
-      );
-    });
   }
 }

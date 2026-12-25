@@ -194,7 +194,7 @@ Three observations grounded in the text above:
 - **Schema** — `packages/shared/src/claude-sdk-schema/entry/AssistantEntrySchema.ts`
   declares `isApiErrorMessage` (optional bool). `apiErrorStatus` is **not** in
   the schema; it is read as an untyped field.
-- **Terminal fallback** — `packages/server/src/supervisor/Process.ts`:
+- **Terminal fallback** — `packages/server/src/supervisor/provider-message-stream.ts`:
   - `isClaudeSdkApiErrorMessage()` requires
     `message.isApiErrorMessage === true`; on match YA first records terminal
     provider-runtime status, then calls `abortFn()` and
@@ -203,7 +203,7 @@ Three observations grounded in the text above:
     `server_error`.
   - **For the observed 529 this hook did not fire**: the live terminal message
     lacks `isApiErrorMessage`, so the predicate is false. The trailing `result`
-    message then runs `transitionToIdle()` (L2724); the `result` handler does
+    message then runs `transitionToIdle()`; the `result` handler does
     **not** inspect `is_error`. Net live behavior: the session goes **idle**, not
     terminated, and no API error is surfaced to YA's state machine. With YA's
     default launch policy, retryable 429/529 failures should no longer reach

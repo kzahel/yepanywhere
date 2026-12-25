@@ -77,7 +77,8 @@ shared, and how risky it is to touch today.
    slices 4.9.0 to 4.9.5, all landed on 2026-11-09, which took `codex.ts`
    from 4,321 to 1,032 lines and gave the live session its own
    `CodexSession` object.
-4. **Supervisor and Process** (server). Both are about 6,500-7,000 lines and
+4. **Supervisor and Process** (server). `Process.ts` is done (rows 5.1-5.7,
+   6,093 to 1,498 lines). Both were about 6,500-7,000 lines and are
    load-bearing. They come after item 1 because the launch service moves
    launch assembly out of their callers first, which shows where their own
    seams are. Phase 5 below holds the slice rows.
@@ -419,18 +420,15 @@ Phase 3 scope note:
 
 ## Open seam inventory: later hub growth
 
-[`gaps/sketches/oversized-hub-modules.md`](../../gaps/sketches/oversized-hub-modules.md) records
-later feature growth in four files already governed by this worklog. Size alone
-does not authorize a split; use these cohesive seams when work next opens the
-owning behavior:
+[`gaps/sketches/oversized-hub-modules.md`](../../gaps/sketches/oversized-hub-modules.md)
+recorded later feature growth in four files. All four are now below 1,500
+lines:
 
-- `Process.ts`: effort-control serialization, deferred-queue persistence, and
-  Codex terminal-status construction are separate candidates. Queue persistence
-  extends deferred slice 5.3; the other two need new Phase 5 rows and their own
-  lifecycle/streaming tripwire review before movement.
-- `MessageInput.tsx`: retired below 1,500 lines on 2026-12-25 (slice 2.68,
-  `51f079f62`, 3,172 -> 1,314 lines; complexity 216/166 -> 44/15).
-- `clientSummaryState.ts`: retired below 1,500 lines on 2026-12-25 (slice 3.2b:
+- `Process.ts`: retired on 2026-12-25 (rows 5.1-5.7, 6,093 -> 1,498 lines;
+  complexity 148 -> 50 or less).
+- `MessageInput.tsx`: retired on 2026-12-25 (slice 2.68, `51f079f62`,
+  3,172 -> 1,314 lines; complexity 216/166 -> 44/15).
+- `clientSummaryState.ts`: retired on 2026-12-25 (slice 3.2b:
   `clientSummaryProjectQueues.ts` and `clientSummaryRecordFields.ts`, 1,884 ->
   1,170 lines). Session-id aliasing around `mergeRemappedSessionRecords` stays
   cohesive in the hub.
@@ -439,9 +437,9 @@ owning behavior:
 - `SessionPage.tsx`: retired below 1,500 lines on 2026-12-25 (slice 2.69,
   `310d5f98d`, 3,494 -> 1,315 lines; complexity 109 -> 26).
 
-Remove a candidate from this section when its slice lands or fresh inspection
-shows the seam is no longer coherent. Delete the gap only when all four
-recorded ownership defects are resolved or replaced by narrower gaps.
+Add a candidate when later growth opens a cohesive seam in a governed file;
+size alone does not authorize a split. The gap can be deleted once the parallel
+Phase 5 and `MessageList.tsx` branches that share its references have landed.
 
 ## Phase 4: Provider Adapter Splits
 
@@ -490,6 +488,7 @@ heartbeat behavior.
 | 5.3 | Done 2026-12-25 | `Process.ts` queue persistence | Move patient-queue upsert, delete and restart preservation to `patient-queue-persistence.ts`. | One serialized write tail, as before; no timers. |
 | 5.5 | Done 2026-12-25 | `Process.ts` state owners | Move the state value and event fan-out, live transcript, prompt-cache keepalive, liveness evidence, runtime status and native id binding to one module each. | `process-lifecycle-state.ts`, `process-live-transcript.ts`, `prompt-cache-keepalive.ts`, `provider-liveness-tracker.ts`, `provider-runtime-status-tracker.ts`, `native-session-binding.ts`. Timers keep their handles and `unref`; `scripts/timer-ownership.json` unchanged. |
 | 5.6 | Done 2026-12-25 | `Process.ts` input, queue and settings owners | Move input admission, input delivery, the deferred queue, queued compaction, YA-local commands, tool approvals, model and effort control and the slash-command catalog to one module each. | `process-input-admission.ts`, `process-input-delivery.ts`, `process-deferred-queue.ts`, `queued-compaction-run.ts`, `pending-ya-commands.ts`, `process-tool-approvals.ts`, `process-model-selection.ts`, `process-effort-control.ts`, `provider-command-catalog.ts`. The effort write tail and the 180 s compaction timer moved with their owners. |
+| 5.7 | Done 2026-12-25 | `Process.ts` message loop, turn boundary and teardown | Split the provider message loop into per-event handlers in `provider-message-stream.ts`, and move turn endings and interrupts, provider teardown, agent-session publication and the `getInfo()` projection to one module each. | `process-turn-boundary.ts`, `process-teardown.ts`, `agent-session-publisher.ts`, `process-info.ts`. `Process.ts` 6,093 -> 1,498 lines over rows 5.1-5.7 (retired); loop complexity `148 -> <=50` (`-98` points). Every `await` of the loop stays in `ProviderMessageStream.run`; `scripts/timer-ownership.json` untouched. |
 | 5.4 | Deferred | `Supervisor.ts` recap/compaction helpers | Extract pure compaction threshold, heartbeat candidate, and recap helper functions opportunistically. | Do not alter worker pool, preemption, liveness, or heartbeat scheduling. |
 | 5.4a | Done 2026-11-21 | Supervisor launch model validation | Move Claude Gateway catalog validation to `providerLaunchModel.ts`. | Retains the new-session-only gateway check; no routing change in the move. |
 | 5.4b | Done 2026-12-16 | Worker launch dispatch | Move cold worker admission and queue dispatch into `session-worker-launches.ts`. | Supervisor supplies the existing worker-pool, activation, and launch dependencies. |
@@ -674,6 +673,66 @@ Verification:
   checks. Tiers 2 and 3 ran on the series: see slice 2.71.
 Follow-ups recorded:
 - None.
+
+### Slices 5.1-5.3 and 5.5-5.7 — `Process.ts` Retirement (Landed 2026-12-25, `caa03af68`, `7904d5647`, `46c3b48fa` and this commit)
+
+`Process.ts` 6,093 -> 1,498 lines. It keeps the public surface, the
+construction order and the five names `Supervisor.ts` imports; each concern is
+one class that owns its fields and timers, reads the rest through a small host
+interface and never imports `Process.ts`. `source-file-size` drops 12,864 ->
+8,271 lines (4 -> 3 files) and `function-complexity` 306 -> 208 points
+(11 -> 10 files).
+
+Moved:
+- Pure classification, abort waits, permission rules, delivery grouping, queue
+  summaries and turn-text markers -> the modules in row 5.1 (`caa03af68`).
+- `getNativeRecapSince`, `waitForNativeRecapSince`, `requestRecap`,
+  `requestTailedRecapFallback` and the recent-text buffer ->
+  `process-recaps.ts`; `setState`, `emit`, wake reasons ->
+  `process-lifecycle-state.ts`; replay, input order, streaming text and local
+  notices -> `process-live-transcript.ts`; the other owners in rows 5.3 and
+  5.5 (`7904d5647`).
+- `queuePreparedMessage`, `sendSteer`, `prepareProviderMessage` and API input
+  receipts -> `process-input-delivery.ts`; `queueMessage`, `deferMessage` and
+  the promotion rules -> `process-deferred-queue.ts`;
+  `dispatchQueuedCompaction`, `observeQueuedCompaction` ->
+  `queued-compaction-run.ts`; the other owners in row 5.6 (`46c3b48fa`).
+- `processMessages` -> `ProviderMessageStream.run` and its handlers;
+  `transitionToIdle`, `finishTransitionToIdle`, `continueAfterTurnBoundary`,
+  `releaseHeldTurnBoundary`, `handleClaudeSessionStateChanged`, `interrupt` ->
+  `process-turn-boundary.ts`; `terminate`, `terminateAndWait`, `abort`,
+  `abortAndVerify`, `markTerminated`, `detachForServerReload`, idle reap ->
+  `process-teardown.ts`; `publishAgentSessionViews`,
+  `publishAgentctlSessionId` -> `agent-session-publisher.ts`; the `getInfo()`
+  body -> `process-info.ts`.
+
+Signature conversions (closure -> parameter), if any:
+- `this` reads became reads of the owning module's instance or its host.
+- Teardown, idle reap and reload call back through `Process.abort()`, and the
+  queue through `Process.isRetainingProviderWork()` and
+  `Process.getProviderRetentionSnapshot()`, so a replaced public method still
+  takes effect.
+- Public methods that only delegate return the owner's promise directly, and
+  the message loop awaits exactly what it awaited before, so no continuation
+  runs later than it did.
+- `getInfo()` reads the same values through the public getters.
+
+Behavior changes:
+- None. Three test files changed: two reach private storage at its new owner
+  (`lifecycle.listeners`, `transcript.replay`) and one imports
+  `PendingYaCommand` from `pending-ya-commands.ts`. No assertion changed.
+
+Verification:
+- Tier 3: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+  `pnpm timers:check`, `pnpm cycles:report` (`0/0/0`),
+  `scripts/check-source-file-budgets.mjs`,
+  `scripts/check-function-complexity.mjs`, the focused Process and supervisor
+  tests, the full server suite and `pnpm test:e2e:sdk`.
+
+Follow-ups recorded:
+- `NATIVE_RECAP_FALLBACK_GRACE_MS` and `RecapRequestResult` still live in
+  `Process.ts` because `Supervisor.ts` imports them there; move them to
+  `process-recaps.ts` once the parallel `Supervisor.ts` split has landed.
 
 ### Batch 6 Hub Retirements & Complexity Burn-Down — Wave 10 (Landed 2026-12-25)
 

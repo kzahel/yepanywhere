@@ -76,7 +76,7 @@ matches the originally observed working behavior for Codex runs.
 ### Claude — broken: compaction can terminate, termination drops the queue
 
 A Claude compaction that fails ("context too full") or leaves an SDK api-error
-tail trips `markTerminated` (`Process.ts`, the
+tail trips `markTerminated` (`provider-message-stream.ts`, the
 `isClaudeSdkApiErrorMessage(...) → abortFn / markTerminated` branch in the
 message handler). When that happens the queue is lost:
 

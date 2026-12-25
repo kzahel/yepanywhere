@@ -101,7 +101,7 @@ The model id is a free string: client `NewSessionForm` `selectedModel`
 (`packages/client/src/components/NewSessionForm.tsx:375`, picked via
 `availableModels.find` at `:525`) → server → SDK `query({ options: { model }})`
 and mid-session `setModel` (`Process.setModel`,
-`packages/server/src/supervisor/Process.ts:1242`; route
+`packages/server/src/supervisor/process-model-selection.ts`; route
 `POST /api/processes/:processId/model`,
 `packages/server/src/routes/processes.ts:372`). Nothing validates the string
 against the offered list, so an arbitrary concrete id can be sent **today**.

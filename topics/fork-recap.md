@@ -35,10 +35,10 @@ is by mode in `Supervisor.requestRecap` (`Supervisor.ts:3059`):
 
 - `fork` → `Supervisor.requestForkedRecap` (this doc).
 - `native` / `side-session` / `off` → `Process.requestRecap`
-  (`Process.ts:1593`): `off` declines; `native` returns
+  (`process-recaps.ts`): `off` declines; `native` returns
   "provider-owned" (the provider emits its own `away_summary`, YA does
   not synthesize); `side-session` runs the cheap recent-text helper,
-  guarded by a `recapInFlight` boolean (`Process.ts:446`).
+  guarded by a `recapInFlight` boolean (`process-recaps.ts`).
 
 ## Lifecycle contract (fork path)
 

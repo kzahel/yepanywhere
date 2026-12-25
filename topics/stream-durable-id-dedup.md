@@ -224,7 +224,7 @@ durable id, all consistent.
 
 Why deferred, not done: `message.uuid` is also the key the supervisor uses
 to attach the client `tempId` for optimistic-send reconciliation
-(`Process.ts` queue path; client reconciles by `tempId` in `useSession`).
+(`process-input-delivery.ts`; client reconciles by `tempId` in `useSession`).
 Repointing only the echo uuid would break that and double the user's *own*
 sends. A correct A therefore changes the **shared, provider-agnostic queue
 path** to be provider-aware, and needs a sweep confirming no

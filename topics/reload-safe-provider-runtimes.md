@@ -373,7 +373,7 @@ still verifies provider teardown before replacement ownership is released.
 Every worker event receives a monotonically increasing sequence number before
 it can be exposed to Hono. The worker retains unacknowledged events in order.
 The proxy acknowledges an event only when its iterator advances past the event,
-which means `Process.processMessages` finished applying it to the YA projection.
+which means `ProviderMessageStream.run` finished applying it to the YA projection.
 After reattach, the replacement starts at the last acknowledged sequence and
 receives the remaining suffix in its original order. An event being applied
 exactly when Hono exits may be replayed once because acknowledgement follows

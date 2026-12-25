@@ -182,22 +182,26 @@ opt-in experiments.
   (see [ya-env-vars](ya-env-vars.md)).
 - `packages/server/src/supervisor/deferredDeliverySettings.ts` — live
   bridge: `publishDeferredDeliverySettings` (called by
-  `ServerSettingsService` on load and update) and
-  `resolveDeferredDeliverySettings` (published settings, then env).
+  `ServerSettingsService` on load and update) and `resolveDeferredDelivery`
+  (constructor override for tests, then published settings, then env).
 - `packages/server/src/services/ServerSettingsService.ts` +
   `packages/server/src/routes/settings.ts` — `deferredJoinWindowSeconds`,
   `composeAnchorsEnabled`, and `turnTimestamps` server settings with PUT
   validation.
-- `packages/server/src/supervisor/Process.ts` — `resolveDeferredDelivery`
-  (constructor override for tests, then the bridge), `leadingJoinGroup`
-  (sliding window; 0 never joins), `promoteEligibleDeferredAfterTurn`
-  (one join group per boundary), `promoteEligiblePatientDeferredMessages`
-  (all join groups queued in one pass; scheduling unchanged),
-  `deferredComposeAnchors`, `queueMessage`'s `composeAnchor` option,
-  `lastSeenAssistantHead` (needle capture at enqueue),
-  `applyTurnTimestamp` (in `prepareProviderMessage`).
+- `packages/server/src/supervisor/deferred-delivery-groups.ts` —
+  `leadingJoinGroup` (sliding window; 0 never joins) and
+  `deferredComposeAnchors`.
+- `packages/server/src/supervisor/process-deferred-queue.ts` —
+  `promoteEligibleDeferredAfterTurn` (one join group per boundary),
+  `promoteEligiblePatientDeferredMessages` (all join groups queued in one
+  pass; scheduling unchanged) and `queueMessage`'s `composeAnchor` option.
+- `packages/server/src/supervisor/process-input-delivery.ts` —
+  `prepareProviderMessage` applies the turn timestamp and compose anchor.
+- `packages/server/src/supervisor/process-recaps.ts` —
+  `lastSeenAssistantHead` (needle capture at enqueue).
 - `packages/server/src/supervisor/composeTimeAnchor.ts` —
-  `composeSeenNeedle` sanitizer plus the needle-aware anchor builders.
+  `composeSeenNeedle` sanitizer, the needle-aware anchor builders and
+  `applyTurnTimestamp`.
 - `packages/client/src/lib/queuedTurnMarkers.ts` — shared marker
   stripping for reconciliation (`userTurnEcho.ts`) and display/search
   (`parseUserPrompt.ts`).
