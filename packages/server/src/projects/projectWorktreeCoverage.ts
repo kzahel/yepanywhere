@@ -76,6 +76,16 @@ export function sameWorktreeCoverage(
   );
 }
 
+export function sameOptionalWorktreeCoverage(
+  left: GitWorktreeCoverage | null,
+  right: GitWorktreeCoverage | null,
+): boolean {
+  return (
+    left === right ||
+    (left !== null && right !== null && sameWorktreeCoverage(left, right))
+  );
+}
+
 export function directoryVisibleToCoverage(
   path: string,
   coverage: GitWorktreeCoverage,

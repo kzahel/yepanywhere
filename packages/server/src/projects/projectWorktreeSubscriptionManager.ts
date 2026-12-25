@@ -1,12 +1,8 @@
-import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type {
-  GitWorkingTreeFile,
   GitWorktreeCoverage,
-  GitWorktreeDirectory,
-  GitWorktreeSnapshotEvent,
   GitWorktreeSubscriptionEvent,
   UrlProjectId,
 } from "@yep-anywhere/shared";
@@ -15,10 +11,15 @@ import { notifyProjectFileChange } from "./projectFileChanges.js";
 import { watchSharedDirectory } from "../watcher/SharedDirectoryWatcher.js";
 import {
   compareWorktreePaths,
+  sameOptionalWorktreeCoverage,
   sameWorktreeCoverage,
   unionExpandedWorktreeCoverage,
   unionWorktreeCoverage,
 } from "./projectWorktreeCoverage.js";
+import {
+  createWorktreeSnapshot,
+  emitWorktreeDelta,
+} from "./projectWorktreeDelivery.js";
 import {
   type GitMetadataPaths,
   type GitMetadataWatchSpec,
@@ -31,13 +32,15 @@ import {
   sameGitMetadata,
 } from "./projectWorktreeGitMetadata.js";
 import {
-  createProjectWorktreeInventory,
-  diffDirectories,
-  diffFiles,
+  isDotGitPath,
+  listDirectories,
+  type NativeWatcherCircuitReason,
+  nativeWatcherErrorReason,
+  pathIsAtOrBelow,
+} from "./projectWorktreeNativeWatch.js";
+import {
   hasExpandedProjectWorktreeCorpus,
-  type ProjectWorktreeInventory,
-  projectWorktreeEndpoints,
-  projectWorktreeProjection,
+  type ProjectWorktreeProjectionLimits,
   projectWorktreeWatchScope,
   reconcileProjectWorktreeInventory,
 } from "./projectWorktreeProjection.js";
@@ -46,6 +49,13 @@ import {
   scanFilesystemWorktree,
   scanGitWorktree,
 } from "./projectWorktreeScan.js";
+import {
+  closeGitMetadataWatchers,
+  createProjectState,
+  type ProjectState,
+  type ReconciliationMode,
+  type Subscriber,
+} from "./projectWorktreeSubscriptionState.js";
 import type { ProjectScanner } from "./scanner.js";
 
 const DEFAULT_DEBOUNCE_MS = 150;
@@ -73,68 +83,6 @@ const FILESYSTEM_INVENTORY_FILE_LIMIT = 5_000;
 const NATIVE_WATCH_PLATFORM: NodeJS.Platform = "linux";
 const DEFAULT_REGISTRATION_CHURN_WINDOW_MS = 60_000;
 const DEFAULT_REGISTRATION_CHURN_FACTOR = 4;
-
-interface Subscriber {
-  coverage: GitWorktreeCoverage;
-  listener: (event: GitWorktreeSubscriptionEvent) => void;
-  ready: boolean;
-  projectedFiles: Map<string, GitWorkingTreeFile>;
-  projectedDirectories: Map<string, GitWorktreeDirectory> | null;
-}
-
-interface WatchedDirectory {
-  watcher: fs.FSWatcher;
-}
-
-interface WatchedGitMetadata extends WatchedDirectory {
-  spec: GitMetadataWatchSpec;
-}
-
-type ReconciliationMode = "full" | "fingerprint";
-type NativeWatcherCircuitReason =
-  | "watcher-limit"
-  | "active-project-limit"
-  | "registration-churn"
-  | "EMFILE"
-  | "ENFILE"
-  | "ENOSPC"
-  | "ENOMEM";
-
-interface ProjectState {
-  projectId: UrlProjectId;
-  projectPath: string;
-  epoch: string;
-  sequence: number;
-  inventory: ProjectWorktreeInventory;
-  subscribers: Map<number, Subscriber>;
-  watchers: Map<string, WatchedDirectory>;
-  watchComplete: boolean;
-  watchersNeedFullSync: boolean;
-  gitMetadata: GitMetadataPaths | null;
-  gitMetadataWatchers: Map<string, WatchedGitMetadata>;
-  gitMetadataWatchComplete: boolean;
-  gitMetadataProbeNeeded: boolean;
-  gitMetadataWatchSyncNeeded: boolean;
-  gitMetadataFingerprint: string | null;
-  fingerprintPromise: Promise<void> | null;
-  initialized: boolean;
-  activationPromise: Promise<void> | null;
-  refreshPromise: Promise<void> | null;
-  refreshQueued: boolean;
-  /** A scan failed; reconcile on the clock until one succeeds again. */
-  reconciliationRecoveryNeeded: boolean;
-  watchSyncPromise: Promise<void> | null;
-  watchSyncQueued: boolean;
-  watchSyncNeedsRefresh: boolean;
-  watchSyncFull: boolean;
-  pendingPaths: Set<string>;
-  pendingWatchPaths: Set<string>;
-  debounceTimer: NodeJS.Timeout | null;
-  deadlineTimer: NodeJS.Timeout | null;
-  pollTimer: NodeJS.Timeout | null;
-  pollMode: ReconciliationMode | null;
-  lastUsedAt: number;
-}
 
 interface PendingSubscription {
   cancelled: boolean;
@@ -186,30 +134,6 @@ export interface ProjectWorktreeSubscriptionManagerOptions {
   ) => Promise<ProjectWorktreeScan>;
 }
 
-function isDotGitPath(path: string): boolean {
-  return path.split("/").includes(".git");
-}
-
-function pathIsAtOrBelow(path: string, parent: string): boolean {
-  return path === parent || (parent !== "" && path.startsWith(`${parent}/`));
-}
-
-function nativeWatcherErrorReason(
-  error: unknown,
-): Extract<
-  NativeWatcherCircuitReason,
-  "EMFILE" | "ENFILE" | "ENOSPC" | "ENOMEM"
-> | null {
-  if (!error || typeof error !== "object" || !("code" in error)) return null;
-  const code = error.code;
-  return code === "EMFILE" ||
-    code === "ENFILE" ||
-    code === "ENOSPC" ||
-    code === "ENOMEM"
-    ? code
-    : null;
-}
-
 export class ProjectWorktreeSubscriptionManager {
   private readonly scanner: ProjectWorktreeSubscriptionManagerOptions["scanner"];
   private readonly debounceMs: number;
@@ -218,8 +142,7 @@ export class ProjectWorktreeSubscriptionManager {
   private readonly maxRetainedProjects: number;
   private readonly maxNativeWatchers: number;
   private readonly maxWatchedProjects: number;
-  private readonly fileLimit: number;
-  private readonly filesystemFileLimit: number;
+  private readonly projectionLimits: ProjectWorktreeProjectionLimits;
   private readonly platform: NodeJS.Platform;
   private readonly watchDirectory: NonNullable<
     ProjectWorktreeSubscriptionManagerOptions["watchDirectory"]
@@ -269,11 +192,11 @@ export class ProjectWorktreeSubscriptionManager {
       1,
       options.maxWatchedProjects ?? DEFAULT_MAX_WATCHED_PROJECTS,
     );
-    this.fileLimit = Math.max(1, options.fileLimit ?? DEFAULT_FILE_LIMIT);
-    this.filesystemFileLimit = Math.min(
-      this.fileLimit,
-      FILESYSTEM_INVENTORY_FILE_LIMIT,
-    );
+    const fileLimit = Math.max(1, options.fileLimit ?? DEFAULT_FILE_LIMIT);
+    this.projectionLimits = {
+      fileLimit,
+      filesystemFileLimit: Math.min(fileLimit, FILESYSTEM_INVENTORY_FILE_LIMIT),
+    };
     this.platform = options.platform ?? process.platform;
     this.nativeWatchingSupported = this.platform === NATIVE_WATCH_PLATFORM;
     this.registrationChurnWindowMs = Math.max(
@@ -303,7 +226,7 @@ export class ProjectWorktreeSubscriptionManager {
             : scanFilesystemWorktree(
                 projectPath,
                 coverage,
-                this.filesystemFileLimit,
+                this.projectionLimits.filesystemFileLimit,
               );
   }
 
@@ -525,7 +448,11 @@ export class ProjectWorktreeSubscriptionManager {
         return;
       }
       subscriber.ready = true;
-      const snapshot = this.snapshot(state, subscriber.coverage);
+      const snapshot = createWorktreeSnapshot(
+        state,
+        subscriber.coverage,
+        this.projectionLimits,
+      );
       subscriber.projectedFiles = new Map(
         snapshot.files.map((file) => [file.path, file]),
       );
@@ -616,7 +543,7 @@ export class ProjectWorktreeSubscriptionManager {
     for (const state of this.projects.values()) {
       for (const watched of state.watchers.values()) watched.watcher.close();
       state.watchers.clear();
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.watchComplete = false;
       state.gitMetadataWatchComplete = false;
       state.pendingWatchPaths.clear();
@@ -644,40 +571,7 @@ export class ProjectWorktreeSubscriptionManager {
     const existing = this.projects.get(projectId);
     if (existing?.projectPath === projectPath) return existing;
     if (existing) this.deactivate(existing);
-    const state: ProjectState = {
-      projectId,
-      projectPath,
-      epoch: randomUUID(),
-      sequence: 0,
-      inventory: createProjectWorktreeInventory(),
-      subscribers: new Map(),
-      watchers: new Map(),
-      watchComplete: false,
-      watchersNeedFullSync: true,
-      gitMetadata: null,
-      gitMetadataWatchers: new Map(),
-      gitMetadataWatchComplete: false,
-      gitMetadataProbeNeeded: true,
-      gitMetadataWatchSyncNeeded: true,
-      gitMetadataFingerprint: null,
-      fingerprintPromise: null,
-      initialized: false,
-      activationPromise: null,
-      refreshPromise: null,
-      refreshQueued: false,
-      reconciliationRecoveryNeeded: false,
-      watchSyncPromise: null,
-      watchSyncQueued: false,
-      watchSyncNeedsRefresh: false,
-      watchSyncFull: false,
-      pendingPaths: new Set(),
-      pendingWatchPaths: new Set(),
-      debounceTimer: null,
-      deadlineTimer: null,
-      pollTimer: null,
-      pollMode: null,
-      lastUsedAt: Date.now(),
-    };
+    const state = createProjectState(projectId, projectPath);
     this.projects.set(projectId, state);
     return state;
   }
@@ -811,7 +705,7 @@ export class ProjectWorktreeSubscriptionManager {
     const inventoryScope = projectWorktreeWatchScope(state.inventory);
     const listed = inventoryScope
       ? { ...inventoryScope, limitExceeded: false }
-      : await this.listDirectories(state.projectPath, "", availableForProject);
+      : await listDirectories(state.projectPath, "", availableForProject);
     const wanted = new Set(listed.directories);
     wanted.add("");
     if (listed.limitExceeded) {
@@ -930,7 +824,7 @@ export class ProjectWorktreeSubscriptionManager {
       this.openWatcherCircuit("watcher-limit");
       return false;
     }
-    const listed = await this.listDirectories(absolute, path, availableForPath);
+    const listed = await listDirectories(absolute, path, availableForPath);
     if (listed.limitExceeded) {
       this.openWatcherCircuit("watcher-limit");
       return false;
@@ -965,56 +859,12 @@ export class ProjectWorktreeSubscriptionManager {
     return changed;
   }
 
-  private async listDirectories(
-    projectPath: string,
-    initialRelative = "",
-    limit = this.maxNativeWatchers,
-  ): Promise<{
-    directories: Set<string>;
-    complete: boolean;
-    limitExceeded: boolean;
-  }> {
-    const directories = new Set<string>([initialRelative]);
-    if (directories.size > limit) {
-      return { directories, complete: false, limitExceeded: true };
-    }
-    const pending = [{ absolute: projectPath, relative: initialRelative }];
-    let complete = true;
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (!current) break;
-      let entries: Awaited<ReturnType<typeof opendir>>;
-      try {
-        entries = await opendir(current.absolute);
-      } catch {
-        complete = false;
-        continue;
-      }
-      for await (const entry of entries) {
-        if (!entry.isDirectory() || entry.name === ".git") continue;
-        const childRelative = current.relative
-          ? `${current.relative}/${entry.name}`
-          : entry.name;
-        if (isDotGitPath(childRelative)) continue;
-        directories.add(childRelative);
-        if (directories.size > limit) {
-          return { directories, complete: false, limitExceeded: true };
-        }
-        pending.push({
-          absolute: join(current.absolute, entry.name),
-          relative: childRelative,
-        });
-      }
-    }
-    return { directories, complete, limitExceeded: false };
-  }
-
   private async syncGitMetadataWatchers(state: ProjectState): Promise<void> {
     if (state.gitMetadataProbeNeeded) {
       const next = await this.resolveGitMetadata(state.projectPath);
       state.gitMetadataProbeNeeded = false;
       if (!sameGitMetadata(state.gitMetadata, next)) {
-        this.closeGitMetadataWatchers(state);
+        closeGitMetadataWatchers(state);
         state.gitMetadata = next;
         state.gitMetadataFingerprint = null;
       }
@@ -1022,17 +872,17 @@ export class ProjectWorktreeSubscriptionManager {
 
     state.gitMetadataWatchSyncNeeded = false;
     if (this.platform !== NATIVE_WATCH_PLATFORM) {
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.gitMetadataWatchComplete = false;
       return;
     }
     if (!state.gitMetadata) {
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.gitMetadataWatchComplete = true;
       return;
     }
     if (this.watcherCircuitReason) {
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.gitMetadataWatchComplete = false;
       return;
     }
@@ -1142,13 +992,6 @@ export class ProjectWorktreeSubscriptionManager {
       state.gitMetadataProbeNeeded = true;
     }
     this.scheduleRefresh(state);
-  }
-
-  private closeGitMetadataWatchers(state: ProjectState): void {
-    for (const watched of state.gitMetadataWatchers.values()) {
-      watched.watcher.close();
-    }
-    state.gitMetadataWatchers.clear();
   }
 
   private reconcileGitMetadataFingerprint(state: ProjectState): void {
@@ -1326,7 +1169,7 @@ export class ProjectWorktreeSubscriptionManager {
       if (inventoryUpdate.changed) {
         notifyProjectFileChange(state.projectPath);
         state.sequence += 1;
-        if (emit) this.emit(state, pendingPaths);
+        if (emit) emitWorktreeDelta(state, pendingPaths, this.projectionLimits);
       }
       if (
         !sameWorktreeCoverage(
@@ -1341,74 +1184,6 @@ export class ProjectWorktreeSubscriptionManager {
         state.refreshQueued = true;
       }
     } while (state.refreshQueued && state.subscribers.size > 0);
-  }
-
-  private snapshot(
-    state: ProjectState,
-    coverage: GitWorktreeCoverage,
-  ): GitWorktreeSnapshotEvent {
-    const projection = this.project(state, coverage);
-    const endpoints = projectWorktreeEndpoints(state.inventory);
-    return {
-      type: "git-worktree-snapshot",
-      generation: { epoch: state.epoch, sequence: state.sequence },
-      coverage,
-      ...endpoints,
-      files: [...projection.files.values()],
-      ...(projection.directories
-        ? { directories: [...projection.directories.values()] }
-        : {}),
-      truncated: projection.truncated,
-      ...(projection.totalFiles === null
-        ? {}
-        : { totalFiles: projection.totalFiles }),
-      timestamp: new Date().toISOString(),
-    };
-  }
-
-  private project(state: ProjectState, coverage: GitWorktreeCoverage) {
-    return projectWorktreeProjection(state.inventory, coverage, {
-      fileLimit: this.fileLimit,
-      filesystemFileLimit: this.filesystemFileLimit,
-    });
-  }
-
-  private emit(state: ProjectState, pendingPaths: ReadonlySet<string>): void {
-    const endpoints = projectWorktreeEndpoints(state.inventory);
-    for (const subscriber of state.subscribers.values()) {
-      if (!subscriber.ready) continue;
-      const projection = this.project(state, subscriber.coverage);
-      const { changes } = diffFiles(
-        subscriber.projectedFiles,
-        projection.files,
-        pendingPaths,
-      );
-      const { directoryChanges } = diffDirectories(
-        subscriber.projectedDirectories,
-        projection.directories ?? undefined,
-      );
-      subscriber.projectedFiles = projection.files;
-      subscriber.projectedDirectories = projection.directories;
-      try {
-        subscriber.listener({
-          type: "git-worktree-delta",
-          generation: { epoch: state.epoch, sequence: state.sequence },
-          ...endpoints,
-          changes,
-          ...(projection.directories || directoryChanges.length > 0
-            ? { directoryChanges }
-            : {}),
-          truncated: projection.truncated,
-          totalFiles: projection.totalFiles,
-          timestamp: new Date().toISOString(),
-        });
-      } catch (error) {
-        getLogger().warn(
-          { error, projectId: state.projectId },
-          "WORKTREE_WATCH: subscriber failed",
-        );
-      }
-    }
   }
 
   private syncReconciliationPoll(state: ProjectState): void {
@@ -1456,7 +1231,7 @@ export class ProjectWorktreeSubscriptionManager {
   private deactivate(state: ProjectState): void {
     for (const watched of state.watchers.values()) watched.watcher.close();
     state.watchers.clear();
-    this.closeGitMetadataWatchers(state);
+    closeGitMetadataWatchers(state);
     if (state.debounceTimer) clearTimeout(state.debounceTimer);
     if (state.deadlineTimer) clearTimeout(state.deadlineTimer);
     if (state.pollTimer) clearInterval(state.pollTimer);
@@ -1493,14 +1268,4 @@ export class ProjectWorktreeSubscriptionManager {
       this.projects.delete(projectId);
     }
   }
-}
-
-function sameOptionalWorktreeCoverage(
-  left: GitWorktreeCoverage | null,
-  right: GitWorktreeCoverage | null,
-): boolean {
-  return (
-    left === right ||
-    (left !== null && right !== null && sameWorktreeCoverage(left, right))
-  );
 }
