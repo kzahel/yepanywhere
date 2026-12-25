@@ -10,6 +10,8 @@ import type {
   EffectiveSessionLaunchSettings,
   EffortLevel,
   NonHumanUserTurn,
+  ProjectBossMembership,
+  ProjectBossPending,
   PromptSuggestionMode,
   ProviderName,
   RecapMode,
@@ -65,6 +67,10 @@ export interface SessionMetadata {
   isStarred?: boolean;
   /** User-named sidebar category this session is filed under. */
   sidebarCategory?: string;
+  /** This session's place in a boss's roster (topics/project-boss.md). */
+  projectBoss?: ProjectBossMembership;
+  /** Boss text owed to this session, sent ahead of its next message. */
+  projectBossPending?: ProjectBossPending;
   /** Interactive Mother session for a YA-owned `/btw` aside. */
   parentSessionId?: string;
   /** Explicit meaning of parentSessionId; absent on legacy records. */

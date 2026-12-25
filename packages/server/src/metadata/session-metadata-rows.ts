@@ -109,6 +109,9 @@ export const METADATA_QUERIES = {
    AND session_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`,
   filedUnder: `SELECT session_id FROM session_metadata WHERE working_project_id = ? AND is_archived IS NOT 1
    AND session_id NOT IN (SELECT value FROM json_each(?))`,
+  projectBosses: `SELECT session_id FROM session_metadata
+   WHERE CASE WHEN json_valid(extra) THEN json_type(extra, '$.projectBoss') END = 'object'
+   AND session_id NOT IN (SELECT value FROM json_each(?))`,
 } as const;
 
 const same = (left: readonly Value[], right: readonly Value[]) =>
@@ -272,6 +275,18 @@ export class SessionMetadataRows {
         .filter(([, metadata]) => metadata?.sandboxLevel === "project-write")
         .map(([id]) => id),
     ].sort();
+  }
+
+  /** Sessions that are a boss, are under one, or were taken off a roster. */
+  projectBossSessionIds(pending: PendingMetadata): string[] {
+    return [
+      ...this.#prepare(METADATA_QUERIES.projectBosses)
+        .all<{ session_id: string }>(idsOf(pending))
+        .map((row) => row.session_id),
+      ...[...pending]
+        .filter(([, metadata]) => metadata?.projectBoss)
+        .map(([id]) => id),
+    ];
   }
 
   /** Sessions with this working project that are not explicitly archived. */

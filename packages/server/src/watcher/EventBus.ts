@@ -15,6 +15,7 @@ import type {
   SessionRewindRecord,
   ContextUsage,
   PendingInputType,
+  ProjectBossMembership,
   ProjectCaptionsChangedEvent,
   ProjectCodeNameChangedEvent,
   ProjectQueueChangedEvent,
@@ -235,6 +236,8 @@ export interface SessionMetadataChangedEvent {
   starred?: boolean;
   /** Updated sidebar category (if changed); null when removed. */
   sidebarCategory?: string | null;
+  /** Updated place in a boss's roster (if changed); null when it ended. */
+  projectBoss?: ProjectBossMembership | null;
   /** Null clears the labels. */
   labels?: string[] | null;
   /** Null restores default Inbox visibility. */

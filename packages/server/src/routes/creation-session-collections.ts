@@ -57,6 +57,7 @@ export function mergeCreationGlobalItems(
       createdByUser: stored?.createdByUser,
       apiClient: stored?.apiClient,
       sidebarCategory: stored?.sidebarCategory,
+      isProjectBoss: stored?.projectBoss?.role === "boss" || undefined,
       isArchived: stored?.isArchived ?? isSessionAutoArchived(summary, cutoff),
     });
   }

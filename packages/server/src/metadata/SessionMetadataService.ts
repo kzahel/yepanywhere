@@ -19,6 +19,8 @@ import * as path from "node:path";
 import {
   type CacheMissBillingRecord,
   type NonHumanUserTurn,
+  type ProjectBossMembership,
+  type ProjectBossPending,
   type DurableRecapMessage,
   type DurableLocalCommandMessage,
   type DurableSyntheticDoneMessage,
@@ -285,6 +287,11 @@ export class SessionMetadataService {
     return this.rows
       .sandboxedSessionIds(this.collectionState().pending)
       .flatMap((id) => this.getMetadata(id) ?? []);
+  }
+
+  /** Sessions with a saved place in a boss's roster, archived ones included. */
+  getProjectBossSessionIds(): string[] {
+    return this.rows.projectBossSessionIds(this.collectionState().pending);
   }
 
   /** Session, star and archive counts, for diagnostics. */
@@ -1014,6 +1021,8 @@ export class SessionMetadataService {
       archived?: boolean;
       starred?: boolean;
       sidebarCategory?: string | null;
+      projectBoss?: ProjectBossMembership | null;
+      projectBossPending?: ProjectBossPending | null;
       labels?: string[] | null;
       inboxVisibility?: SessionInboxVisibility | null;
       parentSessionId?: string | null;
@@ -1051,7 +1060,12 @@ export class SessionMetadataService {
       if (updates.sidebarCategory !== undefined) {
         result.sidebarCategory = updates.sidebarCategory || undefined;
       }
-      const { labels, inboxVisibility } = updates;
+      const { labels, inboxVisibility, projectBoss, projectBossPending } =
+        updates;
+      if (projectBoss !== undefined)
+        result.projectBoss = projectBoss ?? undefined;
+      if (projectBossPending !== undefined)
+        result.projectBossPending = projectBossPending ?? undefined;
       if (labels !== undefined) result.labels = labels ?? undefined;
       if (inboxVisibility !== undefined)
         result.inboxVisibility = inboxVisibility ?? undefined;
@@ -1164,6 +1178,9 @@ export class SessionMetadataService {
     if (updated.sidebarCategory) {
       cleaned.sidebarCategory = updated.sidebarCategory;
     }
+    if (updated.projectBoss) cleaned.projectBoss = updated.projectBoss;
+    if (updated.projectBossPending)
+      cleaned.projectBossPending = updated.projectBossPending;
     if (updated.parentSessionId)
       cleaned.parentSessionId = updated.parentSessionId;
     if (updated.parentSessionId && updated.parentSessionKind) {

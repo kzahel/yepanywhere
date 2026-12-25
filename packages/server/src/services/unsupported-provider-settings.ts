@@ -1,3 +1,4 @@
+import type { NewSessionDefaults } from "@yep-anywhere/shared";
 import { isUnsupportedProvider } from "../sdk/providers/unsupported-provider.js";
 import type { ServerSettings } from "./ServerSettingsService.js";
 
@@ -5,6 +6,15 @@ function supportedOnly<T extends object>(byProvider: T): T {
   return Object.fromEntries(
     Object.entries(byProvider).filter(([name]) => !isUnsupportedProvider(name)),
   ) as T;
+}
+
+function supportedDefaults(defaults: NewSessionDefaults): NewSessionDefaults {
+  const { provider, providers, ...rest } = defaults;
+  return {
+    ...rest,
+    ...(provider && !isUnsupportedProvider(provider) ? { provider } : {}),
+    ...(providers ? { providers: supportedOnly(providers) } : {}),
+  };
 }
 
 /**
@@ -18,20 +28,20 @@ export function withoutUnsupportedProviders(
   const result = { ...settings };
   const {
     newSessionDefaults,
+    projectBoss,
     clientDefaults,
     promptCacheKeepalive,
     cacheMissBilling,
     instructionRestoration,
     longContextEffortWarning,
   } = settings;
-  if (newSessionDefaults) {
-    const { provider, providers, ...rest } = newSessionDefaults;
-    result.newSessionDefaults = {
-      ...rest,
-      ...(provider && !isUnsupportedProvider(provider) ? { provider } : {}),
-      ...(providers ? { providers: supportedOnly(providers) } : {}),
+  if (newSessionDefaults)
+    result.newSessionDefaults = supportedDefaults(newSessionDefaults);
+  if (projectBoss?.launch)
+    result.projectBoss = {
+      ...projectBoss,
+      launch: supportedDefaults(projectBoss.launch),
     };
-  }
   if (clientDefaults?.steerNowDefaultByProvider)
     result.clientDefaults = {
       ...clientDefaults,

@@ -128,6 +128,7 @@ import {
   PI_SESSIONS_DIR,
   getProjectName,
   type ProjectDisplayNameResolver,
+  decodeProjectId,
 } from "./projects/paths.js";
 import { ProjectScanner } from "./projects/scanner.js";
 import {
@@ -148,6 +149,8 @@ import {
   createBrowserDebugClientRoutes,
 } from "./routes/browser-debug.js";
 import { createDesktopBootstrapRoutes } from "./routes/desktop-bootstrap.js";
+import { createProjectBossRoutes } from "./routes/project-boss.js";
+import { createProjectBossService } from "./services/project-boss-runtime.js";
 import { BangCommandService } from "./services/BangCommandService.js";
 import {
   type ClearloopBadgeResolver,
@@ -1427,7 +1430,22 @@ export function createApp(options: AppOptions): AppResult {
       return agentApiController.read(operation, caller, input);
     },
   );
+  const projectBosses = options.sessionMetadataService
+    ? createProjectBossService({
+        metadata: options.sessionMetadataService,
+        settings: options.serverSettingsService,
+        eventBus: options.eventBus,
+        supervisor: () => supervisor,
+        core: () => localAgentApi.localCore,
+        relationships: providerChildRelationships,
+        projectPath: async (id) => (await scanner.getProject(id))?.path,
+        projectName: (id) => projectDisplayName(decodeProjectId(id)),
+      })
+    : undefined;
+  if (projectBosses) app.route("/api", createProjectBossRoutes(projectBosses));
+
   supervisor = new Supervisor({
+    sessionInput: projectBosses,
     creationAttachments: options.sessionMetadataService
       ? new CreationAttachments(
           join(

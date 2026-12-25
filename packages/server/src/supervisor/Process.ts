@@ -510,6 +510,12 @@ export interface ProcessConstructorOptions extends ProcessOptions {
   supportedCommandsFn?: () => Promise<SlashCommand[]>;
   /** Function to break down the live context window by category */
   getContextBreakdownFn?: () => Promise<ContextBreakdown>;
+  /** Adds what YA owes this session to a message about to be sent. */
+  prepareInputFn?: (
+    sessionId: string,
+    message: UserMessage,
+    commands: readonly SlashCommand[] | null | undefined,
+  ) => UserMessage;
   onCommandsObserved?: (
     sessionId: string,
     commands: SlashCommand[],
@@ -686,6 +692,7 @@ export class Process {
   private readonly steerUsesMessageQueue: boolean;
   /** How the user last chose to send while a turn was running. */
   private _lastBusySendAction: BusyComposerDefaultAction | undefined;
+  private prepareInputFn: ProcessConstructorOptions["prepareInputFn"];
   private appendConversationContextFn: ProcessConstructorOptions["appendConversationContextFn"];
   private readonly mcpAppRequestFn: ProcessConstructorOptions["mcpAppRequestFn"];
 
@@ -896,6 +903,7 @@ export class Process {
     this.interruptFn = options.interruptFn;
     this.steerFn = options.steerFn ?? null;
     this.steerUsesMessageQueue = options.steerUsesMessageQueue ?? false;
+    this.prepareInputFn = options.prepareInputFn;
     this.appendConversationContextFn = options.appendConversationContextFn;
     this.mcpAppRequestFn = options.mcpAppRequestFn;
     this.supportedModelsFn = options.supportedModelsFn ?? null;
@@ -3188,7 +3196,11 @@ export class Process {
   }
 
   private expandEmulatedSlashCommand(message: UserMessage): UserMessage {
-    return expandSlashCommandEmulation(message, this.supportedCommandsCache);
+    const commands = this.supportedCommandsCache;
+    const expanded = expandSlashCommandEmulation(message, commands);
+    // Input about to be refused must not use up what the session is owed.
+    if (!this.prepareInputFn || this.inputRejectionError()) return expanded;
+    return this.prepareInputFn(this._sessionId, expanded, commands);
   }
 
   /**

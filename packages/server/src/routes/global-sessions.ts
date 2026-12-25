@@ -182,6 +182,7 @@ function matchesGlobalSessionQuery(
     | "isArchived"
     | "isStarred"
     | "sidebarCategory"
+    | "isProjectBoss"
   >,
   query: Pick<
     CollectionRequest,
@@ -782,6 +783,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           isArchived,
           isStarred,
           sidebarCategory: metadata?.sidebarCategory,
+          isProjectBoss: metadata?.projectBoss?.role === "boss" || undefined,
           createdByUser: metadata?.createdByUser,
           apiClient: metadata?.apiClient,
           autoResumeDisabled: metadata?.autoResumeDisabled === true,

@@ -41,6 +41,8 @@ export interface GlobalSessionItem {
   isStarred?: boolean;
   /** User-named sidebar category; absent when the session has none. */
   sidebarCategory?: string;
+  /** Set on a project's boss session. */
+  isProjectBoss?: true;
   /** Limited user who started the session; absent means the superuser. */
   createdByUser?: string;
   /** API program that created the session (topics/session-boot-instructions.md). */

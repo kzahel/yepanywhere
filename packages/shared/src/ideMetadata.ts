@@ -5,6 +5,8 @@
  * into user messages. These utilities help detect, extract, and strip that metadata.
  */
 
+import { splitProjectBossNote } from "./projectBoss.js";
+
 /** Pattern for all IDE metadata tags */
 const IDE_TAG_PATTERN = /<ide_(opened_file|selection)>[\s\S]*?<\/ide_\1>/g;
 
@@ -26,10 +28,11 @@ export function isIdeMetadata(text: string): boolean {
 
 /**
  * Strip all IDE metadata tags from text.
- * Returns the text with all <ide_opened_file> and <ide_selection> tags removed.
+ * Returns the text with all <ide_opened_file> and <ide_selection> tags removed,
+ * and without a boss note YA added, so neither becomes a title.
  */
 export function stripIdeMetadata(text: string): string {
-  return text.replace(IDE_TAG_PATTERN, "").trim();
+  return splitProjectBossNote(text).text.replace(IDE_TAG_PATTERN, "").trim();
 }
 
 /**

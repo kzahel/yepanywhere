@@ -1,0 +1,119 @@
+import type { UrlProjectId } from "./projectId.js";
+import type { NewSessionDefaults } from "./types.js";
+
+/**
+ * One session that coordinates a project's other sessions.
+ * Contract: topics/project-boss.md.
+ */
+
+/**
+ * `removed` keeps a session the boss created off its roster after the user
+ * takes it off, because the creation record alone would list it again.
+ */
+export type ProjectBossRole = "boss" | "member" | "removed";
+
+export interface ProjectBossMembership {
+  role: ProjectBossRole;
+  /** The boss's project, which can differ from where the session runs. */
+  projectId: UrlProjectId;
+}
+
+/** What a session is told with its next message. */
+export interface ProjectBossPending {
+  /** Send the whole boss prompt and roster; supersedes the lists below. */
+  start?: true;
+  ended?: true;
+  joined?: string[];
+  left?: string[];
+}
+
+export const PROJECT_BOSS_PROMPT_KEYS = [
+  "start",
+  "joined",
+  "left",
+  "ended",
+] as const;
+export type ProjectBossPromptKey = (typeof PROJECT_BOSS_PROMPT_KEYS)[number];
+
+export interface ProjectBossSettings {
+  enabled: boolean;
+  /** Edited prompts; an absent key uses the default text. */
+  prompts?: Partial<Record<ProjectBossPromptKey, string>>;
+  /** What a new boss starts with; absent opens the New Session form instead. */
+  launch?: NewSessionDefaults;
+}
+
+export const MAX_PROJECT_BOSS_PROMPT_LENGTH = 20_000;
+
+/** `{{project}}` and `{{sessions}}` are filled in when the prompt is sent. */
+export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
+  Record<ProjectBossPromptKey, string>
+> = {
+  start: `You are the boss session for the project {{project}}: the user brings its work to you, and you keep track of the project's other sessions.
+
+- First read the recent messages of the sessions listed below. Tell the user briefly what each is doing, and where they overlap or compete for files, machines or attention. Send none of them any input until the user agrees.
+- Answer quick questions here. Give work that edits files, or takes longer than the user would wait, to a separate Yep Anywhere session, so the user can open and steer it. Use built-in subagents only for read-only lookups. The Yep Anywhere HTTP API creates, reads and messages sessions; if it refuses, tell the user which setting is off.
+- Send a follow-up to the session that already has the context. Look at the project's sessions before you create another.
+- Brief each session with the goal, what is ruled out, the paths it owns, and the check that proves it done. Sessions working at the same time own separate paths or worktrees.
+- Say in one line which session took a request. After that, report only results, decisions and blockers.
+- Leave approvals, and questions meant for the user, to the user.
+- Check a claimed result before you repeat it.
+
+Sessions under you:
+{{sessions}}`,
+  joined: `The user put these sessions under you as this project's boss. You did not brief them, so read their recent messages before you send them work:
+{{sessions}}`,
+  left: `The user took these sessions out from under you. They keep running, but stop coordinating them:
+{{sessions}}`,
+  ended: `You are no longer the boss session for the project {{project}}. Stop coordinating its other sessions; they keep running. Carry on here as an ordinary session.`,
+};
+
+/** Text a new boss's first message holds; YA replaces it before sending. */
+export const PROJECT_BOSS_COMMAND = "boss";
+
+export interface ProjectBossEntry {
+  projectId: UrlProjectId;
+  sessionId: string;
+  title?: string;
+}
+
+export interface ProjectBossMember {
+  /** The boss's project. */
+  projectId: UrlProjectId;
+  sessionId: string;
+  /** Where the session itself runs, for its link. */
+  sessionProjectId?: UrlProjectId;
+  title?: string;
+}
+
+/** `GET /api/project-bosses`. */
+export interface ProjectBossRoster {
+  enabled: boolean;
+  bosses: ProjectBossEntry[];
+  /** A project can keep members while it has no boss. */
+  members: ProjectBossMember[];
+}
+
+const OPEN = "<ya-boss>";
+const CLOSE = "</ya-boss>";
+const NOTE = /(?:^|\n)<ya-boss>\n([\s\S]*?)\n<\/ya-boss>\n*/;
+
+/** Text YA adds ahead of a message, marked so it is never shown as typed. */
+export function wrapProjectBossNote(note: string, text: string): string {
+  const body = note.replaceAll(CLOSE, "").replaceAll(OPEN, "").trim();
+  return `${OPEN}\n${body}\n${CLOSE}\n\n${text}`;
+}
+
+/** Separates what YA added from what the user wrote. */
+export function splitProjectBossNote(text: string): {
+  note?: string;
+  text: string;
+} {
+  const match = text.includes(OPEN) ? NOTE.exec(text) : null;
+  if (!match) return { text };
+  return {
+    note: match[1],
+    text:
+      text.slice(0, match.index) + text.slice(match.index + match[0].length),
+  };
+}

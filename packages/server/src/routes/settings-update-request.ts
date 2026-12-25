@@ -73,6 +73,7 @@ import {
   parseHostAliasList,
   parseHostIdentity,
   parseNewSessionDefaults,
+  parseProjectBossSettings,
   parsePromptCacheKeepalive,
   parseSpeechAudioRetention,
 } from "./settings-parsers.js";
@@ -558,6 +559,11 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
     "Invalid newSessionDefaults setting",
   ),
   readClientDefaults,
+  parsedField(
+    "projectBoss",
+    parseProjectBossSettings,
+    "Invalid projectBoss setting",
+  ),
   parsedField(
     "speechAudioRetention",
     parseSpeechAudioRetention,

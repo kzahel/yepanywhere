@@ -97,6 +97,7 @@ import {
   parseYaSessionId,
   readGoalDetails,
   truncateSessionTitle,
+  type SlashCommand,
 } from "@yep-anywhere/shared";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import type { ClaudeGoalSnapshot } from "../sdk/providers/claude-goal.js";
@@ -504,6 +505,8 @@ export interface SupervisorOptions extends InstructionLaunchDeps {
   ) => PromptCacheKeepaliveSettings | undefined;
   /** Optional runtime-owned message action after compaction settles safely. */
   postCompactAction?: (process: Process) => UserMessage | undefined;
+  /** What this server adds to a session's input, and when it is owed again. */
+  sessionInput?: SessionInputPreparation;
   /** Callback to read live cache-miss billing monitor settings. */
   getCacheMissBillingSettings?: () => CacheMissBillingSettings | undefined;
   /**
@@ -531,6 +534,17 @@ export interface SupervisorOptions extends InstructionLaunchDeps {
   /** Tracks the last YA session to mutate each still-dirty project file. */
   dirtyFileEditorService?: DirtyFileEditorService;
   harnessRelationships?: HarnessRelationshipObserver;
+}
+
+/** Implemented by ProjectBossService. */
+export interface SessionInputPreparation {
+  prepareInput(
+    sessionId: string,
+    projectId: UrlProjectId,
+    message: UserMessage,
+    commands: readonly SlashCommand[] | null | undefined,
+  ): UserMessage;
+  compacted(sessionId: string): void;
 }
 
 export type { SessionDoneResult };
@@ -663,6 +677,7 @@ export class Supervisor {
   private getPromptCacheKeepaliveSettings?: (
     provider: ProviderName,
   ) => PromptCacheKeepaliveSettings | undefined;
+  private sessionInput?: SessionInputPreparation;
   private postCompactAction?: (process: Process) => UserMessage | undefined;
   private getClaudeSteerBackgroundBashSettings?: () =>
     | ClaudeSteerBackgroundBashSettings
@@ -756,6 +771,7 @@ export class Supervisor {
     this.resolveNativeSessionSource = options.resolveNativeSessionSource;
     this.getPromptCacheKeepaliveSettings =
       options.getPromptCacheKeepaliveSettings;
+    this.sessionInput = options.sessionInput;
     this.postCompactAction = options.postCompactAction;
     this.getClaudeSteerBackgroundBashSettings =
       options.getClaudeSteerBackgroundBashSettings;
@@ -2902,6 +2918,13 @@ export class Supervisor {
         supportedModelsFn: supportedModels,
         getContextBreakdownFn: result.getContextBreakdown,
         supportedCommandsFn: supportedCommands,
+        prepareInputFn: (sessionId, message, commands) =>
+          this.sessionInput?.prepareInput(
+            sessionId,
+            projectId,
+            message,
+            commands,
+          ) ?? message,
         onCommandsObserved: (sessionId, commands) =>
           this.sessionMetadataService?.observeCommandInventory(
             sessionId,
@@ -5596,6 +5619,7 @@ export class Supervisor {
             process.id,
             process.assistantActivityVersion,
           );
+          this.sessionInput?.compacted(process.sessionId);
           this.notePostCompactAction(process);
           if (process.state.type === "idle") {
             void this.maybePostCompactAction(process);

@@ -15,6 +15,10 @@ import {
   type NewSessionDefaults,
   type PermissionMode,
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
+  DEFAULT_PROJECT_BOSS_PROMPTS,
+  MAX_PROJECT_BOSS_PROMPT_LENGTH,
+  PROJECT_BOSS_PROMPT_KEYS,
+  type ProjectBossSettings,
   PROMPT_CACHE_KEEPALIVE_MODES,
   PROMPT_SUGGESTION_MODES,
   type PromptCacheKeepaliveMode,
@@ -30,6 +34,7 @@ import {
   type ThinkingMode,
   type ToolbarControlPresence,
   normalizeHostIdentityIcon,
+  asRecord,
 } from "@yep-anywhere/shared";
 import {
   type FileAccessSettings,
@@ -382,6 +387,37 @@ export function parseHostIdentity(
  * - `undefined` when the setting should be cleared
  * - an object when valid defaults should be saved
  */
+/** Undefined clears the setting; null means the value is invalid. */
+export function parseProjectBossSettings(
+  raw: unknown,
+): ProjectBossSettings | undefined | null {
+  if (raw === null) return undefined;
+  const input = asRecord(raw);
+  if (!input || typeof input.enabled !== "boolean") return null;
+  const parsed: ProjectBossSettings = { enabled: input.enabled };
+
+  const prompts = asRecord(input.prompts ?? {});
+  if (!prompts) return null;
+  for (const key of PROJECT_BOSS_PROMPT_KEYS) {
+    const prompt = prompts[key];
+    if (prompt === undefined || prompt === null) continue;
+    if (
+      typeof prompt !== "string" ||
+      prompt.length > MAX_PROJECT_BOSS_PROMPT_LENGTH
+    )
+      return null;
+    if (prompt.trim() && prompt !== DEFAULT_PROJECT_BOSS_PROMPTS[key])
+      parsed.prompts = { ...parsed.prompts, [key]: prompt };
+  }
+
+  if (input.launch !== undefined && input.launch !== null) {
+    const launch = parseNewSessionDefaults(input.launch);
+    if (launch === null) return null;
+    if (launch) parsed.launch = launch;
+  }
+  return parsed;
+}
+
 export function parseNewSessionDefaults(
   raw: unknown,
 ): NewSessionDefaults | undefined | null {

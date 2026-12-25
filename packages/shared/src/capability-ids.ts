@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  projectBoss: {
+    id: 177,
+    direction: "server",
+    name: "project-boss",
+    introducedIn: "0.15.2",
+  },
   artifactFiles: {
     id: 176,
     direction: "server",

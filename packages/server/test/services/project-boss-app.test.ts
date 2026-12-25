@@ -1,0 +1,202 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type ProjectBossRoster,
+  splitProjectBossNote,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AppResult } from "../../src/app.js";
+import { AuthService } from "../../src/auth/AuthService.js";
+import { LimitedUsersService } from "../../src/auth/LimitedUsersService.js";
+import { SESSION_COOKIE_NAME } from "../../src/auth/routes.js";
+import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
+import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
+import { MessageQueue } from "../../src/sdk/messageQueue.js";
+import type { SDKMessage } from "../../src/sdk/types.js";
+import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import { createApp } from "../setup/create-app.js";
+import { controlledProvider } from "../support/scripted-provider.js";
+import {
+  closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
+} from "../utils/session-metadata-database.js";
+
+let testDir: string;
+let instance: AppResult;
+let authService: AuthService;
+let metadata: SessionMetadataService;
+let projectId: string;
+let superuser: string;
+let limited: string;
+/** Text each provider session was handed, in order. */
+let received: Array<{ sessionId: string; text: string }>;
+
+beforeEach(async () => {
+  testDir = join(await realpath(tmpdir()), `project-boss-app-${randomUUID()}`);
+  const dataDir = join(testDir, "data");
+  const projectPath = join(testDir, "archer", "app");
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(projectPath, { recursive: true });
+  projectId = toUrlProjectId(projectPath);
+  received = [];
+
+  authService = new AuthService({ dataDir, cookieSecret: "project-boss" });
+  await authService.initialize();
+  await authService.enableAuth("superuser-password");
+  superuser = `${SESSION_COOKIE_NAME}=${await authService.createSession("superuser")}`;
+  limited = `${SESSION_COOKIE_NAME}=${await authService.createSession("archer", "archer")}`;
+  const limitedUsersService = new LimitedUsersService({ dataDir });
+  await limitedUsersService.initialize();
+  await limitedUsersService.create({
+    username: "archer",
+    password: "correct-horse-battery",
+    projectRoot: join(testDir, "archer"),
+  });
+  const serverSettingsService = new ServerSettingsService({ dataDir });
+  await serverSettingsService.initialize();
+  await serverSettingsService.updateSettings({ limitedUsersEnabled: true });
+  const projectMetadataService = new ProjectMetadataService({ dataDir });
+  await projectMetadataService.initialize();
+  await projectMetadataService.addProject(projectId as never, projectPath);
+  metadata = createTestSessionMetadataService(dataDir);
+  await metadata.initialize();
+
+  instance = createApp({
+    provider: controlledProvider({
+      async startSession(options) {
+        const queue = new MessageQueue();
+        const sessionId =
+          options.resumeSessionId ?? options.newSessionId ?? randomUUID();
+        const stop = new AbortController();
+        async function* iterator(): AsyncIterableIterator<SDKMessage> {
+          yield { type: "system", subtype: "init", session_id: sessionId };
+          for await (const input of queue) {
+            if (stop.signal.aborted) return;
+            const content = input.message.content;
+            received.push({
+              sessionId,
+              text:
+                typeof content === "string" ? content : JSON.stringify(content),
+            });
+            yield { type: "result", session_id: sessionId };
+          }
+        }
+        return {
+          iterator: iterator(),
+          queue,
+          abort: async () => stop.abort(),
+        };
+      },
+    }),
+    dataDir,
+    projectsDir: join(testDir, "claude"),
+    getCatalogFamilies: () => ["claude"],
+    authService,
+    authDisabled: false,
+    limitedUsersService,
+    serverSettingsService,
+    projectMetadataService,
+    sessionMetadataService: metadata,
+  });
+});
+
+afterEach(async () => {
+  await instance.disposeSessionReaders();
+  await authService.flushPendingWrites();
+  closeTestDiscoveryDatabases();
+  await rm(testDir, { recursive: true, force: true });
+});
+
+function send(cookie: string, method: string, path: string, body?: unknown) {
+  return instance.app.request(`/api${path}`, {
+    method,
+    headers: {
+      Cookie: cookie,
+      "X-Yep-Anywhere": "true",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+async function start(message: string): Promise<string> {
+  const response = await send(
+    superuser,
+    "POST",
+    `/projects/${projectId}/session-creations`,
+    {
+      requestId: randomUUID(),
+      message,
+      provider: "claude",
+      clientTimestamp: Date.now(),
+    },
+  );
+  const raw = await response.text();
+  expect(response.status, raw).toBe(202);
+  const body = JSON.parse(raw) as { sessionId: string };
+  await vi.waitFor(() =>
+    expect(received.some((r) => r.sessionId === body.sessionId)).toBe(true),
+  );
+  return body.sessionId;
+}
+
+const enable = () =>
+  send(superuser, "PUT", "/settings", { projectBoss: { enabled: true } });
+
+it("gives a session started with /boss its instructions and roster", async () => {
+  expect((await enable()).status).toBe(200);
+  const worker = await start("fix the parser");
+  const added = await send(
+    superuser,
+    "PUT",
+    `/sessions/${worker}/project-boss`,
+    { role: "member", projectId },
+  );
+  expect(added.status).toBe(200);
+
+  const boss = await start("/boss Sort these out");
+  const { note, text } = splitProjectBossNote(
+    received.find((r) => r.sessionId === boss)!.text,
+  );
+  expect(text).toBe("Sort these out");
+  expect(note).toContain(`session ${worker}`);
+  const roster = (await (
+    await send(superuser, "GET", "/project-bosses")
+  ).json()) as ProjectBossRoster;
+  expect(roster).toMatchObject({
+    enabled: true,
+    bosses: [{ sessionId: boss, projectId }],
+    members: [{ sessionId: worker, projectId, sessionProjectId: projectId }],
+  });
+});
+
+it("starts a running session as boss from its menu, and ends it", async () => {
+  await enable();
+  const boss = await start("hello");
+  const path = `/sessions/${boss}/project-boss`;
+  expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
+    200,
+  );
+  await vi.waitFor(() => expect(received).toHaveLength(2));
+  expect(received[1]!.text).toContain("You are the boss session");
+  const ended = await send(superuser, "DELETE", path);
+  expect(await ended.json()).toMatchObject({ bosses: [], members: [] });
+  expect((await send(superuser, "PUT", path, { role: "chief" })).status).toBe(
+    400,
+  );
+});
+
+it("is refused to limited users, and while turned off", async () => {
+  const session = await start("hello");
+  const path = `/sessions/${session}/project-boss`;
+  expect((await send(superuser, "PUT", path, { role: "boss" })).status).toBe(
+    403,
+  );
+  await enable();
+  expect((await send(limited, "GET", "/project-bosses")).status).toBe(403);
+  expect((await send(limited, "PUT", path, { role: "boss" })).status).toBe(403);
+  expect((await send(limited, "DELETE", path)).status).toBe(403);
+});

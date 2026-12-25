@@ -147,5 +147,11 @@ export function createLocalAgentApi(
         coreSources.projects,
       )
     : localCore;
-  return { apiReceipts, apiCommands, scheduleRuntime, agentApiController };
+  return {
+    apiReceipts,
+    apiCommands,
+    scheduleRuntime,
+    localCore,
+    agentApiController,
+  };
 }

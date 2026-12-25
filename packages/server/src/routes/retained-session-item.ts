@@ -72,6 +72,7 @@ export function retainedNativeItem(
     isArchived,
     isStarred: metadata?.isStarred ?? false,
     sidebarCategory: metadata?.sidebarCategory,
+    isProjectBoss: metadata?.projectBoss?.role === "boss" || undefined,
     createdByUser: metadata?.createdByUser,
     apiClient: metadata?.apiClient,
     customTitle: metadata?.customTitle,

@@ -149,6 +149,22 @@ export {
   normalizeSidebarCategory,
 } from "./sidebar-categories.js";
 export {
+  DEFAULT_PROJECT_BOSS_PROMPTS,
+  MAX_PROJECT_BOSS_PROMPT_LENGTH,
+  PROJECT_BOSS_COMMAND,
+  PROJECT_BOSS_PROMPT_KEYS,
+  type ProjectBossEntry,
+  type ProjectBossMember,
+  type ProjectBossMembership,
+  type ProjectBossPending,
+  type ProjectBossPromptKey,
+  type ProjectBossRole,
+  type ProjectBossRoster,
+  type ProjectBossSettings,
+  splitProjectBossNote,
+  wrapProjectBossNote,
+} from "./projectBoss.js";
+export {
   DEFAULT_PROJECT_TEMPLATE_SOURCE,
   DEFAULT_PROJECT_TEMPLATE_SOURCES,
   type ProjectTemplateSourceConfig,

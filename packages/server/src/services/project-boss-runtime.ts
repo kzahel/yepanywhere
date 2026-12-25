@@ -1,0 +1,110 @@
+import type { UrlProjectId } from "@yep-anywhere/shared";
+import { SUPERUSER } from "../auth/principal.js";
+import type { ApiSession } from "../core-api/contracts.js";
+import { CoreApiError } from "../core-api/errors.js";
+import { apiSessionState } from "../core-api/owned-sessions.js";
+import type { CoreApi } from "../core-api/service.js";
+import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { deferSessionInput } from "../routes/session-input-admission.js";
+import type { UserMessage } from "../sdk/types.js";
+import type { CreatedSessionParentSource } from "../sessions/created-session-parent-read.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { EventBus } from "../watcher/EventBus.js";
+import {
+  ProjectBossService,
+  type BossSessionFacts,
+} from "./ProjectBossService.js";
+import type { ServerSettingsService } from "./ServerSettingsService.js";
+import type { SessionWakeDeliveryResult } from "./SessionWakeService.js";
+
+interface ProjectBossRuntimeDeps {
+  metadata: SessionMetadataService;
+  settings?: ServerSettingsService;
+  eventBus?: EventBus;
+  /** Both are built after the service, which only calls them on a request. */
+  supervisor(): Supervisor;
+  core(): Pick<CoreApi, "read">;
+  relationships: CreatedSessionParentSource & {
+    createdSessionCandidates(
+      creatorIds: readonly string[],
+    ): ReadonlyMap<string, readonly string[]>;
+  };
+  projectPath(projectId: UrlProjectId): Promise<string | undefined>;
+  projectName(projectId: UrlProjectId): string;
+}
+
+/** Connects the boss relation to this server's sessions. */
+export function createProjectBossService(
+  deps: ProjectBossRuntimeDeps,
+): ProjectBossService {
+  const describe = async (
+    sessionId: string,
+  ): Promise<BossSessionFacts | undefined> => {
+    try {
+      const session = (await deps
+        .core()
+        .read("session", SUPERUSER, { sessionId })) as ApiSession;
+      return {
+        projectId: session.projectId as UrlProjectId,
+        provider: session.provider ?? undefined,
+        title: session.title ?? undefined,
+      };
+    } catch (error) {
+      if (error instanceof CoreApiError && error.status === 404)
+        return undefined;
+      throw error;
+    }
+  };
+
+  /** Queued while the session's process lives, otherwise by resuming it. */
+  const deliver = async (
+    sessionId: string,
+    message: UserMessage,
+  ): Promise<SessionWakeDeliveryResult> => {
+    const refused = (error: string): SessionWakeDeliveryResult => ({
+      accepted: false,
+      status: 503,
+      error,
+    });
+    const live = deps.supervisor().getProcessForSession(sessionId);
+    if (live && !live.isTerminated) {
+      live.noteInputIntent();
+      const queued = await deferSessionInput(live, message);
+      return queued.success
+        ? { accepted: true }
+        : refused(queued.error ?? "The session refused the message");
+    }
+    const facts = await describe(sessionId);
+    const path = facts && (await deps.projectPath(facts.projectId));
+    if (!path) return refused("Session project could not be resolved");
+    const resumed = await deps
+      .supervisor()
+      .resumeSession(sessionId, path, message);
+    return "error" in resumed
+      ? refused("Session queue is full")
+      : { accepted: true };
+  };
+
+  return new ProjectBossService({
+    metadata: deps.metadata,
+    settings: () => deps.settings?.getSetting("projectBoss"),
+    eventBus: deps.eventBus,
+    projectName: deps.projectName,
+    createdSessions(sessionId) {
+      const candidates = deps.relationships.createdSessionCandidates([
+        sessionId,
+      ]);
+      const children = [...(candidates.get(sessionId) ?? [])];
+      const parents = deps.relationships.createdSessionParents(children);
+      return children.filter((id) => parents.get(id) === sessionId);
+    },
+    describe,
+    liveState(sessionId) {
+      const process = deps.supervisor().getProcessForSession(sessionId);
+      return process && !process.isTerminated
+        ? apiSessionState(process)
+        : undefined;
+    },
+    deliver,
+  });
+}

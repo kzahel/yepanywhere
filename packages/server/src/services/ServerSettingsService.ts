@@ -35,6 +35,7 @@ import type {
   HostAwakeMode,
   LongContextEffortWarningSettings,
   NewSessionDefaults,
+  ProjectBossSettings,
   PromptCacheKeepaliveSettings,
   ProjectQueueReadinessCommand,
   SessionToolbarPresenceClientDefaults,
@@ -250,6 +251,8 @@ export interface ServerSettings {
   machineControlEnabled?: boolean;
   /** Defaults applied when opening the new session form */
   newSessionDefaults?: NewSessionDefaults;
+  /** Boss sessions: enablement, edited prompts and launch choices. */
+  projectBoss?: ProjectBossSettings;
   /** Defaults applied by browser clients when their local value is unset. */
   clientDefaults?: ClientDefaults;
   /** Server-routed speech audio retention policy. */

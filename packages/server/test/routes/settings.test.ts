@@ -1,3 +1,4 @@
+import { parseProjectBossSettings } from "../../src/routes/settings-parsers.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_PROJECT_QUEUE_QUIET_SECONDS,
@@ -2221,6 +2222,28 @@ describe("Settings Routes", () => {
           },
         },
       });
+    });
+
+    it.each([
+      [{ enabled: true }, { enabled: true }],
+      [
+        {
+          enabled: true,
+          prompts: { start: "Lead.", joined: "  ", unknown: "x" },
+          launch: { provider: "claude" },
+        },
+        {
+          enabled: true,
+          prompts: { start: "Lead." },
+          launch: { provider: "claude" },
+        },
+      ],
+      [null, undefined],
+      [{ prompts: {} }, null],
+      [{ enabled: true, prompts: { start: 5 } }, null],
+      [{ enabled: true, launch: { sandboxLevel: "home-write" } }, null],
+    ])("reads the project boss setting %j", (input, expected) => {
+      expect(parseProjectBossSettings(input)).toEqual(expected);
     });
 
     it("rejects an invalid new-session sandbox default", async () => {
