@@ -8,9 +8,7 @@ import {
 import type { SessionRouteSnapshot } from "../../sessionRouteSnapshots";
 import {
   createSessionDetailMemoryCache,
-  createSessionDetailStore,
   getSessionDetailEntryKey,
-  SessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
 } from "../sessionDetailStore";
 
@@ -58,13 +56,6 @@ function snapshot(
 }
 
 describe("SessionDetailMemoryCache", () => {
-  it("keeps staged store compatibility aliases wired to the memory cache", () => {
-    expect(createSessionDetailMemoryCache()).toBeInstanceOf(
-      SessionDetailMemoryCache,
-    );
-    expect(createSessionDetailStore()).toBeInstanceOf(SessionDetailMemoryCache);
-  });
-
   it("stores route snapshots under source-scoped keys with stats", () => {
     const store = createSessionDetailMemoryCache();
     const storeKey = key("session-a");

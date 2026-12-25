@@ -255,7 +255,7 @@ report different windows when the cache is cold.
 `ContextUsageIndicator` clamps the pie/label to 0–100
 (`packages/client/src/components/ContextUsageIndicator.tsx:27`), but other
 surfaces render the raw value:
-`ProcessInfoModal.tsx:409` (`percentage.toFixed(1)%`) and
+`ProcessInfoBody.tsx:465` (`percentage.toFixed(1)%`) and
 `renderers/tools/TaskRenderer.tsx:420` (`percentage.toFixed(0)% context`).
 A raw percentage above 100 therefore displays literally (e.g. "120%").
 

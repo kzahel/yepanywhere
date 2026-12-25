@@ -18,7 +18,7 @@ import {
 } from "../lib/providerRuntimeStatus";
 import { isStandardServiceTier, serviceTierLabel } from "../lib/serviceTiers";
 import type { SessionStatus } from "../types";
-import styles from "./ProcessInfoModal.module.css";
+import styles from "./ProcessInfoBody.module.css";
 import { UserPromptBlock } from "./blocks/UserPromptBlock";
 import { SessionTitleDetails } from "./SessionTitleDetails";
 import { SessionRelationshipsSection } from "./SessionRelationshipsSection";

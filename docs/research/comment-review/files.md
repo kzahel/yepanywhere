@@ -620,7 +620,7 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/client/src/components/PencilIcon.tsx](../../../packages/client/src/components/PencilIcon.tsx)
 - [ ] [packages/client/src/components/PendingToolWarning.tsx](../../../packages/client/src/components/PendingToolWarning.tsx)
 - [ ] [packages/client/src/components/PrebootComposerRetirement.tsx](../../../packages/client/src/components/PrebootComposerRetirement.tsx)
-- [ ] [packages/client/src/components/ProcessInfoModal.tsx](../../../packages/client/src/components/ProcessInfoModal.tsx)
+- [ ] [packages/client/src/components/ProcessInfoBody.tsx](../../../packages/client/src/components/ProcessInfoBody.tsx)
 - [ ] [packages/client/src/components/ProcessingIndicator.module.css](../../../packages/client/src/components/ProcessingIndicator.module.css)
 - [ ] [packages/client/src/components/ProcessingIndicator.tsx](../../../packages/client/src/components/ProcessingIndicator.tsx)
 - [ ] [packages/client/src/components/ProjectAppIcon.tsx](../../../packages/client/src/components/ProjectAppIcon.tsx)

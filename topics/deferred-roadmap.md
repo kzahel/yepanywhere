@@ -26,7 +26,7 @@ them. Most of the data already exists server-side — this is mostly UI.
     `task_progress` / `task_updated` / `task_notification` system messages).
   - The snapshot rides to the client as `providerRetention` on the
     session-liveness payload (`packages/shared/src/session-liveness.ts`).
-  - `ProcessInfoModal.tsx` already prints `bg=` / `crons=` / `tasks=` for
+  - `ProcessInfoBody.tsx` already prints `bg=` / `crons=` / `tasks=` for
     debugging — proof the counts reach the client today.
 - **1.1 Define what a "backgrounded job" is** (decision, do first). Three
   distinct mechanisms exist; the badge should reconcile them:

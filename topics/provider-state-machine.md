@@ -124,7 +124,7 @@ root cause of the interrupt is outside YA, because the user cannot distinguish
 - `MessageInputToolbar`: model title + liveness chip (`sessionLiveness`).
 - `MessageInput`: model title + slash command menu.
 - `MessageList`: compaction banner for compaction events.
-- `ProcessInfoModal`: process + liveness metadata.
+- `ProcessInfoBody`: process + liveness metadata.
 
 ## Implementation invariants
 
