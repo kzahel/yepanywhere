@@ -52,8 +52,8 @@ In proposed order:
    on the rail row. The answer goes from the user to the worker. The boss never
    answers for the user.
 5. **Work started elsewhere is invisible to it.** "Add to boss" on an ordinary
-   session, so starting task-first stays normal. This needs an honest relation
-   distinct from `created_session`; a shared label may be enough.
+   session, so starting task-first stays normal. See
+   [how the boss learns who has joined](#how-the-boss-learns-who-has-joined).
 6. **Finding the boss.** The project's name or a pinned row opens it. A `boss`
    session label could mark it, keeping the rule that the server has no boss
    role.
@@ -62,6 +62,35 @@ In proposed order:
 
 Workers that edit in parallel need
 [a worktree target at creation](../v0-create-session-worktree-target.md).
+
+## How the boss learns who has joined
+
+YA keeps the roster; messages to the boss only announce changes to it. A boss
+that was compacted, restarted or replaced asks for the roster again, so nothing
+depends on it remembering an announcement.
+
+- **It created the worker:** it already has the id from the creation reply.
+- **The user adds a session:** YA records the relation, separate from
+  `created_session` because the boss did not start it, and queues one short note
+  to the boss: session id, title, provider, state, and its last status line. The
+  note points to the session; the boss runs `ya-v0 read` if it needs more. It
+  does not wake the boss by default. It arrives with the user's next message or
+  the next batch of reports.
+- **The user removes one:** same path, and its reports stop.
+- **A session starts in the project without joining:** no announcement. The boss
+  can list the project's sessions when it needs to, as the boot text asks before
+  it creates a worker. Announcing every session would spend its context on work
+  the user chose to run directly.
+
+Only the user adds a session that the boss did not create, and a session has one
+boss at a time. Joining does not interrupt the session or tell it anything. If
+the boss later messages it, that input is marked as coming from an agent and
+carries no approval authority.
+
+Reading the roster needs one call that returns created and joined sessions with
+their state; it could be a `ya-v0 workers` verb. Before any of this is built, the
+user can paste a session link to the boss and say "take this on". The boss reads
+it and lists it in its brief, but gets no reports unless it follows the session.
 
 ## Boot text
 
@@ -76,6 +105,8 @@ You are this project's boss session: the user brings all its work to you.
   steer it. Use native subagents only for read-only lookups.
 - Send a follow-up to the worker that already has the context. Check
   `ya-v0 sessions` before creating another.
+- When told a session has joined, treat it as a worker you did not brief: read
+  its recent messages before you send it work.
 - Brief each worker with the goal, what is ruled out, the paths it owns and the
   check that proves it done. Parallel workers own disjoint paths or worktrees.
 - Say in one line which worker took a request. After that report only results,
