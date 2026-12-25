@@ -104,7 +104,8 @@ Claude turn endings, half were under 870 characters and 99% under 4,400.
 - [OSC 7501](osc-7501-program-status.md) has a similar vocabulary (`blocked`,
   `done`, `error`) if a provider ever emits it headlessly.
 - [Boss mode](../../topics/boss-mode.md) and a tracking session are not needed
-  for this: each session reports for itself.
+  for this: each session reports for itself. The
+  [project boss session](project-boss-session.md) sketch builds on it.
 
 ## Order, when picked up
 
