@@ -4,6 +4,8 @@ import type { Message } from "@yep-anywhere/shared/transcript/message";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionMetadataProvider } from "../../../contexts/SessionMetadataContext";
+import { PublicShareProvider } from "../../../contexts/PublicShareContext";
+import { PublicShareDelegationProvider } from "../../../contexts/PublicShareDelegationContext";
 import { I18nProvider } from "../../../i18n";
 import {
   LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
@@ -61,6 +63,52 @@ function renderPrompt(extra: Partial<Message>) {
   );
   return screen.queryByRole("link");
 }
+
+it("links only included senders within the share, even with a signed-in reader", () => {
+  const displayed = (memberKey: string) =>
+    getDeliveredBySession([{ ...userMessage({}), deliveredBy: { memberKey } }]);
+  render(
+    <MemoryRouter>
+      <I18nProvider>
+        <PublicShareProvider
+          value={{
+            projectId: null,
+            relayUrl: "",
+            relayUsername: "",
+            secret: "share",
+          }}
+        >
+          <PublicShareDelegationProvider
+            value={{
+              members: [{ key: "worker", kind: "worker", title: "Review" }],
+              currentKey: "root",
+              memberLink: (key) => "/share/test?member=" + key,
+            }}
+          >
+            <UserPromptBlock
+              content="Included"
+              deliveredBy={displayed("worker")}
+            />
+            <UserPromptBlock
+              content="Excluded"
+              deliveredBy={displayed("unknown")}
+            />
+            <UserPromptBlock
+              content="Private"
+              deliveredBy={{
+                sessionId: "private",
+                projectId: "other" as UrlProjectId,
+              }}
+            />
+          </PublicShareDelegationProvider>
+        </PublicShareProvider>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("link").getAttribute("href")).toBe(
+    "/share/test?member=worker",
+  );
+});
 
 it("links to the sender under the relay prefix and follows its live title", () => {
   state.basePath = "/-/relay/my-host/";

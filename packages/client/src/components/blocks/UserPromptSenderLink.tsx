@@ -1,5 +1,8 @@
 import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message";
-import { Link } from "react-router-dom";
+import { Link, type To } from "react-router-dom";
+import { usePublicShareContext } from "../../contexts/PublicShareContext";
+import { usePublicShareDelegation } from "../../contexts/PublicShareDelegationContext";
+import type { PromptSender } from "../../lib/deliveredBySession";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import {
   isLimitedPrincipal,
@@ -11,11 +14,22 @@ import { useSessionCollectionRecord } from "../../lib/clientSummaryStore";
 import styles from "./UserPromptSenderLink.module.css";
 
 /** Links a cross-session user turn back to the session that sent it. */
-export function UserPromptSenderLink({
-  sender,
-}: {
-  sender: DeliveredBySession;
-}) {
+export function UserPromptSenderLink({ sender }: { sender: PromptSender }) {
+  const share = usePublicShareContext();
+  const delegation = usePublicShareDelegation();
+  if ("memberKey" in sender) {
+    if (!share || !delegation || sender.memberKey === delegation.currentKey)
+      return null;
+    const member = delegation.members.find(
+      ({ key }) => key === sender.memberKey,
+    );
+    const to = member && delegation.memberLink(member.key);
+    return member && to ? <SenderLink to={to} title={member.title} /> : null;
+  }
+  return share ? null : <PrivateSenderLink sender={sender} />;
+}
+
+function PrivateSenderLink({ sender }: { sender: DeliveredBySession }) {
   const { t } = useI18n();
   const { principal, resolved } = useActingPrincipal();
   // Until the principal is known, a limited user looks like the superuser.
@@ -38,8 +52,18 @@ export function UserPromptSenderLink({
     sender.title ||
     t("userPromptSenderFallback");
   return (
-    <Link
+    <SenderLink
       to={`${basePath.replace(/\/$/, "")}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`}
+      title={title}
+    />
+  );
+}
+
+function SenderLink({ to, title }: { to: To; title: string }) {
+  const { t } = useI18n();
+  return (
+    <Link
+      to={to}
       className={styles.senderLink}
       title={title}
       data-user-prompt-sender

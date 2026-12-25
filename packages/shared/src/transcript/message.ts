@@ -39,6 +39,7 @@ export interface Message {
   inputMessageIds?: string[];
   /** Local session that sent this user turn, when the server reports one. */
   deliveredBySession?: DeliveredBySession;
+  deliveredBy?: AppMessageExtensions["deliveredBy"];
   /** Entry type - use for discrimination (user/assistant/system/summary/etc.) */
   type?: string;
   /** Legacy role field (use type instead) */

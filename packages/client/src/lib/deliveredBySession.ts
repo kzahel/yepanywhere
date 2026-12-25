@@ -1,6 +1,8 @@
 import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../types";
 
+export type PromptSender = DeliveredBySession | { memberKey: string };
+
 function liveSenderId(message: Message): string | undefined {
   const metadata = message.messageMetadata;
   if (!metadata || typeof metadata !== "object") return undefined;
@@ -16,9 +18,10 @@ function liveSenderId(message: Message): string | undefined {
  */
 export function getDeliveredBySession(
   sourceMessages: readonly Message[],
-): DeliveredBySession | undefined {
+): PromptSender | undefined {
   for (const message of sourceMessages) {
     if (message.type !== "user") continue;
+    if (message.deliveredBy?.memberKey) return message.deliveredBy;
     if (message.deliveredBySession?.sessionId)
       return message.deliveredBySession;
     const sessionId = liveSenderId(message);

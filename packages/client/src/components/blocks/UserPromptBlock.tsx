@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
-import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message";
+import type { PromptSender } from "../../lib/deliveredBySession";
 import { useI18n } from "../../i18n";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
@@ -59,7 +59,7 @@ interface Props {
   /** Set when the bubble is shown where the agent received it. */
   steerTiming?: SteerTiming;
   /** Session that sent this turn, linked beneath the bubble. */
-  deliveredBy?: DeliveredBySession;
+  deliveredBy?: PromptSender;
 }
 
 interface CorrectionDisplay {
