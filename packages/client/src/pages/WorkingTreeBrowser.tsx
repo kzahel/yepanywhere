@@ -79,9 +79,9 @@ import {
   GitDiffModal,
   GitDiffPreview,
   type GitDiffPreviewHandle,
-  type GitDiffSource,
   type GitDiffViewState,
 } from "./GitStatusDiffPreview";
+import type { GitDiffSource } from "./gitDiffSource";
 
 const WORKING_TREE_SOURCE: GitDiffSource = {
   kind: "working-tree-history",
