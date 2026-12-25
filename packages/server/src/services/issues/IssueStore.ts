@@ -6,6 +6,7 @@ import type {
 } from "../../storage/sqlite.js";
 import type { VisibleMessageText } from "../../sessions/message-text.js";
 import {
+  type IssueReference,
   EXTRACTOR_VERSION,
   extractIssueReferences,
   isReferenceLabel,
@@ -95,6 +96,26 @@ export interface IssueContent {
 const escaped = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
 const unresolvedId = (project: string, key: string) =>
   `ref:${JSON.stringify([project, key])}`;
+/** Whether a sighting asks its tracker. A Slack thread has none to ask. */
+function needsConfirmation(
+  settings: IssueSettings,
+  ref: IssueReference,
+  identity: string | null,
+): boolean {
+  if (!settings.confirmation?.enabled || ref.provider === "slack") return false;
+  if (identity || ref.provider === "github") return true;
+  const blocked = settings.jiraKeyBlocklist ?? DEFAULT_JIRA_KEY_BLOCKLIST;
+  return (
+    Boolean(settings.aggressiveMatching) &&
+    !blocked.some((prefix) => prefix === ref.key.split("-")[0])
+  );
+}
+function extractedEvidenceKind(
+  ref: IssueReference,
+): "contextual-number" | "message-url" | "ticket-key" {
+  if (ref.contextual) return "contextual-number";
+  return ref.url ? "message-url" : "ticket-key";
+}
 
 /** One connection owner; its cache holds the statements, all mutations commit synchronously. */
 export class IssueStore {
@@ -734,21 +755,11 @@ export class IssueStore {
     for (let start = 0; start < refs.length; start += 25)
       this.database.transaction(() => {
         for (const ref of refs.slice(start, start + 25)) {
-          if (
-            source.sourceVersion &&
-            this.rows(
-              "SELECT 1 FROM issue_deleted_snapshots WHERE project_id=? AND ref_key=? AND session_id=? AND source_version=?",
-              source.projectId,
-              ref.key,
-              source.sessionId,
-              source.sourceVersion,
-            ).length
-          )
-            continue;
+          if (this.wasDeleted(source, ref.key)) continue;
           // Resolving a bare Jira key registers the identity it finds, so the
           // question is asked once per sighting and its answer reused, rather
           // than asked again from inside the confirmation test below.
-          let identity =
+          const known =
             ref.identity ??
             (ref.provider === "jira"
               ? this.jiraIdentity(ref.key, source.projectId)
@@ -757,93 +768,20 @@ export class IssueStore {
           // confirmation is on, so turning it on never asks about a backlog.
           // OR IGNORE is the whole retry policy: a reference that already has
           // a verdict, even an unreachable one, is never asked about again.
-          // A Slack thread has no tracker to ask.
-          if (
-            settings.confirmation?.enabled &&
-            ref.provider !== "slack" &&
-            (identity ||
-              ref.provider === "github" ||
-              (!(settings.jiraKeyBlocklist ?? DEFAULT_JIRA_KEY_BLOCKLIST).some(
-                (prefix) => prefix === ref.key.split("-")[0],
-              ) &&
-                settings.aggressiveMatching))
-          )
+          if (needsConfirmation(settings, ref, known))
             this.run(
               "INSERT OR IGNORE INTO issue_confirmations(project_id,provider,ref_key,state,checked_at) VALUES (?,?,?,'pending',0)",
               source.projectId,
               ref.provider,
               ref.key,
             );
-          if (ref.identity) {
-            if (ref.provider === "jira" && ref.url)
-              this.learnJira(ref.url, source.projectId);
-            this.run(
-              `INSERT INTO external_issues(id,ref_key,url,provider,kind,title,created_at) VALUES (?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET kind=CASE WHEN external_issues.kind='pr' THEN 'pr' ELSE excluded.kind END,url=CASE WHEN external_issues.kind='pr' THEN external_issues.url ELSE excluded.url END,title=COALESCE(external_issues.title,excluded.title)`,
-              identity,
-              ref.key,
-              ref.url,
-              ref.provider,
-              ref.kind,
-              ref.title,
-              Date.now(),
-            );
-          } else if (ref.provider !== "jira") {
-            // Only observations in this project establish a namespace mapping.
-            const matches = this.rows(
-              `SELECT DISTINCT i.id FROM external_issues i JOIN session_issue_links l ON l.issue_id=i.id
-            JOIN session_issue_evidence e ON e.link_id=l.id WHERE e.project_id=? AND i.ref_key=? AND e.kind IN ('message-url','manual','contextual-number') LIMIT 2`,
-              source.projectId,
-              ref.key,
-            );
-            if (matches.length === 1) identity = String(matches[0]!.id);
-          }
-          const link = identity ? this.link(identity, source.sessionId) : null;
-          const occurrence = createHash("sha256")
-            .update(
-              JSON.stringify([
-                message.sourceId ?? message.id,
-                offset + ref.start,
-                ref.key,
-              ]),
-            )
-            .digest("hex");
-          // The stored version names the rules that produced this row's
-          // reference and excerpt, so a redelivery keeps the original: the
-          // conflict branch updates identity and location, not the text.
-          this.run(
-            `INSERT INTO session_issue_evidence(session_id,project_id,occurrence,ref_key,provider,link_id,kind,observed_value,excerpt,message_id,observed_at,source_time,extractor_version)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id,occurrence) DO UPDATE SET
-          link_id=COALESCE(session_issue_evidence.link_id,excluded.link_id), project_id=excluded.project_id`,
-            source.sessionId,
-            source.projectId,
-            occurrence,
-            ref.key,
-            ref.provider,
-            link,
-            manualNote !== undefined
-              ? "manual"
-              : ref.contextual
-                ? "contextual-number"
-                : ref.url
-                  ? "message-url"
-                  : "ticket-key",
-            ref.contextual
-              ? message.text.slice(ref.start, ref.end)
-              : (ref.messageUrl ?? ref.url ?? ref.key),
-            manualNote !== undefined
-              ? manualNote
-              : issueExcerpt(
-                  message.text.slice(
-                    Math.max(0, ref.start - 140),
-                    Math.max(0, ref.start - 140) + 512,
-                  ),
-                ),
-            message.id,
-            Date.now(),
-            message.timestamp ?? null,
-            EXTRACTOR_VERSION,
-          );
+          if (ref.identity) this.saveIssue(ref, source.projectId);
+          const identity =
+            known ??
+            (ref.provider === "jira"
+              ? null
+              : this.namespaceIdentity(ref.key, source.projectId));
+          this.saveEvidence(source, message, offset, ref, identity, manualNote);
           if (identity)
             this.run(
               "INSERT OR IGNORE INTO issue_resolution_jobs VALUES (?,?)",
@@ -853,6 +791,88 @@ export class IssueStore {
         }
       });
     this.processResolutions();
+  }
+  /** Whether the user deleted this reference from the snapshot being read. */
+  private wasDeleted(source: IssueSource, key: string): boolean {
+    if (!source.sourceVersion) return false;
+    return (
+      this.rows(
+        "SELECT 1 FROM issue_deleted_snapshots WHERE project_id=? AND ref_key=? AND session_id=? AND source_version=?",
+        source.projectId,
+        key,
+        source.sessionId,
+        source.sourceVersion,
+      ).length > 0
+    );
+  }
+  /** Save the item a reference names outright, learning its Jira namespace. */
+  private saveIssue(ref: IssueReference, projectId: string): void {
+    if (ref.provider === "jira" && ref.url) this.learnJira(ref.url, projectId);
+    this.run(
+      `INSERT INTO external_issues(id,ref_key,url,provider,kind,title,created_at) VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET kind=CASE WHEN external_issues.kind='pr' THEN 'pr' ELSE excluded.kind END,url=CASE WHEN external_issues.kind='pr' THEN external_issues.url ELSE excluded.url END,title=COALESCE(external_issues.title,excluded.title)`,
+      ref.identity,
+      ref.key,
+      ref.url,
+      ref.provider,
+      ref.kind,
+      ref.title,
+      Date.now(),
+    );
+  }
+  /** Only observations in this project establish a namespace mapping. */
+  private namespaceIdentity(key: string, projectId: string): string | null {
+    const matches = this.rows(
+      `SELECT DISTINCT i.id FROM external_issues i JOIN session_issue_links l ON l.issue_id=i.id
+            JOIN session_issue_evidence e ON e.link_id=l.id WHERE e.project_id=? AND i.ref_key=? AND e.kind IN ('message-url','manual','contextual-number') LIMIT 2`,
+      projectId,
+      key,
+    );
+    return matches.length === 1 ? String(matches[0]!.id) : null;
+  }
+  private saveEvidence(
+    source: IssueSource,
+    message: VisibleMessageText,
+    offset: number,
+    ref: IssueReference,
+    identity: string | null,
+    manualNote: string | undefined,
+  ): void {
+    const link = identity ? this.link(identity, source.sessionId) : null;
+    const occurrence = createHash("sha256")
+      .update(
+        JSON.stringify([
+          message.sourceId ?? message.id,
+          offset + ref.start,
+          ref.key,
+        ]),
+      )
+      .digest("hex");
+    const excerptStart = Math.max(0, ref.start - 140);
+    // The stored version names the rules that produced this row's
+    // reference and excerpt, so a redelivery keeps the original: the
+    // conflict branch updates identity and location, not the text.
+    this.run(
+      `INSERT INTO session_issue_evidence(session_id,project_id,occurrence,ref_key,provider,link_id,kind,observed_value,excerpt,message_id,observed_at,source_time,extractor_version)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id,occurrence) DO UPDATE SET
+          link_id=COALESCE(session_issue_evidence.link_id,excluded.link_id), project_id=excluded.project_id`,
+      source.sessionId,
+      source.projectId,
+      occurrence,
+      ref.key,
+      ref.provider,
+      link,
+      manualNote !== undefined ? "manual" : extractedEvidenceKind(ref),
+      ref.contextual
+        ? message.text.slice(ref.start, ref.end)
+        : (ref.messageUrl ?? ref.url ?? ref.key),
+      manualNote ??
+        issueExcerpt(message.text.slice(excerptStart, excerptStart + 512)),
+      message.id,
+      Date.now(),
+      message.timestamp ?? null,
+      EXTRACTOR_VERSION,
+    );
   }
   /** A bounded resolution batch; the index worker resumes remaining durable jobs. */
   processResolutions(): boolean {
