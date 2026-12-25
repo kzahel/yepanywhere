@@ -99,7 +99,7 @@ export function registerSessionCreationRoutes(
       body = (await readLimitedJsonObject(
         c.req.raw,
         256 * 1024,
-      )) as unknown as StartSessionBody;
+      )) as StartSessionBody;
     } catch {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
@@ -185,7 +185,7 @@ export function registerSessionCreationRoutes(
 
     const serverTimestamp = Date.now();
     const userMessage: UserMessage = {
-      text: body.message,
+      text: acceptance.message,
       images: body.images,
       documents: body.documents,
       attachments: body.attachments,
@@ -275,7 +275,7 @@ export function registerSessionCreationRoutes(
       body = (await readLimitedJsonObject(
         c.req.raw,
         256 * 1024,
-      )) as unknown as StartSessionBody;
+      )) as StartSessionBody;
     } catch {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
@@ -336,7 +336,7 @@ export function registerSessionCreationRoutes(
     const projectPath = await ensureDetachedProjectPath(actingUsername(c));
     const serverTimestamp = Date.now();
     const userMessage: UserMessage = {
-      text: body.message,
+      text: acceptance.message,
       images: body.images,
       documents: body.documents,
       attachments: body.attachments,

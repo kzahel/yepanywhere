@@ -269,7 +269,8 @@ export function mountPublicShareRoutes(
       const shareFiles = createFilesRoutes({
         scanner: {
           getProject: async () => ({ path: projectRoot }),
-        } as unknown as ProjectScanner,
+          listProjects: async () => [],
+        },
         ...(attachmentPath
           ? {
               allowedPaths: () => [

@@ -2858,7 +2858,7 @@ export class Process {
     subtype: "away_summary",
     content: string,
   ): DurableRecapMessage {
-    const synthetic = this.withTimestamp({
+    const synthetic = this.withTimestamp<SDKMessage>({
       type: "system",
       subtype,
       content,
@@ -2866,7 +2866,7 @@ export class Process {
       uuid: randomUUID(),
       isMeta: false,
       isSynthetic: true,
-    } as unknown as SDKMessage);
+    });
     this.replay.append(synthetic);
     this.emit({ type: "message", message: synthetic });
     const durable = toDurableRecapMessage(synthetic, "ya-synthetic");

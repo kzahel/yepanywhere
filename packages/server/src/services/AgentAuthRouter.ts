@@ -503,10 +503,7 @@ export class AgentAuthRouter {
   ): Promise<AgentAuthRouterOverview> {
     return this.poolOperation("/v1/overview", body, target);
   }
-  private normalizeDashboardOverview(
-    overview: AgentAuthRouterOverview,
-    info: Info,
-  ): AgentAuthRouterOverview {
+  private normalizeDashboardOverview<Overview>(overview: Overview, info: Info) {
     return {
       ...withCliModels(overview, info),
       canManagePools: !info.capabilities.includes("router-owned-pools-v1"),

@@ -14,7 +14,7 @@ import type { ProjectScanner } from "../projects/scanner.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type { DraftStore } from "../drafts/DraftStore.js";
 
-const kinds = new Set([
+const kinds: readonly DraftSlot["kind"][] = [
   "session",
   "new-session",
   "floating",
@@ -23,28 +23,41 @@ const kinds = new Set([
   "question",
   "async-question",
   "file-comments",
-]);
+];
+const slotFields = ["kind", "sessionId", "projectId", "field"] as const;
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 function parseDraftSlot(value: unknown): DraftSlot {
-  if (
-    !record(value) ||
-    typeof value.kind !== "string" ||
-    !kinds.has(value.kind)
-  )
-    throw new Error("Invalid draft slot");
-  for (const [k, v] of Object.entries(value))
-    if (
-      !["kind", "sessionId", "projectId", "field"].includes(k) ||
-      typeof v !== "string" ||
-      !v ||
-      v.length > 4096
-    )
+  const kind = record(value)
+    ? kinds.find((known) => known === value.kind)
+    : undefined;
+  if (!record(value) || !kind) throw new Error("Invalid draft slot");
+  const slot: DraftSlot = { kind };
+  for (const [k, v] of Object.entries(value)) {
+    const name = slotFields.find((field) => field === k);
+    if (!name || typeof v !== "string" || !v || v.length > 4096)
       throw new Error("Invalid draft slot field");
-  if (!["new-session", "floating"].includes(value.kind) && !value.sessionId)
+    if (name !== "kind") slot[name] = v;
+  }
+  if (!["new-session", "floating"].includes(kind) && !slot.sessionId)
     throw new Error("Draft requires a session");
-  return value as unknown as DraftSlot;
+  return slot;
+}
+function isFieldText(
+  fields: Record<string, unknown>,
+): fields is Record<string, string> {
+  return Object.entries(fields).every(
+    ([k, v]) => k.length <= 4096 && typeof v === "string",
+  );
+}
+/** Only the IDs are checked: the route swaps in staging's copy of the rest. */
+function isAttachmentReference(value: unknown): value is StagedAttachmentRef {
+  return (
+    record(value) &&
+    typeof value.id === "string" &&
+    typeof value.batchId === "string"
+  );
 }
 function parsePayload(value: unknown): DraftPayload {
   if (
@@ -54,23 +67,14 @@ function parsePayload(value: unknown): DraftPayload {
     value.attachments.length > 100
   )
     throw new Error("Invalid draft payload");
-  if (
-    Object.keys(value.fields).length > 256 ||
-    Object.entries(value.fields).some(
-      ([k, v]) => k.length > 4096 || typeof v !== "string",
-    )
-  )
+  const { fields, attachments } = value;
+  if (Object.keys(fields).length > 256 || !isFieldText(fields))
     throw new Error("Invalid draft fields");
-  if (
-    value.attachments.some(
-      (a) =>
-        !record(a) || typeof a.id !== "string" || typeof a.batchId !== "string",
-    )
-  )
+  if (!attachments.every(isAttachmentReference))
     throw new Error("Invalid attachment references");
   if (Buffer.byteLength(JSON.stringify(value)) > DRAFT_MAX_BYTES)
     throw new Error("Draft exceeds 256 KiB");
-  return value as unknown as DraftPayload;
+  return { ...value, fields, attachments };
 }
 export function createDraftRoutes(deps: {
   store: DraftStore;

@@ -165,7 +165,7 @@ function parseOptionalReactivateSessionBody(
     return { error: "permissions must contain string allow/deny arrays" };
   }
 
-  return { body: body as unknown as CreateSessionBody };
+  return { body: body as CreateSessionBody };
 }
 
 /** What the resume and reactivate routes read from the sessions route deps. */

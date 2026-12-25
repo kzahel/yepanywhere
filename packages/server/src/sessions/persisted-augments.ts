@@ -67,19 +67,13 @@ function waitForDelay(delayMs: number | undefined): Promise<void> | undefined {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
-function asAugmentableMessage(message: Message): Record<string, unknown> {
-  return message as unknown as Record<string, unknown>;
-}
-
 /**
  * Embed Edit augment data directly into tool_use inputs.
  * Adds _structuredPatch and _diffHtml to Edit tool_use input blocks.
  */
 export async function augmentEditToolUses(messages: Message[]): Promise<void> {
   await Promise.all(
-    messages.map((message) =>
-      augmentEditToolUsesInMessage(asAugmentableMessage(message)),
-    ),
+    messages.map((message) => augmentEditToolUsesInMessage(message)),
   );
 }
 
@@ -134,13 +128,12 @@ export async function augmentPersistedSessionMessages(
       await waitForDelay(options.delayMs);
       await Promise.all(
         messages.map(async (message) => {
-          const augmentableMessage = asAugmentableMessage(message);
-          const fieldsBefore = countAugmentOutputFields(augmentableMessage);
-          await augmentFinalizedMessage(augmentableMessage, {
+          const fieldsBefore = countAugmentOutputFields(message);
+          await augmentFinalizedMessage(message, {
             safeMarkdownOptions,
             signal: options.signal,
           });
-          if (countAugmentOutputFields(augmentableMessage) !== fieldsBefore) {
+          if (countAugmentOutputFields(message) !== fieldsBefore) {
             diagnostics.changedMessages += 1;
           }
         }),

@@ -35,10 +35,12 @@ const ALLOWED_SSE_EVENTS = new Set([
   "revoked",
 ]);
 
-export type OverviewNormalizer = (
-  overview: AgentAuthRouterOverview,
+/** Adds what YA knows to an overview, or to whatever a router sent as one. */
+export type OverviewNormalizer = <Overview>(
+  overview: Overview,
   info: RouterInfo,
-) => AgentAuthRouterOverview;
+) => Overview &
+  Pick<AgentAuthRouterOverview, "canManagePools" | "admissionRefresh">;
 
 interface DashboardStreamOpenResult {
   supported: true;
@@ -157,11 +159,10 @@ function sanitizeSseFrame(
   }
 
   if (eventName === "snapshot") {
-    const snapshot = parsed as unknown as AgentAuthRouterDashboardSnapshot;
-    const sanitized: AgentAuthRouterDashboardSnapshot = {
-      ...snapshot,
+    const sanitized = {
+      ...parsed,
       overview: normalizeOverview(
-        sanitizeRouterOverview(snapshot.overview),
+        sanitizeRouterOverview(parsed.overview),
         info,
       ),
     };
@@ -172,10 +173,7 @@ function sanitizeSseFrame(
   }
 
   if (eventName === "overview") {
-    const overview = normalizeOverview(
-      sanitizeRouterOverview(parsed as unknown as AgentAuthRouterOverview),
-      info,
-    );
+    const overview = normalizeOverview(sanitizeRouterOverview(parsed), info);
     return {
       frame: `event: overview\ndata: ${JSON.stringify(overview)}\n\n`,
       revoked: false,

@@ -40,6 +40,12 @@ interface RewoundGroupHeader {
   lineIndex: number;
 }
 
+/** A row emitted inside a rewound group, naming the group it belongs to. */
+type RewoundEntry = ClaudeSessionEntry & {
+  rewoundGroupId: string;
+  rewoundParentGroupId?: string;
+};
+
 /** Rows a rewind can claim; progress rows are neither claimed nor rendered. */
 function isRewindableRow(raw: ClaudeSessionEntry | undefined): boolean {
   return Boolean(raw) && raw?.type !== "progress";
@@ -477,29 +483,27 @@ export function collectVisibleClaudeEntries(
       }
       return undefined;
     };
-    const nested = (recordId: string, raw: ClaudeSessionEntry) => {
+    const grouped = (
+      recordId: string,
+      raw: ClaudeSessionEntry,
+    ): RewoundEntry => {
       const parent = parentByRecord.get(recordId);
-      return (
-        parent ? { ...raw, rewoundParentGroupId: parent } : raw
-      ) as ClaudeSessionEntry;
+      return {
+        ...raw,
+        rewoundGroupId: recordId,
+        ...(parent && { rewoundParentGroupId: parent }),
+      };
     };
     for (const [recordId, header] of rewoundHeaders) {
       const cut = liveCutFor(recordId);
-      if (cut) pushExtra(cut, nested(recordId, header.raw), header.lineIndex);
+      if (cut) pushExtra(cut, grouped(recordId, header.raw), header.lineIndex);
     }
     for (const entry of historicalQueueEntries) {
       const recordId = rewoundGroupByLine.get(entry.lineIndex);
       if (!recordId) continue;
       const cut = liveCutFor(recordId);
       if (!cut) continue;
-      pushExtra(
-        cut,
-        nested(recordId, {
-          ...entry.raw,
-          rewoundGroupId: recordId,
-        } as unknown as ClaudeSessionEntry),
-        entry.lineIndex,
-      );
+      pushExtra(cut, grouped(recordId, entry.raw), entry.lineIndex);
     }
     for (let lineIndex = 0; lineIndex < allRawMessages.length; lineIndex++) {
       const raw = allRawMessages[lineIndex];
@@ -508,14 +512,7 @@ export function collectVisibleClaudeEntries(
       if (!raw || !recordId) continue;
       const cut = liveCutFor(recordId);
       if (!cut) continue;
-      pushExtra(
-        cut,
-        nested(recordId, {
-          ...raw,
-          rewoundGroupId: recordId,
-        } as unknown as ClaudeSessionEntry),
-        lineIndex,
-      );
+      pushExtra(cut, grouped(recordId, raw), lineIndex);
     }
   }
 

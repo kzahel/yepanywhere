@@ -171,13 +171,13 @@ function windowCitations(
 }
 
 /** The result handles name the file of the call, which another row may hold. */
-function callsOnly(message: Message): Message | undefined {
-  const calls = getMessageContent(
-    message as unknown as Record<string, unknown>,
-  )?.filter((block) => (block as { type?: unknown })?.type === "tool_use");
-  return calls?.length
-    ? ({ message: { content: calls } } as unknown as Message)
-    : undefined;
+function callsOnly(
+  message: Message,
+): { message: { content: unknown[] } } | undefined {
+  const calls = getMessageContent(message)?.filter(
+    (block) => (block as { type?: unknown })?.type === "tool_use",
+  );
+  return calls?.length ? { message: { content: calls } } : undefined;
 }
 
 /**

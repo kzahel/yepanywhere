@@ -57,13 +57,12 @@ export async function augmentPublicShareMessages(
       // targets as data rather than markup; the share client turns those into
       // the same share file links.
       ...messages.map((message) =>
-        augmentProjectPathLinksInMessage(
-          message as unknown as Record<string, unknown>,
-          safeMarkdownOptions,
-        ).catch(() => {
-          // Path links are advisory; a frozen or unreadable message must not
-          // fail the share response that carries it.
-        }),
+        augmentProjectPathLinksInMessage(message, safeMarkdownOptions).catch(
+          () => {
+            // Path links are advisory; a frozen or unreadable message must not
+            // fail the share response that carries it.
+          },
+        ),
       ),
     ]);
   } finally {

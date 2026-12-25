@@ -32,8 +32,9 @@ export type SqliteCachedStatement = Pick<
 >;
 
 interface NativeStatement {
-  get(...parameters: SqliteValue[]): SqliteRow | null | undefined;
-  all(...parameters: SqliteValue[]): SqliteRow[];
+  /** Neither driver knows its columns' types; `SqliteStatement` states them. */
+  get(...parameters: SqliteValue[]): unknown;
+  all(...parameters: SqliteValue[]): unknown[];
   run(...parameters: SqliteValue[]): { changes?: number } | undefined;
   finalize?(): void;
 }
@@ -192,7 +193,7 @@ function wrapDatabase(native: NativeDatabase): SqliteDatabase {
         get: <Row = SqliteRow>(...parameters: SqliteValue[]) =>
           (active().get(...parameters) ?? undefined) as Row | undefined,
         all: <Row = SqliteRow>(...parameters: SqliteValue[]) =>
-          active().all(...parameters) as unknown as Row[],
+          active().all(...parameters) as Row[],
         run: (...parameters) => {
           // node:sqlite and bun:sqlite both report a numeric changes count.
           const result = active().run(...parameters);
@@ -216,7 +217,7 @@ function wrapDatabase(native: NativeDatabase): SqliteDatabase {
             | Row
             | undefined,
         all: <Row = SqliteRow>(...parameters: SqliteValue[]) =>
-          acquireCached(sql).all(...parameters) as unknown as Row[],
+          acquireCached(sql).all(...parameters) as Row[],
         run: (...parameters) => {
           const result = acquireCached(sql).run(...parameters);
           return { changes: result?.changes ?? 0 };

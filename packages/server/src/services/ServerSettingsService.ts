@@ -509,8 +509,25 @@ function mergeLoadedClientDefaults(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function normalizeLoadedSettings(saved: ServerSettings): ServerSettings {
-  const settings = withoutUnsupportedProviders(saved);
+/** Keys older servers saved, left out of responses and future writes. */
+interface RetiredServerSettings {
+  heartbeatTurnsAfterMinutes?: unknown;
+  heartbeatTurnText?: unknown;
+  helperTargets?: unknown;
+  postCompactReplay?: unknown;
+}
+
+function normalizeLoadedSettings(
+  saved: ServerSettings & RetiredServerSettings,
+): ServerSettings {
+  const {
+    heartbeatTurnsAfterMinutes: _heartbeatTurnsAfterMinutes,
+    heartbeatTurnText: _heartbeatTurnText,
+    helperTargets: _helperTargets,
+    postCompactReplay: _postCompactReplay,
+    ...current
+  } = saved;
+  const settings = withoutUnsupportedProviders(current);
   const normalized = { ...DEFAULT_SERVER_SETTINGS, ...settings };
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);
@@ -692,12 +709,6 @@ function normalizeLoadedSettings(saved: ServerSettings): ServerSettings {
     typeof settings.wakeTurnsEnabled === "boolean"
       ? settings.wakeTurnsEnabled
       : DEFAULT_SERVER_SETTINGS.wakeTurnsEnabled;
-  delete (normalized as unknown as Record<string, unknown>)
-    .heartbeatTurnsAfterMinutes;
-  delete (normalized as unknown as Record<string, unknown>).heartbeatTurnText;
-  delete (normalized as unknown as Record<string, unknown>).helperTargets;
-  // Retired policy: omit saved enablement from responses and future writes.
-  delete (normalized as unknown as Record<string, unknown>).postCompactReplay;
   normalized.instructionRestoration =
     parseInstructionRestorationSettings(settings.instructionRestoration) ??
     DEFAULT_INSTRUCTION_RESTORATION;

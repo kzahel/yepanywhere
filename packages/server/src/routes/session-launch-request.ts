@@ -27,6 +27,10 @@ export function permissionModeError(mode: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * A request body as the client sent it. No field is certain until its check
+ * runs; `hasSessionMessageContent` settles `message`.
+ */
 export interface StartSessionBody {
   intent?: "prepare";
   requestId?: string;
@@ -43,7 +47,7 @@ export interface StartSessionBody {
   creationProvenance?: SessionCreationProvenance;
   computerControl?: boolean;
   machineControl?: boolean;
-  message: string;
+  message?: string;
   images?: string[];
   documents?: string[];
   attachments?: UploadedFile[];
@@ -125,7 +129,9 @@ export function namesRouterSelection(body: StartSessionBody): boolean {
   );
 }
 
-export function hasSessionMessageContent(body: StartSessionBody): boolean {
+export function hasSessionMessageContent<Body extends StartSessionBody>(
+  body: Body,
+): body is Body & { message: string } {
   return (
     typeof body.message === "string" &&
     (body.message.length > 0 ||

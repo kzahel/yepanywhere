@@ -84,8 +84,14 @@ function compact(row: ClaudeSessionEntry) {
     (row as { subtype?: string }).subtype === "compact_boundary"
   );
 }
-function blocks(row: ClaudeSessionEntry): Record<string, unknown>[] {
-  const content = getMessageContent(row);
+/** A conversation row's content blocks, as saved or as `Message`. */
+export function claudeContentBlocks(
+  row: ClaudeSessionEntry | Message,
+): Record<string, unknown>[] {
+  const content: unknown =
+    row.type === "user" || row.type === "assistant"
+      ? row.message?.content
+      : undefined;
   return Array.isArray(content)
     ? content.filter(
         (b): b is Record<string, unknown> => !!b && typeof b === "object",
@@ -202,7 +208,7 @@ export class ClaudeSourceIndex {
         convertClaudeMessage(raw, 0, new Set()),
       ),
     };
-    const shape = raw as unknown as Record<string, unknown>;
+    const shape: Record<string, unknown> = raw;
     if (
       (shape.uuid != null && typeof shape.uuid !== "string") ||
       (shape.parentUuid != null && typeof shape.parentUuid !== "string") ||
@@ -220,7 +226,7 @@ export class ClaudeSourceIndex {
   }
 
   private skeleton(raw: ClaudeSessionEntry): ClaudeSessionEntry {
-    const r = raw as unknown as Record<string, unknown>;
+    const r: Record<string, unknown> = raw;
     const originalContent = getMessageContent(raw);
     const content = (Array.isArray(originalContent) ? originalContent : []).map(
       (value) => {
@@ -361,10 +367,10 @@ export class ClaudeSourceIndex {
           )
         : 0) +
       384;
-    for (const b of blocks(raw))
+    for (const b of claudeContentBlocks(raw))
       if (b.type === "tool_use" && typeof b.id === "string" && uuid)
         this.toolOwners.set(b.id, uuid);
-    for (const b of blocks(raw))
+    for (const b of claudeContentBlocks(raw))
       if (b.type === "tool_result" && typeof b.tool_use_id === "string")
         this.results.add(b.tool_use_id);
     if (this.dirty) return;
@@ -378,7 +384,7 @@ export class ClaudeSourceIndex {
     }
     if (raw.type === "progress") return;
     if (
-      blocks(raw).some(
+      claudeContentBlocks(raw).some(
         (b) =>
           b.type === "tool_result" &&
           this.toolOwners.has(String(b.tool_use_id)) &&
@@ -405,7 +411,7 @@ export class ClaudeSourceIndex {
     const node = this.summaryState.nodeMap.get(uuid)!;
     this.witnesses = condenseClaudeSummary([...this.witnesses, node]);
     if (raw.type === "user" || raw.type === "assistant") this.branchCount++;
-    for (const b of blocks(raw)) {
+    for (const b of claudeContentBlocks(raw)) {
       if (
         b.type === "tool_use" &&
         typeof b.id === "string" &&
@@ -448,16 +454,9 @@ export class ClaudeSourceIndex {
     )
       this.paginationTurns++;
     this.visible.push(ref);
-    if (
-      typeof (raw as { queueDeliveredAt?: unknown }).queueDeliveredAt ===
-      "string"
-    )
-      this.deliveredQueues.push({
-        time: Date.parse(
-          (raw as unknown as { queueDeliveredAt: string }).queueDeliveredAt,
-        ),
-        ref,
-      });
+    const { queueDeliveredAt } = raw as { queueDeliveredAt?: unknown };
+    if (typeof queueDeliveredAt === "string")
+      this.deliveredQueues.push({ time: Date.parse(queueDeliveredAt), ref });
     const group = (raw as { rewoundGroupId?: string }).rewoundGroupId;
     if (group && !this.groupStarts.has(group)) this.groupStarts.set(group, ref);
     this.remember(ref);
@@ -465,7 +464,7 @@ export class ClaudeSourceIndex {
       convertClaudeMessage(raw, ref.position, new Set()),
     );
     ref.projected = normalized;
-    const affected = blocks(raw)
+    const affected = claudeContentBlocks(raw)
       .filter((b) => b.type === "tool_result")
       .map((b) => this.pendingTaskRefs.get(String(b.tool_use_id)))
       .filter((r): r is ClaudeVisibleRef => !!r);
@@ -479,7 +478,7 @@ export class ClaudeSourceIndex {
     for (const r of affected) {
       charge(r);
     }
-    for (const b of blocks(raw)) {
+    for (const b of claudeContentBlocks(raw)) {
       if (
         b.type === "tool_use" &&
         (b.name === "TaskCreate" || b.name === "TaskUpdate")
@@ -791,7 +790,7 @@ export class ClaudeSourceIndex {
       if (uuid && record.raw.type === "progress")
         index.summaryState.progressUuids.add(uuid);
       if (node) index.summaryState.nodeMap.set(node.uuid, node);
-      for (const b of blocks(record.raw)) {
+      for (const b of claudeContentBlocks(record.raw)) {
         if (b.type === "tool_use" && typeof b.id === "string") {
           if (uuid) index.toolOwners.set(b.id, uuid);
           if (b.name === "TaskCreate" || b.name === "TaskUpdate")
@@ -1048,8 +1047,8 @@ export class ClaudeSourceIndex {
             this.decoded.set(ref.record, { raw, message });
           }
         } else message = convertClaudeMessage(raw, ref.position, new Set());
-        const overlay = ref.raw as unknown as Record<string, unknown>;
-        const orphaned = blocks(ref.raw)
+        const overlay: Record<string, unknown> = ref.raw;
+        const orphaned = claudeContentBlocks(ref.raw)
           .filter(
             (b) => b.type === "tool_use" && this.orphans.has(String(b.id)),
           )
@@ -1075,10 +1074,8 @@ export class ClaudeSourceIndex {
           message.inputMessageIds = commandUuid ? [commandUuid] : undefined;
         }
         if (ref.projected) {
-          const targetBlocks = blocks(message as unknown as ClaudeSessionEntry);
-          const originalBlocks = blocks(
-            ref.projected as unknown as ClaudeSessionEntry,
-          );
+          const targetBlocks = claudeContentBlocks(message);
+          const originalBlocks = claudeContentBlocks(ref.projected);
           for (let i = 0; i < originalBlocks.length; i++) {
             const source = originalBlocks[i]!,
               target = targetBlocks[i];

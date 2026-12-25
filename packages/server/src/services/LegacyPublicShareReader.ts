@@ -7,6 +7,7 @@ import {
   type PublicSessionShareMetadata,
   type PublicSessionShareMode,
   type UrlProjectId,
+  isRecord,
 } from "@yep-anywhere/shared";
 import { enforceOwnerOnlyPathPermissionsStrict } from "../utils/filePermissions.js";
 
@@ -617,6 +618,26 @@ async function parseViewerSnapshots(
   return Object.keys(snapshots).length > 0 ? snapshots : undefined;
 }
 
+/**
+ * Checks what identifies and authorizes the grant. The display fields come
+ * from YA's own version 1 writer and are taken as saved.
+ */
+function isLegacyShareMetadata(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> &
+  Omit<LegacyPublicShareRecord, "frozenSession" | "viewerSnapshots"> {
+  return (
+    value.version === 1 &&
+    typeof value.secretHash === "string" &&
+    (value.mode === "live" || value.mode === "frozen") &&
+    typeof value.createdAt === "string" &&
+    typeof value.updatedAt === "string" &&
+    isRecord(value.source) &&
+    typeof value.source.projectId === "string" &&
+    typeof value.source.sessionId === "string"
+  );
+}
+
 async function parseRecord(
   reader: StreamingCharacterReader,
   temporaryDirectory: string,
@@ -659,21 +680,13 @@ async function parseRecord(
       throw new Error("Invalid legacy public share record separator");
     }
   }
-  const record = compact as unknown as LegacyPublicShareRecord;
   if (
-    record.version !== 1 ||
-    typeof record.secretHash !== "string" ||
-    (record.mode !== "live" && record.mode !== "frozen") ||
-    typeof record.createdAt !== "string" ||
-    typeof record.updatedAt !== "string" ||
-    !record.source ||
-    typeof record.source.projectId !== "string" ||
-    typeof record.source.sessionId !== "string" ||
-    (record.mode === "frozen" && !frozenSession)
+    !isLegacyShareMetadata(compact) ||
+    (compact.mode === "frozen" && !frozenSession)
   ) {
     throw new Error("Invalid legacy public share record metadata");
   }
-  return { ...record, frozenSession, viewerSnapshots };
+  return { ...compact, frozenSession, viewerSnapshots };
 }
 
 export async function* readLegacyPublicShareRecords(

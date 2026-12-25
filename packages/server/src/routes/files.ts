@@ -36,6 +36,7 @@ import { linkifyProjectPaths } from "../augments/project-path-links.js";
 import { getLogger } from "../logging/logger.js";
 import { getProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import type { Project } from "../supervisor/types.js";
 import {
   openProjectRelativeFile,
   readFileHandleBounded,
@@ -53,8 +54,15 @@ import {
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 import { readDuckDbCatalog, readDuckDbRows } from "./duckdb-catalog.js";
 
+/** The file routes need a project's folder, and the policy its allow-set. */
+interface FilesProjectSource extends Pick<ProjectScanner, "listProjects"> {
+  getProject(
+    ...lookup: Parameters<ProjectScanner["getProject"]>
+  ): Promise<Pick<Project, "path"> | null>;
+}
+
 export interface FilesDeps {
-  scanner: ProjectScanner;
+  scanner: FilesProjectSource;
   /**
    * Allowed (non-project) prefixes for absolute/`~` paths. When provided, the
    * absolute-path branch is gated through the shared file-access policy (the

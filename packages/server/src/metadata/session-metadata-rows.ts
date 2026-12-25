@@ -1,3 +1,4 @@
+/// <reference lib="es2024.string" />
 import { CollectionMetadataChanges } from "./collection-metadata-changes.js";
 /**
  * Session metadata rows (plan 189 step 6, migration 031). Queried fields are
@@ -35,9 +36,7 @@ type Value = string | number | null;
 export type EncodedMetadata = Value[];
 
 const NAMES = [...COLUMNS.map(([, column]) => column), "extra"].join(", ");
-const exact = (value: string) =>
-  !value.includes("\0") &&
-  (value as unknown as { isWellFormed(): boolean }).isWellFormed();
+const exact = (value: string) => !value.includes("\0") && value.isWellFormed();
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 

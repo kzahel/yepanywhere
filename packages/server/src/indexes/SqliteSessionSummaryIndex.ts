@@ -1,3 +1,4 @@
+/// <reference lib="es2024.string" />
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import type {
   CachedSessionSummary,
@@ -20,8 +21,7 @@ function toStored(summary: CachedSessionSummary): StoredSummary {
   const { fullTitle, ...rest } = summary;
   if (
     typeof fullTitle === "string" &&
-    (fullTitle.includes("\0") ||
-      !(fullTitle as unknown as { isWellFormed(): boolean }).isWellFormed())
+    (fullTitle.includes("\0") || !fullTitle.isWellFormed())
   )
     return { summary: JSON.stringify(summary), full_title: null };
   return {

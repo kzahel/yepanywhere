@@ -141,7 +141,9 @@ function normalizeMessage(value: unknown): UserMessage {
       "message.text must be a string",
     );
   }
-  return cloneJson(value) as unknown as UserMessage;
+  // The other fields are YA's own writes and are taken as saved.
+  const message = cloneJson(value) as Partial<UserMessage>;
+  return { ...message, text: value.text };
 }
 
 function normalizeSource(

@@ -468,7 +468,7 @@ export class ClaudeDurableIndexStore {
             "DELETE FROM claude_transcript_queues WHERE generation=? AND source_offset=?",
           ).run(generation, offset);
         for (const ref of update.visible) {
-          const raw = ref.raw as unknown as Record<string, unknown>;
+          const raw: Record<string, unknown> = ref.raw;
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_visible(generation,position,message_id,compact_ordinal,group_id,delivered_ms,record) VALUES(?,?,?,?,?,?,?)",
           ).run(
@@ -677,7 +677,7 @@ export class ClaudeDurableIndexStore {
             const offsets: Array<[number, number]> = [];
             work =
               batch(visible, (ref) => {
-                const raw = ref.raw as unknown as Record<string, unknown>;
+                const raw: Record<string, unknown> = ref.raw;
                 this.sql(
                   "INSERT OR REPLACE INTO claude_transcript_visible(generation,position,message_id,compact_ordinal,group_id,delivered_ms,record) VALUES(?,?,?,?,?,?,?)",
                 ).run(
@@ -863,11 +863,8 @@ export class ClaudeDurableIndexStore {
           .map((ref) => [ref.record!.offset, ref]),
       );
       const messageId = (ref: ClaudeVisibleRef) => {
-        const row = ref.raw as unknown as {
-          uuid?: string;
-          type: string;
-          timestamp?: string;
-        };
+        const row: { uuid?: string; type: string; timestamp?: string } =
+          ref.raw;
         return (
           row.uuid ??
           (row.type === "queue-operation"

@@ -2235,7 +2235,7 @@ export class ClaudeProvider implements AgentProvider {
     message: AgentSDKMessage,
     goal?: ClaudeGoalSnapshot,
   ): SDKMessage {
-    const rawMessage = withoutTrimFacts(message as unknown as SDKMessage);
+    const rawMessage = withoutTrimFacts(message as SDKMessage);
     const sdkMessage =
       rawMessage.type === "user"
         ? { ...rawMessage, inputMessageIds: claudeInputMessageIds(rawMessage) }

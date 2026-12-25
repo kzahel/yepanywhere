@@ -1,6 +1,5 @@
 import {
   getLogicalParentUuid,
-  getMessageContent,
   type ClaudeSessionEntry,
 } from "@yep-anywhere/shared";
 import { createTaskListAugmenter } from "../augments/task-list-augments.js";
@@ -10,6 +9,7 @@ import {
 } from "./claude-message-conversion.js";
 import { condenseClaudeSummary } from "./claude-index-summary.js";
 import {
+  claudeContentBlocks,
   claudeParentReferences,
   ClaudeSourceIndex,
   type ClaudeDurableState,
@@ -52,14 +52,6 @@ export interface ClaudeLinearUpdate {
   dequeued: number[];
   replaceFrom?: number;
 }
-function blocks(raw: ClaudeSessionEntry) {
-  const c = getMessageContent(raw);
-  return Array.isArray(c)
-    ? c.filter(
-        (b): b is Record<string, unknown> => !!b && typeof b === "object",
-      )
-    : [];
-}
 const uuid = (raw: ClaudeSessionEntry) => (raw as { uuid?: string }).uuid;
 const stamp = (raw: ClaudeSessionEntry) =>
   (raw as { timestamp?: string }).timestamp ?? "";
@@ -90,7 +82,7 @@ export function extendClaudeLinear(
     results = new Set<string>();
   const incomingResults = new Set<string>();
   for (const { raw } of rows)
-    for (const b of blocks(raw)) {
+    for (const b of claudeContentBlocks(raw)) {
       if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
         incomingResults.add(b.tool_use_id);
         if (tool(b.tool_use_id)?.task) taskIds.add(b.tool_use_id);
@@ -129,7 +121,7 @@ export function extendClaudeLinear(
             facts.byOffset(offset));
       const block =
         ref?.projected &&
-        blocks(ref.projected as unknown as ClaudeSessionEntry).find(
+        claudeContentBlocks(ref.projected).find(
           (b) => b.type === "tool_use" && b.id === id,
         );
       if (!ref || !block?.input || typeof block.input !== "object") {
@@ -146,7 +138,7 @@ export function extendClaudeLinear(
   for (const candidate of rows) {
     const raw = candidate.raw,
       id = uuid(raw),
-      bs = blocks(raw);
+      bs = claudeContentBlocks(raw);
     if (!candidate.info.committed) return null;
     const known = id ? node(id) : undefined;
     // An earlier row names this one as its parent, so branches behind the tip

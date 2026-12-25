@@ -145,6 +145,7 @@ export function createSessionCreationRequests(
     });
     return {
       promise,
+      message: body.message,
       replay() {
         const saved = store.get(context.context.owner, body.requestId!);
         if (!saved) return undefined;

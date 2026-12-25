@@ -882,6 +882,29 @@ function extensionForMimeType(
   }
 }
 
+/**
+ * Checks every field that locates or serves the stored bytes. The optional
+ * descriptive fields are YA's own writes and are taken as saved.
+ */
+function isCatalogEntry(value: unknown): value is ToolResultMediaCatalogEntry {
+  return (
+    isRecord(value) &&
+    value.version === STORE_VERSION &&
+    typeof value.id === "string" &&
+    MEDIA_ID_RE.test(value.id) &&
+    typeof value.provider === "string" &&
+    typeof value.projectId === "string" &&
+    typeof value.sessionId === "string" &&
+    typeof value.toolCallId === "string" &&
+    typeof value.mediaIndex === "number" &&
+    typeof value.mimeType === "string" &&
+    typeof value.byteLength === "number" &&
+    typeof value.contentHash === "string" &&
+    CONTENT_HASH_RE.test(value.contentHash) &&
+    extensionForMimeType(value.mimeType) !== null
+  );
+}
+
 async function readCatalogEntry(
   path: string,
 ): Promise<ToolResultMediaCatalogEntry | null> {
@@ -889,25 +912,7 @@ async function readCatalogEntry(
     const stats = await lstat(path);
     if (!stats.isFile()) return null;
     const value = JSON.parse(await readFile(path, "utf8")) as unknown;
-    if (!isRecord(value)) return null;
-    if (
-      value.version !== STORE_VERSION ||
-      typeof value.id !== "string" ||
-      !MEDIA_ID_RE.test(value.id) ||
-      typeof value.provider !== "string" ||
-      typeof value.projectId !== "string" ||
-      typeof value.sessionId !== "string" ||
-      typeof value.toolCallId !== "string" ||
-      typeof value.mediaIndex !== "number" ||
-      typeof value.mimeType !== "string" ||
-      typeof value.byteLength !== "number" ||
-      typeof value.contentHash !== "string" ||
-      !CONTENT_HASH_RE.test(value.contentHash)
-    ) {
-      return null;
-    }
-    if (!extensionForMimeType(value.mimeType)) return null;
-    return value as unknown as ToolResultMediaCatalogEntry;
+    return isCatalogEntry(value) ? value : null;
   } catch {
     return null;
   }

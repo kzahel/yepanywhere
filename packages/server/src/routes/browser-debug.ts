@@ -109,7 +109,7 @@ export function createBrowserDebugClientRoutes(
       if (!body.result || typeof body.result !== "object") {
         throw new BrowserDebugError(400, "result is required");
       }
-      const result = body.result as Record<string, unknown>;
+      const result = body.result as Partial<BrowserDebugEvalResult>;
       if (typeof result.ok !== "boolean") {
         throw new BrowserDebugError(400, "result.ok must be boolean");
       }
@@ -117,7 +117,7 @@ export function createBrowserDebugClientRoutes(
         c.req.param("leaseId"),
         controllerToken(c),
         body.commandId,
-        result as unknown as BrowserDebugEvalResult,
+        { ...result, ok: result.ok },
       );
       return c.json({ accepted: true });
     } catch (error) {

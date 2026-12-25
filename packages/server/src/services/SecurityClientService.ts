@@ -323,60 +323,52 @@ function isStoredClient(value: unknown): value is StoredSecurityClient {
   );
 }
 
+function isRegistrationIndexEntry(
+  value: unknown,
+): value is RegistrationIndexEntry {
+  return (
+    isRecord(value) &&
+    typeof value.clientId === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(String(value.keyFingerprint)) &&
+    /^[A-Za-z0-9_-]{43}$/.test(String(value.bodyDigest))
+  );
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isBoundedRecordOf<Entry>(
+  record: unknown,
+  isEntry: (value: unknown) => value is Entry,
+): record is Record<string, Entry> {
+  if (!isRecord(record)) return false;
+  const entries = Object.values(record);
+  return entries.length <= MAX_CLIENT_RECORDS && entries.every(isEntry);
+}
+
 function parseState(value: unknown): PersistedSecurityClientState | null {
   if (!isRecord(value) || value.version !== CURRENT_VERSION) return null;
+  const {
+    clients,
+    registrationRequests,
+    legacyOwnerLabels,
+    revokedLegacyBrowserProfiles,
+    securityEvents,
+  } = value;
   if (
-    !isRecord(value.clients) ||
-    !isRecord(value.registrationRequests) ||
-    !isRecord(value.legacyOwnerLabels) ||
-    !isRecord(value.revokedLegacyBrowserProfiles) ||
-    !Array.isArray(value.securityEvents)
-  ) {
-    return null;
-  }
-  if (!Object.values(value.clients).every(isStoredClient)) return null;
-  if (Object.keys(value.clients).length > MAX_CLIENT_RECORDS) return null;
-  if (
-    !Object.values(value.registrationRequests).every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.clientId === "string" &&
-        /^[A-Za-z0-9_-]{43}$/.test(String(entry.keyFingerprint)) &&
-        /^[A-Za-z0-9_-]{43}$/.test(String(entry.bodyDigest)),
-    )
-  ) {
-    return null;
-  }
-  if (Object.keys(value.registrationRequests).length > MAX_CLIENT_RECORDS) {
-    return null;
-  }
-  if (
-    !Object.values(value.legacyOwnerLabels).every(
-      (ownerLabel) => typeof ownerLabel === "string",
-    ) ||
-    !Object.values(value.revokedLegacyBrowserProfiles).every(
-      (revokedAt) =>
-        typeof revokedAt === "string" && !Number.isNaN(Date.parse(revokedAt)),
-    )
-  ) {
-    return null;
-  }
-  if (
-    Object.keys(value.legacyOwnerLabels).length > MAX_CLIENT_RECORDS ||
-    Object.keys(value.revokedLegacyBrowserProfiles).length >
-      MAX_CLIENT_RECORDS ||
-    value.securityEvents.length > SECURITY_EVENT_MAX_ENTRIES ||
-    !value.securityEvents.every(isSecurityEvent) ||
-    value.securityEvents.filter(securityEventIsFailure).length >
+    !isBoundedRecordOf(clients, isStoredClient) ||
+    !isBoundedRecordOf(registrationRequests, isRegistrationIndexEntry) ||
+    !isBoundedRecordOf(legacyOwnerLabels, isString) ||
+    !isBoundedRecordOf(revokedLegacyBrowserProfiles, isIsoTimestamp) ||
+    !Array.isArray(securityEvents) ||
+    securityEvents.length > SECURITY_EVENT_MAX_ENTRIES ||
+    !securityEvents.every(isSecurityEvent) ||
+    securityEvents.filter(securityEventIsFailure).length >
       SECURITY_EVENT_MAX_FAILURE_ENTRIES
   ) {
     return null;
   }
-  const registrationRequests = value.registrationRequests as Record<
-    string,
-    RegistrationIndexEntry
-  >;
-  const clients = value.clients as Record<string, StoredSecurityClient>;
   for (const entry of Object.values(registrationRequests)) {
     const client = clients[entry.clientId];
     if (
@@ -387,7 +379,15 @@ function parseState(value: unknown): PersistedSecurityClientState | null {
       return null;
     }
   }
-  return value as unknown as PersistedSecurityClientState;
+  return {
+    ...value,
+    version: CURRENT_VERSION,
+    clients,
+    registrationRequests,
+    legacyOwnerLabels,
+    revokedLegacyBrowserProfiles,
+    securityEvents,
+  };
 }
 
 function descriptorMatchesKind(

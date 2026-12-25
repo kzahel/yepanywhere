@@ -149,12 +149,12 @@ export async function runGitBytes(
     maxBuffer?: number;
   },
 ): Promise<{ stdout: Buffer; stderr: Buffer }> {
-  return (await execFileAsync("git", buildGitArgs(cwd, args), {
+  return await execFileAsync("git", buildGitArgs(cwd, args), {
     encoding: "buffer",
     maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
     timeout: options?.timeout ?? 10_000,
     ...(options?.disableTerminalPrompt
       ? { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }
       : {}),
-  })) as unknown as { stdout: Buffer; stderr: Buffer };
+  });
 }
