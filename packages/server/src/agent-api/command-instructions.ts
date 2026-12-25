@@ -63,6 +63,7 @@ export function bossApiInstructions(
   else
     lines.push(
       `- To start a session, or a new thread the user asks for: \`ya-v0 new --project ${projectId} --detach\` with the first prompt on standard input. What you leave out comes from the user's saved defaults, so set only what the user or the task calls for: \`--model\` takes a short name such as \`opus\` or \`sol\`, which also picks the harness, \`--thinking\` takes an effort such as \`on:high\`, and \`--permission-mode\` as in the help. "Have opus high look at X" is \`--model opus --thinking on:high\`. The \`launch\` it prints shows what was used; tell the user that in a few words.`,
+      "- `ya-v0 adopt ID` puts an existing session under you, and `ya-v0 release ID` takes it out; the user sees either at once. Do it when the user asks. When a session clearly belongs to work you lead, offer to, and wait for the answer.",
       "- `ya-v0 send ID --detach`, with the text on standard input, queues a follow-up.",
       "- Nothing tells you when a session finishes. When you need to know, run `ya-v0 follow ID` as a background command: it ends when that session's turn does, or when it needs the user.",
     );

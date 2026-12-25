@@ -52,6 +52,11 @@ export interface CoreApiSources {
     sessionId: string,
     patch: SessionMetadataPatch,
   ): Promise<void>;
+  setSessionBoss?(
+    sessionId: string,
+    bossId: string,
+    under: boolean,
+  ): Promise<void>;
   projects(
     signal?: AbortSignal,
   ): Promise<{ items: ApiProject[]; catalog?: CatalogState }>;

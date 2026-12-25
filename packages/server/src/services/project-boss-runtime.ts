@@ -17,6 +17,7 @@ import type { CreatedSessionParentSource } from "../sessions/created-session-par
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import {
+  ProjectBossError,
   ProjectBossService,
   type BossSessionFacts,
 } from "./ProjectBossService.js";
@@ -56,6 +57,25 @@ export function apiLaunchDefaults(deps: {
       }),
     }),
   });
+}
+
+/** The v0 write by which a boss puts a session under itself, or lets it go. */
+export function sessionBossWrite(bosses: ProjectBossService) {
+  return async (sessionId: string, bossId: string, under: boolean) => {
+    try {
+      await bosses.setByBoss(bossId, sessionId, under);
+    } catch (error) {
+      if (!(error instanceof ProjectBossError)) throw error;
+      const code = (
+        {
+          403: "forbidden",
+          404: "session_not_found",
+          409: "session_boss_conflict",
+        } as const
+      )[error.status];
+      throw new CoreApiError(code, error.message, error.status);
+    }
+  };
 }
 
 /** Connects the boss relation to this server's sessions. */

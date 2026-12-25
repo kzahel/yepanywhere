@@ -824,6 +824,10 @@ Commands:
   scope <sessionId>
       Bring a session's readable conversation file up to date and print its
       path, with the user's first and latest messages and the transcript path.
+  adopt <sessionId>
+      For a project's boss session: put a session under it.
+  release <sessionId>
+      For a project's boss session: take a session out from under it.
   receipt <receiptId> [--follow] [--timeout <s>]
       Read or follow an operation receipt.
   requests <sessionId>
@@ -1252,6 +1256,31 @@ export async function runCli(argv, env = process.env) {
         pathname: `${base}/sessions/${encode(sessionId)}/scope`,
       });
       emit(scope, formatScopeText(scope));
+      return EXIT_SUCCESS;
+    }
+
+    case "adopt":
+    case "release": {
+      const sessionId = positionals[1];
+      if (!sessionId) {
+        throw new CliError(
+          "missing_session_id",
+          `Usage: ya-v0 ${cmd} <sessionId>`,
+          EXIT_USAGE,
+        );
+      }
+      const session = await apiJson(conn, {
+        method: "POST",
+        pathname: `${base}/sessions/${encode(sessionId)}/metadata`,
+        headers: {
+          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
+        },
+        body: { boss: cmd === "adopt" ? "caller" : null },
+      });
+      emit(
+        session,
+        `${cmd === "adopt" ? "adopted" : "released"} ${session.id}\t${session.title ?? ""}`,
+      );
       return EXIT_SUCCESS;
     }
 

@@ -39,13 +39,21 @@ const patchFields = z.strictObject({
     .describe(
       "Override Inbox visibility. Null or default clears the override.",
     ),
+  boss: z
+    .literal("caller")
+    .nullable()
+    .optional()
+    .describe(
+      "For a project's boss session, calling with its own launch credential: caller puts the session under it, null takes it out again.",
+    ),
 });
 
 function hasPatch(body: z.infer<typeof patchFields>) {
   return (
     body.title !== undefined ||
     body.labels !== undefined ||
-    body.inboxVisibility !== undefined
+    body.inboxVisibility !== undefined ||
+    body.boss !== undefined
   );
 }
 
@@ -89,6 +97,7 @@ export function parseSessionMetadataRequest(input: unknown) {
   };
 }
 
-export type SessionMetadataPatch = ReturnType<
-  typeof parseSessionMetadataRequest
->["patch"];
+export type SessionMetadataPatch = Pick<
+  ReturnType<typeof parseSessionMetadataRequest>["patch"],
+  "title" | "labels" | "inboxVisibility"
+>;

@@ -14,6 +14,7 @@ const statuses = {
   session_not_running: 409,
   session_already_running: 409,
   session_not_ready: 409,
+  session_boss_conflict: 409,
   identity_pending: 409,
   project_not_found: 404,
   attachment_not_found: 404,

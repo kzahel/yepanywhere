@@ -371,6 +371,51 @@ export class ProjectBossService {
     if (boss) this.tellJoinedSoon(boss);
   }
 
+  /** A boss, asked by the user, puts a session under itself or lets it go. */
+  async setByBoss(
+    bossId: string,
+    sessionId: string,
+    under: boolean,
+  ): Promise<void> {
+    await this.changeable(sessionId);
+    const projectId =
+      this.deps.metadata.getMetadata(bossId)?.projectBoss?.projectId;
+    if (!projectId || !this.leads(bossId))
+      throw new ProjectBossError(
+        403,
+        "Only a project's boss session can put sessions under itself",
+      );
+    const { bosses, members, created } = this.relations();
+    const current = members.get(sessionId);
+    if (!under && current !== projectId) return;
+    if ([...bosses.values()].includes(sessionId))
+      throw new ProjectBossError(409, "That session is a boss itself");
+    if (current && current !== projectId && bosses.has(current))
+      throw new ProjectBossError(
+        409,
+        "That session is under another boss; the user can move it",
+      );
+    const { joined, left, ...rest } = this.pending(bossId);
+    const without = (list?: string[]) => list?.filter((id) => id !== sessionId);
+    await Promise.all([
+      this.write(
+        sessionId,
+        under
+          ? { role: "member", projectId }
+          : created.has(sessionId)
+            ? { role: "removed", projectId }
+            : null,
+      ),
+      // It did this itself, so there is nothing to tell it.
+      this.writePending(bossId, {
+        ...rest,
+        joined: without(joined),
+        left: without(left),
+      }),
+    ]);
+    if (!this.pending(bossId).joined?.length) this.dropJoinNews(bossId);
+  }
+
   /**
    * Being put under a boss asks something of it, so it is told without waiting
    * for the user to write; the quiet time makes several additions one message.

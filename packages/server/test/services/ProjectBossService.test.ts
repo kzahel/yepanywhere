@@ -218,6 +218,35 @@ it("sends no message of its own once there is nothing left to tell", async () =>
   expect(delivered).toHaveLength(1);
 });
 
+it("lets a boss put a session under itself, with nothing to tell it", async () => {
+  await tellableBoss();
+  await bosses.setByBoss("boss", "a", true);
+  expect((await bosses.roster()).members).toEqual([
+    expect.objectContaining({ sessionId: "a", projectId: project }),
+  ]);
+  expect(await untold()).toEqual([]);
+  await bosses.setByBoss("boss", "a", false);
+  expect((await bosses.roster()).members).toEqual([]);
+  await quiet();
+  expect(delivered).toEqual([]);
+  expect(send("boss", "next")).toBe("next");
+
+  await expect(bosses.setByBoss("a", "b", true)).rejects.toMatchObject({
+    status: 403,
+  });
+  await bosses.makeBoss("lib-boss");
+  await bosses.addMember("c", other);
+  for (const id of ["lib-boss", "c"])
+    await expect(bosses.setByBoss("boss", id, true)).rejects.toMatchObject({
+      status: 409,
+    });
+  // Another boss's session is not this one's to let go.
+  await bosses.setByBoss("boss", "c", false);
+  expect((await bosses.roster()).members.map((m) => m.sessionId)).toEqual([
+    "c",
+  ]);
+});
+
 it("tells of a session added behind an unread note once that is read", async () => {
   await tellableBoss();
   await bosses.addMember("a", project);

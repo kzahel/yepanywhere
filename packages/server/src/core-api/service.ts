@@ -573,6 +573,7 @@ export class CoreApi {
       readSession: (sessionId) =>
         this.readReadySession(caller, { ...input, sessionId }),
       writeMetadata: this.sources.updateSessionMetadata,
+      setBoss: this.sources.setSessionBoss,
     });
   }
 

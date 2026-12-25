@@ -47,7 +47,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-25.1";
+export const API_REVISION = "2026-12-25.2";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -601,7 +601,7 @@ export const operationDocumentation: Record<
   updateSessionMetadata: {
     summary: "Set or clear session metadata",
     description:
-      "Requires management authority, and for peers both updateSessionMetadata and session grants plus project access. POST strict JSON with at least one of title, labels or inboxVisibility and an Idempotency-Key. Omitted fields stay as they are. Null clears a field. Blank titles, [] labels, and default visibility also clear their overrides. Returns 202 with updated session detail after saving. Retry the same key and body for the original detail while the target process retains the key. The target compares body field values before normalization. A different body or session under the same key returns 409 request_id_conflict. A launching session returns 409 session_not_ready. A catalog miss returns 404 session_not_found or 503 catalog_not_ready. An unavailable metadata writer or controller returns 503 controller_unavailable.",
+      'Requires management authority, and for peers both updateSessionMetadata and session grants plus project access. POST strict JSON with at least one of title, labels, inboxVisibility or boss and an Idempotency-Key. boss is only for a project\'s boss session using its own launch credential: "caller" puts the session under it and null takes it out; anyone else gets 403 forbidden, and a session that is itself a boss or under another one gives 409 session_boss_conflict. Omitted fields stay as they are. Null clears a field. Blank titles, [] labels, and default visibility also clear their overrides. Returns 202 with updated session detail after saving. Retry the same key and body for the original detail while the target process retains the key. The target compares body field values before normalization. A different body or session under the same key returns 409 request_id_conflict. A launching session returns 409 session_not_ready. A catalog miss returns 404 session_not_found or 503 catalog_not_ready. An unavailable metadata writer or controller returns 503 controller_unavailable.',
     example: "/v0/servers/{serverId}/sessions/{sessionId}/metadata",
   },
   switchRouterAccount: {

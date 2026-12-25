@@ -10,43 +10,80 @@ import { nativeAppTestFixture } from "./fixture.js";
 /** The session state once a reply leaves detached work running. */
 const afterReply = antigravityHeldWakes() ? "in-turn" : "background";
 
-/** The bypass launch below covers its own connection with the rest of v0. */
+/** The bypass launch below covers the rest of v0. */
 async function exerciseConnectionInAskMode(context: TestContext) {
   const app = await nativeAppTestFixture("antigravity", context, {
     agentApiManagement: true,
   });
   await app.ready();
+  const other = await app.create("V0_AGY_OTHER");
+  (await app.model.next()).finish("V0_AGY_OTHER_DONE");
   const { sessionId } = await app.create("V0_AGY_ASK", "default");
+  type Turn = Awaited<ReturnType<typeof app.model.next>>;
+  /** Runs `ya-v0` as a boss is told to write it, approved by the user. */
+  const run = async (turn: Turn, args: string) => {
+    turn.tool("run_command", {
+      CommandLine: `${yaV0Command()} ${args}`,
+      WaitMsBeforeAsync: 5000,
+      toolSummary: "Reach Yep Anywhere",
+    });
+    const requests = `${app.baseUrl}/v0/servers/self/sessions/${sessionId}/requests`;
+    let requestId: string | undefined;
+    await expect
+      .poll(
+        async () => {
+          const { items } = await (await fetch(requests)).json();
+          requestId = items?.[0]?.id;
+          return requestId;
+        },
+        { timeout: 5000 },
+      )
+      .toBeDefined();
+    await app.api(`/sessions/${sessionId}/input`, {
+      requestId,
+      response: "approve",
+    });
+    const next = await app.model.next();
+    const contents = next.body.contents;
+    return {
+      next,
+      output: JSON.stringify(
+        Array.isArray(contents) ? contents.at(-1) : undefined,
+      ),
+    };
+  };
   const turn = await app.model.next();
   expect(JSON.stringify(turn.body)).toContain("V0_AGY_ASK");
-  turn.tool("run_command", {
-    // As a boss session is told to write it.
-    CommandLine: `${yaV0Command()} status`,
-    WaitMsBeforeAsync: 5000,
-    toolSummary: "Verify launch identity",
-  });
-  const requests = `${app.baseUrl}/v0/servers/self/sessions/${sessionId}/requests`;
-  let requestId: string | undefined;
-  await expect
-    .poll(
-      async () => {
-        const { items } = await (await fetch(requests)).json();
-        requestId = items?.[0]?.id;
-        return requestId;
+  const status = await run(turn, "status");
+  expect(status.output).toContain(sessionId);
+
+  const refused = await run(status.next, `adopt ${other.sessionId}`);
+  expect(refused.output).toContain("Only a project's boss session");
+  const made = await fetch(
+    `${app.baseUrl}/api/sessions/${sessionId}/project-boss`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Yep-Anywhere": "true",
       },
-      { timeout: 5000 },
-    )
-    .toBeDefined();
-  await app.api(`/sessions/${sessionId}/input`, {
-    requestId,
-    response: "approve",
-  });
-  const after = await app.model.next();
-  const contents = after.body.contents;
-  expect(
-    JSON.stringify(Array.isArray(contents) ? contents.at(-1) : null),
-  ).toContain(sessionId);
-  after.finish("V0_AGY_ASK_DONE");
+      body: JSON.stringify({ role: "boss" }),
+    },
+  );
+  expect(made.status, await made.clone().text()).toBe(200);
+  const adopted = await run(refused.next, `adopt ${other.sessionId}`);
+  expect(adopted.output).toContain(other.sessionId);
+  const roster = await (
+    await fetch(`${app.baseUrl}/api/project-bosses`)
+  ).json();
+  expect(roster.members).toEqual([
+    expect.objectContaining({ sessionId: other.sessionId }),
+  ]);
+  adopted.next.finish("V0_AGY_ASK_DONE");
+  // Its start waited for the turn, and names the command it can run.
+  const start = await app.model.next();
+  expect(JSON.stringify(start.body)).toContain("ya-v0.mjs");
+  start.finish("V0_AGY_BOSS_READY");
 }
 
 async function exerciseAntigravityV0(context: TestContext) {

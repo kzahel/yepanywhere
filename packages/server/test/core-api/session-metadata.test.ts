@@ -509,7 +509,7 @@ it("advertises the label filter and metadata contract and rejects label on other
     await f.app.request("/v0/servers/self/capabilities")
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-25.1",
+    revision: "2026-12-25.2",
     sessionLabelFilter: true,
     operations: expect.arrayContaining(["updateSessionMetadata"]),
   });
@@ -623,4 +623,25 @@ it("advertises the label filter and metadata contract and rejects label on other
   const result = await f.app.request(`${catalogPath}?label=%20TRIAGE%20`);
   expect(result.status).toBe(200);
   expect(await result.json()).toMatchObject({ items: [], nextCursor: null });
+});
+
+it("lets only a launched local session put a session under itself", async () => {
+  const f = await fixture();
+  const setBoss = vi.fn(async () => {});
+  f.sources.setSessionBoss = setBoss;
+  const send = (boss: unknown, requestId: string) =>
+    f.post({ boss }, `boss-${requestId}`);
+  expect((await send("other", "another")).status).toBe(400);
+  expect((await send("caller", "operator")).status).toBe(403);
+  f.launch({ id: "boss", launchId: "launch-1", management: true });
+  expect((await send("caller", "adopt")).status).toBe(202);
+  expect((await send(null, "release")).status).toBe(202);
+  expect(setBoss.mock.calls).toEqual([
+    ["worker", "boss", true],
+    ["worker", "boss", false],
+  ]);
+  setBoss.mockRejectedValueOnce(
+    new CoreApiError("session_boss_conflict", "Under another boss", 409),
+  );
+  expect((await send("caller", "refused")).status).toBe(409);
 });

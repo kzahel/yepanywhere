@@ -29,6 +29,8 @@ export class SessionMetadataRequests {
     authorize(): void;
     readSession(id: string): Promise<ApiSessionDetail>;
     writeMetadata?(id: string, patch: SessionMetadataPatch): Promise<void>;
+    /** Puts the session under the calling boss, or takes it out. */
+    setBoss?(id: string, bossId: string, under: boolean): Promise<void>;
   }) {
     const { caller, launch, authorize, readSession, writeMetadata } = context;
     authorize();
@@ -41,6 +43,14 @@ export class SessionMetadataRequests {
     const { requestId, body, patch } = parseSessionMetadataRequest(
       context.body,
     );
+    const { boss } = body;
+    const bossId = caller.kind === "peer" ? undefined : launch?.id;
+    if (boss !== undefined && !(bossId && context.setBoss))
+      throw new CoreApiError(
+        "forbidden",
+        "Only a project's boss session can put sessions under itself",
+        403,
+      );
     const session = await readSession(context.sessionId);
     authorize();
 
@@ -82,7 +92,13 @@ export class SessionMetadataRequests {
         projectId: session.projectId,
         hash,
         pending: true,
-        applied: writeMetadata(session.id, patch),
+        applied: (async () => {
+          // First, because it is the part that can be refused.
+          if (boss !== undefined)
+            await context.setBoss!(session.id, bossId!, boss === "caller");
+          if (Object.values(patch).some((value) => value !== undefined))
+            await writeMetadata(session.id, patch);
+        })(),
       };
       this.requests.set(key, entry);
     }

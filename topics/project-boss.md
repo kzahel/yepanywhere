@@ -146,6 +146,11 @@ reported its commands; a session's first message goes out before that, so there
   A row says **Pending** ahead of the session's own status until the boss has
   read about it. The roster reports that as `members[].pending`; an older server
   omits it and the row shows only the status.
+- **Asking the boss.** The boss can put a session under itself or let it go
+  (`ya-v0 adopt`, `ya-v0 release`), and the rail, folder and header show it as
+  they do the user's own change (graehl, 2026-12-25). Its prompt says to do this
+  when the user asks, and otherwise only to offer. It cannot take a session from
+  another boss. It gets no note about a change it made.
 - **An added session** shows **Boss:** in its header, with a link and Remove.
 - **The sidebar** has a collapsible **Boss sessions** section above Starred. A
   boss is listed there only, however old it is. Its row is a folder: it opens to

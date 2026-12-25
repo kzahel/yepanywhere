@@ -563,6 +563,12 @@ with at least one of these fields.
   clears all labels.
 - `inboxVisibility` accepts `active-only`, `attention-only`, `default` or null.
   Null and `default` restore the default Inbox visibility.
+- `boss` (revision `2026-12-25.2`) is for a [project's boss](project-boss.md)
+  using its own launch credential. `"caller"` puts the session under it and null
+  takes it out. Any other caller, a peer included, gets `403 forbidden`. A
+  session that is a boss itself or is under another boss returns
+  `409 session_boss_conflict`. `ya-v0 adopt` and `ya-v0 release` send this. An
+  older server returns `400 invalid_request`.
 
 Fields omitted from the body keep their current values. The target saves
 the patch and attempts to publish the metadata change before returning HTTP
