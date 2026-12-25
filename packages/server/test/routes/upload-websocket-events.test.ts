@@ -55,7 +55,8 @@ function connect(overrides: Partial<UploadWebSocketBackend> = {}) {
       for (const data of frames)
         events.onMessage?.(new MessageEvent("message", { data }), ws);
     },
-    close: async () => events.onClose?.(new CloseEvent("close"), ws),
+    // Node 22 has no CloseEvent.
+    close: async () => events.onClose?.(new Event("close") as CloseEvent, ws),
   };
 }
 
