@@ -1,71 +1,48 @@
-import {
-  readProjectCardGroups,
-  retainedSessionQuery,
-} from "./services/retained-session-query.js";
+import { readProjectCardGroups } from "./services/retained-session-query.js";
 import { appProviderRuntime } from "./sdk/app-provider-runtime.js";
-import { ownedApiSessions } from "./core-api/owned-sessions.js";
 import type { ProviderObservationCallbacks } from "./watcher/ProviderSessionWatcherRegistry.js";
-import { wireProviderObservations } from "./watcher/provider-observation-wiring.js";
 import type { AppResult } from "./app-result.js";
 import { createClaudeTranscriptCache } from "./sessions/claude-transcript-cache.js";
 import { createSessionReaders } from "./sessions/session-readers.js";
-import {
-  effectiveGlobalInstructions,
-  reviewLaunchDefaults,
-} from "./sessions/derived-launch-sources.js";
+import { createTranscriptDiscovery } from "./sessions/transcript-discovery.js";
+import { createSessionRelationshipServices } from "./sessions/session-relationship-services.js";
+import { createSessionSummaryReads } from "./sessions/session-summary-reads.js";
+import { createSessionWakeService } from "./services/session-wake-delivery.js";
+import { createProjectQueueScheduler } from "./services/project-queue-scheduling.js";
+import { createCatalogConversationSubscriptions } from "./conversation/catalog-conversation-subscriptions.js";
+import { createLocalAgentApi } from "./core-api/local-agent-api.js";
+import { reviewLaunchDefaults } from "./sessions/derived-launch-sources.js";
 import { AuthorizedRelationshipSource } from "./sessions/authorized-relationship-source.js";
-import { createSessionRelationshipRead } from "./sessions/session-relationship-read.js";
 import { createSessionRelationshipRoutes } from "./routes/session-relationships.js";
-import { ProviderChildRelationshipService } from "./sessions/ProviderChildRelationshipService.js";
-import { NestedHarnessRelationshipService } from "./sessions/NestedHarnessRelationshipService.js";
 import { CreationAttachments } from "./sessions/creation-attachments.js";
-import { localPeerHost } from "./peer-api/connection-contracts.js";
 import {
   isYaSessionId,
   isUrlProjectId,
   parseNativeSessionId,
   nativeSessionFamily,
-  parseYaSessionId,
 } from "@yep-anywhere/shared";
 import { getAuthenticatedSrpTransport } from "./middleware/authenticated-transport.js";
 import type { PeerAccessManager } from "./peer-api/manager.js";
 import { createPeerOwnerBinding } from "./peer-api/owner-proof.js";
 import { createPeerManagementRoutes } from "./peer-api/routes.js";
 import { API_OWNER_VARIABLE } from "./core-api/contracts.js";
-import { ApiReceiptStore } from "./core-api/receipt-store.js";
+import type { ApiReceiptStore } from "./core-api/receipt-store.js";
 import { profileSessionRelationships } from "./sessions/SessionRelationshipWriter.js";
-import { reconcileSessionRelationships } from "./sessions/session-relationship-reconciliation.js";
 import type { SessionCommands } from "./core-api/session-commands.js";
-import { createProductionApiCommands } from "./core-api/production-commands.js";
 import type { MiddlewareHandler, Context } from "hono";
-import {
-  createConversationRead,
-  createConversationFollow,
-} from "./core-api/conversation.js";
-import {
-  CoreApi,
-  CoreApiError,
-  type ApiReadPort,
-  type CoreApiSources,
-} from "./core-api/service.js";
+import { CoreApiError, type ApiReadPort } from "./core-api/service.js";
 import { readServerIdentity } from "./core-api/server-identity.js";
-import {
-  configuredApiProviders,
-  productionApiSources,
-} from "./core-api/production-sources.js";
 import { createV0Routes } from "./routes/v0/index.js";
-import { startScheduleRuntime } from "./schedules/runtime.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
 import { DraftStore } from "./drafts/DraftStore.js";
 import { createDraftRoutes } from "./routes/drafts.js";
-import { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
+import type { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import { retireLegacyComputerControl } from "./machine-control/legacy-retirement.js";
 import {
   machineControlEnabled,
   mountMachineControl,
 } from "./routes/machine-control.js";
-import { createProviderConversationSource } from "./conversation/provider-conversation-source.js";
 import { getSessionSources } from "./sessions/provider-resolution.js";
 import type { HttpBindings } from "@hono/node-server";
 import { artifactViewerAgentEnvironment } from "./artifacts/agentEnvironment.js";
@@ -114,13 +91,10 @@ import {
   fromUrlProjectId,
 } from "@yep-anywhere/shared";
 import {
-  DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
-  clampProjectQueueQuietSeconds,
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
   DEFAULT_SUBAGENT_MAX_DEPTH,
   idleReapHoursToMs,
   idleReapMsToHours,
-  isClaudeProviderName,
   withPathGrantProjects,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
@@ -167,7 +141,6 @@ import type {
 } from "./metadata/index.js";
 import { ToolResultMediaStore } from "./media/ToolResultMediaStore.js";
 import {
-  getClaudeSandboxProjectDir,
   getSessionSandboxAvailability,
   listSandboxPrivateTempRoots,
 } from "./session-sandbox.js";
@@ -186,17 +159,12 @@ import {
   requireCustomHeader,
 } from "./middleware/security.js";
 import type { NotificationService } from "./notifications/index.js";
-import {
-  CODEX_SESSIONS_DIR,
-  CodexSessionScanner,
-} from "./projects/codex-scanner.js";
+import { CODEX_SESSIONS_DIR } from "./projects/codex-scanner.js";
 import { GlossaryIndexService } from "./projects/glossaryIndexService.js";
 import {
   GROK_SESSIONS_DIR,
   PI_SESSIONS_DIR,
-  decodeProjectId,
   getProjectName,
-  getProjectIdentityKey,
   type ProjectDisplayNameResolver,
 } from "./projects/paths.js";
 import { ProjectScanner } from "./projects/scanner.js";
@@ -245,10 +213,7 @@ import {
   RetainedSessionCollections,
 } from "./services/RetainedSessionCollections.js";
 import { createCollectionCatalogAdapters } from "./sessions/catalog-adapters/collection-catalog-adapters.js";
-import {
-  metadataForNativeCatalogRow,
-  projectCatalogIdentities,
-} from "./sessions/catalog-identity.js";
+import { metadataForNativeCatalogRow } from "./sessions/catalog-identity.js";
 import { resolveExistingSessionIdentity } from "./routes/session-existing-identity.js";
 import {
   providerCatalogFamily,
@@ -350,7 +315,6 @@ import type { HostAwakeService } from "./services/host-awake/HostAwakeService.js
 import type { ModelInfoService } from "./services/ModelInfoService.js";
 import type { NetworkBindingService } from "./services/NetworkBindingService.js";
 import { PdfjsAssetCache } from "./services/PdfjsAssetCache.js";
-import { ProjectQueueScheduler } from "./services/ProjectQueueScheduler.js";
 import type { ProjectQueueService } from "./services/ProjectQueueService.js";
 import type { RelayClientService } from "./services/RelayClientService.js";
 import type { ServerSettingsService } from "./services/ServerSettingsService.js";
@@ -362,11 +326,7 @@ import { createRendezComposeRoutes } from "./routes/rendez-compose.js";
 import { onRendezUserTurn } from "./services/rendezActivity.js";
 import { getLogger } from "./logging/logger.js";
 import { listHostedProviderRuntimes } from "./sdk/providers/provider-runtime-host.js";
-import {
-  SessionWakeService,
-  type SessionWakeDeliveryResult,
-  type SessionWakeLogger,
-} from "./services/SessionWakeService.js";
+import type { SessionWakeLogger } from "./services/SessionWakeService.js";
 import type { SecurityClientService } from "./services/SecurityClientService.js";
 import type {
   PersistedSessionQueuedMessage,
@@ -379,20 +339,14 @@ import { serverAdmissionMiddleware } from "./server-restart-control.js";
 import { serverAgentApiAdmission } from "./server-agent-api-admission.js";
 import type { SharingService } from "./services/SharingService.js";
 import type { SpeechBackendRegistry } from "./services/voice/registry.js";
-import { createCodexSessionDiscoveryIndex } from "./sessions/codex-discovery.js";
 import { nativeCatalogAdapters } from "./sessions/catalog-adapters/native-catalog-registry.js";
 import {
   boundSessionSource,
   resolveLegacySessionSource,
-  findSessionListSummaryAcrossProviders,
-  findSessionSummaryAcrossProviders,
   getSessionSourceForProvider,
 } from "./sessions/provider-resolution.js";
-import { applyRecapOverlayToSummary } from "./sessions/recap-overlays.js";
 import { normalizeSession } from "./sessions/normalization.js";
-import { isAutomaticSessionResumeAllowed } from "./sessions/resume-exemption.js";
 import type { SummaryParserWorkerMode } from "./sessions/summary-parser-worker-protocol.js";
-import type { GetSessionSummaryOptions } from "./sessions/types.js";
 import { ExternalSessionTracker } from "./supervisor/ExternalSessionTracker.js";
 import { createObservedSessionResolver } from "./supervisor/observed-native-session.js";
 import {
@@ -1095,65 +1049,11 @@ export function createApp(options: AppOptions): AppResult {
   }
 
   // Create dependencies
-  const codexDiscoveryIndexes = new Map<
-    string,
-    NonNullable<ReturnType<typeof createCodexSessionDiscoveryIndex>>
-  >();
-  const getCodexDiscoveryIndex = (sessionsDir: string) => {
-    const existing = codexDiscoveryIndexes.get(sessionsDir);
-    if (existing) return existing;
-    const created = createCodexSessionDiscoveryIndex(
-      options.dataDir,
-      sessionsDir,
-      options.sessionDiscoveryIndexRegistry,
-    );
-    if (created) {
-      codexDiscoveryIndexes.set(sessionsDir, created);
-    }
-    return created;
-  };
-  const codexDiscoveryIndex = getCodexDiscoveryIndex(codexSessionsDir);
-  const codexScanner = new CodexSessionScanner(
-    codexDiscoveryIndex
-      ? { sessionsDir: codexSessionsDir, discoveryIndex: codexDiscoveryIndex }
-      : { sessionsDir: codexSessionsDir },
-  );
-  // Sandboxed Claude sessions write their transcripts under the project's
-  // private provider root (topics/session-sandboxing.md); every reader and
-  // list of a project must include those directories.
-  // Every project lookup asks; an indexed query finds those sessions.
-  const claudeSandboxSessionDirs = (): Map<string, string[]> => {
-    const byProject = new Map<string, string[]>();
-    for (const metadata of options.sessionMetadataService?.getProjectWriteSandboxSessions() ??
-      []) {
-      if (
-        !metadata.provider ||
-        !isClaudeProviderName(metadata.provider) ||
-        metadata.sandboxLevel !== "project-write" ||
-        !metadata.sandboxStateKey ||
-        !metadata.workingProjectId
-      ) {
-        continue;
-      }
-      let projectPath = metadata.sandboxProjectPath;
-      if (!projectPath) {
-        try {
-          projectPath = decodeProjectId(metadata.workingProjectId);
-        } catch {
-          continue;
-        }
-      }
-      const dir = getClaudeSandboxProjectDir({
-        dataDir: effectiveDataDir,
-        stateKey: metadata.sandboxStateKey,
-        projectPath,
-      });
-      const dirs = byProject.get(metadata.workingProjectId) ?? [];
-      if (!dirs.includes(dir)) dirs.push(dir);
-      byProject.set(metadata.workingProjectId, dirs);
-    }
-    return byProject;
-  };
+  const { getCodexDiscoveryIndex, codexScanner, claudeSandboxSessionDirs } =
+    createTranscriptDiscovery(options, {
+      codexSessionsDir,
+      effectiveDataDir,
+    });
   let retainedCollections: RetainedSessionCollections | undefined;
   const getCatalogFamilies =
     options.getCatalogFamilies ??
@@ -1462,78 +1362,20 @@ export function createApp(options: AppOptions): AppResult {
           eventBus: options.eventBus,
         })
       : null;
-  const relationshipRead = options.sessionMetadataService
-    ? createSessionRelationshipRead({
-        serverId: publicServerId,
-        source: (scope) => authorizedRelationships.scoped(() => scope),
-        identities: options.sessionMetadataService.identities,
-        metadata: options.sessionMetadataService,
-        peers: options.peerAccess,
-        signal: sessionReadLifetime.signal,
-      })
-    : undefined;
-  const relationshipReconciliation = reconcileSessionRelationships(
-    discoverySqlite.getDatabase(),
-    sessionRelationships,
-    sessionReadLifetime.signal,
-    (id) => apiReceipts!.resolveId(id),
-  ).catch((error) => {
-    getLogger().error(
-      { event: "session_relationship_reconciliation_failed", error },
-      "Session relationship reconciliation stopped; retained progress will resume on restart",
-    );
-  });
-  const providerChildRelationships = new ProviderChildRelationshipService(
-    discoverySqlite.getDatabase(),
-    publicServerId,
-    ({ sessionId }) =>
-      options.eventBus?.emit({
-        type: "session-metadata-changed",
-        sessionId,
-        timestamp: new Date().toISOString(),
-      }),
-    (error) =>
-      getLogger().debug(
-        { event: "provider_child_observation_failed", error },
-        "Provider child observation unavailable",
-      ),
-    () => sessionRelationships.index,
-  );
-  const harnessRelationships = new NestedHarnessRelationshipService(
-    discoverySqlite.getDatabase(),
-    sessionRelationships,
-    options.sessionMetadataService?.identities,
-    (sessionId) =>
-      options.eventBus?.emit({
-        type: "session-metadata-changed",
-        sessionId,
-        timestamp: new Date().toISOString(),
-      }),
-    (error) =>
-      getLogger().debug(
-        { event: "nested_harness_observation_unavailable", error },
-        "Nested harness evidence unavailable",
-      ),
-    (sessionId) => {
-      const metadata = options.sessionMetadataService;
-      const admission = metadata?.creations.admissionForSession(
-        parseYaSessionId(sessionId),
-      );
-      return (
-        admission && {
-          ...admission,
-          confined:
-            metadata!.getMetadata(sessionId)?.sandboxLevel !== "none" ||
-            metadata!.getMetadata(sessionId)?.sandboxEverConfined !== false,
-        }
-      );
-    },
-  );
-  const providerObservations = wireProviderObservations(
-    options,
+  const {
+    relationshipRead,
+    relationshipReconciliation,
     providerChildRelationships,
     harnessRelationships,
-  );
+    providerObservations,
+  } = createSessionRelationshipServices(options, {
+    discoverySqlite,
+    publicServerId,
+    authorizedRelationships,
+    sessionRelationships,
+    sessionReadLifetime,
+    resolveReceiptId: (id) => apiReceipts!.resolveId(id),
+  });
   const projectFileCompletion = new ProjectFileCompletion(effectiveDataDir, {
     eventBus: options.eventBus,
   });
@@ -1715,175 +1557,29 @@ export function createApp(options: AppOptions): AppResult {
     claudeSandboxSessionDirs,
     readCatalogRows,
   });
-  const getSessionSummary = async (
-    sessionId: string,
-    projectId: string,
-    summaryOptions?: GetSessionSummaryOptions,
-  ) => {
-    if (sessionReadersDisposed()) return null;
-    const project = isUrlProjectId(projectId)
-      ? await scanner.getOrCreateProject(projectId)
-      : null;
-    if (!project || sessionReadersDisposed()) return null;
-    const resolved = await findSessionSummaryAcrossProviders(
-      project,
-      sessionId,
-      project.id,
-      {
-        signal: sessionReadLifetime.signal,
-        identities: options.sessionMetadataService?.identities,
-        getRecordedProvider: (id) =>
-          options.sessionMetadataService?.getProvider(id),
-        readerFactory,
-        codexSessionsDir,
-        codexReaderFactory,
-        codexSummaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-        grokSessionsDir,
-        grokReaderFactory,
-        piSessionsDir,
-        piReaderFactory,
-        claudeSummaryParserWorkerMode: options.claudeSummaryParserWorkerMode,
-      },
-      options.sessionMetadataService?.getProvider(sessionId),
-      summaryOptions,
-    );
-    const summary = resolved?.summary ?? null;
-    if (!summary) return null;
-    const publicProjectId =
-      options.sessionMetadataService?.getMetadata(sessionId)
-        ?.workingProjectId ?? summary.projectId;
-    return applyRecapOverlayToSummary(
-      {
-        ...summary,
-        projectId: publicProjectId,
-        projectName: projectDisplayName(decodeProjectId(publicProjectId)),
-      },
-      options.sessionMetadataService?.getRecapMessages(sessionId) ?? [],
-    );
-  };
-  const getSessionListSummary = async (
-    sessionId: string,
-    projectId: string,
-  ) => {
-    if (sessionReadersDisposed()) return null;
-    const project = isUrlProjectId(projectId)
-      ? await scanner.getOrCreateProject(projectId)
-      : null;
-    if (!project || sessionReadersDisposed()) return null;
-    const resolved = await findSessionListSummaryAcrossProviders(
-      project,
-      sessionId,
-      project.id,
-      {
-        signal: sessionReadLifetime.signal,
-        identities: options.sessionMetadataService?.identities,
-        getRecordedProvider: (id) =>
-          options.sessionMetadataService?.getProvider(id),
-        readerFactory,
-        codexSessionsDir,
-        codexReaderFactory,
-        codexSummaryParserWorkerMode: options.codexSummaryParserWorkerMode,
-        grokSessionsDir,
-        grokReaderFactory,
-        piSessionsDir,
-        piReaderFactory,
-        claudeSummaryParserWorkerMode: options.claudeSummaryParserWorkerMode,
-      },
-      options.sessionMetadataService?.getProvider(sessionId),
-    );
-    if (!resolved) return null;
-    const publicProjectId =
-      options.sessionMetadataService?.getMetadata(sessionId)
-        ?.workingProjectId ?? resolved.summary.projectId;
-    return {
-      ...resolved.summary,
-      projectId: publicProjectId,
-      projectName: projectDisplayName(decodeProjectId(publicProjectId)),
-    };
-  };
+  const { getSessionSummary, getSessionListSummary } =
+    createSessionSummaryReads(options, {
+      sessionReadLifetime,
+      sessionReadersDisposed,
+      scanner,
+      codexSessionsDir,
+      grokSessionsDir,
+      piSessionsDir,
+      readerFactory,
+      codexReaderFactory,
+      grokReaderFactory,
+      piReaderFactory,
+      projectDisplayName: (projectPath) => projectDisplayName(projectPath),
+    });
   const browserDebugService = new BrowserDebugService(
     Date.now,
     undefined,
     createBrowserDebugCallerToken(process.env.YEP_PROVIDER_RUNTIME_TOKEN),
   );
-  const sessionWakeService = options.sessionWakeSecret
-    ? new SessionWakeService({
-        secret: options.sessionWakeSecret,
-        logger: options.sessionWakeLogger,
-        isEnabled: (sessionId) => {
-          const sessionOverride =
-            options.sessionMetadataService?.getMetadata(
-              sessionId,
-            )?.wakeTurnsEnabled;
-          return (
-            sessionOverride ??
-            options.serverSettingsService?.getSetting("wakeTurnsEnabled") ??
-            false
-          );
-        },
-        deliver: async ({
-          sessionId,
-          text,
-        }): Promise<SessionWakeDeliveryResult> => {
-          const metadata =
-            options.sessionMetadataService?.getMetadata(sessionId);
-          if (metadata?.automationPausedUntilUserTurn === true) {
-            return {
-              accepted: false,
-              status: 409,
-              error: "Session automation is paused until the next user turn",
-            };
-          }
-          const live = supervisor.getProcessForSession(sessionId);
-          let projectPath = live?.projectPath;
-          if (!projectPath) {
-            if (
-              metadata?.isArchived ||
-              !isAutomaticSessionResumeAllowed(metadata)
-            ) {
-              return {
-                accepted: false,
-                status: 409,
-                error: "Session is not eligible for automatic resume",
-              };
-            }
-            if (!metadata?.workingProjectId) {
-              return {
-                accepted: false,
-                status: 404,
-                error: "Session project could not be resolved",
-              };
-            }
-            const project = await scanner.getProject(metadata.workingProjectId);
-            if (!project) {
-              return {
-                accepted: false,
-                status: 404,
-                error: "Session project could not be resolved",
-              };
-            }
-            projectPath = project.path;
-          }
-
-          const resumed = await supervisor.resumeSession(
-            sessionId,
-            projectPath,
-            {
-              text,
-              automaticSource: "wake",
-            },
-          );
-          if ("error" in resumed) {
-            return {
-              accepted: false,
-              status: 503,
-              error: "Session queue is full",
-            };
-          }
-          return { accepted: true };
-        },
-      })
-    : undefined;
+  const sessionWakeService = createSessionWakeService(options, {
+    scanner,
+    getSupervisor: () => supervisor,
+  });
   const sessionProviderResolutionDeps = () => ({
     signal: sessionReadLifetime.signal,
     identities: options.sessionMetadataService?.identities,
@@ -2298,64 +1994,13 @@ export function createApp(options: AppOptions): AppResult {
         })
       : undefined;
 
-  options.projectQueueService?.attachCreationStore(
-    options.sessionMetadataService?.creations,
-  );
-  let projectQueueScheduler: ProjectQueueScheduler | undefined;
-  if (options.eventBus && options.projectQueueService) {
-    projectQueueScheduler = new ProjectQueueScheduler({
-      eventBus: options.eventBus,
-      projectQueueService: options.projectQueueService,
-      creations: options.sessionMetadataService?.creations,
-      supervisor,
-      attachmentStagingService,
-      sessionQueuePersistenceService: options.sessionQueuePersistenceService,
-      externalTracker,
-      getIdleGraceMs: () =>
-        (clampProjectQueueQuietSeconds(
-          options.serverSettingsService?.getSetting("projectQueueQuietSeconds"),
-        ) ?? DEFAULT_PROJECT_QUEUE_QUIET_SECONDS) * 1000,
-      getReadinessCommand: () =>
-        options.serverSettingsService?.getSetting(
-          "projectQueueReadinessCheck",
-        ) ?? null,
-      getEffectiveProcessProjectId: (process) =>
-        options.sessionMetadataService?.getMetadata(process.sessionId)
-          ?.workingProjectId ?? process.projectId,
-      getGlobalInstructions: () =>
-        effectiveGlobalInstructions(options.serverSettingsService),
-      isSessionAutomationPaused: (sessionId) =>
-        options.sessionMetadataService?.getMetadata(sessionId)
-          ?.automationPausedUntilUserTurn === true,
-      getSessionLaunchMetadata: (sessionId) => {
-        const metadata = options.sessionMetadataService?.getMetadata(sessionId);
-        if (!metadata) return undefined;
-        return {
-          permissions: options.queueRestartHandoff?.permissionRulesForSession(
-            sessionId,
-            supervisor.getProcessForSession(sessionId),
-          ),
-          sandboxLevel: metadata.sandboxLevel,
-          sandboxNetworkFirewall: metadata.sandboxNetworkFirewall,
-          sandboxStateKey: metadata.sandboxStateKey,
-          sandboxProjectPath: metadata.sandboxProjectPath,
-          workingProjectId: metadata.workingProjectId,
-          createdByUser: metadata.createdByUser,
-          provider: options.sessionMetadataService?.getProvider(sessionId),
-        };
-      },
-      getLimitedUserGrants: getActiveLimitedGrants,
-      isSessionFreshForLimitedTurn: async (sessionId, grants) => {
-        const facts = await sessionAccessResolver.resolve(sessionId);
-        return (
-          facts !== null &&
-          sessionAccessResolver.isFresh(facts, {
-            offsetMinutes: grants.joinStaleOffsetMinutes,
-          })
-        );
-      },
-    });
-  }
+  const projectQueueScheduler = createProjectQueueScheduler(options, {
+    supervisor,
+    attachmentStagingService,
+    externalTracker,
+    getActiveLimitedGrants,
+    sessionAccessResolver,
+  });
 
   options.queueRestartHandoff?.setProjectQueueDrain(() =>
     projectQueueScheduler?.dispose(),
@@ -2891,83 +2536,13 @@ export function createApp(options: AppOptions): AppResult {
   });
   app.route("/api", mediaGallery.routes);
   providerObservations.attachRetainedCollections(retainedCollections);
-  conversationSubscriptions = new ConversationSubscriptions(
-    createProviderConversationSource({
-      readerFactory,
-      metadata: options.sessionMetadataService,
-      sessionIndexService: options.sessionIndexService,
-      resolve: async (sessionId, signal) => {
-        signal?.throwIfAborted();
-        const identity = isYaSessionId(sessionId)
-          ? options.sessionMetadataService?.identities.resolveYa(sessionId)
-          : undefined;
-        if (identity && !identity.native) return undefined;
-        const rows = await retainedCollections.readNativeRows([
-          String(identity?.native?.id ?? sessionId),
-        ]);
-        signal?.throwIfAborted();
-        if (identity?.native) {
-          const native = identity.native;
-          const candidates = rows.filter(
-            (row) =>
-              row.sessionId === native.id &&
-              row.catalogFamily === native.family &&
-              row.nativeStorageScope === native.storageScope,
-          );
-          const row = candidates.length === 1 ? candidates[0] : undefined;
-          const originalPath = decodeProjectId(identity.projectId);
-          // A bound Claude transcript is the saved session whatever folder
-          // Claude ran in (a link, a worktree), as the catalogue projects it.
-          if (
-            !row ||
-            (row.catalogFamily !== "claude" &&
-              (row.projectId !== identity.projectId ||
-                getProjectIdentityKey(row.projectPath) !==
-                  getProjectIdentityKey(originalPath)))
-          )
-            return undefined;
-          return {
-            ...row,
-            sessionId: identity.sessionId,
-            provider: identity.provider,
-            nativeSessionId: native.id,
-            projectId: identity.projectId,
-            projectPath: originalPath,
-            projectIdentityKey: getProjectIdentityKey(originalPath),
-          };
-        }
-        // Explicit legacy native catalogue evidence; unrelated public claims
-        // never become fallback source addresses for a stored session.
-        const candidates = rows.filter((row) => row.sessionId === sessionId);
-        const row = candidates.length === 1 ? candidates[0] : undefined;
-        // Saved pre-format-3 rows are not authority for an ancestor namespace.
-        // Leave the source unresolved so the incumbent catalogue publication
-        // can retry it once actual native scope evidence has been rebuilt.
-        if (!row || (row.catalogFamily === "codex" && !row.nativeStorageScope))
-          return undefined;
-        return (
-          await projectCatalogIdentities(
-            [row],
-            options.sessionMetadataService,
-            signal ?? sessionReadLifetime.signal,
-          )
-        )[0];
-      },
-      getProcess: (sessionId) => supervisor.getProcessForSession(sessionId),
-      watch: (row, invalidate) =>
-        focusedSessionWatchManager.subscribe(
-          {
-            sessionId: row.sessionId,
-            projectId:
-              options.sessionMetadataService?.getMetadata(row.sessionId)
-                ?.workingProjectId ?? row.projectId,
-            providerHint: row.provider ?? row.catalogFamily,
-          },
-          invalidate,
-        ),
-      eventBus: options.eventBus,
-    }),
-  );
+  conversationSubscriptions = createCatalogConversationSubscriptions(options, {
+    readerFactory,
+    retainedCollections,
+    sessionReadLifetime,
+    supervisor,
+    focusedSessionWatchManager,
+  });
   if (draftStore)
     app.route(
       "/api/drafts",
@@ -3014,67 +2589,24 @@ export function createApp(options: AppOptions): AppResult {
       eventBus: options.eventBus,
     }),
   );
-  apiReceipts = new ApiReceiptStore(
-    discoverySqlite.getDatabase(),
-    sessionRelationships,
-  );
-  apiCommands = createProductionApiCommands(
+  const localAgentApi = createLocalAgentApi(options, {
+    discoverySqlite,
     publicServerId,
-    apiReceipts,
-    { ...options, agentAuthRouter },
+    sessionRelationships,
+    relationshipRead,
+    agentAuthRouter,
     supervisor,
-    {
-      dataDir: effectiveDataDir,
-      policy: projectStoragePolicy,
-      maxUploadSizeBytes: options.maxUploadSizeBytes,
-    },
-  );
-  const coreSources: CoreApiSources = {
-    relationships: relationshipRead,
-    peerAuthentication: () => !!options.peerAccess,
-    serverMetadata: () =>
-      localPeerHost(
-        publicServerId,
-        options.serverSettingsService?.getSetting("hostIdentity")?.icon,
-      ),
-    commands: apiCommands,
-    ...productionApiSources({
-      supervisor,
-      eventBus: options.eventBus,
-      agentAuthRouter,
-      scanner,
-      sessions: retainedCollections,
-      collection: () =>
-        retainedSessionQuery(retainedCollections, retainedQueryDeps),
-      metadata: options.sessionMetadataService,
-      providers: () => configuredApiProviders(options),
-      ownedSessions: () =>
-        ownedApiSessions(supervisor, options.sessionMetadataService),
-      hiddenProjects: (username) => projectAppStore.hiddenProjectIds(username),
-    }),
-    conversation: createConversationRead(conversationSubscriptions),
-    followConversation: createConversationFollow(
-      conversationSubscriptions,
-      publicServerId,
-    ),
-  };
-  const localCore = new CoreApi(publicServerId, coreSources);
-  const scheduleRuntime = startScheduleRuntime({
-    database: discoverySqlite.getDatabase(),
-    core: localCore,
-    sources: coreSources,
-    supervisor,
-    settings: options.serverSettingsService,
-    lifetime: sessionReadLifetime.signal,
+    scanner,
+    retainedCollections,
+    retainedQueryDeps,
+    conversationSubscriptions,
+    projectAppStore,
+    projectStoragePolicy,
+    effectiveDataDir,
+    sessionReadLifetime,
   });
-  agentApiController = options.peerAccess
-    ? options.peerAccess.bind(
-        localCore,
-        discoverySqlite.getDatabase(),
-        apiReceipts,
-        coreSources.projects,
-      )
-    : localCore;
+  const { scheduleRuntime } = localAgentApi;
+  ({ apiReceipts, apiCommands, agentApiController } = localAgentApi);
   if (options.peerAccess) {
     if (options.peerAccess.serverId !== publicServerId)
       throw new Error("Peer runtime profile identity mismatch");
