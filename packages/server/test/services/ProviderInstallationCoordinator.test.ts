@@ -72,6 +72,20 @@ describe("ProviderInstallationCoordinator", () => {
     };
   }
 
+  /** Let real file operations finish while the test holds the clock still. */
+  async function waitForIo(
+    what: string,
+    done: () => boolean | Promise<boolean>,
+  ): Promise<void> {
+    const deadline = performance.now() + 4_000;
+    while (!(await done())) {
+      if (performance.now() > deadline) {
+        throw new Error(`Timed out waiting for ${what}`);
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
   it("sweeps abandoned leases when a family is first prepared", async () => {
     const staleLeasePath = await writeStaleRecord("runtime-dead.json", {
       id: "dead",
@@ -195,60 +209,97 @@ describe("ProviderInstallationCoordinator", () => {
   });
 
   it("renews the admission gate while stale-owner probes are slow", async () => {
-    for (let index = 0; index < 7; index++) {
-      await writeStaleRecord(`read-slow-${index}.json`, {
-        id: `slow-${index}`,
-        family: FAMILY,
-        kind: "read",
-        pid: 12345 + index,
-        ownerStartId: `boot-${index}`,
-        createdAt: Date.now() - 60_000,
-      });
-    }
+    await writeStaleRecord("read-slow.json", {
+      id: "slow",
+      family: FAMILY,
+      kind: "read",
+      pid: 12345,
+      ownerStartId: "boot-12345",
+      createdAt: Date.now() - 60_000,
+    });
 
+    const heartbeatMs = 5_000;
+    const gateStaleMs = 30_000;
     let measure = false;
     let activeProbes = 0;
     let maxActiveProbes = 0;
-    const firstMeasuredProbe = Promise.withResolvers<void>();
+    const finishProbes = Promise.withResolvers<void>();
     const slowProbe: InstallationOwnerProbe = {
       aliveState: () => "alive",
       startId: async (pid) => {
-        if (!measure) return `boot-${pid - 12345}`;
+        if (!measure) return `boot-${pid}`;
         activeProbes++;
         maxActiveProbes = Math.max(maxActiveProbes, activeProbes);
-        firstMeasuredProbe.resolve();
-        await new Promise((resolve) => setTimeout(resolve, 12));
+        await finishProbes.promise;
         activeProbes--;
-        return pid >= 12345 && pid < 12352
-          ? `boot-${pid - 12345}`
-          : "current-owner";
+        // The gate holder now looks like a reused PID, so its heartbeat is
+        // the only thing keeping a competitor from taking the gate.
+        return pid === process.pid ? "another-process" : `boot-${pid}`;
       },
     };
     const coordinatorOptions = {
       rootDir,
-      heartbeatMs: 5,
-      leaseStaleMs: 10,
-      gateStaleMs: 25,
-      gateWaitMs: 1_000,
-      pollMs: 2,
+      heartbeatMs,
+      leaseStaleMs: 30_000,
+      gateStaleMs,
+      gateWaitMs: 10 * gateStaleMs,
+      pollMs: 100,
       ownerProbe: slowProbe,
     };
     const first = new ProviderInstallationCoordinator(coordinatorOptions);
     const second = new ProviderInstallationCoordinator(coordinatorOptions);
 
-    const primingLease = await first.acquireRuntimeLease(FAMILY);
-    await primingLease.release();
-    measure = true;
+    // Only the test advances this clock, so a host pause cannot age the gate.
+    // The files, and the heartbeat times written to them, stay real.
+    vi.useFakeTimers({
+      toFake: [
+        "Date",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+      ],
+    });
+    try {
+      const primingLease = await first.acquireRuntimeLease(FAMILY);
+      await primingLease.release();
+      measure = true;
 
-    const snapshot = first.getSnapshot(FAMILY);
-    await firstMeasuredProbe.promise;
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    const competingLease = second.acquireRuntimeLease(FAMILY);
+      const snapshot = first.getSnapshot(FAMILY);
+      await waitForIo("the first slow probe", () => activeProbes === 1);
+      expect(vi.getTimerCount(), "gate heartbeat timers").toBe(1);
 
-    await expect(snapshot).resolves.toMatchObject({ readers: 7 });
-    const lease = await competingLease;
-    await lease.release();
-    expect(maxActiveProbes).toBe(1);
+      let competitorAdmitted = false;
+      const competingLease = second
+        .acquireRuntimeLease(FAMILY)
+        .finally(() => (competitorAdmitted = true));
+      // A second timer is the competitor's poll delay after a refused attempt.
+      const competitorRefused = () =>
+        vi.getTimerCount() === 2 || activeProbes > 1;
+      await waitForIo("the first refusal", competitorRefused);
+
+      const ownerPath = join(rootDir, FAMILY, "gate.lock", "owner.json");
+      for (let held = 0; held < 2 * gateStaleMs; held += heartbeatMs) {
+        vi.advanceTimersByTime(heartbeatMs);
+        await waitForIo("the gate heartbeat to reach disk", async () => {
+          const { mtimeMs } = await stat(ownerPath);
+          return Math.abs(Date.now() - mtimeMs) < 1;
+        });
+        await waitForIo("the competitor to retry", competitorRefused);
+        expect(maxActiveProbes).toBe(1);
+      }
+      expect(competitorAdmitted).toBe(false);
+
+      finishProbes.resolve();
+      await expect(snapshot).resolves.toMatchObject({ readers: 1 });
+      vi.advanceTimersByTime(coordinatorOptions.pollMs);
+      const lease = await competingLease;
+      await lease.release();
+      expect(maxActiveProbes).toBe(1);
+    } finally {
+      finishProbes.resolve();
+      vi.useRealTimers();
+    }
   });
 
   it("recovers a gate claimed before its owner record was written", async () => {
