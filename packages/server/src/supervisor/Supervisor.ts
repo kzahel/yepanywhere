@@ -211,6 +211,7 @@ import {
   SessionMaintenanceScheduler,
   earliestDueAt,
 } from "./sessionMaintenanceSchedule.js";
+import { sessionLaunchFolder } from "./session-launch-folder.js";
 import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
 import {
   inheritSuccessorLaunchSettings,
@@ -936,10 +937,12 @@ export class Supervisor {
    * A persisted project-write sandbox binds every later launch, including
    * wake, deferred messages and restarts that omit sandbox settings.
    * Only a new session may choose a weaker boundary (topics/session-sandboxing.md).
+   * The folder is settled here too: a session filed under another project may
+   * still have to run where it started.
    */
-  private withSettledSandbox(
+  private withSettledLaunch(
     sessionId: string,
-    projectPath: string,
+    requestedProjectPath: string,
     modelSettings: ModelSettings | undefined,
   ): { projectPath: string; modelSettings: ModelSettings | undefined } {
     const settled = this.sessionMetadataService?.getMetadata(sessionId);
@@ -949,6 +952,11 @@ export class Supervisor {
         "SSH executors have been removed; this session cannot run locally",
       );
     }
+    const projectPath = sessionLaunchFolder(
+      this.sessionMetadataService,
+      sessionId,
+      requestedProjectPath,
+    );
     if (settled?.sandboxLevel !== "project-write") {
       return { projectPath, modelSettings };
     }
@@ -962,7 +970,7 @@ export class Supervisor {
       );
     }
     return {
-      projectPath: settled.sandboxProjectPath ?? projectPath,
+      projectPath,
       modelSettings: {
         ...modelSettings,
         sandboxLevel: "project-write",
@@ -1760,7 +1768,7 @@ export class Supervisor {
               !startup.request?.intent))))
     )
       throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
-    const { projectPath, modelSettings } = this.withSettledSandbox(
+    const { projectPath, modelSettings } = this.withSettledLaunch(
       resumeSessionId,
       requestedProjectPath,
       requestedModelSettings,
@@ -1773,7 +1781,7 @@ export class Supervisor {
           ...overrides,
           ...(overrideSettings
             ? {
-                modelSettings: this.withSettledSandbox(
+                modelSettings: this.withSettledLaunch(
                   resumeSessionId,
                   projectPath,
                   overrideSettings,
@@ -3091,7 +3099,7 @@ export class Supervisor {
     ) {
       throw new SessionMessageRejectedError(STARTUP_INCOMPLETE);
     }
-    const { projectPath, modelSettings } = this.withSettledSandbox(
+    const { projectPath, modelSettings } = this.withSettledLaunch(
       sessionId,
       requestedProjectPath,
       requestedModelSettings,

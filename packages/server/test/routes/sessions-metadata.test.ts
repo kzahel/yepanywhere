@@ -3744,6 +3744,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "codex"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -3900,6 +3901,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "codex"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4068,6 +4070,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4168,6 +4171,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4283,6 +4287,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4347,6 +4352,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4437,6 +4443,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "codex"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4500,6 +4507,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => "sonnet"),
         setRequestedModel: vi.fn(async () => undefined),

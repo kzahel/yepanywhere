@@ -413,7 +413,8 @@ provider-native UUID is a continuation address under the runtime's canonical
 store, `antigravity-cli/conversations` in the `--gemini-dir` YA passes or else
 `~/.gemini`. Resume
 validates the original store, physical database and project before native
-effects. Rejected native resume never falls back to `session/new` or replays
+effects. A session filed under another project resumes in the folder it
+[started in](session-identity.md#folder-a-resumed-session-runs-in). Rejected native resume never falls back to `session/new` or replays
 queued input into another conversation.
 
 History comes from native file facts and `agy`'s brain log, with no ACP

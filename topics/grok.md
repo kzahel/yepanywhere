@@ -197,8 +197,10 @@ See [session media handles](session-media-handles.md).
 Scoped cold continuation validates the actual local `GROK_HOME/sessions`
 namespace and original physical project before CLI effects or bridge allocation.
 Native load/control uses the native handle; YA events and tool environment keep
-the public identity. Relative native-home overrides and changed working-project
-overlays refuse this scoped launch, while historical reads remain available.
+the public identity. Relative native-home overrides and any other launch folder
+refuse this scoped launch, while historical reads remain available. YA resumes a
+session filed under another project in the folder it
+[started in](session-identity.md#folder-a-resumed-session-runs-in).
 Load rejection sends no prompt and never allocates a replacement conversation.
 See [retained ACP ownership](provider-abstraction.md#retained-acp-continuation-and-teardown)
 for pending-request cancellation and verified child teardown.

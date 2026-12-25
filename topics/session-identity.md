@@ -726,6 +726,22 @@ moves on an isolated server in both store modes, and `--real-claude` repeats
 the CLI observations above. The Inbox warning still names no withheld session
 ([gap](../gaps/inbox-warning-names-no-withheld-session.md)).
 
+## Folder a resumed session runs in
+
+A session's project in YA is where it is filed, and the user may change it. Its
+next process normally starts in that project's folder. Two kinds of session
+keep their own folder whatever project they are filed under:
+
+- A sandboxed session runs in the folder its sandbox was built for.
+- An Antigravity, Grok or Pi session runs in the folder it started in. Those
+  adapters refuse to continue a conversation from any other folder.
+
+Every resume, wake and reactivation follows this rule, in the app and in HTTP
+API v0. The saved project does not change, so the session stays listed where
+the user put it. If the folder it needs is gone, the resume is refused; the app
+names that folder with `project-folder-missing`.
+`packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
+
 ## Selected behavior
 
 1. Authorize and validate the request, then commit the YA session, exact

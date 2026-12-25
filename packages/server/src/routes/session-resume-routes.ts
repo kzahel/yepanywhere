@@ -48,6 +48,7 @@ import {
 } from "../sdk/providers/unsupported-provider.js";
 import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
+import { sessionLaunchFolder } from "../supervisor/session-launch-folder.js";
 import type {
   SessionReactivationOverrides,
   Supervisor,
@@ -662,7 +663,13 @@ export function registerSessionResumeRoutes(
     // A stopped session starts a new process, which needs its folder.
     const missingFolder = previousProcess
       ? undefined
-      : await missingProjectFolder(resumeProjectPath);
+      : await missingProjectFolder(
+          sessionLaunchFolder(
+            deps.sessionMetadataService,
+            sessionId,
+            resumeProjectPath,
+          ),
+        );
     if (missingFolder) return c.json(missingFolder, 409);
 
     let launched: LaunchResult;
@@ -901,7 +908,13 @@ export function registerSessionResumeRoutes(
       // Waking a stopped session starts a new process, which needs its folder.
       const missingFolder = existingProcess
         ? undefined
-        : await missingProjectFolder(reactivationProjectPath);
+        : await missingProjectFolder(
+            sessionLaunchFolder(
+              deps.sessionMetadataService,
+              sessionId,
+              reactivationProjectPath,
+            ),
+          );
       if (missingFolder) return c.json(missingFolder, 409);
       const reservationProjectId =
         existingProcess?.projectId ?? identity?.workingProjectId ?? projectId;

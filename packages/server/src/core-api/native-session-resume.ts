@@ -24,6 +24,10 @@ import {
   ClaudeExecutableUnavailable,
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
+import {
+  sessionLaunchFolder,
+  type SessionLaunchFolderSource,
+} from "../supervisor/session-launch-folder.js";
 import { CoreApiError } from "./errors.js";
 import { prepareInputAttachments } from "./input-attachments.js";
 import type {
@@ -112,7 +116,7 @@ export function nativeSessionResume(
   deps: {
     supervisor: Pick<Supervisor, "getProcessForSession"> &
       Partial<Pick<Supervisor, "getQueueInfo" | "resumeSession">>;
-    sessionMetadataService?: Pick<SessionMetadataService, "getMetadata"> &
+    sessionMetadataService?: SessionLaunchFolderSource &
       Partial<Pick<SessionMetadataService, "getProvider">>;
     attachmentStoragePolicy?: ProjectStoragePolicy;
     projectDirectoryExists?: (path: string) => Promise<boolean>;
@@ -181,7 +185,6 @@ export function nativeSessionResume(
       try {
         authorize();
         checkStopped(session.id);
-        const metadata = deps.sessionMetadataService?.getMetadata(session.id);
         const savedProvider =
           deps.sessionMetadataService?.getProvider?.(session.id) ??
           session.provider;
@@ -191,15 +194,19 @@ export function nativeSessionResume(
           throw new ResumeAdmissionError(
             "The session's saved provider is not configured on this server.",
           );
-        const workingPath = metadata?.sandboxProjectPath ?? project.path;
+        const launchFolder = sessionLaunchFolder(
+          deps.sessionMetadataService,
+          session.id,
+          project.path,
+        );
         const directoryExists = deps.projectDirectoryExists;
         const authorizeResume = async () => {
           authorize();
           if (
             directoryExists &&
             (!(await directoryExists(project.path)) ||
-              (workingPath !== project.path &&
-                !(await directoryExists(workingPath))))
+              (launchFolder !== project.path &&
+                !(await directoryExists(launchFolder))))
           )
             throw new ResumeAdmissionError(
               "The session's project directory no longer exists on this server.",
@@ -230,7 +237,7 @@ export function nativeSessionResume(
           try {
             prepared = await prepareInputAttachments(
               attachments,
-              workingPath,
+              launchFolder,
               session.id,
               policy,
               () => {
