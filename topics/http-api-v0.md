@@ -379,10 +379,14 @@ request that started it.
 - `maxChars` limits the text, 20,000 by default and 2,000 to 100,000 applied.
   Messages are shortened before any is left out, then middle ones go first,
   because the first and latest say most. `truncated` and `omittedUserMessages`
-  say what happened.
+  say what happened. A message that is only an image has no text to list.
+- What the harness or YA wrote is left out: context rows, notices, notes to a
+  boss, queue stamps and Claude's side chains. A message the user rewound can
+  still appear, and so can the reply to it.
 - Claude, Codex and Pi transcripts are read forward in bounded batches. A read
   stops after 3.5 seconds with `complete: false`; asking again continues where it
-  stopped. The last 32 sessions are kept in memory, so a repeated read covers only
+  stopped. `skippedRecords` reports a damaged record or one over 1 MiB, which asking
+  again does not bring back; nearly all of those are tool output. The last 32 sessions are kept in memory, so a repeated read covers only
   what was appended. Other harnesses use the largest conversation window, and
   `complete` says whether that reached the start.
 - Access is that of the conversation read. An older server answers 404; use
@@ -784,9 +788,10 @@ no oversized request may reserve or launch work.
 ### What a launch can leave out
 
 A caller can name a model by a short name, and can leave the provider out. One
-resolver on the target server does this for bosses, scripts and
-[schedules](#schedules), so they agree. The receipt's `launch` states the
-provider, model, thinking and permission mode that were used.
+resolver on the target server does this for bosses and scripts, so they agree. A
+[schedule](#schedules) still names its provider. The receipt's `launch` states
+the provider, model, thinking and permission mode requested of the harness; it
+has no model when the harness or an inherited router account chooses one.
 
 **A model without a provider** is looked up in this order:
 
@@ -798,7 +803,9 @@ provider, model, thinking and permission mode that were used.
 5. an exact id in any other enabled harness.
 
 An unknown name is refused with the names that are known. With a provider named,
-short names work within it. A request with router fields is never renamed.
+short names work within it, but an exact id of its catalog always means itself.
+A request with router fields keeps its model as written, because the router has
+its own names.
 
 **Saved defaults** fill in the rest:
 
@@ -809,13 +816,14 @@ short names work within it. A request with router fields is never renamed.
   out, from the settings for sessions a boss starts and then from the New Session
   defaults.
 - An effort level is a default only for a model that has it. A service tier or
-  router pool applies only to the model it was saved with. When the harness
-  differs from the caller's, the launch goes direct instead of inheriting the
-  caller's router account.
+  router pool applies only to the model it was saved with. A pool saved for the
+  sessions a boss starts comes before the caller's own router account. When YA,
+  not the caller, chose a harness other than the caller's, the launch goes direct.
 - A permission mode saved together with a sandbox is not used, because an API
   launch has no sandbox.
 
-A retry is matched on the request as it was sent, so changing a default between
+A retry is matched on the request as it was sent, and leaving a choice out is not
+the same request as naming its default. So changing a default between
 two attempts neither starts a second session nor reports a conflict.
 
 The `projectBoss` capability covers `launchModelNames` and `projectBoss.workers`

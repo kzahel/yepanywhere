@@ -9,6 +9,7 @@ import {
   type ReadSessionText,
 } from "../../src/core-api/session-scope.js";
 import { readIssueTextBatch } from "../../src/sessions/issue-text-reader.js";
+import { readPiIssueTextBatch } from "../../src/sessions/pi-issue-text.js";
 
 let dir: string;
 let path: string;
@@ -35,9 +36,9 @@ const noConversation = async (): Promise<ApiConversation> => {
 };
 const claude: ReadSessionText = (options) =>
   readIssueTextBatch("claude", [{ path }], options);
-const scopeRead = () =>
+const scopeRead = (reader = claude) =>
   createSessionScopeRead({
-    textReader: async () => claude,
+    textReader: async () => reader,
     conversation: noConversation,
   });
 
@@ -166,4 +167,132 @@ it("says when only the end of the conversation was available", async () => {
   })("s", {});
   expect(scope.userMessages.map(({ text }) => text)).toEqual(["Later request"]);
   expect(scope.complete).toBe(false);
+});
+
+it("leaves out what Yep Anywhere or a side chain said", async () => {
+  await writeFile(
+    path,
+    [
+      row("user", "Start as this project's boss session."),
+      row("user", '(42s ago, had seen: "Done (mostly)")\n\nShip it'),
+      row(
+        "user",
+        "[sent 2026-12-25T00:00:00Z]\n\nOne\n--------\n\n(12s later)\n\nTwo",
+      ),
+      row("user", "(3 files) look wrong\n\nFix them"),
+      prose("Shipped"),
+      row("user", "Explore the code", { isSidechain: true }),
+      row("assistant", [{ type: "text", text: "Explored" }], {
+        isSidechain: true,
+      }),
+    ].join(""),
+  );
+  const scope = await scopeRead()("s", {});
+  expect(scope.userMessages.map(({ text }) => text)).toEqual([
+    "Ship it",
+    "One\n--------\n\nTwo",
+    "(3 files) look wrong\n\nFix them",
+  ]);
+  expect(scope.latestAgentMessage?.text).toBe("Shipped");
+});
+
+it("says when a record was skipped or is still being written", async () => {
+  const read = scopeRead();
+  await writeFile(path, `${row("user", "First")}{"type":"user", broken\n`);
+  expect(await read("s", {})).toMatchObject({
+    complete: true,
+    skippedRecords: true,
+  });
+  await writeFile(path, row("user", "First") + prose("One"));
+  await appendFile(path, row("user", "Second").slice(0, 40));
+  expect(await read("s", {})).toMatchObject({
+    complete: false,
+    skippedRecords: false,
+    latestAgentMessage: { text: "One" },
+  });
+});
+
+it("reads a Codex summary, and hides context rows appended later", async () => {
+  const codexRow = (type: string, payload: unknown) =>
+    `${JSON.stringify({ timestamp: "2026-12-25T00:00:00.000Z", type, payload })}\n`;
+  const said = (text: string) =>
+    codexRow("response_item", {
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text }],
+    });
+  const typed = (text: string) =>
+    said(text) + codexRow("event_msg", { type: "user_message", message: text });
+  await writeFile(
+    path,
+    typed("Fix the relay") +
+      codexRow("compacted", { message: "Relay half fixed" }),
+  );
+  const read = scopeRead((options) =>
+    readIssueTextBatch("codex", [{ path }], options),
+  );
+  expect(await read("s", {})).toMatchObject({
+    compactionSummary: { text: "Relay half fixed" },
+  });
+  await appendFile(
+    path,
+    said("A context note the harness wrote") +
+      codexRow("compacted", { message: "" }),
+  );
+  const warm = await read("s", {});
+  expect(warm.userMessages.map(({ text }) => text)).toEqual(["Fix the relay"]);
+  // The latest compaction saved no readable summary.
+  expect(warm.compactionSummary).toBeNull();
+});
+
+it("reads a Pi compaction summary", async () => {
+  const entries = [
+    {
+      type: "message",
+      id: "a",
+      parentId: null,
+      message: { role: "user", content: "Fix the relay" },
+    },
+    {
+      type: "compaction",
+      id: "b",
+      parentId: "a",
+      summary: "Relay half fixed",
+      firstKeptEntryId: "a",
+      tokensBefore: 10,
+    },
+  ];
+  await writeFile(
+    path,
+    entries
+      .map(
+        (entry) =>
+          `${JSON.stringify({ timestamp: "2026-12-25T00:00:00.000Z", ...entry })}\n`,
+      )
+      .join(""),
+  );
+  const read = scopeRead((options) => readPiIssueTextBatch(path, options));
+  expect(await read("s", {})).toMatchObject({
+    userMessages: [{ text: "Fix the relay" }],
+    compactionSummary: { text: "Relay half fixed" },
+  });
+});
+
+it("lets a cancelled caller go while the read continues for the next", async () => {
+  await writeFile(path, row("user", "First"));
+  let open!: () => void;
+  const held = new Promise<void>((done) => {
+    open = done;
+  });
+  const read = scopeRead(async (options) => {
+    await held;
+    return claude(options);
+  });
+  const caller = new AbortController();
+  const cancelled = read("s", {}, caller.signal);
+  caller.abort(new Error("gone"));
+  await expect(cancelled).rejects.toThrow("gone");
+  const next = read("s", {});
+  open();
+  expect((await next).userMessages).toHaveLength(1);
 });

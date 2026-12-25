@@ -15,7 +15,10 @@ import {
   connectionImpactOf,
   withImpactConfirmation,
 } from "../api/connectionImpact";
-import type { NewSessionDefaults } from "@yep-anywhere/shared";
+import type {
+  NewSessionDefaults,
+  ProjectBossSettings,
+} from "@yep-anywhere/shared";
 import type { MediaGallerySettings } from "@yep-anywhere/shared/media-gallery";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
@@ -34,13 +37,16 @@ import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
 /**
- * A settings write. `mediaGallery` may name only the fields being changed;
- * the server merges them into the stored value.
+ * A settings write. `mediaGallery` and `projectBoss` may name only the fields
+ * being changed; the server merges them into the stored value.
  */
 export type ServerSettingsUpdate = Omit<
   Partial<ServerSettings>,
-  "mediaGallery"
-> & { mediaGallery?: Partial<MediaGallerySettings> };
+  "mediaGallery" | "projectBoss"
+> & {
+  mediaGallery?: Partial<MediaGallerySettings>;
+  projectBoss?: Partial<ProjectBossSettings>;
+};
 
 interface UseServerSettingsResult {
   settings: ServerSettings | null;

@@ -3,6 +3,7 @@ import {
   DEFAULT_PROJECT_BOSS_PROMPTS,
   fromUrlProjectId,
   PROJECT_BOSS_COMMAND,
+  PROJECT_BOSS_START_TEXT,
   type ProjectBossMember,
   type ProjectBossMembership,
   type ProjectBossPending,
@@ -28,7 +29,6 @@ const MAX_LISTED_SESSIONS = 60;
 const MAX_LISTED_TITLE = 120;
 const MAX_LISTED_PROMPT = 240;
 /** What a session made boss from its menu, or by a bare `/boss`, is asked. */
-const START_TEXT = "Start as this project's boss session.";
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
@@ -227,7 +227,7 @@ export class ProjectBossService {
       .deliver(
         sessionId,
         {
-          text: START_TEXT,
+          text: PROJECT_BOSS_START_TEXT,
           tempId,
           metadata: {
             deliveryIntent: "deferred",
@@ -382,7 +382,7 @@ export class ProjectBossService {
     if (!this.isBoss(sessionId)) return;
     const project =
       this.deps.metadata.getMetadata(sessionId)?.projectBoss?.projectId;
-    if (project)
+    if (project && this.enabled)
       void this.learnMembers(project).catch((error: unknown) =>
         getLogger().warn(
           { sessionId, error },
@@ -506,7 +506,7 @@ export class ProjectBossService {
     const current = this.relations().bosses.get(projectId);
     if (current && current !== sessionId) return text;
     void this.recordBoss(sessionId, projectId).catch(logFailure(sessionId));
-    return command.argument.trim() || START_TEXT;
+    return command.argument.trim() || PROJECT_BOSS_START_TEXT;
   }
 
   private compose(

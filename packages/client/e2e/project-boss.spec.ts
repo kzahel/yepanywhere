@@ -240,6 +240,31 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await expect(saveNames).toBeDisabled();
     await expect(names).toHaveValue("quick = claude haiku");
     await capture(page, "model-names", () => names.scrollIntoViewIfNeeded());
+    // What is typed back while a save is on its way is still an edit.
+    let finish!: () => void;
+    const saveHeld = new Promise<void>((done) => {
+      finish = done;
+    });
+    await page.route("**/api/settings", async (route) => {
+      if (route.request().method() === "PUT") await saveHeld;
+      await route.continue();
+    });
+    await names.press("End");
+    await names.pressSequentially("5");
+    const namesSaved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/settings") &&
+        response.request().method() === "PUT",
+    );
+    await saveNames.click();
+    await names.press("Backspace");
+    finish();
+    await namesSaved;
+    await expect(saveNames).toBeEnabled();
+    await expect(names).toHaveValue("quick = claude haiku");
+    await page.unroute("**/api/settings");
+    await saveNames.click();
+    await expect(saveNames).toBeDisabled();
     // Asking again with the same key returns the one launch, once it has an id.
     const launchKey = randomUUID();
     const launch = async () => {

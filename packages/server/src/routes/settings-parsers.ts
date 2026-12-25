@@ -389,12 +389,23 @@ export function parseHostIdentity(
  * - an object when valid defaults should be saved
  */
 /** Undefined clears the setting; null means the value is invalid. */
+/**
+ * A write names only what it changes, so saves of different choices that
+ * overlap keep each other's; null clears one.
+ */
 export function parseProjectBossSettings(
   raw: unknown,
+  current?: ProjectBossSettings,
 ): ProjectBossSettings | undefined | null {
   if (raw === null) return undefined;
-  const input = asRecord(raw);
-  if (!input || typeof input.enabled !== "boolean") return null;
+  const changes = asRecord(raw);
+  if (!changes) return null;
+  const input: Record<string, unknown> = {
+    enabled: false,
+    ...current,
+    ...changes,
+  };
+  if (typeof input.enabled !== "boolean") return null;
   const parsed: ProjectBossSettings = { enabled: input.enabled };
 
   const prompts = asRecord(input.prompts ?? {});

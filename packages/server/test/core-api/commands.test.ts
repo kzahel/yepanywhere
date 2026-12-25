@@ -806,6 +806,12 @@ it("starts what a launch leaves out from saved choices, and replays the request 
     });
     expect(start).toHaveBeenCalledOnce();
     expect(start.mock.calls[0]![1]).toMatchObject({ model: "gpt-6.2-sol" });
+    // Asking for a mode is not the same request as leaving it to the defaults.
+    await expect(
+      f.core.call("createSession", SUPERUSER, {
+        body: { ...sent, permissionMode: "default" },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
   } finally {
     f.close();
   }

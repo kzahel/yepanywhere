@@ -144,7 +144,10 @@ export async function resolveLaunch(
       ? body.model
       : undefined;
   const { provider, model } = await namedLaunch(body, named, asked, options);
-  const launch = { ...body, provider: provider ?? defaultProvider(options) };
+  const launch = {
+    ...body,
+    provider: provider ?? defaultProvider(options),
+  };
   // Callers other than a boss are given defaults only when they name neither.
   const next =
     boss !== undefined || (!named && !asked)
@@ -153,7 +156,14 @@ export async function resolveLaunch(
           workers: ownDefaults(boss?.workers, launch.provider),
           usual: ownDefaults(newSession, launch.provider),
         })
-      : { ...launch, model: model ?? (asked ? undefined : body.model) };
+      : {
+          ...launch,
+          // The model name chose another harness than the caller's router serves.
+          ...(!named && leavesCallerRouter(launch, options.callerProvider)
+            ? { routing: "direct" }
+            : {}),
+          model: model ?? (asked ? undefined : body.model),
+        };
   return Object.fromEntries(
     Object.entries(next).filter(([, value]) => value !== undefined),
   );
@@ -168,17 +178,24 @@ async function namedLaunch(
 ): Promise<{ provider?: ProviderName; model?: string }> {
   if (!asked) return { provider };
   const enabled = providers.map(({ id }) => id as ProviderName);
+  // A router has its own model names, so only the harness is looked up.
+  if (isRouted(body))
+    return {
+      provider:
+        provider ??
+        (await resolveName(asked, enabled, undefined, catalog)).provider,
+      model: asked,
+    };
   if (!provider) return resolveName(asked, enabled, modelNames, catalog);
-  // A router has its own names.
-  if (isRouted(body)) return { provider, model: asked };
   const name = asked.toLowerCase();
   const saved = savedName(modelNames, name);
-  if (saved?.provider === provider) return saved;
-  if (!/^[a-z]+$/.test(name) || !enabled.includes(provider))
+  const own = saved?.provider === provider ? saved : undefined;
+  if ((!own && !/^[a-z]+$/.test(name)) || !enabled.includes(provider))
     return { provider, model: asked };
+  // With its harness named, an exact id means itself whatever names are saved.
   const models = await catalog(provider);
-  const model = isExact(models, asked) ? asked : byShortName(models, name);
-  return { provider, model: model ?? asked };
+  if (isExact(models, asked)) return { provider, model: asked };
+  return own ?? { provider, model: byShortName(models, name) ?? asked };
 }
 
 function defaultProvider({
@@ -210,7 +227,8 @@ async function withDefaults(
   const chosen = workers.model ?? usual.model;
   const model = named ?? (routed ? undefined : chosen);
   // A tier or a router pool chosen for one model says nothing about another.
-  const usualModel = !routed && model === usual.model;
+  const forWorkers = !routed && model === chosen ? workers : {};
+  const forUsual = !routed && model === usual.model ? usual : {};
   const thinking = thinkingOf(workers) ?? thinkingOf(usual);
   // The harness's own default suits a model without that effort level.
   const thinks =
@@ -218,7 +236,7 @@ async function withDefaults(
     thinking !== undefined &&
     (model === chosen || (await supports(catalog, provider, model, thinking)));
   const defaults: LaunchBody = {
-    serviceTier: usualModel ? usual.serviceTier : undefined,
+    serviceTier: forWorkers.serviceTier ?? forUsual.serviceTier,
     thinking: thinks ? thinking : undefined,
     permissionMode: defaultPermissionMode(provider, options),
   };
@@ -232,11 +250,7 @@ async function withDefaults(
     ...defaults,
     ...(routed || body.routing !== undefined
       ? {}
-      : defaultRouting(
-          provider,
-          options.callerProvider,
-          usualModel ? usual : {},
-        )),
+      : defaultRouting(body, options.callerProvider, forWorkers, forUsual)),
     ...Object.fromEntries(sent),
     model: model ?? (body.model === "default" ? "default" : undefined),
   };
@@ -251,32 +265,52 @@ function defaultPermissionMode(
     false
   )
     return undefined;
-  if (boss?.workers?.permissionMode) return boss.workers.permissionMode;
   // A mode chosen for sandboxed sessions is not a choice for this one, because
   // a launch through the API has no sandbox.
-  return newSession?.sandboxLevel === "project-write"
-    ? undefined
-    : newSession?.permissionMode;
+  return [boss?.workers, newSession].find(
+    (defaults) =>
+      defaults?.permissionMode && defaults.sandboxLevel !== "project-write",
+  )?.permissionMode;
 }
 
-/** The caller's router account serves only the caller's own harness. */
-function defaultRouting(
-  provider: ProviderName,
+/** Whether a launch cannot use the router account its caller runs on. */
+function leavesCallerRouter(
+  body: LaunchBody & { provider: ProviderName },
   callerProvider: string | undefined,
+) {
+  return (
+    callerProvider !== undefined &&
+    body.provider !== callerProvider &&
+    body.routing === undefined &&
+    !isRouted(body) &&
+    supportsAarRouting(launchProvider.parse(body.provider))
+  );
+}
+
+/** A pool saved for the boss's sessions, the caller's own, or the usual one. */
+function defaultRouting(
+  body: LaunchBody & { provider: ProviderName },
+  callerProvider: string | undefined,
+  workers: ProviderSessionDefaults,
   usual: ProviderSessionDefaults,
 ): LaunchBody {
-  if (
-    provider === callerProvider ||
-    !supportsAarRouting(launchProvider.parse(provider))
-  )
-    return {};
-  if (!usual.routerPoolId) return callerProvider ? { routing: "direct" } : {};
+  const { provider } = body;
+  if (!supportsAarRouting(launchProvider.parse(provider))) return {};
+  const pool = workers.routerPoolId
+    ? workers
+    : usual.routerPoolId && provider !== callerProvider
+      ? usual
+      : undefined;
+  if (!pool)
+    return leavesCallerRouter(body, callerProvider)
+      ? { routing: "direct" }
+      : {};
   return {
-    routerId: usual.routerId,
-    routerPoolId: usual.routerPoolId,
-    routerAccountId: usual.routerAccountId,
-    routerPolicy: usual.routerPolicy,
-    ...(provider === "claude" && usual.routerClaudeAiConnectors
+    routerId: pool.routerId,
+    routerPoolId: pool.routerPoolId,
+    routerAccountId: pool.routerAccountId,
+    routerPolicy: pool.routerPolicy,
+    ...(provider === "claude" && pool.routerClaudeAiConnectors
       ? { routerClaudeAiConnectors: true }
       : {}),
   };

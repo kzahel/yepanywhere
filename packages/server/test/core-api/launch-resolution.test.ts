@@ -159,3 +159,79 @@ it("fills in defaults for other callers only when they name no harness or model"
     ),
   ).not.toHaveProperty("permissionMode");
 });
+
+it("keeps an exact model and a router's own names from saved short names", async () => {
+  const modelNames = {
+    "gpt-6.2-sol": { provider: "codex", model: "gpt-6.3-astra" },
+    sol: { provider: "codex", model: "gpt-6.1-sol" },
+  } as const;
+  const exact = { provider: "codex", model: "gpt-6.2-sol" };
+  expect(await resolve(exact, { modelNames })).toEqual(exact);
+  expect(
+    await resolve({ provider: "codex", model: "sol" }, { modelNames }),
+  ).toEqual({ provider: "codex", model: "gpt-6.1-sol" });
+  expect(
+    await resolve({ model: "sol", routerPoolId: "p" }, { modelNames }),
+  ).toEqual({ provider: "codex", model: "sol", routerPoolId: "p" });
+});
+
+it("starts directly when the model name leaves the caller's harness", async () => {
+  const caller = { callerProvider: "claude" };
+  expect(await resolve({ model: "sol" }, caller)).toEqual({
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    routing: "direct",
+  });
+  expect(await resolve({ model: "opus" }, caller)).not.toHaveProperty(
+    "routing",
+  );
+  // With the harness named, the mismatch stays the caller's to settle.
+  expect(
+    await resolve({ provider: "codex", model: "gpt-6.2-sol" }, caller),
+  ).not.toHaveProperty("routing");
+});
+
+it("uses a router pool and tier saved for a boss's sessions, and no sandboxed mode", async () => {
+  const pooled = await resolve(
+    {},
+    {
+      callerProvider: "codex",
+      newSession,
+      boss: {
+        workers: {
+          provider: "codex",
+          permissionMode: "bypassPermissions",
+          sandboxLevel: "project-write",
+          providers: {
+            codex: {
+              model: "gpt-6.2-sol",
+              serviceTier: "priority",
+              routerPoolId: "b",
+            },
+          },
+        },
+      },
+    },
+  );
+  expect(pooled).toEqual({
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    serviceTier: "priority",
+    routerPoolId: "b",
+    // From New Session, which is not sandboxed here.
+    permissionMode: "bypassPermissions",
+  });
+  expect(
+    await resolve(
+      { provider: "codex" },
+      {
+        boss: {
+          workers: {
+            permissionMode: "bypassPermissions",
+            sandboxLevel: "project-write",
+          },
+        },
+      },
+    ),
+  ).not.toHaveProperty("permissionMode");
+});

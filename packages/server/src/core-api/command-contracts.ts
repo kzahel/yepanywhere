@@ -256,6 +256,13 @@ export const createSessionBody = z
       .describe(
         "Enabled native provider. Omit it to have the model name choose one, or to use the saved defaults. Only Claude, Codex and Antigravity support router fields; other providers always launch directly.",
       ),
+    // No default here: leaving it out differs from asking for "default".
+    permissionMode: createSessionRequest.shape.permissionMode
+      .unwrap()
+      .optional()
+      .describe(
+        "Native permission mode. Omitted, a launch that names a provider or model uses default; otherwise the saved defaults decide.",
+      ),
     model: createSessionRequest.shape.model.describe(
       "Model id, or a short name such as opus or sol: first one saved in Settings, then the newest matching model of the vendor's own harness. Omit to use the direct provider default or the inherited router binding's model; a boss session gets its saved default. With routerPoolId or routerAccountId, supply a model id from that selection's catalog.",
     ),
@@ -447,7 +454,7 @@ export const receiptSchema = z.object({
     })
     .optional()
     .describe(
-      "On createSession, what was asked of the harness after names and defaults were filled in. No model means the harness's or the inherited router binding's own.",
+      "On createSession, the request after names and defaults were filled in, before the harness starts. No model means the harness's or the inherited router binding's own.",
     ),
   input: inputProgressSchema
     .optional()

@@ -173,15 +173,21 @@ function guardedField<K extends SettingKey>(
   };
 }
 
-/** `parse` returns null for an invalid value and undefined to clear it. */
+/**
+ * `parse` returns null for an invalid value and undefined to clear it. It also
+ * gets the saved value, for a setting whose parts are saved one at a time.
+ */
 function parsedField<K extends SettingKey>(
   key: K,
-  parse: (raw: unknown) => ServerSettings[K] | null,
+  parse: (
+    raw: unknown,
+    saved: ServerSettings[K] | undefined,
+  ) => ServerSettings[K] | null,
   error: string,
 ): SettingsFieldReader {
   return (request) => {
     if (!(key in request.body)) return undefined;
-    const value = parse(request.body[key]);
+    const value = parse(request.body[key], request.saved.getSetting(key));
     if (value === null) return invalid(request, error);
     request.updates[key] = value;
     return undefined;

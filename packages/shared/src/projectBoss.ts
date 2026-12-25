@@ -50,6 +50,8 @@ export interface ProjectBossSettings {
   workers?: NewSessionDefaults;
 }
 
+/** Yep Anywhere's own message to a session made boss without one. */
+export const PROJECT_BOSS_START_TEXT = "Start as this project's boss session.";
 export const MAX_PROJECT_BOSS_PROMPT_LENGTH = 20_000;
 
 /** `{{project}}` and `{{sessions}}` are filled in when the prompt is sent. */

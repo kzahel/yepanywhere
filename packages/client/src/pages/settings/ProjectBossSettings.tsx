@@ -67,7 +67,7 @@ export function ProjectBossSettings() {
   const save = async (changes: Partial<BossSettings>) => {
     setError(undefined);
     try {
-      await updateSettings({ projectBoss: { ...boss, ...changes } });
+      await updateSettings({ projectBoss: changes });
       return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -108,6 +108,10 @@ export function ProjectBossSettings() {
               description={t("projectBossWorkersDescription")}
               none={t("projectBossLaunchUsual")}
               launch={boss.workers}
+              // Refused by the API, which is how a boss starts sessions.
+              omitMode={(provider, mode) =>
+                provider === "antigravity" && mode === "plan"
+              }
               onChange={(workers) => void save({ workers })}
             />
             <Prompts
@@ -127,6 +131,7 @@ function LaunchChoices({
   description,
   none,
   launch,
+  omitMode,
   onChange,
 }: {
   title: string;
@@ -134,6 +139,7 @@ function LaunchChoices({
   /** What it means to choose no provider. */
   none: string;
   launch: NewSessionDefaults | undefined;
+  omitMode?: (provider: ProviderName, mode: PermissionMode) => boolean;
   onChange: (launch: NewSessionDefaults | undefined) => void;
 }) {
   const { t } = useI18n();
@@ -275,13 +281,13 @@ function LaunchChoices({
                   }
                 >
                   {usual}
-                  {getPermissionModeOptions({ model: model ?? null }).map(
-                    (mode) => (
+                  {getPermissionModeOptions({ model: model ?? null })
+                    .filter((mode) => !omitMode?.(launch.provider!, mode))
+                    .map((mode) => (
                       <option key={mode} value={mode}>
                         {t(MODE_LABELS[mode])}
                       </option>
-                    ),
-                  )}
+                    ))}
                 </Select>
               </Field>
             )}
@@ -312,7 +318,8 @@ function Prompts({
   );
   const edit = (key: ProjectBossPromptKey, text: string) =>
     setEdits(({ [key]: _previous, ...rest }) =>
-      text === savedText(key) ? rest : { ...rest, [key]: text },
+      // During a save, text typed back to the old value is still an edit.
+      text === savedText(key) && !saving ? rest : { ...rest, [key]: text },
     );
   const save = async () => {
     setSaving(true);

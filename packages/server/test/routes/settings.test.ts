@@ -142,6 +142,29 @@ describe("Settings Routes", () => {
     expect(onMediaGallerySettingsChanged).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps boss choices that another save changed meanwhile", async () => {
+    const routes = createSettingsRoutes({
+      serverSettingsService: mockServerSettingsService,
+    });
+    const put = async (projectBoss: unknown) => {
+      const response = await routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectBoss }),
+      });
+      expect(response.status).toBe(200);
+    };
+    await put({ enabled: true, prompts: { joined: "Look" } });
+    await put({ workers: { provider: "codex" } });
+    await put({ launch: { provider: "claude" } });
+    await put({ prompts: null });
+    expect(settings.projectBoss).toEqual({
+      enabled: true,
+      workers: { provider: "codex" },
+      launch: { provider: "claude" },
+    });
+  });
+
   it("rejects malformed media gallery patches without committing or notifying the runtime", async () => {
     const onMediaGallerySettingsChanged = vi.fn();
     const routes = createSettingsRoutes({
@@ -2239,7 +2262,9 @@ describe("Settings Routes", () => {
         },
       ],
       [null, undefined],
-      [{ prompts: {} }, null],
+      // Only what changes is named; the rest keeps its value or default.
+      [{ prompts: {} }, { enabled: false }],
+      [{ enabled: "yes" }, null],
       [{ enabled: true, prompts: { start: 5 } }, null],
       [{ enabled: true, launch: { sandboxLevel: "home-write" } }, null],
     ])("reads the project boss setting %j", (input, expected) => {

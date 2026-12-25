@@ -145,13 +145,19 @@ export function detachSessionMessageProjection(messages: Message[]): Message[] {
 export function normalizeIssueEntries(
   provider: "claude" | "codex",
   entries: Array<ClaudeSessionEntry | CodexSessionEntry>,
+  /** The Codex session had user-message events, also before these entries. */
+  codexUserEvents = false,
 ): VisibleMessageText[] {
   const messages =
     provider === "claude"
       ? (entries as ClaudeSessionEntry[]).map((entry, index) =>
           convertClaudeMessage(entry, index, new Set()),
         )
-      : convertCodexEntries(entries as CodexSessionEntry[], "issue-index");
+      : convertCodexEntries(
+          entries as CodexSessionEntry[],
+          "issue-index",
+          codexUserEvents,
+        );
   return messages.flatMap((message) => {
     const text = visibleMessageTextWithSourceId(message);
     return text ? [text] : [];

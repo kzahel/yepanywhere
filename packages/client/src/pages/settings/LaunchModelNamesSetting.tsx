@@ -77,7 +77,10 @@ export function LaunchModelNamesSetting({
           placeholder={"fast = claude haiku\nsol = codex gpt-6.2-sol"}
           value={text}
           onChange={({ target }) =>
-            setDraft(target.value === saved ? undefined : target.value)
+            // During a save, text typed back to the old value is still an edit.
+            setDraft(
+              target.value === saved && !saving ? undefined : target.value,
+            )
           }
         />
       </Field>

@@ -1,4 +1,7 @@
-import { stripIdeMetadata } from "@yep-anywhere/shared";
+import {
+  PROJECT_BOSS_START_TEXT,
+  stripIdeMetadata,
+} from "@yep-anywhere/shared";
 import { stripAgentApiBootstrapPrefix } from "@yep-anywhere/shared/agent-api-bootstrap";
 import { stripMachineControlPrompt } from "@yep-anywhere/shared/machine-control-instructions";
 import {
@@ -73,7 +76,7 @@ export const sessionScopeSchema = z.object({
   userMessages: z
     .array(scopeMessageSchema)
     .describe(
-      "Oldest first, starting with the first prompt. Text the harness or Yep Anywhere added is left out. Messages the user later rewound can appear.",
+      "Oldest first, starting with the first prompt. Text the harness or Yep Anywhere added is left out. Messages the user later rewound can appear, and one with only an image does not.",
     ),
   omittedUserMessages: z
     .number()
@@ -88,7 +91,7 @@ export const sessionScopeSchema = z.object({
   latestAgentMessage: excerptSchema
     .nullable()
     .describe(
-      "The last saved agent prose; null while complete is false. Not proof of completion.",
+      "The last saved agent prose; null until the whole transcript has been read. It can predate the last user message, or answer one the user rewound. Not proof of completion.",
     ),
   transcript: backingStoreSchema
     .optional()
@@ -98,7 +101,12 @@ export const sessionScopeSchema = z.object({
   complete: z
     .boolean()
     .describe(
-      "False when later history was not read before the deadline, or earlier history was unavailable. Ask again: reading continues where it stopped.",
+      "False when later history was not read before the deadline or is being written, or earlier history was unavailable. Ask again: reading continues where it stopped.",
+    ),
+  skippedRecords: z
+    .boolean()
+    .describe(
+      "A damaged or very large record was skipped, usually tool output. Asking again does not help; search the transcript if something seems missing.",
     ),
 });
 type ApiSessionScope = z.infer<typeof sessionScopeSchema>;
@@ -110,6 +118,7 @@ export type SessionScopeText = Pick<
   | "compactionSummary"
   | "latestAgentMessage"
   | "complete"
+  | "skippedRecords"
 >;
 
 const GAP = " […] ";
@@ -124,6 +133,10 @@ function excerpt(text: string, max: number) {
   };
 }
 
+/** What YA puts before a queued message: its age, or when it was sent. */
+const SENT_STAMP =
+  /(^|\n-{8}\n\n)(?:\((?:\d+s (?:ago|later)|had seen: ")[^\n]*\)\n\n|\[sent [^\]\n]+\]\n\n)+/g;
+
 /** The user's own words, or undefined for a row the harness wrote. */
 function authoredText(text: string): string | undefined {
   const message = { type: "user", content: text };
@@ -136,13 +149,13 @@ function authoredText(text: string): string | undefined {
     /^\[Request interrupted by user[^\]]*\]$/.test(text.trim())
   )
     return undefined;
-  return (
-    stripIdeMetadata(
-      stripMachineControlPrompt(stripAgentApiBootstrapPrefix(text)),
-    )
-      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
-      .trim() || undefined
-  );
+  const typed = stripIdeMetadata(
+    stripMachineControlPrompt(stripAgentApiBootstrapPrefix(text)),
+  )
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+    .replace(SENT_STAMP, "$1")
+    .trim();
+  return typed && typed !== PROJECT_BOSS_START_TEXT ? typed : undefined;
 }
 
 type StoredExcerpt = z.infer<typeof excerptSchema>;
@@ -151,22 +164,46 @@ const STORED_MESSAGES = 1_000;
 /** Kept from the start of a longer session; the rest of the room is recent. */
 const KEPT_FIRST = 50;
 
+interface ScopeProgress {
+  /** Every finished record has been read. */
+  atEnd: boolean;
+  /** And none is still being written. */
+  complete: boolean;
+}
+
 /** One session's reading so far, continued from appended bytes. */
 export class ScopeReading {
   cursor: string | undefined;
+  private skipped = false;
   private user: StoredExcerpt[] = [];
   private dropped = 0;
   private summary: StoredExcerpt | null = null;
   private agent: StoredExcerpt | null = null;
 
-  add(batch: Pick<IssueTextBatch, "messages" | "cursor" | "restarted">) {
+  add(
+    batch: Pick<
+      IssueTextBatch,
+      "messages" | "cursor" | "restarted" | "recordErrors" | "compaction"
+    >,
+  ) {
     if (batch.restarted) {
       this.user = [];
       this.dropped = 0;
       this.summary = this.agent = null;
     }
     this.cursor = batch.cursor;
+    this.skipped = batch.recordErrors === true;
     for (const message of batch.messages) this.addMessage(message);
+    const { compaction } = batch;
+    // A newer compaction with no readable summary leaves an older one stale.
+    if (compaction)
+      this.summary = compaction.summary
+        ? {
+            id: compaction.id,
+            createdAt: compaction.timestamp ?? null,
+            ...excerpt(compaction.summary, MAX_CHARS / 4),
+          }
+        : null;
   }
 
   private addMessage({ id, role, text, timestamp }: VisibleMessageText) {
@@ -196,17 +233,20 @@ export class ScopeReading {
     }
   }
 
-  view(maxChars: number, complete: boolean): SessionScopeText {
-    return composeScope(
-      {
-        user: this.user,
-        dropped: this.dropped,
-        summary: this.summary,
-        agent: complete ? this.agent : null,
-      },
-      maxChars,
+  view(maxChars: number, { atEnd, complete }: ScopeProgress): SessionScopeText {
+    return {
+      ...composeScope(
+        {
+          user: this.user,
+          dropped: this.dropped,
+          summary: this.summary,
+          agent: atEnd ? this.agent : null,
+        },
+        maxChars,
+      ),
       complete,
-    );
+      skippedRecords: this.skipped,
+    };
   }
 }
 
@@ -219,8 +259,7 @@ function composeScope(
     agent: StoredExcerpt | null;
   },
   maxChars: number,
-  complete: boolean,
-): SessionScopeText {
+): Omit<SessionScopeText, "complete" | "skippedRecords"> {
   const cut = (entry: StoredExcerpt, max: number): StoredExcerpt => {
     const shown = excerpt(entry.text, max);
     return {
@@ -265,7 +304,6 @@ function composeScope(
     omittedUserMessages: shown.length + source.dropped,
     compactionSummary: summary,
     latestAgentMessage: agent,
-    complete,
   };
 }
 
@@ -293,7 +331,7 @@ export function createSessionScopeRead(deps: {
   const readings = new Map<string, ScopeReading>();
   const active = new Map<
     string,
-    Promise<{ reading: ScopeReading; complete: boolean } | undefined>
+    Promise<({ reading: ScopeReading } & ScopeProgress) | undefined>
   >();
   // A coordinator asks about many sessions at once; each read parses its file.
   const reads = new BoundedAdmission({
@@ -319,16 +357,18 @@ export function createSessionScopeRead(deps: {
       readings.set(sessionId, reading);
       if (readings.size > RETAINED_SESSIONS)
         readings.delete(readings.keys().next().value!);
+      let atEnd = false;
       let complete = false;
-      while (!complete && !signal.aborted) {
+      while (!atEnd && !signal.aborted) {
         try {
           const batch = await read({
             cursor: reading.cursor,
             signal,
-            midTurn: true,
+            scope: true,
           });
           reading.add(batch);
-          complete = batch.done;
+          atEnd = batch.done;
+          complete = batch.done && !batch.unfinished;
         } catch (error) {
           if (signal.aborted) break;
           // A compressed rollout, for one, has no bounded text reader.
@@ -340,7 +380,7 @@ export function createSessionScopeRead(deps: {
           return undefined;
         }
       }
-      return { reading, complete };
+      return { reading, atEnd, complete };
     } finally {
       release();
     }
@@ -361,9 +401,9 @@ export function createSessionScopeRead(deps: {
       running = advance(sessionId).finally(() => active.delete(sessionId));
       active.set(sessionId, running);
     }
-    const result = await running;
-    signal?.throwIfAborted();
-    if (result) return result.reading.view(maxChars, result.complete);
+    // The read goes on for others, and for this session's next request.
+    const result = await untilAborted(running, signal);
+    if (result) return result.reading.view(maxChars, result);
     return scopeOfConversation(
       await deps.conversation(
         sessionId,
@@ -373,6 +413,18 @@ export function createSessionScopeRead(deps: {
       maxChars,
     );
   };
+}
+
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 function scopeOfConversation(
@@ -392,12 +444,11 @@ function scopeOfConversation(
     })),
   });
   const { coverage } = conversation;
-  const view = reading.view(maxChars, true);
-  return {
-    ...view,
+  return reading.view(maxChars, {
+    atEnd: true,
     complete:
       coverage.completeForRequest &&
       !coverage.earlierInScope &&
       coverage.earlierOutsideScope === "no",
-  };
+  });
 }

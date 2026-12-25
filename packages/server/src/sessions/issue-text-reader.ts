@@ -5,6 +5,7 @@ import {
   type CodexSessionEntry,
   type SessionContentDiagnostic,
 } from "@yep-anywhere/shared";
+import { isCodexUserMessageEventEntry } from "./codex-user-turn-provenance.js";
 import { tagCodexEntrySourceByteOffset } from "./codex-message-identity.js";
 import { normalizeIssueEntries } from "./normalization.js";
 import type { VisibleMessageText } from "./message-text.js";
@@ -22,17 +23,22 @@ export interface IssueReadOptions {
   signal: AbortSignal;
   maxRecords?: number;
   /**
-   * Also return what the user typed while Claude was working, which it saves
-   * as an attachment row. Those have no display ID here, so a consumer that
-   * links to messages leaves this off.
+   * Read for what the session was asked instead of for search: with what the
+   * user typed while Claude was working (an attachment row, with no display ID
+   * here) and the latest compaction, without Claude's side chains or
+   * diagnostics.
    */
-  midTurn?: boolean;
+  scope?: boolean;
 }
 export interface IssueTextBatch {
   messages: VisibleMessageText[];
   cursor: string;
   done: boolean;
   partial: boolean;
+  /** The last record is still being written; it is read again later. */
+  unfinished?: boolean;
+  /** With `scope`: the last compaction read, and its summary if readable. */
+  compaction?: { id: string; timestamp?: string; summary?: string };
   bytesRead: number;
   /** Cumulative malformed/oversized records, excluding an unfinished live tail. */
   recordErrors?: boolean;
@@ -89,10 +95,12 @@ export async function readIssueTextBatch(
 ): Promise<IssueTextBatch> {
   let sourceCursor: string | undefined;
   let lastMessageId: string | undefined;
+  let codexUserEvents = false;
   // A job that has not read yet stores no cursor; that is a start, not a restart.
   if (options.cursor) {
     try {
-      const [source, id] = JSON.parse(options.cursor) as unknown[];
+      const [source, id, events] = JSON.parse(options.cursor) as unknown[];
+      codexUserEvents = events === true;
       if (typeof id === "string") lastMessageId = id;
       // Anything else is a cursor from an older layout: the source restarts it.
       sourceCursor = typeof source === "string" ? source : "";
@@ -116,13 +124,24 @@ export async function readIssueTextBatch(
           ...source,
           decode: decodeClaude,
         });
-  if (batch.reset) lastMessageId = undefined;
+  if (batch.reset) {
+    lastMessageId = undefined;
+    codexUserEvents = false;
+  }
+  let compaction: IssueTextBatch["compaction"];
   // `kept[i]` is how many of the first `i` records the projection reads.
   const entries: Array<ClaudeSessionEntry | CodexSessionEntry> = [];
   const kept = [0];
   for (const record of batch.records) {
     if (provider === "codex") {
       const entry = record.entry as CodexSessionEntry;
+      codexUserEvents ||= isCodexUserMessageEventEntry(entry);
+      if (options.scope && entry.type === "compacted")
+        compaction = {
+          id: `codex-compacted-${record.offset}`,
+          timestamp: entry.timestamp,
+          summary: entry.payload.message?.trim() || undefined,
+        };
       entries.push(
         tagCodexEntrySourceByteOffset(
           entry,
@@ -133,26 +152,30 @@ export async function readIssueTextBatch(
       );
     } else {
       const entry = record.entry as ClaudeSessionEntry;
-      if (entry.type === "user" || entry.type === "assistant")
-        entries.push(entry);
-      else if (options.midTurn) {
+      if (entry.type === "user" || entry.type === "assistant") {
+        if (!options.scope || !entry.isSidechain) entries.push(entry);
+      } else if (options.scope) {
         const typed = midTurnUserEntry(entry);
         if (typed) entries.push(typed);
       }
     }
     kept.push(entries.length);
   }
-  const messages = normalizeIssueEntries(provider, entries);
+  const messages = normalizeIssueEntries(provider, entries, codexUserEvents);
   const anchors = new Map<number, string | undefined>();
-  const diagnostics = batch.diagnostics.map((diagnostic) => {
+  const skipped = options.scope ? [] : batch.diagnostics;
+  const diagnostics = skipped.map((diagnostic) => {
     const path = segments[diagnostic.segment]?.path ?? "";
     // A held-back record may have been counted and then left for later.
     const count = kept[Math.min(diagnostic.recordIndex, kept.length - 1)] ?? 0;
     if (!anchors.has(count))
       anchors.set(
         count,
-        normalizeIssueEntries(provider, entries.slice(0, count)).at(-1)?.id ??
-          lastMessageId,
+        normalizeIssueEntries(
+          provider,
+          entries.slice(0, count),
+          codexUserEvents,
+        ).at(-1)?.id ?? lastMessageId,
       );
     return {
       id: `${path}:${diagnostic.offset}`,
@@ -167,12 +190,15 @@ export async function readIssueTextBatch(
     cursor: JSON.stringify([
       batch.cursor,
       messages.at(-1)?.id ?? lastMessageId ?? null,
+      ...(codexUserEvents ? [true] : []),
     ]),
     done: batch.done,
     partial: batch.recordErrors || batch.incomplete,
+    unfinished: batch.incomplete,
     recordErrors: batch.recordErrors,
     bytesRead: batch.bytesRead,
     diagnostics,
+    compaction,
     ...(batch.reset ? { restarted: true } : {}),
   };
 }

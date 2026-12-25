@@ -127,6 +127,8 @@ function getCodexMessageCacheKey(entries: CodexSessionEntry[]): object {
 export function convertCodexEntries(
   entries: CodexSessionEntry[],
   sessionId: string,
+  /** Known from entries before these, for a reader that has only a part. */
+  hadUserMessageEvents = false,
 ): Message[] {
   const cacheKey = getCodexMessageCacheKey(entries);
   const cached = codexMessageCache.get(cacheKey);
@@ -147,7 +149,9 @@ export function convertCodexEntries(
     ? cloneCodexAppendProjection(cached)
     : undefined;
   const messages = appendProjection?.messages ?? [];
-  const state = appendProjection?.state ?? createCodexConversionState(entries);
+  const state =
+    appendProjection?.state ??
+    createCodexConversionState(entries, hadUserMessageEvents);
   if (incremental && appendStart < cached.length) {
     state.messageIndex -= 1;
   }
@@ -344,12 +348,13 @@ export function convertCodexEntries(
 
 function createCodexConversionState(
   entries: readonly CodexSessionEntry[],
+  hadUserMessageEvents: boolean,
 ): CodexConversionState {
   return {
     messageIndex: 0,
-    hasUserMessageEvents: entries.some((entry) =>
-      isCodexUserMessageEventEntry(entry),
-    ),
+    hasUserMessageEvents:
+      hadUserMessageEvents ||
+      entries.some((entry) => isCodexUserMessageEventEntry(entry)),
     toolCallContexts: new Map(),
     toolUseMessages: new Map(),
     closedToolResultIds: new Set(),
