@@ -30,19 +30,26 @@ Where: `scripts/ya-v0.mjs`, `packages/shared/src/projectBoss.ts`, `packages/serv
 - **CLI (`scripts/ya-v0.mjs`):** Add `ya-v0 title <sessionId> <title>` (and
   `--clear` to pass `title: null`, restoring the native title) backed by the
   existing `POST .../sessions/{id}/metadata` endpoint.
-- **Atomic launch title (optional small server improvement):** Accept optional
-  `title` on `POST /v0/servers/{serverId}/sessions` (`createSession`, and
-  `ya-v0 new --title "..."`) so boss-created sessions start with a clean title
-  without waiting on `session_not_ready`.
-- **Custom-title guard:** Expose whether a session's current title is already a
-  user-set custom title (e.g. `hasCustomTitle` on session summary/detail, or
-  `customTitle` distinct from fallback `title`) so a boss improves only raw
-  first-prompt / generic titles by default and does not silently overwrite a
-  short title the user deliberately chose.
+- **Preserve provider-generated titles (e.g. Antigravity, 2026-12-25):**
+  Antigravity already uses a model to generate a concise native title, so do
+  not interfere with or preempt `agy` native titles by default (e.g. keep
+  optional `title` on `createSession` / `ya-v0 new --title` opt-in for raw
+  first-prompt harnesses rather than forcing a launch title on `agy`).
+- **Title-provenance metadata (`hasCustomTitle` / `titleSource`):** Expose
+  whether a session's title is user/boss-customized (`hasCustomTitle`, plus
+  ideally distinguishing `"custom"` vs. `"provider-generated"` vs. raw
+  `"first-prompt"`) so a boss knows whether a title is a raw truncated prompt
+  or an intentional short name.
+- **Preserve custom title stems (`<custom> - <current scope/status>`,
+  2026-12-25):** When a session already has a custom title, the boss should
+  **never** freely replace the stem — instead append/update a concise
+  ` - <current scope/status>` suffix (and replace only raw truncated
+  first-prompt titles freely, noting renames briefly).
 - **Boss prompt (`packages/shared/src/projectBoss.ts`):** Add one concise line
-  telling the boss it may use `ya-v0 title ID "..."` to give a newly created or
-  cryptically titled worker a short, scannable scope title (without overwriting
-  a user-chosen custom title unless asked, and noting renames briefly).
+  documenting `ya-v0 title ID "..."` with those rules: replace ugly raw
+  first-prompt titles, leave good provider-generated titles (like `agy`)
+  alone unless updating scope, and on custom titles only append/update
+  ` - <current scope/status>`.
 
 ### 2. Direct `...` (`SessionMenu`) button in the Boss rail
 
