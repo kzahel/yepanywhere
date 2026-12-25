@@ -13,11 +13,22 @@ export function questionTurnText(text: string): string | undefined {
   const prompt = stripMachineControlPrompt(stripAgentApiBootstrapPrefix(text));
   if (!prompt && text) return;
   if (!prompt.includes("<ya-boss>")) return prompt;
-  const parts = prompt.split("\n--------\n\n").flatMap((part) => {
-    const body = stripQueuedTurnMarkers(part);
-    if (isAutomaticBossMessage(body)) return [];
-    return [splitProjectBossNote(body).text];
-  });
+  const parts: string[] = [];
+  let start = 0;
+  const keep = (end: number) => {
+    const body = stripQueuedTurnMarkers(prompt.slice(start, end));
+    if (!isAutomaticBossMessage(body))
+      parts.push(splitProjectBossNote(body).text);
+  };
+  // A configurable note can itself contain the queue's Markdown rule.
+  for (const match of prompt.matchAll(
+    /<ya-boss>\n[\s\S]*?\n<\/ya-boss>|\n--------\n\n/g,
+  )) {
+    if (match[0].startsWith("<")) continue;
+    keep(match.index);
+    start = match.index + match[0].length;
+  }
+  keep(prompt.length);
   return parts.length ? parts.join("\n--------\n\n") : undefined;
 }
 

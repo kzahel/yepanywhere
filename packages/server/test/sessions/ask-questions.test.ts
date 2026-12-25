@@ -146,7 +146,7 @@ it.each(Object.entries(providers))(
     await say("assistant", ask("async", "Rename it?"));
     await say("assistant", ask("blocking", "Drop the column?"));
     const wake =
-      "<ya-boss>\nWorker finished\n</ya-boss>\n\nNews of the sessions under you.";
+      "<ya-boss>\nWorker finished\n\n--------\n\nDetails\n</ya-boss>\n\nNews of the sessions under you.";
     await say(
       "user",
       `(5s ago)\n\n${wake}\n--------\n\n${wake}\n\n[sent 2026-12-25T22:20:34Z]`,
