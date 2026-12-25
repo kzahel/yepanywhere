@@ -253,6 +253,104 @@ it("resumes pending task inputs across restart and snapshots from omitted histor
   expect(trap).not.toHaveBeenCalled();
   expect(trap2).not.toHaveBeenCalled();
 });
+const createCall = (id: string, parent: string, tool: string) =>
+  answer(id, parent, [
+    {
+      type: "tool_use",
+      id: tool,
+      name: "TaskCreate",
+      input: { subject: tool },
+    },
+  ]);
+const createResult = (id: string, parent: string, tool: string, n: number) =>
+  row("user", id, parent, {
+    message: {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: tool,
+          content: `Task #${n} created successfully: ${tool}`,
+        },
+      ],
+    },
+  });
+it.each([
+  {
+    where: "in its only row",
+    rows: () => [createResult("result", "call", "saved", 1)],
+  },
+  {
+    where: "before later rows",
+    rows: () => [
+      createResult("result", "call", "saved", 1),
+      user("u2", "result"),
+      answer("a2", "u2"),
+    ],
+  },
+  {
+    where: "in its last row",
+    rows: () => [
+      createCall("call2", "call", "fresh"),
+      createResult("result2", "call2", "fresh", 1),
+      createResult("result", "result2", "saved", 2),
+    ],
+  },
+])(
+  "projects completely when an append completes an unlocatable task call $where",
+  async ({ rows }) => {
+    await writeFile(
+      file,
+      jsonl([user("u", null), createCall("call", "u", "saved")]),
+    );
+    await parity();
+    await restart();
+    const { indexed } = await parity();
+    const { store } = indexed.sourceIndex as DurableClaudeSourceIndex;
+    const materialize = vi.spyOn(store, "materialize");
+    // The call's row can no longer take the snapshot its result creates.
+    db.exec("DELETE FROM claude_transcript_offsets");
+    await appendFile(file, jsonl(rows()));
+    await parity();
+    expect(materialize).toHaveBeenCalledOnce();
+  },
+);
+it("completes a saved task call that a queue delivery moved in the same append", async () => {
+  const at = () => new Date(Date.UTC(2026, 10, 10, 0, 0, seq++)).toISOString();
+  await writeFile(file, jsonl([user("u", null)]));
+  await parity();
+  await appendFile(
+    file,
+    jsonl([
+      {
+        type: "queue-operation",
+        operation: "enqueue",
+        timestamp: at(),
+        content: "queued prompt",
+      },
+      createCall("call", "u", "saved"),
+    ]),
+  );
+  await parity();
+  await restart();
+  const { indexed } = await parity();
+  const trap = guard(indexed.sourceIndex as DurableClaudeSourceIndex);
+  await appendFile(
+    file,
+    jsonl([
+      {
+        type: "queue-operation",
+        operation: "remove",
+        timestamp: at(),
+        content: "queued prompt",
+        commandUuid: "22222222-2222-4222-8222-222222222222",
+      },
+      createResult("result", "call", "saved", 1),
+    ]),
+  );
+  await parity();
+  expect(trap).not.toHaveBeenCalled();
+});
 it("replays and retracts provisional rows without retaining or materializing history", async () => {
   await writeFile(
     file,
