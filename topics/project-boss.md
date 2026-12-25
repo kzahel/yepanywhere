@@ -64,6 +64,13 @@ it says works (graehl, 2026-12-25):
 - With no connection it says so, gives the reason and the remedy for the boss to
   pass on, and tells it not to look for another way in: a session started
   without the caller's identity is not listed under it.
+- With commands, it also tells the boss to start each follow-up with the
+  message prefix from the boss settings and one space, by default
+  `User representative: `. The receiving session's model sees only the bare text,
+  so without it the boss's words pass for the user's. An empty prefix lets the
+  boss write as the user. It is an instruction, not something YA enforces, and
+  the first prompt of a session the boss starts goes without it, because that
+  prompt also becomes the session's title (graehl, 2026-12-25).
 
 The Windows form has been checked only as text, not run on Windows.
 

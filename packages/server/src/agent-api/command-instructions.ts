@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX } from "@yep-anywhere/shared";
 import { quoteShellWord } from "../utils/posixShell.js";
 
 /** What one launched session can do through the v0 API, or why it cannot. */
@@ -47,6 +48,7 @@ const FIXES = {
 export function bossApiInstructions(
   reach: AgentApiReach,
   projectId: string,
+  messagePrefix = DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
   platform: NodeJS.Platform = process.platform,
   command = yaV0Command(platform),
 ): string {
@@ -65,6 +67,11 @@ export function bossApiInstructions(
       `- To start a session, or a new thread the user asks for: \`ya-v0 new --project ${projectId} --detach\` with the first prompt on standard input. What you leave out comes from the user's saved defaults, so set only what the user or the task calls for: \`--model\` takes a short name such as \`opus\` or \`sol\`, which also picks the harness, \`--thinking\` takes an effort such as \`on:high\`, and \`--permission-mode\` as in the help. "Have opus high look at X" is \`--model opus --thinking on:high\`. The \`launch\` it prints shows what was used; tell the user that in a few words.`,
       "- `ya-v0 adopt ID` puts an existing session under you, and `ya-v0 release ID` takes it out; the user sees either at once. Do it when the user asks. When a session clearly belongs to work you lead, offer to, and wait for the answer.",
       "- `ya-v0 send ID --detach`, with the text on standard input, queues a follow-up.",
+      ...(messagePrefix
+        ? [
+            `- Start the text of every follow-up with \`${messagePrefix} \`, because the session cannot otherwise tell your words from the user's. If it asks back, answer from what the user told you, or ask the user.`,
+          ]
+        : []),
       "- Nothing tells you when a session finishes. When you need to know, run `ya-v0 follow ID` as a background command: it ends when that session's turn does, or when it needs the user.",
     );
   return lines.join("\n");

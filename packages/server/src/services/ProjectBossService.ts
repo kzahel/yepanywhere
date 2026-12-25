@@ -700,7 +700,13 @@ export class ProjectBossService {
       this.deps.settings()?.prompts?.[key] ?? DEFAULT_PROJECT_BOSS_PROMPTS[key];
     const sessions = sessionIds ? this.list(sessionIds, projectId) : "";
     const project = `${this.deps.projectName(projectId)} (${fromUrlProjectId(projectId)}, projectId ${projectId})`;
-    const api = apiReach ? bossApiInstructions(apiReach, projectId) : "";
+    const api = apiReach
+      ? bossApiInstructions(
+          apiReach,
+          projectId,
+          this.deps.settings()?.messagePrefix,
+        )
+      : "";
     // An edited prompt without a placeholder still carries what it stands for.
     const missing = Object.entries({ api, sessions }).flatMap(([name, text]) =>
       text && !template.includes(`{{${name}}}`) ? [`{{${name}}}`] : [],

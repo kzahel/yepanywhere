@@ -96,24 +96,10 @@ project bosses.
 
 ## Whose voice the boss uses
 
-Raised by graehl, 2026-12-25, undecided. Today a boss's message reaches the other
-session's model as its bare text, so the session takes it for the user's. YA
-marks it as coming from another session only in its own records.
-
-- **As the user.** The boss is trusted to send turns as graehl.
-- **As his representative.** Each message starts with a plain prefix such as
-  `User representative:`, which invites the session to ask back where it should.
-
-Prompt wording is enough to enforce either; it need not be perfect. Proposed
-default: representative. A session that takes the boss's text for the user's can
-also take it for the user's approval of a push, a deletion or a spend, and it has
-no reason to question a paraphrase that went wrong. The voice could then be a
-choice in the boss settings, filled in like `{{api}}`. Editing the boss prompt
-tries it with no new code.
-
-Telling a session that it now has a boss, and what the prefix means, could
-establish the convention. graehl does not want that yet, so the prefix has to
-explain itself.
+Built: the message prefix in the boss settings
+([contract](../../topics/project-boss.md#what-the-boss-is-told)). Still open: telling a
+session that it now has a boss, and what the prefix means, could establish the
+convention. graehl does not want that yet, so the prefix has to explain itself.
 
 ## Costs to watch
 

@@ -1,5 +1,7 @@
 import {
+  DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
   DEFAULT_PROJECT_BOSS_PROMPTS,
+  MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH,
   MAX_PROJECT_BOSS_PROMPT_LENGTH,
   type NewSessionDefaults,
   type PermissionMode,
@@ -15,7 +17,7 @@ import {
 import { useState } from "react";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
-import { Field, Select, Textarea } from "../../components/ui/Field";
+import { Field, Select, Textarea, TextInput } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { getAvailableProviders, useProviders } from "../../hooks/useProviders";
 import { useServerSettings } from "../../hooks/useServerSettings";
@@ -113,6 +115,10 @@ export function ProjectBossSettings() {
                 provider === "antigravity" && mode === "plan"
               }
               onChange={(workers) => void save({ workers })}
+            />
+            <MessagePrefix
+              saved={boss.messagePrefix ?? DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX}
+              onSave={(messagePrefix) => save({ messagePrefix })}
             />
             <Prompts
               saved={boss.prompts}
@@ -294,6 +300,64 @@ function LaunchChoices({
           </>
         )}
       </div>
+    </SettingsItem>
+  );
+}
+
+function MessagePrefix({
+  saved,
+  onSave,
+}: {
+  saved: string;
+  onSave: (prefix: string) => Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  // Absent until edited, so another client's save shows here.
+  const [edit, setEdit] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const text = edit ?? saved;
+  const dirty = text.trim() !== saved;
+  const save = async () => {
+    setSaving(true);
+    // What is typed during the save stays.
+    if (await onSave(text))
+      setEdit((current) => (current === text ? undefined : current));
+    setSaving(false);
+  };
+  return (
+    <SettingsItem
+      shared
+      as="form"
+      label={t("projectBossPrefixTitle")}
+      description={t("projectBossPrefixDescription")}
+      layout="custom"
+      className={styles.stacked}
+      containerProps={{
+        onSubmit: (event) => {
+          event.preventDefault();
+          if (dirty && !saving) void save();
+        },
+      }}
+    >
+      <div className={rowsStyles.itemInfo} data-settings-info>
+        <strong>{t("projectBossPrefixTitle")}</strong>
+        <p>{t("projectBossPrefixDescription")}</p>
+      </div>
+      <TextInput
+        aria-label={t("projectBossPrefixTitle")}
+        maxLength={MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH}
+        placeholder={t("projectBossPrefixNone")}
+        value={text}
+        onChange={({ target }) => setEdit(target.value)}
+      />
+      <Button
+        variant="primary"
+        type="submit"
+        className={styles.save}
+        disabled={!dirty || saving}
+      >
+        {t(saving ? "providersSaving" : "providersSave")}
+      </Button>
     </SettingsItem>
   );
 }

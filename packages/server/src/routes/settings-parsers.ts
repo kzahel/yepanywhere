@@ -16,8 +16,10 @@ import {
   type NewSessionDefaults,
   type PermissionMode,
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
+  DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
   DEFAULT_PROJECT_BOSS_PROMPTS,
   DEFAULT_PROJECT_BOSS_SETTINGS,
+  MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH,
   MAX_PROJECT_BOSS_PROMPT_LENGTH,
   PROJECT_BOSS_PROMPT_KEYS,
   type ProjectBossSettings,
@@ -430,6 +432,17 @@ export function parseProjectBossSettings(
     if (choices === null) return null;
     if (choices) parsed[key] = choices;
   }
+
+  const prefix = input.messagePrefix ?? DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX;
+  if (
+    typeof prefix !== "string" ||
+    prefix.length > MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH
+  )
+    return null;
+  // One line, because it is quoted inside the boss's instructions.
+  const messagePrefix = prefix.replace(/\s+/g, " ").trim();
+  if (messagePrefix !== DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX)
+    parsed.messagePrefix = messagePrefix;
   return parsed;
 }
 

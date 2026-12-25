@@ -189,6 +189,23 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
         workers: { provider: "claude" },
       });
 
+    const prefix = page.getByLabel("How a boss's messages start");
+    await expect(prefix).toHaveValue("User representative:");
+    const savePrefix = page
+      .locator("form")
+      .filter({ has: prefix })
+      .getByRole("button", { name: "Save", exact: true });
+    const savedPrefix = async () =>
+      (await request("GET", "/settings")).settings.projectBoss.messagePrefix;
+    await prefix.clear();
+    await savePrefix.click();
+    await expect.poll(savedPrefix).toBe("");
+    await prefix.pressSequentially("For the user: ");
+    await expect(prefix).toHaveValue("For the user: ");
+    await savePrefix.click();
+    await expect.poll(savedPrefix).toBe("For the user:");
+    await expect(prefix).toHaveValue("For the user:");
+
     // What is typed while an earlier save is on its way stays typed.
     let answer!: () => void;
     const settingsHeld = new Promise<void>((done) => {

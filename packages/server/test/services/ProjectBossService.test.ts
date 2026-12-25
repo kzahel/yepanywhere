@@ -435,6 +435,14 @@ it("tells a boss only what works for its session", async () => {
   expect(works).toContain(`stands for \`${yaV0Command()}\``);
   expect(works).toContain(`ya-v0 new --project ${project}`);
   expect(works).not.toMatch(/\{\{|AGENT_YA|\/v0\//);
+  expect(works).toContain("follow-up with `User representative: `");
+
+  settings = { enabled: true, messagePrefix: "For Jo:" };
+  bosses.compacted("boss");
+  expect(send("boss", "go")).toContain("follow-up with `For Jo: `");
+  settings = { enabled: true, messagePrefix: "" };
+  bosses.compacted("boss");
+  expect(send("boss", "go")).not.toContain("Start the text of every");
 
   reach = "permission-mode";
   bosses.compacted("boss");
@@ -457,9 +465,9 @@ it("writes a command that Windows shells read", () => {
     "C:\\ya\\ya-v0.mjs",
   );
   expect(command).toBe('"C:/Program Files/nodejs/node.exe" "C:/ya/ya-v0.mjs"');
-  expect(bossApiInstructions("commands", project, "win32", command)).toContain(
-    "In PowerShell put `& ` in front",
-  );
+  expect(
+    bossApiInstructions("commands", project, "", "win32", command),
+  ).toContain("In PowerShell put `& ` in front");
 });
 
 it("does nothing while turned off", async () => {

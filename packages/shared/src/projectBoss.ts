@@ -48,7 +48,15 @@ export interface ProjectBossSettings {
   launch?: NewSessionDefaults;
   /** What a session the boss starts gets where the boss names no choice. */
   workers?: NewSessionDefaults;
+  /**
+   * What the boss starts its messages to other sessions with, kept trimmed.
+   * Absent uses the default; empty lets it write as the user.
+   */
+  messagePrefix?: string;
 }
+
+export const DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX = "User representative:";
+export const MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH = 100;
 
 /** On, because nothing happens until the user makes a boss. */
 export const DEFAULT_PROJECT_BOSS_SETTINGS: ProjectBossSettings = {

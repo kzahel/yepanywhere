@@ -157,12 +157,22 @@ describe("Settings Routes", () => {
     await put({ enabled: true, prompts: { joined: "Look" } });
     await put({ workers: { provider: "codex" } });
     await put({ launch: { provider: "claude" } });
+    await put({ messagePrefix: "" });
     await put({ prompts: null });
-    expect(settings.projectBoss).toEqual({
+    const others = {
       enabled: true,
       workers: { provider: "codex" },
       launch: { provider: "claude" },
+    };
+    // Empty is a choice of its own, not the default.
+    expect(settings.projectBoss).toEqual({ ...others, messagePrefix: "" });
+    await put({ messagePrefix: " For\nJo: " });
+    expect(settings.projectBoss).toEqual({
+      ...others,
+      messagePrefix: "For Jo:",
     });
+    await put({ messagePrefix: null });
+    expect(settings.projectBoss).toEqual(others);
   });
 
   it("rejects malformed media gallery patches without committing or notifying the runtime", async () => {
