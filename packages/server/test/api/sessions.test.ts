@@ -542,6 +542,66 @@ describe("Sessions API", () => {
       expect(json.pagination).toBeUndefined();
     });
 
+    it("pages a live share backwards and replaces the tail on a missing update cursor", async () => {
+      const path = join(testDir, "live-share");
+      await mkdir(path);
+      const sessionId = "sess-share-pages";
+      await writeCompactedSession(sessionId, path);
+      const publicShareService = new PublicShareService({
+        dataDir: join(testDir, "live-share-data"),
+      });
+      await publicShareService.initialize();
+      const { app } = createApp({
+        provider: mockSdk,
+        projectsDir: testDir,
+        publicShareService,
+        serverSettingsService: createSettingsServiceForPublicShares(),
+      });
+      const { secret } = await publicShareService.createShare({
+        mode: "live",
+        title: "Paging",
+        source: { projectId: encodeProjectId(path), sessionId },
+      });
+      const read = async (query = "") => {
+        const response = await app.request(
+          `/public-api/shares/${secret}${query}`,
+        );
+        expect(response.status).toBe(200);
+        const { session, share } = await response.json();
+        return {
+          ids: session.messages.map((row: { uuid: string }) => row.uuid),
+          history: share.history,
+        };
+      };
+      const initial = await read();
+      expect(initial.history.olderCursor).toBe("cb2");
+      const earlier = await read(
+        `?beforeMessageId=${initial.history.olderCursor}`,
+      );
+      expect([...earlier.ids, ...initial.ids]).toEqual([
+        "u1",
+        "a1",
+        "cb1",
+        "u2",
+        "a2",
+        "cb2",
+        "u3",
+        "a3",
+        "cb3",
+        "u4",
+      ]);
+      expect(earlier.history.olderCursor).toBeUndefined();
+      const update = await read("?afterMessageId=a3");
+      expect(update.ids).toEqual(["cb3", "u4"]);
+      expect(update.history?.replace).toBeFalsy();
+      const replacement = await read("?afterMessageId=gone");
+      expect(replacement.ids).toEqual(initial.ids);
+      expect(replacement.history).toMatchObject({
+        replace: true,
+        olderCursor: "cb2",
+      });
+    });
+
     it("captures complete history for frozen public shares", async () => {
       const shareProjectPath = join(testDir, "share-project");
       const shareProjectId = encodeProjectId(shareProjectPath);
