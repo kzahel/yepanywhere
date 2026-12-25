@@ -36,10 +36,13 @@ Where: `scripts/ya-v0.mjs`, `packages/shared/src/projectBoss.ts`, `packages/serv
   optional `title` on `createSession` / `ya-v0 new --title` opt-in for raw
   first-prompt harnesses rather than forcing a launch title on `agy`).
 - **Title-provenance metadata (`hasCustomTitle` / `titleSource`):** Expose
-  whether a session's title is user/boss-customized (`hasCustomTitle`, plus
-  ideally distinguishing `"custom"` vs. `"provider-generated"` vs. raw
-  `"first-prompt"`) so a boss knows whether a title is a raw truncated prompt
-  or an intentional short name.
+  whether a session's title is intentional (`hasCustomTitle`, plus ideally
+  distinguishing `"custom"` vs. `"provider-generated"` vs. raw
+  `"first-prompt"`). **Class both Antigravity model-chosen titles and YA
+  auto-title / generated titles as `hasCustomTitle: true` once received
+  (2026-12-25)** so bosses treat them the same as a user custom title
+  (appending ` - <current scope/status>` instead of replacing the stem,
+  avoiding "where did the title go?" surprises).
 - **Preserve custom title stems (`<custom> - <current scope/status>`,
   2026-12-25):** When a session already has a custom title, the boss should
   **never** freely replace the stem — instead append/update a concise
