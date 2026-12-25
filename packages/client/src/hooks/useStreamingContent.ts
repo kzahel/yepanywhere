@@ -3,7 +3,14 @@ import {
   isBrowserDebugPerformanceRecording,
   recordBrowserDebugPerformanceMetric,
 } from "../lib/browserDebugPerformance";
-import type { ContentBlock, Message } from "../types";
+import {
+  appendStreamingDelta,
+  createStreamingState,
+  startStreamingBlock,
+  streamEventText,
+  type StreamingState,
+} from "../lib/streamingContentBlocks";
+import type { Message } from "../types";
 import { getStreamingEnabled } from "./useStreamingEnabled";
 
 /** Adaptive bounds for batching streaming UI updates */
@@ -49,13 +56,6 @@ export interface UseStreamingContentResult {
   clearStreaming: () => void;
   /** Cleanup function for useEffect (clears timers) */
   cleanup: () => void;
-}
-
-/** Internal streaming state for a message */
-interface StreamingState {
-  blocks: ContentBlock[];
-  isStreaming: boolean;
-  partialInputJson: Map<number, string>;
 }
 
 /**
@@ -275,23 +275,9 @@ export function useStreamingContent(
 
       const eventType = event.type as string | undefined;
       if (isBrowserDebugPerformanceRecording()) {
-        const delta = event.delta as Record<string, unknown> | undefined;
-        const contentBlock = event.content_block as
-          | Record<string, unknown>
-          | undefined;
-        const text =
-          typeof delta?.text === "string"
-            ? delta.text
-            : typeof delta?.thinking === "string"
-              ? delta.thinking
-              : typeof contentBlock?.text === "string"
-                ? contentBlock.text
-                : typeof contentBlock?.thinking === "string"
-                  ? contentBlock.thinking
-                  : "";
         recordBrowserDebugPerformanceMetric("streaming-content.event", {
           category: eventType ?? "unknown",
-          chars: text.length,
+          chars: streamEventText(event).length,
         });
       }
 
@@ -322,26 +308,10 @@ export function useStreamingContent(
           unknown
         > | null;
         if (contentBlock) {
-          const streaming: StreamingState = streamingContentRef.current.get(
-            streamingId,
-          ) ?? {
-            blocks: [],
-            isStreaming: true,
-            partialInputJson: new Map(),
-          };
-          // Ensure array is long enough
-          while (streaming.blocks.length <= index) {
-            streaming.blocks.push({ type: "text", text: "" });
-          }
-          // Preserve tool identity and input along with text/thinking fields. A
-          // lossy projection here hides live tool activity until JSONL catch-up.
-          streaming.blocks[index] = {
-            ...contentBlock,
-            type:
-              typeof contentBlock.type === "string"
-                ? contentBlock.type
-                : "text",
-          };
+          const streaming =
+            streamingContentRef.current.get(streamingId) ??
+            createStreamingState();
+          startStreamingBlock(streaming, index, contentBlock);
           streamingContentRef.current.set(streamingId, streaming);
           updateStreamingMessage(streamingId);
         }
@@ -350,47 +320,15 @@ export function useStreamingContent(
         // Use throttled updates to avoid overwhelming React with re-renders
         const index = event.index as number;
         const delta = event.delta as Record<string, unknown> | null;
-        if (delta) {
-          const streaming = streamingContentRef.current.get(streamingId);
-          if (streaming?.blocks[index]) {
-            const block = streaming.blocks[index];
-            const deltaType = delta.type as string;
-            let changed = false;
-            if (deltaType === "text_delta" && typeof delta.text === "string") {
-              block.text = (block.text ?? "") + delta.text;
-              changed = delta.text.length > 0;
-            } else if (
-              deltaType === "thinking_delta" &&
-              typeof delta.thinking === "string"
-            ) {
-              block.thinking = (block.thinking ?? "") + delta.thinking;
-              changed = delta.thinking.length > 0;
-            } else if (
-              deltaType === "signature_delta" &&
-              typeof delta.signature === "string"
-            ) {
-              block.signature = (block.signature ?? "") + delta.signature;
-              changed = delta.signature.length > 0;
-            } else if (
-              deltaType === "input_json_delta" &&
-              typeof delta.partial_json === "string"
-            ) {
-              const partialJson =
-                (streaming.partialInputJson.get(index) ?? "") +
-                delta.partial_json;
-              streaming.partialInputJson.set(index, partialJson);
-              try {
-                block.input = JSON.parse(partialJson);
-                changed = true;
-              } catch {
-                // Partial tool input becomes publishable when a later delta
-                // completes the JSON value.
-              }
-            }
-            if (changed) {
-              throttledUpdateStreamingMessage(streamingId);
-            }
-          }
+        if (
+          delta &&
+          appendStreamingDelta(
+            streamingContentRef.current.get(streamingId),
+            index,
+            delta,
+          )
+        ) {
+          throttledUpdateStreamingMessage(streamingId);
         }
       } else if (eventType === "content_block_stop") {
         // Block complete - nothing special needed, final message will replace
