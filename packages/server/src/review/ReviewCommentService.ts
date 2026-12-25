@@ -7,13 +7,10 @@
  * comment-time source captures honestly.
  */
 
-import { createHash, randomUUID } from "node:crypto";
-import * as fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import {
   MAX_REVIEW_COMMENTS,
-  MAX_REVIEW_RESPONSE_FILE_BYTES,
-  MAX_REVIEW_SUBMISSION_NAME_LENGTH,
   REVIEW_SUBMISSION_REQUEST_VERSION,
   type ReviewBatch,
   type ReviewCapture,
@@ -24,16 +21,17 @@ import {
   type ReviewReviewerEntry,
   type ReviewSourceProjection,
   type ReviewStoreFile,
-  type ReviewSubmissionRelocation,
   type ReviewSubmissionRequest,
-  type ReviewSubmissionResponse,
   type ReviewSubmissionSummary,
   emptyReviewStoreFile,
-  parseReviewSubmissionRequest,
-  parseReviewSubmissionResponse,
   projectLegacyReviewComments,
 } from "@yep-anywhere/shared";
 import { ReviewInboxSources } from "./ReviewInboxSources.js";
+import {
+  RESPONSE_FILENAME,
+  type ReviewResponseReadStatus,
+  ingestSubmissionResponse,
+} from "./reviewResponseIngestion.js";
 import {
   type LoadedReviewStore,
   readPersistedReviewStore,
@@ -53,6 +51,23 @@ import {
   findEntry,
   setOutcomeSession,
 } from "./reviewStoreState.js";
+import {
+  InvalidSubmissionRequestError,
+  type PrepareReviewSubmissionInput,
+  assertSameSubmissionRequest,
+  cloneRelocation,
+  cloneSubmissionRequest,
+  hasSubmissionRequest,
+  readSubmissionRequest,
+  readSubmissionRequestRecord,
+  removeSubmissionRequest,
+  requestPathFor,
+  reserveRequestEntries,
+  submissionDirectoryFor,
+  summaryFromRequest,
+  validateSubmissionInput,
+  writeSubmissionRequest,
+} from "./reviewSubmissionManifest.js";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import { HttpError } from "../middleware/error-handler.js";
 import { getDataDir } from "../config.js";
@@ -61,27 +76,10 @@ import {
   type ProjectStorageTransitionParticipant,
 } from "../projects/projectStoragePolicy.js";
 import type { ProjectDirectoryStorage } from "../services/ServerSettingsService.js";
-import { syncDirectory } from "../utils/syncDirectory.js";
 
 const REVIEW_COMMENTS_FILENAME = "review-comments.json";
-const SOURCE_REVIEW_DIR = "source-review";
-const REQUEST_FILENAME = "request.json";
-const RESPONSE_FILENAME = "response.json";
 const DEFAULT_MAX_RETAINED_STORE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_RETAINED_STORE_AGE_MS = 10 * 60 * 1000;
-interface LoadedSubmissionRequest {
-  request: ReviewSubmissionRequest;
-  sourcePath: string;
-  bytes: Buffer;
-}
-
-class InvalidSubmissionRequestError extends HttpError {
-  constructor() {
-    super(409, "Submission request manifest is invalid");
-    this.name = "InvalidSubmissionRequestError";
-  }
-}
-
 class ReviewStorageConflictError extends HttpError {
   constructor() {
     super(
@@ -139,26 +137,12 @@ export interface ArchiveReviewCommentsInput {
   submittedAt?: string;
 }
 
-export interface PrepareReviewSubmissionInput {
-  submissionId: string;
-  name?: string;
-  commentIds: string[];
-  requestedTarget: "new" | string;
-  relocations: Map<string, ReviewSubmissionRelocation>;
-}
-
 export interface AcceptReviewSubmissionInput {
   submissionId: string;
   targetSessionId?: string;
   responseTurnLimit: number;
   deliveryStatus: "queued" | "delivered";
 }
-
-export type ReviewResponseReadStatus =
-  | "missing"
-  | "invalid"
-  | "unchanged"
-  | "ingested";
 
 /** Deps let tests stub the clock, ids, and git capture boundary. */
 export interface ReviewCommentServiceOptions {
@@ -416,7 +400,8 @@ export class ReviewCommentService
       );
       let existingRequest: ReviewSubmissionRequest | null;
       try {
-        existingRequest = await this.readSubmissionRequest(
+        existingRequest = await readSubmissionRequest(
+          this.storagePolicy,
           projectPath,
           input.submissionId,
         );
@@ -427,7 +412,11 @@ export class ReviewCommentService
         ) {
           throw error;
         }
-        await this.removeSubmissionRequest(projectPath, input.submissionId);
+        await removeSubmissionRequest(
+          this.storagePolicy,
+          projectPath,
+          input.submissionId,
+        );
         if (existingSummary) {
           store.state.submissions = store.state.submissions.filter(
             (item) => item.id !== input.submissionId,
@@ -441,7 +430,7 @@ export class ReviewCommentService
       if (existingRequest) {
         assertSameSubmissionRequest(existingRequest, input);
         if (!existingSummary) {
-          this.reserveRequestEntries(store.state, existingRequest);
+          reserveRequestEntries(store.state, existingRequest);
           store.state.submissions.push(summaryFromRequest(existingRequest));
           await store.save();
         }
@@ -501,7 +490,7 @@ export class ReviewCommentService
       store.state.submissions.push(summaryFromRequest(request));
       await store.save();
       try {
-        await this.writeSubmissionRequest(projectPath, request);
+        await writeSubmissionRequest(this.storagePolicy, projectPath, request);
       } catch (error) {
         store.state.submissions = store.state.submissions.filter(
           (item) => item.id !== input.submissionId,
@@ -543,7 +532,8 @@ export class ReviewCommentService
         if (changed) await store.save();
         return cloneSubmission(summary);
       }
-      const request = await this.readSubmissionRequest(
+      const request = await readSubmissionRequest(
+        this.storagePolicy,
         projectPath,
         input.submissionId,
       );
@@ -630,10 +620,12 @@ export class ReviewCommentService
           (submission.responseTurnsObserved ?? 0) + 1;
         results.push({
           submissionId: submission.id,
-          status: await this.ingestSubmissionResponse(
+          status: await ingestSubmissionResponse(
+            this.storagePolicy,
             projectPath,
             store.state,
             submission,
+            this.now,
           ),
         });
       }
@@ -652,10 +644,12 @@ export class ReviewCommentService
         (item) => item.id === submissionId,
       );
       if (!submission) return null;
-      const status = await this.ingestSubmissionResponse(
+      const status = await ingestSubmissionResponse(
+        this.storagePolicy,
         projectPath,
         store.state,
         submission,
+        this.now,
       );
       if (status === "ingested") await store.save();
       return status;
@@ -736,10 +730,9 @@ export class ReviewCommentService
   }
 
   submissionDirectoryFor(projectPath: string, submissionId: string): string {
-    validateSubmissionId(submissionId);
-    return this.storagePolicy.writePath(
+    return submissionDirectoryFor(
+      this.storagePolicy,
       projectPath,
-      SOURCE_REVIEW_DIR,
       submissionId,
     );
   }
@@ -749,7 +742,8 @@ export class ReviewCommentService
     submissionId: string,
   ): Promise<string> {
     return this.withStorageOperation(async () => {
-      const request = await this.readSubmissionRequestRecord(
+      const request = await readSubmissionRequestRecord(
+        this.storagePolicy,
         projectPath,
         submissionId,
       );
@@ -760,10 +754,7 @@ export class ReviewCommentService
   }
 
   requestPathFor(projectPath: string, submissionId: string): string {
-    return path.join(
-      this.submissionDirectoryFor(projectPath, submissionId),
-      REQUEST_FILENAME,
-    );
+    return requestPathFor(this.storagePolicy, projectPath, submissionId);
   }
 
   responsePathFor(projectPath: string, submissionId: string): string {
@@ -787,236 +778,6 @@ export class ReviewCommentService
     return anchor.projection && this.captureWriter
       ? this.captureWriter.capture(projectPath, anchor.projection)
       : { status: "legacy-missing" };
-  }
-
-  private async ingestSubmissionResponse(
-    projectPath: string,
-    state: ReviewStoreFile,
-    submission: ReviewSubmissionSummary,
-  ): Promise<ReviewResponseReadStatus> {
-    let requestRecord: LoadedSubmissionRequest | null;
-    try {
-      requestRecord = await this.readSubmissionRequestRecord(
-        projectPath,
-        submission.id,
-      );
-    } catch {
-      return "invalid";
-    }
-    if (!requestRecord) return "invalid";
-
-    let bytes: Buffer;
-    try {
-      const bounded = await readFileBounded(
-        path.join(path.dirname(requestRecord.sourcePath), RESPONSE_FILENAME),
-        MAX_REVIEW_RESPONSE_FILE_BYTES,
-      );
-      if (!bounded) return "invalid";
-      bytes = bounded;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT"
-        ? "missing"
-        : "invalid";
-    }
-
-    let response: ReviewSubmissionResponse | null;
-    try {
-      response = parseReviewSubmissionResponse(
-        JSON.parse(bytes.toString("utf-8")),
-      );
-    } catch {
-      return "invalid";
-    }
-    if (!response || response.submissionId !== submission.id) return "invalid";
-    const request = requestRecord.request;
-    const expected = new Set(request.entries.map(entryRefKey));
-    if (expected.size !== request.entries.length) return "invalid";
-    const actual = new Set(response.outcomes.map(entryRefKey));
-    if (
-      response.outcomes.length !== expected.size ||
-      actual.size !== expected.size ||
-      [...actual].some((key) => !expected.has(key))
-    ) {
-      return "invalid";
-    }
-
-    const resolved = response.outcomes.map((outcome) => ({
-      outcome,
-      found: findEntry(state, outcome),
-    }));
-    if (resolved.some((item) => !item.found)) return "invalid";
-
-    const responseHash = createHash("sha256").update(bytes).digest("hex");
-    if (responseHash === submission.lastResponseHash) return "unchanged";
-    const observedAt = this.now();
-    for (const { outcome, found } of resolved) {
-      if (!found) continue;
-      const previous = found.site.outcomes
-        .filter((item) => item.entryId === outcome.entryId)
-        .at(-1);
-      if (
-        previous?.disposition === outcome.disposition &&
-        previous.text === outcome.text
-      ) {
-        continue;
-      }
-      found.site.outcomes.push({
-        submissionId: submission.id,
-        entryId: outcome.entryId,
-        disposition: outcome.disposition,
-        text: outcome.text,
-        observedAt,
-        responseHash,
-        ...(submission.targetSessionId
-          ? { sessionId: submission.targetSessionId }
-          : {}),
-      });
-    }
-    submission.lastResponseHash = responseHash;
-    submission.responseRevision += 1;
-    return "ingested";
-  }
-
-  private reserveRequestEntries(
-    state: ReviewStoreFile,
-    request: ReviewSubmissionRequest,
-  ): void {
-    const draftKeys = new Set(state.drafts.map(entryRefKey));
-    for (const entry of request.entries) {
-      if (!draftKeys.has(entryRefKey(entry))) {
-        throw new HttpError(409, "Submission entries are no longer pending");
-      }
-    }
-  }
-
-  private async readSubmissionRequest(
-    projectPath: string,
-    submissionId: string,
-  ): Promise<ReviewSubmissionRequest | null> {
-    return (
-      (await this.readSubmissionRequestRecord(projectPath, submissionId))
-        ?.request ?? null
-    );
-  }
-
-  private async readSubmissionRequestRecord(
-    projectPath: string,
-    submissionId: string,
-  ): Promise<LoadedSubmissionRequest | null> {
-    const records: LoadedSubmissionRequest[] = [];
-    for (const sourcePath of this.storagePolicy.readPaths(
-      projectPath,
-      SOURCE_REVIEW_DIR,
-      submissionId,
-      REQUEST_FILENAME,
-    )) {
-      let bytes: Buffer;
-      try {
-        bytes = await fs.readFile(sourcePath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-        throw error;
-      }
-      let value: unknown;
-      try {
-        value = JSON.parse(bytes.toString("utf-8"));
-      } catch {
-        throw new InvalidSubmissionRequestError();
-      }
-      const request = parseReviewSubmissionRequest(value);
-      if (!request || request.submissionId !== submissionId) {
-        throw new InvalidSubmissionRequestError();
-      }
-      records.push({ request, sourcePath, bytes });
-    }
-    const selected = records[0];
-    if (!selected) return null;
-    if (records.some((record) => !record.bytes.equals(selected.bytes))) {
-      throw new InvalidSubmissionRequestError();
-    }
-    return selected;
-  }
-
-  private async hasSubmissionRequest(
-    projectPath: string,
-    submissionId: string,
-  ): Promise<boolean> {
-    for (const requestPath of this.storagePolicy.readPaths(
-      projectPath,
-      SOURCE_REVIEW_DIR,
-      submissionId,
-      REQUEST_FILENAME,
-    )) {
-      try {
-        await fs.access(requestPath);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-    }
-    return false;
-  }
-
-  private async writeSubmissionRequest(
-    projectPath: string,
-    request: ReviewSubmissionRequest,
-  ): Promise<void> {
-    await this.storagePolicy.ensureWriteDirectory(projectPath);
-    const directory = this.submissionDirectoryFor(
-      projectPath,
-      request.submissionId,
-    );
-    await fs.mkdir(directory, { recursive: true });
-    const requestPath = this.requestPathFor(projectPath, request.submissionId);
-    const temporaryPath = `${requestPath}.${randomUUID()}.tmp`;
-    const file = await fs.open(temporaryPath, "wx");
-    try {
-      await file.writeFile(`${JSON.stringify(request, null, 2)}\n`, "utf-8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    let publicationError: unknown;
-    try {
-      await fs.link(temporaryPath, requestPath);
-    } catch (error) {
-      publicationError = error;
-    }
-    let cleanupError: unknown;
-    try {
-      await fs.unlink(temporaryPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        cleanupError = error;
-      }
-    }
-    if (publicationError && cleanupError) {
-      throw new AggregateError(
-        [publicationError, cleanupError],
-        "Failed to publish and clean up submission request manifest",
-      );
-    }
-    if (publicationError) throw publicationError;
-    if (cleanupError) throw cleanupError;
-    await syncDirectory(directory);
-  }
-
-  private async removeSubmissionRequest(
-    projectPath: string,
-    submissionId: string,
-  ): Promise<void> {
-    for (const requestPath of this.storagePolicy.readPaths(
-      projectPath,
-      SOURCE_REVIEW_DIR,
-      submissionId,
-      REQUEST_FILENAME,
-    )) {
-      try {
-        await fs.unlink(requestPath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-    }
   }
 
   private async getStore(
@@ -1320,7 +1081,13 @@ export class ReviewCommentService
         recovered.push(submission);
         continue;
       }
-      if (await this.hasSubmissionRequest(projectPath, submission.id)) {
+      if (
+        await hasSubmissionRequest(
+          this.storagePolicy,
+          projectPath,
+          submission.id,
+        )
+      ) {
         recovered.push(submission);
       } else {
         needsSave = true;
@@ -1362,107 +1129,4 @@ export class ReviewCommentService
     store.hasPersistedState = false;
     store.loaded = true;
   }
-}
-
-async function readFileBounded(
-  filePath: string,
-  maxBytes: number,
-): Promise<Buffer | null> {
-  const handle = await fs.open(filePath, "r");
-  try {
-    const stats = await handle.stat();
-    if (stats.size > maxBytes) return null;
-    const bytes = Buffer.alloc(stats.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const result = await handle.read(
-        bytes,
-        offset,
-        bytes.length - offset,
-        offset,
-      );
-      if (result.bytesRead === 0) break;
-      offset += result.bytesRead;
-    }
-    return bytes.subarray(0, offset);
-  } finally {
-    await handle.close();
-  }
-}
-
-function validateSubmissionId(submissionId: string): void {
-  if (
-    submissionId.length === 0 ||
-    submissionId.length > 128 ||
-    !/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(submissionId)
-  ) {
-    throw new HttpError(400, "Invalid review submission id");
-  }
-}
-
-function validateSubmissionInput(input: PrepareReviewSubmissionInput): void {
-  validateSubmissionId(input.submissionId);
-  if (
-    input.name !== undefined &&
-    (input.name.trim().length === 0 ||
-      input.name.length > MAX_REVIEW_SUBMISSION_NAME_LENGTH)
-  ) {
-    throw new HttpError(400, "Invalid review submission name");
-  }
-}
-
-function summaryFromRequest(
-  request: ReviewSubmissionRequest,
-): ReviewSubmissionSummary {
-  return {
-    id: request.submissionId,
-    submittedAt: request.submittedAt,
-    requestedTarget: request.requestedTarget,
-    entryRefs: request.entries.map(({ siteId, entryId }) => ({
-      siteId,
-      entryId,
-    })),
-    status: "prepared",
-    responseRevision: 0,
-    acknowledgedRevision: 0,
-    ...(request.name ? { name: request.name } : {}),
-  };
-}
-
-function assertSameSubmissionRequest(
-  request: ReviewSubmissionRequest,
-  input: PrepareReviewSubmissionInput,
-): void {
-  const frozenIds = new Set(request.entries.map((entry) => entry.entryId));
-  if (
-    request.requestedTarget !== input.requestedTarget ||
-    (request.name ?? "") !== (input.name ?? "") ||
-    new Set(input.commentIds).size !== request.entries.length ||
-    input.commentIds.some((id) => !frozenIds.has(id))
-  ) {
-    throw new HttpError(
-      409,
-      "Submission id is already bound to another request",
-    );
-  }
-}
-
-function cloneRelocation(
-  relocation: ReviewSubmissionRelocation,
-): ReviewSubmissionRelocation {
-  return { ...relocation };
-}
-
-function cloneSubmissionRequest(
-  request: ReviewSubmissionRequest,
-): ReviewSubmissionRequest {
-  return {
-    ...request,
-    entries: request.entries.map((entry) => ({
-      ...entry,
-      anchor: cloneAnchor(entry.anchor),
-      capture: cloneCapture(entry.capture),
-      relocation: cloneRelocation(entry.relocation),
-    })),
-  };
 }

@@ -1,7 +1,7 @@
 /** Provider-neutral assistant-turn boundary for bounded review responses. */
 
 import type { ReviewCommentService } from "./ReviewCommentService.js";
-import type { ReviewResponseReadStatus } from "./ReviewCommentService.js";
+import type { ReviewResponseReadStatus } from "./reviewResponseIngestion.js";
 
 export interface ReviewResponseProcess {
   id: string;
