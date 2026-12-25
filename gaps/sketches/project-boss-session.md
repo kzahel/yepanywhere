@@ -55,13 +55,42 @@ In proposed order:
    session, so starting task-first stays normal. See
    [how the boss learns who has joined](#how-the-boss-learns-who-has-joined).
 6. **Finding the boss.** The project's name or a pinned row opens it. A `boss`
-   session label could mark it, keeping the rule that the server has no boss
-   role.
+   session label could mark it until YA records the boss itself
+   ([becoming the boss](#becoming-the-boss)).
 7. **A direct line.** Address a worker from the boss's composer (`@worker …`),
    skipping the boss's turn and leaving it a note.
 
 Workers that edit in parallel need
 [a worktree target at creation](../v0-create-session-worktree-target.md).
+
+## Becoming the boss
+
+The user never has to run a skill first. **YA sends the boss instructions as
+part of the UI action**, so no session receives joining notes it has no
+instructions for:
+
+- **Start a boss session** on the project opens a new session whose first
+  message is the [boot text](#boot-text) plus the current roster.
+- **Make this the boss** on an existing session sends the same message as its
+  next turn. It shows in the transcript as a YA action, not as typed text.
+- **Add to boss** appears only when the project has a boss. Without one, the
+  action offers to start one and then adds the session.
+- **Stop being the boss** sends one line ending the role and stops reports.
+
+YA sends the text itself, not a skill name: installed skills and their spelling
+(`/boss`, `$boss`) differ by harness, and a missing skill would fail silently.
+Typed `/boss` can be a
+[YA-emulated command](../../topics/emulated-slash-commands.md) with the same
+text, giving way to a native command of that name. The user can edit the text in
+settings.
+
+After a compaction YA can send the text and roster again. The optional
+[instruction restoration](../../topics/agent-context-injection.md#optional-instruction-restoration)
+is a precedent for the timing, but it covers files the session read, not this.
+
+This needs YA to record which session is the project's boss. Boss mode says the
+server has no boss flag or state machine; a recorded relation that only selects
+messages is a narrow exception to settle there first.
 
 ## How the boss learns who has joined
 
@@ -73,7 +102,9 @@ depends on it remembering an announcement.
 - **The user adds a session:** YA records the relation, separate from
   `created_session` because the boss did not start it, and queues one short note
   to the boss: session id, title, provider, state, and its last status line. The
-  note points to the session; the boss runs `ya-v0 read` if it needs more. It
+  note points to the session, says in a few words what joining means, so it
+  makes sense even if the boot text was lost, and the boss runs `ya-v0 read` if
+  it needs more. It
   does not wake the boss by default. It arrives with the user's next message or
   the next batch of reports.
 - **The user removes one:** same path, and its reports stop.
@@ -94,8 +125,9 @@ it and lists it in its brief, but gets no reports unless it follows the session.
 
 ## Boot text
 
-Only the boss needs it, so it is a skill (`/boss`) run in a new session, not
-boot text every session pays for. Draft:
+Only the boss needs it, so it is sent to that session alone, not put in boot
+text every session pays for. Until YA sends it, a `/boss` skill carries it.
+Draft:
 
 ```markdown
 You are this project's boss session: the user brings all its work to you.
