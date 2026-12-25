@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "../components/ui/ConfirmDialog";
-import { useI18n } from "../i18n";
+import { type MessageKey, type TranslationFn, useI18n } from "../i18n";
 
 export type InboxBulkAction = "read" | "unread" | "star" | "unstar" | "archive";
 
@@ -48,6 +48,93 @@ function formatErrorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+interface InboxRowWrites<T> {
+  setUnread: (item: T, unread: boolean) => Promise<void>;
+  updateMetadata: (
+    item: T,
+    updates: { starred?: boolean; archived?: boolean },
+  ) => Promise<void>;
+}
+
+/** Write one action to one row, or take that write back. */
+function writeInboxAction<T>(
+  action: InboxBulkAction,
+  item: T,
+  { setUnread, updateMetadata }: InboxRowWrites<T>,
+  undo = false,
+): Promise<void> {
+  switch (action) {
+    case "read":
+      return setUnread(item, undo);
+    case "unread":
+      return setUnread(item, !undo);
+    case "star":
+      return updateMetadata(item, { starred: !undo });
+    case "unstar":
+      return updateMetadata(item, { starred: undo });
+    case "archive":
+      return updateMetadata(item, { archived: !undo });
+  }
+}
+
+/** The selected rows an action would change. */
+function inboxActionTargets<T extends SelectableInboxRow>(
+  action: InboxBulkAction,
+  items: readonly T[],
+): readonly T[] {
+  switch (action) {
+    case "read":
+      return items.filter((item) => item.hasUnread);
+    case "unread":
+      return items.filter((item) => !item.hasUnread);
+    case "star":
+      return items.filter((item) => !item.isStarred);
+    case "unstar":
+      return items.filter((item) => item.isStarred);
+    case "archive":
+      return items;
+  }
+}
+
+const ACTION_DONE_MESSAGES: Record<
+  InboxBulkAction,
+  { one: MessageKey; many: MessageKey }
+> = {
+  read: { one: "inboxBulkMarkedReadOne", many: "inboxBulkMarkedReadMany" },
+  unread: {
+    one: "inboxBulkMarkedUnreadOne",
+    many: "inboxBulkMarkedUnreadMany",
+  },
+  star: { one: "inboxBulkStarredOne", many: "inboxBulkStarredMany" },
+  unstar: { one: "inboxBulkUnstarredOne", many: "inboxBulkUnstarredMany" },
+  archive: { one: "inboxBulkArchivedOne", many: "inboxBulkArchivedMany" },
+};
+
+function actionDoneMessage(
+  action: InboxBulkAction,
+  count: number,
+  t: TranslationFn,
+): string {
+  const { one, many } = ACTION_DONE_MESSAGES[action];
+  return count === 1 ? t(one) : t(many, { count });
+}
+
+/** Ask before archiving rows whose live process that stops. */
+function confirmActiveArchive(
+  activeCount: number,
+  t: TranslationFn,
+): Promise<boolean> {
+  return confirmDialog({
+    title: t("inboxBulkArchiveActiveTitle"),
+    message:
+      activeCount === 1
+        ? t("inboxBulkArchiveActiveMessageOne")
+        : t("inboxBulkArchiveActiveMessageMany", { count: activeCount }),
+    confirmLabel: t("inboxBulkArchiveActiveConfirm"),
+    tone: "danger",
+  });
+}
+
 /**
  * Shared Inbox multi-select state and bulk-action orchestration for both
  * single-host Inbox and merged Multi-Host Inbox.
@@ -59,13 +146,8 @@ export function useInboxSelection<T extends SelectableInboxRow>({
   onAfterMutate,
 }: {
   orderedItems: readonly T[];
-  setUnread: (item: T, unread: boolean) => Promise<void>;
-  updateMetadata: (
-    item: T,
-    updates: { starred?: boolean; archived?: boolean },
-  ) => Promise<void>;
   onAfterMutate?: () => Promise<void>;
-}) {
+} & InboxRowWrites<T>) {
   const { t } = useI18n();
   const [selectionMode, setSelectionMode] = useState(false);
   const [rawSelectedKeys, setRawSelectedKeys] = useState<Set<string>>(
@@ -223,100 +305,33 @@ export function useInboxSelection<T extends SelectableInboxRow>({
     async (action: InboxBulkAction) => {
       if (pending || selectedItems.length === 0) return;
 
-      let targets = selectedItems;
-      if (action === "read") {
-        targets = selectedItems.filter((item) => item.hasUnread);
-      } else if (action === "unread") {
-        targets = selectedItems.filter((item) => !item.hasUnread);
-      } else if (action === "star") {
-        targets = selectedItems.filter((item) => !item.isStarred);
-      } else if (action === "unstar") {
-        targets = selectedItems.filter((item) => item.isStarred);
-      }
+      const targets = inboxActionTargets(action, selectedItems);
       if (targets.length === 0) return;
 
-      if (action === "archive") {
-        const activeCount = targets.filter((item) => item.isActive).length;
-        if (activeCount > 0) {
-          const confirmed = await confirmDialog({
-            title: t("inboxBulkArchiveActiveTitle"),
-            message:
-              activeCount === 1
-                ? t("inboxBulkArchiveActiveMessageOne")
-                : t("inboxBulkArchiveActiveMessageMany", {
-                    count: activeCount,
-                  }),
-            confirmLabel: t("inboxBulkArchiveActiveConfirm"),
-            tone: "danger",
-          });
-          if (!confirmed) return;
-        }
-      }
+      const activeCount =
+        action === "archive"
+          ? targets.filter((item) => item.isActive).length
+          : 0;
+      if (activeCount > 0 && !(await confirmActiveArchive(activeCount, t)))
+        return;
 
+      const writes = { setUnread, updateMetadata };
       setPending(true);
       setActionError(null);
       try {
         const { succeeded, failed } = await runInBatchesSettled(
           targets,
-          (item) => {
-            switch (action) {
-              case "read":
-                return setUnread(item, false);
-              case "unread":
-                return setUnread(item, true);
-              case "star":
-                return updateMetadata(item, { starred: true });
-              case "unstar":
-                return updateMetadata(item, { starred: false });
-              case "archive":
-                return updateMetadata(item, { archived: true });
-            }
-          },
+          (item) => writeInboxAction(action, item, writes),
         );
 
         if (succeeded.length > 0) {
-          const count = succeeded.length;
-          const message =
-            action === "read"
-              ? count === 1
-                ? t("inboxBulkMarkedReadOne")
-                : t("inboxBulkMarkedReadMany", { count })
-              : action === "unread"
-                ? count === 1
-                  ? t("inboxBulkMarkedUnreadOne")
-                  : t("inboxBulkMarkedUnreadMany", { count })
-                : action === "star"
-                  ? count === 1
-                    ? t("inboxBulkStarredOne")
-                    : t("inboxBulkStarredMany", { count })
-                  : action === "unstar"
-                    ? count === 1
-                      ? t("inboxBulkUnstarredOne")
-                      : t("inboxBulkUnstarredMany", { count })
-                    : count === 1
-                      ? t("inboxBulkArchivedOne")
-                      : t("inboxBulkArchivedMany", { count });
-
           const undoTargets = [...succeeded];
           setUndoState({
-            message,
+            message: actionDoneMessage(action, succeeded.length, t),
             undo: async () => {
               const undoResult = await runInBatchesSettled(
                 undoTargets,
-                (item) => {
-                  switch (action) {
-                    case "read":
-                      return setUnread(item, true);
-                    case "unread":
-                      return setUnread(item, false);
-                    case "star":
-                      return updateMetadata(item, { starred: false });
-                    case "unstar":
-                      return updateMetadata(item, { starred: true });
-                    case "archive":
-                      return updateMetadata(item, { archived: false });
-                  }
-                },
+                (item) => writeInboxAction(action, item, writes, true),
               );
               try {
                 await onAfterMutate?.();

@@ -246,6 +246,124 @@ export function readProviderChildRouteFromPathname(
   }
 }
 
+/** Every listed session by id, and the ids that never leave their section. */
+function indexSidebarSessions<T extends SidebarNestableSession>(
+  sections: SidebarSessionSections<T>,
+): { sessionsById: Map<string, T>; fixedIds: Set<string> } {
+  const sessionsById = new Map<string, T>();
+  const fixedIds = new Set<string>();
+  const register = (list: readonly T[], isFixedList = false) => {
+    for (const session of list) {
+      if (!sessionsById.has(session.id)) {
+        sessionsById.set(session.id, session);
+      }
+      if (isFixedList || session.isStarred) {
+        fixedIds.add(session.id);
+      }
+    }
+  };
+
+  register(sections.starred, true);
+  for (const [key, list] of Object.entries(sections.groupSessionLists)) {
+    register(
+      list,
+      key === BOSS_SECTION_KEY || key.startsWith(BOSS_MEMBERS_PREFIX),
+    );
+  }
+  register(sections.recent);
+  register(sections.older);
+  return { sessionsById, fixedIds };
+}
+
+type VisibleCreator = (id: string) => string | undefined;
+/** `null` = confirmed top-level; `string` = top-level ancestor to nest under. */
+type ResolvedParents = Map<string, string | null>;
+
+/**
+ * Pin every member of a creator cycle to the top level. Starred stops are
+ * ignored, so a starred node in a cycle never lets another member of that
+ * cycle nest beneath it.
+ */
+function pinCreatorCycles(
+  ids: Iterable<string>,
+  visibleCreator: VisibleCreator,
+  resolvedParent: ResolvedParents,
+): void {
+  const done = new Set<string>();
+  for (const startId of ids) {
+    const path: string[] = [];
+    const pathIndex = new Map<string, number>();
+    let node: string | undefined = startId;
+    while (node !== undefined && !done.has(node)) {
+      const cycleStart = pathIndex.get(node);
+      if (cycleStart !== undefined) {
+        for (const member of path.slice(cycleStart)) {
+          resolvedParent.set(member, null);
+        }
+        break;
+      }
+      pathIndex.set(node, path.length);
+      path.push(node);
+      const next = visibleCreator(node);
+      node = next !== node ? next : undefined;
+    }
+    for (const visited of path) done.add(visited);
+  }
+}
+
+/**
+ * Flatten one session's creator chain onto its nearest top-level ancestor.
+ * The chain ends because `pinCreatorCycles` already resolved every cycle.
+ */
+function resolveCreatorChain(
+  startId: string,
+  fixedIds: ReadonlySet<string>,
+  visibleCreator: VisibleCreator,
+  resolvedParent: ResolvedParents,
+): void {
+  const path: string[] = [];
+  let current = startId;
+  while (!resolvedParent.has(current)) {
+    const creatorId = visibleCreator(current);
+    if (fixedIds.has(current) || !creatorId || creatorId === current) {
+      resolvedParent.set(current, null);
+      break;
+    }
+    path.push(current);
+    current = creatorId;
+  }
+  const root = resolvedParent.get(current) ?? current;
+  for (const id of path) resolvedParent.set(id, root);
+}
+
+/** The resolved children under each parent, active-first. */
+function groupCreatedChildren<T extends SidebarNestableSession>(
+  resolvedParent: ResolvedParents,
+  sessionsById: ReadonlyMap<string, T>,
+): {
+  createdChildrenByParentId: Map<string, T[]>;
+  parentIdByChildId: Map<string, string>;
+} {
+  const createdChildrenByParentId = new Map<string, T[]>();
+  const parentIdByChildId = new Map<string, string>();
+  for (const [sessionId, parentId] of resolvedParent) {
+    if (parentId === null) continue;
+    const child = sessionsById.get(sessionId);
+    if (!child) continue;
+    parentIdByChildId.set(sessionId, parentId);
+    const siblings = createdChildrenByParentId.get(parentId);
+    if (siblings) {
+      siblings.push(child);
+    } else {
+      createdChildrenByParentId.set(parentId, [child]);
+    }
+  }
+  for (const siblings of createdChildrenByParentId.values()) {
+    siblings.sort(compareNestedCreatedSessions);
+  }
+  return { createdChildrenByParentId, parentIdByChildId };
+}
+
 /**
  * Nest v0 `created_session` children one level under their visible creator
  * across sidebar sections.
@@ -277,138 +395,26 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
     };
   }
 
-  const sessionsById = new Map<string, T>();
-  const fixedIds = new Set<string>();
-  const register = (list: readonly T[], isFixedList = false) => {
-    for (const session of list) {
-      if (!sessionsById.has(session.id)) {
-        sessionsById.set(session.id, session);
-      }
-      if (isFixedList || session.isStarred) {
-        fixedIds.add(session.id);
-      }
-    }
-  };
-
-  register(sections.starred, true);
-  for (const [key, list] of Object.entries(sections.groupSessionLists)) {
-    register(
-      list,
-      key === BOSS_SECTION_KEY || key.startsWith(BOSS_MEMBERS_PREFIX),
-    );
-  }
-  register(sections.recent);
-  register(sections.older);
-
+  const { sessionsById, fixedIds } = indexSidebarSessions(sections);
   const bossIds = new Set(
     sections.groupSessionLists[BOSS_SECTION_KEY]?.map(({ id }) => id),
   );
-  const visibleCreator = (id: string): string | undefined => {
+  const visibleCreator: VisibleCreator = (id) => {
     const creator = sessionsById.get(id)?.createdBySessionId;
     return creator && !bossIds.has(creator) && sessionsById.has(creator)
       ? creator
       : undefined;
   };
 
-  // `null` = confirmed top-level; `string` = top-level ancestor id to nest under.
-  const resolvedParent = new Map<string, string | null>();
-
-  // Detect raw creator cycles first (ignoring starred stops) so a starred node
-  // in a cycle never lets another member of that cycle nest beneath it.
-  const cycleVisitState = new Map<string, "visiting" | "done">();
-  for (const startId of sessionsById.keys()) {
-    if (cycleVisitState.has(startId)) continue;
-    const rawPath: string[] = [];
-    const rawIndex = new Map<string, number>();
-    let node: string | undefined = startId;
-    while (node !== undefined) {
-      if (cycleVisitState.get(node) === "done") break;
-      const hit = rawIndex.get(node);
-      if (hit !== undefined) {
-        for (let i = hit; i < rawPath.length; i += 1) {
-          const cycleNode = rawPath[i];
-          if (cycleNode !== undefined) resolvedParent.set(cycleNode, null);
-        }
-        break;
-      }
-      rawIndex.set(node, rawPath.length);
-      rawPath.push(node);
-      cycleVisitState.set(node, "visiting");
-      const next = visibleCreator(node);
-      node = next !== node ? next : undefined;
-    }
-    for (const visited of rawPath) {
-      cycleVisitState.set(visited, "done");
-    }
-  }
-
+  const resolvedParent: ResolvedParents = new Map();
+  pinCreatorCycles(sessionsById.keys(), visibleCreator, resolvedParent);
   for (const sessionId of sessionsById.keys()) {
-    if (resolvedParent.has(sessionId)) continue;
-
-    const path: string[] = [];
-    const visitingIndex = new Map<string, number>();
-    let current: string | undefined = sessionId;
-
-    while (current !== undefined) {
-      if (resolvedParent.has(current)) {
-        const existing = resolvedParent.get(current) ?? null;
-        const root = existing === null ? current : existing;
-        for (const nodeId of path) {
-          resolvedParent.set(nodeId, root);
-        }
-        break;
-      }
-
-      const cycleStart = visitingIndex.get(current);
-      if (cycleStart !== undefined) {
-        for (let i = cycleStart; i < path.length; i += 1) {
-          const cycleNode = path[i];
-          if (cycleNode !== undefined) {
-            resolvedParent.set(cycleNode, null);
-          }
-        }
-        const cycleEntry = path[cycleStart];
-        if (cycleEntry !== undefined) {
-          for (let i = 0; i < cycleStart; i += 1) {
-            const prefixNode = path[i];
-            if (prefixNode !== undefined) {
-              resolvedParent.set(prefixNode, cycleEntry);
-            }
-          }
-        }
-        break;
-      }
-
-      const creatorId = visibleCreator(current);
-      if (fixedIds.has(current) || !creatorId || creatorId === current) {
-        resolvedParent.set(current, null);
-        for (const nodeId of path) {
-          resolvedParent.set(nodeId, current);
-        }
-        break;
-      }
-
-      visitingIndex.set(current, path.length);
-      path.push(current);
-      current = creatorId;
-    }
+    resolveCreatorChain(sessionId, fixedIds, visibleCreator, resolvedParent);
   }
-
-  const createdChildrenByParentId = new Map<string, T[]>();
-  const parentIdByChildId = new Map<string, string>();
-
-  for (const [sessionId, parentId] of resolvedParent) {
-    if (parentId === null) continue;
-    const child = sessionsById.get(sessionId);
-    if (!child) continue;
-    parentIdByChildId.set(sessionId, parentId);
-    const siblings = createdChildrenByParentId.get(parentId);
-    if (siblings) {
-      siblings.push(child);
-    } else {
-      createdChildrenByParentId.set(parentId, [child]);
-    }
-  }
+  const { createdChildrenByParentId, parentIdByChildId } = groupCreatedChildren(
+    resolvedParent,
+    sessionsById,
+  );
 
   if (parentIdByChildId.size === 0) {
     return {
@@ -416,10 +422,6 @@ export function nestCreatedSidebarSessions<T extends SidebarNestableSession>(
       createdChildrenByParentId: EMPTY_CHILDREN_MAP,
       parentIdByChildId: EMPTY_PARENT_MAP,
     };
-  }
-
-  for (const siblings of createdChildrenByParentId.values()) {
-    siblings.sort(compareNestedCreatedSessions);
   }
 
   const keepTopLevel = (list: readonly T[]) =>

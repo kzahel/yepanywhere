@@ -3,11 +3,55 @@ import {
   isSessionCreationPending,
   type SessionCreationStatus,
 } from "@yep-anywhere/shared";
-import { useI18n } from "../i18n";
+import { type MessageKey, useI18n } from "../i18n";
 import type { SourceTransportStatus } from "../lib/transport/types";
 import styles from "./SessionCreationNotice.module.css";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
+
+/** Failures with their own explanation; any other shows the generic one. */
+const FAILURE_LABELS: Partial<
+  Record<NonNullable<SessionCreationStatus["failure"]>, MessageKey>
+> = {
+  "claude-executable-unavailable": "sessionCreationClaudeExecutableUnavailable",
+  "router-login-required": "sessionCreationRouterLoginRequired",
+  "router-refused": "sessionCreationRouterRefused",
+  "router-credits-required": "sessionCreationRouterCreditsRequired",
+  "provider-host-outdated": "sessionCreationProviderHostOutdated",
+};
+
+function creationLabel(creation: SessionCreationStatus): MessageKey {
+  const preparing = creation.initialInputExpected === false;
+  switch (creation.state) {
+    case "failed":
+      return (
+        (creation.failure && FAILURE_LABELS[creation.failure]) ??
+        (preparing ? "sessionPreparationFailed" : "sessionCreationFailed")
+      );
+    case "uncertain":
+      return preparing
+        ? "sessionPreparationUncertain"
+        : "sessionCreationUncertain";
+    case "queued":
+      return "sessionCreationQueued";
+    default:
+      return "sessionCreationStarting";
+  }
+}
+
+function creationTone(state: SessionCreationStatus["state"]) {
+  if (state === "failed") return "error";
+  return state === "uncertain" ? "warning" : "info";
+}
+
+/** The provider's own words, for failures whose label does not cover them. */
+function creationFailureDetail(creation: SessionCreationStatus) {
+  if (creation.state !== "failed") return undefined;
+  return creation.failure?.startsWith("router-") ||
+    creation.failure === "startup-unavailable"
+    ? creation.failureDetail
+    : undefined;
+}
 
 export function SessionCreationNotice({
   creation,
@@ -114,36 +158,11 @@ export function SessionCreationNotice({
   }, [active, pending, paused, transportStatus, attemptId]);
   if (!creation || paused || !pending || (active && !checksExhausted))
     return null;
-  const state = creation.state;
-  const label =
-    state === "failed" && creation.failure === "claude-executable-unavailable"
-      ? "sessionCreationClaudeExecutableUnavailable"
-      : state === "failed" && creation.failure === "router-login-required"
-        ? "sessionCreationRouterLoginRequired"
-        : state === "failed" && creation.failure === "router-refused"
-          ? "sessionCreationRouterRefused"
-          : state === "failed" && creation.failure === "router-credits-required"
-            ? "sessionCreationRouterCreditsRequired"
-            : state === "failed" &&
-                creation.failure === "provider-host-outdated"
-              ? "sessionCreationProviderHostOutdated"
-              : state === "failed"
-                ? creation.initialInputExpected === false
-                  ? "sessionPreparationFailed"
-                  : "sessionCreationFailed"
-                : state === "uncertain"
-                  ? creation.initialInputExpected === false
-                    ? "sessionPreparationUncertain"
-                    : "sessionCreationUncertain"
-                  : state === "queued"
-                    ? "sessionCreationQueued"
-                    : "sessionCreationStarting";
-  const tone =
-    state === "failed" ? "error" : state === "uncertain" ? "warning" : "info";
+  const failureDetail = creationFailureDetail(creation);
   return (
     <section className={styles.notice} aria-label={t("sessionCreationLabel")}>
       <Banner
-        tone={tone}
+        tone={creationTone(creation.state)}
         role="none"
         actions={
           <>
@@ -180,14 +199,11 @@ export function SessionCreationNotice({
           </>
         }
       >
-        <p role="status">{t(label)}</p>
+        <p role="status">{t(creationLabel(creation))}</p>
         {checkedAttempt === attemptId && (
           <p role="status">{t("sessionCreationStillUnconfirmed")}</p>
         )}
-        {state === "failed" &&
-          (creation.failure?.startsWith("router-") ||
-            creation.failure === "startup-unavailable") &&
-          creation.failureDetail && <p>{creation.failureDetail}</p>}
+        {failureDetail && <p>{failureDetail}</p>}
         {prompt && (
           <pre role="region" aria-label={t("sessionCreationSavedPrompt")}>
             {prompt}

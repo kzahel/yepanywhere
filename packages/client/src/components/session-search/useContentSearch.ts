@@ -21,11 +21,101 @@ import {
   scanDone,
   scanHasCompletePass,
   scanLimited,
+  type SessionScan,
 } from "./ContentSearchScan";
 
 const EMPTY_MATCHES = new Map<string, SessionContentMatch[]>();
 const EMPTY_PARTIAL = new Map<string, string>();
 const EMPTY_DIAGNOSTICS = new Map<string, SessionContentDiagnostic[]>();
+
+interface ContentSearchFilter {
+  query: string;
+  roles: readonly SessionContentMatch["role"][];
+  after?: number;
+  before?: number;
+}
+
+/**
+ * One session's rows from every scan that can answer `query`: older needles
+ * fill in, filtered by preview, until the exact scan settles.
+ */
+function projectSessionMatches(
+  id: string,
+  scans: readonly ContentSearchScan[],
+  exact: ContentSearchScan | undefined,
+  { query, roles, after, before }: ContentSearchFilter,
+  needle: string,
+) {
+  const found = new Map<string, SessionContentMatch>();
+  let partial: string | undefined;
+  let diagnostics: SessionScan["diagnostics"] | undefined;
+  for (const scan of scans) {
+    if (!query.startsWith(scan.query)) continue;
+    const entry = scan.entries.get(id);
+    if (!entry) continue;
+    if (scan === exact && scanDone(entry)) {
+      found.clear();
+      partial = undefined;
+      diagnostics = undefined;
+    }
+    for (const hit of entry.matches) {
+      if (
+        roles.includes(hit.role) &&
+        inTimeRange(hit.timestamp, after, before) &&
+        // Full-text refinement is sliced in the scan worker, never in urgent rendering.
+        (scan === exact || hit.preview.toLowerCase().includes(needle))
+      )
+        found.set(hit.id, hit);
+    }
+    if (entry.partial !== undefined) partial = entry.partial;
+    if (entry.diagnostics.length) diagnostics = entry.diagnostics;
+  }
+  return { found, partial, diagnostics };
+}
+
+/** Project the scans' current entries onto the sessions this search wants. */
+function projectContentSearch(
+  scans: readonly ContentSearchScan[],
+  wanted: ReadonlyMap<string, string>,
+  filter: ContentSearchFilter,
+) {
+  const exact = [...scans]
+    .reverse()
+    .find((scan) => scan.query === filter.query);
+  const needle = filter.query.replace(/\s+/g, " ").trim().toLowerCase();
+  const matches = new Map<string, SessionContentMatch[]>();
+  const partial = new Map<string, string>();
+  const diagnostics = new Map<string, SessionContentDiagnostic[]>();
+  const limitedSessions = new Set<string>();
+  let scanned = 0;
+  let acquiring = !exact;
+  for (const [id, version] of wanted) {
+    const complete = exact?.entries.get(id);
+    if (!complete || !scanHasCompletePass(complete)) acquiring = true;
+    if (complete && scanLimited(complete)) limitedSessions.add(id);
+    if (
+      complete &&
+      scanDone(complete) &&
+      (scanLimited(complete) || complete.revision === version)
+    )
+      scanned++;
+    const session = projectSessionMatches(id, scans, exact, filter, needle);
+    if (session.partial !== undefined) partial.set(id, session.partial);
+    if (session.diagnostics) diagnostics.set(id, session.diagnostics);
+    if (session.found.size) matches.set(id, [...session.found.values()]);
+  }
+  return {
+    matches,
+    partial,
+    diagnostics,
+    scanned,
+    limited: limitedSessions.size,
+    limitedSessions,
+    running: !exact || scanned < wanted.size,
+    acquiring,
+    error: undefined,
+  };
+}
 
 export function useContentSearch(
   sessions: GlobalSessionItem[],
@@ -196,69 +286,16 @@ export function useContentSearch(
   // reuses these maps, which the result list and every row compare by
   // identity.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `published` is the ref-held scans' publication trigger, not an input the body reads
-  const projection = useMemo(() => {
-    const scans = owner.current.scans;
-    const exact = [...scans].reverse().find((scan) => scan.query === query);
-    const matches = new Map<string, SessionContentMatch[]>();
-    const partial = new Map<string, string>();
-    const diagnostics = new Map<string, SessionContentDiagnostic[]>();
-    const needle = query.replace(/\s+/g, " ").trim().toLowerCase();
-    let scanned = 0;
-    let limited = 0;
-    let acquiring = !exact;
-    const limitedSessions = new Set<string>();
-    for (const [id, version] of wanted) {
-      const complete = exact?.entries.get(id);
-      if (!complete || !scanHasCompletePass(complete)) acquiring = true;
-      if (complete && scanLimited(complete)) {
-        limited++;
-        limitedSessions.add(id);
-      }
-      if (
-        complete &&
-        scanDone(complete) &&
-        (scanLimited(complete) || complete.revision === version)
-      )
-        scanned++;
-      const found = new Map<string, SessionContentMatch>();
-      for (const scan of scans) {
-        if (!query.startsWith(scan.query)) continue;
-        const entry = scan.entries.get(id);
-        if (!entry) continue;
-        const settled = scan === exact && scanDone(entry);
-        if (settled) found.clear();
-        for (const hit of entry.matches) {
-          if (
-            !roles.includes(hit.role) ||
-            !inTimeRange(hit.timestamp, after, before)
-          )
-            continue;
-          // Full-text refinement is sliced in the scan worker, never in urgent rendering.
-          const match =
-            scan === exact || hit.preview.toLowerCase().includes(needle)
-              ? hit
-              : undefined;
-          if (match) found.set(match.id, match);
-        }
-        if (entry.partial !== undefined) partial.set(id, entry.partial);
-        else if (settled) partial.delete(id);
-        if (entry.diagnostics.length) diagnostics.set(id, entry.diagnostics);
-        else if (settled) diagnostics.delete(id);
-      }
-      if (found.size) matches.set(id, [...found.values()]);
-    }
-    return {
-      matches,
-      partial,
-      diagnostics,
-      scanned,
-      limited,
-      limitedSessions,
-      running: !exact || scanned < wanted.size,
-      acquiring,
-      error: undefined,
-    };
-  }, [published, wanted, query, roles, after, before]);
+  const projection = useMemo(
+    () =>
+      projectContentSearch(owner.current.scans, wanted, {
+        query,
+        roles,
+        after,
+        before,
+      }),
+    [published, wanted, query, roles, after, before],
+  );
 
   if (!active || !roles.length || owner.current.key !== key)
     return {

@@ -149,57 +149,52 @@ interface VoiceInputButtonProps {
   onWaveformActiveChange?: (active: boolean) => void;
 }
 
-/**
- * Microphone button for the selected speech provider. While an enabled speech
- * context is still resolving, it remains visible but disabled so a reserved
- * toolbar slot never turns into an unexplained gap.
- */
-export const VoiceInputButton = forwardRef(function VoiceInputButton(
-  {
-    onTranscript,
-    onInterimTranscript,
-    onListeningStart,
-    onListeningStop,
-    onPendingSpeechChange,
-    onTranscriptionSettled,
-    disabled,
-    className = "",
-    speechMethod: selectedSpeechMethod,
-    getTranscriptionContext,
-    smartTurn,
-    showWaveform = false,
-    inlineWaveform = false,
-    onWaveformActiveChange,
-  }: VoiceInputButtonProps,
-  ref: ForwardedRef<VoiceInputButtonRef>,
+/** What the recognizer's status means for the capture this button controls. */
+function describeSpeechCapture(
+  status: SpeechProviderStatus,
+  isListening: boolean,
 ) {
-  const { t } = useI18n();
-  const {
-    voiceInputEnabled,
+  const isCaptureStarting = status === "starting" || status === "reconnecting";
+  const isCapturing = isListening || status === "listening";
+  const isFinalizing = status === "finalizing";
+  const isProcessing = status === "processing";
+  // Keeps the parent informed for insertion-target and keyboard-cancel
+  // lifecycle. Visual capture/processing status stays with this mic control;
+  // the composer never inserts it into the textarea mirror.
+  let pendingKind: SpeechPendingKind | null = null;
+  if (isCaptureStarting) pendingKind = "starting";
+  else if (isProcessing) pendingKind = "transcribing";
+  else if (isFinalizing) pendingKind = "finalizing";
+  else if (isCapturing) pendingKind = "listening";
+  let phase: "capturing" | "starting" | null = null;
+  if (isCapturing) phase = "capturing";
+  else if (isCaptureStarting) phase = "starting";
+  return {
+    isCaptureStarting,
+    isCapturing,
+    isFinalizing,
+    isProcessing,
+    isActive: isCapturing || isCaptureStarting || isFinalizing,
+    pendingKind,
+    phase,
+  };
+}
+
+/** The speech method this button runs, and what the server can do with it. */
+function useVoiceInputSpeechMethod(
+  selectedSpeechMethod: SpeechMethodId | null | undefined,
+  versionInfo: ReturnType<typeof useVersion>["version"],
+  {
     speechMethod: storedSpeechMethod,
     hasStoredSpeechMethod,
-    speechSmartTurnSettings,
     parakeetSpeechModel,
-    whisperSpeechModel,
-  } = useModelSettings();
-  const { version: versionInfo, loading: versionLoading } = useVersion();
-  const { hasBrowserXaiSttApiKey } = useBrowserXaiSttApiKey();
-  const basePath = useRemoteBasePath();
-  const {
+  }: ReturnType<typeof useModelSettings>,
+  {
     relayTransport,
     relayedServerSpeechAvailable,
-    openRelayedSpeechSocket,
-  } = useSpeechSourceRuntime();
-  const {
-    keepMicWarm,
-    micDeviceId,
-    reducePlayback,
-    unspokenPunctuation,
-    followUpListenMs,
-  } = useSpeechCaptureSettings();
-  const serverVoiceEnabled =
-    !hasServerCapabilityAdvertisement(versionInfo) ||
-    serverHasCapability(versionInfo, VOICE_INPUT_CAPABILITY);
+  }: ReturnType<typeof useSpeechSourceRuntime>,
+) {
+  const { hasBrowserXaiSttApiKey } = useBrowserXaiSttApiKey();
   const speechMethod = useMemo(() => {
     const resolved =
       selectedSpeechMethod !== undefined
@@ -230,21 +225,181 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
     hasBrowserXaiSttApiKey,
     parakeetSpeechModel,
   ]);
-  const serverStreaming =
-    speechMethod !== null &&
-    canSpeechMethodStream({
-      methodId: speechMethod,
-      serverCapabilities: versionInfo?.voiceBackendCapabilities,
-      relayTransport,
-      relayedServerSpeechAvailable,
-    });
+  if (speechMethod === null) {
+    return { speechMethod, serverStreaming: false, supportsSmartTurn: false };
+  }
+  const serverStreaming = canSpeechMethodStream({
+    methodId: speechMethod,
+    serverCapabilities: versionInfo?.voiceBackendCapabilities,
+    relayTransport,
+    relayedServerSpeechAvailable,
+  });
   const supportsSmartTurn =
-    speechMethod !== null &&
     serverStreaming &&
     getSpeechMethodCapabilities(
       speechMethod,
       versionInfo?.voiceBackendCapabilities,
     ).smartTurn === true;
+  return { speechMethod, serverStreaming, supportsSmartTurn };
+}
+
+interface MicButtonProps {
+  capture: ReturnType<typeof describeSpeechCapture>;
+  speechMethod: SpeechMethodId | null;
+  serverStreaming: boolean;
+  speechActivityDetected: boolean;
+  inlineWaveform: boolean;
+  waveformVisible: boolean;
+  className: string;
+  disabled: boolean | undefined;
+  isAvailable: boolean;
+  error: string | null;
+  statusLabel: string;
+  unavailableLabel: string;
+  onToggle: () => void;
+}
+
+/** The mic itself: its glyph, capture level and inline waveform. */
+function MicButton({
+  capture: { isCaptureStarting, isCapturing, isFinalizing, isActive, phase },
+  speechMethod,
+  serverStreaming,
+  speechActivityDetected,
+  inlineWaveform,
+  waveformVisible,
+  className,
+  disabled,
+  isAvailable,
+  error,
+  statusLabel,
+  unavailableLabel,
+  onToggle,
+}: MicButtonProps) {
+  const { t } = useI18n();
+  const actionLabel = (stopLabel: string, startLabel: string) => {
+    if (!isAvailable) return unavailableLabel;
+    if (isFinalizing) return statusLabel;
+    return isActive ? stopLabel : startLabel;
+  };
+  return (
+    <button
+      type="button"
+      className={`${styles.voiceInputButton} ${styles.button} ${isCaptureStarting ? styles.starting : ""} ${isCapturing ? styles.listening : ""} ${inlineWaveform ? styles.inlineWaveform : ""} ${className}`}
+      data-listening={isCapturing || undefined}
+      data-voice-input-button
+      data-inline-waveform={inlineWaveform || undefined}
+      data-speech-method={speechMethod ?? undefined}
+      data-speech-phase={phase ?? "idle"}
+      onClick={onToggle}
+      disabled={disabled || !isAvailable}
+      title={
+        error ||
+        actionLabel(t("voiceInputStop" as never), t("voiceInputStart" as never))
+      }
+      aria-label={actionLabel(
+        t("voiceInputStopLabel" as never),
+        t("voiceInputStartLabel" as never),
+      )}
+      aria-pressed={isCapturing || isCaptureStarting}
+      data-speech-streaming={serverStreaming}
+    >
+      <span className={styles.backendLabel} aria-hidden="true">
+        {speechMethod === null
+          ? "STT"
+          : getCompactSpeechMethodLabel(speechMethod)}
+      </span>
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={
+          isCapturing
+            ? `${styles.voiceInputRecording} ${speechActivityDetected ? styles["is-speech-active"] : ""}`
+            : undefined
+        }
+        data-voice-input-recording={isCapturing || undefined}
+        data-is-speech-active={
+          (isCapturing && speechActivityDetected) || undefined
+        }
+      >
+        {isCapturing && (
+          <circle
+            cx="12"
+            cy="12"
+            r="11.5"
+            fill="currentColor"
+            className={styles.voiceInputLevelDisc}
+          />
+        )}
+        <g
+          className={isCapturing ? styles.voiceInputLevelGlyph : undefined}
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <MicrophoneGlyph />
+        </g>
+      </svg>
+      {inlineWaveform && waveformVisible && <SpeechWaveform />}
+    </button>
+  );
+}
+
+/**
+ * Microphone button for the selected speech provider. While an enabled speech
+ * context is still resolving, it remains visible but disabled so a reserved
+ * toolbar slot never turns into an unexplained gap.
+ */
+export const VoiceInputButton = forwardRef(function VoiceInputButton(
+  {
+    onTranscript,
+    onInterimTranscript,
+    onListeningStart,
+    onListeningStop,
+    onPendingSpeechChange,
+    onTranscriptionSettled,
+    disabled,
+    className = "",
+    speechMethod: selectedSpeechMethod,
+    getTranscriptionContext,
+    smartTurn,
+    showWaveform = false,
+    inlineWaveform = false,
+    onWaveformActiveChange,
+  }: VoiceInputButtonProps,
+  ref: ForwardedRef<VoiceInputButtonRef>,
+) {
+  const { t } = useI18n();
+  const modelSettings = useModelSettings();
+  const {
+    voiceInputEnabled,
+    speechSmartTurnSettings,
+    parakeetSpeechModel,
+    whisperSpeechModel,
+  } = modelSettings;
+  const { version: versionInfo, loading: versionLoading } = useVersion();
+  const basePath = useRemoteBasePath();
+  const speechSource = useSpeechSourceRuntime();
+  const {
+    keepMicWarm,
+    micDeviceId,
+    reducePlayback,
+    unspokenPunctuation,
+    followUpListenMs,
+  } = useSpeechCaptureSettings();
+  const serverVoiceEnabled =
+    !hasServerCapabilityAdvertisement(versionInfo) ||
+    serverHasCapability(versionInfo, VOICE_INPUT_CAPABILITY);
+  const { speechMethod, serverStreaming, supportsSmartTurn } =
+    useVoiceInputSpeechMethod(
+      selectedSpeechMethod,
+      versionInfo,
+      modelSettings,
+      speechSource,
+    );
   const activeSmartTurn = supportsSmartTurn
     ? (smartTurn ?? speechSmartTurnSettings)
     : undefined;
@@ -327,23 +482,13 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
       speechMethod === "ya-whisper"
         ? whisperSpeechModel?.trim() || undefined
         : undefined,
-    openRelayedSpeechSocket,
+    openRelayedSpeechSocket: speechSource.openRelayedSpeechSocket,
     onResult: handleResult,
     onInterimResult: handleInterim,
     onTranscriptionSettled,
   });
-  const isStarting = status === "starting";
-  const isCaptureStarting = isStarting || status === "reconnecting";
-  const isCapturing =
-    isListening ||
-    status === "listening" ||
-    (status === "receiving" && isListening);
-  const isFinalizing = status === "finalizing";
-  const isBusy = isCaptureStarting || isFinalizing;
-  const isActive = isCapturing || isBusy;
-  const isPressed = isCapturing || isStarting || status === "reconnecting";
-  const isProcessing = status === "processing";
-  const speechActivityDetected = status === "receiving";
+  const capture = describeSpeechCapture(status, isListening);
+  const { isCapturing, isActive, pendingKind } = capture;
   const wasCapturingRef = useRef(false);
   const previousPendingKindRef = useRef<SpeechPendingKind | null>(null);
   const onPendingSpeechChangeRef = useRef(onPendingSpeechChange);
@@ -353,13 +498,6 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
     getSpeechFollowUpSnapshot,
     getSpeechFollowUpSnapshot,
   );
-  const compactSpeechMethodLabel =
-    speechMethod === null ? "STT" : getCompactSpeechMethodLabel(speechMethod);
-  const speechCapturePhase = isCapturing
-    ? "capturing"
-    : isCaptureStarting
-      ? "starting"
-      : null;
   const [retainWaveformSlot, setRetainWaveformSlot] = useState(false);
   useEffect(() => {
     if (isCapturing) {
@@ -375,19 +513,7 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
     speechMethod !== DEFAULT_SPEECH_METHOD &&
     (isCapturing || (followUpEnabled && retainWaveformSlot && !error));
   const showPostCaptureStatus =
-    isProcessing || (isFinalizing && !waveformVisible);
-  // Keep the parent informed for insertion-target and keyboard-cancel
-  // lifecycle. Visual capture/processing status stays with this mic control;
-  // the composer never inserts it into the textarea mirror.
-  const pendingKind: SpeechPendingKind | null = isCaptureStarting
-    ? "starting"
-    : isProcessing
-      ? "transcribing"
-      : isFinalizing
-        ? "finalizing"
-        : isCapturing
-          ? "listening"
-          : null;
+    capture.isProcessing || (capture.isFinalizing && !waveformVisible);
   const isAvailable =
     speechMethod !== null &&
     isSupported &&
@@ -581,13 +707,13 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
   useEffect(() => {
     setSpeechCaptureActivity(
       speechCaptureOwnerRef.current,
-      reducePlayback ? speechCapturePhase : null,
+      reducePlayback ? capture.phase : null,
     );
-  }, [reducePlayback, speechCapturePhase]);
+  }, [reducePlayback, capture.phase]);
 
   useEffect(() => {
-    setMicTitleActivity(speechCaptureOwnerRef.current, speechCapturePhase);
-  }, [speechCapturePhase]);
+    setMicTitleActivity(speechCaptureOwnerRef.current, capture.phase);
+  }, [capture.phase]);
 
   useEffect(
     () => () => {
@@ -616,79 +742,21 @@ export const VoiceInputButton = forwardRef(function VoiceInputButton(
   }
 
   const button = (
-    <button
-      type="button"
-      className={`${styles.voiceInputButton} ${styles.button} ${isCaptureStarting ? styles.starting : ""} ${isCapturing ? styles.listening : ""} ${inlineWaveform ? styles.inlineWaveform : ""} ${className}`}
-      data-listening={isCapturing || undefined}
-      data-voice-input-button
-      data-inline-waveform={inlineWaveform || undefined}
-      data-speech-method={speechMethod ?? undefined}
-      data-speech-phase={speechCapturePhase ?? "idle"}
-      onClick={handleUserToggle}
-      disabled={disabled || !isAvailable}
-      title={
-        error
-          ? error
-          : !isAvailable
-            ? unavailableLabel
-            : isFinalizing
-              ? statusLabel
-              : isActive
-                ? t("voiceInputStop" as never)
-                : t("voiceInputStart" as never)
-      }
-      aria-label={
-        !isAvailable
-          ? unavailableLabel
-          : isFinalizing
-            ? statusLabel
-            : isActive
-              ? t("voiceInputStopLabel" as never)
-              : t("voiceInputStartLabel" as never)
-      }
-      aria-pressed={isPressed}
-      data-speech-streaming={serverStreaming}
-    >
-      <span className={styles.backendLabel} aria-hidden="true">
-        {compactSpeechMethodLabel}
-      </span>
-      <svg
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className={
-          isCapturing
-            ? `${styles.voiceInputRecording} ${speechActivityDetected ? styles["is-speech-active"] : ""}`
-            : undefined
-        }
-        data-voice-input-recording={isCapturing || undefined}
-        data-is-speech-active={
-          (isCapturing && speechActivityDetected) || undefined
-        }
-      >
-        {isCapturing && (
-          <circle
-            cx="12"
-            cy="12"
-            r="11.5"
-            fill="currentColor"
-            className={styles.voiceInputLevelDisc}
-          />
-        )}
-        <g
-          className={isCapturing ? styles.voiceInputLevelGlyph : undefined}
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <MicrophoneGlyph />
-        </g>
-      </svg>
-      {inlineWaveform && waveformVisible && <SpeechWaveform />}
-    </button>
+    <MicButton
+      capture={capture}
+      speechMethod={speechMethod}
+      serverStreaming={serverStreaming}
+      speechActivityDetected={status === "receiving"}
+      inlineWaveform={inlineWaveform}
+      waveformVisible={waveformVisible}
+      className={className}
+      disabled={disabled}
+      isAvailable={isAvailable}
+      error={error}
+      statusLabel={statusLabel}
+      unavailableLabel={unavailableLabel}
+      onToggle={handleUserToggle}
+    />
   );
 
   // Active-capture status text remains a wide-screen enhancement. Post-capture
