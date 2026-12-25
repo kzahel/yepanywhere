@@ -9,7 +9,7 @@ import {
   getTimelineRowTargetIds,
   useChunkedTimelinePrepend,
 } from "./chunkedTimelinePrepend";
-import { BtwAsideTimelineCard } from "./BtwAsideTimelineCard";
+import { LoadOlderMessages } from "./LoadOlderMessages";
 import itemStyles from "./RenderItemComponent.module.css";
 import { TranscriptRenderProgress } from "./TranscriptRenderProgress";
 import type {
@@ -18,7 +18,6 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   createElement,
-  Fragment,
   memo,
   type RefObject,
   startTransition,
@@ -179,18 +178,13 @@ import {
 } from "./ComposerTailRows";
 import { ProcessingIndicator } from "./ProcessingIndicator";
 import type { BangCommandHandlers } from "./BangCommandDisplayObject";
-import { RenderItemComponent } from "./RenderItemComponent";
 import { useWorkflowTags } from "../hooks/useWorkflowTags";
 import { useWorkflowSchemaFiles } from "../hooks/useWorkflowSchemaFiles";
-import {
-  AssistantTimelineEntry,
-  UserTimelineEntry,
-} from "./TranscriptTimelineEntries";
+import { TranscriptTimelineRows } from "./TranscriptTimelineRows";
 import {
   UserTurnNavigator,
   type UserTurnNavMotionCue,
 } from "./UserTurnNavigator";
-import { Button } from "./ui/Button";
 import { Spinner } from "./ui/Spinner";
 import styles from "./MessageList.module.css";
 import { useMcpAppViewsEnabled } from "../hooks/useMcpAppViewsEnabled";
@@ -202,12 +196,6 @@ const PROGRESSIVE_RENDER_BATCH_DELAY_MS = 32;
 const PROGRESSIVE_RETAINED_RESUME_DELAY_MS = 1_500;
 const PROGRESSIVE_RENDER_REVEAL_DELAY_MS = 180;
 const EMPTY_THINKING_PREVIEW_SLOTS = new Set<ConversationThinkingPreviewSlot>();
-const TRANSCRIPT_RENDER_MARKER_STYLE = {
-  display: "block",
-  height: 0,
-  overflow: "hidden",
-  pointerEvents: "none",
-} as const;
 
 const NAV_MOTION_CUE_CLEAR_MS = 760;
 const FOLLOW_CATCH_UP_DELAYS_MS = [50, 120, 240, 480, 960, 1600, 2400];
@@ -3896,229 +3884,64 @@ export const MessageList = memo(function MessageList({
             (hasOlderMessages ||
               clientTailActive ||
               conversationWindow.hiddenTurnCount > 0) && (
-              <div
-                className={styles.loadOlderMessages}
-                data-load-older-messages
-                ref={loadOlderBoundaryRef}
-              >
-                {effectiveConversationViewEnabled &&
-                conversationWindow.hiddenTurnCount > 0 ? (
-                  <span
-                    className={styles.loadOlderStatus}
-                    data-load-older-status
-                  >
-                    {t("sessionConversationLatestTurns", {
-                      count: conversationWindow.visibleTurnCount,
-                    })}
-                  </span>
-                ) : clientTailActive ? (
-                  <span
-                    className={styles.loadOlderStatus}
-                    data-load-older-status
-                  >
-                    {t("sessionRecentTranscriptLoaded")}
-                  </span>
-                ) : null}
-                {olderLoadContinuationRequired && !loadingOlder ? (
-                  <span
-                    className={styles.loadOlderStatus}
-                    data-load-older-status
-                    role="status"
-                  >
-                    {t("sessionOlderLoadContinuationRequired")}
-                  </span>
-                ) : null}
-                {(hasOlderMessages ||
-                  conversationWindow.hiddenTurnCount > 0) && (
-                  <Button
-                    size="small"
-                    onClick={handleLoadOlder}
-                    busy={
-                      loadingOlder && conversationWindow.hiddenTurnCount === 0
-                    }
-                  >
-                    {loadingOlder && conversationWindow.hiddenTurnCount === 0
-                      ? t("sessionLoadingOlderMessages")
-                      : conversationWindow.hiddenTurnCount > 0
-                        ? t("sessionConversationLoadEarlierTurns", {
-                            count: Math.min(
-                              conversationViewTurnLimit,
-                              conversationWindow.hiddenTurnCount,
-                            ),
-                          })
-                        : t("sessionLoadOlderMessages")}
-                  </Button>
-                )}
-              </div>
+              <LoadOlderMessages
+                loadOlderBoundaryRef={loadOlderBoundaryRef}
+                clientTailActive={clientTailActive}
+                conversationViewTurnLimit={conversationViewTurnLimit}
+                conversationWindow={conversationWindow}
+                effectiveConversationViewEnabled={
+                  effectiveConversationViewEnabled
+                }
+                handleLoadOlder={handleLoadOlder}
+                hasOlderMessages={hasOlderMessages}
+                loadingOlder={loadingOlder}
+                olderLoadContinuationRequired={olderLoadContinuationRequired}
+              />
             )}
-          {transcriptRenderWindow.active && (
-            <span
-              ref={transcriptRenderWindow.registerListStart}
-              aria-hidden="true"
-              data-transcript-render-boundary="start"
-              style={TRANSCRIPT_RENDER_MARKER_STYLE}
-            />
-          )}
-          {transcriptRenderWindow.beforeHeightPx > 0 && (
-            <div
-              aria-hidden="true"
-              data-transcript-render-spacer="before"
-              style={{ height: transcriptRenderWindow.beforeHeightPx }}
-            />
-          )}
-          {transcriptRenderWindow.rows.map((timelineRow) => {
-            const renderedRow = (() => {
-              if (timelineRow.kind === "btw") {
-                return (
-                  <BtwAsideTimelineCard
-                    key={timelineRow.key}
-                    aside={timelineRow.aside}
-                    onFocus={onFocusBtwAside}
-                    onDone={onDoneBtwAside}
-                    onStop={onStopBtwAside}
-                    onToggleExpanded={onToggleBtwAsideExpanded}
-                    onTransferTurn={onTransferBtwAsideTurn}
-                  />
-                );
-              }
-
-              if (timelineRow.kind === "empty") {
-                return null;
-              }
-
-              if (timelineRow.kind === "standalone") {
-                const { item } = timelineRow;
-                return (
-                  <RenderItemComponent
-                    key={timelineRow.key}
-                    item={item}
-                    isStreaming={isStreaming}
-                    thinkingExpanded={false}
-                    toggleThinkingExpanded={noopToggleThinkingExpanded}
-                    sessionProvider={provider}
-                    getForkSummaryTargetHref={getForkSummaryTargetHref}
-                    onCancelForkSummary={onCancelForkSummary}
-                    onToggleForkSummaryAutoOpen={onToggleForkSummaryAutoOpen}
-                    onFollowForkSummary={onFollowForkSummary}
-                    bangCommandHandlers={bangCommandHandlers}
-                  />
-                );
-              }
-
-              if (timelineRow.kind === "user") {
-                return (
-                  <UserTimelineEntry
-                    key={timelineRow.key}
-                    row={timelineRow}
-                    isStreaming={isStreaming}
-                    sessionProvider={provider}
-                    latestCorrectablePromptId={latestCorrectablePrompt?.id}
-                    latestCorrectablePromptContent={
-                      latestCorrectablePrompt?.content
-                    }
-                    onCorrectLatestUserMessage={onCorrectLatestUserMessage}
-                    onCancelUnconfirmedUserMessage={
-                      onCancelUnconfirmedUserMessage
-                    }
-                    onTrimBeforeUserMessage={onTrimBeforeUserMessage}
-                    onForkBeforeUserMessage={onForkBeforeUserMessage}
-                    onForkAfterUserMessage={onForkAfterUserMessage}
-                    onForkAfterSummaryUserMessage={
-                      onForkAfterSummaryUserMessage
-                    }
-                    canForkBeforePrompt={canForkBeforePrompt}
-                    forkAfterUserMessageDisabled={forkAfterUserMessageDisabled}
-                    noopToggleThinkingExpanded={noopToggleThinkingExpanded}
-                    promptActionsDisabled={historySearchRenderIds.has(
-                      timelineRow.item.id,
-                    )}
-                  />
-                );
-              }
-
-              return (
-                <AssistantTimelineEntry
-                  key={timelineRow.key}
-                  row={timelineRow}
-                  isStreaming={isStreaming}
-                  sessionProvider={provider}
-                  getThinkingItemExpanded={getThinkingItemExpanded}
-                  toggleThinkingItemExpanded={toggleThinkingItemExpanded}
-                  noopToggleThinkingExpanded={noopToggleThinkingExpanded}
-                  onTrimBeforeUserMessage={onTrimBeforeUserMessage}
-                  onForkBeforeUserMessage={onForkBeforeUserMessage}
-                  onForkAfterUserMessage={onForkAfterUserMessage}
-                  onForkAfterSummaryUserMessage={onForkAfterSummaryUserMessage}
-                  canForkBeforePrompt={canForkBeforePrompt}
-                  forkAfterUserMessageDisabled={forkAfterUserMessageDisabled}
-                  handleQuoteTextBlock={handleQuoteTextBlock}
-                  alwaysShowQuoteCircles={alwaysShowQuoteCircles}
-                  paragraphQuoteCirclesEnabled={paragraphQuoteCirclesEnabled}
-                  onToggleConversationActivity={toggleConversationActivity}
-                  widerConversationActivityPreviews={
-                    widerConversationActivityPreviews
-                  }
-                  collapsedConversationThinkingPreviewSlots={
-                    collapsedConversationThinkingPreviewSlots
-                  }
-                  onToggleConversationThinkingPreview={
-                    toggleConversationThinkingPreview
-                  }
-                  onDismissConversationThinkingPreview={
-                    dismissConversationThinkingPreview
-                  }
-                  promptActionDisabledIds={historySearchRenderIds}
-                />
-              );
-            })();
-            if (!transcriptRenderWindow.active) {
-              return renderedRow;
+          <TranscriptTimelineRows
+            transcriptRenderWindow={transcriptRenderWindow}
+            provider={provider}
+            isStreaming={isStreaming}
+            latestCorrectablePrompt={latestCorrectablePrompt}
+            historySearchRenderIds={historySearchRenderIds}
+            onFocusBtwAside={onFocusBtwAside}
+            onDoneBtwAside={onDoneBtwAside}
+            onStopBtwAside={onStopBtwAside}
+            onToggleBtwAsideExpanded={onToggleBtwAsideExpanded}
+            onTransferBtwAsideTurn={onTransferBtwAsideTurn}
+            getForkSummaryTargetHref={getForkSummaryTargetHref}
+            onCancelForkSummary={onCancelForkSummary}
+            onToggleForkSummaryAutoOpen={onToggleForkSummaryAutoOpen}
+            onFollowForkSummary={onFollowForkSummary}
+            bangCommandHandlers={bangCommandHandlers}
+            onCorrectLatestUserMessage={onCorrectLatestUserMessage}
+            onCancelUnconfirmedUserMessage={onCancelUnconfirmedUserMessage}
+            onTrimBeforeUserMessage={onTrimBeforeUserMessage}
+            onForkBeforeUserMessage={onForkBeforeUserMessage}
+            onForkAfterUserMessage={onForkAfterUserMessage}
+            onForkAfterSummaryUserMessage={onForkAfterSummaryUserMessage}
+            canForkBeforePrompt={canForkBeforePrompt}
+            forkAfterUserMessageDisabled={forkAfterUserMessageDisabled}
+            getThinkingItemExpanded={getThinkingItemExpanded}
+            toggleThinkingItemExpanded={toggleThinkingItemExpanded}
+            noopToggleThinkingExpanded={noopToggleThinkingExpanded}
+            handleQuoteTextBlock={handleQuoteTextBlock}
+            alwaysShowQuoteCircles={alwaysShowQuoteCircles}
+            paragraphQuoteCirclesEnabled={paragraphQuoteCirclesEnabled}
+            widerConversationActivityPreviews={
+              widerConversationActivityPreviews
             }
-            const spacerBefore = transcriptRenderWindow.getRowSpacerBefore(
-              timelineRow.key,
-            );
-            return (
-              <Fragment key={timelineRow.key}>
-                {spacerBefore > 0 && (
-                  <div
-                    aria-hidden="true"
-                    data-transcript-render-spacer="between"
-                    style={{ height: spacerBefore }}
-                  />
-                )}
-                <span
-                  ref={(element) =>
-                    transcriptRenderWindow.registerRowStart(
-                      timelineRow.key,
-                      element,
-                    )
-                  }
-                  aria-hidden="true"
-                  data-transcript-render-boundary="row-start"
-                  style={TRANSCRIPT_RENDER_MARKER_STYLE}
-                />
-                {renderedRow}
-                <span
-                  ref={(element) =>
-                    transcriptRenderWindow.registerRowEnd(
-                      timelineRow.key,
-                      element,
-                    )
-                  }
-                  aria-hidden="true"
-                  data-transcript-render-boundary="row-end"
-                  style={TRANSCRIPT_RENDER_MARKER_STYLE}
-                />
-              </Fragment>
-            );
-          })}
-          {transcriptRenderWindow.afterHeightPx > 0 && (
-            <div
-              aria-hidden="true"
-              data-transcript-render-spacer="after"
-              style={{ height: transcriptRenderWindow.afterHeightPx }}
-            />
-          )}
+            collapsedConversationThinkingPreviewSlots={
+              collapsedConversationThinkingPreviewSlots
+            }
+            onToggleConversationActivity={toggleConversationActivity}
+            onToggleConversationThinkingPreview={
+              toggleConversationThinkingPreview
+            }
+            onDismissConversationThinkingPreview={
+              dismissConversationThinkingPreview
+            }
+          />
           <ComposerTailRows
             composerTailRows={composerTailRows}
             nowMs={nowMs}

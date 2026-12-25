@@ -370,6 +370,7 @@ and props stable.
 | 2.67 | Done 2026-12-25 | `Sidebar.tsx` header, navigation, sections, pending queue, and gesture hooks | Split stateful sidebar concerns into eight `useSidebar*` hooks (preserving state across closed mobile drawer renders) and stateless regions into `SidebarHeader.tsx`, `SidebarNavigation.tsx`, `SidebarPendingQueueSection.tsx`, `SidebarSessionSection.tsx`, and `sidebarNavVisibility.ts` (`6fc345767`). | `Sidebar.tsx` 1,531 -> 729 lines (retired); complexity `63 -> 26` (`-13` pts). Effect order, CSS classes, i18n keys, and dev-gated `debugLogRepeatedSidebarSessionIds` unchanged; zero cycle growth. |
 | 2.68 | Done 2026-12-25 | `MessageInput.tsx` hooks, ordered keyboard dispatch, and composer regions | Move ordered keyboard handling into `lib/messageInputKeys.ts`, composer presentation/defaults/aside helpers into `lib/`, 13 feature hooks into `hooks/`, and 7 presentational regions into `components/Composer*.tsx` (`51f079f62`). | `MessageInput.tsx` 3,172 -> 1,314 lines (retired); complexity `216/166 -> 44/15` (`-282` pts). Both tracked `setTimeout(..., 0)` yield sites stay in `MessageInput.tsx`; 2,800 differential-fuzz sequences (~67k steps) and byte-identical built CSS verified; keystroke-latency browser specs pass. |
 | 2.69 | Done 2026-12-25 | `SessionPage.tsx` feature hooks and page regions | Move 31 cohesive feature hooks (`useSession*`, `useComposer*`, `useBtwComposerExchange`, `useTranscript*`, `usePendingElsewhereWarning`), `lib/stopOwnedSessionProcess.ts`, and 4 page regions (`SessionTranscriptPane.tsx`, `SessionPageRightPane.tsx`, `SessionPageProviders.tsx`, `SessionNotFound.tsx`) out of `SessionPage.tsx` (`310d5f98d`). | `SessionPage.tsx` 3,494 -> 1,315 lines (retired); complexity `109 -> 26` (`-59` pts). All 71 hook calls execute in identical order; memoized external composer stores keep typing off the page render path; zero cycle growth. |
+| 2.70 | Done 2026-12-25 | `MessageList.tsx` render regions | Move the load-older boundary and the mounted transcript rows into two components beside the list. | Move-only: `LoadOlderMessages.tsx` and `TranscriptTimelineRows.tsx`. Refs, row keys and the message list element stay as they were. 4,182 -> 4,005 lines. |
 
 ## Phase 3: Existing Architecture-Aligned Migrations
 
@@ -535,6 +536,29 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 2.70 — Message List Render Regions (Landed 2026-12-25, this commit)
+
+Moved from `packages/client/src/components/MessageList.tsx`:
+- The boundary above the oldest turn (status text and load button) -> new
+  `components/LoadOlderMessages.tsx`. The condition that shows it stays.
+- The row map, with the render window's spacers and markers -> new
+  `components/TranscriptTimelineRows.tsx`, with the marker style.
+Signature conversions (closure -> parameter):
+- Captures become same-named props; `t` comes from the component's own
+  `useI18n` call. Three row handlers take the `on...` name that
+  `AssistantTimelineEntry` already used for them.
+Behavior changes:
+- None. Neither component owns a ref, state or effect. Row elements are still
+  keyed in one list inside the message list element, so a row keeps its DOM
+  node, and `ComposerTailRows` keeps its place after them.
+Verification:
+- Tier 1: client `tsc --noEmit`; Biome lint and format on the changed files;
+  the `MessageList`, managed viewer and public share tests (13 files, 220
+  passed); the CSS, button, control, dead-code, i18n, complexity and size
+  checks. Tiers 2 and 3 ran on the series: see slice 2.71.
+Follow-ups recorded:
+- None.
 
 ### Batch 6 Hub Retirements & Complexity Burn-Down — Wave 10 (Landed 2026-12-25)
 
