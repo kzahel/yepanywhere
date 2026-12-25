@@ -26,7 +26,10 @@ function withoutImageBytes(value: unknown): unknown {
       isImageBytes(field)
         ? ""
         : withoutImageBytes(field);
-    if (kept !== field) (next ??= { ...value })[key] = kept;
+    if (kept !== field) {
+      next ??= { ...value };
+      next[key] = kept;
+    }
   }
   return next ?? value;
 }
