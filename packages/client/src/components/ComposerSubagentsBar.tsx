@@ -242,7 +242,9 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
       : t("composerSubagentApproval")
     : row.status === "finished" && row.unread
       ? t("composerSubagentUnread")
-      : t(STATUS_LABELS[row.status]);
+      : (row.status === "idle" || row.status === "stopped") && row.unread
+        ? t("composerWorkerUnread", { status: t(STATUS_LABELS[row.status]) })
+        : t(STATUS_LABELS[row.status]);
 
   return (
     <li className={styles.row}>

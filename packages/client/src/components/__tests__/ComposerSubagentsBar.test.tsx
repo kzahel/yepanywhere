@@ -228,6 +228,17 @@ describe("ComposerSubagentsBar", () => {
     ).toBeNull();
   });
 
+  it.each(["idle", "stopped"] as const)(
+    "names unread %s workers on their link",
+    (status) => {
+      renderRail({ ...v0, status, unread: true });
+      fireEvent.click(screen.getByRole("button"));
+      expect(
+        screen.getByRole("link", { name: /^Review cache race.*unread/ }),
+      ).toBeTruthy();
+    },
+  );
+
   it("shows finished rows directly when no work is active", () => {
     renderRail(native, { ...v0, status: "finished", unread: true });
     fireEvent.click(

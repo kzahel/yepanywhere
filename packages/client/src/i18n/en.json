@@ -1933,6 +1933,7 @@
   "composerSubagentQuestion": "Question needs an answer",
   "composerSubagentApproval": "Needs approval",
   "composerSubagentUnread": "Finished · unread",
+  "composerWorkerUnread": "{status} · unread",
   "composerSubagentV0": "v0 session",
   "composerSubagentCreatedBy": "Created by:",
   "composerSubagentOpenNewTab": "Open {title} in new tab",
