@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { SessionInboxVisibility } from "@yep-anywhere/shared";
 import { api } from "../api/client";
 import { useOptionalToastContext } from "../contexts/ToastContext";
 import { useI18n } from "../i18n";
@@ -9,6 +10,8 @@ interface SessionRowMetadataUpdates {
   title?: string;
   archived?: boolean;
   starred?: boolean;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
 }
 
 /** Writes through the row's own source when it has one, else the current host. */
@@ -16,7 +19,7 @@ export type SessionRowMetadataWriter = (
   updates: SessionRowMetadataUpdates,
 ) => Promise<void>;
 
-async function writeCurrentSourceMetadata(
+export async function writeCurrentSourceMetadata(
   sessionId: string,
   updates: SessionRowMetadataUpdates & { sidebarCategory?: string | null },
 ) {

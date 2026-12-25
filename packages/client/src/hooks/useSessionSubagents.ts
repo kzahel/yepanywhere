@@ -195,6 +195,7 @@ function createdSubagent(
   );
   return {
     kind: "created_session",
+    projectId,
     id,
     href: sessionHref(basePath, projectId, id),
     title:

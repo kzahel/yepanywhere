@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -14,9 +15,40 @@ import {
 } from "../../lib/sessionSubagentGroups";
 import { ComposerSubagentsBar } from "../ComposerSubagentsBar";
 
+const actions = vi.hoisted(() => ({
+  end: vi.fn(),
+  write: vi.fn(),
+  read: vi.fn(async () => ({
+    session: { id: "worker", provider: "codex", isStarred: true },
+    ownership: { owner: "none" },
+  })),
+}));
+vi.mock("../../api/client", async (original) => {
+  const client = await original<typeof import("../../api/client")>();
+  return {
+    ...client,
+    api: {
+      ...client.api,
+      getSessionMetadata: actions.read,
+      updateSessionMetadata: actions.write,
+    },
+  };
+});
+vi.mock("../../hooks/useProjectBosses", () => ({
+  useProjectBosses: () => ({
+    enabled: true,
+    bosses: [{ sessionId: "parent", projectId: "main" }],
+    members: [{ sessionId: "worker", projectId: "main" }],
+  }),
+}));
+vi.mock("../../hooks/useProjectBossActions", () => ({
+  useProjectBossActions: () => ({ end: actions.end }),
+}));
+
 const v0: SessionSubagent = {
   id: "worker",
   kind: "created_session",
+  projectId: "work",
   href: "/projects/work/sessions/worker",
   title: "Review cache race",
   provider: "codex",
@@ -55,6 +87,34 @@ afterEach(() => {
 });
 
 describe("ComposerSubagentsBar", () => {
+  it("edits a worker through a portaled menu without following the row link", async () => {
+    renderRail(v0, native);
+    fireEvent.click(screen.getByRole("button"));
+    expect(actions.read).not.toHaveBeenCalled();
+    const trigger = screen.getByRole("button", { name: "Session options" });
+    expect(trigger.closest("a")).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    });
+    const menu = screen.getByRole("menu");
+    expect(screen.getByRole("region").contains(menu)).toBe(false);
+    expect(actions.read).toHaveBeenCalledWith("work", "worker");
+    fireEvent.click(within(menu).getByText("Rename..."));
+    const input = within(screen.getByRole("dialog")).getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Worker - QA" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Save"));
+    });
+    expect(actions.write).toHaveBeenCalledWith("worker", {
+      title: "Worker - QA",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    fireEvent.click(screen.getByText("Remove from boss"));
+    expect(actions.end).toHaveBeenCalledWith("worker");
+  });
   it("has no chrome when empty", () => {
     renderRail();
     expect(screen.queryByRole("button")).toBeNull();
@@ -182,6 +242,8 @@ describe("ComposerSubagentsBar", () => {
     expect(
       details.getByRole("link", { name: /^Survey test coverage/ }),
     ).toBeTruthy();
-    expect(details.queryByRole("button")).toBeNull();
+    expect(details.getAllByRole("button")).toEqual([
+      details.getByRole("button", { name: "Session options" }),
+    ]);
   });
 });

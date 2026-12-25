@@ -2095,6 +2095,7 @@
   "sessionRestartProviderFailed": "Could not restart provider: {message}",
   "sessionMenuProjectSettings": "Project settings",
   "sessionMenuOptions": "Session options",
+  "workerMenuLoadFailed": "Could not load all actions for this session.",
   "sessionMenuSelect": "Select",
   "sessionCardSelectAction": "Select {title}",
   "syntheticDoneToolbarTitle": "Mark done without sending a turn",

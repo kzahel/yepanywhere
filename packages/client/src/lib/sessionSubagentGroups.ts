@@ -21,6 +21,7 @@ export type SessionSubagent = SubagentDetails &
   (
     | {
         kind: "created_session";
+        projectId: string;
         status: CreatedSessionStatus;
         provider?: ProviderName;
         model?: string;

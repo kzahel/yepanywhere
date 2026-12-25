@@ -21,6 +21,7 @@ import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
 import { ButtonBase } from "./ui/Button";
+import { WorkerSessionMenu, WorkerSessionMenus } from "./WorkerSessionMenu";
 
 interface SubagentsBarProps {
   groups: SessionSubagentGroups;
@@ -148,41 +149,44 @@ function SubagentsDisclosure({ groups, isBoss, footer }: SubagentsBarProps) {
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Users need keyboard access to the scroll region.
         tabIndex={0}
       >
-        {expanded &&
-          (running ? (
-            <>
-              <SubagentRows rows={active} />
-              {inactive.length > 0 && (
-                <>
-                  <ButtonBase
-                    className={styles.finishedToggle}
-                    aria-expanded={showFinished}
-                    aria-controls={finishedId}
-                    onClick={() => setShowFinished((open) => !open)}
-                  >
-                    <Chevron expanded={showFinished} />
-                    {unreadInactiveCount
-                      ? t("composerSubagentsFinishedDisclosure", {
-                          finished: settledLabel,
-                          unread: t("composerSubagentsUnread", {
-                            count: unreadInactiveCount,
-                          }),
-                        })
-                      : settledLabel}
-                  </ButtonBase>
-                  <div
-                    id={finishedId}
-                    className={styles.finishedRows}
-                    hidden={!showFinished}
-                  >
-                    {showFinished && <SubagentRows rows={inactive} />}
-                  </div>
-                </>
-              )}
-            </>
-          ) : (
-            <SubagentRows rows={inactive} />
-          ))}
+        {expanded && (
+          <WorkerSessionMenus>
+            {running ? (
+              <>
+                <SubagentRows rows={active} />
+                {inactive.length > 0 && (
+                  <>
+                    <ButtonBase
+                      className={styles.finishedToggle}
+                      aria-expanded={showFinished}
+                      aria-controls={finishedId}
+                      onClick={() => setShowFinished((open) => !open)}
+                    >
+                      <Chevron expanded={showFinished} />
+                      {unreadInactiveCount
+                        ? t("composerSubagentsFinishedDisclosure", {
+                            finished: settledLabel,
+                            unread: t("composerSubagentsUnread", {
+                              count: unreadInactiveCount,
+                            }),
+                          })
+                        : settledLabel}
+                    </ButtonBase>
+                    <div
+                      id={finishedId}
+                      className={styles.finishedRows}
+                      hidden={!showFinished}
+                    >
+                      {showFinished && <SubagentRows rows={inactive} />}
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <SubagentRows rows={inactive} />
+            )}
+          </WorkerSessionMenus>
+        )}
         {expanded && footer}
       </div>
     </div>
@@ -331,6 +335,9 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
           {t("composerSubagentOpenNewTab", { title })}
         </span>
       </a>
+      {row.kind === "created_session" && (
+        <WorkerSessionMenu row={row} href={href} />
+      )}
     </li>
   );
 }
