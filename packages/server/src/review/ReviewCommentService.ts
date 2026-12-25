@@ -29,12 +29,30 @@ import {
   type ReviewSubmissionResponse,
   type ReviewSubmissionSummary,
   emptyReviewStoreFile,
-  parseReviewStoreFile,
   parseReviewSubmissionRequest,
   parseReviewSubmissionResponse,
   projectLegacyReviewComments,
 } from "@yep-anywhere/shared";
 import { ReviewInboxSources } from "./ReviewInboxSources.js";
+import {
+  type LoadedReviewStore,
+  readPersistedReviewStore,
+  reviewStoreSha256,
+  writePersistedReviewStore,
+} from "./reviewStorePersistence.js";
+import {
+  canonicalEntryToComment,
+  cloneAnchor,
+  cloneCapture,
+  cloneLegacyFile,
+  cloneReviewerEntry,
+  cloneStoreFile,
+  cloneSubmission,
+  entryRefKey,
+  findDraftEntry,
+  findEntry,
+  setOutcomeSession,
+} from "./reviewStoreState.js";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import { HttpError } from "../middleware/error-handler.js";
 import { getDataDir } from "../config.js";
@@ -44,7 +62,6 @@ import {
 } from "../projects/projectStoragePolicy.js";
 import type { ProjectDirectoryStorage } from "../services/ServerSettingsService.js";
 import { syncDirectory } from "../utils/syncDirectory.js";
-import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const REVIEW_COMMENTS_FILENAME = "review-comments.json";
 const SOURCE_REVIEW_DIR = "source-review";
@@ -52,26 +69,6 @@ const REQUEST_FILENAME = "request.json";
 const RESPONSE_FILENAME = "response.json";
 const DEFAULT_MAX_RETAINED_STORE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_RETAINED_STORE_AGE_MS = 10 * 60 * 1000;
-const REVIEW_STORAGE_METADATA_VERSION = 1;
-const REVIEW_STORAGE_METADATA_KEY = "yaStorage";
-
-interface ReviewStorageMetadata {
-  version: typeof REVIEW_STORAGE_METADATA_VERSION;
-  logicalRevision: number;
-  stateSha256: string;
-}
-
-interface PersistedReviewStore extends ReviewStoreFile {
-  [REVIEW_STORAGE_METADATA_KEY]: ReviewStorageMetadata;
-}
-
-interface LoadedReviewStore {
-  state: ReviewStoreFile;
-  logicalRevision: number;
-  stateSha256: string;
-  sourcePath: string;
-}
-
 interface LoadedSubmissionRequest {
   request: ReviewSubmissionRequest;
   sourcePath: string;
@@ -1367,73 +1364,6 @@ export class ReviewCommentService
   }
 }
 
-function reviewStoreSha256(state: unknown): string {
-  return createHash("sha256").update(JSON.stringify(state)).digest("hex");
-}
-
-async function readPersistedReviewStore(
-  sourcePath: string,
-): Promise<LoadedReviewStore> {
-  const content = await fs.readFile(sourcePath, "utf-8");
-  const value = JSON.parse(content) as unknown;
-  const persistedRecord =
-    value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
-  const metadata = persistedRecord?.[REVIEW_STORAGE_METADATA_KEY];
-  let stateValue: unknown = value;
-  if (persistedRecord) {
-    const storedState: Record<string, unknown> = { ...persistedRecord };
-    delete storedState[REVIEW_STORAGE_METADATA_KEY];
-    stateValue = storedState;
-  }
-  const stateSha256 = reviewStoreSha256(stateValue);
-  const state = parseReviewStoreFile(stateValue);
-  if (metadata === undefined) {
-    return { state, logicalRevision: 0, stateSha256, sourcePath };
-  }
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
-    throw new Error("Source Review storage metadata is invalid");
-  }
-  const record = metadata as Record<string, unknown>;
-  if (
-    record.version !== REVIEW_STORAGE_METADATA_VERSION ||
-    typeof record.logicalRevision !== "number" ||
-    !Number.isSafeInteger(record.logicalRevision) ||
-    record.logicalRevision < 0 ||
-    typeof record.stateSha256 !== "string" ||
-    record.stateSha256 !== stateSha256
-  ) {
-    throw new Error("Source Review storage metadata is invalid");
-  }
-  return {
-    state,
-    logicalRevision: record.logicalRevision,
-    stateSha256,
-    sourcePath,
-  };
-}
-
-async function writePersistedReviewStore(
-  filePath: string,
-  state: ReviewStoreFile,
-  logicalRevision: number,
-): Promise<void> {
-  const persisted: PersistedReviewStore = {
-    ...state,
-    [REVIEW_STORAGE_METADATA_KEY]: {
-      version: REVIEW_STORAGE_METADATA_VERSION,
-      logicalRevision,
-      stateSha256: reviewStoreSha256(state),
-    },
-  };
-  await writeFileAtomically(
-    filePath,
-    `${JSON.stringify(persisted, null, 2)}\n`,
-    { durable: true },
-  );
-}
-
 async function readFileBounded(
   filePath: string,
   maxBytes: number,
@@ -1460,26 +1390,6 @@ async function readFileBounded(
   }
 }
 
-function findEntry(store: ReviewStoreFile, ref: ReviewEntryRef) {
-  const site = store.sites.find((item) => item.id === ref.siteId);
-  const entry = site?.entries.find((item) => item.id === ref.entryId);
-  return site && entry ? { site, entry } : null;
-}
-
-function setOutcomeSession(
-  store: ReviewStoreFile,
-  submissionId: string,
-  sessionId: string,
-): void {
-  for (const site of store.sites) {
-    for (const outcome of site.outcomes) {
-      if (outcome.submissionId === submissionId) {
-        outcome.sessionId = sessionId;
-      }
-    }
-  }
-}
-
 function validateSubmissionId(submissionId: string): void {
   if (
     submissionId.length === 0 ||
@@ -1499,10 +1409,6 @@ function validateSubmissionInput(input: PrepareReviewSubmissionInput): void {
   ) {
     throw new HttpError(400, "Invalid review submission name");
   }
-}
-
-function entryRefKey(ref: ReviewEntryRef): string {
-  return `${ref.siteId}\0${ref.entryId}`;
 }
 
 function summaryFromRequest(
@@ -1541,12 +1447,6 @@ function assertSameSubmissionRequest(
   }
 }
 
-function cloneCapture(capture: ReviewCapture): ReviewCapture {
-  return capture.status === "captured"
-    ? { ...capture, projection: { ...capture.projection } }
-    : { status: "legacy-missing" };
-}
-
 function cloneRelocation(
   relocation: ReviewSubmissionRelocation,
 ): ReviewSubmissionRelocation {
@@ -1564,83 +1464,5 @@ function cloneSubmissionRequest(
       capture: cloneCapture(entry.capture),
       relocation: cloneRelocation(entry.relocation),
     })),
-  };
-}
-
-function findDraftEntry(store: ReviewStoreFile, entryId: string) {
-  const ref = store.drafts.find((item) => item.entryId === entryId);
-  return ref ? findEntry(store, ref) : null;
-}
-
-function cloneAnchor(anchor: ReviewCommentAnchor): ReviewCommentAnchor {
-  return {
-    ...anchor,
-    revision: { ...anchor.revision },
-    ...(anchor.projection ? { projection: { ...anchor.projection } } : {}),
-  };
-}
-
-function canonicalEntryToComment(
-  entry: ReviewReviewerEntry,
-  pending: boolean,
-): ReviewComment {
-  return {
-    id: entry.id,
-    anchor: cloneAnchor(entry.anchor),
-    text: entry.text,
-    status: pending ? "pending" : "archived",
-    createdAt: entry.createdAt,
-    ...(!pending && entry.submittedAt ? { archivedAt: entry.submittedAt } : {}),
-    ...(!pending && entry.submissionId ? { batchId: entry.submissionId } : {}),
-  };
-}
-
-function cloneReviewerEntry(entry: ReviewReviewerEntry): ReviewReviewerEntry {
-  return {
-    ...entry,
-    anchor: cloneAnchor(entry.anchor),
-    capture:
-      entry.capture.status === "captured"
-        ? {
-            ...entry.capture,
-            projection: { ...entry.capture.projection },
-          }
-        : { status: "legacy-missing" },
-  };
-}
-
-function cloneSubmission(
-  submission: ReviewSubmissionSummary,
-): ReviewSubmissionSummary {
-  return {
-    ...submission,
-    entryRefs: submission.entryRefs.map((ref) => ({ ...ref })),
-  };
-}
-
-function cloneLegacyFile(file: ReviewCommentsFile): ReviewCommentsFile {
-  return {
-    version: file.version,
-    comments: file.comments.map((comment) => ({
-      ...comment,
-      anchor: cloneAnchor(comment.anchor),
-    })),
-    batches: file.batches.map((batch) => ({
-      ...batch,
-      commentIds: [...batch.commentIds],
-    })),
-  };
-}
-
-function cloneStoreFile(file: ReviewStoreFile): ReviewStoreFile {
-  return {
-    version: file.version,
-    sites: file.sites.map((site) => ({
-      ...site,
-      entries: site.entries.map(cloneReviewerEntry),
-      outcomes: site.outcomes.map((outcome) => ({ ...outcome })),
-    })),
-    drafts: file.drafts.map((draft) => ({ ...draft })),
-    submissions: file.submissions.map(cloneSubmission),
   };
 }
