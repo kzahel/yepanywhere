@@ -118,6 +118,169 @@ async function verify(path: string, file: SavedFile): Promise<void> {
     throw new Error("Saved creation attachment is missing or changed");
 }
 
+/** `sha256` is present when an earlier owner already recorded it. */
+type SourceRecord = UploadedFile & { sha256?: string };
+
+function assertReferenceCount(
+  source: CreationAttachmentSource | undefined,
+  legacy: CreationLegacyFiles | undefined,
+): void {
+  const sourceFiles = source && ("refs" in source ? source.refs : source.files);
+  const count =
+    (sourceFiles?.length ?? 0) +
+    (legacy?.files?.length ?? 0) +
+    (legacy?.images?.length ?? 0);
+  if (!count || count > 64)
+    throw new Error("Invalid creation attachment references");
+}
+
+async function resolveSourceRecords(
+  staging: AttachmentStagingService,
+  source: CreationAttachmentSource | undefined,
+): Promise<SourceRecord[]> {
+  if (!source) return [];
+  if ("files" in source) return [...source.files];
+  const refs =
+    source.owner.type === "draft"
+      ? (
+          await Promise.all(
+            source.refs.map((ref) =>
+              staging.validateDraftRefs(ref.batchId, [ref]),
+            ),
+          )
+        ).flat()
+      : await staging.validateQueueRefs(source.owner.queueItemId, source.refs);
+  return refs.map((ref) => {
+    const record = staging.getRecord(ref.id);
+    if (!record) throw new Error("Staged attachment is unavailable");
+    return record;
+  });
+}
+
+async function resolveLegacyFile(
+  owner: CreationOwner,
+  staging: AttachmentStagingService,
+  submitted: UploadedFile,
+): Promise<SourceRecord> {
+  if (
+    !submitted ||
+    typeof submitted.path !== "string" ||
+    !isAbsolute(submitted.path)
+  )
+    throw new Error("Invalid initial uploaded file");
+  let file = submitted;
+  if (owner.kind === "limited") {
+    const record = staging.getRecord(submitted.id);
+    if (!record || record.path !== submitted.path)
+      throw new Error("Initial files require this user's staged attachment");
+    if (record.owner.type !== "draft")
+      throw new Error("Initial files require this user's draft staging");
+    await staging.validateDraftRefs(record.owner.batchId, [record]);
+    file = record;
+  }
+  const path = await realpath(file.path),
+    stat = await lstat(path);
+  if (!stat.isFile() || stat.size !== file.size || stat.size > 64 * 1024 * 1024)
+    throw new Error("Initial uploaded file is missing or changed");
+  return { ...file, path };
+}
+
+async function copyIntoBundle(
+  bundle: string,
+  record: SourceRecord,
+): Promise<SavedFile> {
+  if (
+    !isSafeUploadPathSegment(record.name) ||
+    !isSafeUploadPathSegment(record.id)
+  )
+    throw new Error("Invalid initial upload name");
+  const path = join(bundle, record.name);
+  await copyFile(record.path, path);
+  const file: SavedFile = {
+    id: record.id,
+    name: record.name,
+    originalName: record.originalName,
+    mimeType: record.mimeType,
+    size: record.size,
+    sha256: record.sha256 ?? (await digest(path)),
+    ...(record.width !== undefined ? { width: record.width } : {}),
+    ...(record.height !== undefined ? { height: record.height } : {}),
+  };
+  await verify(path, file);
+  return file;
+}
+
+function decodeInlineImage(image: string): Buffer {
+  if (typeof image !== "string" || image.length > 48 * 1024 * 1024)
+    throw new Error("Invalid initial image size");
+  const raw = image.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))
+    throw new Error(
+      "Initial images require base64 bytes; use uploads for file paths",
+    );
+  return Buffer.from(raw, "base64");
+}
+
+function imageExtension(bytes: Buffer): string {
+  if (bytes.subarray(0, 4).equals(Buffer.from([137, 80, 78, 71]))) return "png";
+  if (bytes[0] === 255 && bytes[1] === 216) return "jpeg";
+  if (bytes.subarray(0, 3).toString() === "GIF") return "gif";
+  if (
+    bytes.subarray(0, 4).toString() === "RIFF" &&
+    bytes.subarray(8, 12).toString() === "WEBP"
+  )
+    return "webp";
+  throw new Error("Unsupported initial image bytes");
+}
+
+async function saveInlineImages(
+  bundle: string,
+  images: readonly string[],
+): Promise<SavedFile[]> {
+  const files: SavedFile[] = [];
+  let totalBytes = 0;
+  for (const [index, image] of images.entries()) {
+    const bytes = decodeInlineImage(image);
+    totalBytes += bytes.length;
+    if (!bytes.length || totalBytes > 32 * 1024 * 1024)
+      throw new Error("Invalid initial image size");
+    const ext = imageExtension(bytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const id = `image-${index}-${sha256.slice(0, 32)}`,
+      name = `${id}.${ext}`;
+    await writeFile(join(bundle, name), bytes);
+    files.push({
+      id,
+      name,
+      originalName: name,
+      mimeType: `image/${ext}`,
+      size: bytes.length,
+      sha256,
+      inlineImage: true,
+    });
+  }
+  return files;
+}
+
+/** Move a finished bundle into place, or prove the one already there. */
+async function publishBundle(
+  bundle: string,
+  target: string,
+  files: readonly SavedFile[],
+): Promise<void> {
+  try {
+    await rename(bundle, target);
+  } catch (error) {
+    if (
+      !["EEXIST", "ENOTEMPTY"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      throw error;
+    for (const file of files) await verify(join(target, file.name), file);
+  }
+}
+
 /** Filesystem preparation precedes the SQLite claim. Unclaimed bundles expire;
  * accepted bundles belong to the operation, independently of draft/Queue TTL. */
 export class CreationAttachments {
@@ -137,69 +300,13 @@ export class CreationAttachments {
   ): Promise<CreationAttachmentSnapshot> {
     this.cleanupPromise ??= this.cleanup();
     await this.cleanupPromise;
-    const count =
-      (source
-        ? "refs" in source
-          ? source.refs.length
-          : source.files.length
-        : 0) +
-      (legacy?.files?.length ?? 0) +
-      (legacy?.images?.length ?? 0);
-    if (!count || count > 64)
-      throw new Error("Invalid creation attachment references");
+    assertReferenceCount(source, legacy);
     const staging = this.staging.forUser(
       owner.kind === "limited" ? owner.username : null,
     );
-    const refs =
-      source && "refs" in source
-        ? source.owner.type === "draft"
-          ? (
-              await Promise.all(
-                source.refs.map((ref) =>
-                  staging.validateDraftRefs(ref.batchId, [ref]),
-                ),
-              )
-            ).flat()
-          : await staging.validateQueueRefs(
-              source.owner.queueItemId,
-              source.refs,
-            )
-        : [];
-    const records: (UploadedFile & { sha256?: string })[] = refs.map((ref) => {
-      const record = staging.getRecord(ref.id);
-      if (!record) throw new Error("Staged attachment is unavailable");
-      return record;
-    });
-    if (source && "files" in source) records.push(...source.files);
-    for (const submitted of legacy?.files ?? []) {
-      if (
-        !submitted ||
-        typeof submitted.path !== "string" ||
-        !isAbsolute(submitted.path)
-      )
-        throw new Error("Invalid initial uploaded file");
-      let file = submitted;
-      if (owner.kind === "limited") {
-        const record = staging.getRecord(submitted.id);
-        if (!record || record.path !== submitted.path)
-          throw new Error(
-            "Initial files require this user's staged attachment",
-          );
-        if (record.owner.type !== "draft")
-          throw new Error("Initial files require this user's draft staging");
-        await staging.validateDraftRefs(record.owner.batchId, [record]);
-        file = record;
-      }
-      const path = await realpath(file.path),
-        stat = await lstat(path);
-      if (
-        !stat.isFile() ||
-        stat.size !== file.size ||
-        stat.size > 64 * 1024 * 1024
-      )
-        throw new Error("Initial uploaded file is missing or changed");
-      records.push({ ...file, path });
-    }
+    const records = await resolveSourceRecords(staging, source);
+    for (const submitted of legacy?.files ?? [])
+      records.push(await resolveLegacyFile(owner, staging, submitted));
     // Refuse before copying; the snapshot repeats this with inline images.
     if (exceedsOperationBytes(records))
       throw new Error("Creation attachments exceed the operation bound");
@@ -207,66 +314,9 @@ export class CreationAttachments {
     await mkdir(temp, { recursive: true });
     try {
       const files: SavedFile[] = [];
-      for (const record of records) {
-        if (
-          !isSafeUploadPathSegment(record.name) ||
-          !isSafeUploadPathSegment(record.id)
-        )
-          throw new Error("Invalid initial upload name");
-        const path = join(temp, record.name);
-        await copyFile(record.path, path);
-        const f: SavedFile = {
-          id: record.id,
-          name: record.name,
-          originalName: record.originalName,
-          mimeType: record.mimeType,
-          size: record.size,
-          sha256: record.sha256 ?? (await digest(path)),
-          ...(record.width !== undefined ? { width: record.width } : {}),
-          ...(record.height !== undefined ? { height: record.height } : {}),
-        };
-        await verify(path, f);
-        files.push(f);
-      }
-      let inlineImageBytes = 0;
-      for (const [index, image] of (legacy?.images ?? []).entries()) {
-        if (typeof image !== "string" || image.length > 48 * 1024 * 1024)
-          throw new Error("Invalid initial image size");
-        const raw = image.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))
-          throw new Error(
-            "Initial images require base64 bytes; use uploads for file paths",
-          );
-        const bytes = Buffer.from(raw, "base64"),
-          sha256 = createHash("sha256").update(bytes).digest("hex");
-        inlineImageBytes += bytes.length;
-        if (!bytes.length || inlineImageBytes > 32 * 1024 * 1024)
-          throw new Error("Invalid initial image size");
-        const ext = bytes.subarray(0, 4).equals(Buffer.from([137, 80, 78, 71]))
-          ? "png"
-          : bytes[0] === 255 && bytes[1] === 216
-            ? "jpeg"
-            : bytes.subarray(0, 3).toString() === "GIF"
-              ? "gif"
-              : bytes.subarray(0, 4).toString() === "RIFF" &&
-                  bytes.subarray(8, 12).toString() === "WEBP"
-                ? "webp"
-                : undefined;
-        if (!ext) throw new Error("Unsupported initial image bytes");
-        const id = `image-${index}-${sha256.slice(0, 32)}`,
-          name = `${id}.${ext}`;
-        const file: SavedFile = {
-          id,
-          name,
-          originalName: name,
-          mimeType: `image/${ext}`,
-          size: bytes.length,
-          sha256,
-          inlineImage: true,
-        };
-        await writeFile(join(temp, name), bytes);
-        files.push(file);
-      }
+      for (const record of records)
+        files.push(await copyIntoBundle(temp, record));
+      files.push(...(await saveInlineImages(temp, legacy?.images ?? [])));
       const groupId = createHash("sha256")
         .update(JSON.stringify({ owner, requestId, files }))
         .digest("hex");
@@ -275,19 +325,8 @@ export class CreationAttachments {
         join(temp, "manifest.json"),
         JSON.stringify({ owner, requestId, createdAt: Date.now(), snapshot }),
       );
-      const target = join(this.root, groupId);
       if (source && "files" in source) await source.authorize();
-      try {
-        await rename(temp, target);
-      } catch (error) {
-        if (
-          !["EEXIST", "ENOTEMPTY"].includes(
-            (error as NodeJS.ErrnoException).code ?? "",
-          )
-        )
-          throw error;
-        for (const f of files) await verify(join(target, f.name), f);
-      }
+      await publishBundle(temp, join(this.root, groupId), files);
       return snapshot;
     } finally {
       await rm(temp, { recursive: true, force: true });

@@ -64,6 +64,152 @@ interface Row {
   source: string;
 }
 
+type ResolveId = (id: string) => string;
+
+function resumeCursor(saved: string | undefined): Cursor {
+  const cursor: Cursor =
+    saved === undefined
+      ? { phase: 0, through: "", high: null }
+      : JSON.parse(saved);
+  if (
+    !Number.isInteger(cursor.phase) ||
+    cursor.phase < 0 ||
+    cursor.phase >= tables.length ||
+    typeof cursor.through !== "string" ||
+    (cursor.high !== null && typeof cursor.high !== "string")
+  )
+    throw new Error("Invalid relationship reconciliation progress");
+  return cursor;
+}
+
+function prepareBatchRead(
+  database: SqliteDatabase,
+  phase: number,
+): SqliteStatement | undefined {
+  const table = tables[phase];
+  const key = keys[phase];
+  if (!table || !key) return undefined;
+  return database.prepare(
+    `SELECT ${key} AS position, (SELECT COALESCE(MAX(${key}), '') FROM ${table}) AS high,
+              ${projections[phase]} AS source FROM ${table}
+             WHERE ${key} > ? AND ${key} <= COALESCE(?, (SELECT COALESCE(MAX(${key}), '') FROM ${table})) ORDER BY ${key} LIMIT ${BATCH}`,
+  );
+}
+
+function resolveCreationSource(
+  source: CreationRelationshipSource,
+  resolveId: ResolveId,
+): CreationRelationshipSource {
+  const { copy, lineage } = source;
+  return {
+    ...source,
+    sessionId: resolveId(source.sessionId),
+    ...(copy
+      ? { copy: { ...copy, sourceSessionId: resolveId(copy.sourceSessionId) } }
+      : {}),
+    lineage: {
+      asideOf: lineage?.asideOf ? resolveId(lineage.asideOf) : undefined,
+      continuedFrom: lineage?.continuedFrom
+        ? resolveId(lineage.continuedFrom)
+        : undefined,
+    },
+  };
+}
+
+function resolveMetadataSource(
+  source: SessionMetadata,
+  resolveId: ResolveId,
+): SessionMetadata {
+  return {
+    ...source,
+    parentSessionId: source.parentSessionId
+      ? resolveId(source.parentSessionId)
+      : undefined,
+    forkedFromSessionId: source.forkedFromSessionId
+      ? resolveId(source.forkedFromSessionId)
+      : undefined,
+  };
+}
+
+/** Write the relationships of one source row, as its phase projected it. */
+function reconcileSourceRow(
+  writer: SessionRelationshipWriter,
+  phase: number,
+  projected: string,
+  resolveId: ResolveId,
+): void {
+  const source = JSON.parse(projected);
+  switch (phase) {
+    case 0:
+      writer.creationWithinTransaction(
+        resolveCreationSource(source, resolveId),
+        resolveId,
+      );
+      break;
+    case 1:
+      writer.metadataWithinTransaction(
+        resolveId(source.sessionId),
+        resolveMetadataSource(source, resolveId),
+      );
+      break;
+    case 3:
+      writer.outboundWithinTransaction({
+        ...source,
+        sourceSessionId: source.sourceSessionId
+          ? resolveId(source.sourceSessionId)
+          : null,
+      } as OutboundRelationshipSource);
+      break;
+  }
+}
+
+function advanceCursor(cursor: Cursor, rows: readonly Row[]): Cursor {
+  const last = rows.at(-1);
+  const high = cursor.high ?? rows[0]?.high ?? null;
+  // Range/order belongs to SQLite's collation, not JS UTF-16 order.
+  return !last || rows.length < BATCH || last.position === high
+    ? { phase: cursor.phase + 1, through: "", high: null }
+    : { phase: cursor.phase, through: last.position, high };
+}
+
+/** Reconcile one source batch and its progress; false once nothing is left. */
+function reconcileBatch(
+  database: SqliteDatabase,
+  writer: SessionRelationshipWriter,
+  statements: SqliteStatement[],
+  resolveId: ResolveId,
+): boolean {
+  const previous = writer.index.checkpoint(PRODUCER, SOURCE);
+  if (previous?.state === "complete") return false;
+  const cursor = resumeCursor(previous?.cursor);
+  const { phase } = cursor;
+  const statement = statements[phase] ?? prepareBatchRead(database, phase);
+  if (statement) statements[phase] = statement;
+  const rows = statement?.all<Row>(cursor.through, cursor.high) ?? [];
+  for (const row of rows)
+    reconcileSourceRow(writer, phase, row.source, resolveId);
+  const next = advanceCursor(cursor, rows);
+  const complete = next.phase === tables.length;
+  const accepted = writer.index.publishWithinTransaction({
+    observation: {
+      producer: PRODUCER,
+      sourceKey: SOURCE,
+      sourceVersion: "1",
+      extractorVersion: 1,
+      observedAt: new Date().toISOString(),
+    },
+    expectedRevision: previous?.revision ?? null,
+    facts: [],
+    progress: {
+      state: complete ? "complete" : "partial",
+      cursor: JSON.stringify(next),
+    },
+  });
+  if (!accepted)
+    throw new Error("Relationship reconciliation lost its transaction fence");
+  return !complete;
+}
+
 /**
  * Finite upgrade/restart work, independent of request delivery. Each source
  * batch and progress commit in one owner transaction. New/updated rows already
@@ -84,115 +230,9 @@ export function reconcileSessionRelationships(
       while (!signal.aborted) {
         await new Promise<void>((resolve) => setImmediate(resolve));
         if (signal.aborted) return;
-        const more = database.transaction(() => {
-          const previous = writer.index.checkpoint(PRODUCER, SOURCE);
-          if (previous?.state === "complete") return false;
-          const cursor: Cursor = previous
-            ? JSON.parse(previous.cursor)
-            : { phase: 0, through: "", high: null };
-          if (
-            !Number.isInteger(cursor.phase) ||
-            cursor.phase < 0 ||
-            cursor.phase >= tables.length ||
-            typeof cursor.through !== "string" ||
-            (cursor.high !== null && typeof cursor.high !== "string")
-          )
-            throw new Error("Invalid relationship reconciliation progress");
-          const phase = cursor.phase;
-          const table = tables[phase];
-          const key = keys[phase];
-          if (table && key)
-            statements[phase] ??= database.prepare(
-              `SELECT ${key} AS position, (SELECT COALESCE(MAX(${key}), '') FROM ${table}) AS high,
-              ${projections[phase]} AS source FROM ${table}
-             WHERE ${key} > ? AND ${key} <= COALESCE(?, (SELECT COALESCE(MAX(${key}), '') FROM ${table})) ORDER BY ${key} LIMIT ${BATCH}`,
-            );
-          const rows =
-            statements[phase]?.all<Row>(cursor.through, cursor.high) ?? [];
-          for (const row of rows) {
-            const source = JSON.parse(row.source);
-            switch (phase) {
-              case 0:
-                writer.creationWithinTransaction(
-                  {
-                    ...source,
-                    sessionId: resolveId(source.sessionId),
-                    ...(source.copy
-                      ? {
-                          copy: {
-                            ...source.copy,
-                            sourceSessionId: resolveId(
-                              source.copy.sourceSessionId,
-                            ),
-                          },
-                        }
-                      : {}),
-                    lineage: {
-                      asideOf: source.lineage?.asideOf
-                        ? resolveId(source.lineage.asideOf)
-                        : undefined,
-                      continuedFrom: source.lineage?.continuedFrom
-                        ? resolveId(source.lineage.continuedFrom)
-                        : undefined,
-                    },
-                  } as CreationRelationshipSource,
-                  resolveId,
-                );
-                break;
-              case 1:
-                writer.metadataWithinTransaction(resolveId(source.sessionId), {
-                  ...source,
-                  parentSessionId: source.parentSessionId
-                    ? resolveId(source.parentSessionId)
-                    : undefined,
-                  forkedFromSessionId: source.forkedFromSessionId
-                    ? resolveId(source.forkedFromSessionId)
-                    : undefined,
-                } as SessionMetadata);
-                break;
-              case 3:
-                writer.outboundWithinTransaction({
-                  ...source,
-                  sourceSessionId: source.sourceSessionId
-                    ? resolveId(source.sourceSessionId)
-                    : null,
-                } as OutboundRelationshipSource);
-                break;
-            }
-          }
-          const done =
-            rows.length < BATCH ||
-            // Range/order belongs to SQLite's collation, not JS UTF-16 order.
-            rows.at(-1)!.position === (cursor.high ?? rows[0]!.high);
-          const next: Cursor = done
-            ? { phase: phase + 1, through: "", high: null }
-            : {
-                phase,
-                through: rows.at(-1)!.position,
-                high: cursor.high ?? rows[0]!.high,
-              };
-          const complete = next.phase === tables.length;
-          const accepted = writer.index.publishWithinTransaction({
-            observation: {
-              producer: PRODUCER,
-              sourceKey: SOURCE,
-              sourceVersion: "1",
-              extractorVersion: 1,
-              observedAt: new Date().toISOString(),
-            },
-            expectedRevision: previous?.revision ?? null,
-            facts: [],
-            progress: {
-              state: complete ? "complete" : "partial",
-              cursor: JSON.stringify(next),
-            },
-          });
-          if (!accepted)
-            throw new Error(
-              "Relationship reconciliation lost its transaction fence",
-            );
-          return !complete;
-        });
+        const more = database.transaction(() =>
+          reconcileBatch(database, writer, statements, resolveId),
+        );
         if (!more) return;
       }
     } finally {
