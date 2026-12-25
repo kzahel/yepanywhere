@@ -13,7 +13,10 @@ describe("parseYaAskBlocks", () => {
     const text = [
       "Two things.",
       "",
-      block("blocking", "Q: Drop the old column?\nOptions: Drop it | Keep it |"),
+      block(
+        "blocking",
+        "Q: Drop the old column?\nOptions: Drop it | Keep it |",
+      ),
       "",
       block("async", "Q: Which name\nreads better?"),
       "Going on with the tests.",
@@ -40,7 +43,9 @@ describe("parseYaAskBlocks", () => {
     ])
       expect(parseYaAskBlocks(text), text).toEqual([]);
     expect(
-      parseYaAskBlocks(`\`\`\`\n${shown}\n\`\`\`\n${block("async", "Q: Real?")}`),
+      parseYaAskBlocks(
+        `\`\`\`\n${shown}\n\`\`\`\n${block("async", "Q: Real?")}`,
+      ),
     ).toMatchObject([{ title: "Real?" }]);
   });
 
