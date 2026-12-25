@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import {
   projectPublicShareSession,
   publicSharePromptText,
+  VISIBLE_SYSTEM_SUBTYPES,
 } from "../../src/services/public-share-projection.js";
 
 const projectId = toUrlProjectId("/work/project");
@@ -64,6 +65,55 @@ function visibleRows(session: AppSession): RenderItem[] {
 }
 
 describe("projectPublicShareSession", () => {
+  it.each([...VISIBLE_SYSTEM_SUBTYPES])(
+    "accepts projected %s rows in the viewer",
+    (subtype) => {
+      const examples: Record<string, object> = {
+        codex_tool_orphans: { orphanedToolUseIds: ["call"] },
+        rewound_group: {
+          content: "",
+          rewoundGroupId: "group",
+          rewoundGroup: {
+            reason: "clear",
+            cutTurnIndex: 1,
+            droppedTurnCount: 1,
+            rowCount: 2,
+            at: "2026-12-25T00:00:00Z",
+          },
+        },
+        session_writes_lost: {
+          error_code: "ENOSPC",
+          lost: ["transcript"],
+          transcript_session_ids: ["private"],
+        },
+      };
+      const session = projectPublicShareSession(
+        makeSession([
+          {
+            type: "system",
+            uuid: "s1",
+            subtype,
+            ...(examples[subtype] ?? { content: "Notice" }),
+          },
+        ]),
+      );
+      expect(session.messages).toMatchObject([{ type: "system", subtype }]);
+      expect(session.messages[0]).not.toHaveProperty("transcript_session_ids");
+      expect(
+        isPublicSessionShareResponse({
+          share: {
+            mode: "live",
+            title: null,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            source: { projectId, sessionId: session.id },
+          },
+          session,
+        }),
+      ).toBe(true);
+    },
+  );
+
   it("serializes no session, row or block field the viewer does not read", () => {
     const secret = "PRIVATE";
     const session = makeSession(

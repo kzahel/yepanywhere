@@ -111,7 +111,7 @@ const BLOCK_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 
 /** System rows the transcript view draws, or reads to draw another row. */
-const VISIBLE_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
+export const VISIBLE_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
   "away_summary",
   "codex_tool_orphans",
   "compact_boundary",

@@ -1154,7 +1154,20 @@ function isAppSystemEntry(value: Record<string, unknown>): boolean {
     case "content_filter_block":
     case "subagent_activity":
     case "config_ack":
+    case "tool_output":
       return typeof value.content === "string";
+    case "rewound_group":
+      return (
+        hasStringFields(value, "content", "rewoundGroupId") &&
+        isUnknownRecord(value.rewoundGroup)
+      );
+    case "session_writes_lost":
+      return (
+        typeof value.error_code === "string" &&
+        Array.isArray(value.lost) &&
+        value.lost.length > 0 &&
+        value.lost.every((item) => typeof item === "string")
+      );
     case "init":
       return typeof value.session_id === "string";
     case "status":
