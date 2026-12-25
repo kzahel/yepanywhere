@@ -645,21 +645,22 @@ export const RenderItemComponent = memo(function RenderItemComponent({
         return (
           <AsyncQuestionMessage
             renderId={item.id}
+            text={item.text}
             projectPathLinks={item.projectPathLinks}
-            fallback={
+            fallback={(text, html) => (
               <TextBlock
-                text={item.text}
-                isStreaming={item.isStreaming}
+                text={text}
+                isStreaming={html === undefined && item.isStreaming}
                 abortedMidStream={item.abortedMidStream}
                 isProgressSummary={item.isProgressSummary}
-                augmentHtml={item.augmentHtml}
+                augmentHtml={html ?? item.augmentHtml}
                 projectPathLinks={item.projectPathLinks}
                 renderItemId={item.id}
                 onQuoteBlock={onQuoteTextBlock}
                 alwaysShowQuoteCircle={alwaysShowQuoteCircle}
                 paragraphQuoteCirclesEnabled={paragraphQuoteCirclesEnabled}
               />
-            }
+            )}
           />
         );
 

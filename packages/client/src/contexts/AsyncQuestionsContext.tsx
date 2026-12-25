@@ -18,6 +18,8 @@ import {
 import { useQuestionReminderTurns } from "../hooks/useQuestionReminderTurns";
 import {
   collectAsyncQuestions,
+  findQuestionTarget,
+  type QuestionTarget,
   getQuestionReminderStage,
   type AsyncQuestion,
 } from "../lib/asyncQuestions";
@@ -74,7 +76,7 @@ export function AsyncQuestionsProvider({
   send(text: string): Promise<boolean>;
   quote(text: string): unknown;
   focusComposer(): void;
-  target?: { messageId: string; index: number; token: string };
+  target?: QuestionTarget & { token: string };
   children: ReactNode;
 }) {
   const reminderTurns = useQuestionReminderTurns();
@@ -224,10 +226,7 @@ export function AsyncQuestionsProvider({
   const consumedTarget = useRef<string | null>(null);
   useEffect(() => {
     if (!target || consumedTarget.current === target.token) return;
-    const question = questions.find(
-      (item) =>
-        item.messageId === target.messageId && item.index === target.index,
-    );
+    const question = findQuestionTarget(questions, target);
     if (!question) return;
     consumedTarget.current = target.token;
     returnPosition.current = {

@@ -6,6 +6,7 @@ import {
   normalizeRecapAfterSeconds,
 } from "@yep-anywhere/shared";
 import type { ProjectAppTarget } from "../api/projectApp";
+import type { QuestionTarget } from "./asyncQuestions";
 
 export interface InitialSessionStatus {
   owner: "self";
@@ -18,7 +19,7 @@ export interface InitialSessionStatus {
 
 export interface SessionNavigationState {
   projectApp?: ProjectAppTarget;
-  asyncQuestion?: { messageId: string; index: number };
+  asyncQuestion?: QuestionTarget;
   initialStatus?: InitialSessionStatus;
   initialTitle?: string;
   initialModel?: string;
@@ -122,6 +123,12 @@ export function parseSessionNavigationState(
           asyncQuestion: {
             messageId: value.asyncQuestion.messageId,
             index: value.asyncQuestion.index,
+            ...(typeof value.asyncQuestion.title === "string"
+              ? { title: value.asyncQuestion.title }
+              : {}),
+            ...(typeof value.asyncQuestion.askedAtMs === "number"
+              ? { askedAtMs: value.asyncQuestion.askedAtMs }
+              : {}),
           },
         }
       : {}),

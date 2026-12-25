@@ -6,7 +6,10 @@ import {
   collectQuoteReplies,
   quoteReplyKey,
 } from "@yep-anywhere/shared/transcript/quoteReplies";
-import type { YaAskMode } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import {
+  QUESTION_PREVIEW_TITLE_LIMIT,
+  type YaAskMode,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type { YaDoneBlock } from "@yep-anywhere/shared/transcript/yaDoneBlocks";
 
 export type QuestionSummary = NonNullable<AppSessionSummary["asyncQuestions"]>;
@@ -15,7 +18,6 @@ export type QuestionSummary = NonNullable<AppSessionSummary["asyncQuestions"]>;
 export const QUESTION_PREVIEW_BYTES = 2 * 1024 * 1024;
 const MAX_QUESTIONS = 128;
 const MAX_TURN_AGE = 32;
-const MAX_TITLE = 320;
 
 export const estimateQuestionBytes = (value: QuestionSummary) =>
   256 + JSON.stringify(value).length * 2;
@@ -82,7 +84,7 @@ export class OpenQuestionScan {
       this.questions.push({
         messageId: id,
         index,
-        title: title.slice(0, MAX_TITLE),
+        title: title.slice(0, QUESTION_PREVIEW_TITLE_LIMIT),
         age: this.age,
         ...(askedAt ? { askedAt } : {}),
         ...(mode ? { mode } : {}),

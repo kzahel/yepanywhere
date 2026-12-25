@@ -22,6 +22,7 @@ export interface YaAskBlock {
 
 /** What every block starts with, for a cheap test before parsing. */
 export const YA_ASK_MARKER = "[YA-ASK";
+export const QUESTION_PREVIEW_TITLE_LIMIT = 320;
 
 const OPEN = /^ {0,3}\[YA-ASK[ \t]+mode=(blocking|async)[ \t]*\][ \t]*$/;
 const CLOSE = /^ {0,3}\[\/YA-ASK\][ \t]*$/;
@@ -57,8 +58,32 @@ function parseBody(
 /** The complete blocks in one message's text, in order. */
 export function parseYaAskBlocks(text: string): YaAskBlock[] {
   const blocks: YaAskBlock[] = [];
-  if (!text.includes(YA_ASK_MARKER)) return blocks;
+  if (text.includes(YA_ASK_MARKER))
+    visitAsks(text.split(/\r?\n/), (block) => blocks.push(block));
+  return blocks;
+}
+
+/** Keep examples and incomplete blocks readable until a card replaces them. */
+export function proseWithoutYaAsks(text: string): string {
   const lines = text.split(/\r?\n/);
+  const prose: string[] = [];
+  let start = 0;
+  visitAsks(lines, (_, first, last) => {
+    prose.push(lines.slice(start, first).join("\n"));
+    start = last + 1;
+  });
+  if (!start) return text;
+  prose.push(lines.slice(start).join("\n"));
+  return prose
+    .join("\n")
+    .trimEnd()
+    .replace(/^\s*\n/, "");
+}
+
+function visitAsks(
+  lines: string[],
+  visit: (block: YaAskBlock, first: number, last: number) => void,
+) {
   let fence: string | undefined;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
@@ -86,10 +111,9 @@ export function parseYaAskBlocks(text: string): YaAskBlock[] {
       end++;
     if (end === lines.length || !CLOSE.test(lines[end]!)) continue;
     const body = parseBody(lines.slice(index + 1, end));
-    if (body) blocks.push({ mode: mode as YaAskMode, ...body });
+    if (body) visit({ mode: mode as YaAskMode, ...body }, index, end);
     index = end;
   }
-  return blocks;
 }
 
 /**

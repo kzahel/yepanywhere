@@ -1,14 +1,78 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
+import { proseWithoutYaAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import { buildSessionDetailRenderItems } from "./sessionDetail/renderItems";
+import { parseSessionNavigationState } from "./sessionNavigationState";
 import {
   collectAsyncQuestions,
+  findQuestionTarget,
   getQuestionElapsedMs,
   getQuestionReminderStage,
   QUESTION_REMINDER_MAX_AGE_MS,
 } from "./asyncQuestions";
 
 describe("async question reminders", () => {
+  it.each(["async", "blocking"])(
+    "opens a %s Antigravity log preview on the live reply",
+    (mode) => {
+      const title = "Which layout?";
+      const content = `Ready.\n[YA-ASK mode=${mode}]\nQ: ${title}\nOptions: Phone | Desktop\n[/YA-ASK]`;
+      const askedAtMs = Date.parse("2026-12-25T22:20:34Z");
+      const target = parseSessionNavigationState({
+        asyncQuestion: {
+          messageId: "agy:step-506:text",
+          index: 0,
+          title,
+          askedAtMs,
+        },
+      }).asyncQuestion!;
+      const project = (body: string) =>
+        collectAsyncQuestions(
+          buildSessionDetailRenderItems({
+            provider: "antigravity",
+            messages: [-410000, 5162].map((offset, i) => ({
+              type: "assistant",
+              uuid: `agy:turn-${i}:8`,
+              timestamp: new Date(askedAtMs + offset).toISOString(),
+              message: { role: "assistant", content: body },
+            })),
+          }),
+        );
+      expect(project(content.slice(0, -1))).toHaveLength(0);
+      const questions = project(content);
+      expect(findQuestionTarget(questions, target)).toMatchObject({
+        mode,
+        renderId: "agy:turn-1:8",
+        options: ["Phone", "Desktop"],
+      });
+      expect(
+        findQuestionTarget(questions, {
+          ...target,
+          messageId: "other:step-506:text",
+        }),
+      ).toBeUndefined();
+      const ambiguous = [
+        ...questions,
+        { ...questions[1]!, messageId: "agy:another:1" },
+      ];
+      expect(findQuestionTarget(ambiguous, target)).toBeUndefined();
+      expect(
+        findQuestionTarget(ambiguous, { ...target, messageId: "agy:turn-1:8" }),
+      ).toBe(questions[1]);
+    },
+  );
+
+  it("removes only complete question cards from the surrounding prose", () => {
+    const ask = "[YA-ASK mode=blocking]\nQ: Ready?\n[/YA-ASK]";
+    const example = `~~~\n${ask}\n~~~`;
+    const partial = ask.slice(0, -1);
+    expect(proseWithoutYaAsks(ask)).toBe("");
+    expect(
+      proseWithoutYaAsks([example, ask, "Next", ask, partial].join("\r\n")),
+    ).toBe([example, "Next", partial].join("\n"));
+  });
+
   it("counts questions separately and ages them by subsequent user prompts", () => {
     const items: RenderItem[] = [
       {

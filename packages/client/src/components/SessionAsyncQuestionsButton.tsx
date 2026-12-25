@@ -197,6 +197,8 @@ function QuestionButton({
               asyncQuestion: {
                 messageId: question.messageId,
                 index: question.index,
+                title: question.title,
+                askedAtMs: question.askedAtMs,
               },
             },
           },

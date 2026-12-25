@@ -11,6 +11,7 @@ import {
 import { contentBlocksText } from "@yep-anywhere/shared/transcript/slashCommandBodies";
 import {
   parseYaAskBlocks,
+  QUESTION_PREVIEW_TITLE_LIMIT,
   type YaAskBlock,
   type YaAskMode,
 } from "@yep-anywhere/shared/transcript/yaAskBlocks";
@@ -36,6 +37,41 @@ export interface AsyncQuestion {
    */
   sessionActivityMs?: number;
   answer?: string;
+}
+
+export type QuestionTarget = Pick<
+  AsyncQuestion,
+  "messageId" | "index" | "askedAtMs"
+> & {
+  title?: string;
+};
+
+/** Antigravity's log names a planner step at creation. Its live transcript
+ * names the turn and chunk at delivery. Match only a unique delivery of
+ * that question in the same conversation, allowing for generation time. */
+export function findQuestionTarget(
+  questions: readonly AsyncQuestion[],
+  target: QuestionTarget,
+) {
+  const exact = questions.find(
+    (q) => q.messageId === target.messageId && q.index === target.index,
+  );
+  const { title, askedAtMs, index } = target;
+  if (exact || !title || askedAtMs === undefined) return exact;
+  const conversation = /^([^:]+):step-\d+:text$/.exec(target.messageId)?.[1];
+  if (!conversation) return;
+  const matches = questions.filter(
+    (q) =>
+      q.embedded &&
+      q.index === index &&
+      q.messageId.startsWith(conversation + ":") &&
+      /^[^:]+:[^:]+:\d+$/.test(q.messageId) &&
+      q.askedAtMs !== undefined &&
+      q.askedAtMs >= askedAtMs &&
+      q.askedAtMs - askedAtMs <= 120_000 &&
+      q.title.slice(0, QUESTION_PREVIEW_TITLE_LIMIT) === title,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /**
