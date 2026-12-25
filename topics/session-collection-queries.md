@@ -3,6 +3,7 @@
 Retained `/api/sessions?summaryMode=retained` and `/api/inbox?summaryMode=retained`
 share one query owner per `RetainedSessionCollections` and dependency set.
 `retained-session-query.ts` owns synchronization and lifecycle;
+`session-index-rows.ts` builds the source and v0 rows it stores;
 `session-collection-sql.ts` owns its portable SQLite working tables. The
 unretained compatibility path and standalone `/api/sessions/stats` retain
 their existing behavior. The retained REST response shapes are unchanged.

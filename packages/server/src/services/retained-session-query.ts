@@ -20,16 +20,16 @@ import { SessionQueryCheckpoint } from "./session-query-checkpoint.js";
 import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
 import {
   isYaSessionId,
-  truncateSessionTitle,
   type NativeSessionRef,
   type ProviderChildSessionSummary,
 } from "@yep-anywhere/shared";
-import { getProjectName, isDetachedProjectPath } from "../projects/paths.js";
+import { getProjectName } from "../projects/paths.js";
 import {
   projectCatalogIdentities,
   projectCatalogIdentityResult,
   catalogWithIdentityConflicts,
   nativeCatalogSessionRef,
+  type ProjectedCatalogRow,
 } from "../sessions/catalog-identity.js";
 import {
   sessionCatalogRowKey,
@@ -58,11 +58,17 @@ import {
 import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
 import { overlayProviderChildStatuses } from "../sessions/provider-child-status.js";
 import type { ApiSession } from "../core-api/contracts.js";
-import {
-  apiTimestamp,
-  type SessionApiIndexRow,
-  type SessionApiPageQuery,
+import type {
+  SessionApiIndexRow,
+  SessionApiPageQuery,
 } from "./session-api-collection.js";
+import {
+  collectionSource,
+  type IndexedSources,
+  selectApiSource,
+  sessionApiIndexRow,
+  spansProjects,
+} from "./session-index-rows.js";
 
 /** A single weakly owned query projection per retained collection, never per tab.
  * Different dependency owners replace the projection, rather than sharing facts.
@@ -123,6 +129,33 @@ const INBOX_CLOCK_BUCKET_MS = 60_000;
 type StoredCollectionItem = GlobalSessionItem & {
   inboxModelConfig?: InboxModelConfig;
 };
+
+/** What a synchronization must read again; it grows as changes are found. */
+interface AffectedRows {
+  ids: Set<string>;
+  projects: Set<string>;
+}
+/** Native rows read by a synchronization, by `sessionCatalogRowKey`. */
+type NativeRows = Map<string, Readonly<SessionCatalogRow>>;
+/** Public rows under the key of the native row each was projected from. */
+type ProjectedRows = Map<string, ProjectedCatalogRow>;
+function nativeRowKey(row: ProjectedCatalogRow) {
+  return sessionCatalogRowKey({ ...row, sessionId: row.nativeSessionId });
+}
+
+/** One session's rows, ready to compare with the index and store. */
+interface SessionIndexUpdate {
+  cards: ReturnType<typeof projectCardMembership>;
+  api?: SessionApiIndexRow;
+  item?: StoredCollectionItem;
+  id: string;
+  key: string | null;
+  ordinal: number;
+  parent: string | null;
+  automatic: boolean;
+  live: boolean;
+  attention: boolean;
+}
 
 export class RetainedSessionQuery {
   private readonly sql: SessionCollectionSql;
@@ -325,57 +358,115 @@ export class RetainedSessionQuery {
     this.service.querySignal.throwIfAborted();
     const full = changes.full;
     if (full) this.rebuilt = true;
-    const affected = new Set<string>();
     this.overflow = false;
-    for (const id of this.sql.dirty()) affected.add(id);
-    for (const id of this.pendingIds) affected.add(id);
+    const affected: AffectedRows = {
+      ids: this.takeAffectedIds(),
+      projects: new Set(),
+    };
+    if (full) this.beginReplacement(affected);
+    this.removeSources(changes.removed, affected);
+    const native = await this.readNativeRows(changes.rows);
+    const changedSources = native.size;
+    const projectedByKey = await this.writeSources(native, affected);
+    this.refreshProjectNames(full, affected);
+    const cutoff = this.cutoff(now);
+    const updates = await this.readUpdates(
+      [...affected.ids],
+      native,
+      projectedByKey,
+      cutoff,
+    );
+    this.service.querySignal.throwIfAborted();
+    if (this.disposed) throw new Error("Collection query owner retired");
+    // Filter out unchanged live-session updates before opening a write
+    // transaction so read-only polls take no write lock and fire no mirror
+    // triggers when nothing changed.
+    const pendingWrites = full
+      ? updates
+      : updates.filter((update) => !this.matchesUpdate(update, cutoff));
+    await this.writeUpdates(pendingWrites, cutoff);
+    if (full) {
+      await this.sql.finishReplacement(this.service.querySignal);
+      this.checkpoint?.finishReplacement();
+    }
+    const expired = await this.sql.expire(cutoff, this.service.querySignal);
+    const creatorsChanged = await this.synchronizeCreators();
+    const mutated =
+      full ||
+      changes.removed.length > 0 ||
+      changedSources > 0 ||
+      affected.projects.size > 0 ||
+      pendingWrites.length > 0 ||
+      expired ||
+      creatorsChanged;
+    this.token = {
+      catalogEpoch: changes.catalogEpoch,
+      catalogGeneration: changes.catalogGeneration,
+    };
+    if (revision !== undefined)
+      this.saveCheckpoint(this.token, revision, overlayRevision, mutated);
+  }
+  /** Sessions whose stored rows may be out of date, apart from source changes. */
+  private takeAffectedIds() {
+    const ids = new Set<string>(this.sql.dirty());
+    for (const id of this.pendingIds) ids.add(id);
     this.pendingIds = new Set(
       this.deps.sessionMetadataService?.collectionState?.().pending.keys() ??
         [],
     );
-    for (const id of this.pendingIds) affected.add(id);
-    for (const id of this.sql.liveIds()) affected.add(id);
+    for (const id of this.pendingIds) ids.add(id);
+    for (const id of this.sql.liveIds()) ids.add(id);
     for (const process of this.deps.supervisor?.getAllProcesses?.() ?? [])
-      affected.add(process.sessionId);
-    const sourceProjects = new Set<string>();
-    if (full) {
-      this.checkpoint?.beginReplacement();
-      this.sql.beginReplacement();
-      this.names.clear();
-      this.nextOrdinal = 0;
-      this.nextControlOrdinal = 1_000_000_000;
-      for (const row of this.deps.sessionMetadataService?.creations?.listProjections() ??
-        [])
-        affected.add(row.sessionId);
-    }
-    for (const key of changes.removed) {
+      ids.add(process.sessionId);
+    return ids;
+  }
+  private beginReplacement(affected: AffectedRows) {
+    this.checkpoint?.beginReplacement();
+    this.sql.beginReplacement();
+    this.names.clear();
+    this.nextOrdinal = 0;
+    this.nextControlOrdinal = 1_000_000_000;
+    for (const row of this.deps.sessionMetadataService?.creations?.listProjections() ??
+      [])
+      affected.ids.add(row.sessionId);
+  }
+  private removeSources(
+    removed: Awaited<
+      ReturnType<RetainedSessionCollections["readChanges"]>
+    >["removed"],
+    affected: AffectedRows,
+  ) {
+    for (const key of removed) {
       const k = sessionCatalogRowKey(key);
       const old = this.sql.source(k);
-      if (old?.public_id) affected.add(old.public_id);
-      if (old?.project_id) sourceProjects.add(old.project_id);
+      if (old?.public_id) affected.ids.add(old.public_id);
+      if (old?.project_id) affected.projects.add(old.project_id);
       this.sql.removeSource(k);
     }
-    const native = new Map<string, Readonly<SessionCatalogRow>>(
-      changes.rows.map((row) => [sessionCatalogRowKey(row), row]),
+  }
+  /** The changed native rows, and every unstable one, which is checked again. */
+  private async readNativeRows(rows: readonly Readonly<SessionCatalogRow>[]) {
+    const native: NativeRows = new Map(
+      rows.map((row) => [sessionCatalogRowKey(row), row]),
     );
     for (const { key } of this.sql.unstableSources())
       if (!native.has(key)) {
         const row = await this.service.readRow(key);
         if (row) native.set(key, row);
       }
+    return native;
+  }
+  /** Stores each native row's source and returns the public rows by key. */
+  private async writeSources(native: NativeRows, affected: AffectedRows) {
     const originals = [...native.values()];
     const projection = await projectCatalogIdentityResult(
       originals,
       this.deps.sessionMetadataService,
       this.service.querySignal,
     );
-    const projected = projection.rows;
     const conflicts = new Set(projection.conflicts.map(sessionCatalogRowKey));
-    const projectedByKey = new Map(
-      projected.map((row) => [
-        sessionCatalogRowKey({ ...row, sessionId: row.nativeSessionId }),
-        row,
-      ]),
+    const projectedByKey: ProjectedRows = new Map(
+      projection.rows.map((row) => [nativeRowKey(row), row]),
     );
     for (let offset = 0; offset < originals.length; offset += 256) {
       this.service.querySignal.throwIfAborted();
@@ -384,281 +475,229 @@ export class RetainedSessionQuery {
           const key = sessionCatalogRowKey(row);
           const previous = this.sql.source(key);
           const publicRow = projectedByKey.get(key);
-          if (previous?.public_id) affected.add(previous.public_id);
-          if (previous?.project_id) sourceProjects.add(previous.project_id);
+          if (previous?.public_id) affected.ids.add(previous.public_id);
+          if (previous?.project_id) affected.projects.add(previous.project_id);
           if (publicRow) {
-            affected.add(publicRow.sessionId);
-            sourceProjects.add(publicRow.projectId);
+            affected.ids.add(publicRow.sessionId);
+            affected.projects.add(publicRow.projectId);
           }
-          this.sql.putSource({
-            key,
-            public_id: publicRow?.sessionId ?? null,
-            recent_title_json:
-              publicRow?.title === undefined
-                ? null
-                : JSON.stringify(
-                    publicRow.title === null
-                      ? null
-                      : truncateSessionTitle(publicRow.title),
-                  ),
-            card_provider: publicRow
-              ? (publicRow.provider ?? publicRow.catalogFamily)
-              : null,
-            project_id: publicRow?.projectId ?? null,
-            project_path: publicRow?.projectPath ?? null,
-            ordinal: previous?.ordinal ?? ++this.nextOrdinal,
-            // 2 is a withheld identity conflict; 1 is ordinary revalidation.
-            unstable: conflicts.has(key)
-              ? 2
-              : Number(
-                  Boolean(
-                    this.deps.sessionMetadataService &&
-                      (!row.nativeStorageScope ||
-                        !publicRow ||
-                        (row.catalogFamily === "claude" &&
-                          publicRow.projectId !== row.projectId) ||
-                        (row.catalogFamily === "opencode" &&
-                          row.nativeDirectoryProjectId)),
-                  ),
-                ),
-          });
+          this.sql.putSource(
+            collectionSource(
+              key,
+              previous?.ordinal ?? ++this.nextOrdinal,
+              row,
+              publicRow,
+              {
+                conflict: conflicts.has(key),
+                hasMetadata: Boolean(this.deps.sessionMetadataService),
+              },
+            ),
+          );
         }
       });
       if (offset + 256 < originals.length)
         await new Promise<void>((resolve) => setImmediate(resolve));
     }
+    return projectedByKey;
+  }
+  /** Sessions of a project whose name changed are affected too. */
+  private refreshProjectNames(full: boolean, affected: AffectedRows) {
     // Most reads follow a write that changed no project: skip the write
     // transaction, and reuse the project rows it would have left unchanged.
-    if (sourceProjects.size)
+    if (affected.projects.size)
       this.sql.db.transaction(() => {
-        for (const id of sourceProjects) this.sql.refreshProject(id);
+        for (const id of affected.projects) this.sql.refreshProject(id);
       });
-    if (full || sourceProjects.size || !this.projectRows)
+    if (full || affected.projects.size || !this.projectRows)
       this.projectRows = this.sql.sourceProjects();
     const names = new Map(
       this.projectRows.map((row) => [
         row.project_id,
-        (this.deps.projectDisplayName ?? getProjectName)(row.project_path),
+        this.projectName(row.project_path),
       ]),
     );
     for (const id of new Set([...this.names.keys(), ...names.keys()]))
       if (this.names.get(id) !== names.get(id))
         for (const sessionId of this.sql.idsForProject(id))
-          affected.add(sessionId);
+          affected.ids.add(sessionId);
     this.names = names;
-    const updates: Array<{
-      cards: ReturnType<typeof projectCardMembership>;
-      api?: SessionApiIndexRow;
-      item?: StoredCollectionItem;
-      id: string;
-      key: string | null;
-      ordinal: number;
-      parent: string | null;
-      automatic: boolean;
-      live: boolean;
-      attention: boolean;
-    }> = [];
+  }
+  private projectName(path: string) {
+    return (this.deps.projectDisplayName ?? getProjectName)(path);
+  }
+  private async readUpdates(
+    ids: readonly string[],
+    native: NativeRows,
+    projectedByKey: ProjectedRows,
+    cutoff: number | undefined,
+  ) {
+    const updates: SessionIndexUpdate[] = [];
     const metadata = this.deps.sessionMetadataService;
-    const cutoff = this.cutoff(now);
-    const affectedIds = [...affected];
-    let metadataBatch: ReadonlyMap<string, SessionMetadata | undefined> =
-      new Map();
-    const sourcesById = new Map<
-      string,
-      ReturnType<SessionCollectionSql["sourcesFor"]>
-    >();
-    const prefetchSources = async (chunkIds: readonly string[]) => {
-      const missingKeys = new Set<string>();
-      for (const id of chunkIds) {
-        const sources = this.sql
-          .sourcesFor(id)
-          .sort((a, b) => this.service.compareRowOrder(a.key, b.key));
-        sourcesById.set(id, sources);
-        const primary = sources[0];
-        if (primary && !projectedByKey.has(primary.key))
-          missingKeys.add(primary.key);
-        if (
-          !sources.some((other) => other.project_id !== primary?.project_id)
-        ) {
-          const selected = sources
-            .filter(
-              (candidate) =>
-                candidate.project_path !== null &&
-                !isDetachedProjectPath(JSON.parse(candidate.project_path)),
-            )
-            .at(-1);
-          if (selected && !projectedByKey.has(selected.key))
-            missingKeys.add(selected.key);
-        }
-      }
-      if (!missingKeys.size) return;
-      const toRead: string[] = [];
-      const toProject: Readonly<SessionCatalogRow>[] = [];
-      for (const key of missingKeys) {
-        const cached = native.get(key);
-        if (cached) toProject.push(cached);
-        else toRead.push(key);
-      }
-      if (toRead.length) {
-        const fetched = await Promise.all(
-          toRead.map((key) => this.service.readRow(key)),
-        );
-        for (const original of fetched) {
-          if (original) toProject.push(original);
-        }
-      }
-      if (!toProject.length) return;
-      const projectedChunk = await projectCatalogIdentities(
-        toProject,
-        metadata,
-        this.service.querySignal,
+    for (let offset = 0; offset < ids.length; offset += 256) {
+      if (offset > 0)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      this.service.querySignal.throwIfAborted();
+      const chunk = ids.slice(offset, offset + 256);
+      const sourcesById = await this.prefetchSources(
+        chunk,
+        native,
+        projectedByKey,
       );
-      for (const row of projectedChunk) {
-        projectedByKey.set(
-          sessionCatalogRowKey({ ...row, sessionId: row.nativeSessionId }),
-          row,
-        );
-      }
-    };
-    for (const [position, id] of affectedIds.entries()) {
-      if (position % 256 === 0) {
-        if (position > 0)
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        this.service.querySignal.throwIfAborted();
-        const chunkIds = affectedIds.slice(position, position + 256);
-        await prefetchSources(chunkIds);
-        metadataBatch = metadata?.getMetadataBatch?.(chunkIds) ?? new Map();
-      }
-      const stored = metadataBatch.has(id)
-        ? metadataBatch.get(id)
-        : metadata?.getMetadata(id);
-      const sources = sourcesById.get(id) ?? [];
-      const source = sources[0];
-      const row = source ? projectedByKey.get(source.key) : undefined;
-      const control = metadata?.creations?.projectionForSession(id);
-      let item: StoredCollectionItem | undefined,
-        parent: NativeSessionRef | undefined;
-      if (row?.sessionId === id) {
-        item = retainedNativeItem(
-          row,
-          this.deps,
-          (projectId, path) =>
-            names.get(projectId) ??
-            (this.deps.projectDisplayName ?? getProjectName)(path),
-          cutoff,
-          stored,
-        );
-        parent = nativeCatalogSessionRef({
-          ...row,
-          sessionId: row.nativeSessionId,
-        });
-      }
-      let api: SessionApiIndexRow | undefined;
-      if (sources.some((other) => other.project_id !== source?.project_id)) {
-        api = {
-          id,
-          project_id: null,
-          native_key: null,
-          creator: null,
-          updated_ms: 0,
-          labels_json: null,
-        };
-      } else {
-        // V0 omits detached rows and chooses the last same-project source in
-        // catalog order. The browser projection above chooses the first.
-        const selected = sources
-          .filter(
-            (candidate) =>
-              candidate.project_path !== null &&
-              !isDetachedProjectPath(JSON.parse(candidate.project_path)),
-          )
-          .at(-1);
-        const apiRow =
-          selected?.key === source?.key
-            ? row
-            : selected
-              ? projectedByKey.get(selected.key)
-              : undefined;
-        if (selected && apiRow?.sessionId === id) {
-          api = {
+      const batch: ReadonlyMap<string, SessionMetadata | undefined> =
+        metadata?.getMetadataBatch?.(chunk) ?? new Map();
+      for (const id of chunk)
+        updates.push(
+          this.readUpdate(
             id,
-            project_id: stored?.workingProjectId ?? apiRow.projectId,
-            native_key: selected.key,
-            creator: stored?.createdByUser ?? null,
-            updated_ms: apiTimestamp(apiRow.updatedAt),
-            labels_json: stored?.labels?.length
-              ? JSON.stringify(stored.labels)
-              : null,
-          };
-        }
-      }
-      if (metadata)
-        item = mergeCreationGlobalItems(item ? [item] : [], metadata, {
-          ...this.deps,
-          controlRows: control ? [control] : [],
-          metadataReader: {
-            getMetadata: (key) =>
-              key === id ? stored : metadata.getMetadata(key),
-          },
-        })[0];
-      if (!source && isYaSessionId(id))
-        parent = metadata?.identities.resolveYa(id)?.native ?? undefined;
-      if (item)
-        item = {
-          ...item,
-          inboxModelConfig: inboxModelConfig(
-            item.provider,
-            this.deps.supervisor?.getProcessForSession(id),
-            stored,
+            sourcesById.get(id) ?? [],
+            projectedByKey,
+            batch.has(id) ? batch.get(id) : metadata?.getMetadata(id),
+            cutoff,
           ),
-        };
-      const old = this.sql.get(id);
-      updates.push({
-        api,
-        cards: projectCardMembership(
-          sources,
-          control,
-          stored?.workingProjectId,
-        ),
-        id,
-        item,
-        key: source?.key ?? null,
-        ordinal: source?.ordinal ?? old?.ordinal ?? ++this.nextControlOrdinal,
-        parent: parent ? JSON.stringify(parent) : null,
-        automatic: stored?.isArchived == null,
-        attention: Boolean(item?.pendingInputType),
-        live: Boolean(source && this.deps.supervisor?.getProcessForSession(id)),
+        );
+    }
+    return updates;
+  }
+  /** Reads a chunk's sources and projects the public rows they still lack. */
+  private async prefetchSources(
+    ids: readonly string[],
+    native: NativeRows,
+    projectedByKey: ProjectedRows,
+  ) {
+    const sourcesById = new Map<string, IndexedSources>();
+    const missingKeys = new Set<string>();
+    for (const id of ids) {
+      const sources = this.sql
+        .sourcesFor(id)
+        .sort((a, b) => this.service.compareRowOrder(a.key, b.key));
+      sourcesById.set(id, sources);
+      const selected = spansProjects(sources)
+        ? undefined
+        : selectApiSource(sources);
+      for (const source of [sources[0], selected])
+        if (source && !projectedByKey.has(source.key))
+          missingKeys.add(source.key);
+    }
+    if (!missingKeys.size) return sourcesById;
+    const toRead: string[] = [];
+    const toProject: Readonly<SessionCatalogRow>[] = [];
+    for (const key of missingKeys) {
+      const cached = native.get(key);
+      if (cached) toProject.push(cached);
+      else toRead.push(key);
+    }
+    if (toRead.length) {
+      const fetched = await Promise.all(
+        toRead.map((key) => this.service.readRow(key)),
+      );
+      for (const original of fetched) {
+        if (original) toProject.push(original);
+      }
+    }
+    if (!toProject.length) return sourcesById;
+    const projectedChunk = await projectCatalogIdentities(
+      toProject,
+      this.deps.sessionMetadataService,
+      this.service.querySignal,
+    );
+    for (const row of projectedChunk)
+      projectedByKey.set(nativeRowKey(row), row);
+    return sourcesById;
+  }
+  private readUpdate(
+    id: string,
+    sources: IndexedSources,
+    projectedByKey: ProjectedRows,
+    stored: SessionMetadata | undefined,
+    cutoff: number | undefined,
+  ): SessionIndexUpdate {
+    const metadata = this.deps.sessionMetadataService;
+    const source = sources[0];
+    const row = source ? projectedByKey.get(source.key) : undefined;
+    const control = metadata?.creations?.projectionForSession(id);
+    let item: StoredCollectionItem | undefined,
+      parent: NativeSessionRef | undefined;
+    if (row?.sessionId === id) {
+      item = retainedNativeItem(
+        row,
+        this.deps,
+        (projectId, path) =>
+          this.names.get(projectId) ?? this.projectName(path),
+        cutoff,
+        stored,
+      );
+      parent = nativeCatalogSessionRef({
+        ...row,
+        sessionId: row.nativeSessionId,
       });
     }
-    this.service.querySignal.throwIfAborted();
-    if (this.disposed) throw new Error("Collection query owner retired");
-    // Filter out unchanged live-session updates before opening a write
-    // transaction so read-only polls take no write lock and fire no mirror
-    // triggers when nothing changed.
-    const pendingWrites = full
-      ? updates
-      : updates.filter(
-          (update) =>
-            !this.sql.cards.matches(update.id, update.cards) ||
-            !this.sql.api.matches(update.api, update.id) ||
-            !this.sql.matchesRow(
-              update.id,
-              update.item,
-              update.key,
-              update.ordinal,
-              update.automatic,
-              update.live,
-              cutoff,
-              update.parent,
-              update.attention,
-            ),
-        );
-    // Only this owner reads these TEMP tables. Chunk initial replacement so
-    // unrelated API input can run; a failed partial build resets before reuse.
-    for (let offset = 0; offset < pendingWrites.length; offset += 256) {
+    const api = sessionApiIndexRow(id, sources, projectedByKey, stored);
+    if (metadata)
+      item = mergeCreationGlobalItems(item ? [item] : [], metadata, {
+        ...this.deps,
+        controlRows: control ? [control] : [],
+        metadataReader: {
+          getMetadata: (key) =>
+            key === id ? stored : metadata.getMetadata(key),
+        },
+      })[0];
+    if (!source && isYaSessionId(id))
+      parent = metadata?.identities.resolveYa(id)?.native ?? undefined;
+    if (item)
+      item = {
+        ...item,
+        inboxModelConfig: inboxModelConfig(
+          item.provider,
+          this.deps.supervisor?.getProcessForSession(id),
+          stored,
+        ),
+      };
+    const old = this.sql.get(id);
+    return {
+      api,
+      cards: projectCardMembership(sources, control, stored?.workingProjectId),
+      id,
+      item,
+      key: source?.key ?? null,
+      ordinal: source?.ordinal ?? old?.ordinal ?? ++this.nextControlOrdinal,
+      parent: parent ? JSON.stringify(parent) : null,
+      automatic: stored?.isArchived == null,
+      attention: Boolean(item?.pendingInputType),
+      live: Boolean(source && this.deps.supervisor?.getProcessForSession(id)),
+    };
+  }
+  private matchesUpdate(
+    update: SessionIndexUpdate,
+    cutoff: number | undefined,
+  ) {
+    return (
+      this.sql.cards.matches(update.id, update.cards) &&
+      this.sql.api.matches(update.api, update.id) &&
+      this.sql.matchesRow(
+        update.id,
+        update.item,
+        update.key,
+        update.ordinal,
+        update.automatic,
+        update.live,
+        cutoff,
+        update.parent,
+        update.attention,
+      )
+    );
+  }
+  /**
+   * Only this owner reads these TEMP tables. Chunk initial replacement so
+   * unrelated API input can run; a failed partial build resets before reuse.
+   */
+  private async writeUpdates(
+    updates: readonly SessionIndexUpdate[],
+    cutoff: number | undefined,
+  ) {
+    for (let offset = 0; offset < updates.length; offset += 256) {
       this.service.querySignal.throwIfAborted();
       this.sql.db.transaction(() => {
-        for (const update of pendingWrites.slice(offset, offset + 256)) {
+        for (const update of updates.slice(offset, offset + 256)) {
           this.sql.cards.replace(update.id, update.cards);
           if (update.api) this.sql.api.set(update.api);
           else this.sql.api.remove(update.id);
@@ -676,47 +715,38 @@ export class RetainedSessionQuery {
           else this.sql.remove(update.id);
         }
       });
-      if (offset + 256 < pendingWrites.length)
+      if (offset + 256 < updates.length)
         await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (full) {
-      await this.sql.finishReplacement(this.service.querySignal);
-      this.checkpoint?.finishReplacement();
-    }
-    const expired = await this.sql.expire(cutoff, this.service.querySignal);
-    const creatorsChanged = await this.synchronizeCreators();
-    const mutated =
-      full ||
-      changes.removed.length > 0 ||
-      originals.length > 0 ||
-      sourceProjects.size > 0 ||
-      pendingWrites.length > 0 ||
-      expired ||
-      creatorsChanged;
-    this.token = {
-      catalogEpoch: changes.catalogEpoch,
-      catalogGeneration: changes.catalogGeneration,
-    };
-    if (this.checkpoint && revision !== undefined)
-      this.checkpoint.save(
-        {
-          format: 7,
-          signature: this.checkpointSignature,
-          revision,
-          token: this.token,
-          nextOrdinal: this.nextOrdinal,
-          nextControlOrdinal: this.nextControlOrdinal,
-          names: [...this.names],
-          creatorRevision: this.sql.creators.revision ?? null,
-        },
-        !this.overflow &&
-          overlayRevision === metadata?.collectionState?.().overlayRevision &&
-          revision === this.checkpoint.revision() &&
-          !this.pendingIds.size &&
-          !this.sql.hasDirty() &&
-          !metadata?.collectionState?.().pending.size,
-        mutated,
-      );
+  }
+  /** A checkpoint is reusable only if nothing changed while it was built. */
+  private saveCheckpoint(
+    token: SessionCatalogToken,
+    revision: ReturnType<SessionQueryCheckpoint["revision"]>,
+    overlayRevision: number | undefined,
+    mutated: boolean,
+  ) {
+    if (!this.checkpoint) return;
+    const metadata = this.deps.sessionMetadataService;
+    this.checkpoint.save(
+      {
+        format: 7,
+        signature: this.checkpointSignature,
+        revision,
+        token,
+        nextOrdinal: this.nextOrdinal,
+        nextControlOrdinal: this.nextControlOrdinal,
+        names: [...this.names],
+        creatorRevision: this.sql.creators.revision ?? null,
+      },
+      !this.overflow &&
+        overlayRevision === metadata?.collectionState?.().overlayRevision &&
+        revision === this.checkpoint.revision() &&
+        !this.pendingIds.size &&
+        !this.sql.hasDirty() &&
+        !metadata?.collectionState?.().pending.size,
+      mutated,
+    );
   }
   /** A failed creator read withholds lineage and is retried; rows stay usable. */
   private async synchronizeCreators() {
