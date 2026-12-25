@@ -397,6 +397,44 @@ describe("a live link to delegated work", () => {
     expect(lost.body?.share.history).toEqual({ total: 2, replace: true });
   });
 
+  it.each(["live", "frozen"])(
+    "opens a file on a %s link only through a transcript that shows it",
+    async (mode) => {
+      await fs.writeFile(path.join(dir, "one", "docs", "only.md"), "only one");
+      // The same name exists in the other project, which never shows it.
+      await fs.writeFile(path.join(dir, "two", "docs", "only.md"), "unshown");
+      session("worker-1", projects.one, "wrote `docs/only.md`");
+      const { secret, status } = await create({ mode, ...WORKERS });
+      expect(status).toBe(200);
+      const list = await members(secret);
+      const read = async (member?: string) => {
+        const response = await get(secret, "/files/raw", {
+          path: "docs/only.md",
+          ...(member ? { member } : {}),
+        });
+        return response.ok ? await response.text() : response.status;
+      };
+      expect(await read(list.get("Title of worker-1")!.key)).toBe("only one");
+      expect(await read(list.get("Title of worker-2")!.key)).toBe(404);
+      expect(await read()).toBe(404);
+      expect(await read("w-unknown")).toBe(404);
+    },
+  );
+
+  it("refuses a member key on a link to one file", async () => {
+    const { secret } = await service.createFileShare({
+      projectId: projects.one,
+      path: "docs/notes.md",
+      title: "notes.md",
+      buildPublicUrl: (value) => `https://viewer.example/share/${value}`,
+    });
+    const read = async (query: Record<string, string>) =>
+      (await get(secret, "/files/raw", { path: "docs/notes.md", ...query }))
+        .status;
+    expect(await read({})).toBe(200);
+    expect(await read({ member: "w-unknown" })).toBe(404);
+  });
+
   it("rejects a key it did not list on every route", async () => {
     subagent("alpha", "alpha found it");
     const { secret } = await create({ includeSubagents: true, ...WORKERS });
