@@ -44,7 +44,7 @@ logs.
 
 The path is FIFO until optional asynchronous presentation work enters it:
 
-1. `provider-runtime-host.ts` receives sequenced worker events and removes them
+1. `hosted-agent-session.ts` receives sequenced worker events and removes them
    from `eventQueue` with `shift()`.
 2. `Process.emit` iterates its listener `Set` in insertion order, but deliberately
    does not await listener promises.
