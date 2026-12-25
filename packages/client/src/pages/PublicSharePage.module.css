@@ -101,6 +101,11 @@
   gap: var(--space-2);
 }
 
+/* The open search panel takes this corner and closes itself. */
+.panes:has([data-public-share-scroll] [role="search"]) ~ .floatingControls {
+  display: none;
+}
+
 .floatingControls .conversationToggle,
 .floatingControls [data-message-follow-toggle] {
   position: static;

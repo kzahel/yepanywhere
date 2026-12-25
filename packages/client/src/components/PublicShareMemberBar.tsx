@@ -83,7 +83,8 @@ function MemberMenuItem({
       className={styles.menuItem}
       style={{ "--member-depth": Math.min(depth, 4) } as CSSProperties}
       aria-current={current ? "page" : undefined}
-      icon={current ? "●" : undefined}
+      // Every row keeps the marker's width, so only depth indents a title.
+      icon={<span>{current ? "●" : null}</span>}
       description={facts.join(" · ")}
       onNavigate={(event) => {
         event.preventDefault();
