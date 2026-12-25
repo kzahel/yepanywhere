@@ -131,6 +131,13 @@ export const createSessionRequest = z
       .describe(
         "Name of the calling program, 1-64 of A-Z a-z 0-9 . _ - starting with a letter or digit. The session is listed in a sidebar section for this client. Caller-asserted, not authentication.",
       ),
+    title: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe(
+        "Custom session title. Omitted or blank keeps the harness's own; Antigravity generates a good one.",
+      ),
     labels: z
       .array(z.string())
       .max(256)

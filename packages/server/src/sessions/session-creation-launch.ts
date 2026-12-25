@@ -39,6 +39,7 @@ export type CreationLaunchSnapshot = Pick<
   | "sandboxNetworkFirewall"
   | "sandboxStateKey"
   | "apiClient"
+  | "title"
   | "labels"
   | "inboxVisibility"
   | "bootInstructions"
@@ -89,6 +90,7 @@ function copyScalarOptions(
     "helperSideModel",
     "globalInstructions",
     "sandboxStateKey",
+    "title",
   ] as const) {
     const value = input[key];
     if (value === undefined) continue;

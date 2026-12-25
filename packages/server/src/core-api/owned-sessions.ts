@@ -52,6 +52,7 @@ export function ownedApiSessions(
         projectId: metadata?.workingProjectId ?? process.projectId,
         provider: process.provider,
         title: metadata?.customTitle ?? info.sessionTitle,
+        hasCustomTitle: Boolean(metadata?.customTitle),
         createdByUser: metadata?.createdByUser,
         apiClient: metadata?.apiClient,
         labels: metadata?.labels?.length ? metadata.labels : undefined,

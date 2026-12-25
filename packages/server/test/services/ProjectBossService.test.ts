@@ -468,6 +468,8 @@ it("tells a boss only what works for its session", async () => {
   expect(works).toContain(`ya-v0 new --project ${project}`);
   expect(works).not.toMatch(/\{\{|AGENT_YA|\/v0\//);
   expect(works).toContain("follow-up with `User representative: `");
+  expect(works).toContain("ya-v0 title ID");
+  expect(works).toContain("Where `hasCustomTitle` is true");
 
   settings = { enabled: true, messagePrefix: "For Jo:" };
   bosses.compacted("boss");
@@ -492,6 +494,7 @@ it("tells a boss only what works for its session", async () => {
   const edited = send("boss", "go");
   expect(edited).toContain("ya-v0 scope ID");
   expect(edited).not.toContain("ya-v0 new");
+  expect(edited).not.toContain("ya-v0 title");
 });
 
 it("writes a command that Windows shells read", () => {

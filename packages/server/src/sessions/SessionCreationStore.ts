@@ -589,9 +589,8 @@ export class SessionCreationStore {
       now = new Date().toISOString();
     // Stored the way a title edit stores it: one line, no control
     // characters, and no title when nothing is left.
-    const copyTitle = request.copy?.title
-      ? sanitizeSessionTitle(request.copy.title)
-      : undefined;
+    const givenTitle = request.copy?.title ?? request.launch?.title;
+    const customTitle = givenTitle && sanitizeSessionTitle(givenTitle);
     const detail = JSON.stringify({
       controllerPid: process.pid,
       ...(request.intent === "copy" ? { kind: "copy" } : {}),
@@ -650,7 +649,7 @@ export class SessionCreationStore {
                   : {}),
               }
             : {}),
-          ...(copyTitle ? { customTitle: copyTitle } : {}),
+          ...(customTitle ? { customTitle } : {}),
           ...(request.lineage?.asideOf
             ? {
                 parentSessionId: request.lineage.asideOf,

@@ -436,6 +436,7 @@ export function nativeSessionCommandOwner(
             ...launchRouterSelection(request, explicitRouter, routed),
             serviceTier: request.serviceTier,
             apiClient: request.apiClient,
+            title: request.title,
             labels: request.labels,
             inboxVisibility: request.inboxVisibility,
             bootInstructions: request.bootInstructions ?? undefined,

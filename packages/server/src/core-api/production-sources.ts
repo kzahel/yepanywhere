@@ -89,6 +89,11 @@ export function productionApiSources(deps: {
       projectId: metadata?.workingProjectId ?? row.projectId,
       provider: metadata?.provider ?? row.provider ?? row.catalogFamily,
       title: metadata?.customTitle ?? row.title ?? null,
+      // An Antigravity row has a title only once `agy` has generated one.
+      hasCustomTitle: Boolean(
+        metadata?.customTitle ||
+          (row.catalogFamily === "antigravity" && row.title?.trim()),
+      ),
       updatedAt: row.updatedAt,
       createdByUser: metadata?.createdByUser,
       apiClient: metadata?.apiClient,

@@ -689,6 +689,7 @@ export function parseArgs(argv) {
     "model",
     "thinking",
     "permission-mode",
+    "title",
     "service-tier",
     "router-pool-id",
     "router-account-id",
@@ -714,6 +715,7 @@ export function parseArgs(argv) {
     "compact",
     "follow",
     "allow",
+    "clear",
     "approve",
     "deny",
     "no-block-exit",
@@ -819,6 +821,7 @@ Commands:
       Options: --project <id> | --cwd <path>, --thinking <lvl>,
         --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>,
         --routing <direct>, --service-tier <id>, --api-client <name>,
+        --title <title> (not needed for antigravity, which titles its own),
         --boot-none | --boot-text <str> | --boot-file <abs-path>,
         --idempotency-key <key>, --detach, --wait-timeout <s> (default: 1800),
         --no-block-exit.
@@ -841,6 +844,8 @@ Commands:
       For a project's boss session: put a session under it.
   release <sessionId>
       For a project's boss session: take a session out from under it.
+  title <sessionId> <title> | title <sessionId> --clear
+      Rename a session, or bring back its own title.
   receipt <receiptId> [--follow] [--timeout <s>]
       Read or follow an operation receipt.
   requests <sessionId>
@@ -1070,6 +1075,7 @@ export async function runCli(argv, env = process.env) {
           ? { routerPolicy: flags["router-policy"] }
           : {}),
         ...(flags["api-client"] ? { apiClient: flags["api-client"] } : {}),
+        ...(flags.title !== undefined ? { title: flags.title } : {}),
       };
       if (flags["boot-none"]) {
         body.bootInstructions = { text: "" };
@@ -1343,6 +1349,31 @@ export async function runCli(argv, env = process.env) {
         session,
         `${cmd === "adopt" ? "adopted" : "released"} ${session.id}\t${session.title ?? ""}`,
       );
+      return EXIT_SUCCESS;
+    }
+
+    case "title": {
+      const [, sessionId, title, ...rest] = positionals;
+      // A blank title would clear the current one without saying so.
+      const valid = flags.clear
+        ? title === undefined
+        : title?.trim() && !rest.length;
+      if (!sessionId || !valid) {
+        throw new CliError(
+          "invalid_argument",
+          'Usage: ya-v0 title <sessionId> "<title>" (quoted, not blank) or ya-v0 title <sessionId> --clear',
+          EXIT_USAGE,
+        );
+      }
+      const session = await apiJson(conn, {
+        method: "POST",
+        pathname: `${base}/sessions/${encode(sessionId)}/metadata`,
+        headers: {
+          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
+        },
+        body: { title: flags.clear ? null : title },
+      });
+      emit(session, `titled ${session.id}\t${session.title ?? ""}`);
       return EXIT_SUCCESS;
     }
 

@@ -88,6 +88,13 @@ async function fixture() {
     row,
     { ...row, sessionId: "other" },
     { ...row, sessionId: "launching" },
+    { ...row, sessionId: "agy", catalogFamily: "antigravity" as const },
+    {
+      ...row,
+      sessionId: "agy-untitled",
+      catalogFamily: "antigravity" as const,
+      title: undefined,
+    },
   ];
   let complete = true;
   const eventBus = new EventBus();
@@ -283,6 +290,17 @@ it("saves metadata, wakes followSession, and replays the original detail without
     "metadata-nulls",
   );
   expect(await clearWithNulls.json()).toEqual(initial.session);
+});
+
+it("counts a title Antigravity generated as chosen, but not another harness's first prompt", async () => {
+  const f = await fixture();
+  const chosen = async (id: string) =>
+    (await (await f.app.request(`${catalogPath}/${id}`)).json()).hasCustomTitle;
+  expect(await chosen("agy")).toBe(true);
+  expect(await chosen("agy-untitled")).toBe(false);
+  expect(await chosen("worker")).toBe(false);
+  await f.post({ title: "Mine" });
+  expect(await chosen("worker")).toBe(true);
 });
 
 it("accepts only bounded strict patches and a valid retry header", async () => {
@@ -509,7 +527,7 @@ it("advertises the label filter and metadata contract and rejects label on other
     await f.app.request("/v0/servers/self/capabilities")
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-25.4",
+    revision: "2026-12-25.5",
     sessionLabelFilter: true,
     operations: expect.arrayContaining(["updateSessionMetadata"]),
   });
