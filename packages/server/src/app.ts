@@ -1,7 +1,16 @@
 import { readProjectCardGroups } from "./services/retained-session-query.js";
-import { appProviderRuntime } from "./sdk/app-provider-runtime.js";
-import type { ProviderObservationCallbacks } from "./watcher/ProviderSessionWatcherRegistry.js";
 import type { AppResult } from "./app-result.js";
+import type { AppOptions } from "./app-options.js";
+import {
+  createLimitedUserAccess,
+  createKnownProjectsForGrants,
+} from "./auth/limited-user-access.js";
+import { startSessionNotifiers } from "./push/session-notifiers.js";
+import { configureProviderRuntimeSettings } from "./sdk/provider-runtime-settings.js";
+import { createRendezServices } from "./services/rendez-services.js";
+import { createSafeRestartService } from "./services/safe-restart-wiring.js";
+import { createStoredSessionFiles } from "./sessions/stored-session-files.js";
+import { createAppSupervisor } from "./supervisor/supervisor-construction.js";
 import { createClaudeTranscriptCache } from "./sessions/claude-transcript-cache.js";
 import { createSessionReaders } from "./sessions/session-readers.js";
 import { createTranscriptDiscovery } from "./sessions/transcript-discovery.js";
@@ -17,14 +26,6 @@ import { ConversationFiles } from "./conversation/conversation-files.js";
 import { createConversationRowReader } from "./conversation/provider-conversation-source.js";
 import { createLocalAgentApi } from "./core-api/local-agent-api.js";
 import { AuthorizedRelationshipSource } from "./sessions/authorized-relationship-source.js";
-import { CreationAttachments } from "./sessions/creation-attachments.js";
-import {
-  isYaSessionId,
-  isUrlProjectId,
-  parseNativeSessionId,
-  nativeSessionFamily,
-} from "@yep-anywhere/shared";
-import type { PeerAccessManager } from "./peer-api/manager.js";
 import type { ApiReceiptStore } from "./core-api/receipt-store.js";
 import { profileSessionRelationships } from "./sessions/SessionRelationshipWriter.js";
 import type { SessionCommands } from "./core-api/session-commands.js";
@@ -38,22 +39,14 @@ import { deliveredUserTurns } from "./metadata/non-human-user-turn.js";
 import { createDraftRoutes } from "./routes/drafts.js";
 import type { ConversationSubscriptions } from "./conversation/conversation-subscriptions.js";
 import { retireLegacyComputerControl } from "./machine-control/legacy-retirement.js";
-import {
-  machineControlEnabled,
-  mountMachineControl,
-} from "./routes/machine-control.js";
-import { getSessionSources } from "./sessions/provider-resolution.js";
+import { mountMachineControl } from "./routes/machine-control.js";
 import type { HttpBindings } from "@hono/node-server";
-import { artifactViewerAgentEnvironment } from "./artifacts/agentEnvironment.js";
 import type { ArtifactServer } from "./artifacts/ArtifactServer.js";
-import type { ArtifactConfig } from "./artifacts/config.js";
 import {
   createSessionAppRoutes,
   sessionAppBrokerSocket,
 } from "./routes/sessionApps.js";
 import { createMcpAppRoutes } from "./routes/mcpApps.js";
-import { gatewayServiceUsage } from "./sdk/providers/gatewayServiceUsage.js";
-import { noteGatewayServiceUsage } from "./sdk/providers/claude-gateway.js";
 import {
   isArtifactHost,
   isArtifactOrigin,
@@ -61,58 +54,31 @@ import {
   isVhostOrigin,
 } from "./middleware/allowed-hosts.js";
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
-import type {
-  ProviderName,
-  SafeRestartPreservedWork,
-} from "@yep-anywhere/shared";
 import {
   DEFAULT_CLEARLOOP_INACTIVITY_SECONDS,
   clampClearloopInactivitySeconds,
-  toUrlProjectId,
-  fromUrlProjectId,
-} from "@yep-anywhere/shared";
-import {
-  DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
-  DEFAULT_SUBAGENT_MAX_DEPTH,
-  withPathGrantProjects,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
-import { dirname, join } from "node:path";
-import type { AuthService } from "./auth/AuthService.js";
-import { createAuthRoutes } from "./auth/routes.js";
-import type { UserUsageService } from "./auth/UserUsageService.js";
-import type { LimitedUsersService } from "./auth/LimitedUsersService.js";
-import { limitedUserInstructionsForLaunch } from "./auth/limitedUserInstructions.js";
-import { limitedActivityEvent } from "./auth/activityEventAccess.js";
-import { readPublicSessionRows } from "./sessions/public-session-catalog.js";
-import { SessionAccessResolver } from "./auth/sessionAccess.js";
-import { limitedSocketMayOpen } from "./auth/limitedSocketAccess.js";
+import { join } from "node:path";
+import { createPdfjsRoutes } from "./routes/pdfjs.js";
 import {
   createLimitedUsersMiddleware,
   operatorPrincipal,
 } from "./middleware/limited-users.js";
 import { createUsersRoutes } from "./routes/users.js";
-import { createPdfjsRoutes } from "./routes/pdfjs.js";
+import { createAuthRoutes, SESSION_COOKIE_NAME } from "./auth/routes.js";
+import { getCookie as getRequestCookie } from "hono/cookie";
 import { createProjectTemplateSourceRoutes } from "./routes/project-template-source.js";
 import { createProjectTemplateRoutes } from "./routes/project-templates.js";
 import { TemplateSourceService } from "./projects/TemplateSourceService.js";
 import { TemplateCreationService } from "./projects/TemplateCreationService.js";
+import { createRemoteAccessRoutes } from "./remote-access/index.js";
+import { createSecurityClientRoutes } from "./routes/security-clients.js";
+import { createNativePushRoutes } from "./routes/native-push.js";
+import { CodexUpdateChecker } from "./services/CodexUpdateChecker.js";
+import { createCodexUpdateRoutes } from "./routes/codex-updates.js";
 import { ProjectAppStore } from "./projects/ProjectAppStore.js";
-import { SESSION_COOKIE_NAME } from "./auth/routes.js";
-import { getCookie as getRequestCookie } from "hono/cookie";
-import { levelFor } from "./auth/limitedUserPolicy.js";
-import type { DesktopBootstrapService } from "./desktop/DesktopBootstrapService.js";
-import type { DeviceBridgeService } from "./device/DeviceBridgeService.js";
-import type { FrontendProxy } from "./frontend/index.js";
-import type {
-  SessionDiscoveryIndexRegistry,
-  SessionIndexService,
-} from "./indexes/index.js";
-import type {
-  ProjectMetadataService,
-  SessionMetadataService,
-} from "./metadata/index.js";
 import { ToolResultMediaStore } from "./media/ToolResultMediaStore.js";
 import { AgentServerTokens } from "./auth/AgentServerTokens.js";
 import { createAuthMiddleware } from "./middleware/auth.js";
@@ -126,7 +92,6 @@ import {
   hostCheckMiddleware,
   requireCustomHeader,
 } from "./middleware/security.js";
-import type { NotificationService } from "./notifications/index.js";
 import { CODEX_SESSIONS_DIR } from "./projects/codex-scanner.js";
 import { GlossaryIndexService } from "./projects/glossaryIndexService.js";
 import {
@@ -137,19 +102,9 @@ import {
   decodeProjectId,
 } from "./projects/paths.js";
 import { ProjectScanner } from "./projects/scanner.js";
-import {
-  InactivityPushNotifier,
-  PushNotifier,
-  type PushService,
-} from "./push/index.js";
+import type { InactivityPushNotifier, PushNotifier } from "./push/index.js";
 import { ProjectStoragePolicy } from "./projects/projectStoragePolicy.js";
 import { settleGitAuthorPaletteRefreshes } from "./git/authorPalette.js";
-import type { RecentsService } from "./recents/index.js";
-import type {
-  RemoteAccessService,
-  RemoteSessionService,
-} from "./remote-access/index.js";
-import { createRemoteAccessRoutes } from "./remote-access/index.js";
 import {
   createBrowserDebugAgentRoutes,
   createBrowserDebugClientRoutes,
@@ -178,21 +133,15 @@ import {
 } from "./services/RetainedSessionCollections.js";
 import { createCollectionCatalogAdapters } from "./sessions/catalog-adapters/collection-catalog-adapters.js";
 import { metadataForNativeCatalogRow } from "./sessions/catalog-identity.js";
-import { resolveExistingSessionIdentity } from "./routes/session-existing-identity.js";
-import {
-  providerCatalogFamily,
-  type ProviderCatalogFamily,
-} from "./sessions/provider-catalog-family.js";
+import { providerCatalogFamily } from "./sessions/provider-catalog-family.js";
 import { health } from "./routes/health.js";
 import { createInboxRoutes } from "./routes/inbox.js";
-import type { NetworkListenerControl } from "./network/listeners.js";
 import {
   createGlobalProjectQueueRoutes,
   createProjectQueueRoutes,
 } from "./routes/project-queue.js";
 import { createProjectsRoutes } from "./routes/projects.js";
 import { createProvidersRoutes } from "./routes/providers.js";
-import { createCodexUpdateRoutes } from "./routes/codex-updates.js";
 import { mountIssueAssociations } from "./routes/issue-association-mounting.js";
 import { mountSpeechVocabulary } from "./routes/speech-vocabulary-mounting.js";
 import { mountProjectWorkspaceRoutes } from "./routes/project-workspace-mounting.js";
@@ -206,362 +155,36 @@ import { mountSessionControlRoutes } from "./routes/session-control-mounting.js"
 import { mountSettingsRoutes } from "./routes/settings-mounting.js";
 import { mountSourceReviewRoutes } from "./routes/source-review-mounting.js";
 import { createRecentsRoutes } from "./routes/recents.js";
-import { triggerSafeServerRestart } from "./safe-server-restart.js";
 import { createSessionWakeRoutes } from "./routes/session-wake.js";
 import { createSharingRoutes } from "./routes/sharing.js";
-import { ClaudeOllamaProvider } from "./sdk/providers/claude-ollama.js";
-
 import { createMediaThumbnailService } from "./media/MediaThumbnailService.js";
 import { createMediaGalleryRuntime } from "./media/media-gallery-runtime.js";
 import { createLocalResourcePathPolicy } from "./routes/local-resource-policy.js";
-import type { UploadDeps } from "./routes/upload.js";
-import type { SpeechBackendInstallService } from "./services/voice/speechBackendInstall.js";
-import { createSecurityClientRoutes } from "./routes/security-clients.js";
-import { createNativePushRoutes } from "./routes/native-push.js";
-import type { NativePushService } from "./push/NativePushService.js";
 import { DiscoverySqliteService } from "./storage/discovery-sqlite.js";
-import type { VersionRouteOptions } from "./routes/version.js";
 import { createProviderHostRoutes } from "./routes/provider-host.js";
-import { getProvider } from "./sdk/providers/index.js";
-import type {
-  CodexCyberAccessProgram,
-  CodexPlanToolMode,
-} from "@yep-anywhere/shared";
-import type { AgentProvider } from "./sdk/providers/types.js";
-import type { PermissionMode } from "./sdk/types.js";
-import type { PublicShareService } from "./services/PublicShareService.js";
 import { AttachmentStagingService } from "./uploads/AttachmentStagingService.js";
-import type { BrowserProfileService } from "./services/BrowserProfileService.js";
-import type { BrowserSettingsBackupService } from "./services/BrowserSettingsBackupService.js";
 import {
   BrowserDebugService,
   createBrowserDebugCallerToken,
 } from "./services/BrowserDebugService.js";
-import { CodexUpdateChecker } from "./services/CodexUpdateChecker.js";
-import type { ConnectedBrowsersService } from "./services/ConnectedBrowsersService.js";
-import type { DirtyFileEditorService } from "./services/DirtyFileEditorService.js";
-import type { HostAwakeService } from "./services/host-awake/HostAwakeService.js";
-import type { ModelInfoService } from "./services/ModelInfoService.js";
-import type { NetworkBindingService } from "./services/NetworkBindingService.js";
 import { PdfjsAssetCache } from "./services/PdfjsAssetCache.js";
-import type { ProjectQueueService } from "./services/ProjectQueueService.js";
-import type { RelayClientService } from "./services/RelayClientService.js";
-import type { ServerSettingsService } from "./services/ServerSettingsService.js";
-import { RendezWatchService } from "./services/RendezWatchService.js";
-import { createRendezSessions } from "./services/rendezSessions.js";
-import { RendezCompose } from "./services/RendezCompose.js";
-import { RendezDraftDelivery } from "./services/RendezDraftDelivery.js";
 import { createRendezComposeRoutes } from "./routes/rendez-compose.js";
-import { onRendezUserTurn } from "./services/rendezActivity.js";
 import { getLogger } from "./logging/logger.js";
-import { listHostedProviderRuntimes } from "./sdk/providers/provider-runtime-host.js";
-import type { SessionWakeLogger } from "./services/SessionWakeService.js";
-import type { SecurityClientService } from "./services/SecurityClientService.js";
-import type {
-  PersistedSessionQueuedMessage,
-  SessionQueuePersistenceService,
-} from "./services/SessionQueuePersistenceService.js";
-import { SafeRestartService } from "./services/SafeRestartService.js";
-import type { QueueRestartHandoff } from "./services/QueueRestartHandoff.js";
-import { safeRestartQueueCallbacks } from "./services/safeRestartQueueCallbacks.js";
 import { serverAdmissionMiddleware } from "./server-restart-control.js";
 import { serverAgentApiAdmission } from "./server-agent-api-admission.js";
-import type { SharingService } from "./services/SharingService.js";
-import type { SpeechBackendRegistry } from "./services/voice/registry.js";
 import { nativeCatalogAdapters } from "./sessions/catalog-adapters/native-catalog-registry.js";
-import {
-  boundSessionSource,
-  resolveLegacySessionSource,
-  getSessionSourceForProvider,
-} from "./sessions/provider-resolution.js";
-import { normalizeSession } from "./sessions/normalization.js";
-import type { SummaryParserWorkerMode } from "./sessions/summary-parser-worker-protocol.js";
 import { ExternalSessionTracker } from "./supervisor/ExternalSessionTracker.js";
 import { createObservedSessionResolver } from "./supervisor/observed-native-session.js";
-import {
-  FOCUSED_NATIVE_FAMILIES,
-  focusedNativeFile,
-} from "./watcher/focused-native-file.js";
-import { Supervisor } from "./supervisor/Supervisor.js";
-import { FocusedSessionWatchManager, type EventBus } from "./watcher/index.js";
-import { LifecycleWebhookService } from "./webhooks/LifecycleWebhookService.js";
+import type { Supervisor } from "./supervisor/Supervisor.js";
+import { FocusedSessionWatchManager } from "./watcher/index.js";
 
-export type { AppResult };
-
-export interface AppOptions extends ProviderObservationCallbacks {
-  queueRestartHandoff?: QueueRestartHandoff;
-  /** False for self-contained hosts with no external provider sessions. */
-  externalSessionsEnabled?: boolean;
-  /** Owned update-service lookup for embedded applications and test fixtures. */
-  getLatestVersion?: VersionRouteOptions["getLatestVersion"];
-  artifacts?: ArtifactConfig;
-  /** Explicit provider override; null suppresses ambient provider discovery. */
-  provider?: AgentProvider | null;
-  projectsDir?: string; // override for testing
-  codexSessionsDir?: string; // override for testing
-  grokSessionsDir?: string; // override for testing
-  piSessionsDir?: string; // override for testing
-  antigravitySessionsDir?: string; // override for testing
-  idleTimeoutMs?: number;
-  /** Test-only session-detail augmentation delay for performance clock probes. */
-  persistedAugmentDelayMs?: number;
-  defaultPermissionMode?: PermissionMode;
-  /** EventBus for file change events */
-  eventBus?: EventBus;
-  /** WebSocket upgrader from @hono/node-server (optional) */
-  upgradeWebSocket?: UploadDeps["upgradeWebSocket"];
-  /** NotificationService for tracking session read state */
-  notificationService?: NotificationService;
-  /** SessionMetadataService for custom titles and archive status */
-  sessionMetadataService?: SessionMetadataService;
-  /** Persist install-wide provider use before registering a live process. */
-  onSuccessfulProviderSession?: (
-    sessionId: string,
-    provider: ProviderName,
-  ) => Promise<void>;
-  /** ProjectMetadataService for persisting added projects */
-  projectMetadataService?: ProjectMetadataService;
-  /** Durable project-scoped message queue service */
-  projectQueueService?: ProjectQueueService;
-  /** Durable store for long-lived patient queued messages */
-  sessionQueuePersistenceService?: SessionQueuePersistenceService;
-  /** Durable last-editor attribution for dirty Source Control files. */
-  dirtyFileEditorService?: DirtyFileEditorService;
-  /** SessionIndexService for caching session summaries */
-  sessionIndexService?: SessionIndexService;
-  /** Process-local owner registry for provider discovery shards. */
-  sessionDiscoveryIndexRegistry?: SessionDiscoveryIndexRegistry;
-  /** Claude summary parser child-process mode. Default off. */
-  claudeSummaryParserWorkerMode?: SummaryParserWorkerMode;
-  /** Codex summary parser child-process mode. Default on when unset. */
-  codexSummaryParserWorkerMode?: SummaryParserWorkerMode;
-  /** Project scanner cache TTL in ms (0 = rescan every request). */
-  projectScanCacheTtlMs?: number;
-  /** Sessions older than this many days are hidden from default scans. 0 disables. */
-  sessionAutoArchiveDays?: number;
-  /** Maximum concurrent workers. 0 = unlimited (default) */
-  maxWorkers?: number;
-  /** Idle threshold in milliseconds for preemption */
-  idlePreemptThresholdMs?: number;
-  /** Frontend proxy for dev mode (proxies non-API requests to Vite) */
-  frontendProxy?: FrontendProxy;
-  /** PushService for web push notifications */
-  pushService?: PushService;
-  /** RecentsService for tracking recently visited sessions */
-  recentsService?: RecentsService;
-  /** Maximum upload file size in bytes. 0 = unlimited */
-  maxUploadSizeBytes?: number;
-  /** Attachment staging service for draft attachments. */
-  attachmentStagingService?: AttachmentStagingService;
-  /** Maximum queue size for pending requests. 0 = unlimited */
-  maxQueueSize?: number;
-  /** AuthService for cookie-based auth (optional) */
-  authService?: AuthService;
-  /** Initialized profile-owned peer runtime; absent keeps peer access disabled. */
-  peerAccess?: PeerAccessManager;
-  /** Limited-user records; absent disables the second principal class. */
-  limitedUsersService?: LimitedUsersService;
-  userUsageService?: UserUsageService;
-  /** Whether auth is disabled by env var (--auth-disable). Bypasses all auth. */
-  authDisabled?: boolean;
-  /** Desktop auth token for Tauri app. Requests with matching X-Desktop-Token header bypass auth. */
-  desktopAuthToken?: string;
-  /** Reload-safe desktop bootstrap/session service owned by the native shell. */
-  desktopBootstrapService?: DesktopBootstrapService;
-  /** Whether this server was launched by the signed desktop runtime. */
-  desktopRuntime?: boolean;
-  /** RemoteAccessService for SRP-based remote access (optional) */
-  remoteAccessService?: RemoteAccessService;
-  /** RemoteSessionService for session persistence (optional) */
-  remoteSessionService?: RemoteSessionService;
-  /** Signed continuity-key registry and security audit service. */
-  securityClientService?: SecurityClientService;
-  nativePushService?: NativePushService;
-  /** RelayClientService for relay connection status (optional) */
-  relayClientService?: RelayClientService;
-  /**
-   * Holder for relay config change callback.
-   * The `callback` property can be set after createApp returns.
-   */
-  relayConfigCallbackHolder?: { callback?: () => Promise<void> };
-  /** Server host (for server-info endpoint) */
-  serverHost?: string;
-  /** Server port (for server-info endpoint) */
-  serverPort?: number;
-  /** Unique installation identifier (for server-info endpoint) */
-  installId?: string;
-  getCatalogFamilies?: () => readonly ProviderCatalogFamily[];
-  /** Data directory for persistent state (for onboarding state) */
-  dataDir?: string;
-  /**
-   * The server's required SQLite database. When omitted, the app opens its own
-   * below `dataDir` and closes it on dispose; a passed service stays owned by
-   * the caller, which shares it with session metadata.
-   */
-  discoverySqlite?: DiscoverySqliteService;
-  /** NetworkBindingService for runtime binding configuration */
-  networkBindingService?: NetworkBindingService;
-  /**
-   * Holder for network binding change callbacks.
-   * The callbacks are set after startServer() initializes the servers.
-   */
-  networkBindingCallbackHolder?: { listeners?: NetworkListenerControl };
-  /** ConnectedBrowsersService for tracking active browser connections */
-  connectedBrowsers?: ConnectedBrowsersService;
-  /** BrowserProfileService for tracking browser profile origins */
-  browserProfileService?: BrowserProfileService;
-  /** Explicit server-stored backup of portable browser UI settings */
-  browserSettingsBackupService?: BrowserSettingsBackupService;
-  /** Browser settings the superuser publishes to limited users' clients */
-  limitedUserBrowserDefaultsService?: BrowserSettingsBackupService;
-  /** ServerSettingsService for server-wide settings */
-  serverSettingsService?: ServerSettingsService;
-  /** Persistent server secret used to mint per-session wake credentials. */
-  sessionWakeSecret?: Uint8Array;
-  /** Session-wake diagnostics sink; injectable for warning-free tests. */
-  sessionWakeLogger?: SessionWakeLogger;
-  /** Reachable server base URL injected into local provider child shells. */
-  getSessionWakeBaseUrl?: () => string | undefined;
-  /** Agent-reachable diagnostics broker and optional private trust anchor. */
-  getBrowserDebugConnection?: () =>
-    | {
-        baseUrl: string;
-        caCertificate?: string;
-      }
-    | undefined;
-  /** Shared location resolver and transition owner for project-scoped state. */
-  projectStoragePolicy?: ProjectStoragePolicy;
-  /** Process-global operating-system sleep assertion policy. */
-  hostAwakeService?: HostAwakeService;
-  /** ModelInfoService for cached model metadata (context windows, etc.) */
-  modelInfoService?: ModelInfoService;
-  /** SharingService for session sharing */
-  sharingService?: SharingService;
-  /** PublicShareService for secret-link read-only session shares */
-  publicShareService?: PublicShareService;
-  /** DeviceBridgeService for Android emulator streaming */
-  deviceBridgeService?: DeviceBridgeService;
-  /** If non-empty, only these provider names are exposed via the API. */
-  enabledProviders?: string[];
-  /** Explicit Codex CLI path supplied by an embedding runtime such as desktop. */
-  codexCliPath?: string;
-  /** Thread-scope Codex plan-tool override; provider default when omitted. */
-  codexPlanToolMode?: CodexPlanToolMode;
-  /** Cyber access program requested per Codex turn; omitted when unset. */
-  codexCyberAccessProgram?: CodexCyberAccessProgram;
-  /** Whether voice input is enabled. Default: true */
-  voiceInputEnabled?: boolean;
-  /** Validated server-routed speech backends for capability advertisement. */
-  speechBackendRegistry?: SpeechBackendRegistry;
-  /** Env-listed STT backends, used to union with persisted Speech settings. */
-  envVoiceBackends?: string[];
-  /** Installs pixi runtimes and Hugging Face weights for local STT backends. */
-  speechBackendInstallService?: SpeechBackendInstallService;
-  /** xAI STT key used for ya-grok and to mint direct-browser client secrets. */
-  xaiSttApiKey?: string;
-  /** Whether authenticated clients may borrow the long-lived xAI STT key. */
-  shareXaiSttApiKeyWithClients?: boolean;
-  /** Allowed directory prefixes for serving local images. Default: ["/tmp"] */
-  allowedImagePaths?: string[];
-}
-
-function isRecoveredPatientQueueItem(
-  item: PersistedSessionQueuedMessage,
-): boolean {
-  return item.kind === "patient" && item.status === "paused-after-restart";
-}
-
-function getPreservedRestartWork(
-  sessionQueuePersistenceService: SessionQueuePersistenceService | undefined,
-): SafeRestartPreservedWork[] {
-  if (!sessionQueuePersistenceService) return [];
-
-  const recoveredPatientCount = sessionQueuePersistenceService
-    .list()
-    .filter(isRecoveredPatientQueueItem).length;
-
-  return recoveredPatientCount > 0
-    ? [
-        {
-          type: "recovered-session-queue",
-          count: recoveredPatientCount,
-        },
-      ]
-    : [];
-}
+export type { AppOptions, AppResult };
 
 export function createApp(options: AppOptions): AppResult {
   const sessionReadLifetime = new AbortController();
   let artifactServer: ArtifactServer;
   let supervisor!: Supervisor;
-  const getConfiguredSubagentMaxDepth = () => {
-    const configured =
-      options.serverSettingsService?.getSetting("subagentMaxDepth");
-    return configured === undefined ? DEFAULT_SUBAGENT_MAX_DEPTH : configured;
-  };
-  appProviderRuntime.configure(options, {
-    codexCliPath: options.codexCliPath,
-    getClaudeAdditionalModels: () =>
-      options.serverSettingsService?.getSetting("claudeAdditionalModels"),
-    isClaudeOllamaVisible: () =>
-      ClaudeOllamaProvider.isExplicitlyConfigured() ||
-      Boolean(
-        options.serverSettingsService?.getSetting("ollamaSystemPrompt") ||
-          options.serverSettingsService?.getSetting(
-            "ollamaUseFullSystemPrompt",
-          ),
-      ) ||
-      options.sessionMetadataService?.hasRecordedProvider("claude-ollama") ===
-        true,
-    getProviderRuntimeSnapshot: () => ({
-      steeringModes: options.serverSettingsService?.getSetting("steeringModes"),
-      codexCliPath: options.codexCliPath,
-      codexPlanToolMode:
-        options.serverSettingsService?.getSetting("codexPlanToolMode") ??
-        options.codexPlanToolMode,
-      codexCyberAccessProgram:
-        options.serverSettingsService?.getSetting("codexCyberAccessProgram") ??
-        options.codexCyberAccessProgram,
-      codexReasoningSummary: options.serverSettingsService?.getSetting(
-        "codexReasoningSummary",
-      ),
-      mcpAppViews: options.serverSettingsService?.getSetting("mcpAppViews"),
-      claudeAdditionalModels: options.serverSettingsService?.getSetting(
-        "claudeAdditionalModels",
-      ),
-      claudeGatewayUrl:
-        options.serverSettingsService?.getSetting("claudeGatewayUrl"),
-      claudeGatewayStartCommand: options.serverSettingsService?.getSetting(
-        "claudeGatewayStartCommand",
-      ),
-      claudeGatewayDisableAgent: options.serverSettingsService?.getSetting(
-        "claudeGatewayDisableAgent",
-      ),
-      claudeGatewayDisablePlanMode: options.serverSettingsService?.getSetting(
-        "claudeGatewayDisablePlanMode",
-      ),
-      gatewayServices:
-        options.serverSettingsService?.getSetting("gatewayServices"),
-      defaultGatewayServiceId: options.serverSettingsService?.getSetting(
-        "defaultGatewayServiceId",
-      ),
-      gatewayServiceEffortDetection: options.serverSettingsService?.getSetting(
-        "gatewayServiceEffortDetection",
-      ),
-      subagentMaxDepth: getConfiguredSubagentMaxDepth(),
-      ollamaUrl: options.serverSettingsService?.getSetting("ollamaUrl"),
-      ollamaSystemPrompt:
-        options.serverSettingsService?.getSetting("ollamaSystemPrompt"),
-      ollamaUseFullSystemPrompt: options.serverSettingsService?.getSetting(
-        "ollamaUseFullSystemPrompt",
-      ),
-      ambientXaiApiKey: process.env.XAI_API_KEY,
-      grokBuildUseXaiApiKey: options.serverSettingsService?.getSetting(
-        "grokBuildUseXaiApiKey",
-      ),
-      machineControlEnabled: machineControlEnabled(options),
-    }),
-  });
+  configureProviderRuntimeSettings(options);
   const codexSessionsDir = options.codexSessionsDir ?? CODEX_SESSIONS_DIR;
   const grokSessionsDir = options.grokSessionsDir ?? GROK_SESSIONS_DIR;
   const piSessionsDir = options.piSessionsDir ?? PI_SESSIONS_DIR;
@@ -743,75 +366,21 @@ export function createApp(options: AppOptions): AppResult {
    * route added later is unreachable for them until it is listed.
    */
   const limitedUsersService = options.limitedUsersService;
-  const isLimitedUsersEnabled = (): boolean =>
-    limitedUsersService !== undefined &&
-    options.serverSettingsService?.getSetting("limitedUsersEnabled") === true;
   // The projects a directory grant can cover, for surfaces that list a user's
   // projects. Bound once the scanner exists; per-project checks decode the
   // project's path from its id and need no list.
   let knownProjectsForGrants: () => Iterable<{ id: string; path: string }> =
     () => [];
-  // Turning the feature off keeps the records but lets no limited login act.
-  const getActiveLimitedGrants = (username: string) => {
-    if (!isLimitedUsersEnabled()) return null;
-    const grants = limitedUsersService?.getActiveGrants(username) ?? null;
-    return grants && withPathGrantProjects(grants, knownProjectsForGrants());
-  };
-  const sessionAccessResolver = new SessionAccessResolver({
-    getCreationSession: (sessionId) => {
-      if (sessionReadLifetime.signal.aborted || !isYaSessionId(sessionId))
-        return undefined;
-      const metadata = options.sessionMetadataService;
-      const identity = metadata?.identities?.resolveYa(sessionId);
-      return identity && metadata?.creations?.statusForSession(sessionId)
-        ? {
-            projectId: identity.projectId,
-            provider: identity.provider,
-            nativeBound: identity.native !== null,
-          }
-        : undefined;
-    },
-    getLiveSession: (sessionId) => {
-      const process = supervisor?.getProcessForSession(sessionId);
-      if (!process) return undefined;
-      return {
-        projectId: process.projectId,
-        provider: process.provider,
-        lastActivityMs: process.lastProviderMessageTime?.getTime() ?? null,
-        sandboxed:
-          process.sandboxEnforcement?.effective === "project-write" &&
-          process.sandboxEnforcement.networkFirewall !== false,
-      };
-    },
-    // The one retained catalog All Sessions and Inbox read, built below.
-    getCatalogVersion: () =>
-      sessionReadLifetime.signal.aborted
-        ? undefined
-        : `${retainedCollections?.getVersion() ?? ""}/${options.sessionMetadataService?.creations?.generation ?? 0}`,
-    readCatalogRows: async (sessionId) => {
-      const catalog = retainedCollections;
-      if (!catalog)
-        throw new Error("Session catalog read before initialization");
-      const read = () =>
-        readPublicSessionRows(
-          catalog,
-          sessionId,
-          options.sessionMetadataService,
-          sessionReadLifetime.signal,
-        );
-      let rows = await read();
-      const { complete, refreshing, refreshError } = catalog.getState();
-      if (!complete && (refreshing || refreshError === undefined)) {
-        await catalog.refresh();
-        rows = await read();
-      }
-      return rows.map((row) => ({
-        ...row,
-        provider: row.provider ?? row.catalogFamily,
-      }));
-    },
-    getSessionMetadata: (sessionId) =>
-      options.sessionMetadataService?.getMetadata(sessionId),
+  const {
+    isLimitedUsersEnabled,
+    getActiveLimitedGrants,
+    sessionAccessResolver,
+    identityAccess,
+  } = createLimitedUserAccess(options, {
+    sessionReadLifetime,
+    getKnownProjects: () => knownProjectsForGrants(),
+    getSupervisor: () => supervisor,
+    getRetainedCollections: () => retainedCollections,
   });
   if (limitedUsersService && options.authService) {
     const authService = options.authService;
@@ -1020,27 +589,10 @@ export function createApp(options: AppOptions): AppResult {
   // so the first route bootstrap consumes prepared state instead of owning it.
   // The scanner retains refresh failures and drains this work during disposal.
   void scanner.refreshRetainedProjects();
-  knownProjectsForGrants = () => {
-    const known = new Map<string, string>();
-    for (const project of scanner.cachedProjects())
-      known.set(project.id, project.path);
-    // Added projects are known before any scan, including one a limited
-    // user created a moment ago.
-    for (const [id, metadata] of Object.entries(
-      options.projectMetadataService?.getAllProjects() ?? {},
-    ))
-      known.set(id, metadata.path);
-    if (!sessionReadLifetime.signal.aborted)
-      for (const row of options.sessionMetadataService?.creations?.listProjections() ??
-        []) {
-        if (row.deleted) continue;
-        const id =
-          options.sessionMetadataService?.getMetadata(row.sessionId)
-            ?.workingProjectId ?? row.projectId;
-        known.set(id, fromUrlProjectId(id));
-      }
-    return [...known].map(([id, path]) => ({ id, path }));
-  };
+  knownProjectsForGrants = createKnownProjectsForGrants(options, {
+    scanner,
+    sessionReadLifetime,
+  });
   const glossaryIndexService = new GlossaryIndexService();
   const localResourcePathPolicy = createLocalResourcePathPolicy({
     allowedPaths: getAllowedFilePaths,
@@ -1081,6 +633,14 @@ export function createApp(options: AppOptions): AppResult {
         options.serverSettingsService?.getSetting("mcpAppViews") === true,
     }),
   );
+  // Both callbacks run only at request time; the readers are created below.
+  const { providerSourceRoots, resolveStoredSessionFile } =
+    createStoredSessionFiles(options, {
+      scanner,
+      sessionReadLifetime,
+      readerFactory: (project, native) => readerFactory(project, native),
+      sessionProviderResolutionDeps: () => sessionProviderResolutionDeps(),
+    });
   const toolResultMediaStore = new ToolResultMediaStore({
     dataDir: options.dataDir,
     storagePolicy: projectStoragePolicy,
@@ -1093,30 +653,7 @@ export function createApp(options: AppOptions): AppResult {
         await localResourcePathPolicy.resolveAllowedFilePath(absolutePath);
       return resolved.ok ? resolved.file.resolvedPath : null;
     },
-    providerSourceRoots: async ({ provider, projectPath, sessionId }) => {
-      if (provider !== "grok" || sessionReadLifetime.signal.aborted) return [];
-      const identity = await resolveExistingSessionIdentity({
-        sessionId,
-        requestProjectId: toUrlProjectId(projectPath),
-        preferredProvider: provider,
-        metadata: options.sessionMetadataService?.getMetadata(sessionId),
-        scanner,
-        providerDeps: sessionProviderResolutionDeps(),
-      });
-      if (
-        identity?.native?.family !== "grok" ||
-        sessionReadLifetime.signal.aborted
-      )
-        return [];
-      const reader = readerFactory(
-        { ...identity.transcriptProject, provider: identity.provider },
-        identity.native,
-      );
-      const file = await reader.getSessionFilePath?.(identity.native.id);
-      return file && !sessionReadLifetime.signal.aborted
-        ? [join(dirname(file), "images"), join(dirname(file), "videos")]
-        : [];
-    },
+    providerSourceRoots,
   });
   const bangCommandService =
     options.sessionMetadataService && options.dataDir
@@ -1149,50 +686,7 @@ export function createApp(options: AppOptions): AppResult {
   const focusedSessionWatchManager = new FocusedSessionWatchManager({
     scanner,
     codexScanner,
-    resolveStoredSessionFile: async (
-      { sessionId, projectId, providerHint },
-      signal,
-    ) => {
-      if (signal.aborted || sessionReadLifetime.signal.aborted) return null;
-      const identity = isYaSessionId(sessionId)
-        ? options.sessionMetadataService?.identities?.resolveYa(sessionId)
-        : undefined;
-      if (!identity) {
-        const identities = options.sessionMetadataService?.identities;
-        if (!identities) return undefined;
-        if (!isUrlProjectId(projectId)) return null;
-        const project = await scanner.getOrCreateProject(projectId);
-        if (!project || signal.aborted) return null;
-        const deps = { ...sessionProviderResolutionDeps(), signal };
-        for (const source of getSessionSources(project, deps, providerHint)) {
-          const legacy = await resolveLegacySessionSource(
-            source,
-            sessionId,
-            project,
-            deps,
-          );
-          if (!legacy?.native || signal.aborted) continue;
-          const filePath = await legacy.source.reader.getSessionFilePath?.(
-            legacy.nativeSessionId,
-          );
-          if (signal.aborted) return null;
-          if (filePath && identities.canDiscoverNative(legacy.native))
-            return focusedNativeFile(filePath, legacy.native);
-        }
-        return null;
-      }
-      const native = identity.native;
-      if (!native || !FOCUSED_NATIVE_FAMILIES.includes(native.family))
-        return null;
-      const project = await scanner.getOrCreateProject(identity.projectId);
-      if (!project || signal.aborted) return null;
-      const reader = readerFactory(
-        { ...project, provider: identity.provider },
-        native,
-      );
-      const filePath = await reader.getSessionFilePath?.(native.id);
-      return filePath ? focusedNativeFile(filePath, native) : null;
-    },
+    resolveStoredSessionFile,
   });
   let conversationSubscriptions: ConversationSubscriptions | undefined;
   const unsubscribeCreationStatus = options.eventBus
@@ -1209,52 +703,12 @@ export function createApp(options: AppOptions): AppResult {
           }),
       )
     : undefined;
-  const rendezCompose =
-    draftStore && options.serverSettingsService && process.platform !== "win32"
-      ? new RendezCompose(
-          draftStore,
-          attachmentStagingService,
-          () => rendezWatch,
-        )
-      : undefined;
-  const rendezDraftDelivery =
-    rendezCompose && draftStore
-      ? new RendezDraftDelivery(draftStore, attachmentStagingService)
-      : undefined;
-  const rendezWatch: RendezWatchService | undefined =
-    options.serverSettingsService
-      ? new RendezWatchService(
-          options.serverSettingsService,
-          async () => {
-            const paths = new Set(
-              supervisor
-                .getAllProcesses()
-                .filter((process) => process.isProcessAlive === true)
-                .map((process) => process.projectPath),
-            );
-            try {
-              for (const runtime of await listHostedProviderRuntimes()) {
-                if (runtime.state !== "closing") paths.add(runtime.projectPath);
-              }
-            } catch (error) {
-              getLogger().warn(
-                { error: String(error) },
-                "Rendez provider inventory unavailable; using local live sessions",
-              );
-            }
-            return [...paths].map((path) => ({ path }));
-          },
-          createRendezSessions(
-            () => supervisor.getAllProcesses(),
-            () => options.serverSettingsService?.getSetting("rendez")?.delivery,
-            rendezCompose
-              ? (project, target) => rendezCompose.route(project, target)
-              : undefined,
-            rendezDraftDelivery,
-          ),
-          onRendezUserTurn,
-        )
-      : undefined;
+  const { rendezCompose, rendezDraftDelivery, rendezWatch } =
+    createRendezServices(options, {
+      draftStore,
+      attachmentStagingService,
+      getSupervisor: () => supervisor,
+    });
   // Everything that may still read a session, in closing order. The session
   // readers run this between aborting reads and closing the cached readers.
   const closeReaderUsers = async (): Promise<void> => {
@@ -1356,17 +810,6 @@ export function createApp(options: AppOptions): AppResult {
     piReaderFactory,
     claudeSummaryParserWorkerMode: options.claudeSummaryParserWorkerMode,
   });
-  const resolveConfiguredProvider = (
-    providerName: ProviderName,
-  ): AgentProvider | undefined => {
-    const configuredProvider = options.provider;
-    if (configuredProvider?.name === providerName) {
-      return configuredProvider;
-    }
-    return configuredProvider === null
-      ? undefined
-      : (getProvider(providerName) ?? undefined);
-  };
 
   let pushNotifier: PushNotifier | undefined;
   let inactivityPushNotifier: InactivityPushNotifier | undefined;
@@ -1455,269 +898,35 @@ export function createApp(options: AppOptions): AppResult {
     : undefined;
   if (projectBosses) app.route("/api", createProjectBossRoutes(projectBosses));
 
-  supervisor = new Supervisor({
+  supervisor = createAppSupervisor(options, {
+    getSupervisor: () => supervisor,
     sessionInput: projectBosses,
-    creationAttachments: options.sessionMetadataService
-      ? new CreationAttachments(
-          join(
-            dirname(attachmentStagingService.getStagingRoot()),
-            "creation-inputs",
-          ),
-          attachmentStagingService,
-          projectStoragePolicy,
-          options.sessionMetadataService.creations,
-        )
-      : undefined,
+    attachmentStagingService,
+    projectStoragePolicy,
     agentAuthRouter,
     projectDisplayName,
-    getLimitedUserInstructions: (username) =>
-      limitedUserInstructionsForLaunch(
-        username,
-        limitedUsersService,
-        options.serverSettingsService,
-      ),
-    onProcessInventoryChanged: () => {
-      // Auto-stopping gateway services watch the live process list.
-      noteGatewayServiceUsage(gatewayServiceUsage(supervisor));
-    },
-    provider:
-      options.provider !== undefined
-        ? options.provider
-        : resolveConfiguredProvider("claude"),
-    idleTimeoutMs: options.idleTimeoutMs,
-    defaultPermissionMode: options.defaultPermissionMode,
-    eventBus: options.eventBus,
-    sessionMetadataService: options.sessionMetadataService,
-    notificationService: options.notificationService,
-    ...(options.userUsageService
-      ? {
-          recordTokenUsage: (record) => {
-            void options.userUsageService?.recordTokens(record);
-          },
-        }
-      : {}),
-    maxWorkers: options.maxWorkers,
-    idlePreemptThresholdMs: options.idlePreemptThresholdMs,
-    maxQueueSize: options.maxQueueSize,
-    sessionQueuePersistenceService: options.sessionQueuePersistenceService,
     toolResultMediaStore,
-    dirtyFileEditorService: options.dirtyFileEditorService,
     harnessRelationships,
-    sandboxStateRoot: join(effectiveDataDir, "session-sandboxes"),
-    onSuccessfulProviderSession: options.onSuccessfulProviderSession,
-    mintAgentServerAccess: () => agentServerTokens.mint(),
-    getAgentApiAccess: () =>
-      options.serverSettingsService?.getSetting("agentApiEnabled") === true
-        ? {
-            serverId: publicServerId,
-            read: readAgentApi,
-            peerAccess: options.peerAccess?.agentAccess().enabled,
-            peerGrantId: options.peerAccess?.agentAccess().grantId,
-            management:
-              options.serverSettingsService?.getSetting(
-                "agentApiManagementEnabled",
-              ) === true,
-          }
-        : undefined,
-    getSessionChildEnv: (sessionId) => {
-      const wakeBaseUrl = options.getSessionWakeBaseUrl?.();
-      const browserDebugConnection = options.getBrowserDebugConnection?.();
-      const serverUrl = browserDebugConnection?.baseUrl ?? wakeBaseUrl;
-      return {
-        ...(serverUrl ? { AGENT_SERVER_URL: serverUrl } : {}),
-        ...artifactViewerAgentEnvironment(artifactServer, serverUrl),
-        ...(browserDebugConnection
-          ? browserDebugService.getAgentEnvironment(
-              browserDebugConnection.baseUrl,
-              browserDebugConnection.caCertificate,
-            )
-          : {}),
-        ...(wakeBaseUrl
-          ? sessionWakeService?.environmentForSession(sessionId, wakeBaseUrl)
-          : {}),
-      };
-    },
-    // Persist observed context windows independently of client reads.
-    onContextWindowObserved: options.modelInfoService
-      ? (model, contextWindow, provider) =>
-          options.modelInfoService?.recordContextWindow(
-            model,
-            contextWindow,
-            provider,
-          )
-      : undefined,
-    onSessionSummary: getSessionSummary,
-    readSessionSummaryForResume: getSessionListSummary,
-    resolveNativeSessionSource: async (sessionId, projectPath, provider) => {
-      const deps = {
-        signal: sessionReadLifetime.signal,
-        identities: options.sessionMetadataService?.identities,
-        readerFactory,
-        codexScanner,
-        codexSessionsDir,
-        codexReaderFactory,
-        grokSessionsDir,
-        grokReaderFactory,
-        piSessionsDir,
-        piReaderFactory,
-      };
-      const identity = await resolveExistingSessionIdentity({
-        sessionId,
-        requestProjectId: toUrlProjectId(projectPath),
-        preferredProvider: provider,
-        metadata: options.sessionMetadataService?.getMetadata(sessionId),
-        // Reads history only; launches refuse a missing working folder first.
-        folderOptional: true,
-        scanner,
-        providerDeps: deps,
-      });
-      if (!identity)
-        throw new Error("Session has no readable native fork source");
-      const source = identity.native
-        ? {
-            reader: readerFactory(
-              { ...identity.transcriptProject, provider: identity.provider },
-              identity.native,
-            ),
-          }
-        : getSessionSourceForProvider(
-            identity.transcriptProject,
-            deps,
-            identity.provider,
-          );
-      const native =
-        identity.native ??
-        (await source?.reader.getNativeSessionRef?.(
-          parseNativeSessionId(sessionId),
-        ));
-      if (!native || native.family !== nativeSessionFamily(provider))
-        throw new Error(
-          "Session native fork source does not match the provider",
-        );
-      // A fileless native store still needs authoritative existence/membership
-      // proof; the stored binding alone cannot certify a live provider source.
-      const proven = identity.native
-        ? await source?.reader.getNativeSessionRef?.(native.id)
-        : native;
-      if (
-        !proven ||
-        proven.id !== native.id ||
-        proven.family !== native.family ||
-        proven.storageScope !== native.storageScope
-      )
-        throw new Error("Session has no matching readable native source");
-      const filePath = await source?.reader.getSessionFilePath?.(native.id);
-      if (sessionReadLifetime.signal.aborted)
-        throw new DOMException(
-          "Native source acquisition cancelled",
-          "AbortError",
-        );
-      return {
-        native,
-        ...(filePath ? { filePath } : {}),
-        projectId: identity.transcriptProjectId,
-      };
-    },
-    recoverSessionLaunchSettings: async (sessionId, projectId, provider) => {
-      const project = await scanner.getOrCreateProject(projectId);
-      if (!project) return undefined;
-      const deps = sessionProviderResolutionDeps();
-      const bound = boundSessionSource(project, sessionId, deps);
-      if (bound === null) return undefined;
-      const recoveryProvider =
-        bound?.source.provider ?? provider ?? project.provider;
-      if (recoveryProvider !== "codex" && recoveryProvider !== "codex-oss") {
-        return undefined;
-      }
-      const legacy = bound
-        ? undefined
-        : await resolveLegacySessionSource(
-            {
-              provider: recoveryProvider,
-              reader: readerFactory({
-                ...project,
-                provider: recoveryProvider,
-                sessionDir: codexSessionsDir,
-              }),
-              sessionDir: codexSessionsDir,
-              kind: "codex",
-            },
-            sessionId,
-            project,
-            deps,
-          );
-      return (
-        bound?.source.reader ?? legacy?.source.reader
-      )?.getRecoveredLaunchSettings?.(
-        bound?.nativeSessionId ?? legacy!.nativeSessionId,
-      );
-    },
-    getPromptCacheKeepaliveSettings: (providerName) => {
-      const capability =
-        resolveConfiguredProvider(providerName)?.promptCacheKeepalive;
-      if (!capability?.supportsNoContextPollutionNudge) {
-        return {
-          enabled: false,
-          inactivityMinutes: DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
-        };
-      }
-
-      const saved = options.serverSettingsService?.getSetting(
-        "promptCacheKeepalive",
-      )?.providers?.[providerName];
-      const mode = saved?.mode ?? capability.defaultMode;
-      const inactivityMinutes =
-        saved?.inactivityMinutes ??
-        capability.defaultInactivityMinutes ??
-        DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES;
-      return {
-        enabled: mode === "auto",
-        inactivityMinutes,
-      };
-    },
-    getInstructionRestorationSettings: () =>
-      options.serverSettingsService?.getSetting("instructionRestoration"),
-    readInstructionHistory: async (sessionId, projectId, provider) => {
-      const project = await scanner.getOrCreateProject(projectId);
-      if (!project)
-        throw new Error("Instruction history project is unavailable");
-      const deps = sessionProviderResolutionDeps();
-      const bound = boundSessionSource(project, sessionId, deps);
-      if (bound === null)
-        throw new Error("Instruction history has no native source");
-      const candidate = bound
-        ? undefined
-        : getSessionSourceForProvider(project, deps, provider);
-      const legacy = candidate
-        ? await resolveLegacySessionSource(candidate, sessionId, project, deps)
-        : undefined;
-      const reader = bound?.source.reader ?? legacy?.source.reader;
-      const loaded = reader
-        ? await reader.getSession(
-            bound?.nativeSessionId ?? legacy!.nativeSessionId,
-            bound?.projectId ?? projectId,
-          )
-        : null;
-      if (!loaded)
-        throw new Error(
-          "Instruction history is unavailable for resumed session",
-        );
-      return normalizeSession(loaded).messages.map((message) => ({
-        type: message.type,
-        uuid: message.uuid,
-        subtype:
-          typeof message.subtype === "string" ? message.subtype : undefined,
-        content: message.message?.content ?? message.content,
-        parent_tool_use_id:
-          typeof message.parent_tool_use_id === "string"
-            ? message.parent_tool_use_id
-            : undefined,
-      }));
-    },
-    getCacheMissBillingSettings: () =>
-      options.serverSettingsService?.getSetting("cacheMissBilling"),
-    getClaudeSteerBackgroundBashSettings: () =>
-      options.serverSettingsService?.getSetting("claudeSteerBackgroundBash"),
+    effectiveDataDir,
+    agentServerTokens,
+    publicServerId,
+    readAgentApi,
+    artifactServer,
+    browserDebugService,
+    sessionWakeService,
+    getSessionSummary,
+    getSessionListSummary,
+    sessionReadLifetime,
+    scanner,
+    readerFactory,
+    codexScanner,
+    codexSessionsDir,
+    codexReaderFactory,
+    grokSessionsDir,
+    grokReaderFactory,
+    piSessionsDir,
+    piReaderFactory,
+    sessionProviderResolutionDeps,
   });
   options.serverSettingsService?.onSettingsChanged((settings, previous) => {
     if (
@@ -1789,60 +998,16 @@ export function createApp(options: AppOptions): AppResult {
     process.env.NO_BACKEND_RELOAD === "true" ||
     process.env.NO_FRONTEND_RELOAD === "true";
 
-  const safeRestartService =
-    options.eventBus && isManualReloadMode
-      ? new SafeRestartService({
-          eventBus: options.eventBus,
-          getWorkerActivity: () => supervisor.getWorkerActivity(),
-          getPreservedWork: () =>
-            getPreservedRestartWork(options.sessionQueuePersistenceService),
-          preparePreservedWork: async () => {
-            options.queueRestartHandoff?.rememberPatientQueues(
-              supervisor.getAllProcesses(),
-            );
-            await supervisor.preserveRestartablePatientQueuesForRestart();
-          },
-          cancelPreservedWork: () =>
-            options.queueRestartHandoff?.forgetPreservedPatients(),
-          restart: (canCommit) =>
-            triggerSafeServerRestart({
-              canCommit,
-              flush: () => options.notificationService?.flush(),
-              stopBackgroundTasks: () => supervisor.stopBackgroundTasks(),
-            }),
-          ...safeRestartQueueCallbacks(options),
-        })
-      : undefined;
+  const safeRestartService = createSafeRestartService(options, {
+    supervisor,
+    isManualReloadMode,
+  });
 
-  // Create PushNotifier if push notifications are enabled
-  // This sends push notifications when sessions need user input
-  if (options.eventBus && options.pushService) {
-    pushNotifier = new PushNotifier({
-      eventBus: options.eventBus,
-      pushService: options.pushService,
-      supervisor,
-      projectDisplayName,
-    });
-  }
-
-  if (options.eventBus && options.pushService && options.projectQueueService) {
-    inactivityPushNotifier = new InactivityPushNotifier({
-      eventBus: options.eventBus,
-      pushService: options.pushService,
-      supervisor,
-      projectQueueService: options.projectQueueService,
-      externalTracker,
-      projectDisplayName,
-    });
-  }
-
-  if (options.eventBus && options.serverSettingsService) {
-    new LifecycleWebhookService({
-      eventBus: options.eventBus,
-      supervisor,
-      serverSettingsService: options.serverSettingsService,
-    });
-  }
+  ({ pushNotifier, inactivityPushNotifier } = startSessionNotifiers(options, {
+    supervisor,
+    externalTracker,
+    projectDisplayName,
+  }));
 
   mountServerAdministrationRoutes(app, options, {
     machineControlMounted,
@@ -2300,35 +1465,7 @@ export function createApp(options: AppOptions): AppResult {
     glossaryIndexService,
     externalTracker,
     resolveAbsoluteFilePaths: localResourcePathPolicy.findAllowedFilePaths,
-    limitedUsers: limitedUsersService
-      ? {
-          isEnabled: isLimitedUsersEnabled,
-          getSrpChallengeInputs: (username) =>
-            limitedUsersService.getSrpChallengeInputs(username),
-        }
-      : undefined,
-    activityEventForIdentity: (username, event) => {
-      if (!username) return event;
-      const grants = getActiveLimitedGrants(username);
-      if (!grants) return null;
-      return limitedActivityEvent(event, {
-        isProjectAccessible: (projectId) =>
-          levelFor(grants, projectId) !== "none",
-        knownSessionProject: (sessionId) =>
-          sessionAccessResolver.resolveKnown(sessionId)?.projectId,
-      });
-    },
-    authorizeSubscription: async ({ username, target }) => {
-      // The superuser (no limited identity on the socket) subscribes freely.
-      if (!username) return true;
-      const grants = getActiveLimitedGrants(username);
-      if (!grants) return false;
-      return limitedSocketMayOpen(
-        sessionAccessResolver,
-        { username, grants },
-        target,
-      );
-    },
+    ...identityAccess,
   };
 }
 
