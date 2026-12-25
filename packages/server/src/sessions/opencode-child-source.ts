@@ -173,6 +173,194 @@ async function json(
   }
 }
 
+const boundedPath = (v: unknown) =>
+  typeof v === "string" && v.length <= 4096 ? v : undefined;
+
+/** A row's id and parent; `valid` is false when either is malformed. */
+function rowIdentity(rawId: unknown, rawParent: unknown) {
+  const id = nativeId(rawId);
+  const root = rawParent == null || rawParent === "";
+  const parent = root ? undefined : nativeId(rawParent);
+  return { id, parent, valid: !!id && (root || !!parent) };
+}
+
+function legacyRow(
+  r: Record<string, unknown>,
+  fileName: string,
+  projectId: string,
+  worktree: string,
+): Row {
+  const { id, parent, valid } = rowIdentity(r.id, r.parentID);
+  if (!id || !valid || `${id}.json` !== fileName || r.projectID !== projectId)
+    throw new Error("Invalid OpenCode legacy identity");
+  const time =
+    r.time && typeof r.time === "object"
+      ? (r.time as Record<string, unknown>)
+      : {};
+  return {
+    id,
+    parent,
+    title: title(r.title),
+    agent: typeof r.agent === "string" ? r.agent.slice(0, 256) : undefined,
+    directory: boundedPath(r.directory),
+    worktree,
+    updatedAt: date(time.updated),
+  };
+}
+
+/** `root` and every legacy session below it. */
+function legacyDescendants(legacy: Legacy, root: string): Set<string> {
+  legacy.byParent ??= new Map<string, string[]>();
+  const byParent = legacy.byParent;
+  if (!byParent.size)
+    for (const r of legacy.rows.values())
+      if (r.parent) {
+        const ids = byParent.get(r.parent) ?? [];
+        ids.push(r.id);
+        byParent.set(r.parent, ids);
+      }
+  const descendants = new Set<string>([root]);
+  const pending: string[] = [root];
+  for (let i = 0; i < pending.length; i++)
+    for (const id of byParent.get(pending[i]!) ?? [])
+      if (!descendants.has(id)) {
+        descendants.add(id);
+        pending.push(id);
+      }
+  return descendants;
+}
+
+/** The legacy rows of `ids` and their ancestors. */
+function legacyLineage(
+  legacy: Legacy,
+  ids: readonly string[],
+): Map<string, Row> {
+  const rows = new Map<string, Row>();
+  for (const id of ids) {
+    let next: string | undefined = id;
+    while (next && !rows.has(next)) {
+      const row = legacy.rows.get(next);
+      if (!row) break;
+      rows.set(next, row);
+      next = row.parent;
+    }
+  }
+  return rows;
+}
+
+/** Replace legacy rows with the native database's. */
+function mergeNativeRows(
+  rows: Map<string, Row>,
+  snapshot: OpenCodeRelationshipSnapshot | undefined,
+): { dbIds: Set<string>; complete: boolean } {
+  const dbIds = new Set<string>();
+  let complete = true;
+  for (const r of snapshot?.rows ?? []) {
+    const { id, parent, valid } = rowIdentity(r.id, r.parent_id);
+    const historicalParent =
+      id && !snapshot?.hasParentIds ? rows.get(id)?.parent : undefined;
+    if (id) {
+      dbIds.add(id);
+      rows.delete(id);
+    }
+    if (!id || !valid) {
+      complete = false;
+      continue;
+    }
+    rows.set(id, {
+      id,
+      parent: parent ?? historicalParent,
+      title: title(r.title),
+      agent: typeof r.agent === "string" ? r.agent : undefined,
+      directory: boundedPath(r.directory),
+      worktree: typeof r.worktree === "string" ? r.worktree : undefined,
+      updatedAt: date(r.time_updated),
+    });
+  }
+  return { dbIds, complete };
+}
+
+/** Rows of the parent cycle that `root`'s ancestry runs into, if any. */
+function rootCycle(rows: ReadonlyMap<string, Row>, root: string): Set<string> {
+  const trail: string[] = [],
+    positions = new Map<string, number>();
+  let ancestor: string | undefined = root;
+  while (ancestor && rows.has(ancestor) && !positions.has(ancestor)) {
+    positions.set(ancestor, trail.length);
+    trail.push(ancestor);
+    ancestor = rows.get(ancestor)?.parent;
+  }
+  return new Set(
+    ancestor && positions.has(ancestor)
+      ? trail.slice(positions.get(ancestor)!)
+      : [],
+  );
+}
+
+/**
+ * Validates the whole discovered ancestry once. Native cycles are partial
+ * evidence; valid siblings remain independently usable.
+ */
+function lineageCheck(
+  rows: ReadonlyMap<string, Row>,
+  eligible: ReadonlySet<string>,
+  root: string,
+): (id: string) => Promise<boolean> {
+  const valid = new Map<string, boolean>([[root, true]]);
+  return async (id) => {
+    if (valid.has(id)) return valid.get(id)!;
+    const trail: string[] = [],
+      seen = new Set<string>();
+    let next: string | undefined = id;
+    while (next && !valid.has(next)) {
+      if (next === root && trail.length) break;
+      const row = rows.get(next);
+      if (!row || !eligible.has(next) || seen.has(next)) {
+        for (const key of trail) valid.set(key, false);
+        return false;
+      }
+      seen.add(next);
+      trail.push(next);
+      next = row.parent;
+    }
+    const result = !next || next === root || valid.get(next) === true;
+    for (const key of trail) valid.set(key, result);
+    return result;
+  };
+}
+
+function observedChild(
+  { storageScope }: NativeSessionRef,
+  row: Row,
+  parentId: string,
+  source: "db" | "legacy",
+): ObservedProviderChild {
+  const parent = nativeSessionRef(
+    "opencode",
+    storageScope,
+    parseNativeSessionId(parentId),
+  );
+  const native = nativeSessionRef(
+    "opencode",
+    storageScope,
+    parseNativeSessionId(row.id),
+  );
+  const summary: ProviderChildSessionSummary = {
+    id: row.id,
+    parentSessionId: parentId,
+    updatedAt: row.updatedAt,
+    ...(row.title ? { title: row.title } : {}),
+    ...(row.agent ? { agentType: row.agent } : {}),
+  };
+  return {
+    native,
+    parent,
+    summary,
+    metadataAvailable: !!row.title,
+    version: hash([row.id, parentId, row.title, row.agent, source]),
+  };
+}
+
 /** Reader-owned, bounded compact legacy headers; SQL owns accepted facts. */
 export class OpenCodeChildSourceOwner {
   private legacy: Promise<Legacy> | undefined;
@@ -319,6 +507,67 @@ export class OpenCodeChildSourceOwner {
     const actual = await realpath(path).catch(() => path);
     return getProjectIdentityKey(actual) === getProjectIdentityKey(expected);
   }
+  /** Rows in this reader's project, and the physical path of each path read. */
+  private async eligibleRows(rows: ReadonlyMap<string, Row>) {
+    const eligible = new Set<string>();
+    const belongs = new Map<string, boolean>();
+    const aliases = new Map<string, string>();
+    const matches = async (path?: string) => {
+      if (!path || !isAbsolutePath(path)) return false;
+      if (!belongs.has(path)) {
+        const physical = await realpath(path).catch(() => path);
+        aliases.set(path, physical);
+        belongs.set(
+          path,
+          getProjectIdentityKey(physical) ===
+            getProjectIdentityKey(await this.projectDirectory),
+        );
+      }
+      return belongs.get(path)!;
+    };
+    for (const row of rows.values())
+      if ((await matches(row.directory)) || (await matches(row.worktree)))
+        eligible.add(row.id);
+    return { eligible, aliases };
+  }
+  /** The children of `parent` that its rows prove, and their evidence. */
+  private async acceptRows(
+    parent: NativeSessionRef,
+    rows: ReadonlyMap<string, Row>,
+    eligible: ReadonlySet<string>,
+    /** Where a row was found below `parent`, if it was. */
+    origin: (id: string) => "db" | "legacy" | undefined,
+    check: () => void,
+  ) {
+    const children: ObservedProviderChild[] = [];
+    const proofs: Proof[] = [];
+    let complete = true;
+    const cyclic = rootCycle(rows, parent.id);
+    const validRow = lineageCheck(rows, eligible, parent.id);
+    for (const row of rows.values()) {
+      check();
+      // The SQL snapshot includes ancestors for proof. Only accept rows in
+      // this reader's established directory/worktree projection.
+      if (!eligible.has(row.id) || cyclic.has(row.id)) {
+        complete = false;
+        continue;
+      }
+      if (row.proof) proofs.push(row.proof);
+      if (!(await validRow(row.id))) {
+        complete = false;
+        continue;
+      }
+      this.activity.remember(row.id, row.updatedAt);
+      if (!row.parent) continue;
+      if (!rows.has(row.parent) || !eligible.has(row.parent)) {
+        complete = false;
+        continue;
+      }
+      const source = origin(row.id);
+      if (source) children.push(observedChild(parent, row, row.parent, source));
+    }
+    return { children, proofs, complete };
+  }
   private async loadLegacy(): Promise<Legacy> {
     const rows = new Map<string, Row>(),
       proofs: Proof[] = [];
@@ -377,41 +626,13 @@ export class OpenCodeChildSourceOwner {
           const childProofs: Proof[] = [];
           try {
             const r = await json(join(dir, file.name), childProofs);
-            const id = nativeId(r.id),
-              parent =
-                r.parentID == null || r.parentID === ""
-                  ? undefined
-                  : nativeId(r.parentID);
-            if (
-              !id ||
-              `${id}.json` !== file.name ||
-              r.projectID !== projectId ||
-              (r.parentID != null && r.parentID !== "" && !parent)
-            )
-              throw new Error("Invalid OpenCode legacy identity");
-            const time =
-              r.time && typeof r.time === "object"
-                ? (r.time as Record<string, unknown>)
-                : {};
-            if (rows.has(id) || ambiguous.has(id)) {
-              rows.delete(id);
-              ambiguous.add(id);
+            const row = legacyRow(r, file.name, projectId, project.worktree);
+            if (rows.has(row.id) || ambiguous.has(row.id)) {
+              rows.delete(row.id);
+              ambiguous.add(row.id);
               throw new Error("Ambiguous OpenCode legacy identity");
             }
-            rows.set(id, {
-              id,
-              parent,
-              title: title(r.title),
-              agent:
-                typeof r.agent === "string" ? r.agent.slice(0, 256) : undefined,
-              directory:
-                typeof r.directory === "string" && r.directory.length <= 4096
-                  ? r.directory
-                  : undefined,
-              worktree: project.worktree as string,
-              updatedAt: date(time.updated),
-              proof: childProofs[0],
-            });
+            rows.set(row.id, { ...row, proof: childProofs[0] });
           } catch {
             complete = false;
             proofs.push(await proof(join(dir, file.name)));
@@ -513,23 +734,7 @@ export class OpenCodeChildSourceOwner {
           legacy = { rows: new Map(), proofs: p ? [p] : [], complete: false };
         }
       }
-      const descendants = new Set<string>([parent.id]);
-      legacy.byParent ??= new Map<string, string[]>();
-      const byParent = legacy.byParent;
-      if (!byParent.size)
-        for (const r of legacy.rows.values())
-          if (r.parent) {
-            const ids = byParent.get(r.parent) ?? [];
-            ids.push(r.id);
-            byParent.set(r.parent, ids);
-          }
-      const pending: string[] = [parent.id];
-      for (let i = 0; i < pending.length; i++)
-        for (const id of byParent.get(pending[i]!) ?? [])
-          if (!descendants.has(id)) {
-            descendants.add(id);
-            pending.push(id);
-          }
+      const descendants = legacyDescendants(legacy, parent.id);
       const related = [
         ...new Set([
           ...descendants,
@@ -542,54 +747,9 @@ export class OpenCodeChildSourceOwner {
       check(signal);
       if (metadataRefresh && !snapshot?.rows.some((r) => r.id === parent.id))
         return undefined;
-      const rows = new Map<string, Row>(),
-        dbIds = new Set<string>();
-      for (const id of related) {
-        let next: string | undefined = id;
-        while (next && !rows.has(next)) {
-          const row = legacy.rows.get(next);
-          if (!row) break;
-          rows.set(next, row);
-          next = row.parent;
-        }
-      }
-      let complete =
-        !metadataRefresh &&
-        legacy.complete &&
-        (!snapshot || snapshot.hasParentIds);
-      for (const r of snapshot?.rows ?? []) {
-        const id = nativeId(r.id),
-          nativeParent =
-            r.parent_id == null || r.parent_id === ""
-              ? undefined
-              : nativeId(r.parent_id);
-        const historicalParent =
-          id && !snapshot?.hasParentIds ? rows.get(id)?.parent : undefined;
-        if (id) {
-          dbIds.add(id);
-          rows.delete(id);
-        }
-        if (
-          !id ||
-          (r.parent_id != null && r.parent_id !== "" && !nativeParent)
-        ) {
-          complete = false;
-          continue;
-        }
-        dbIds.add(id);
-        rows.set(id, {
-          id,
-          parent: nativeParent ?? historicalParent,
-          title: title(r.title),
-          agent: typeof r.agent === "string" ? r.agent : undefined,
-          directory:
-            typeof r.directory === "string" && r.directory.length <= 4096
-              ? r.directory
-              : undefined,
-          worktree: typeof r.worktree === "string" ? r.worktree : undefined,
-          updatedAt: date(r.time_updated),
-        });
-      }
+      const rows = legacyLineage(legacy, related);
+      const merged = mergeNativeRows(rows, snapshot);
+      const dbIds = merged.dbIds;
       const root = rows.get(parent.id);
       if (
         !root ||
@@ -597,115 +757,23 @@ export class OpenCodeChildSourceOwner {
           !(await this.belongs(root.worktree)))
       )
         throw new Error("OpenCode native parent unavailable in this project");
-      const proofs = [...legacy.proofs];
-      const children: ObservedProviderChild[] = [];
-      // Validate the whole discovered ancestry once. Native cycles are partial
-      // evidence; valid siblings remain independently usable.
-      const eligible = new Set<string>();
-      const aliases = new Map<string, boolean>();
-      const physicalAliases = new Map<string, string>();
-      const matches = async (path?: string) => {
-        if (!path || !isAbsolutePath(path)) return false;
-        if (!aliases.has(path)) {
-          const physical = await realpath(path).catch(() => path);
-          physicalAliases.set(path, physical);
-          aliases.set(
-            path,
-            isAbsolutePath(path) &&
-              getProjectIdentityKey(physical) ===
-                getProjectIdentityKey(await this.projectDirectory),
-          );
-        }
-        return aliases.get(path)!;
-      };
-      for (const row of rows.values())
-        if ((await matches(row.directory)) || (await matches(row.worktree)))
-          eligible.add(row.id);
-      const rootTrail: string[] = [],
-        rootPositions = new Map<string, number>();
-      let ancestor: string | undefined = parent.id;
-      while (ancestor && rows.has(ancestor) && !rootPositions.has(ancestor)) {
-        rootPositions.set(ancestor, rootTrail.length);
-        rootTrail.push(ancestor);
-        ancestor = rows.get(ancestor)?.parent;
-      }
-      const cyclic = new Set(
-        ancestor && rootPositions.has(ancestor)
-          ? rootTrail.slice(rootPositions.get(ancestor)!)
-          : [],
+      const { eligible, aliases } = await this.eligibleRows(rows);
+      const selection = await this.acceptRows(
+        parent,
+        rows,
+        eligible,
+        (id) =>
+          dbIds.has(id) ? "db" : descendants.has(id) ? "legacy" : undefined,
+        () => check(signal),
       );
-      const valid = new Map<string, boolean>([[parent.id, true]]);
-      const validRow = async (id: string) => {
-        if (valid.has(id)) return valid.get(id)!;
-        const trail: string[] = [],
-          seen = new Set<string>();
-        let next: string | undefined = id;
-        while (next && !valid.has(next)) {
-          if (next === parent.id && trail.length) break;
-          const row = rows.get(next);
-          if (!row || !eligible.has(next) || seen.has(next)) {
-            for (const key of trail) valid.set(key, false);
-            return false;
-          }
-          seen.add(next);
-          trail.push(next);
-          next = row.parent;
-        }
-        const result = !next || next === parent.id || valid.get(next) === true;
-        for (const key of trail) valid.set(key, result);
-        return result;
-      };
-      for (const row of rows.values()) {
-        check(signal);
-        // The SQL snapshot includes ancestors for proof. Only accept rows in
-        // this reader's established directory/worktree projection.
-        if (!eligible.has(row.id) || cyclic.has(row.id)) {
-          complete = false;
-          continue;
-        }
-        if (row.proof) proofs.push(row.proof);
-        if (!(await validRow(row.id))) {
-          complete = false;
-          continue;
-        }
-        this.activity.remember(row.id, row.updatedAt);
-        if (!row.parent) continue;
-        if (!rows.has(row.parent) || !eligible.has(row.parent)) {
-          complete = false;
-          continue;
-        }
-        if (!descendants.has(row.id) && !dbIds.has(row.id)) continue;
-        const nativeParent = nativeSessionRef(
-          "opencode",
-          parent.storageScope,
-          parseNativeSessionId(row.parent),
-        );
-        const native = nativeSessionRef(
-          "opencode",
-          parent.storageScope,
-          parseNativeSessionId(row.id),
-        );
-        const summary: ProviderChildSessionSummary = {
-          id: row.id,
-          parentSessionId: row.parent,
-          updatedAt: row.updatedAt,
-          ...(row.title ? { title: row.title } : {}),
-          ...(row.agent ? { agentType: row.agent } : {}),
-        };
-        children.push({
-          native,
-          parent: nativeParent,
-          summary,
-          metadataAvailable: !!row.title,
-          version: hash([
-            row.id,
-            row.parent,
-            row.title,
-            row.agent,
-            dbIds.has(row.id) ? "db" : "legacy",
-          ]),
-        });
-      }
+      const { children } = selection;
+      const proofs = [...legacy.proofs, ...selection.proofs];
+      const complete =
+        !metadataRefresh &&
+        legacy.complete &&
+        (!snapshot || snapshot.hasParentIds) &&
+        merged.complete &&
+        selection.complete;
       children.sort((a, b) => a.native.id.localeCompare(b.native.id));
       const version = hash([complete, children.map((c) => c.version)]);
       const nativeVersion = structural(snapshot);
@@ -719,7 +787,7 @@ export class OpenCodeChildSourceOwner {
         generation,
         proofs,
         related,
-        aliases: physicalAliases,
+        aliases,
         ...(snapshot ? { dbHash: nativeVersion } : {}),
       };
       return { version, state: complete ? "complete" : "partial", children };
