@@ -1167,12 +1167,3 @@ export interface PermissionRules {
   // Patterns to auto-deny (e.g., ["Bash(curl *)", "Bash(*| bash*)"])
   deny?: string[];
 }
-
-/**
- * Pre-rendered markdown augment for text blocks.
- * Contains HTML with syntax highlighting from server.
- */
-export interface MarkdownAugment {
-  /** Pre-rendered HTML with shiki syntax highlighting */
-  html: string;
-}

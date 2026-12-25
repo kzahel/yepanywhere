@@ -504,6 +504,7 @@ export {
   transformFilePathsToHtml,
 } from "./filePathDetection.js";
 
+export type { MarkdownAugment } from "./markdown-augment.js";
 export {
   isMarkdownLikeFile,
   isQuartoMarkdownFile,
@@ -617,7 +618,6 @@ export type {
   FolderListingResponse,
   PatchHunk,
   EditAugment,
-  MarkdownAugment,
   PermissionRules,
 } from "./types.js";
 export {

@@ -1,4 +1,4 @@
-import type { MarkdownAugment } from "../index.js";
+import type { MarkdownAugment } from "../markdown-augment.js";
 import type { WorkflowSchemaFiles } from "./workflowTags.js";
 
 /**
