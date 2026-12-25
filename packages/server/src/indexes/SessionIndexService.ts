@@ -18,7 +18,6 @@ import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
 import type { ISessionReader } from "../sessions/types.js";
 import type { SessionSummary } from "../supervisor/types.js";
-import { getCodexRolloutSessionId } from "../utils/codexRolloutFiles.js";
 import type { EventBus, FileChangeEvent } from "../watcher/index.js";
 import { SessionDiscoveryIndexRegistry } from "./SessionDiscoveryIndex.js";
 import type { ISessionIndexService, SessionIndexListOptions } from "./types.js";
@@ -32,7 +31,8 @@ import {
   toEmptyCachedSummary,
   toSessionSummary,
 } from "./cached-summary-projection.js";
-import { resolveCodexFileChange } from "./codex-file-change-scope.js";
+import { handleCodexFileChange } from "./codex-file-change-scope.js";
+import { applyIncrementalDirtyUpdates } from "./incremental-index-validation.js";
 import { removeLegacySummaryFiles } from "./legacy-summary-files.js";
 import {
   CURRENT_VERSION,
@@ -41,6 +41,11 @@ import {
   STRUCTURALLY_COMPATIBLE_VERSIONS,
 } from "./persisted-summary-format.js";
 import {
+  SessionIndexCallStats,
+  type SessionIndexLargestCacheMiss,
+} from "./session-index-call-stats.js";
+import { SessionIndexDirtyState } from "./session-index-dirty-state.js";
+import {
   getScopedLoadKey,
   getScopeKey,
   getScopeKeyFromKnownKey,
@@ -48,107 +53,14 @@ import {
   getValidationKey,
 } from "./session-index-keys.js";
 import type { SessionIndexState } from "./session-index-types.js";
+import {
+  SessionIndexWarmup,
+  type SessionIndexWarmupStatusSnapshot,
+} from "./session-index-warmup.js";
 
-const LOG_CACHE_PERF = process.env.SESSION_INDEX_LOG_PERF === "true";
 const DEFAULT_SUMMARY_PARSE_CONCURRENCY = 1;
 const MAX_CONCURRENT_BACKGROUND_VALIDATION_SCOPES = 4;
 const DEFAULT_WARMUP_PROGRESS_LOG_INTERVAL_MS = 5000;
-
-interface SessionIndexLargestCacheMiss {
-  sessionId: string;
-  filePath: string;
-  size: number;
-  mtime: number;
-}
-
-interface SessionIndexPerfDetails {
-  scopeKey?: string;
-  validationKey?: string;
-  indexedSessions?: number;
-  dirtySessions?: number;
-  totalFiles?: number;
-  cacheHits?: number;
-  cacheMisses?: number;
-  cacheMissBytes?: number;
-  largestCacheMisses?: SessionIndexLargestCacheMiss[];
-  /** Response served from the existing index while a background walk runs. */
-  staleWhileRevalidate?: boolean;
-  /** Full validation ran in the background, not on a request. */
-  background?: boolean;
-}
-
-type SessionIndexWarmupJobStatus = "running" | "completed" | "failed";
-
-export interface SessionIndexWarmupJobSnapshot {
-  key: string;
-  status: SessionIndexWarmupJobStatus;
-  scopeKey: string;
-  validationKey: string;
-  sessionDir: string;
-  projectId: UrlProjectId;
-  startedAt: string;
-  updatedAt: string;
-  completedAt?: string;
-  elapsedMs: number;
-  totalFiles: number;
-  completedFiles: number;
-  cacheHits: number;
-  cacheMisses: number;
-  cacheMissBytes: number;
-  parsedBytes: number;
-  parseCalls: number;
-  activeParses: number;
-  queuedParses: number;
-  coalescedParses: number;
-  lastSessionId?: string;
-  lastFilePath?: string;
-  error?: string;
-}
-
-export interface SessionIndexWarmupStatusSnapshot {
-  summaryParseConcurrency: number;
-  activeParses: number;
-  queuedParses: number;
-  activeJobs: SessionIndexWarmupJobSnapshot[];
-  recentJobs: SessionIndexWarmupJobSnapshot[];
-}
-
-interface SessionIndexWarmupJobState {
-  key: string;
-  status: SessionIndexWarmupJobStatus;
-  scopeKey: string;
-  validationKey: string;
-  sessionDir: string;
-  projectId: UrlProjectId;
-  startedAtMs: number;
-  updatedAtMs: number;
-  completedAtMs?: number;
-  lastLoggedAtMs: number;
-  totalFiles: number;
-  completedFiles: number;
-  cacheHits: number;
-  cacheMisses: number;
-  cacheMissBytes: number;
-  parsedBytes: number;
-  parseCalls: number;
-  activeParses: number;
-  queuedParses: number;
-  coalescedParses: number;
-  lastSessionId?: string;
-  lastFilePath?: string;
-  error?: string;
-}
-
-interface SummaryParseTask {
-  key: string;
-  jobKey: string;
-  sessionId: string;
-  filePath: string;
-  size: number;
-  run: () => Promise<SessionSummary | null>;
-  resolve: (summary: SessionSummary | null) => void;
-  reject: (error: unknown) => void;
-}
 
 export interface SessionIndexServiceOptions {
   /** Shared server database that holds the summary index. */
@@ -190,17 +102,10 @@ export class SessionIndexService implements ISessionIndexService {
   private pendingSaves: Set<string> = new Set();
   private maxCacheSize: number;
   private fullValidationIntervalMs: number;
-  private summaryParseConcurrency: number;
-  private warmupProgressLogIntervalMs: number;
+  private readonly warmup: SessionIndexWarmup;
+  private readonly callStats = new SessionIndexCallStats();
+  private readonly dirtyState = new SessionIndexDirtyState();
   private lastFullValidationAt: Map<string, number> = new Map();
-  private dirtyDirs: Set<string> = new Set();
-  private dirtySessionsByDir: Map<string, Set<string>> = new Map();
-  /**
-   * Per-scope dirty revisions, drawn from one process-wide counter so a
-   * revision never repeats after a scope's entry is deleted on eviction.
-   */
-  private dirtyRevisions: Map<string, number> = new Map();
-  private lastDirtyRevision = 0;
   /** Scopes with a persisted SQL index (loaded or written this run). */
   private persistedIndexScopes: Set<string> = new Set();
   private readonly backgroundValidations = new BackgroundValidationQueue(
@@ -213,23 +118,7 @@ export class SessionIndexService implements ISessionIndexService {
     Promise<SessionSummary | null>
   > = new Map();
   private inFlightTitleLoads: Map<string, Promise<string | null>> = new Map();
-  private inFlightSummaryParses: Map<string, Promise<SessionSummary | null>> =
-    new Map();
   private sessionDiscoveryIndexRegistry: SessionDiscoveryIndexRegistry;
-  private summaryParseQueue: SummaryParseTask[] = [];
-  private activeSummaryParses = 0;
-  private warmupJobs: Map<string, SessionIndexWarmupJobState> = new Map();
-  private recentWarmupJobs: SessionIndexWarmupJobSnapshot[] = [];
-  private warmupProgressTimer: ReturnType<typeof setInterval> | null = null;
-  private cacheStats = {
-    requests: 0,
-    fastHits: 0,
-    incrementalRuns: 0,
-    fullScans: 0,
-    statCalls: 0,
-    parseCalls: 0,
-    totalDurationMs: 0,
-  };
   private unsubscribeEventBus: (() => void) | null = null;
   private eventBus: EventBus | null = null;
   /** One-time removal of legacy JSON summary scopes, started by initialize(). */
@@ -247,16 +136,20 @@ export class SessionIndexService implements ISessionIndexService {
       0,
       options.fullValidationIntervalMs ?? 0,
     );
-    this.summaryParseConcurrency = Math.max(
+    const summaryParseConcurrency = Math.max(
       1,
       Math.floor(
         options.summaryParseConcurrency ?? DEFAULT_SUMMARY_PARSE_CONCURRENCY,
       ),
     );
-    this.warmupProgressLogIntervalMs = Math.max(
+    const warmupProgressLogIntervalMs = Math.max(
       1000,
       options.warmupProgressLogIntervalMs ??
         DEFAULT_WARMUP_PROGRESS_LOG_INTERVAL_MS,
+    );
+    this.warmup = new SessionIndexWarmup(
+      summaryParseConcurrency,
+      warmupProgressLogIntervalMs,
     );
     this.sessionDiscoveryIndexRegistry =
       options.sessionDiscoveryIndexRegistry ??
@@ -294,10 +187,10 @@ export class SessionIndexService implements ISessionIndexService {
             this.lastFullValidationAt.delete(key);
         }
         if (
-          !this.dirtyDirs.has(firstKey) &&
-          !this.dirtySessionsByDir.has(firstKey)
+          !this.dirtyState.dirtyDirs.has(firstKey) &&
+          !this.dirtyState.dirtySessionsByDir.has(firstKey)
         ) {
-          this.dirtyRevisions.delete(firstKey);
+          this.dirtyState.dirtyRevisions.delete(firstKey);
         }
         getLogger().debug(
           `[SessionIndexService] Evicted cache entry for ${firstKey} (cache size: ${this.indexCache.size})`,
@@ -384,7 +277,7 @@ export class SessionIndexService implements ISessionIndexService {
           if (migrateCachedForkLineage(summary)) loaded.stored = false;
           if (needsClaudeSummaryRefresh(summary, parsed.version)) {
             delete index.sessions[sessionId];
-            this.markSessionDirtyByScopeKey(scopeKey, sessionId);
+            this.dirtyState.markSessionDirtyByScopeKey(scopeKey, sessionId);
             loaded.stored = false;
           }
         }
@@ -471,424 +364,6 @@ export class SessionIndexService implements ISessionIndexService {
     }
   }
 
-  private markSessionDirty(
-    sessionDir: string,
-    sessionId: string,
-    reader?: ISessionReader,
-  ): void {
-    this.markSessionDirtyByScopeKey(getScopeKey(sessionDir, reader), sessionId);
-  }
-
-  private markSessionDirtyByScopeKey(
-    scopeKey: string,
-    sessionId: string,
-  ): void {
-    const current = this.dirtySessionsByDir.get(scopeKey) ?? new Set();
-    current.add(sessionId);
-    this.dirtySessionsByDir.set(scopeKey, current);
-    this.advanceDirtyRevision(scopeKey);
-  }
-
-  private getDirtyRevision(scopeKey: string): number {
-    return this.dirtyRevisions.get(scopeKey) ?? 0;
-  }
-
-  private advanceDirtyRevision(scopeKey: string): void {
-    this.dirtyRevisions.set(scopeKey, ++this.lastDirtyRevision);
-  }
-
-  private clearSessionDirty(
-    sessionDir: string,
-    sessionId: string,
-    reader?: ISessionReader,
-    observedRevision?: number,
-  ): void {
-    const scopeKey = getScopeKey(sessionDir, reader);
-    if (
-      observedRevision !== undefined &&
-      this.getDirtyRevision(scopeKey) !== observedRevision
-    ) {
-      return;
-    }
-    const dirty = this.dirtySessionsByDir.get(scopeKey);
-    if (!dirty) return;
-    dirty.delete(sessionId);
-    if (dirty.size === 0) {
-      this.dirtySessionsByDir.delete(scopeKey);
-    }
-  }
-
-  private markDirDirty(sessionDir: string, reader?: ISessionReader): void {
-    this.markDirDirtyByScopeKey(getScopeKey(sessionDir, reader));
-  }
-
-  private markDirDirtyByScopeKey(scopeKey: string): void {
-    this.dirtyDirs.add(scopeKey);
-    this.advanceDirtyRevision(scopeKey);
-  }
-
-  private clearDirDirtyState(
-    sessionDir: string,
-    reader?: ISessionReader,
-    observedRevision?: number,
-  ): void {
-    const scopeKey = getScopeKey(sessionDir, reader);
-    if (
-      observedRevision !== undefined &&
-      this.getDirtyRevision(scopeKey) !== observedRevision
-    ) {
-      return;
-    }
-    this.dirtyDirs.delete(scopeKey);
-    this.dirtySessionsByDir.delete(scopeKey);
-  }
-
-  private markMatchingScopesDirty(prefix: string): void {
-    const knownScopeKeys = new Set<string>([
-      ...this.indexCache.keys(),
-      ...this.lastFullValidationAt.keys(),
-      ...this.dirtyDirs.values(),
-      ...this.dirtySessionsByDir.keys(),
-    ]);
-
-    for (const knownKey of knownScopeKeys) {
-      if (knownKey.startsWith(prefix)) {
-        this.markDirDirtyByScopeKey(getScopeKeyFromKnownKey(knownKey));
-      }
-    }
-  }
-
-  private markLoadedCodexSessionDirty(
-    sessionId: string,
-    changeType: FileChangeEvent["changeType"],
-  ): boolean {
-    // Only loaded indexes can prove membership, so scopes known solely from
-    // validation timestamps or dirty marks can never match here.
-    let marked = false;
-    for (const [scopeKey, index] of this.indexCache) {
-      if (!scopeKey.startsWith("codex::")) continue;
-      if (!index.sessions[sessionId]) continue;
-      this.markCodexScopeDirty(scopeKey, sessionId, changeType);
-      marked = true;
-    }
-
-    return marked;
-  }
-
-  private markCodexScopeDirty(
-    scopeKey: string,
-    sessionId: string,
-    changeType: FileChangeEvent["changeType"],
-  ): void {
-    if (changeType === "create" || changeType === "delete") {
-      this.markDirDirtyByScopeKey(scopeKey);
-      return;
-    }
-
-    this.markSessionDirtyByScopeKey(scopeKey, sessionId);
-  }
-
-  private recordCallStats(
-    mode: "fast" | "incremental" | "full",
-    durationMs: number,
-    statCalls: number,
-    parseCalls: number,
-    sessionDir: string,
-    details: SessionIndexPerfDetails = {},
-  ): void {
-    this.cacheStats.requests += 1;
-    this.cacheStats.statCalls += statCalls;
-    this.cacheStats.parseCalls += parseCalls;
-    this.cacheStats.totalDurationMs += durationMs;
-
-    if (mode === "fast") this.cacheStats.fastHits += 1;
-    if (mode === "incremental") this.cacheStats.incrementalRuns += 1;
-    if (mode === "full") this.cacheStats.fullScans += 1;
-
-    if (LOG_CACHE_PERF || durationMs >= 250) {
-      getLogger().info(
-        {
-          event: "session_index_perf",
-          mode,
-          sessionDir,
-          durationMs,
-          statCalls,
-          parseCalls,
-          ...details,
-        },
-        "SESSION_INDEX: performance",
-      );
-    }
-  }
-
-  private snapshotWarmupJob(
-    job: SessionIndexWarmupJobState,
-    now = Date.now(),
-  ): SessionIndexWarmupJobSnapshot {
-    return {
-      key: job.key,
-      status: job.status,
-      scopeKey: job.scopeKey,
-      validationKey: job.validationKey,
-      sessionDir: job.sessionDir,
-      projectId: job.projectId,
-      startedAt: new Date(job.startedAtMs).toISOString(),
-      updatedAt: new Date(job.updatedAtMs).toISOString(),
-      ...(job.completedAtMs
-        ? { completedAt: new Date(job.completedAtMs).toISOString() }
-        : {}),
-      elapsedMs: now - job.startedAtMs,
-      totalFiles: job.totalFiles,
-      completedFiles: job.completedFiles,
-      cacheHits: job.cacheHits,
-      cacheMisses: job.cacheMisses,
-      cacheMissBytes: job.cacheMissBytes,
-      parsedBytes: job.parsedBytes,
-      parseCalls: job.parseCalls,
-      activeParses: job.activeParses,
-      queuedParses: job.queuedParses,
-      coalescedParses: job.coalescedParses,
-      ...(job.lastSessionId ? { lastSessionId: job.lastSessionId } : {}),
-      ...(job.lastFilePath ? { lastFilePath: job.lastFilePath } : {}),
-      ...(job.error ? { error: job.error } : {}),
-    };
-  }
-
-  private startWarmupJob(args: {
-    scopeKey: string;
-    validationKey: string;
-    sessionDir: string;
-    projectId: UrlProjectId;
-  }): SessionIndexWarmupJobState {
-    const now = Date.now();
-    const existing = this.warmupJobs.get(args.validationKey);
-    if (existing && existing.status === "running") {
-      existing.updatedAtMs = now;
-      return existing;
-    }
-
-    const job: SessionIndexWarmupJobState = {
-      key: args.validationKey,
-      status: "running",
-      scopeKey: args.scopeKey,
-      validationKey: args.validationKey,
-      sessionDir: args.sessionDir,
-      projectId: args.projectId,
-      startedAtMs: now,
-      updatedAtMs: now,
-      lastLoggedAtMs: 0,
-      totalFiles: 0,
-      completedFiles: 0,
-      cacheHits: 0,
-      cacheMisses: 0,
-      cacheMissBytes: 0,
-      parsedBytes: 0,
-      parseCalls: 0,
-      activeParses: 0,
-      queuedParses: 0,
-      coalescedParses: 0,
-    };
-    this.warmupJobs.set(job.key, job);
-    this.ensureWarmupProgressTimer();
-    this.logWarmupProgress(job, "start", true);
-    return job;
-  }
-
-  private updateWarmupJob(
-    jobKey: string,
-    update: (job: SessionIndexWarmupJobState, now: number) => void,
-  ): void {
-    const job = this.warmupJobs.get(jobKey);
-    if (job?.status !== "running") return;
-    const now = Date.now();
-    update(job, now);
-    job.updatedAtMs = now;
-  }
-
-  private completeWarmupJob(jobKey: string): void {
-    const job = this.warmupJobs.get(jobKey);
-    if (job?.status !== "running") return;
-    const now = Date.now();
-    job.status = "completed";
-    job.completedAtMs = now;
-    job.updatedAtMs = now;
-    this.logWarmupProgress(job, "complete", true);
-    this.rememberCompletedWarmupJob(job, now);
-  }
-
-  private failWarmupJob(jobKey: string, error: unknown): void {
-    const job = this.warmupJobs.get(jobKey);
-    if (job?.status !== "running") return;
-    const now = Date.now();
-    job.status = "failed";
-    job.error = error instanceof Error ? error.message : String(error);
-    job.completedAtMs = now;
-    job.updatedAtMs = now;
-    this.logWarmupProgress(job, "failed", true);
-    this.rememberCompletedWarmupJob(job, now);
-  }
-
-  private rememberCompletedWarmupJob(
-    job: SessionIndexWarmupJobState,
-    now: number,
-  ): void {
-    this.warmupJobs.delete(job.key);
-    this.recentWarmupJobs.unshift(this.snapshotWarmupJob(job, now));
-    this.recentWarmupJobs = this.recentWarmupJobs.slice(0, 20);
-    if (this.warmupJobs.size === 0) {
-      this.stopWarmupProgressTimer();
-    }
-  }
-
-  private ensureWarmupProgressTimer(): void {
-    if (this.warmupProgressTimer) return;
-    this.warmupProgressTimer = setInterval(() => {
-      const now = Date.now();
-      for (const job of this.warmupJobs.values()) {
-        this.logWarmupProgress(job, "progress", false, now);
-      }
-      if (this.warmupJobs.size === 0) {
-        this.stopWarmupProgressTimer();
-      }
-    }, this.warmupProgressLogIntervalMs);
-    this.warmupProgressTimer.unref?.();
-  }
-
-  private stopWarmupProgressTimer(): void {
-    if (!this.warmupProgressTimer) return;
-    clearInterval(this.warmupProgressTimer);
-    this.warmupProgressTimer = null;
-  }
-
-  private logWarmupProgress(
-    job: SessionIndexWarmupJobState,
-    phase: "start" | "progress" | "complete" | "failed",
-    force: boolean,
-    now = Date.now(),
-  ): void {
-    if (!force && now - job.lastLoggedAtMs < this.warmupProgressLogIntervalMs) {
-      return;
-    }
-    job.lastLoggedAtMs = now;
-    getLogger().info(
-      {
-        event: "session_index_warmup_progress",
-        phase,
-        summaryParseConcurrency: this.summaryParseConcurrency,
-        globalActiveParses: this.activeSummaryParses,
-        globalQueuedParses: this.summaryParseQueue.length,
-        ...this.snapshotWarmupJob(job, now),
-      },
-      "SESSION_INDEX: warmup progress",
-    );
-  }
-
-  private enqueueSummaryParse(args: {
-    sessionDir: string;
-    projectId: UrlProjectId;
-    reader: ISessionReader;
-    scopeKey: string;
-    validationKey: string;
-    sessionId: string;
-    filePath: string;
-    size: number;
-    mtime: number;
-  }): Promise<SessionSummary | null> {
-    const parseKey = `${args.scopeKey}::${args.sessionId}::${args.mtime}::${args.size}`;
-    const existing = this.inFlightSummaryParses.get(parseKey);
-    if (existing !== undefined) {
-      this.updateWarmupJob(args.validationKey, (job) => {
-        job.coalescedParses += 1;
-        job.lastSessionId = args.sessionId;
-        job.lastFilePath = args.filePath;
-      });
-      return existing.then((summary) => {
-        this.updateWarmupJob(args.validationKey, (job) => {
-          job.completedFiles += 1;
-          job.parsedBytes += args.size;
-          job.lastSessionId = args.sessionId;
-          job.lastFilePath = args.filePath;
-        });
-        return summary;
-      });
-    }
-
-    const promise = new Promise<SessionSummary | null>((resolve, reject) => {
-      const task: SummaryParseTask = {
-        key: parseKey,
-        jobKey: args.validationKey,
-        sessionId: args.sessionId,
-        filePath: args.filePath,
-        size: args.size,
-        run: () =>
-          args.reader.getSessionSummary(args.sessionId, args.projectId),
-        resolve,
-        reject,
-      };
-      this.summaryParseQueue.push(task);
-      this.updateWarmupJob(args.validationKey, (job) => {
-        job.queuedParses += 1;
-        job.lastSessionId = args.sessionId;
-        job.lastFilePath = args.filePath;
-      });
-      this.drainSummaryParseQueue();
-    });
-    this.inFlightSummaryParses.set(parseKey, promise);
-    promise.then(
-      () => {
-        if (this.inFlightSummaryParses.get(parseKey) === promise) {
-          this.inFlightSummaryParses.delete(parseKey);
-        }
-      },
-      () => {
-        if (this.inFlightSummaryParses.get(parseKey) === promise) {
-          this.inFlightSummaryParses.delete(parseKey);
-        }
-      },
-    );
-    return promise;
-  }
-
-  private drainSummaryParseQueue(): void {
-    while (
-      this.activeSummaryParses < this.summaryParseConcurrency &&
-      this.summaryParseQueue.length > 0
-    ) {
-      const task = this.summaryParseQueue.shift();
-      if (!task) return;
-      this.activeSummaryParses += 1;
-      this.updateWarmupJob(task.jobKey, (job) => {
-        job.queuedParses = Math.max(0, job.queuedParses - 1);
-        job.activeParses += 1;
-        job.parseCalls += 1;
-        job.lastSessionId = task.sessionId;
-        job.lastFilePath = task.filePath;
-      });
-
-      void (async () => {
-        try {
-          const summary = await task.run();
-          this.updateWarmupJob(task.jobKey, (job) => {
-            job.completedFiles += 1;
-            job.parsedBytes += task.size;
-            job.lastSessionId = task.sessionId;
-            job.lastFilePath = task.filePath;
-          });
-          task.resolve(summary);
-        } catch (error) {
-          this.failWarmupJob(task.jobKey, error);
-          task.reject(error);
-        } finally {
-          this.activeSummaryParses = Math.max(0, this.activeSummaryParses - 1);
-          this.updateWarmupJob(task.jobKey, (job) => {
-            job.activeParses = Math.max(0, job.activeParses - 1);
-          });
-          this.drainSummaryParseQueue();
-        }
-      })();
-    }
-  }
-
   /**
    * Handle watcher events so requests can avoid unnecessary full rescans while
    * still invalidating provider-specific indexes correctly.
@@ -908,183 +383,24 @@ export class SessionIndexService implements ISessionIndexService {
           ? this.projectsDir
           : path.join(this.projectsDir, relativeDir);
 
-      this.markSessionDirty(sessionDir, sessionId);
+      this.dirtyState.markSessionDirty(sessionDir, sessionId);
 
       // Directory creates/deletes require full readdir reconciliation.
       if (event.changeType === "create" || event.changeType === "delete") {
-        this.markDirDirty(sessionDir);
+        this.dirtyState.markDirDirty(sessionDir);
       }
       return;
     }
 
     if (event.provider === "codex") {
-      this.handleCodexFileChange(event);
+      handleCodexFileChange(event, {
+        dirtyState: this.dirtyState,
+        indexCache: this.indexCache,
+        lastFullValidationAt: this.lastFullValidationAt,
+        dataDir: this.dataDir,
+        sessionDiscoveryIndexRegistry: this.sessionDiscoveryIndexRegistry,
+      });
     }
-  }
-
-  private handleCodexFileChange(event: FileChangeEvent): void {
-    const sessionId = getCodexRolloutSessionId(event.relativePath);
-    if (!sessionId) {
-      this.markMatchingScopesDirty("codex::");
-      return;
-    }
-
-    if (this.markLoadedCodexSessionDirty(sessionId, event.changeType)) {
-      return;
-    }
-
-    void this.resolveAndMarkCodexFileChange(event, sessionId);
-  }
-
-  private async resolveAndMarkCodexFileChange(
-    event: FileChangeEvent,
-    sessionId: string,
-  ): Promise<void> {
-    try {
-      const resolved = await resolveCodexFileChange(
-        event,
-        this.dataDir,
-        this.sessionDiscoveryIndexRegistry,
-      );
-      if (resolved && !resolved.isSubagent) {
-        this.markCodexScopeDirty(
-          resolved.scopeKey,
-          resolved.sessionId,
-          event.changeType,
-        );
-        return;
-      }
-    } catch (error) {
-      getLogger().debug(
-        { err: error, filePath: event.path },
-        "[SessionIndexService] Failed to resolve Codex file change",
-      );
-    }
-
-    if (!this.markLoadedCodexSessionDirty(sessionId, event.changeType)) {
-      this.markMatchingScopesDirty("codex::");
-    }
-  }
-
-  private async applyIncrementalDirtyUpdates(
-    sessionDir: string,
-    projectId: UrlProjectId,
-    reader: ISessionReader,
-    index: SessionIndexState,
-  ): Promise<{ indexChanged: boolean; statCalls: number; parseCalls: number }> {
-    const scopeKey = getScopeKey(sessionDir, reader);
-    const dirty = this.dirtySessionsByDir.get(scopeKey);
-    if (!dirty || dirty.size === 0) {
-      return { indexChanged: false, statCalls: 0, parseCalls: 0 };
-    }
-    const observedDirtyRevision = this.getDirtyRevision(scopeKey);
-
-    let indexChanged = false;
-    let statCalls = 0;
-    let parseCalls = 0;
-    let warmupJobKey: string | null = null;
-    let warmupJobCacheMissBytes = 0;
-    const incrementalValidationKey = `${scopeKey}::incremental`;
-
-    try {
-      for (const sessionId of Array.from(dirty)) {
-        const cached = index.sessions[sessionId];
-
-        if (cached) {
-          statCalls += 1;
-          const changed = await reader.getSessionSummaryIfChanged(
-            sessionId,
-            projectId,
-            cached.fileMtime,
-            cached.indexedBytes,
-          );
-          if (!changed) continue;
-          parseCalls += 1;
-          index.sessions[sessionId] = toCachedSummary(
-            changed.summary,
-            changed.mtime,
-            changed.size,
-          );
-          indexChanged = true;
-          continue;
-        }
-
-        const filePath =
-          (await reader.getSessionFilePath?.(sessionId)) ??
-          path.join(sessionDir, `${sessionId}.jsonl`);
-        let stats: Stats;
-        try {
-          stats = await fs.stat(filePath);
-          statCalls += 1;
-        } catch {
-          if (index.sessions[sessionId]) {
-            delete index.sessions[sessionId];
-            indexChanged = true;
-          }
-          continue;
-        }
-
-        parseCalls += 1;
-        warmupJobCacheMissBytes += stats.size;
-        if (!warmupJobKey) {
-          const job = this.startWarmupJob({
-            scopeKey,
-            validationKey: incrementalValidationKey,
-            sessionDir,
-            projectId,
-          });
-          warmupJobKey = job.key;
-          this.updateWarmupJob(job.key, (current) => {
-            current.totalFiles = dirty.size;
-          });
-        }
-        this.updateWarmupJob(warmupJobKey, (current) => {
-          current.cacheMisses += 1;
-          current.cacheMissBytes = warmupJobCacheMissBytes;
-        });
-
-        const summary = await this.enqueueSummaryParse({
-          sessionDir,
-          projectId,
-          reader,
-          scopeKey,
-          validationKey: warmupJobKey,
-          sessionId,
-          filePath,
-          size: stats.size,
-          mtime: stats.mtimeMs,
-        });
-
-        if (summary) {
-          index.sessions[sessionId] = toCachedSummary(
-            summary,
-            stats.mtimeMs,
-            stats.size,
-          );
-          indexChanged = true;
-          continue;
-        }
-
-        index.sessions[sessionId] = toEmptyCachedSummary(
-          stats.mtimeMs,
-          stats.size,
-        );
-        indexChanged = true;
-      }
-    } catch (error) {
-      if (warmupJobKey) {
-        this.failWarmupJob(warmupJobKey, error);
-      }
-      throw error;
-    }
-
-    if (warmupJobKey) {
-      this.completeWarmupJob(warmupJobKey);
-    }
-    if (this.getDirtyRevision(scopeKey) === observedDirtyRevision) {
-      this.dirtySessionsByDir.delete(scopeKey);
-    }
-    return { indexChanged, statCalls, parseCalls };
   }
 
   private async runFullValidation(
@@ -1103,7 +419,7 @@ export class SessionIndexService implements ISessionIndexService {
     cacheMissBytes: number;
     largestCacheMisses: SessionIndexLargestCacheMiss[];
   }> {
-    const observedDirtyRevision = this.getDirtyRevision(
+    const observedDirtyRevision = this.dirtyState.getDirtyRevision(
       getScopeKey(sessionDir, reader),
     );
     const summaries: SessionSummary[] = [];
@@ -1268,14 +584,14 @@ export class SessionIndexService implements ISessionIndexService {
       if (cacheMisses.length > 0) {
         const scopeKey = getScopeKey(sessionDir, reader);
         const validationKey = getValidationKey(sessionDir, reader, options);
-        const job = this.startWarmupJob({
+        const job = this.warmup.startWarmupJob({
           scopeKey,
           validationKey,
           sessionDir,
           projectId,
         });
         warmupJobKey = job.key;
-        this.updateWarmupJob(job.key, (current) => {
+        this.warmup.updateWarmupJob(job.key, (current) => {
           current.totalFiles = totalFiles;
           current.completedFiles = cacheHits;
           current.cacheHits = cacheHits;
@@ -1286,7 +602,7 @@ export class SessionIndexService implements ISessionIndexService {
 
       for (const { sessionId, filePath, mtime, size } of cacheMisses) {
         parseCalls += 1;
-        const summary = await this.enqueueSummaryParse({
+        const summary = await this.warmup.enqueueSummaryParse({
           sessionDir,
           projectId,
           reader,
@@ -1313,7 +629,7 @@ export class SessionIndexService implements ISessionIndexService {
         }
       }
       if (warmupJobKey) {
-        this.completeWarmupJob(warmupJobKey);
+        this.warmup.completeWarmupJob(warmupJobKey);
       }
 
       for (const sessionId of Object.keys(index.sessions)) {
@@ -1341,7 +657,11 @@ export class SessionIndexService implements ISessionIndexService {
         getValidationKey(sessionDir, reader, options),
         Date.now(),
       );
-      this.clearDirDirtyState(sessionDir, reader, observedDirtyRevision);
+      this.dirtyState.clearDirDirtyState(
+        sessionDir,
+        reader,
+        observedDirtyRevision,
+      );
 
       return {
         summaries,
@@ -1355,7 +675,7 @@ export class SessionIndexService implements ISessionIndexService {
       };
     } catch (error) {
       if (warmupJobKey) {
-        this.failWarmupJob(warmupJobKey, error);
+        this.warmup.failWarmupJob(warmupJobKey, error);
       }
       return {
         summaries: [],
@@ -1382,31 +702,23 @@ export class SessionIndexService implements ISessionIndexService {
     dirtySessionCount: number;
   } {
     const dirtySessionCount = Array.from(
-      this.dirtySessionsByDir.values(),
+      this.dirtyState.dirtySessionsByDir.values(),
     ).reduce((sum, set) => sum + set.size, 0);
 
     return {
-      ...this.cacheStats,
+      ...this.callStats.cacheStats,
       avgDurationMs:
-        this.cacheStats.requests > 0
-          ? this.cacheStats.totalDurationMs / this.cacheStats.requests
+        this.callStats.cacheStats.requests > 0
+          ? this.callStats.cacheStats.totalDurationMs /
+            this.callStats.cacheStats.requests
           : 0,
-      dirtyDirCount: this.dirtyDirs.size,
+      dirtyDirCount: this.dirtyState.dirtyDirs.size,
       dirtySessionCount,
     };
   }
 
   getWarmupStatus(): SessionIndexWarmupStatusSnapshot {
-    const now = Date.now();
-    return {
-      summaryParseConcurrency: this.summaryParseConcurrency,
-      activeParses: this.activeSummaryParses,
-      queuedParses: this.summaryParseQueue.length,
-      activeJobs: Array.from(this.warmupJobs.values()).map((job) =>
-        this.snapshotWarmupJob(job, now),
-      ),
-      recentJobs: this.recentWarmupJobs,
-    };
+    return this.warmup.getWarmupStatus();
   }
 
   /**
@@ -1455,8 +767,8 @@ export class SessionIndexService implements ISessionIndexService {
     const now = Date.now();
     const lastFullValidation =
       this.lastFullValidationAt.get(validationKey) ?? 0;
-    const hasDirDirty = this.dirtyDirs.has(scopeKey);
-    const dirtySessions = this.dirtySessionsByDir.get(scopeKey);
+    const hasDirDirty = this.dirtyState.dirtyDirs.has(scopeKey);
+    const dirtySessions = this.dirtyState.dirtySessionsByDir.get(scopeKey);
     const hasDirtySessions = Boolean(dirtySessions && dirtySessions.size > 0);
 
     const fullValidationDue =
@@ -1467,17 +779,26 @@ export class SessionIndexService implements ISessionIndexService {
     // Fast path: no dirty signals and recent full validation.
     if (!fullValidationDue && !hasDirDirty && !hasDirtySessions) {
       const summaries = buildSummariesFromIndex(index, projectId, options);
-      this.recordCallStats("fast", Date.now() - start, 0, 0, sessionDir, {
-        scopeKey,
-        validationKey,
-        indexedSessions: Object.keys(index.sessions).length,
-      });
+      this.callStats.recordCallStats(
+        "fast",
+        Date.now() - start,
+        0,
+        0,
+        sessionDir,
+        {
+          scopeKey,
+          validationKey,
+          indexedSessions: Object.keys(index.sessions).length,
+        },
+      );
       return summaries;
     }
 
     // Incremental path: only specific sessions are dirty.
     if (!fullValidationDue && !hasDirDirty && hasDirtySessions) {
-      const incremental = await this.applyIncrementalDirtyUpdates(
+      const incremental = await applyIncrementalDirtyUpdates(
+        this.dirtyState,
+        this.warmup,
         sessionDir,
         projectId,
         reader,
@@ -1487,7 +808,7 @@ export class SessionIndexService implements ISessionIndexService {
         await this.saveIndex(sessionDir, reader);
       }
       const summaries = buildSummariesFromIndex(index, projectId, options);
-      this.recordCallStats(
+      this.callStats.recordCallStats(
         "incremental",
         Date.now() - start,
         incremental.statCalls,
@@ -1521,7 +842,9 @@ export class SessionIndexService implements ISessionIndexService {
       let statCalls = 0;
       let parseCalls = 0;
       if (hasDirtySessions) {
-        const incremental = await this.applyIncrementalDirtyUpdates(
+        const incremental = await applyIncrementalDirtyUpdates(
+          this.dirtyState,
+          this.warmup,
           sessionDir,
           projectId,
           reader,
@@ -1535,7 +858,7 @@ export class SessionIndexService implements ISessionIndexService {
       }
       this.scheduleBackgroundValidation(sessionDir, projectId, reader, options);
       const summaries = buildSummariesFromIndex(index, projectId, options);
-      this.recordCallStats(
+      this.callStats.recordCallStats(
         "fast",
         Date.now() - start,
         statCalls,
@@ -1558,7 +881,7 @@ export class SessionIndexService implements ISessionIndexService {
       index,
       options,
     );
-    this.recordCallStats(
+    this.callStats.recordCallStats(
       "full",
       Date.now() - start,
       full.statCalls,
@@ -1628,7 +951,7 @@ export class SessionIndexService implements ISessionIndexService {
       index,
       options,
     );
-    this.recordCallStats(
+    this.callStats.recordCallStats(
       "full",
       Date.now() - start,
       full.statCalls,
@@ -1654,7 +977,7 @@ export class SessionIndexService implements ISessionIndexService {
    * Call this when you know a session file has been modified.
    */
   invalidateSession(sessionDir: string, sessionId: string): void {
-    this.markSessionDirty(sessionDir, sessionId);
+    this.dirtyState.markSessionDirty(sessionDir, sessionId);
     const index = this.indexCache.get(sessionDir);
     if (index) {
       delete index.sessions[sessionId];
@@ -1667,8 +990,8 @@ export class SessionIndexService implements ISessionIndexService {
   clearCache(sessionDir: string): void {
     this.indexCache.delete(sessionDir);
     this.persistedIndexScopes.delete(sessionDir);
-    this.clearDirDirtyState(sessionDir);
-    this.dirtyRevisions.delete(sessionDir);
+    this.dirtyState.clearDirDirtyState(sessionDir);
+    this.dirtyState.dirtyRevisions.delete(sessionDir);
     this.lastFullValidationAt.delete(sessionDir);
   }
 
@@ -1722,10 +1045,10 @@ export class SessionIndexService implements ISessionIndexService {
     const shared = await reader.getSharedStoreSummary?.(sessionId, projectId);
     if (shared !== undefined) return shared;
     const scopeKey = getScopeKey(sessionDir, reader);
-    const observedDirtyRevision = this.getDirtyRevision(scopeKey);
+    const observedDirtyRevision = this.dirtyState.getDirtyRevision(scopeKey);
     const index = await this.loadIndex(sessionDir, projectId, reader);
     const cached = index.sessions[sessionId];
-    const dirtySessions = this.dirtySessionsByDir.get(scopeKey);
+    const dirtySessions = this.dirtyState.dirtySessionsByDir.get(scopeKey);
     const isDirty = dirtySessions?.has(sessionId) ?? false;
     const filePath =
       (await reader.getSessionFilePath?.(sessionId)) ??
@@ -1741,7 +1064,7 @@ export class SessionIndexService implements ISessionIndexService {
       try {
         const summary = await reader.getSessionSummary(sessionId, projectId);
         if (summary) {
-          this.clearSessionDirty(
+          this.dirtyState.clearSessionDirty(
             sessionDir,
             sessionId,
             reader,
@@ -1759,7 +1082,7 @@ export class SessionIndexService implements ISessionIndexService {
           // Save failures are already logged by saveIndex.
         });
       }
-      this.clearSessionDirty(
+      this.dirtyState.clearSessionDirty(
         sessionDir,
         sessionId,
         reader,
@@ -1785,7 +1108,7 @@ export class SessionIndexService implements ISessionIndexService {
     const validationKey = `${scopeKey}::single:${sessionId}`;
 
     try {
-      const summary = await this.enqueueSummaryParse({
+      const summary = await this.warmup.enqueueSummaryParse({
         sessionDir,
         projectId,
         reader,
@@ -1798,7 +1121,7 @@ export class SessionIndexService implements ISessionIndexService {
       });
       if (summary) {
         index.sessions[sessionId] = toCachedSummary(summary, mtime, size);
-        this.clearSessionDirty(
+        this.dirtyState.clearSessionDirty(
           sessionDir,
           sessionId,
           reader,
@@ -1809,7 +1132,7 @@ export class SessionIndexService implements ISessionIndexService {
       }
 
       index.sessions[sessionId] = toEmptyCachedSummary(mtime, size);
-      this.clearSessionDirty(
+      this.dirtyState.clearSessionDirty(
         sessionDir,
         sessionId,
         reader,
@@ -1854,7 +1177,7 @@ export class SessionIndexService implements ISessionIndexService {
       return null;
     }
 
-    const dirtySessions = this.dirtySessionsByDir.get(scopeKey);
+    const dirtySessions = this.dirtyState.dirtySessionsByDir.get(scopeKey);
     if (dirtySessions?.has(sessionId) && !options?.acceptAppendedFile) {
       return null;
     }
@@ -1933,7 +1256,7 @@ export class SessionIndexService implements ISessionIndexService {
   }
 
   dispose(): void {
-    this.stopWarmupProgressTimer();
+    this.warmup.stopWarmupProgressTimer();
     this.unsubscribeEventBus?.();
     this.unsubscribeEventBus = null;
   }

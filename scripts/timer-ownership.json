@@ -127,7 +127,7 @@
       "kind": "sweep",
       "stops": "One grant and deletion sweep per artifact server, unref'd; close() clears it."
     },
-    "packages/server/src/indexes/SessionIndexService.ts": {
+    "packages/server/src/indexes/session-index-warmup.ts": {
       "count": 1,
       "kind": "sampler",
       "stops": "Warmup progress log while warmup jobs exist; stops itself when the last job ends."

@@ -1,17 +1,100 @@
 import * as path from "node:path";
+import { getLogger } from "../logging/logger.js";
 import { getProjectIdentityKey } from "../projects/paths.js";
 import {
   type CodexRolloutDiscoveryMetadata,
   readCodexRolloutMetadata,
 } from "../sessions/codex-discovery.js";
-import { getCodexRolloutDiscoveryIdentity } from "../utils/codexRolloutFiles.js";
+import {
+  getCodexRolloutDiscoveryIdentity,
+  getCodexRolloutSessionId,
+} from "../utils/codexRolloutFiles.js";
 import type { FileChangeEvent } from "../watcher/index.js";
 import type {
   SessionDiscoveryIndex,
   SessionDiscoveryIndexRegistry,
 } from "./SessionDiscoveryIndex.js";
+import type { SessionIndexDirtyState } from "./session-index-dirty-state.js";
+import type { SessionIndexState } from "./session-index-types.js";
 
-export async function resolveCodexFileChange(
+/** The session index state a Codex file change reads and marks. */
+interface CodexFileChangeState {
+  dirtyState: SessionIndexDirtyState;
+  indexCache: ReadonlyMap<string, SessionIndexState>;
+  lastFullValidationAt: ReadonlyMap<string, number>;
+  dataDir: string;
+  sessionDiscoveryIndexRegistry: SessionDiscoveryIndexRegistry;
+}
+
+export function handleCodexFileChange(
+  event: FileChangeEvent,
+  state: CodexFileChangeState,
+): void {
+  const sessionId = getCodexRolloutSessionId(event.relativePath);
+  if (!sessionId) {
+    state.dirtyState.markMatchingScopesDirty(
+      "codex::",
+      state.indexCache.keys(),
+      state.lastFullValidationAt.keys(),
+    );
+    return;
+  }
+
+  if (
+    state.dirtyState.markLoadedCodexSessionDirty(
+      state.indexCache,
+      sessionId,
+      event.changeType,
+    )
+  ) {
+    return;
+  }
+
+  void resolveAndMarkCodexFileChange(event, sessionId, state);
+}
+
+async function resolveAndMarkCodexFileChange(
+  event: FileChangeEvent,
+  sessionId: string,
+  state: CodexFileChangeState,
+): Promise<void> {
+  try {
+    const resolved = await resolveCodexFileChange(
+      event,
+      state.dataDir,
+      state.sessionDiscoveryIndexRegistry,
+    );
+    if (resolved && !resolved.isSubagent) {
+      state.dirtyState.markCodexScopeDirty(
+        resolved.scopeKey,
+        resolved.sessionId,
+        event.changeType,
+      );
+      return;
+    }
+  } catch (error) {
+    getLogger().debug(
+      { err: error, filePath: event.path },
+      "[SessionIndexService] Failed to resolve Codex file change",
+    );
+  }
+
+  if (
+    !state.dirtyState.markLoadedCodexSessionDirty(
+      state.indexCache,
+      sessionId,
+      event.changeType,
+    )
+  ) {
+    state.dirtyState.markMatchingScopesDirty(
+      "codex::",
+      state.indexCache.keys(),
+      state.lastFullValidationAt.keys(),
+    );
+  }
+}
+
+async function resolveCodexFileChange(
   event: FileChangeEvent,
   dataDir: string,
   sessionDiscoveryIndexRegistry: SessionDiscoveryIndexRegistry,
