@@ -63,6 +63,7 @@ export interface CodexTurnStartHost {
     cwd: string,
     inventory: CodexSessionSkillInventory,
     forceReload: boolean,
+    timeoutMs?: number,
   ): Promise<void>;
   /** The cyber access program setting, read for every turn. */
   cyberAccessProgram(): CodexCyberAccessProgram;

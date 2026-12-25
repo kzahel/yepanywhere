@@ -9,7 +9,10 @@ import type {
   SkillsListParams,
   SkillsListResponse,
 } from "./codex-protocol/index.js";
-import type { CodexSessionSkillInventory } from "./codex-session-state.js";
+import {
+  type CodexSessionSkillInventory,
+  CodexTimeoutError,
+} from "./codex-session-state.js";
 
 export function codexInitializeParams(
   experimentalApiEnabled: boolean,
@@ -73,20 +76,27 @@ export async function initializeCodexAppServer(
   }
 }
 
+/**
+ * Reload the skill inventory, marking it stale when Codex cannot list skills.
+ * With `timeoutMs`, an unanswered request throws and leaves it unchanged.
+ */
 export async function refreshCodexSkills(
   appServer: CodexAppServerClient,
   cwd: string,
   inventory: CodexSessionSkillInventory,
   forceReload: boolean,
+  timeoutMs?: number,
 ): Promise<void> {
   try {
-    const result = await appServer.request<SkillsListResponse>("skills/list", {
-      cwds: [cwd],
-      forceReload,
-    } satisfies SkillsListParams);
+    const result = await appServer.request<SkillsListResponse>(
+      "skills/list",
+      { cwds: [cwd], forceReload } satisfies SkillsListParams,
+      timeoutMs,
+    );
     inventory.skills = result.data.flatMap((entry) => entry.skills);
     inventory.stale = false;
   } catch (error) {
+    if (error instanceof CodexTimeoutError) throw error;
     inventory.stale = true;
     log.debug(
       {

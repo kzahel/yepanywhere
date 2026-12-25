@@ -220,6 +220,15 @@ The `-c` form is deliberate: a CLI without the feature ignores an unknown
 
 ### Shared steering contract
 
+A steer request the provider leaves unanswered for 30 seconds counts as
+refused, whether YA talks to the provider directly or through a hosted worker.
+YA logs a warning and the message becomes the next turn. A provider that was
+only slow may still have taken it, so the message can then arrive twice; YA
+prefers that to holding it indefinitely. For Codex the 30 seconds cover the
+whole steer: the skill lookup before a steer that names one, the request, and
+a retry after a turn-id mismatch. A steer whose lookup used them up is never
+sent.
+
 Provider discovery describes gentle/immediate modes and whether selection is
 per message or at launch. The UI renders those facts without knowing native
 Claude priorities or Codex flags. Claude translation happens at its queue

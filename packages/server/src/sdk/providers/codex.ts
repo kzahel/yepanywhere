@@ -72,6 +72,7 @@ import {
 } from "./codex-helper-threads.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
 import { CodexSession, type CodexSessionHost } from "./codex-session.js";
+import { STEER_TIMEOUT_MS } from "./steer-timeout.js";
 import {
   type CodexOverloadRetryWait,
   waitForCodexOverloadRetry,
@@ -132,6 +133,8 @@ export interface CodexProviderConfig {
   installationCoordinator?: ProviderInstallationCoordinator;
   /** Overload retry timer (injectable for deterministic tests). */
   overloadRetryWait?: CodexOverloadRetryWait;
+  /** Steer reply timeout (injectable for deterministic tests). */
+  steerTimeoutMs?: number;
   /** Optional local Codex state root, including its config and credentials. */
   codexHome?: string;
 }
@@ -206,8 +209,7 @@ export class CodexProvider implements AgentProvider {
   private readonly sessionHost: CodexSessionHost = {
     ...this.host,
     configSource: this.configSource,
-    refreshCodexSkills: (appServer, cwd, inventory, forceReload) =>
-      this.refreshCodexSkills(appServer, cwd, inventory, forceReload),
+    refreshCodexSkills: (...args) => this.refreshCodexSkills(...args),
     cyberAccessProgram: () => this.getConfiguredCyberAccessProgram(),
     cyberAccessDenials: this.cyberAccessDenials,
     overloadRetryWait: (delayMs, signal) =>
@@ -215,6 +217,7 @@ export class CodexProvider implements AgentProvider {
         delayMs,
         signal,
       ),
+    steerTimeoutMs: () => this.config.steerTimeoutMs ?? STEER_TIMEOUT_MS,
   };
 
   constructor(config: CodexProviderConfig = {}) {

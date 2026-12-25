@@ -121,6 +121,7 @@ import {
   codexRouterArguments,
   codexRouterEnvironment,
 } from "./router-transport.js";
+import { startSteerDeadline } from "./steer-timeout.js";
 import {
   type AgentSession,
   agentApiEnvironmentFor,
@@ -139,6 +140,7 @@ export interface CodexSessionHost
     CodexTurnStartHost {
   /** Overload retry timer (a test hook). */
   overloadRetryWait: CodexOverloadRetryWait;
+  steerTimeoutMs(): number;
 }
 
 /** How long provider-work observation waits for an app-server answer. */
@@ -1189,12 +1191,18 @@ export class CodexSession {
     if (!userPrompt) return true;
 
     try {
+      const remainingMs = startSteerDeadline(
+        this.host.steerTimeoutMs(),
+        "Codex steer",
+      );
       if (hasInvocationCandidate(userPrompt)) {
+        // Failing here leaves the steer unsent, so queueing cannot repeat it.
         await this.host.refreshCodexSkills(
           this.client,
           this.options.cwd,
           this.skillInventory,
           true,
+          remainingMs(),
         );
       }
       const prepared = createCodexUserInputs(
@@ -1216,6 +1224,7 @@ export class CodexSession {
               input: prepared.input,
               expectedTurnId,
             } satisfies TurnSteerParams,
+            remainingMs(),
           );
           break;
         } catch (error) {

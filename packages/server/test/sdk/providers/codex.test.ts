@@ -28,6 +28,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  assert,
   afterAll,
   afterEach,
   beforeAll,
@@ -46,6 +47,8 @@ import {
   type CodexProviderConfig,
   formatCodexLoginCommand,
 } from "../../../src/sdk/providers/codex.js";
+import { refreshCodexSkills } from "../../../src/sdk/providers/codex-app-server-bootstrap.js";
+import { CodexAppServerClient } from "../../../src/sdk/providers/codex-app-server-client.js";
 import { machineControlInstructions } from "@yep-anywhere/shared/machine-control-instructions";
 import * as codexTurnConsumer from "../../../src/sdk/providers/codex-turn-consumer.js";
 import {
@@ -3205,6 +3208,210 @@ describe("CodexProvider app-server lifecycle", () => {
     } finally {
       await session?.abort();
       await consume?.catch(() => undefined);
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  // SIGSTOP hangs the real app-server process; Windows has no equivalent.
+  it.skipIf(process.platform === "win32")(
+    "refuses a steer a hung app-server never answers",
+    async () => {
+      const warn = vi
+        .spyOn(getLogger(), "warn")
+        .mockImplementation(() => undefined);
+      const tempDir = mkdtempSync(join(tmpdir(), "codex-provider-steer-hang-"));
+      const logPath = join(tempDir, "fake-codex-requests.jsonl");
+      const codexPath = createFakeCodexCommand(
+        tempDir,
+        "fake-codex",
+        buildFakeCodexAppServer(logPath),
+      );
+      const steerTexts = () =>
+        readFakeCodexRequests(logPath)
+          .filter((request) => request.method === "turn/steer")
+          .map((request) => request.params?.input);
+      let session:
+        | Awaited<ReturnType<CodexProvider["startSession"]>>
+        | undefined;
+      let consume: Promise<void> | undefined;
+      let stoppedPid: number | undefined;
+
+      try {
+        session = await new CodexProvider({
+          codexPath,
+          steerTimeoutMs: 50,
+        }).startSession({
+          cwd: tempDir,
+          initialMessage: { text: "start a turn, then hang" },
+          effort: "low",
+        });
+        const turnActive = Promise.withResolvers<void>();
+        consume = (async () => {
+          for await (const _message of session?.iterator ?? []) {
+            turnActive.resolve();
+          }
+        })();
+        await waitForFakeCodexRequest(logPath, "turn/start", 8000);
+        await turnActive.promise;
+        // Answered after turn/start, so the active turn id is known.
+        await session.probeLiveness?.();
+
+        const pid =
+          typeof session.pid === "function" ? session.pid() : session.pid;
+        assert(pid, "Expected a running app-server");
+        process.kill(pid, "SIGSTOP");
+        stoppedPid = pid;
+        expect(await session.steer?.({ text: "never answered" })).toBe(false);
+        expect(await session.steer?.({ text: "$skill never sent" })).toBe(
+          false,
+        );
+        const failures = warn.mock.calls
+          .filter(([, text]) => String(text).startsWith("Codex turn/steer"))
+          .map(([fields]) => (fields as { error?: string }).error);
+        expect(failures).toEqual([
+          expect.stringMatching(/^Codex turn\/steer timed out after \d+ms$/),
+          expect.stringMatching(/^Codex skills\/list timed out after \d+ms$/),
+        ]);
+
+        // Late answers to forgotten requests must not disturb the session.
+        process.kill(pid, "SIGCONT");
+        stoppedPid = undefined;
+        expect(await session.interrupt?.()).toBe(true);
+        expect(steerTexts()).toEqual([
+          [expect.objectContaining({ text: "never answered" })],
+        ]);
+      } finally {
+        if (stoppedPid) {
+          try {
+            process.kill(stoppedPid, "SIGCONT");
+          } catch {
+            // Already exited; the rest of the cleanup must still run.
+          }
+        }
+        await session?.abort();
+        await consume?.catch(() => undefined);
+        rmSync(tempDir, { recursive: true, force: true });
+        warn.mockRestore();
+      }
+    },
+  );
+
+  it("spends one deadline across a steer's skill lookup and mismatch retry", async () => {
+    const warn = vi
+      .spyOn(getLogger(), "warn")
+      .mockImplementation(() => undefined);
+    const tempDir = mkdtempSync(join(tmpdir(), "codex-provider-steer-budget-"));
+    const logPath = join(tempDir, "fake-codex-requests.jsonl");
+    const codexPath = createFakeCodexCommand(
+      tempDir,
+      "fake-codex-steer-race",
+      buildFakeCodexAppServerWithTurnIdRace(logPath),
+    );
+    let session: Awaited<ReturnType<CodexProvider["startSession"]>> | undefined;
+    let consume: Promise<void> | undefined;
+
+    try {
+      session = await new CodexProvider({ codexPath }).startSession({
+        cwd: tempDir,
+        initialMessage: { text: "start the mismatched turn" },
+        effort: "low",
+      });
+      consume = (async () => {
+        for await (const _message of session?.iterator ?? []) {
+          // Drain until the interrupt below completes the fake turn.
+        }
+      })();
+      await waitForFakeCodexRequest(logPath, "turn/start");
+      await session.probeLiveness?.();
+
+      // Move the clock instead of waiting: each answer costs the given time.
+      const realNow = Date.now.bind(Date);
+      let elapsedMs = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => realNow() + elapsedMs);
+      let costs: number[] = [];
+      const sent: Array<{ method: string; timeoutMs: number | undefined }> = [];
+      const request = CodexAppServerClient.prototype.request;
+      vi.spyOn(CodexAppServerClient.prototype, "request").mockImplementation(
+        async function (
+          this: CodexAppServerClient,
+          method: string,
+          params?: unknown,
+          timeoutMs?: number,
+        ) {
+          sent.push({ method, timeoutMs });
+          try {
+            return await request.call(this, method, params, timeoutMs);
+          } finally {
+            elapsedMs += costs.shift() ?? 0;
+          }
+        },
+      );
+
+      costs = [10_000, 15_000];
+      expect(await session.steer?.({ text: "$skill go" })).toBe(true);
+      expect(sent.map(({ method }) => method)).toEqual([
+        "skills/list",
+        "turn/steer",
+        "turn/steer",
+      ]);
+      const budgets = sent.map(({ timeoutMs }) => timeoutMs ?? Infinity);
+      expect(budgets[0]).toBeLessThanOrEqual(30_000);
+      expect(budgets[1]).toBeLessThanOrEqual(20_000);
+      expect(budgets[2]).toBeLessThanOrEqual(5_000);
+
+      sent.length = 0;
+      costs = [30_000];
+      expect(await session.steer?.({ text: "$skill too late" })).toBe(false);
+      expect(sent.map(({ method }) => method)).toEqual(["skills/list"]);
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: "Codex steer timed out after 30000ms",
+        }),
+        "Codex turn/steer failed; caller should queue message instead",
+      );
+      await session.interrupt?.();
+    } finally {
+      vi.restoreAllMocks();
+      await session?.abort();
+      await consume?.catch(() => undefined);
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("drops a skill list that arrives after its lookup timed out", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "codex-late-skills-"));
+    // Holds the skills/list answer until another request arrives.
+    const codexPath = createFakeCodexCommand(
+      tempDir,
+      "fake-codex-late-skills",
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+let held;
+const answer = (id, result) =>
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "skills/list") {
+    held = id;
+    return;
+  }
+  answer(held, { data: [{ skills: [{ name: "late" }] }] });
+  answer(id, {});
+});
+`,
+    );
+    const client = new CodexAppServerClient(codexPath, tempDir, process.env);
+    try {
+      await client.connect();
+      const inventory = { skills: [], stale: false };
+      await expect(
+        refreshCodexSkills(client, tempDir, inventory, true, 20),
+      ).rejects.toThrow("Codex skills/list timed out after 20ms");
+      expect(Reflect.get(client, "pendingRequests")).toHaveProperty("size", 0);
+      await client.request("release");
+      expect(inventory).toEqual({ skills: [], stale: false });
+    } finally {
+      await client.close();
       rmSync(tempDir, { recursive: true, force: true });
     }
   });

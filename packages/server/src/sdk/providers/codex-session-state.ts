@@ -15,6 +15,8 @@ import type { CollaborationMode } from "./codex-protocol/generated/Collaboration
 export const ACCOUNT_RATE_LIMITS_TIMEOUT_MS = 8000;
 export const MODEL_LIST_TIMEOUT_MS = 8000;
 
+export class CodexTimeoutError extends Error {}
+
 export async function withCodexTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -23,7 +25,10 @@ export async function withCodexTimeout<T>(
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeout = setTimeout(
-      () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+      () =>
+        reject(
+          new CodexTimeoutError(`${label} timed out after ${timeoutMs}ms`),
+        ),
       timeoutMs,
     );
     timeout.unref?.();

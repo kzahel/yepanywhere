@@ -54,6 +54,7 @@ import type { CodexProviderHost } from "./codex-provider-host.js";
 import type { CodexConfigSource } from "./codex-session-config.js";
 import { selectCodexRecapHelperModel } from "./codex-summary-helpers.js";
 import { waitForCodexOverloadRetry } from "./codex-turn-consumer.js";
+import { STEER_TIMEOUT_MS } from "./steer-timeout.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
 import { readFirstLine } from "../../utils/jsonl.js";
 import { secretRedactor } from "../../utils/secretRedaction.js";
@@ -1156,6 +1157,7 @@ export class CodexOSSProvider implements AgentProvider {
           cyberAccessProgram: () => "provider-default",
           cyberAccessDenials: new Set(),
           overloadRetryWait: waitForCodexOverloadRetry,
+          steerTimeoutMs: () => STEER_TIMEOUT_MS,
         },
         options: { ...options, model },
         steeringMode,

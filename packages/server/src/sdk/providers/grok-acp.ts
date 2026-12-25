@@ -98,6 +98,7 @@ import {
 import { nonemptyString } from "./grok-acp-value-guards.js";
 import { grokInterjectAccepted } from "./grok-interject-text.js";
 import { grokEventUuid } from "./grok-message-identity.js";
+import { STEER_TIMEOUT_MS, withSteerTimeout } from "./steer-timeout.js";
 import type {
   AgentProvider,
   AgentSession,
@@ -155,6 +156,8 @@ export interface GrokACPProviderConfig {
   createClient?: () => ACPClient;
   /** Test seam for deterministic install detection. */
   pathExists?: (path: string) => boolean | Promise<boolean>;
+  /** Test seam for the steer reply timeout. */
+  steerTimeoutMs?: number;
 }
 
 /**
@@ -187,6 +190,7 @@ export class GrokACPProvider implements AgentProvider {
   private readonly grokPath?: string;
   private readonly createClient: () => ACPClient;
   private readonly pathExists: (path: string) => boolean | Promise<boolean>;
+  private readonly steerTimeoutMs: number;
   private ambientXaiApiKey: string | undefined;
   private useAmbientXaiApiKey = false;
   private modelCache: ModelInfo[] | undefined;
@@ -199,6 +203,7 @@ export class GrokACPProvider implements AgentProvider {
     this.grokPath = config.grokPath;
     this.createClient = config.createClient ?? (() => new ACPClient());
     this.pathExists = config.pathExists ?? pathExists;
+    this.steerTimeoutMs = config.steerTimeoutMs ?? STEER_TIMEOUT_MS;
   }
 
   setAmbientXaiApiKey(apiKey: string | undefined): void {
@@ -856,13 +861,17 @@ export class GrokACPProvider implements AgentProvider {
     }
 
     try {
-      const result = await client.extMethod("x.ai/interject", {
-        sessionId,
-        text,
-      });
+      const result = await withSteerTimeout(
+        client.extMethod("x.ai/interject", { sessionId, text }),
+        this.steerTimeoutMs,
+        "Grok x.ai/interject",
+      );
       return grokInterjectAccepted(result);
     } catch (error) {
-      this.log.warn({ error, sessionId }, "Grok x.ai/interject failed");
+      this.log.warn(
+        { error: acpErrorMessage(error), sessionId },
+        "Grok x.ai/interject failed; caller should queue message instead",
+      );
       return false;
     }
   }

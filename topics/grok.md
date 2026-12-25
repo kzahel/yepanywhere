@@ -66,8 +66,8 @@ treats a successful interject as a failed steer, so YA also pushes the
 same text into `MessageQueue` and later concatenates it into another
 `session/prompt`. `supportsSteerNow` stays unset: in-flight generation
 and ordinary tools finish; only blocking wait tools abort. If no prompt
-is in flight, or the extension call fails, `steer()` returns false and
-YA queues.
+is in flight, or the extension call fails or goes unanswered for 30
+seconds, `steer()` returns false and YA queues.
 
 Interject does not cancel the turn. Grok drains the text at the next safe
 point (after a completed tool batch, before the next model step, or just
