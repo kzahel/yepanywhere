@@ -40,8 +40,8 @@ import {
 import {
   GrokACPProvider,
   type GrokACPProviderConfig,
-  normalizeGrokModels,
 } from "../../../src/sdk/providers/grok-acp.js";
+import { normalizeGrokModels } from "../../../src/sdk/providers/grok-acp-models.js";
 import type {
   ACPClientConfig,
   ExtensionMethodCallback,
