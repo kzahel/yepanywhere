@@ -61,44 +61,56 @@ function stateClasses(state: SgrState): string[] {
   return classes;
 }
 
+/** Parameters whose effect does not depend on the parameter's own value. */
+const FIXED_SGR_EFFECTS: ReadonlyMap<number, Partial<SgrState>> = new Map<
+  number,
+  Partial<SgrState>
+>([
+  [0, emptyState()],
+  [1, { bold: true }],
+  [3, { italic: true }],
+  [4, { underline: true }],
+  [7, { inverse: true }],
+  [9, { strikethrough: true }],
+  [22, { bold: false }],
+  [23, { italic: false }],
+  [24, { underline: false }],
+  [27, { inverse: false }],
+  [29, { strikethrough: false }],
+  [39, { fg: null }],
+  [49, { bg: null }],
+]);
+
+function applyPaletteColor(state: SgrState, p: number): void {
+  if (p >= 30 && p <= 37) state.fg = BASIC_COLORS[p - 30] ?? null;
+  else if (p >= 40 && p <= 47) state.bg = BASIC_COLORS[p - 40] ?? null;
+  else if (p >= 90 && p <= 97) state.fg = `bright-${BASIC_COLORS[p - 90]}`;
+  else if (p >= 100 && p <= 107) state.bg = `bright-${BASIC_COLORS[p - 100]}`;
+}
+
+/** Sub-params after 38/48: 5;N (indexed) or 2;R;G;B (truecolor). */
+function extendedColorSubParamCount(kind: number | undefined): number {
+  if (kind === 5) return 2;
+  if (kind === 2) return 4;
+  return 0;
+}
+
 function applySgr(state: SgrState, params: number[]): void {
   let i = 0;
   while (i < params.length) {
     const p = params[i] ?? 0;
-    if (p === 0) {
-      Object.assign(state, emptyState());
-    } else if (p === 1) state.bold = true;
-    else if (p === 3) state.italic = true;
-    else if (p === 4) state.underline = true;
-    else if (p === 7) state.inverse = true;
-    else if (p === 9) state.strikethrough = true;
-    else if (p === 22) state.bold = false;
-    else if (p === 23) state.italic = false;
-    else if (p === 24) state.underline = false;
-    else if (p === 27) state.inverse = false;
-    else if (p === 29) state.strikethrough = false;
-    else if (p >= 30 && p <= 37) state.fg = BASIC_COLORS[p - 30] ?? null;
-    else if (p === 38) {
-      // Extended color: 38;5;N (indexed) or 38;2;R;G;B (truecolor).
+    const fixedEffect = FIXED_SGR_EFFECTS.get(p);
+    if (fixedEffect) {
+      Object.assign(state, fixedEffect);
+    } else if (p === 38 || p === 48) {
       // Advance past the sub-params; fall back to default color.
-      const kind = params[i + 1];
-      if (kind === 5) i += 2;
-      else if (kind === 2) i += 4;
-      state.fg = null;
-    } else if (p === 39) state.fg = null;
-    else if (p >= 40 && p <= 47) state.bg = BASIC_COLORS[p - 40] ?? null;
-    else if (p === 48) {
-      const kind = params[i + 1];
-      if (kind === 5) i += 2;
-      else if (kind === 2) i += 4;
-      state.bg = null;
-    } else if (p === 49) state.bg = null;
-    else if (p >= 90 && p <= 97) {
-      state.fg = `bright-${BASIC_COLORS[p - 90]}`;
-    } else if (p >= 100 && p <= 107) {
-      state.bg = `bright-${BASIC_COLORS[p - 100]}`;
+      i += extendedColorSubParamCount(params[i + 1]);
+      if (p === 38) state.fg = null;
+      else state.bg = null;
+    } else {
+      // Unknown params are ignored.
+      applyPaletteColor(state, p);
     }
-    // Unknown params are ignored.
     i++;
   }
 }

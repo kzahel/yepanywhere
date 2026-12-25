@@ -292,6 +292,90 @@ function buildTrie(
   return nodes;
 }
 
+/** Merge one expanded phrase of a row's alternative into its form's terminal. */
+function addExpandedPhrase(
+  working: Map<string, WorkingTerminal>,
+  phrase: ExpandedPhrase,
+  row: GlossaryRowInput,
+  alternativeOrder: number,
+  definition: string,
+): void {
+  let terminal = working.get(phrase.form);
+  if (!terminal) {
+    terminal = {
+      alternatives: [],
+      caseSensitiveForms:
+        phrase.caseSensitiveForms.length === 0
+          ? null
+          : new Set(phrase.caseSensitiveForms),
+      codeSubword: phrase.codeSubword,
+      contributions: [],
+      normalizedForm: phrase.form,
+    };
+    working.set(phrase.form, terminal);
+  } else {
+    terminal.codeSubword ||= phrase.codeSubword;
+    if (phrase.caseSensitiveForms.length === 0) {
+      terminal.caseSensitiveForms = null;
+    } else if (terminal.caseSensitiveForms) {
+      for (const caseForm of phrase.caseSensitiveForms) {
+        terminal.caseSensitiveForms.add(caseForm);
+      }
+    }
+  }
+  terminal.alternatives.push({
+    alternativeOrder,
+    glossaryOrder: row.glossaryOrder,
+    requiredBoldCodePoints: phrase.requiredBoldCodePoints,
+    rowOrder: row.rowOrder,
+  });
+  const contributionKey = `${row.glossaryOrder}\0${row.rowOrder}`;
+  const alreadyContributes = terminal.contributions.some(
+    (contribution) =>
+      `${contribution.glossaryOrder}\0${contribution.rowOrder}` ===
+      contributionKey,
+  );
+  if (!alreadyContributes) {
+    terminal.contributions.push({
+      alternativeOrder,
+      canonicalLabel: phrase.canonicalLabel,
+      definition,
+      glossaryDirectory: row.glossaryDirectory,
+      glossaryOrder: row.glossaryOrder,
+      rowOrder: row.rowOrder,
+    });
+  }
+}
+
+/** Order a finished form's definitions and take its winning alternative. */
+function toArtifactTerminal(
+  terminal: WorkingTerminal,
+): GlossaryArtifactTerminal | null {
+  terminal.contributions.sort(
+    (left, right) =>
+      left.glossaryOrder - right.glossaryOrder ||
+      left.rowOrder - right.rowOrder ||
+      left.alternativeOrder - right.alternativeOrder,
+  );
+  terminal.alternatives.sort(comparePrecedence);
+  const precedence = terminal.alternatives[0];
+  if (!precedence) return null;
+  return {
+    alternativeOrder: precedence.alternativeOrder,
+    caseSensitiveForms: terminal.caseSensitiveForms
+      ? [...terminal.caseSensitiveForms].sort()
+      : [],
+    codePointLength: Array.from(terminal.normalizedForm).length,
+    ...(terminal.codeSubword ? { codeSubword: true } : {}),
+    contributions: terminal.contributions,
+    definitionText: formatDefinitionText(terminal.contributions),
+    glossaryOrder: precedence.glossaryOrder,
+    normalizedForm: terminal.normalizedForm,
+    requiredBoldCodePoints: precedence.requiredBoldCodePoints,
+    rowOrder: precedence.rowOrder,
+  };
+}
+
 export function compileGlossaryArtifact(
   rows: readonly GlossaryRowInput[],
   sourceVersion: string,
@@ -334,86 +418,21 @@ export function compileGlossaryArtifact(
         );
       }
       for (const phrase of expanded) {
-        let terminal = working.get(phrase.form);
-        if (!terminal) {
-          terminal = {
-            alternatives: [],
-            caseSensitiveForms:
-              phrase.caseSensitiveForms.length === 0
-                ? null
-                : new Set(phrase.caseSensitiveForms),
-            codeSubword: phrase.codeSubword,
-            contributions: [],
-            normalizedForm: phrase.form,
-          };
-          working.set(phrase.form, terminal);
-        } else {
-          terminal.codeSubword ||= phrase.codeSubword;
-          if (phrase.caseSensitiveForms.length === 0) {
-            terminal.caseSensitiveForms = null;
-          } else if (terminal.caseSensitiveForms) {
-            for (const caseForm of phrase.caseSensitiveForms) {
-              terminal.caseSensitiveForms.add(caseForm);
-            }
-          }
-        }
-        terminal.alternatives.push({
-          alternativeOrder,
-          glossaryOrder: row.glossaryOrder,
-          requiredBoldCodePoints: phrase.requiredBoldCodePoints,
-          rowOrder: row.rowOrder,
-        });
-        const contributionKey = `${row.glossaryOrder}\0${row.rowOrder}`;
-        const alreadyContributes = terminal.contributions.some(
-          (contribution) =>
-            `${contribution.glossaryOrder}\0${contribution.rowOrder}` ===
-            contributionKey,
-        );
-        if (!alreadyContributes) {
-          terminal.contributions.push({
-            alternativeOrder,
-            canonicalLabel: phrase.canonicalLabel,
-            definition,
-            glossaryDirectory: row.glossaryDirectory,
-            glossaryOrder: row.glossaryOrder,
-            rowOrder: row.rowOrder,
-          });
-        }
+        addExpandedPhrase(working, phrase, row, alternativeOrder, definition);
       }
     }
   }
 
   const terminals: GlossaryArtifactTerminal[] = [];
   for (const terminal of working.values()) {
-    terminal.contributions.sort(
-      (left, right) =>
-        left.glossaryOrder - right.glossaryOrder ||
-        left.rowOrder - right.rowOrder ||
-        left.alternativeOrder - right.alternativeOrder,
-    );
     if (terminal.contributions.length > limits.maxDefinitionParagraphsPerForm) {
       return fail(
         "too-many-definition-paragraphs",
         `Glossary form exceeds ${limits.maxDefinitionParagraphsPerForm} definition paragraphs`,
       );
     }
-    terminal.alternatives.sort(comparePrecedence);
-    const precedence = terminal.alternatives[0];
-    if (!precedence) continue;
-    terminals.push({
-      alternativeOrder: precedence.alternativeOrder,
-      caseSensitiveForms: terminal.caseSensitiveForms
-        ? [...terminal.caseSensitiveForms].sort()
-        : [],
-      codePointLength: Array.from(terminal.normalizedForm).length,
-      ...(terminal.codeSubword ? { codeSubword: true } : {}),
-      contributions: terminal.contributions,
-      definitionText: formatDefinitionText(terminal.contributions),
-      glossaryOrder: precedence.glossaryOrder,
-      normalizedForm: terminal.normalizedForm,
-      requiredBoldCodePoints: precedence.requiredBoldCodePoints,
-      rowOrder: precedence.rowOrder,
-    });
+    const artifactTerminal = toArtifactTerminal(terminal);
+    if (artifactTerminal) terminals.push(artifactTerminal);
   }
   terminals.sort((left, right) =>
     left.normalizedForm.localeCompare(right.normalizedForm),

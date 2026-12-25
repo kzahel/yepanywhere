@@ -480,18 +480,63 @@ export function runningLaunchIds(
   return running;
 }
 
+interface ShellOriginMetadata {
+  command?: string;
+  filePath?: string;
+  toolName?: string;
+}
+
+type ShellOriginsById = Map<string, ShellOriginMetadata>;
+
+/** Known fields of a newer origin win; its gaps keep what the id already had. */
+function recordShellOrigin(
+  originsById: ShellOriginsById,
+  id: string,
+  origin: ShellOriginMetadata,
+): void {
+  const existing = originsById.get(id) ?? {};
+  originsById.set(id, {
+    command: origin.command ?? existing.command,
+    filePath: origin.filePath ?? existing.filePath,
+    toolName: origin.toolName ?? existing.toolName,
+  });
+}
+
+function shellOriginOfLaunch(item: ToolCallItem): ShellOriginMetadata {
+  return {
+    command: isCommandSessionToolName(item.toolName)
+      ? extractCommandFromInput(item.toolInput)
+      : undefined,
+    filePath: isFileSessionToolName(item.toolName)
+      ? extractFilePathFromToolInput(item.toolInput)
+      : undefined,
+    toolName: item.toolName,
+  };
+}
+
+function withLinkedShellOrigin(
+  item: ToolCallItem,
+  origin: ShellOriginMetadata,
+): ToolCallItem {
+  let toolInput = item.toolInput;
+  if (origin.command) {
+    toolInput = withLinkedCommand(toolInput, origin.command);
+  }
+  if (origin.filePath) {
+    toolInput = withLinkedFilePath(toolInput, origin.filePath);
+  }
+  if (origin.toolName) {
+    toolInput = withLinkedToolName(toolInput, origin.toolName);
+  }
+  return toolInput === item.toolInput ? item : { ...item, toolInput };
+}
+
 export function enrichWriteStdinWithCommand(
   items: RenderItem[],
   memo?: TranscriptProjectionMemo,
 ): RenderItem[] {
-  const sessionToMetadata = new Map<
-    string,
-    { command?: string; filePath?: string; toolName?: string }
-  >();
-  const cellToMetadata = new Map<
-    string,
-    { command?: string; filePath?: string; toolName?: string }
-  >();
+  const originsBySession: ShellOriginsById = new Map();
+  const originsByCell: ShellOriginsById = new Map();
 
   return items.map((item) => {
     if (item.type !== "tool_call") {
@@ -508,91 +553,41 @@ export function enrichWriteStdinWithCommand(
         return item;
       }
 
-      const command = isCommandSessionToolName(item.toolName)
-        ? extractCommandFromInput(item.toolInput)
-        : undefined;
-      const filePath = isFileSessionToolName(item.toolName)
-        ? extractFilePathFromToolInput(item.toolInput)
-        : undefined;
-
-      for (const [id, metadataById] of [
-        [sessionId, sessionToMetadata],
-        [cellId, cellToMetadata],
-      ] as const) {
-        if (!id) continue;
-        const existing = metadataById.get(id) ?? {};
-        metadataById.set(id, {
-          command: command ?? existing.command,
-          filePath: filePath ?? existing.filePath,
-          toolName: item.toolName ?? existing.toolName,
-        });
-      }
+      const origin = shellOriginOfLaunch(item);
+      if (sessionId) recordShellOrigin(originsBySession, sessionId, origin);
+      if (cellId) recordShellOrigin(originsByCell, cellId, origin);
       return item;
     }
 
-    const toolName = item.toolName.toLowerCase();
-    if (
-      toolName !== "writestdin" &&
-      toolName !== "write_stdin" &&
-      toolName !== "wait"
-    ) {
+    if (!isShellPollToolName(item.toolName)) {
       return item;
     }
 
     const sessionId = extractSessionIdFromWriteStdinInput(item.toolInput);
     const cellId = extractCellIdFromWriteStdinInput(item.toolInput);
-    const metadata =
-      (sessionId ? sessionToMetadata.get(sessionId) : undefined) ??
-      (cellId ? cellToMetadata.get(cellId) : undefined);
+    const origin =
+      (sessionId ? originsBySession.get(sessionId) : undefined) ??
+      (cellId ? originsByCell.get(cellId) : undefined);
+    if (!origin) {
+      return item;
+    }
 
     // A poll can itself detach into a new cell; carry the origin metadata
     // forward so a later wait on that cell still links to the command.
     const detachedCellId = extractCellIdFromToolResult(item, memo);
-    if (detachedCellId && metadata) {
-      const existing = cellToMetadata.get(detachedCellId) ?? {};
-      cellToMetadata.set(detachedCellId, {
-        command: metadata.command ?? existing.command,
-        filePath: metadata.filePath ?? existing.filePath,
-        toolName: metadata.toolName ?? existing.toolName,
-      });
+    if (detachedCellId) {
+      recordShellOrigin(originsByCell, detachedCellId, origin);
     }
 
     // A wait's collected script output may reveal the shell session the
     // script started (e.g. a printed SESSION_ID=N line); bridge the origin
     // metadata to that session so later polls of it link to the command.
     const declaredSessionId = extractSessionIdFromToolResult(item, memo);
-    if (declaredSessionId && metadata) {
-      const existing = sessionToMetadata.get(declaredSessionId) ?? {};
-      sessionToMetadata.set(declaredSessionId, {
-        command: metadata.command ?? existing.command,
-        filePath: metadata.filePath ?? existing.filePath,
-        toolName: metadata.toolName ?? existing.toolName,
-      });
+    if (declaredSessionId) {
+      recordShellOrigin(originsBySession, declaredSessionId, origin);
     }
 
-    if (!metadata) {
-      return item;
-    }
-
-    let toolInput = item.toolInput;
-    if (metadata.command) {
-      toolInput = withLinkedCommand(toolInput, metadata.command);
-    }
-    if (metadata.filePath) {
-      toolInput = withLinkedFilePath(toolInput, metadata.filePath);
-    }
-    if (metadata.toolName) {
-      toolInput = withLinkedToolName(toolInput, metadata.toolName);
-    }
-
-    if (toolInput === item.toolInput) {
-      return item;
-    }
-
-    return {
-      ...item,
-      toolInput,
-    };
+    return withLinkedShellOrigin(item, origin);
   });
 }
 

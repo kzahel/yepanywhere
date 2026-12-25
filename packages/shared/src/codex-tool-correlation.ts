@@ -8,15 +8,22 @@
 
 export const CODEX_TOOL_CORRELATION_FIELD = "_codexToolCorrelation";
 
+/** In double quotes POSIX only removes these particular escapes. */
+function decodeDoubleQuotedEscape(next: string): string {
+  if (next === "\n") return "";
+  return next === "$" ||
+    next.charCodeAt(0) === 96 ||
+    next === '"' ||
+    next === "\\"
+    ? next
+    : "\\" + next;
+}
+
 /**
- * Decode one literal POSIX shell wrapper from a Codex commandExecution item.
- * Extra arguments, operators and outer-shell expansion remain unknown. This
- * compares presentation identities; it is not proof of launch or authority.
+ * Split a command into literal words. Null when any part needs a shell to
+ * interpret it, or once there are more words than a shell wrapper has.
  */
-export function unwrapCodexCommandExecutionShell(
-  command: string,
-): string | null {
-  if (command.includes("\0")) return null;
+function splitLiteralShellWords(command: string): string[] | null {
   const words: string[] = [];
   let word = "",
     started = false;
@@ -38,16 +45,7 @@ export function unwrapCodexCommandExecutionShell(
       else if (char === "\\") {
         const next = command[++index];
         if (next === undefined) return null;
-        if (next !== "\n") {
-          // In double quotes POSIX only removes these particular escapes.
-          word +=
-            next === "$" ||
-            next.charCodeAt(0) === 96 ||
-            next === '"' ||
-            next === "\\"
-              ? next
-              : "\\" + next;
-        }
+        word += decodeDoubleQuotedEscape(next);
       } else {
         if (char === "$" || char.charCodeAt(0) === 96) return null;
         word += char;
@@ -81,6 +79,20 @@ export function unwrapCodexCommandExecutionShell(
   }
   if (quote) return null;
   finish();
+  return words;
+}
+
+/**
+ * Decode one literal POSIX shell wrapper from a Codex commandExecution item.
+ * Extra arguments, operators and outer-shell expansion remain unknown. This
+ * compares presentation identities; it is not proof of launch or authority.
+ */
+export function unwrapCodexCommandExecutionShell(
+  command: string,
+): string | null {
+  if (command.includes("\0")) return null;
+  const words = splitLiteralShellWords(command);
+  if (!words) return null;
   const executable = words[0],
     flag = words[1];
   if (!executable || words.length !== 3 || (flag !== "-c" && flag !== "-lc"))
