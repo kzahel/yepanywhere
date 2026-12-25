@@ -735,19 +735,110 @@ interface IndexedMessage {
   visibleUserTurnFingerprint: string | null;
 }
 
+interface MergeWindows {
+  windowMs: number;
+  replayWindowMs: number;
+  firstUserTurnWindowMs: number;
+}
+
+/** Oldest first; untimed messages follow in their original order. */
+function compareByTimestamp(a: IndexedMessage, b: IndexedMessage): number {
+  if (a.timestampMs === b.timestampMs) return a.originalIndex - b.originalIndex;
+  if (a.timestampMs === null) return 1;
+  if (b.timestampMs === null) return -1;
+  return a.timestampMs - b.timestampMs;
+}
+
+/** The source two matching messages merge as, or null when they must not. */
+function getMergeSource(
+  candidate: IndexedMessage,
+  entry: IndexedMessage,
+  visibleUserTurnMatches: boolean,
+): NonNullable<Message["_source"]> | null {
+  const candidateSource = candidate.message._source;
+  const entrySource = entry.message._source;
+  if (!candidateSource || !entrySource) return null;
+  if (candidateSource !== entrySource) return entrySource;
+  const isStartupLivePair = visibleUserTurnMatches && entrySource === "sdk";
+  return candidate.timestampMs === entry.timestampMs || isStartupLivePair
+    ? entrySource
+    : null;
+}
+
+/** Merge `entry` into the nearest earlier copy of it, if one was kept. */
+function mergeIntoKeptCopy(
+  kept: IndexedMessage[],
+  entry: IndexedMessage,
+  windows: MergeWindows,
+): boolean {
+  if (!entry.fingerprint || entry.timestampMs === null) return false;
+  const maxWindowMs = Math.max(
+    windows.windowMs,
+    windows.replayWindowMs,
+    windows.firstUserTurnWindowMs,
+  );
+
+  for (let i = kept.length - 1; i >= 0; i -= 1) {
+    const candidate = kept[i];
+    if (!candidate || candidate.timestampMs === null) continue;
+    const deltaMs = entry.timestampMs - candidate.timestampMs;
+    if (deltaMs > maxWindowMs) return false;
+
+    const isFirstUserTurnPair =
+      isPlainUserTurn(candidate.message) &&
+      isPlainUserTurn(entry.message) &&
+      !hasEarlierPlainUserEntry(kept, i);
+    const visibleUserTurnMatches =
+      isFirstUserTurnPair &&
+      candidate.visibleUserTurnFingerprint !== null &&
+      candidate.visibleUserTurnFingerprint === entry.visibleUserTurnFingerprint;
+    if (
+      candidate.fingerprint !== entry.fingerprint &&
+      !visibleUserTurnMatches
+    ) {
+      continue;
+    }
+
+    const mergeSource = getMergeSource(
+      candidate,
+      entry,
+      visibleUserTurnMatches,
+    );
+    if (!mergeSource) continue;
+    const allowedDeltaMs = getAllowedTimestampDeltaMs(
+      candidate.message,
+      entry.message,
+      windows,
+      isFirstUserTurnPair,
+    );
+    if (deltaMs > allowedDeltaMs) continue;
+
+    candidate.message = mergeMessage(
+      candidate.message,
+      entry.message,
+      mergeSource,
+    );
+    candidate.timestampMs =
+      getMessageTimestampMs(candidate.message) ?? candidate.timestampMs;
+    candidate.fingerprint = getSemanticFingerprint(candidate.message);
+    candidate.visibleUserTurnFingerprint = getVisibleUserTurnFingerprint(
+      candidate.message,
+    );
+    return true;
+  }
+  return false;
+}
+
 export function reconcileLinearMessages(
   messages: Message[],
   options?: ApproxDedupOptions,
 ): Message[] {
-  const windowMs = options?.windowMs ?? DEFAULT_TIMESTAMP_WINDOW_MS;
-  const replayWindowMs = options?.replayWindowMs ?? REPLAY_TIMESTAMP_WINDOW_MS;
-  const firstUserTurnWindowMs =
-    options?.firstUserTurnWindowMs ?? FIRST_USER_TURN_TIMESTAMP_WINDOW_MS;
-  const maxCandidateWindowMs = Math.max(
-    windowMs,
-    replayWindowMs,
-    firstUserTurnWindowMs,
-  );
+  const windows: MergeWindows = {
+    windowMs: options?.windowMs ?? DEFAULT_TIMESTAMP_WINDOW_MS,
+    replayWindowMs: options?.replayWindowMs ?? REPLAY_TIMESTAMP_WINDOW_MS,
+    firstUserTurnWindowMs:
+      options?.firstUserTurnWindowMs ?? FIRST_USER_TURN_TIMESTAMP_WINDOW_MS,
+  };
   const excludeTools = options?.excludeTools === true;
 
   const sorted = messages
@@ -760,98 +851,12 @@ export function reconcileLinearMessages(
         visibleUserTurnFingerprint: getVisibleUserTurnFingerprint(message),
       }),
     )
-    .sort((a, b) => {
-      if (a.timestampMs === null && b.timestampMs === null) {
-        return a.originalIndex - b.originalIndex;
-      }
-      if (a.timestampMs === null) return 1;
-      if (b.timestampMs === null) return -1;
-      if (a.timestampMs !== b.timestampMs) {
-        return a.timestampMs - b.timestampMs;
-      }
-      return a.originalIndex - b.originalIndex;
-    });
+    .sort(compareByTimestamp);
 
   const kept: IndexedMessage[] = [];
-
   for (const entry of sorted) {
-    let merged = false;
-
-    if (
-      entry.fingerprint &&
-      entry.timestampMs !== null &&
-      !(excludeTools && isToolMessage(entry.message))
-    ) {
-      for (let i = kept.length - 1; i >= 0; i -= 1) {
-        const candidate = kept[i];
-        if (!candidate) {
-          continue;
-        }
-        if (candidate.timestampMs === null) {
-          continue;
-        }
-        if (entry.timestampMs - candidate.timestampMs > maxCandidateWindowMs) {
-          break;
-        }
-        const isFirstUserTurnPair =
-          isPlainUserTurn(candidate.message) &&
-          isPlainUserTurn(entry.message) &&
-          !hasEarlierPlainUserEntry(kept, i);
-        const semanticMatches = candidate.fingerprint === entry.fingerprint;
-        const visibleUserTurnMatches =
-          isFirstUserTurnPair &&
-          candidate.visibleUserTurnFingerprint !== null &&
-          candidate.visibleUserTurnFingerprint ===
-            entry.visibleUserTurnFingerprint;
-        if (!semanticMatches && !visibleUserTurnMatches) continue;
-        const candidateSource = candidate.message._source;
-        const entrySource = entry.message._source;
-        const sameSource = candidateSource === entrySource;
-        const canMergeDifferentSources =
-          candidateSource !== undefined &&
-          entrySource !== undefined &&
-          !sameSource;
-        const canMergeStartupLiveSources =
-          visibleUserTurnMatches && sameSource && candidateSource === "sdk";
-        const canMergeSameSource =
-          sameSource &&
-          candidateSource !== undefined &&
-          (candidate.timestampMs === entry.timestampMs ||
-            canMergeStartupLiveSources);
-        if (!canMergeDifferentSources && !canMergeSameSource) {
-          continue;
-        }
-        const mergeSource = entrySource ?? candidateSource;
-        if (!mergeSource) {
-          continue;
-        }
-        const allowedDeltaMs = getAllowedTimestampDeltaMs(
-          candidate.message,
-          entry.message,
-          { windowMs, replayWindowMs, firstUserTurnWindowMs },
-          isFirstUserTurnPair,
-        );
-        if (entry.timestampMs - candidate.timestampMs > allowedDeltaMs) {
-          continue;
-        }
-
-        candidate.message = mergeMessage(
-          candidate.message,
-          entry.message,
-          mergeSource,
-        );
-        candidate.timestampMs =
-          getMessageTimestampMs(candidate.message) ?? candidate.timestampMs;
-        candidate.fingerprint = getSemanticFingerprint(candidate.message);
-        candidate.visibleUserTurnFingerprint = getVisibleUserTurnFingerprint(
-          candidate.message,
-        );
-        merged = true;
-        break;
-      }
-    }
-
-    if (!merged) {
+    const mayMerge = !(excludeTools && isToolMessage(entry.message));
+    if (!mayMerge || !mergeIntoKeptCopy(kept, entry, windows)) {
       kept.push(entry);
     }
   }

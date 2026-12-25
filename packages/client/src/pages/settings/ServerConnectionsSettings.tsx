@@ -142,6 +142,90 @@ function Host({
     </div>
   );
 }
+
+interface ConnectionRemoval {
+  peer: PeerConnectionEntry;
+  direction: "incoming" | "outgoing";
+  credential: PeerConnectionDirection;
+}
+
+/** Confirms removing one direction of access, and says what stays behind. */
+function RemoveConnectionDialog({
+  removal: { peer, direction },
+  name,
+  server,
+  busy,
+  error,
+  fallbackFocusRef,
+  returnFocusRef,
+  onCancel,
+  onConfirm,
+}: {
+  removal: ConnectionRemoval;
+  name: string;
+  server: string;
+  busy: boolean;
+  error: string;
+  fallbackFocusRef: RefObject<HTMLButtonElement | null>;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  const incoming = direction === "incoming";
+  const accountManaged = peer[direction].some(
+    (p) => p.origin === IDENTITY_SERVICE_CREDENTIAL_ORIGIN,
+  );
+  return (
+    <ConnectionDialog
+      fallbackFocusRef={fallbackFocusRef}
+      returnFocusRef={returnFocusRef}
+      title={
+        incoming
+          ? t("connectionsRemoveIncomingTitle")
+          : t("connectionsRemoveOutgoingTitle")
+      }
+      size="small"
+      description={
+        accountManaged
+          ? t("connectionsRemoveManualConfirm", { name })
+          : incoming
+            ? t("connectionsRemoveIncomingConfirm", { name, server })
+            : t("connectionsRemoveOutgoingConfirm", { name, server })
+      }
+      onClose={() => {
+        if (!busy) onCancel();
+      }}
+      footer={
+        <>
+          <Button disabled={busy} onClick={onCancel}>
+            {t("cancel")}
+          </Button>
+          <Button variant="danger" busy={busy} onClick={onConfirm}>
+            {incoming
+              ? t("connectionsRemoveIncomingAction")
+              : t("connectionsRemoveOutgoingAction")}
+          </Button>
+        </>
+      }
+    >
+      {error && <Banner tone="error">{error}</Banner>}
+      {!incoming && accountManaged && (
+        <p className={styles.muted}>{t("connectionsRemoteGrantRemains")}</p>
+      )}
+      {incoming && peer.outgoing.length > 0 && (
+        <p className={styles.muted}>{t("connectionsKeepOutgoing", { name })}</p>
+      )}
+      {!incoming && peer.incoming.length > 0 && (
+        <p className={styles.muted}>{t("connectionsKeepIncoming", { name })}</p>
+      )}
+      {accountManaged && (
+        <p className={styles.muted}>{t("connectionsKeepAccountAccess")}</p>
+      )}
+    </ConnectionDialog>
+  );
+}
+
 export function ServerConnectionsSettings() {
   const { t } = useI18n();
   const { version } = useVersion();
@@ -175,11 +259,7 @@ export function ServerConnectionsSettings() {
   const formRef = useRef<HTMLFormElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const dialogReturnFocusRef = useRef<HTMLElement | null>(null);
-  const [removing, setRemoving] = useState<{
-    peer: PeerConnectionEntry;
-    direction: "incoming" | "outgoing";
-    credential: PeerConnectionDirection;
-  }>();
+  const [removing, setRemoving] = useState<ConnectionRemoval>();
   const [removalError, setRemovalError] = useState("");
   const detailRequest = useRef<string | undefined>(undefined);
   const loadRequest = useRef(0);
@@ -926,83 +1006,17 @@ export function ServerConnectionsSettings() {
         </ConnectionDialog>
       )}
       {removing && (
-        <ConnectionDialog
+        <RemoveConnectionDialog
+          removal={removing}
+          name={nameOf(removing.peer)}
+          server={data.identity.hostname}
+          busy={busy}
+          error={removalError}
           fallbackFocusRef={addButtonRef}
           returnFocusRef={dialogReturnFocusRef}
-          title={
-            removing.direction === "incoming"
-              ? t("connectionsRemoveIncomingTitle")
-              : t("connectionsRemoveOutgoingTitle")
-          }
-          size="small"
-          description={
-            removing.peer[removing.direction].some(
-              (p) => p.origin === IDENTITY_SERVICE_CREDENTIAL_ORIGIN,
-            )
-              ? t("connectionsRemoveManualConfirm", {
-                  name: nameOf(removing.peer),
-                })
-              : removing.direction === "incoming"
-                ? t("connectionsRemoveIncomingConfirm", {
-                    name: nameOf(removing.peer),
-                    server: data.identity.hostname,
-                  })
-                : t("connectionsRemoveOutgoingConfirm", {
-                    name: nameOf(removing.peer),
-                    server: data.identity.hostname,
-                  })
-          }
-          onClose={() => {
-            if (!busy) setRemoving(undefined);
-          }}
-          footer={
-            <>
-              <Button disabled={busy} onClick={() => setRemoving(undefined)}>
-                {t("cancel")}
-              </Button>
-              <Button
-                variant="danger"
-                busy={busy}
-                onClick={() => void remove()}
-              >
-                {removing.direction === "incoming"
-                  ? t("connectionsRemoveIncomingAction")
-                  : t("connectionsRemoveOutgoingAction")}
-              </Button>
-            </>
-          }
-        >
-          {removalError && <Banner tone="error">{removalError}</Banner>}
-          {removing.direction === "outgoing" &&
-            removing.peer.outgoing.some(
-              (p) => p.origin === IDENTITY_SERVICE_CREDENTIAL_ORIGIN,
-            ) && (
-              <p className={styles.muted}>
-                {t("connectionsRemoteGrantRemains")}
-              </p>
-            )}
-          {removing.direction === "incoming" &&
-            removing.peer.outgoing.length > 0 && (
-              <p className={styles.muted}>
-                {t("connectionsKeepOutgoing", {
-                  name: nameOf(removing.peer),
-                })}
-              </p>
-            )}
-          {removing.direction === "outgoing" &&
-            removing.peer.incoming.length > 0 && (
-              <p className={styles.muted}>
-                {t("connectionsKeepIncoming", {
-                  name: nameOf(removing.peer),
-                })}
-              </p>
-            )}
-          {removing.peer[removing.direction].some(
-            (p) => p.origin === IDENTITY_SERVICE_CREDENTIAL_ORIGIN,
-          ) && (
-            <p className={styles.muted}>{t("connectionsKeepAccountAccess")}</p>
-          )}
-        </ConnectionDialog>
+          onCancel={() => setRemoving(undefined)}
+          onConfirm={() => void remove()}
+        />
       )}
     </div>
   );

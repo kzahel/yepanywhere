@@ -684,6 +684,68 @@ function SessionRowShareModal({
   );
 }
 
+/**
+ * The children listed inside a compact row. A folder's created children are
+ * rows of their own, so only its native ones are listed here.
+ */
+function SessionRowOutline({
+  folder,
+  childrenSummary,
+  providerChildren,
+  createdChildren,
+  ...outlineProps
+}: Pick<SessionListItemProps, "folder"> & {
+  childrenSummary: SessionChildrenSummary;
+} & Omit<
+    React.ComponentProps<typeof SessionChildrenOutline>,
+    "id" | "label" | "childStatuses"
+  >) {
+  const outlinedChildren = folder ? NO_CHILDREN : createdChildren;
+  if (
+    !childrenSummary.expanded ||
+    outlinedChildren.length + providerChildren.length === 0
+  ) {
+    return null;
+  }
+  return (
+    <SessionChildrenOutline
+      {...outlineProps}
+      id={folder ? undefined : childrenSummary.outlineId}
+      providerChildren={providerChildren}
+      childStatuses={childrenSummary.childStatuses}
+      createdChildren={outlinedChildren}
+      label={folder ? childrenSummary.nativeLabel : childrenSummary.listLabel}
+    />
+  );
+}
+
+/**
+ * A row followed by the rows it holds as a folder: siblings, so this row's
+ * hover and current states stay its own.
+ */
+function SessionRowWithFolder({
+  folder,
+  childrenSummary,
+  row,
+}: Pick<SessionListItemProps, "folder"> & {
+  childrenSummary: SessionChildrenSummary;
+  row: ReactNode;
+}) {
+  if (!folder) return row;
+  return (
+    <>
+      {row}
+      {childrenSummary.hasChildren && childrenSummary.expanded && (
+        <li id={childrenSummary.outlineId}>
+          <ul className={styles.folder} aria-label={childrenSummary.listLabel}>
+            {folder.renderRows()}
+          </ul>
+        </li>
+      )}
+    </>
+  );
+}
+
 function SessionListItemRow({
   // Core
   sessionId,
@@ -852,11 +914,6 @@ function SessionListItemRow({
     folder,
   });
   const showChildren = isCompact && childrenSummary.hasChildren;
-  const outlinedChildren = folder ? NO_CHILDREN : createdChildren;
-  const showOutline =
-    isCompact &&
-    childrenSummary.expanded &&
-    outlinedChildren.length + providerChildren.length > 0;
   const compactTrailingProps = {
     childrenSummary,
     projectName: shownProjectName,
@@ -1156,20 +1213,17 @@ function SessionListItemRow({
         />
       </span>
 
-      {showOutline && (
-        <SessionChildrenOutline
-          id={folder ? undefined : childrenSummary.outlineId}
+      {isCompact && (
+        <SessionRowOutline
+          folder={folder}
+          childrenSummary={childrenSummary}
           basePath={basePath}
           projectId={projectId}
           sessionId={sessionId}
           providerChildren={providerChildren}
-          childStatuses={childrenSummary.childStatuses}
-          createdChildren={outlinedChildren}
+          createdChildren={createdChildren}
           activeNestedSessionId={activeNestedSessionId}
           activeProviderChildId={activeProviderChildId}
-          label={
-            folder ? childrenSummary.nativeLabel : childrenSummary.listLabel
-          }
           onClearPreview={clearPreview}
           onNavigate={onNavigate}
           onSessionNavigate={onSessionNavigate}
@@ -1207,19 +1261,11 @@ function SessionListItemRow({
       )}
     </li>
   );
-  // A sibling, so this row's hover and current states stay its own.
-  return folder ? (
-    <>
-      {row}
-      {childrenSummary.hasChildren && childrenSummary.expanded && (
-        <li id={childrenSummary.outlineId}>
-          <ul className={styles.folder} aria-label={childrenSummary.listLabel}>
-            {folder.renderRows()}
-          </ul>
-        </li>
-      )}
-    </>
-  ) : (
-    row
+  return (
+    <SessionRowWithFolder
+      folder={folder}
+      childrenSummary={childrenSummary}
+      row={row}
+    />
   );
 }

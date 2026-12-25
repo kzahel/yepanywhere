@@ -718,6 +718,212 @@ function LongContextEffortWarningControl({
   );
 }
 
+/** Registered providers with what the server detected about each. */
+function buildProviderDisplayList(serverProviders: readonly ProviderInfo[]) {
+  return getAllProviders().flatMap((clientProvider) => {
+    const serverInfo = serverProviders.find(
+      (p) => p.name === clientProvider.id,
+    );
+    if (
+      (clientProvider.id === "claude-ollama" ||
+        clientProvider.id === "antigravity") &&
+      !serverInfo
+    ) {
+      return [];
+    }
+
+    return [
+      {
+        ...clientProvider,
+        installed: serverInfo?.installed ?? false,
+        applicationDetected: serverInfo?.applicationDetected,
+        authenticated: serverInfo?.authenticated ?? false,
+        enabled: serverInfo?.enabled ?? false,
+        loginCommand: serverInfo?.loginCommand,
+        modelCatalogError: serverInfo?.modelCatalog?.error,
+        supportsInAppLogin: serverInfo?.supportsInAppLogin === true,
+        supportsHostTerminalLogin:
+          serverInfo?.supportsHostTerminalLogin === true,
+        additionalModelOptions: serverInfo?.additionalModelOptions,
+        supportsLaunchCompactPercentOverride:
+          serverInfo?.supportsLaunchCompactPercentOverride === true,
+      },
+    ];
+  });
+}
+
+type ProviderDisplayEntry = ReturnType<typeof buildProviderDisplayList>[number];
+type CopyLoginCommand = (command: string, provider: string) => Promise<void>;
+
+/** How to sign in to an installed Claude or Codex that has no login yet. */
+function ProviderLoginHelp({
+  id,
+  provider,
+  onCopyLoginCommand,
+  reloadProviders,
+}: {
+  id: "claude" | "codex";
+  provider: ProviderDisplayEntry;
+  onCopyLoginCommand: CopyLoginCommand;
+  reloadProviders: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  return (
+    <div style={{ marginTop: "var(--space-2)" }}>
+      <p className={rowsStyles.hint}>
+        {t("providersLoginHint", { provider: provider.displayName })}
+      </p>
+      <ProviderLoginCommandPanel
+        command={
+          provider.loginCommand ??
+          (id === "claude"
+            ? DEFAULT_CLAUDE_LOGIN_COMMAND
+            : DEFAULT_CODEX_LOGIN_COMMAND)
+        }
+        provider={provider.displayName}
+        onCopy={(command) =>
+          void onCopyLoginCommand(command, provider.displayName)
+        }
+      />
+      {provider.supportsInAppLogin && (
+        <ProviderSignIn
+          provider={id}
+          displayName={provider.displayName}
+          supportsHostTerminal={provider.supportsHostTerminalLogin}
+          onSignedIn={reloadProviders}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A provider's runtime and sign-in status, with its own setup controls. */
+function ProviderRuntimeInfo({
+  provider,
+  gatewayNeedsUpdate,
+  providersLoading,
+  providersError,
+  reloadProviders,
+  onCopyLoginCommand,
+}: {
+  provider: ProviderDisplayEntry;
+  /** The server is too old to manage Claude gateway services. */
+  gatewayNeedsUpdate: boolean;
+  providersLoading: boolean;
+  providersError: ReturnType<typeof useProviders>["error"];
+  reloadProviders: () => Promise<void>;
+  onCopyLoginCommand: CopyLoginCommand;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      <div className={rowsStyles.itemHeader}>
+        <strong>{provider.displayName}</strong>
+        {provider.installed ? (
+          <Badge tone="success">{t("providersRuntimeReady")}</Badge>
+        ) : (
+          <Badge>{t("providersRuntimeUnavailable")}</Badge>
+        )}
+      </div>
+      <p>{provider.metadata.description}</p>
+      {provider.id === "antigravity" &&
+        !provider.installed &&
+        provider.modelCatalogError && (
+          <p className={rowsStyles.hint}>{provider.modelCatalogError}</p>
+        )}
+      {(provider.id === "claude" || provider.id === "codex") &&
+        provider.applicationDetected !== undefined && (
+          <p className={rowsStyles.hint}>
+            {t("providersDesktopApplicationStatus", {
+              status: provider.applicationDetected
+                ? t("providersDetected")
+                : t("providersNotDetected"),
+            })}
+          </p>
+        )}
+      {provider.installed && (
+        <p className={rowsStyles.hint}>
+          {t("providersAuthenticationStatus", {
+            status:
+              provider.authenticated || provider.enabled
+                ? t("providersAuthenticated")
+                : t("providersNotAuthenticated"),
+          })}
+        </p>
+      )}
+      {provider.metadata.limitations.length > 0 && (
+        <ul className={rowsStyles.limitations}>
+          {provider.metadata.limitations.map((limitation) => (
+            <li key={limitation}>{limitation}</li>
+          ))}
+        </ul>
+      )}
+      {(provider.id === "claude" || provider.id === "codex") &&
+        provider.installed &&
+        !provider.authenticated && (
+          <ProviderLoginHelp
+            id={provider.id}
+            provider={provider}
+            onCopyLoginCommand={onCopyLoginCommand}
+            reloadProviders={reloadProviders}
+          />
+        )}
+      {(provider.id === "claude" || provider.id === "codex") &&
+        provider.applicationDetected === true &&
+        !provider.installed && (
+          <p className={rowsStyles.hint}>
+            {t("providersApplicationWithoutRuntimeHint", {
+              provider: provider.displayName,
+            })}
+          </p>
+        )}
+      {provider.id === "claude-ollama" && <OllamaSettings />}
+      {provider.id === "grok" && <GrokBuildApiKeySettings />}
+      {provider.id === "claude-gateway" && (
+        <>
+          {gatewayNeedsUpdate && (
+            <p className={rowsStyles.hint}>
+              {t("providersClaudeGatewayUpdateServer")}
+            </p>
+          )}
+          <ClaudeGatewayToggleSetting
+            id="provider-claude-gateway-disable-agent"
+            setting="claudeGatewayDisableAgent"
+            title={t("providersClaudeGatewayDisableAgentTitle")}
+            description={t("providersClaudeGatewayDisableAgentDescription")}
+          />
+          <ClaudeGatewayToggleSetting
+            id="provider-claude-gateway-disable-plan-mode"
+            setting="claudeGatewayDisablePlanMode"
+            title={t("providersClaudeGatewayDisablePlanModeTitle")}
+            description={t("providersClaudeGatewayDisablePlanModeDescription")}
+          />
+        </>
+      )}
+      {provider.id === "codex" && provider.installed && (
+        <>
+          <div style={{ marginTop: "var(--space-2)" }}>
+            <Button
+              disabled={providersLoading}
+              onClick={() => void reloadProviders()}
+            >
+              {providersLoading
+                ? t("providersModelsRefreshing")
+                : t("providersModelsRefresh")}
+            </Button>
+            {providersError && (
+              <Banner tone="error" compact>
+                {t("providersModelsRefreshFailed")}
+              </Banner>
+            )}
+          </div>
+          <CodexUpdatePanel />
+        </>
+      )}
+    </>
+  );
+}
+
 export function ProvidersSettings() {
   const signInBasePath = useRemoteBasePath();
   const { t } = useI18n();
@@ -767,38 +973,7 @@ export function ProvidersSettings() {
     rememberClaudeOllamaDeprecationDismissal();
   }, []);
 
-  // Merge server detection status with client-side metadata
-  const registeredProviders = getAllProviders();
-  const providerDisplayList = registeredProviders.flatMap((clientProvider) => {
-    const serverInfo = serverProviders.find(
-      (p) => p.name === clientProvider.id,
-    );
-    if (
-      (clientProvider.id === "claude-ollama" ||
-        clientProvider.id === "antigravity") &&
-      !serverInfo
-    ) {
-      return [];
-    }
-
-    return [
-      {
-        ...clientProvider,
-        installed: serverInfo?.installed ?? false,
-        applicationDetected: serverInfo?.applicationDetected,
-        authenticated: serverInfo?.authenticated ?? false,
-        enabled: serverInfo?.enabled ?? false,
-        loginCommand: serverInfo?.loginCommand,
-        modelCatalogError: serverInfo?.modelCatalog?.error,
-        supportsInAppLogin: serverInfo?.supportsInAppLogin === true,
-        supportsHostTerminalLogin:
-          serverInfo?.supportsHostTerminalLogin === true,
-        additionalModelOptions: serverInfo?.additionalModelOptions,
-        supportsLaunchCompactPercentOverride:
-          serverInfo?.supportsLaunchCompactPercentOverride === true,
-      },
-    ];
-  });
+  const providerDisplayList = buildProviderDisplayList(serverProviders);
 
   return (
     <SettingsSection
@@ -1014,143 +1189,14 @@ export function ProvidersSettings() {
                 </>
               }
               info={
-                <>
-                  <div className={rowsStyles.itemHeader}>
-                    <strong>{provider.displayName}</strong>
-                    {provider.installed ? (
-                      <Badge tone="success">{t("providersRuntimeReady")}</Badge>
-                    ) : (
-                      <Badge>{t("providersRuntimeUnavailable")}</Badge>
-                    )}
-                  </div>
-                  <p>{provider.metadata.description}</p>
-                  {provider.id === "antigravity" &&
-                    !provider.installed &&
-                    provider.modelCatalogError && (
-                      <p className={rowsStyles.hint}>
-                        {provider.modelCatalogError}
-                      </p>
-                    )}
-                  {(provider.id === "claude" || provider.id === "codex") &&
-                    provider.applicationDetected !== undefined && (
-                      <p className={rowsStyles.hint}>
-                        {t("providersDesktopApplicationStatus", {
-                          status: provider.applicationDetected
-                            ? t("providersDetected")
-                            : t("providersNotDetected"),
-                        })}
-                      </p>
-                    )}
-                  {provider.installed && (
-                    <p className={rowsStyles.hint}>
-                      {t("providersAuthenticationStatus", {
-                        status:
-                          provider.authenticated || provider.enabled
-                            ? t("providersAuthenticated")
-                            : t("providersNotAuthenticated"),
-                      })}
-                    </p>
-                  )}
-                  {provider.metadata.limitations.length > 0 && (
-                    <ul className={rowsStyles.limitations}>
-                      {provider.metadata.limitations.map((limitation) => (
-                        <li key={limitation}>{limitation}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {(provider.id === "claude" || provider.id === "codex") &&
-                    provider.installed &&
-                    !provider.authenticated && (
-                      <div style={{ marginTop: "var(--space-2)" }}>
-                        <p className={rowsStyles.hint}>
-                          {t("providersLoginHint", {
-                            provider: provider.displayName,
-                          })}
-                        </p>
-                        <ProviderLoginCommandPanel
-                          command={
-                            provider.loginCommand ??
-                            (provider.id === "claude"
-                              ? DEFAULT_CLAUDE_LOGIN_COMMAND
-                              : DEFAULT_CODEX_LOGIN_COMMAND)
-                          }
-                          provider={provider.displayName}
-                          onCopy={(command) =>
-                            void handleCopyProviderLoginCommand(
-                              command,
-                              provider.displayName,
-                            )
-                          }
-                        />
-                        {provider.supportsInAppLogin && (
-                          <ProviderSignIn
-                            provider={provider.id}
-                            displayName={provider.displayName}
-                            supportsHostTerminal={
-                              provider.supportsHostTerminalLogin
-                            }
-                            onSignedIn={reloadProviders}
-                          />
-                        )}
-                      </div>
-                    )}
-                  {(provider.id === "claude" || provider.id === "codex") &&
-                    provider.applicationDetected === true &&
-                    !provider.installed && (
-                      <p className={rowsStyles.hint}>
-                        {t("providersApplicationWithoutRuntimeHint", {
-                          provider: provider.displayName,
-                        })}
-                      </p>
-                    )}
-                  {provider.id === "claude-ollama" && <OllamaSettings />}
-                  {provider.id === "grok" && <GrokBuildApiKeySettings />}
-                  {provider.id === "claude-gateway" && (
-                    <>
-                      {version && !supportsGatewayServices && (
-                        <p className={rowsStyles.hint}>
-                          {t("providersClaudeGatewayUpdateServer")}
-                        </p>
-                      )}
-                      <ClaudeGatewayToggleSetting
-                        id="provider-claude-gateway-disable-agent"
-                        setting="claudeGatewayDisableAgent"
-                        title={t("providersClaudeGatewayDisableAgentTitle")}
-                        description={t(
-                          "providersClaudeGatewayDisableAgentDescription",
-                        )}
-                      />
-                      <ClaudeGatewayToggleSetting
-                        id="provider-claude-gateway-disable-plan-mode"
-                        setting="claudeGatewayDisablePlanMode"
-                        title={t("providersClaudeGatewayDisablePlanModeTitle")}
-                        description={t(
-                          "providersClaudeGatewayDisablePlanModeDescription",
-                        )}
-                      />
-                    </>
-                  )}
-                  {provider.id === "codex" && provider.installed && (
-                    <>
-                      <div style={{ marginTop: "var(--space-2)" }}>
-                        <Button
-                          disabled={providersLoading}
-                          onClick={() => void reloadProviders()}
-                        >
-                          {providersLoading
-                            ? t("providersModelsRefreshing")
-                            : t("providersModelsRefresh")}
-                        </Button>
-                        {providersError && (
-                          <Banner tone="error" compact>
-                            {t("providersModelsRefreshFailed")}
-                          </Banner>
-                        )}
-                      </div>
-                      <CodexUpdatePanel />
-                    </>
-                  )}
-                </>
+                <ProviderRuntimeInfo
+                  provider={provider}
+                  gatewayNeedsUpdate={!!version && !supportsGatewayServices}
+                  providersLoading={providersLoading}
+                  providersError={providersError}
+                  reloadProviders={reloadProviders}
+                  onCopyLoginCommand={handleCopyProviderLoginCommand}
+                />
               }
             >
               {provider.metadata.website && (

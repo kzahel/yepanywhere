@@ -1,8 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
-import { useArtifactGrant } from "../hooks/useArtifactGrant";
+import {
+  type ArtifactGrantState,
+  useArtifactGrant,
+} from "../hooks/useArtifactGrant";
 import { useI18n } from "../i18n";
 import {
   type ArtifactEditPreview,
@@ -163,6 +173,166 @@ export function SourceEditAction({
         />
       )}
     </>
+  );
+}
+
+/** Which build the preview shows, and its artifact's rebuild controls. */
+function PreviewStatusBanner({
+  regenerate,
+  building,
+  busy,
+  rebuilt,
+  stale,
+  styled,
+  autoRebuild,
+  onRebuild,
+  onAutoRebuildChange,
+}: {
+  regenerate: RebuildStatus | undefined;
+  building: boolean;
+  busy: boolean;
+  rebuilt: boolean;
+  stale: boolean;
+  /** The preview loads the page's own styles. */
+  styled: boolean;
+  autoRebuild: boolean;
+  onRebuild: () => void;
+  onAutoRebuildChange: (enabled: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const approved = regenerate?.registered && regenerate.matches;
+  return (
+    <Banner
+      role="none"
+      compact
+      className={styles.message}
+      actions={
+        regenerate && (
+          <span className={styles.rebuildControls}>
+            <Button
+              variant="ghost"
+              size="small"
+              disabled={building || busy}
+              onClick={onRebuild}
+            >
+              {t(
+                approved ? "sourceEditorRebuild" : "sourceEditorRebuildApprove",
+              )}
+            </Button>
+            {approved && (
+              <Checkbox
+                label={t("sourceEditorRebuildAuto")}
+                checked={autoRebuild}
+                onCheckedChange={onAutoRebuildChange}
+              />
+            )}
+          </span>
+        )
+      }
+    >
+      {t(
+        building
+          ? "sourceEditorRebuilding"
+          : rebuilt
+            ? "sourceEditorRebuilt"
+            : stale
+              ? "sourceEditorStale"
+              : styled
+                ? "sourceEditorStyled"
+                : "sourceEditorSnapshot",
+      )}
+    </Banner>
+  );
+}
+
+/** The selectable preview of a mapped artifact, or why it has none. */
+function ArtifactPreviewPane({
+  path,
+  mapping,
+  styled,
+  styledAvailable,
+  previewDocument,
+  frame,
+  onToggleStyled,
+  onChooseTarget,
+}: {
+  path: string;
+  mapping: PreviewState["mapping"];
+  styled: ArtifactGrantState;
+  styledAvailable: boolean;
+  previewDocument: string | undefined;
+  frame: RefObject<HTMLIFrameElement | null>;
+  onToggleStyled: () => void;
+  onChooseTarget: (target: ArtifactSourceTarget) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.previewPane}>
+      {mapping.error && (
+        <Banner tone="error" compact className={styles.message}>
+          {mapping.error}
+        </Banner>
+      )}
+      {mapping.value && (
+        <>
+          {styledAvailable && (
+            <div className={styles.previewTools}>
+              <ViewerModeToggle
+                mode="interactive"
+                source={{ path }}
+                artifact
+                active={Boolean(styled.grant)}
+                disabled={styled.busy}
+                label={t(
+                  styled.grant
+                    ? "sourceEditorStyledStop"
+                    : styled.busy
+                      ? "artifactChecking"
+                      : styled.failed
+                        ? "sourceEditorStyledRetry"
+                        : "sourceEditorStyledRun",
+                )}
+                onToggle={onToggleStyled}
+              />
+              {styled.failed && (
+                <span role="status">{t("artifactUnavailable")}</span>
+              )}
+            </div>
+          )}
+          <Field
+            label={t("sourceEditorChooseTarget")}
+            className={styles.targetPicker}
+          >
+            <Select
+              value=""
+              onChange={(event) => {
+                const target = mapping.value.targets.find(
+                  (item) => item.id === event.target.value,
+                );
+                if (target) onChooseTarget(target);
+              }}
+            >
+              <option value="">{t("sourceEditorChooseTarget")}</option>
+              {mapping.value.targets.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.id} — {target.source}:{target.sourceRange[0][0] + 1}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {mapping.value.targets.length === 0 && (
+            <p>{t("sourceEditorNoTargets")}</p>
+          )}
+          <iframe
+            ref={frame}
+            title={t("sourceEditorPreview")}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={previewDocument}
+          />
+        </>
+      )}
+    </div>
   );
 }
 
@@ -619,52 +789,20 @@ export function SourceEditor({
         </Banner>
       )}
       {preview && (
-        <Banner
-          role="none"
-          compact
-          className={styles.message}
-          actions={
-            preview.regenerate && (
-              <span className={styles.rebuildControls}>
-                <Button
-                  variant="ghost"
-                  size="small"
-                  disabled={building || busy}
-                  onClick={() => void rebuild(preview)}
-                >
-                  {t(
-                    preview.regenerate.registered && preview.regenerate.matches
-                      ? "sourceEditorRebuild"
-                      : "sourceEditorRebuildApprove",
-                  )}
-                </Button>
-                {preview.regenerate.registered &&
-                  preview.regenerate.matches && (
-                    <Checkbox
-                      label={t("sourceEditorRebuildAuto")}
-                      checked={autoRebuild}
-                      onCheckedChange={(checked) => {
-                        setAutoRebuild(checked);
-                        writeAutoRebuild(preview.path, checked);
-                      }}
-                    />
-                  )}
-              </span>
-            )
-          }
-        >
-          {t(
-            building
-              ? "sourceEditorRebuilding"
-              : rebuilt
-                ? "sourceEditorRebuilt"
-                : stale
-                  ? "sourceEditorStale"
-                  : styled.grant
-                    ? "sourceEditorStyled"
-                    : "sourceEditorSnapshot",
-          )}
-        </Banner>
+        <PreviewStatusBanner
+          regenerate={preview.regenerate}
+          building={building}
+          busy={busy}
+          rebuilt={rebuilt}
+          stale={stale}
+          styled={styled.grant !== null}
+          autoRebuild={autoRebuild}
+          onRebuild={() => void rebuild(preview)}
+          onAutoRebuildChange={(checked) => {
+            setAutoRebuild(checked);
+            writeAutoRebuild(preview.path, checked);
+          }}
+        />
       )}
       {buildLog && (
         <details className={styles.buildLog}>
@@ -729,77 +867,20 @@ export function SourceEditor({
           />
         </div>
         {preview && (
-          <div className={styles.previewPane}>
-            {mapping?.error && (
-              <Banner tone="error" compact className={styles.message}>
-                {mapping.error}
-              </Banner>
-            )}
-            {mapping?.value && (
-              <>
-                {styledAvailable && preview && (
-                  <div className={styles.previewTools}>
-                    <ViewerModeToggle
-                      mode="interactive"
-                      source={{ path: preview.path }}
-                      artifact
-                      active={Boolean(styled.grant)}
-                      disabled={styled.busy}
-                      label={t(
-                        styled.grant
-                          ? "sourceEditorStyledStop"
-                          : styled.busy
-                            ? "artifactChecking"
-                            : styled.failed
-                              ? "sourceEditorStyledRetry"
-                              : "sourceEditorStyledRun",
-                      )}
-                      onToggle={() =>
-                        styled.grant
-                          ? setStyledAttempt(0)
-                          : setStyledAttempt((value) => value + 1)
-                      }
-                    />
-                    {styled.failed && (
-                      <span role="status">{t("artifactUnavailable")}</span>
-                    )}
-                  </div>
-                )}
-                <Field
-                  label={t("sourceEditorChooseTarget")}
-                  className={styles.targetPicker}
-                >
-                  <Select
-                    value=""
-                    onChange={(event) => {
-                      const target = mapping.value.targets.find(
-                        (item) => item.id === event.target.value,
-                      );
-                      if (target) void chooseTarget(target);
-                    }}
-                  >
-                    <option value="">{t("sourceEditorChooseTarget")}</option>
-                    {mapping.value.targets.map((target) => (
-                      <option key={target.id} value={target.id}>
-                        {target.id} — {target.source}:
-                        {target.sourceRange[0][0] + 1}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                {mapping.value.targets.length === 0 && (
-                  <p>{t("sourceEditorNoTargets")}</p>
-                )}
-                <iframe
-                  ref={frame}
-                  title={t("sourceEditorPreview")}
-                  sandbox="allow-scripts"
-                  referrerPolicy="no-referrer"
-                  srcDoc={previewDocument}
-                />
-              </>
-            )}
-          </div>
+          <ArtifactPreviewPane
+            path={preview.path}
+            mapping={preview.mapping}
+            styled={styled}
+            styledAvailable={styledAvailable}
+            previewDocument={previewDocument}
+            frame={frame}
+            onToggleStyled={() =>
+              styled.grant
+                ? setStyledAttempt(0)
+                : setStyledAttempt((value) => value + 1)
+            }
+            onChooseTarget={(target) => void chooseTarget(target)}
+          />
         )}
       </div>
     </div>,

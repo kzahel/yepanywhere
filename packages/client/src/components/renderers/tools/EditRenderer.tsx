@@ -50,6 +50,7 @@ import {
   type ScrollPositionAnchor,
 } from "../../../lib/scrollAnchor";
 import {
+  type ClassificationResult,
   classifyToolError,
   getErrorClassSuffix,
   isUserRejection,
@@ -373,6 +374,68 @@ function EditDetailModal({
   );
 }
 
+/** How a failed edit reads, and the diff a refused one had proposed. */
+function describeEditError(
+  message: string | null | undefined,
+  input: EditInput | undefined,
+) {
+  const classification: ClassificationResult = message
+    ? classifyToolError(message)
+    : { classification: "unknown", label: "Error", cleanedMessage: "" };
+  const isRejection = isUserRejection(classification.classification);
+  const proposedPatch = isRejection ? input?._structuredPatch : undefined;
+  return {
+    classSuffix: getErrorClassSuffix(classification.classification),
+    badgeLabel: isRejection
+      ? classification.label
+      : `Edit ${classification.label.toLowerCase()}`,
+    reason:
+      classification.userReason ||
+      (isRejection ? "" : classification.cleanedMessage),
+    proposedDiffLines: proposedPatch?.length
+      ? proposedPatch.flatMap((hunk) => hunk.lines)
+      : null,
+  };
+}
+
+/** The first lines of a diff; tapping it opens the whole one. */
+function DiffPreview({
+  lines,
+  diffHtml,
+  filePath,
+  renderMode,
+  onOpen,
+}: {
+  lines: string[];
+  diffHtml: string | undefined;
+  filePath: string;
+  renderMode: ReturnType<typeof getEditRenderMode>;
+  onOpen: (selection?: DiffSelectionSnapshot) => void;
+}) {
+  const isTruncated = lines.length > MAX_VISIBLE_LINES;
+  return (
+    <DiffTapTarget label="Show full diff" onOpen={onOpen}>
+      <DiffMathView
+        sourceText={lines.join("\n")}
+        baseFilePath={filePath}
+        renderMode={renderMode}
+        truncated={isTruncated}
+        hiddenLineCount={Math.max(0, lines.length - MAX_VISIBLE_LINES)}
+        sourceView={
+          diffHtml ? (
+            <HighlightedDiff
+              diffHtml={diffHtml}
+              truncateLines={isTruncated ? MAX_VISIBLE_LINES : undefined}
+            />
+          ) : (
+            <DiffLines lines={lines} />
+          )
+        }
+      />
+    </DiffTapTarget>
+  );
+}
+
 /**
  * Collapsed preview showing diff with expand button
  * Clicking opens a modal with the full diff.
@@ -438,28 +501,8 @@ function EditCollapsedPreview({
   const rawPatch = input._rawPatch;
 
   if (isError) {
-    const errorMessage = result?.content ?? null;
-
-    // Classify the error for appropriate styling
-    const classification = errorMessage
-      ? classifyToolError(errorMessage)
-      : {
-          classification: "unknown" as const,
-          label: "Error",
-          cleanedMessage: "",
-        };
-    const classSuffix = getErrorClassSuffix(classification.classification);
-    const isRejection = isUserRejection(classification.classification);
-
-    // For user rejections, show the proposed diff alongside the declined badge
-    const hasProposedDiff =
-      isRejection &&
-      input._structuredPatch &&
-      input._structuredPatch.length > 0;
-    const proposedDiffLines = hasProposedDiff
-      ? (input._structuredPatch?.flatMap((hunk) => hunk.lines) ?? [])
-      : [];
-    const proposedDiffTruncated = proposedDiffLines.length > MAX_VISIBLE_LINES;
+    const { classSuffix, badgeLabel, reason, proposedDiffLines } =
+      describeEditError(result?.content, input);
 
     return (
       <>
@@ -475,47 +518,24 @@ function EditCollapsedPreview({
             <SchemaWarning toolName="Edit" errors={validationErrors} />
           )}
           <Badge tone={classSuffix === "muted" ? "neutral" : "warning"}>
-            {isRejection
-              ? classification.label
-              : `Edit ${classification.label.toLowerCase()}`}
+            {badgeLabel}
           </Badge>
-          {classification.userReason ? (
+          {reason && (
             <span className={styles.editErrorMessage} data-edit-error-message>
-              {classification.userReason}
+              {reason}
             </span>
-          ) : classification.cleanedMessage && !isRejection ? (
-            <span className={styles.editErrorMessage} data-edit-error-message>
-              {classification.cleanedMessage}
-            </span>
-          ) : null}
-          {hasProposedDiff && (
-            <DiffTapTarget label="Show full diff" onOpen={handleOpen}>
-              <DiffMathView
-                sourceText={proposedDiffLines.join("\n")}
-                baseFilePath={filePath}
-                renderMode={renderMode}
-                truncated={proposedDiffTruncated}
-                hiddenLineCount={Math.max(
-                  0,
-                  proposedDiffLines.length - MAX_VISIBLE_LINES,
-                )}
-                sourceView={
-                  input._diffHtml ? (
-                    <HighlightedDiff
-                      diffHtml={input._diffHtml}
-                      truncateLines={
-                        proposedDiffTruncated ? MAX_VISIBLE_LINES : undefined
-                      }
-                    />
-                  ) : (
-                    <DiffLines lines={proposedDiffLines} />
-                  )
-                }
-              />
-            </DiffTapTarget>
+          )}
+          {proposedDiffLines && (
+            <DiffPreview
+              lines={proposedDiffLines}
+              diffHtml={diffHtml}
+              filePath={filePath}
+              renderMode={renderMode}
+              onOpen={handleOpen}
+            />
           )}
         </div>
-        {isModalOpen && hasProposedDiff && (
+        {isModalOpen && proposedDiffLines && (
           <EditDetailModal
             filePath={filePath}
             displayText={fileName}
@@ -594,9 +614,6 @@ function EditCollapsedPreview({
     );
   }
 
-  const diffLines = structuredPatch.flatMap((hunk) => hunk.lines);
-  const isTruncated = diffLines.length > MAX_VISIBLE_LINES;
-
   return (
     <>
       <div className={styles.editCollapsedPreview} data-edit-collapsed-preview>
@@ -604,25 +621,13 @@ function EditCollapsedPreview({
         {showValidationWarning && validationErrors && (
           <SchemaWarning toolName="Edit" errors={validationErrors} />
         )}
-        <DiffTapTarget label="Show full diff" onOpen={handleOpen}>
-          <DiffMathView
-            sourceText={diffLines.join("\n")}
-            baseFilePath={filePath}
-            renderMode={renderMode}
-            truncated={isTruncated}
-            hiddenLineCount={Math.max(0, diffLines.length - MAX_VISIBLE_LINES)}
-            sourceView={
-              diffHtml ? (
-                <HighlightedDiff
-                  diffHtml={diffHtml}
-                  truncateLines={isTruncated ? MAX_VISIBLE_LINES : undefined}
-                />
-              ) : (
-                <DiffLines lines={diffLines} />
-              )
-            }
-          />
-        </DiffTapTarget>
+        <DiffPreview
+          lines={structuredPatch.flatMap((hunk) => hunk.lines)}
+          diffHtml={diffHtml}
+          filePath={filePath}
+          renderMode={renderMode}
+          onOpen={handleOpen}
+        />
       </div>
       {isModalOpen && (
         <EditDetailModal
@@ -828,6 +833,127 @@ function EditInteractiveSummary({
   );
 }
 
+/** A failed edit's result; the modal it opens is the result view's own. */
+function EditErrorResult({
+  message,
+  input,
+  validationWarning,
+  isModalOpen,
+  modalSelection,
+  onOpen,
+  onClose,
+}: {
+  message: string | null | undefined;
+  input: EditInput | undefined;
+  validationWarning: ReactNode;
+  isModalOpen: boolean;
+  modalSelection: DiffSelectionSnapshot | null;
+  onOpen: (selection?: DiffSelectionSnapshot) => void;
+  onClose: () => void;
+}) {
+  const { classSuffix, badgeLabel, reason, proposedDiffLines } =
+    describeEditError(message, input);
+  const filePath = getEditFilePath(input);
+  const fileName = getFileName(filePath);
+
+  return (
+    <>
+      <div
+        className={`${styles.editResult} ${resultErrorStyles[classSuffix]}`}
+        data-edit-result
+        data-edit-result-error={classSuffix === "error" || undefined}
+        data-edit-result-warning={classSuffix === "warning" || undefined}
+        data-edit-result-muted={classSuffix === "muted" || undefined}
+        data-edit-error={classSuffix}
+      >
+        {validationWarning}
+        <Badge tone={classSuffix === "muted" ? "neutral" : "warning"}>
+          {badgeLabel}
+        </Badge>
+        {reason && (
+          <div className={styles.editErrorMessage} data-edit-error-message>
+            {reason}
+          </div>
+        )}
+        {proposedDiffLines && (
+          <DiffPreview
+            lines={proposedDiffLines}
+            diffHtml={input?._diffHtml}
+            filePath={filePath}
+            renderMode={getEditRenderMode(extractEditFilePaths(input))}
+            onOpen={onOpen}
+          />
+        )}
+      </div>
+      {isModalOpen && proposedDiffLines && input && (
+        <EditDetailModal
+          filePath={filePath}
+          displayText={fileName}
+          lineRange={getPatchFileLineRange(input._structuredPatch)}
+          label={fileName}
+          onClose={onClose}
+        >
+          <DiffModalContent
+            diffHtml={input._diffHtml}
+            structuredPatch={input._structuredPatch ?? []}
+            filePath={filePath}
+            oldString={input.old_string ?? ""}
+            newString={input.new_string ?? ""}
+            selection={modalSelection}
+          />
+        </EditDetailModal>
+      )}
+    </>
+  );
+}
+
+/** The replaced and replacing text of an edit that came without a patch. */
+function EditTextReplacement({
+  input,
+  result,
+  validationWarning,
+}: {
+  input: EditInput | undefined;
+  result: EditResult | undefined;
+  validationWarning: ReactNode;
+}) {
+  const filePath = getEditFilePath(input, result);
+  const oldString = result?.oldString || input?.old_string || "";
+  const newString = result?.newString || input?.new_string || "";
+  const isPlan = filePath ? isPlanFile(filePath) : false;
+
+  return (
+    <div className={styles.editResult} data-edit-result>
+      <div className={styles.editHeader} data-edit-header>
+        <span className={codeStyles.filePath} data-file-path>
+          {filePath ? getFileName(filePath) : "File"}
+        </span>
+        {isPlan && <Badge>Plan</Badge>}
+        {result?.userModified && <Badge tone="info">User modified</Badge>}
+        {validationWarning}
+      </div>
+      <div className={styles.editSimple} data-edit-simple>
+        <div>
+          <div className={styles.editLabel} data-edit-label>
+            Removed:
+          </div>
+          <pre className={codeStyles.codeBlock} data-code-block>
+            <code>{oldString || "(empty)"}</code>
+          </pre>
+        </div>
+        <div>
+          <div className={styles.editLabel} data-edit-label>
+            Added:
+          </div>
+          <pre className={codeStyles.codeBlock} data-code-block>
+            <code>{newString || "(empty)"}</code>
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Edit tool result - shows diff view with truncation and modal expand
  */
@@ -869,8 +995,11 @@ function EditToolResult({
     }
   }, [enabled, result, reportValidationError]);
 
-  const showValidationWarning =
-    enabled && validationErrors && !isToolIgnored("Edit");
+  const validationWarning = enabled &&
+    validationErrors &&
+    !isToolIgnored("Edit") && (
+      <SchemaWarning toolName="Edit" errors={validationErrors} />
+    );
 
   // Count total lines in all hunks
   const totalLines = useMemo(() => {
@@ -884,134 +1013,22 @@ function EditToolResult({
   const isTruncated = totalLines > MAX_VISIBLE_LINES;
 
   // Compute change summary
-  const changeSummary = useMemo(() => {
-    if (!result?.structuredPatch) return null;
-    const additions = result.structuredPatch
-      .flatMap((h) => h.lines)
-      .filter((l) => l.startsWith("+")).length;
-    const deletions = result.structuredPatch
-      .flatMap((h) => h.lines)
-      .filter((l) => l.startsWith("-")).length;
-
-    if (additions > 0 && deletions > 0) {
-      return `Modified ${additions + deletions} lines`;
-    }
-    if (additions > 0) {
-      return `Added ${additions} line${additions !== 1 ? "s" : ""}`;
-    }
-    if (deletions > 0) {
-      return `Removed ${deletions} line${deletions !== 1 ? "s" : ""}`;
-    }
-    return null;
-  }, [result?.structuredPatch]);
+  const changeSummary = useMemo(
+    () => computeChangeSummary(result?.structuredPatch ?? []),
+    [result?.structuredPatch],
+  );
 
   if (isError) {
-    const errorMessage = result?.content ?? null;
-
-    // Classify the error for appropriate styling
-    const classification = errorMessage
-      ? classifyToolError(errorMessage)
-      : {
-          classification: "unknown" as const,
-          label: "Error",
-          cleanedMessage: "",
-        };
-    const classSuffix = getErrorClassSuffix(classification.classification);
-    const isRejection = isUserRejection(classification.classification);
-
-    // For user rejections, show the proposed diff alongside the declined badge
-    const inputWithAugment = input;
-    const hasProposedDiff =
-      isRejection &&
-      inputWithAugment?._structuredPatch &&
-      inputWithAugment._structuredPatch.length > 0;
-    const proposedDiffLines = hasProposedDiff
-      ? (inputWithAugment._structuredPatch?.flatMap((hunk) => hunk.lines) ?? [])
-      : [];
-    const proposedDiffTruncated = proposedDiffLines.length > MAX_VISIBLE_LINES;
-
-    const filePath = getEditFilePath(inputWithAugment);
-    const renderMode = getEditRenderMode(
-      extractEditFilePaths(inputWithAugment),
-    );
-    const fileName = getFileName(filePath);
-    const fileLineRange = getPatchFileLineRange(
-      inputWithAugment?._structuredPatch,
-    );
-
     return (
-      <>
-        <div
-          className={`${styles.editResult} ${resultErrorStyles[classSuffix]}`}
-          data-edit-result
-          data-edit-result-error={classSuffix === "error" || undefined}
-          data-edit-result-warning={classSuffix === "warning" || undefined}
-          data-edit-result-muted={classSuffix === "muted" || undefined}
-          data-edit-error={classSuffix}
-        >
-          {showValidationWarning && validationErrors && (
-            <SchemaWarning toolName="Edit" errors={validationErrors} />
-          )}
-          <Badge tone={classSuffix === "muted" ? "neutral" : "warning"}>
-            {isRejection
-              ? classification.label
-              : `Edit ${classification.label.toLowerCase()}`}
-          </Badge>
-          {classification.userReason ? (
-            <div className={styles.editErrorMessage} data-edit-error-message>
-              {classification.userReason}
-            </div>
-          ) : classification.cleanedMessage && !isRejection ? (
-            <div className={styles.editErrorMessage} data-edit-error-message>
-              {classification.cleanedMessage}
-            </div>
-          ) : null}
-          {hasProposedDiff && (
-            <DiffTapTarget label="Show full diff" onOpen={handleOpen}>
-              <DiffMathView
-                sourceText={proposedDiffLines.join("\n")}
-                baseFilePath={filePath}
-                renderMode={renderMode}
-                truncated={proposedDiffTruncated}
-                hiddenLineCount={Math.max(
-                  0,
-                  proposedDiffLines.length - MAX_VISIBLE_LINES,
-                )}
-                sourceView={
-                  inputWithAugment?._diffHtml ? (
-                    <HighlightedDiff
-                      diffHtml={inputWithAugment._diffHtml}
-                      truncateLines={
-                        proposedDiffTruncated ? MAX_VISIBLE_LINES : undefined
-                      }
-                    />
-                  ) : (
-                    <DiffLines lines={proposedDiffLines} />
-                  )
-                }
-              />
-            </DiffTapTarget>
-          )}
-        </div>
-        {showModal && hasProposedDiff && inputWithAugment && (
-          <EditDetailModal
-            filePath={filePath}
-            displayText={fileName}
-            lineRange={fileLineRange}
-            label={fileName}
-            onClose={handleClose}
-          >
-            <DiffModalContent
-              diffHtml={inputWithAugment._diffHtml}
-              structuredPatch={inputWithAugment._structuredPatch ?? []}
-              filePath={filePath}
-              oldString={inputWithAugment.old_string ?? ""}
-              newString={inputWithAugment.new_string ?? ""}
-              selection={modalSelection}
-            />
-          </EditDetailModal>
-        )}
-      </>
+      <EditErrorResult
+        message={result?.content}
+        input={input}
+        validationWarning={validationWarning}
+        isModalOpen={showModal}
+        modalSelection={modalSelection}
+        onOpen={handleOpen}
+        onClose={handleClose}
+      />
     );
   }
 
@@ -1035,51 +1052,19 @@ function EditToolResult({
   // Handle case where result doesn't have structuredPatch
   // Use input data as fallback when result data is missing
   if (!result?.structuredPatch || result.structuredPatch.length === 0) {
-    const filePath = getEditFilePath(input, result);
-    const oldString = result?.oldString || input?.old_string || "";
-    const newString = result?.newString || input?.new_string || "";
-    const isPlan = filePath ? isPlanFile(filePath) : false;
-
     return (
-      <div className={styles.editResult} data-edit-result>
-        <div className={styles.editHeader} data-edit-header>
-          <span className={codeStyles.filePath} data-file-path>
-            {filePath ? getFileName(filePath) : "File"}
-          </span>
-          {isPlan && <Badge>Plan</Badge>}
-          {result?.userModified && <Badge tone="info">User modified</Badge>}
-          {showValidationWarning && validationErrors && (
-            <SchemaWarning toolName="Edit" errors={validationErrors} />
-          )}
-        </div>
-        <div className={styles.editSimple} data-edit-simple>
-          <div>
-            <div className={styles.editLabel} data-edit-label>
-              Removed:
-            </div>
-            <pre className={codeStyles.codeBlock} data-code-block>
-              <code>{oldString || "(empty)"}</code>
-            </pre>
-          </div>
-          <div>
-            <div className={styles.editLabel} data-edit-label>
-              Added:
-            </div>
-            <pre className={codeStyles.codeBlock} data-code-block>
-              <code>{newString || "(empty)"}</code>
-            </pre>
-          </div>
-        </div>
-      </div>
+      <EditTextReplacement
+        input={input}
+        result={result}
+        validationWarning={validationWarning}
+      />
     );
   }
 
   return (
     <>
       <div className={styles.editResult} data-edit-result>
-        {showValidationWarning && validationErrors && (
-          <SchemaWarning toolName="Edit" errors={validationErrors} />
-        )}
+        {validationWarning}
         {changeSummary && (
           <div className={styles.editChangeSummary} data-edit-change-summary>
             {changeSummary}

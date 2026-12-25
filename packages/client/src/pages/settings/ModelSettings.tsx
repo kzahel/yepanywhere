@@ -180,13 +180,15 @@ function getDefaultHelperSideModel(
   return HELPER_SIDE_MODEL_CHEAPEST;
 }
 
+interface ProviderPromptCacheKeepalive {
+  mode: PromptCacheKeepaliveMode;
+  inactivityMinutes: number;
+}
+
 function getProviderPromptCacheKeepaliveSetting(
   provider: ProviderInfo | null | undefined,
   settings: PromptCacheKeepaliveSettings | null | undefined,
-): {
-  mode: PromptCacheKeepaliveMode;
-  inactivityMinutes: number;
-} {
+): ProviderPromptCacheKeepalive {
   const capability = provider?.promptCacheKeepalive;
   const saved =
     provider && settings?.providers
@@ -206,6 +208,173 @@ function normalizeKeepaliveMinutes(value: number): number | null {
     return null;
   }
   return Math.min(1440, Math.max(1, Math.round(value)));
+}
+
+/** Sandboxing for new sessions, and the network firewall inside it. */
+function SessionDefaultSandboxItems({
+  copy,
+  defaults,
+  recapMode,
+  disabled,
+  onUpdate,
+}: {
+  copy: ReturnType<typeof getSessionDefaultControlCopy>;
+  defaults: NewSessionDefaults | null | undefined;
+  recapMode: RecapMode;
+  disabled: boolean;
+  onUpdate: (updates: NewSessionDefaults) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const title = copy.sandbox.settings?.title ?? copy.sandbox.title;
+  const sandboxed = defaults?.sandboxLevel === "project-write";
+  const firewalled = sandboxed && defaults.sandboxNetworkFirewall !== false;
+  return (
+    <>
+      <SettingsItem
+        shared
+        id="session-default-sandbox"
+        as="label"
+        label={title}
+        description={copy.sandbox.description}
+        doc="topics/session-sandboxing.md"
+        keywords={[
+          ...(copy.sandbox.settings?.keywords ?? []),
+          t("newSessionSandboxLabel"),
+        ]}
+        valueText={sandboxed ? t("newSessionSandboxLabel") : undefined}
+        className={`${optionStyles.newSessionHelperSection} ${styles.sessionDefaultHelperSection} ${styles.sessionDefaultSandboxSection} `}
+      >
+        <Switch
+          checked={sandboxed}
+          disabled={disabled}
+          onCheckedChange={(enabled) => {
+            void onUpdate({
+              sandboxLevel: enabled ? "project-write" : "none",
+              sandboxNetworkFirewall: enabled ? true : undefined,
+              ...(enabled && recapMode === "side-session"
+                ? { recapMode: "off" }
+                : {}),
+            });
+          }}
+          aria-label={title}
+        />
+      </SettingsItem>
+
+      <SettingsItem
+        shared
+        id="session-default-sandbox-network-firewall"
+        as="label"
+        label={copy.sandboxFirewall.title}
+        description={copy.sandboxFirewall.description}
+        keywords={copy.sandboxFirewall.settings?.keywords}
+        valueText={
+          firewalled ? t("newSessionSandboxNetworkFirewallLabel") : undefined
+        }
+        className={`${optionStyles.newSessionHelperSection} ${styles.sessionDefaultHelperSection} ${styles.sessionDefaultSandboxSection} `}
+      >
+        <Switch
+          checked={firewalled}
+          disabled={disabled || !sandboxed}
+          onCheckedChange={(checked) => {
+            void onUpdate({ sandboxNetworkFirewall: checked });
+          }}
+          aria-label={t("newSessionSandboxNetworkFirewallLabel")}
+        />
+      </SettingsItem>
+    </>
+  );
+}
+
+/** Whether idle sessions keep the provider's prompt cache warm, and how long. */
+function PromptCacheKeepaliveItem({
+  provider,
+  setting,
+  disabled,
+  onUpdate,
+}: {
+  provider: ProviderInfo;
+  setting: ProviderPromptCacheKeepalive;
+  disabled: boolean;
+  onUpdate: (updates: Partial<ProviderPromptCacheKeepalive>) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const labels: Record<PromptCacheKeepaliveMode, string> = {
+    auto: t("promptCacheKeepaliveModeAuto"),
+    off: t("promptCacheKeepaliveModeOff"),
+  };
+  const descriptions: Record<PromptCacheKeepaliveMode, string> = {
+    auto: t("promptCacheKeepaliveModeAutoDescription", {
+      minutes: setting.inactivityMinutes,
+    }),
+    off: t("promptCacheKeepaliveModeOffDescription"),
+  };
+
+  return (
+    <SettingsItem
+      shared
+      id="session-default-prompt-cache"
+      label={t("promptCacheKeepaliveTitle")}
+      description={[
+        t("promptCacheKeepaliveDescription", {
+          provider: provider.displayName,
+        }),
+        t("promptCacheKeepaliveCadenceHint"),
+      ].join(" ")}
+      doc="topics/prompt-cache-keepalive.md"
+      keywords={["prompt cache", "keepalive", "cache refresh", "inactivity"]}
+      valueText={`${setting.mode} ${setting.inactivityMinutes}m`}
+      className={`${optionStyles.newSessionHelperSection} ${styles.sessionDefaultHelperSection} ${styles.sessionDefaultCacheKeepaliveSection} ${rowsStyles.itemWideControl}`}
+    >
+      <div className={styles.sessionDefaultCacheKeepaliveControls}>
+        <SegmentedControl
+          activation="manual"
+          variant="cards"
+          aria-label={t("promptCacheKeepaliveTitle")}
+          options={PROMPT_CACHE_KEEPALIVE_MODE_ORDER.map((modeValue) => ({
+            value: modeValue,
+            label: labels[modeValue],
+            tooltip: descriptions[modeValue],
+            icon: (
+              <span
+                className={`${dotStyles["mode-option-dot"]} ${modeValue === "off" ? styles.keepaliveOff : styles.keepaliveAuto}`}
+                data-mode-option-dot
+              />
+            ),
+          }))}
+          value={setting.mode}
+          onChange={(modeValue) => void onUpdate({ mode: modeValue })}
+          disabled={disabled}
+        />
+        <label className={styles.promptCacheKeepaliveCadence}>
+          <span>{t("promptCacheKeepaliveCadenceLabel")}</span>
+          <TextInput
+            key={`${provider.name}-${setting.inactivityMinutes}`}
+            type="number"
+            unit={t("promptCacheKeepaliveCadenceUnit")}
+            min={1}
+            max={1440}
+            step={1}
+            defaultValue={setting.inactivityMinutes}
+            disabled={disabled || setting.mode === "off"}
+            aria-label={t("promptCacheKeepaliveCadenceAria")}
+            onBlur={(event) => {
+              const minutes = normalizeKeepaliveMinutes(
+                Number(event.currentTarget.value),
+              );
+              if (minutes === null) {
+                event.currentTarget.value = String(setting.inactivityMinutes);
+                return;
+              }
+              event.currentTarget.value = String(minutes);
+              if (minutes !== setting.inactivityMinutes) {
+                void onUpdate({ inactivityMinutes: minutes });
+              }
+            }}
+          />
+        </label>
+      </div>
+    </SettingsItem>
+  );
 }
 
 export function ModelSettings() {
@@ -394,22 +563,6 @@ export function ModelSettings() {
       off: t("promptSuggestionModeOffDescription"),
       native: t("promptSuggestionModeNativeDescription"),
     };
-  const promptCacheKeepaliveModeLabels: Record<
-    PromptCacheKeepaliveMode,
-    string
-  > = {
-    auto: t("promptCacheKeepaliveModeAuto"),
-    off: t("promptCacheKeepaliveModeOff"),
-  };
-  const promptCacheKeepaliveModeDescriptions: Record<
-    PromptCacheKeepaliveMode,
-    string
-  > = {
-    auto: t("promptCacheKeepaliveModeAutoDescription", {
-      minutes: selectedPromptCacheKeepalive.inactivityMinutes,
-    }),
-    off: t("promptCacheKeepaliveModeOffDescription"),
-  };
   const recapAfterSecondsInlineLabels: Record<RecapMode, string> = {
     off: t("recapAfterSecondsLabel"),
     native: t("recapAfterSecondsInlineNative"),
@@ -518,10 +671,7 @@ export function ModelSettings() {
   };
 
   const updatePromptCacheKeepalive = async (
-    updates: Partial<{
-      mode: PromptCacheKeepaliveMode;
-      inactivityMinutes: number;
-    }>,
+    updates: Partial<ProviderPromptCacheKeepalive>,
   ): Promise<void> => {
     if (!selectedProvider) return;
 
@@ -750,80 +900,13 @@ export function ModelSettings() {
           )}
 
           {canConfigureSessionSandbox && (
-            <SettingsItem
-              shared
-              id="session-default-sandbox"
-              as="label"
-              label={
-                sessionDefaultCopy.sandbox.settings?.title ??
-                sessionDefaultCopy.sandbox.title
-              }
-              description={sessionDefaultCopy.sandbox.description}
-              doc="topics/session-sandboxing.md"
-              keywords={[
-                ...(sessionDefaultCopy.sandbox.settings?.keywords ?? []),
-                t("newSessionSandboxLabel"),
-              ]}
-              valueText={
-                savedDefaults?.sandboxLevel === "project-write"
-                  ? t("newSessionSandboxLabel")
-                  : undefined
-              }
-              className={`${optionStyles.newSessionHelperSection} ${styles.sessionDefaultHelperSection} ${styles.sessionDefaultSandboxSection} `}
-            >
-              <Switch
-                checked={savedDefaults?.sandboxLevel === "project-write"}
-                disabled={settingsLoading}
-                onCheckedChange={(enabled) => {
-                  void updateNewSessionDefaults({
-                    sandboxLevel: enabled ? "project-write" : "none",
-                    sandboxNetworkFirewall: enabled ? true : undefined,
-                    ...(enabled && savedRecapMode === "side-session"
-                      ? { recapMode: "off" }
-                      : {}),
-                  });
-                }}
-                aria-label={
-                  sessionDefaultCopy.sandbox.settings?.title ??
-                  sessionDefaultCopy.sandbox.title
-                }
-              />
-            </SettingsItem>
-          )}
-
-          {canConfigureSessionSandbox && (
-            <SettingsItem
-              shared
-              id="session-default-sandbox-network-firewall"
-              as="label"
-              label={sessionDefaultCopy.sandboxFirewall.title}
-              description={sessionDefaultCopy.sandboxFirewall.description}
-              keywords={sessionDefaultCopy.sandboxFirewall.settings?.keywords}
-              valueText={
-                savedDefaults?.sandboxLevel === "project-write" &&
-                savedDefaults.sandboxNetworkFirewall !== false
-                  ? t("newSessionSandboxNetworkFirewallLabel")
-                  : undefined
-              }
-              className={`${optionStyles.newSessionHelperSection} ${styles.sessionDefaultHelperSection} ${styles.sessionDefaultSandboxSection} `}
-            >
-              <Switch
-                checked={
-                  savedDefaults?.sandboxLevel === "project-write" &&
-                  savedDefaults.sandboxNetworkFirewall !== false
-                }
-                disabled={
-                  settingsLoading ||
-                  savedDefaults?.sandboxLevel !== "project-write"
-                }
-                onCheckedChange={(checked) => {
-                  void updateNewSessionDefaults({
-                    sandboxNetworkFirewall: checked,
-                  });
-                }}
-                aria-label={t("newSessionSandboxNetworkFirewallLabel")}
-              />
-            </SettingsItem>
+            <SessionDefaultSandboxItems
+              copy={sessionDefaultCopy}
+              defaults={savedDefaults}
+              recapMode={savedRecapMode}
+              disabled={settingsLoading}
+              onUpdate={updateNewSessionDefaults}
+            />
           )}
 
           <div className={styles.captionPair}>
@@ -1056,91 +1139,12 @@ export function ModelSettings() {
             )}
 
           {showPromptCacheKeepalive && selectedProvider && (
-            <SettingsItem
-              shared
-              id="session-default-prompt-cache"
-              label={t("promptCacheKeepaliveTitle")}
-              description={[
-                t("promptCacheKeepaliveDescription", {
-                  provider: selectedProvider.displayName,
-                }),
-                t("promptCacheKeepaliveCadenceHint"),
-              ].join(" ")}
-              doc="topics/prompt-cache-keepalive.md"
-              keywords={[
-                "prompt cache",
-                "keepalive",
-                "cache refresh",
-                "inactivity",
-              ]}
-              valueText={`${selectedPromptCacheKeepalive.mode} ${selectedPromptCacheKeepalive.inactivityMinutes}m`}
-              className={`${optionStyles.newSessionHelperSection} ${styles.sessionDefaultHelperSection} ${styles.sessionDefaultCacheKeepaliveSection} ${rowsStyles.itemWideControl}`}
-            >
-              <div className={styles.sessionDefaultCacheKeepaliveControls}>
-                <SegmentedControl
-                  activation="manual"
-                  variant="cards"
-                  aria-label={t("promptCacheKeepaliveTitle")}
-                  options={PROMPT_CACHE_KEEPALIVE_MODE_ORDER.map(
-                    (modeValue) => ({
-                      value: modeValue,
-                      label: promptCacheKeepaliveModeLabels[modeValue],
-                      tooltip: promptCacheKeepaliveModeDescriptions[modeValue],
-                      icon: (
-                        <span
-                          className={`${dotStyles["mode-option-dot"]} ${modeValue === "off" ? styles.keepaliveOff : styles.keepaliveAuto}`}
-                          data-mode-option-dot
-                        />
-                      ),
-                    }),
-                  )}
-                  value={selectedPromptCacheKeepalive.mode}
-                  onChange={(modeValue) =>
-                    void updatePromptCacheKeepalive({ mode: modeValue })
-                  }
-                  disabled={settingsLoading}
-                />
-                <label className={styles.promptCacheKeepaliveCadence}>
-                  <span>{t("promptCacheKeepaliveCadenceLabel")}</span>
-                  <TextInput
-                    key={`${selectedProvider.name}-${selectedPromptCacheKeepalive.inactivityMinutes}`}
-                    type="number"
-                    unit={t("promptCacheKeepaliveCadenceUnit")}
-                    min={1}
-                    max={1440}
-                    step={1}
-                    defaultValue={
-                      selectedPromptCacheKeepalive.inactivityMinutes
-                    }
-                    disabled={
-                      settingsLoading ||
-                      selectedPromptCacheKeepalive.mode === "off"
-                    }
-                    aria-label={t("promptCacheKeepaliveCadenceAria")}
-                    onBlur={(event) => {
-                      const minutes = normalizeKeepaliveMinutes(
-                        Number(event.currentTarget.value),
-                      );
-                      if (minutes === null) {
-                        event.currentTarget.value = String(
-                          selectedPromptCacheKeepalive.inactivityMinutes,
-                        );
-                        return;
-                      }
-                      event.currentTarget.value = String(minutes);
-                      if (
-                        minutes !==
-                        selectedPromptCacheKeepalive.inactivityMinutes
-                      ) {
-                        void updatePromptCacheKeepalive({
-                          inactivityMinutes: minutes,
-                        });
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-            </SettingsItem>
+            <PromptCacheKeepaliveItem
+              provider={selectedProvider}
+              setting={selectedPromptCacheKeepalive}
+              disabled={settingsLoading}
+              onUpdate={updatePromptCacheKeepalive}
+            />
           )}
         </div>
       </div>
