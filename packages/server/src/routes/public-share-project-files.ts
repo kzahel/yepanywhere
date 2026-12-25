@@ -15,6 +15,7 @@ import type { Context } from "hono";
 import { renderLocalFileLinkOpen } from "../augments/safe-markdown.js";
 import { decodeProjectId } from "../projects/paths.js";
 import type { PublicShareService } from "../services/PublicShareService.js";
+import type { Message } from "../supervisor/types.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import {
   cachedLinkedSite,
@@ -33,6 +34,11 @@ import {
   type PublicSharePublicRoutesDeps,
   type PublicShareRoutesDeps,
 } from "./public-share-access.js";
+import { augmentPublicShareMessages } from "./public-share-augments.js";
+import {
+  unescapeHtmlAttribute,
+  visibleTranscriptFilePaths,
+} from "./public-share-visible-files.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 
 const PUBLIC_SHARE_RENDER_SOURCE_EXTENSIONS = new Set([
@@ -157,31 +163,6 @@ export function normalizePublicShareProjectFilePath(
   return normalized.replaceAll("\\", "/");
 }
 
-function collectStringValues(value: unknown): string[] {
-  const strings: string[] = [];
-  const stack: unknown[] = [value];
-  const seen = new WeakSet<object>();
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (typeof current === "string") {
-      strings.push(current);
-      continue;
-    }
-    if (!current || typeof current !== "object" || seen.has(current)) {
-      continue;
-    }
-    seen.add(current);
-    if (Array.isArray(current)) {
-      stack.push(...current);
-      continue;
-    }
-    stack.push(...Object.values(current));
-  }
-
-  return strings;
-}
-
 function decodeURIComponentSafe(value: string): string | null {
   try {
     return decodeURIComponent(value);
@@ -215,97 +196,22 @@ function normalizeMentionedProjectFilePath(
     : null;
 }
 
-function looksLikeAbsoluteOrHomePath(value: string): boolean {
-  const trimmed = value.trim();
-  return (
-    trimmed.startsWith("~/") ||
-    trimmed.startsWith("~\\") ||
-    trimmed.startsWith("/") ||
-    /^[A-Za-z]:[\\/]/.test(trimmed)
-  );
-}
-
-function collectPublicShareMentionedProjectFiles(
+/** Share paths of the files this rendered, projected session shows. */
+function collectPublicShareVisibleProjectFiles(
   session: AppSession,
   projectRoot: string,
   projectId: UrlProjectId,
   dataDir?: string,
 ): Set<string> {
   const files = new Set<string>();
-  const flavor = getSharePathFlavor(projectRoot);
-  const normalizedRoot = resolveSharePath(projectRoot, "", flavor).replace(
-    /[\\/]+$/,
-    "",
-  );
-  const rootPattern = new RegExp(
-    `${escapeRegExp(normalizedRoot)}/[^\\s"'<>)]*\\.[A-Za-z0-9]+(?::\\d+)?`,
-    "g",
-  );
-  const localApiPattern =
-    /(?:https?:\/\/[^\s"'<>)]*)?\/api\/local-(?:file|image)\?[^\s"'<>)]*/g;
-  const projectFilePattern =
-    /(?:https?:\/\/[^\s"'<>)]*)?\/projects\/([^/\s"'<>]+)\/file\?[^\s"'<>)]*/g;
-  const relativePathPattern =
-    /(?:^|[\s([`'"])([A-Za-z0-9_.@/-]+\.[A-Za-z0-9]{1,16})(?::\d+)?/gi;
-
-  const addPath = (rawPath: string | null) => {
-    if (!rawPath) {
-      return;
-    }
-    const normalized = normalizeMentionedProjectFilePath(
-      rawPath,
+  for (const path of visibleTranscriptFilePaths(session, projectId)) {
+    const normalized = normalizePublicShareProjectFilePath(
+      path,
       projectRoot,
       dataDir,
     );
-    if (normalized) {
-      files.add(normalized);
-    }
-  };
-
-  for (const value of collectStringValues(session)) {
-    const decoded = decodeURIComponentSafe(value);
-    const textVariants =
-      decoded && decoded !== value ? [value, decoded] : [value];
-    for (const text of textVariants) {
-      if (looksLikeAbsoluteOrHomePath(text)) {
-        addPath(text);
-      }
-      for (const match of text.matchAll(rootPattern)) {
-        addPath(match[0] ?? null);
-      }
-      for (const match of text
-        .replaceAll("&amp;", "&")
-        .matchAll(localApiPattern)) {
-        try {
-          const url = new URL(match[0] ?? "", "http://share.local");
-          addPath(url.searchParams.get("path"));
-        } catch {
-          // Ignore malformed URL-looking substrings.
-        }
-      }
-      for (const match of text
-        .replaceAll("&amp;", "&")
-        .matchAll(projectFilePattern)) {
-        const rawProjectId = match[1];
-        const matchedProjectId = rawProjectId
-          ? decodeURIComponentSafe(rawProjectId)
-          : null;
-        if (matchedProjectId !== projectId) {
-          continue;
-        }
-        try {
-          const url = new URL(match[0] ?? "", "http://share.local");
-          addPath(url.searchParams.get("path"));
-        } catch {
-          // Ignore malformed URL-looking substrings.
-        }
-      }
-      for (const match of text.matchAll(relativePathPattern)) {
-        addPath(match[1] ?? null);
-      }
-    }
+    if (normalized) files.add(normalized);
   }
-
   return files;
 }
 
@@ -414,30 +320,64 @@ async function readPublicShareRenderSource(
   }
 }
 
-async function publicShareSessionMentionsRenderAsset(
+/** The rows whose text could link one of these names, however escaped. */
+function rowsThatCouldLink(
+  session: AppSession,
+  names: readonly string[],
+): AppSession["messages"] {
+  // Escapes only break a name at punctuation, or show as a percent sign.
+  const needles = names.map((name) =>
+    name
+      .match(/[\p{L}\p{N}]+/gu)
+      ?.reduce((longest, run) => (run.length > longest.length ? run : longest)),
+  );
+  return session.messages.filter((message) => {
+    const text = JSON.stringify(message);
+    return (
+      text.includes("%") ||
+      needles.some((needle) => needle === undefined || text.includes(needle))
+    );
+  });
+}
+
+/**
+ * Whether a live share's current transcript shows the file, or shows a document
+ * that embeds it. Only rows that could link it are rendered.
+ */
+async function liveTranscriptShowsFile(
   session: AppSession,
   relativePath: string,
   projectRoot: string,
   projectId: UrlProjectId,
   dataDir?: string,
 ): Promise<boolean> {
+  const visibleFiles = async (names: readonly string[]) => {
+    const messages = rowsThatCouldLink(session, names);
+    await augmentPublicShareMessages(messages as Message[], projectId);
+    return collectPublicShareVisibleProjectFiles(
+      { ...session, messages },
+      projectRoot,
+      projectId,
+      dataDir,
+    );
+  };
+
+  if ((await visibleFiles([posix.basename(relativePath)])).has(relativePath)) {
+    return true;
+  }
   if (
     !hasPublicShareExtension(relativePath, PUBLIC_SHARE_MEDIA_ASSET_EXTENSIONS)
   ) {
     return false;
   }
 
-  const sourcePaths = Array.from(
-    collectPublicShareMentionedProjectFiles(
-      session,
-      projectRoot,
-      projectId,
-      dataDir,
-    ),
-  ).filter((sourcePath) =>
+  const sourcePaths = [
+    ...(await visibleFiles(
+      [...PUBLIC_SHARE_RENDER_SOURCE_EXTENSIONS].map((ext) => ext.slice(1)),
+    )),
+  ].filter((sourcePath) =>
     hasPublicShareExtension(sourcePath, PUBLIC_SHARE_RENDER_SOURCE_EXTENSIONS),
   );
-
   for (const sourcePath of sourcePaths.slice(0, 50)) {
     try {
       const content = await readPublicShareRenderSource(
@@ -457,9 +397,10 @@ async function publicShareSessionMentionsRenderAsset(
           return true;
         }
       }
-    } catch {}
+    } catch {
+      // An unreadable document embeds nothing; the others still count.
+    }
   }
-
   return false;
 }
 
@@ -544,7 +485,7 @@ export function buildDirectPublicSharePresentation(
   return {
     version: 1,
     authorizedPaths: [
-      ...collectPublicShareMentionedProjectFiles(
+      ...collectPublicShareVisibleProjectFiles(
         session,
         projectRoot,
         projectId,
@@ -594,10 +535,6 @@ export async function extendPublicSharePresentationFromProjectRoot(
     version: 1,
     authorizedPaths: [...authorizedPaths].sort(),
   };
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function publicShareFileRawUrl(
@@ -653,21 +590,12 @@ async function sessionShareAuthorizes(
   }
   const shareResponse = await loadLivePublicShareResponse(deps, record);
   if (!shareResponse) return false;
-  const directPresentation = buildDirectPublicSharePresentation(
+  return await liveTranscriptShowsFile(
     shareResponse.session,
+    relativePath,
     projectRoot,
     record.source.projectId,
     deps.dataDir,
-  );
-  return (
-    directPresentation.authorizedPaths.includes(relativePath) ||
-    (await publicShareSessionMentionsRenderAsset(
-      shareResponse.session,
-      relativePath,
-      projectRoot,
-      record.source.projectId,
-      deps.dataDir,
-    ))
   );
 }
 
@@ -869,13 +797,4 @@ function restateStandInProjectLinks(html: string, folder: string): string {
       );
     },
   );
-}
-
-function unescapeHtmlAttribute(value: string): string {
-  return value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#039;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
 }

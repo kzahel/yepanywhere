@@ -15,6 +15,7 @@ import {
   type UrlProjectId,
   type YepMessage,
   toUrlProjectId,
+  wrapProjectBossNote,
 } from "@yep-anywhere/shared";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -556,9 +557,19 @@ describe("public share public routes", () => {
     expect(compressed.length).toBeGreaterThan(1);
     expect(expectedOffset).toBe(metadata.sessionChunks.compressedBytes);
     const joined = Buffer.concat(compressed.map((bytes) => Buffer.from(bytes)));
+    const [source] = snapshot.messages as AppUserMessage[];
     expect(JSON.parse(gunzipSync(joined).toString("utf-8"))).toEqual({
       ...snapshot,
       ownership: { owner: "none" },
+      messages: [
+        {
+          type: "user",
+          uuid: source!.uuid,
+          parentUuid: null,
+          timestamp: source!.timestamp,
+          message: source!.message,
+        },
+      ],
     });
     expect(materialize).not.toHaveBeenCalled();
   });
@@ -953,7 +964,7 @@ describe("public share public routes", () => {
     expect(response.status).toBe(404);
   });
 
-  it("serves mentioned files and recursively freezes their linked assets", async () => {
+  it("serves linked files and recursively freezes their linked assets", async () => {
     const projectRoot = path.join(testDir, "project");
     const publicProjectId = toUrlProjectId(projectRoot);
     const linkedPath = path.join(projectRoot, "ui-report", "README.md");
@@ -986,11 +997,7 @@ describe("public share public routes", () => {
     await fs.writeFile(path.join(reportDir, "plot.png"), "original");
     const snapshot = makeSession({
       projectId: publicProjectId,
-      messages: [
-        makeAssistantMessage(
-          `See /api/local-file?path=${encodeURIComponent(linkedPath)}&render=1`,
-        ),
-      ],
+      messages: [makeAssistantMessage("See `ui-report/README.md`.")],
     });
     const capture = await captureCompletePublicShare(
       {
@@ -1193,9 +1200,13 @@ describe("public share public routes", () => {
   it("matches live share file authorization by exact relative path", async () => {
     const projectRoot = path.join(testDir, "project");
     const publicProjectId = toUrlProjectId(projectRoot);
+    await fs.writeFile(path.join(projectRoot, "config.env"), "public");
+    await fs.writeFile(path.join(projectRoot, "secret.env"), "private");
     const session = makeSession({
       projectId: publicProjectId,
-      messages: [makeAssistantMessage("See config.env")],
+      messages: [
+        makeAssistantMessage("See `config.env`, [not this](secret.env)"),
+      ],
     });
     const { secret } = await service.createShare({
       mode: "live",
@@ -1225,9 +1236,11 @@ describe("public share public routes", () => {
     });
 
     const substring = await app.request(`/${secret}/files?path=.env`);
+    const mentioned = await app.request(`/${secret}/files?path=secret.env`);
     const exact = await app.request(`/${secret}/files?path=config.env`);
 
     expect(substring.status).toBe(404);
+    expect(mentioned.status).toBe(404);
     expect(exact.status).toBe(200);
     expect(fetchProjectFile).toHaveBeenCalledOnce();
     expect(fetchProjectFile).toHaveBeenCalledWith(
@@ -1237,7 +1250,7 @@ describe("public share public routes", () => {
     );
   });
 
-  it("authorizes mentioned app-data attachments on live shares", async () => {
+  it("authorizes attached app-data files on live shares", async () => {
     const projectRoot = path.join(testDir, "project");
     const dataDir = path.join(testDir, "data");
     const publicProjectId = toUrlProjectId(projectRoot);
@@ -1253,7 +1266,11 @@ describe("public share public routes", () => {
     await fs.writeFile(attachmentPath, "png-bytes");
     const session = makeSession({
       projectId: publicProjectId,
-      messages: [makeAssistantMessage(`Read ${attachmentPath}`)],
+      messages: [
+        makeUserMessage(
+          `Look\n\nUser uploaded files:\n- [photo.png](<${attachmentPath}>) (9 B, image/png)`,
+        ),
+      ],
     });
     const { secret } = await service.createShare({
       mode: "live",
@@ -1318,6 +1335,47 @@ describe("public share public routes", () => {
 
     expect(response.status).toBe(404);
     expect(fetchProjectFile).not.toHaveBeenCalled();
+  });
+
+  it("serves live render assets only of documents the transcript links", async () => {
+    const projectRoot = path.join(testDir, "project");
+    await fs.mkdir(path.join(projectRoot, "docs"));
+    await fs.writeFile(
+      path.join(projectRoot, "docs", "shown.md"),
+      "![a](shown.png)",
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "docs", "noted.md"),
+      "![b](noted.png)",
+    );
+    const { secret } = await service.createShare({
+      mode: "live",
+      source: { projectId, sessionId: "session-1" },
+    });
+    const app = createPublicSharePublicRoutes({
+      publicShareService: service,
+      loadSession: async () =>
+        makeSession({
+          messages: [
+            makeUserMessage(
+              wrapProjectBossNote("Read docs/noted.md first.", "Go on"),
+            ),
+            makeAssistantMessage("Wrote `docs/shown.md`."),
+          ],
+        }),
+      getPublicSharesEnabled: () => true,
+      fetchProjectFile: async () => new Response("bytes"),
+    });
+    const status = async (file: string) =>
+      (await app.request(`/${secret}/files/raw?path=docs%2F${file}`)).status;
+
+    const shown = await (await app.request(`/${secret}`)).text();
+    expect(shown).toContain("Go on");
+    expect(shown).not.toContain("noted.md");
+    expect(await status("shown.md")).toBe(200);
+    expect(await status("shown.png")).toBe(200);
+    expect(await status("noted.md")).toBe(404);
+    expect(await status("noted.png")).toBe(404);
   });
 
   it("keeps viewer-frozen file authorization at the captured manifest", async () => {

@@ -5,7 +5,6 @@ import {
   PUBLIC_SHARE_SESSION_DECOMPRESSED_MAX_BYTES,
   PUBLIC_SHARE_TITLE_MAX_LENGTH,
   isPublicShareSessionTransferSizeWithinLimits,
-  type AppMessage,
   type AppSession,
   type FreezePublicSessionLiveSharesResponse,
   type PublicFileShareManagementItem,
@@ -29,6 +28,7 @@ import {
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { createLruSet, refreshLruSet } from "../lib/lruCollections.js";
+import { projectPublicShareSession } from "./public-share-projection.js";
 import {
   type PublicShareLiveTransfer,
   PublicShareLiveTransfers,
@@ -193,41 +193,6 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return timingSafeEqual(aBuffer, bBuffer);
 }
 
-/** A share renders no links from this local directory, so do not disclose it. */
-function withoutFileLinkBase(message: AppMessage): AppMessage {
-  if (message.codexFileLinkBase === undefined) return message;
-  const { codexFileLinkBase: _codexFileLinkBase, ...rest } = message;
-  return rest as AppMessage;
-}
-
-function sanitizeSessionForPublicShare(session: AppSession): AppSession {
-  const {
-    pendingInputType: _pendingInputType,
-    activity: _activity,
-    lastSeenAt: _lastSeenAt,
-    hasUnread: _hasUnread,
-    heartbeatTurnsEnabled: _heartbeatTurnsEnabled,
-    heartbeatTurnsAfterMinutes: _heartbeatTurnsAfterMinutes,
-    heartbeatTurnText: _heartbeatTurnText,
-    heartbeatForceAfterMinutes: _heartbeatForceAfterMinutes,
-    transcriptDisplayObjects: _transcriptDisplayObjects,
-    ...rest
-  } = session as AppSession & {
-    heartbeatTurnsEnabled?: unknown;
-    heartbeatTurnsAfterMinutes?: unknown;
-    heartbeatTurnText?: unknown;
-    heartbeatForceAfterMinutes?: unknown;
-  };
-
-  return {
-    ...rest,
-    ownership: { owner: "none" },
-    messages: Array.isArray(session.messages)
-      ? session.messages.map(withoutFileLinkBase)
-      : [],
-  };
-}
-
 function freezeSessionProjection(session: AppSession): AppSession {
   const pending: object[] = [session];
   const seen = new WeakSet<object>();
@@ -253,7 +218,7 @@ function prepareCompleteSessionProjection(session: AppSession): AppSession {
       "incomplete-history",
     );
   }
-  return freezeSessionProjection(sanitizeSessionForPublicShare(session));
+  return freezeSessionProjection(projectPublicShareSession(session));
 }
 
 function toPublicResponse(
@@ -957,7 +922,7 @@ export class PublicShareService {
     record: PublicShareRecord,
     session: AppSession,
   ): PublicSessionShareResponse {
-    const sanitizedSession = sanitizeSessionForPublicShare(session);
+    const sanitizedSession = projectPublicShareSession(session);
     return {
       share: {
         mode: record.mode,
