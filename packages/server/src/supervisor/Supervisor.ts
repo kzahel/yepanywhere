@@ -2955,7 +2955,10 @@ export class Supervisor {
                   ? "permission-mode"
                   : "launched-before";
               // The launch fixed what this session's credential allows.
-              return access.management && agentApi.agentApi?.management
+              // This server's settings say it only where it launched the
+              // session, or an older server's worker does not know.
+              return access.management &&
+                (result.agentApiManagement ?? agentApi.agentApi?.management)
                 ? "commands"
                 : "read-only";
             },

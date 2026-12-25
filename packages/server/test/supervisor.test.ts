@@ -400,6 +400,7 @@ describe("Supervisor", () => {
         providers: async () => [],
       });
       let management = false;
+      let credential: boolean | undefined;
       const reached: string[] = [];
       const provider = testProvider(async () => {
         const native = createControllableIterator();
@@ -414,6 +415,7 @@ describe("Supervisor", () => {
           abort: () => native.finish(),
           initializedSessionId: "reach-session",
           revokeAgentApiAccess: vi.fn(),
+          agentApiManagement: credential,
         };
       });
       const instance = new Supervisor({
@@ -443,6 +445,16 @@ describe("Supervisor", () => {
         await instance.abortProcess(process.id);
       }
       expect(reached).toEqual(["read-only", "commands"]);
+
+      // A session kept over a server restart has the credential it started with.
+      credential = false;
+      const kept = await instance.reactivateSession(
+        "/tmp/test",
+        "reach-session",
+      );
+      kept.queueMessage({ text: "hello" });
+      await instance.abortProcess(kept.id);
+      expect(reached.at(-1)).toBe("read-only");
       await instance.stopBackgroundTasks();
     });
 

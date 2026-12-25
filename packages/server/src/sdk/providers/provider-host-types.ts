@@ -36,6 +36,8 @@ interface WorkerCapabilities {
   consumerIdle?: boolean;
   steerConsumptionReported?: boolean;
   agentApi?: boolean;
+  /** Absent from a worker that an older server started. */
+  agentApiManagement?: boolean;
   peerAgentApi?: boolean;
   publishAgentSelfSelection?: boolean;
   publishAgentSessionViews?: boolean;

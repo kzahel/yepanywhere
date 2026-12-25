@@ -362,6 +362,7 @@ export class ProviderSessionOwner {
       providerRetention: this.providerRetention,
       capabilities: {
         agentApi: Boolean(session.revokeAgentApiAccess),
+        agentApiManagement: session.agentApiManagement === true,
         peerAgentApi: Boolean(session.revokePeerAgentApiAccess),
         publishAgentSelfSelection: Boolean(session.publishAgentSelfSelection),
         publishAgentSessionViews: Boolean(session.publishAgentSessionViews),

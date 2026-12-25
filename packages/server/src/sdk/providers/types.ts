@@ -501,6 +501,8 @@ export interface StartSessionOptions {
  */
 export interface AgentSession {
   revokeAgentApiAccess?: () => void | Promise<void>;
+  /** Whether the launch's own API credential allows commands. */
+  agentApiManagement?: boolean;
   revokePeerAgentApiAccess?: (grantId?: string) => void | Promise<void>;
   setAgentApiControllerAttached?: (attached: boolean) => void;
   hydrateInstructionReadHistory?: (

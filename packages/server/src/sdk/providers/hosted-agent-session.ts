@@ -769,7 +769,10 @@ export class HostedAgentSession {
           }
         : {}),
       ...(capabilities.agentApi
-        ? { revokeAgentApiAccess: () => this.rpc<void>("revokeAgentApiAccess") }
+        ? {
+            revokeAgentApiAccess: () => this.rpc<void>("revokeAgentApiAccess"),
+            agentApiManagement: capabilities.agentApiManagement,
+          }
         : {}),
       publishAgentctlSessionId: async (sessionId, browserDebugEnvironment) => {
         const binding = boundRuntimeIdentity(this.options);

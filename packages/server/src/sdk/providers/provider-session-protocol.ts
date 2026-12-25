@@ -36,6 +36,8 @@ export interface ProviderSessionReadyMetadata {
   providerRetention: ProviderRetentionSnapshot;
   capabilities: {
     agentApi?: boolean;
+    /** Absent from a worker that an older server started. */
+    agentApiManagement?: boolean;
     peerAgentApi?: boolean;
     publishAgentSelfSelection?: boolean;
     publishAgentSessionViews?: boolean;
