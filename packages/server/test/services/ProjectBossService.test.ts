@@ -923,6 +923,52 @@ it("sends nothing for or to an archived session, one marked done, or once stoppe
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("keeps the ending before a turn that goes on, and nothing read or let go", async () => {
+  await bossOfTwo();
+  turn("a");
+  await quiet(10_000);
+  activity("a", "in-turn");
+  bosses.observe({
+    type: "process-terminated",
+    sessionId: "a",
+    projectId: project,
+    processId: "p",
+    provider: "claude",
+    reason: "out of memory",
+    timestamp: "",
+  });
+  activity("a", "in-turn");
+  const { note } = splitProjectBossNote(send("boss", "next"));
+  expect(note).toContain("ended a turn");
+  expect(note).not.toContain("out of memory");
+
+  turn("b");
+  const unread = prepare("boss", "next");
+  bosses.looked("boss", "b");
+  lose("boss", unread);
+  expect(send("boss", "next")).toBe("next");
+
+  // A stopping server lets go of a session that still works.
+  activity("b", "in-turn");
+  bosses.dispose();
+  activity("b", "idle");
+  expect(metadata.getMetadata("boss")?.projectBossPending?.reports).toBe(
+    undefined,
+  );
+});
+
+it("notices a message taken from the queue however much news comes in", async () => {
+  await bossOfTwo();
+  turn("a");
+  await quiet(30 * MINUTE);
+  expect(delivered).toHaveLength(1);
+  for (let i = 0; i < 30; i++) {
+    await quiet(MINUTE / 2);
+    turn("b");
+  }
+  expect(delivered).toHaveLength(2);
+});
+
 it("sends a lost removal again after the same rest", async () => {
   await bossOfTwo();
   await bosses.end("a");

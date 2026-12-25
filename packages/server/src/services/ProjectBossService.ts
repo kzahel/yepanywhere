@@ -49,8 +49,6 @@ const MAX_LISTED_PROMPT = 240;
 export const JOINED_QUIET_MS = 20_000;
 /** A turn that starts this soon after another carries on the same work. */
 const TURN_GAP_MS = 5_000;
-/** At rest this long, a boss has no message of the user's still to read. */
-const REST_MS = 1_000;
 /** Lets a restarted server find the sessions that kept running. */
 const RESUME_NEWS_MS = 30_000;
 
@@ -101,6 +99,8 @@ interface HeldNews {
   /** Digest of the API instructions in it. */
   api?: string;
   asks: PendingAsk[];
+  /** It brings additions that were to be told soon. */
+  joinedDue?: number;
 }
 
 export class ProjectBossError extends Error {
@@ -149,6 +149,9 @@ export class ProjectBossService {
         Date.now() - TURN_GAP_MS,
       ),
   });
+  /** The report that a session's latest one replaced. */
+  private readonly replaced = new Map<string, ProjectBossReport>();
+  private disposed = false;
   private newsResumed = false;
   private resuming?: NodeJS.Timeout;
   private lastRead = 0;
@@ -574,6 +577,8 @@ export class ProjectBossService {
 
   /** Every event of this server's sessions; only those under a boss count. */
   observe(event: BusEvent): void {
+    // Sessions a stopping server lets go of look as if they had ended.
+    if (this.disposed) return;
     this.turns.observe(event);
     switch (event.type) {
       case "process-terminated":
@@ -583,7 +588,7 @@ export class ProjectBossService {
         break;
       case "process-state-changed":
         if (event.activity === "idle" && this.leads(event.sessionId))
-          this.wakes.schedule(event.sessionId, REST_MS);
+          this.wakes.rested(event.sessionId);
         break;
       case "session-metadata-changed":
         // Archiving takes a boss, or a session with news, out of this.
@@ -604,8 +609,10 @@ export class ProjectBossService {
     // A start still owed lists the sessions as they are when it is sent.
     if (pending.start === "first") return;
     const at = Date.now();
-    const since =
-      reports?.find((report) => report.sessionId === sessionId)?.since ?? at;
+    const earlier = reports?.find((report) => report.sessionId === sessionId);
+    if (earlier) this.replaced.set(sessionId, earlier);
+    else this.replaced.delete(sessionId);
+    const since = earlier?.since ?? at;
     void this.writePending(bossId, {
       ...pending,
       reports: [
@@ -624,16 +631,34 @@ export class ProjectBossService {
   ): void {
     if (!bossId) return;
     // Without a holder, what is marked sent was lost with an earlier server.
-    const { reports, ...pending } = this.held.has(bossId)
+    const { sent, reports, ...pending }: ProjectBossPending = this.held.has(
+      bossId,
+    )
       ? this.pending(bossId)
       : this.unsent(bossId);
-    const report = reports?.find((entry) => entry.sessionId === sessionId);
+    const report = [...(reports ?? []), ...(sent?.reports ?? [])].find(
+      (entry) => entry.sessionId === sessionId,
+    );
     if (!report || report.at < after) return;
     // An earlier ending in the same report is still news.
-    const kept =
-      after && report.since < after ? [{ ...report, at: report.since }] : [];
+    const { sessionId: id, since } = report;
+    const kept: ProjectBossReport[] =
+      after && since < after
+        ? [
+            this.replaced.get(sessionId) ?? {
+              sessionId: id,
+              since,
+              at: since,
+              outcome: "ended",
+            },
+          ]
+        : [];
     void this.writePending(bossId, {
       ...pending,
+      sent: sent && {
+        ...sent,
+        reports: withoutReport(sent.reports, sessionId),
+      },
       reports: [...withoutReport(reports, sessionId), ...kept],
     });
     this.wakes.schedule(bossId);
@@ -662,6 +687,7 @@ export class ProjectBossService {
 
   /** The server stops; what is owed is stored. */
   dispose(): void {
+    this.disposed = true;
     clearTimeout(this.resuming);
     this.wakes.close();
   }
@@ -764,6 +790,8 @@ export class ProjectBossService {
     const { sent: _read, ...owed } = this.pending(sessionId);
     if (!read) {
       void this.writePending(sessionId, this.unsent(sessionId));
+      if (held.joinedDue !== undefined && !this.joinedDue.has(sessionId))
+        this.joinedDue.set(sessionId, held.joinedDue);
       if (this.leads(sessionId)) this.wakes.lost(sessionId);
       return;
     }
@@ -861,7 +889,11 @@ export class ProjectBossService {
       id: randomUUID(),
       block: wrapProjectBossNote(note, ""),
     };
-    this.held.set(sessionId, { id: heldNote.id, ...told });
+    this.held.set(sessionId, {
+      id: heldNote.id,
+      joinedDue: this.joinedDue.get(sessionId),
+      ...told,
+    });
     this.joinedDue.delete(sessionId);
     // Any other message of YA's own is not needed, as this one tells it all.
     // The queue that one may wait in is being read now.

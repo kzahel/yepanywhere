@@ -103,7 +103,10 @@ export class SessionTurns {
       this.outcomes.delete(sessionId);
       this.deps.turnStarted(sessionId);
     }
-    if (!waiting) return this.settled(sessionId);
+    if (!waiting) {
+      this.settled(sessionId);
+      return;
+    }
     const request = this.deps.pendingRequest(sessionId);
     const known = this.asks.get(sessionId);
     if (known && known.requestId === request?.id) return;

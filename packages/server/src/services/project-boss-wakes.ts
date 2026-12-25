@@ -6,6 +6,8 @@ export const WAKE_RETRY_MS = 10 * 60_000;
 /** Lets what happens together go in one message, also when told at once. */
 const SETTLE_MS = 5_000;
 const MINUTE_MS = 60_000;
+/** At rest this long, a boss has no message of the user's still to read. */
+const REST_MS = 1_000;
 /** How often to look at a boss that works, or at a message not yet read. */
 const RECHECK_MS = 60_000;
 
@@ -40,10 +42,10 @@ interface BossWakesDeps {
  */
 export class BossWakes {
   private readonly timers = new Map<string, NodeJS.Timeout>();
-  /** The message on its way, and whether the session has accepted it. */
+  /** The message on its way, and from when to look whether it is lost. */
   private readonly posted = new Map<
     string,
-    { tempId: string; accepted: boolean }
+    { tempId: string; lookAt?: number }
   >();
   private readonly notBefore = new Map<string, number>();
   private closed = false;
@@ -51,7 +53,7 @@ export class BossWakes {
   constructor(private readonly deps: BossWakesDeps) {}
 
   /** After any change in what a boss is owed or how long it may wait. */
-  schedule(bossId: string, atLeast = 0): void {
+  schedule(bossId: string): void {
     this.stopTimer(bossId);
     if (this.closed) return;
     const due = this.deps.dueAt(bossId);
@@ -59,15 +61,17 @@ export class BossWakes {
     if (due === undefined) return;
     const posted = this.posted.get(bossId);
     if (posted) {
-      if (posted.accepted) this.watch(bossId, posted.tempId);
+      this.watch(bossId);
       return;
     }
     const at = Math.max(due, this.notBefore.get(bossId) ?? 0);
-    this.after(
-      bossId,
-      Math.max(atLeast, at - Date.now()),
-      () => void this.wake(bossId),
-    );
+    this.after(bossId, at - Date.now(), () => void this.wake(bossId));
+  }
+
+  /** Its turn ended; what the user has queued for it goes first. */
+  rested(bossId: string): void {
+    this.waitAtLeast(bossId, REST_MS);
+    this.schedule(bossId);
   }
 
   /** A timer can fire a little before the clock says so. */
@@ -76,29 +80,33 @@ export class BossWakes {
   }
 
   private async wake(bossId: string): Promise<void> {
-    if (!this.isDue(bossId)) return;
+    if (!this.isDue(bossId)) return this.schedule(bossId);
     // The end of its turn also asks again.
     if (this.deps.busy(bossId))
       return this.after(bossId, RECHECK_MS, () => this.schedule(bossId));
     const tempId = `project-boss-${randomUUID()}`;
-    const posted = { tempId, accepted: false };
+    const posted: { tempId: string; lookAt?: number } = { tempId };
     this.posted.set(bossId, posted);
-    posted.accepted = await this.deps.post(
+    const accepted = await this.deps.post(
       bossId,
       tempId,
       () => this.posted.get(bossId) === posted && this.isDue(bossId),
     );
     if (this.posted.get(bossId) !== posted) return;
-    if (posted.accepted) this.watch(bossId, tempId);
-    else this.lost(bossId);
+    if (!accepted) return this.lost(bossId);
+    posted.lookAt = Date.now() + RECHECK_MS;
+    this.watch(bossId);
   }
 
   /** Nothing reports a message the user takes out of YA's queue. */
-  private watch(bossId: string, tempId: string): void {
-    this.after(bossId, RECHECK_MS, () => {
-      if (this.posted.get(bossId)?.tempId !== tempId) return;
-      if (this.deps.queued(bossId, tempId)) this.watch(bossId, tempId);
-      else this.lost(bossId);
+  private watch(bossId: string): void {
+    const posted = this.posted.get(bossId);
+    if (posted?.lookAt === undefined) return;
+    this.after(bossId, posted.lookAt - Date.now(), () => {
+      if (this.posted.get(bossId) !== posted) return;
+      if (!this.deps.queued(bossId, posted.tempId)) return this.lost(bossId);
+      posted.lookAt = Date.now() + RECHECK_MS;
+      this.watch(bossId);
     });
   }
 
@@ -113,8 +121,13 @@ export class BossWakes {
   /** The message will not be read; what it was for waits a while longer. */
   lost(bossId: string): void {
     this.posted.delete(bossId);
-    this.notBefore.set(bossId, Date.now() + WAKE_RETRY_MS);
+    this.waitAtLeast(bossId, WAKE_RETRY_MS);
     this.schedule(bossId);
+  }
+
+  private waitAtLeast(bossId: string, ms: number): void {
+    const until = Math.max(this.notBefore.get(bossId) ?? 0, Date.now() + ms);
+    this.notBefore.set(bossId, until);
   }
 
   /** The boss's process ended, and a message in its queue with it. */
@@ -146,10 +159,13 @@ export class BossWakes {
 
   private after(bossId: string, ms: number, run: () => void): void {
     this.stopTimer(bossId);
-    const timer = setTimeout(() => {
-      this.timers.delete(bossId);
-      run();
-    }, ms);
+    const timer = setTimeout(
+      () => {
+        this.timers.delete(bossId);
+        run();
+      },
+      Math.max(0, ms),
+    );
     timer.unref();
     this.timers.set(bossId, timer);
   }

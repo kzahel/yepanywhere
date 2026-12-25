@@ -139,7 +139,8 @@ export function createProjectBossService(
     if (live && !live.isTerminated) {
       live.noteInputIntent();
       const queued = await deferSessionInput(live, message, {
-        beforeDefer: wanted,
+        beforeDefer: () =>
+          wanted() && (!message.automaticSource || live.state.type === "idle"),
       });
       return queued.success
         ? { accepted: true }
@@ -151,9 +152,14 @@ export function createProjectBossService(
     if (!wanted()) return refused("No longer wanted");
     const resumed = await deps
       .supervisor()
-      // Queued, it would take the place of what the user sends meanwhile.
       .resumeSession(sessionId, path, message, undefined, undefined, {
+        // Queued, it would take the place of what the user sends meanwhile.
         neverQueue: true,
+        // Asked again as the process starts, and refused where one runs by
+        // then: whoever started it has a message of their own.
+        authorizeResume() {
+          if (!wanted()) throw new Error("No longer wanted");
+        },
       });
     return "error" in resumed
       ? refused("Session queue is full")

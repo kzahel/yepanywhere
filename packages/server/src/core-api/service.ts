@@ -225,7 +225,9 @@ export class CoreApi {
         SESSION_READS.has(operation) &&
         caller.kind === "superuser" &&
         input.launch?.id &&
-        input.sessionId
+        input.sessionId &&
+        // A follow that saw no change returns nothing of the session.
+        (result as { changed?: boolean } | null)?.changed !== false
       )
         this.sources.sessionRead?.(input.launch.id, input.sessionId);
       return messageCommand
@@ -721,6 +723,7 @@ export class CoreApi {
           ...input,
           query: undefined,
           http: undefined,
+          launch: undefined,
         }),
       );
     return followSession(

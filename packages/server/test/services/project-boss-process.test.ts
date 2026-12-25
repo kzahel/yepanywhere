@@ -10,7 +10,6 @@ import type { SessionMetadataService } from "../../src/metadata/SessionMetadataS
 import type { SDKMessage, UserMessage } from "../../src/sdk/types.js";
 import type { ProjectBossService } from "../../src/services/ProjectBossService.js";
 import { createProjectBossService } from "../../src/services/project-boss-runtime.js";
-import { queueProcessMessage } from "../../src/supervisor/queue-process-message.js";
 import {
   createControllableIterator,
   MessageQueue,
@@ -34,7 +33,8 @@ let provider: ReturnType<typeof createControllableIterator>;
 let steered: UserMessage[];
 /** Whether the server has the boss's process, and what a resume does. */
 let running: boolean;
-let resume: (message: UserMessage) => Promise<unknown>;
+let resume: (message: UserMessage, authorize: () => void) => Promise<unknown>;
+let enabled: boolean;
 let humanTurns: number;
 
 beforeEach(async () => {
@@ -44,6 +44,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   steered = [];
   running = true;
+  enabled = true;
   humanTurns = 0;
   provider = createControllableIterator();
   queue = new MessageQueue();
@@ -64,15 +65,21 @@ beforeEach(async () => {
   bosses = createProjectBossService({
     metadata,
     settings: {
-      getSetting: () => ({ enabled: true }),
+      getSetting: () => ({ enabled }),
       onSettingsChanged: () => {},
     } as never,
     supervisor: () =>
       ({
         getProcessForSession: (id: string) =>
           running && id === "boss" ? boss : undefined,
-        resumeSession: (_id: string, _path: string, message: UserMessage) =>
-          resume(message),
+        resumeSession: (
+          _id: string,
+          _path: string,
+          message: UserMessage,
+          _mode: undefined,
+          _model: undefined,
+          options: { authorizeResume(): void },
+        ) => resume(message, options.authorizeResume),
       }) as never,
     core: () =>
       ({
@@ -170,32 +177,58 @@ it("sends its own message to a boss at rest, which is no word from the user", as
   expect(steered).toEqual([]);
 });
 
-it("stays out of a turn the user started while it was resuming the boss", async () => {
+it("stays out of a turn that starts while it is let in", async () => {
+  await bossEndsTurn();
+  workerEndsTurn();
+  const prime = boss.primeSupportedCommandsForMessage.bind(boss);
+  vi.spyOn(boss, "primeSupportedCommandsForMessage").mockImplementationOnce(
+    async (message) => {
+      queueMicrotask(() =>
+        boss.queueMessage({
+          text: "exact",
+          metadata: { apiSubmissionId: "receipt" },
+        }),
+      );
+      return prime(message);
+    },
+  );
+  await quiet(30 * MINUTE);
+  expect(boss.state.type).toBe("in-turn");
+  expect(boss.getDeferredQueueSummary()).toEqual([]);
+  expect(steered).toEqual([]);
+});
+
+it("resumes a stopped boss only while its news is still wanted", async () => {
   await bossEndsTurn();
   running = false;
-  let release!: () => void;
-  const held = new Promise<void>((done) => {
-    release = done;
-  });
-  const results: unknown[] = [];
-  resume = async (message) => {
-    await held;
-    const result = await queueProcessMessage(boss, message, metadata);
-    results.push(result);
-    if (!result.success) throw new Error(result.error);
-    return boss;
+  const asked: Array<() => void> = [];
+  resume = async (_message, authorize) => {
+    asked.push(authorize);
+    return new Promise(() => {});
   };
   workerEndsTurn();
   await quiet(30 * MINUTE);
-  running = true;
-  boss.queueMessage({ text: "go on" });
-  expect(await read()).toContain("ended a turn");
-  release();
-  await quiet(0);
-  expect(results).toEqual([
-    { success: false, error: "The session is working" },
-  ]);
-  expect(steered).toEqual([]);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).not.toThrow();
+  enabled = false;
+  expect(asked[0]).toThrow("No longer wanted");
+});
+
+it("tells of additions again when their note is lost unread", async () => {
+  await bossEndsTurn();
+  const sent: string[] = [];
+  boss.subscribe((event) => {
+    if (event.type === "message" && event.message.tempId)
+      sent.push(event.message.tempId);
+  });
+  await bosses.addMember("another", project);
+  await quiet(20_000);
+  expect(sent).toHaveLength(1);
+  expect(boss.cancelUnconfirmedSteerMessage(sent[0]!)).toBe(true);
+  await bossEndsTurn();
+  await quiet(10 * MINUTE);
+  expect(sent).toHaveLength(2);
+  expect(await read()).toContain("session another");
 });
 
 it("counts a read of a session only when the boss gets an answer", async () => {
@@ -225,7 +258,7 @@ it("counts a read of a session only when the boss gets an answer", async () => {
   const follow = () =>
     core.read("followConversation", SUPERUSER, {
       sessionId: "worker",
-      launch: { id: "boss", launchId: "launch", management: false },
+      launch: { id: "boss", launchId: "launch", management: true },
     });
   const owed = () => metadata.getMetadata("boss")?.projectBossPending?.reports;
   workerEndsTurn();
@@ -233,5 +266,19 @@ it("counts a read of a session only when the boss gets an answer", async () => {
   expect(owed()).toHaveLength(1);
   fail = false;
   await follow();
+  expect(owed()).toBeUndefined();
+
+  // Nor does one that says only that nothing changed.
+  const state = (after?: string) =>
+    core.read("followSession", SUPERUSER, {
+      sessionId: "worker",
+      query: { waitMs: "0", ...(after && { after }) },
+      launch: { id: "boss", launchId: "launch", management: true },
+    }) as Promise<{ cursor: string; changed: boolean }>;
+  const { cursor } = await state();
+  workerEndsTurn();
+  expect(await state(cursor)).toMatchObject({ changed: false });
+  expect(owed()).toHaveLength(1);
+  await state();
   expect(owed()).toBeUndefined();
 });
