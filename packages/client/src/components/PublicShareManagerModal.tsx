@@ -22,6 +22,10 @@ import {
   PublicShareRevokeIcon,
 } from "./PublicShareInventory";
 import { Banner } from "./ui/Banner";
+import {
+  ShareDelegationOptions,
+  type ShareSelection,
+} from "./ShareDelegationOptions";
 import { Button, IconButton } from "./ui/Button";
 import { confirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
@@ -92,7 +96,16 @@ function formatShareBytes(bytes: number | undefined): string | null {
 
 export function PublicShareManagerModal(props: PublicShareManagerModalProps) {
   const sourceKey = useClientSummarySourceKey();
-  return <SourcePublicShareManagerModal key={sourceKey} {...props} />;
+  return (
+    <SourcePublicShareManagerModal
+      key={JSON.stringify([
+        sourceKey,
+        props.creationIdentity?.projectId,
+        props.creationIdentity?.sessionId,
+      ])}
+      {...props}
+    />
+  );
 }
 
 function SourcePublicShareManagerModal({
@@ -151,6 +164,24 @@ function SourcePublicShareManagerModal({
 
   const creationProjectId = creationIdentity?.projectId;
   const creationSessionId = creationIdentity?.sessionId;
+  const [selection, setSelection] = useState<ShareSelection>({});
+  const [supportsDelegation, setSupportsDelegation] = useState(false);
+  useEffect(() => {
+    if (!creationReady || !creationProjectId || !creationSessionId) return;
+    let cancelled = false;
+    void api
+      .getPublicSessionShareStatus(creationProjectId, creationSessionId)
+      .then((status) => {
+        if (!cancelled)
+          setSupportsDelegation(status.supportsDelegation === true);
+      })
+      .catch(() => {
+        if (!cancelled) setSupportsDelegation(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creationReady, creationProjectId, creationSessionId]);
   const makeFilter = useCallback(
     (
       nextScope: PublicShareManagementScope,
@@ -304,6 +335,7 @@ function SourcePublicShareManagerModal({
     const generation = beginExclusiveOperation(`create:${shareMode}`, true);
     if (generation === null) return;
     const sharePromise = api.createPublicSessionShare({
+      ...(supportsDelegation && selection),
       projectId: creationIdentity.projectId as UrlProjectId,
       sessionId: creationIdentity.sessionId,
       mode: shareMode,
@@ -847,6 +879,16 @@ function SourcePublicShareManagerModal({
         </aside>
 
         <div className={styles.managerMain}>
+          {creationControlsVisible &&
+            creationSessionId &&
+            supportsDelegation && (
+              <ShareDelegationOptions
+                sessionId={creationSessionId}
+                selection={selection}
+                onChange={setSelection}
+                disabled={mutationsDisabled}
+              />
+            )}
           {operationWorking === "create:frozen" && (
             <Banner tone="info" role="status" compact>
               {t("publicShareCreatingFrozen")}

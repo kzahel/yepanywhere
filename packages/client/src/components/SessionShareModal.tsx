@@ -16,6 +16,10 @@ import {
   type PublicShareCreationIdentity,
 } from "./PublicShareManagerModal";
 import { Banner } from "./ui/Banner";
+import {
+  ShareDelegationOptions,
+  type ShareSelection,
+} from "./ShareDelegationOptions";
 import { Button, IconButton } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Field, TextInput } from "./ui/Field";
@@ -65,6 +69,7 @@ export function LegacySessionShareModal({
   const [status, setStatus] =
     useState<PublicSessionShareSessionStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
+  const [selection, setSelection] = useState<ShareSelection>({});
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isWorking, setIsWorking] = useState<ShareWorkingState | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -115,6 +120,7 @@ export function LegacySessionShareModal({
     setError(null);
     setResult(null);
     const sharePromise = api.createPublicSessionShare({
+      ...(status?.supportsDelegation && selection),
       projectId: projectId as UrlProjectId,
       sessionId,
       mode,
@@ -138,6 +144,7 @@ export function LegacySessionShareModal({
         setResult(t("sessionShareManualCopy"));
       }
       setStatus((current) => ({
+        ...current,
         activeCount: (current?.activeCount ?? 0) + 1,
         frozenCount: (current?.frozenCount ?? 0) + (mode === "frozen" ? 1 : 0),
         liveCount: (current?.liveCount ?? 0) + (mode === "live" ? 1 : 0),
@@ -272,6 +279,18 @@ export function LegacySessionShareModal({
       description={t("sessionShareReadOnlyNote")}
       onClose={onClose}
     >
+      {canCreateShares && sessionId && status?.supportsDelegation && (
+        <ShareDelegationOptions
+          sessionId={sessionId}
+          selection={selection}
+          disabled={isWorking !== null}
+          onChange={(next) => {
+            setSelection(next);
+            setUrl(null);
+            setResult(null);
+          }}
+        />
+      )}
       {canCreateShares ? (
         <div className={styles.sessionShareActions} data-session-share-actions>
           <SelectableCard
@@ -524,6 +543,7 @@ export function SessionShareModal({
 
   return (
     <LegacySessionShareModal
+      key={JSON.stringify([props.projectId, props.sessionId])}
       {...props}
       onManage={managementAvailable ? () => setView("manage") : undefined}
     />

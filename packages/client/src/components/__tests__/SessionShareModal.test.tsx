@@ -19,6 +19,18 @@ import {
 import { SessionShareModal } from "../SessionShareModal";
 import inventoryStyles from "../PublicShareInventory.module.css";
 
+vi.mock("../../hooks/useProjectBosses", () => ({
+  useProjectBosses: () => ({
+    bosses: [{ projectId: "cHJvamVjdA", sessionId: "session-1" }],
+    members: ["Review", "Deploy"].map((title) => ({
+      title,
+      sessionId: title.toLowerCase(),
+      projectId: "cHJvamVjdA",
+      sessionProjectId: "b3RoZXI",
+    })),
+  }),
+}));
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((nextResolve) => {
@@ -286,6 +298,56 @@ describe("SessionShareModal", () => {
         }),
       );
     });
+  });
+
+  it("shares only selected workers and clears the selection when the session changes", async () => {
+    vi.mocked(api.getPublicSessionShareStatus).mockResolvedValue({
+      supportsDelegation: true,
+      activeCount: 0,
+      liveCount: 0,
+      frozenCount: 0,
+      activeViewerCount: 0,
+      viewers: [],
+    });
+    const modal = (sessionId: string) => (
+      <I18nProvider>
+        <SessionShareModal
+          projectId="cHJvamVjdA"
+          sessionId={sessionId}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(modal("session-1"));
+    fireEvent.click(
+      await screen.findByRole("switch", { name: "Include subagents" }),
+    );
+    fireEvent.click(screen.getByText(/Include workers/));
+    fireEvent.click(screen.getByRole("switch", { name: /Review/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Copy Live Link/ }));
+    expect(api.createPublicSessionShare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        includeSubagents: true,
+        workerSessionIds: ["review"],
+      }),
+    );
+    await screen.findByText("Public share link copied to clipboard.");
+    rerender(modal("session-2"));
+    expect(
+      await screen.findByRole("switch", {
+        name: "Include subagents",
+        checked: false,
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Copy Live Link/ }));
+    expect(api.createPublicSessionShare).toHaveBeenLastCalledWith({
+      projectId: "cHJvamVjdA",
+      sessionId: "session-2",
+      mode: "live",
+      title: undefined,
+      initialPrompt: undefined,
+    });
+    await screen.findByText("Public share link copied to clipboard.");
   });
 
   it("shows manual copy guidance without legacy copy fallbacks", async () => {
