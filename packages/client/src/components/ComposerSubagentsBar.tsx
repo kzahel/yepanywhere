@@ -215,10 +215,14 @@ const STATUS_LABELS = {
   "waiting-input": "composerSubagentApproval",
   waiting: "sessionProviderPhaseWaiting",
   background: "sessionProviderPhaseBackground",
+  idle: "agentsIdle",
+  stopped: "agentsStopped",
   ...PROVIDER_CHILD_STATUS_LABELS,
 } as const;
 
 const isSettled = ({ status }: SessionSubagent) =>
+  status === "idle" ||
+  status === "stopped" ||
   status === "completed" ||
   status === "failed" ||
   status === "interrupted" ||

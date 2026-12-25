@@ -127,6 +127,7 @@ function createdSubagent(
   livePhase: LivePhaseEntry | undefined,
   relationship: CreatedSessionRelationship | undefined,
   basePath: string,
+  underBoss: boolean,
 ): SessionSubagent | undefined {
   const projectId =
     record?.projectId ?? process?.projectId ?? relationship?.projectId;
@@ -153,7 +154,13 @@ function createdSubagent(
   const retention = liveness?.providerRetention;
   const useLivePhase =
     livePhase !== undefined && livePhase.observedAt >= (processObservedAt ?? 0);
-  let status: CreatedSessionStatus = "finished";
+  // A boss knows the worker's process state, not whether its external
+  // jobs have finished. An idle worker can still have an armed wake.
+  let status: CreatedSessionStatus = underBoss
+    ? owned && activity !== "terminated"
+      ? "idle"
+      : "stopped"
+    : "finished";
   if (owned) {
     if (pendingInputType) {
       status = "waiting-input";
@@ -378,6 +385,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
           livePhaseById.get(id),
           relationships.get(id),
           basePath,
+          Boolean(underBoss),
         );
         if (row)
           created.push(
@@ -403,6 +411,7 @@ export function useSessionSubagents(options: SessionSubagentsOptions) {
       livePhaseById,
       relationships,
       bossPending,
+      underBoss,
       basePath,
       sessionId,
       providerChildrenFromSession,

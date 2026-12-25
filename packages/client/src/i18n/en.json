@@ -1920,6 +1920,8 @@
   "composerSubagent": "Subagent",
   "composerSubagents": "Subagents",
   "composerSubagentsActive": "{count} active",
+  "composerSubagentsIdle": "{count} idle",
+  "composerSubagentsStopped": "{count} stopped",
   "composerSubagentsFailed": "{count} failed",
   "composerSubagentsInterrupted": "{count} interrupted",
   "composerSubagentsFinished": "{count} finished",

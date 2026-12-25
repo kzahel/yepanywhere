@@ -6,6 +6,8 @@ export type CreatedSessionStatus =
   | "waiting"
   | "waiting-input"
   | "background"
+  | "idle"
+  | "stopped"
   | "finished";
 
 interface SubagentDetails {
@@ -44,6 +46,8 @@ export interface SessionSubagentGroups {
   unreadInactiveCount: number;
   failedCount: number;
   interruptedCount: number;
+  idleCount: number;
+  stoppedCount: number;
   /** Ended rows that neither failed nor were interrupted. */
   finishedCount: number;
 }
@@ -55,7 +59,7 @@ function timestamp(value: string | undefined): number {
 const laterFirst = (a: SessionSubagent, b: SessionSubagent) =>
   timestamp(b.updatedAt) - timestamp(a.updatedAt);
 
-/** Every row is counted once: active, failed, interrupted or finished. */
+/** Every row contributes to exactly one lifecycle count. */
 export function groupSessionSubagents(
   rows: readonly SessionSubagent[],
 ): SessionSubagentGroups {
@@ -66,11 +70,19 @@ export function groupSessionSubagents(
     unreadInactiveCount: 0,
     failedCount: 0,
     interruptedCount: 0,
+    idleCount: 0,
+    stoppedCount: 0,
     finishedCount: 0,
   };
   for (const row of rows) {
     if (row.pendingInputType) groups.approvalCount++;
     switch (row.pendingInputType ? "waiting-input" : row.status) {
+      case "idle":
+        groups.idleCount++;
+        break;
+      case "stopped":
+        groups.stoppedCount++;
+        break;
       case "failed":
         groups.failedCount++;
         break;
@@ -103,6 +115,8 @@ export function groupSessionSubagents(
 export interface SubagentCount {
   key:
     | "composerSubagentsActive"
+    | "composerSubagentsIdle"
+    | "composerSubagentsStopped"
     | "composerSubagentsFailed"
     | "composerSubagentsInterrupted"
     | "composerSubagentsFinished"
@@ -110,13 +124,15 @@ export interface SubagentCount {
   count: number;
 }
 
-/** The ended rows in words: failures first, then the rest. */
+/** The inactive rows in words: failures first, then the rest. */
 export function settledSubagentCounts(
   groups: SessionSubagentGroups,
 ): SubagentCount[] {
   const counts: SubagentCount[] = [
     { key: "composerSubagentsFailed", count: groups.failedCount },
     { key: "composerSubagentsInterrupted", count: groups.interruptedCount },
+    { key: "composerSubagentsIdle", count: groups.idleCount },
+    { key: "composerSubagentsStopped", count: groups.stoppedCount },
     { key: "composerSubagentsFinished", count: groups.finishedCount },
   ];
   return counts.filter(({ count }) => count > 0);

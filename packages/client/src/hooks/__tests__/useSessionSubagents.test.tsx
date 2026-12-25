@@ -267,6 +267,7 @@ describe("useSessionSubagents", () => {
 
   it("lists a boss's roster, without a created session the user took off it", async () => {
     publish(row("created"), row("taken-off"));
+    provideProcesses(proc("added", { state: "idle" }));
     const underBoss = {
       members: [
         { projectId: PROJECT, sessionId: "added", sessionProjectId: OTHER },
@@ -278,6 +279,14 @@ describe("useSessionSubagents", () => {
     );
     await settle();
     const { active, inactive } = result.current.groups;
+    expect(result.current.groups).toMatchObject({
+      idleCount: 1,
+      stoppedCount: 1,
+      finishedCount: 0,
+    });
+    expect(inactive).toContainEqual(
+      expect.objectContaining({ id: "added", status: "idle" }),
+    );
     expect(new Set([...active, ...inactive].map(({ id }) => id))).toEqual(
       new Set(["added", "created"]),
     );
