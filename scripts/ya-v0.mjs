@@ -543,10 +543,11 @@ async function followSessionTurn(
     if (
       (res.status === 409 && errCode === "session_not_ready") ||
       (res.status === 503 &&
-        errCode === "conversation_unavailable" &&
-        (Date.now() < startupRetryDeadline ||
-          (lastConv !== null &&
-            Date.now() - unavailableSince < UNAVAILABLE_RETRY_MS)))
+        // Once read, a session is there: any of these is a server that reloads.
+        (lastConv !== null
+          ? Date.now() - unavailableSince < UNAVAILABLE_RETRY_MS
+          : errCode === "conversation_unavailable" &&
+            Date.now() < startupRetryDeadline))
     ) {
       await sleep(
         Math.min(STARTUP_RETRY_MS, Math.max(50, deadline - Date.now())),

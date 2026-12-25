@@ -464,7 +464,7 @@ test("follow outlasts a read that failed after a good one", async () => {
     reads++;
     if (reads === 2) {
       res.statusCode = 503;
-      res.end(JSON.stringify({ error: { code: "conversation_unavailable" } }));
+      res.end(JSON.stringify({ error: { code: "controller_unavailable" } }));
       return;
     }
     res.end(
