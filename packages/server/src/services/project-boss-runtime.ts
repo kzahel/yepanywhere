@@ -140,7 +140,11 @@ export function createProjectBossService(
       live.noteInputIntent();
       const queued = await deferSessionInput(live, message, {
         beforeDefer: () =>
-          wanted() && (!message.automaticSource || live.state.type === "idle"),
+          wanted() &&
+          (!message.automaticSource ||
+            (live.state.type === "idle" &&
+              !live.configurationHeld &&
+              !live.queuedCompactionBlocksInput)),
       });
       return queued.success
         ? { accepted: true }
@@ -199,6 +203,8 @@ export function createProjectBossService(
         !!process &&
         !process.isTerminated &&
         (process.state.type !== "idle" ||
+          process.configurationHeld ||
+          process.queuedCompactionBlocksInput ||
           process.getDeferredQueueSummary().length > 0)
       );
     },

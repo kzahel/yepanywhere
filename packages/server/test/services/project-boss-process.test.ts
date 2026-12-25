@@ -37,6 +37,7 @@ let running: boolean;
 let resume: (message: UserMessage, authorize: () => void) => Promise<unknown>;
 let enabled: boolean;
 let humanTurns: number;
+let applyEffort: () => Promise<void>;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "project-boss-process-"));
@@ -48,6 +49,7 @@ beforeEach(async () => {
   expiry = undefined;
   enabled = true;
   humanTurns = 0;
+  applyEffort = async () => {};
   provider = createControllableIterator();
   queue = new MessageQueue();
   boss = new Process(provider.iterator, {
@@ -56,6 +58,8 @@ beforeEach(async () => {
     sessionId: "boss",
     provider: "claude",
     queue,
+    setEffortFn: () => applyEffort(),
+    setModelFn: async () => {},
     steerFn: async (message) => {
       steered.push(message);
       return true;
@@ -164,6 +168,67 @@ it("flushes one real news message before expiry without keeping an empty session
   await bossEndsTurn();
   await quiet(31 * MINUTE);
   expect(queue.depth).toBe(0);
+});
+
+it("does not queue cache news behind a model change past expiry", async () => {
+  expiry = Date.now() + 5 * MINUTE;
+  workerEndsTurn();
+  await bossEndsTurn();
+  let release!: () => void;
+  applyEffort = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  const changing = boss.setModelAndEffort({
+    requestedModel: "opus",
+    model: "opus",
+    effort: "high",
+  });
+  await quiet(0);
+  expect(boss.configurationHeld).toBe(true);
+  await quiet(270_000);
+  expect(boss.getDeferredQueueSummary()).toHaveLength(0);
+  await quiet(31_000);
+  release();
+  await changing;
+  await quiet(0);
+  expect(queue.depth).toBe(0);
+  await quiet(25 * MINUTE);
+  expect(await read()).toContain("ended a turn");
+});
+
+it("keeps the urgent deadline when a warm batch loses admission mid-flight", async () => {
+  workerEndsTurn();
+  await bossEndsTurn();
+  expiry = Date.now() + 2 * MINUTE;
+  bosses.cacheRefreshed("boss");
+  const prime = vi
+    .spyOn(boss, "primeSupportedCommandsForMessage")
+    .mockImplementationOnce(async () => {
+      expiry = Date.now() + 5 * MINUTE;
+    });
+  await quiet(90_000);
+  expect(prime).toHaveBeenCalledOnce();
+  expect(queue.depth).toBe(0);
+  bosses.observe({
+    type: "session-updated",
+    sessionId: "worker",
+    projectId: project,
+    timestamp: "",
+    asyncQuestions: {
+      questions: [],
+      omitted: false,
+      latestDone: {
+        scope: "all",
+        summary: "ready",
+        messageId: "finished",
+        age: 0,
+      },
+    },
+  });
+  await quiet(5_000);
+  expect(queue.depth).toBe(1);
+  expect(await read()).toContain("Task complete");
 });
 
 it("lets the user's queued message bring the news when the turn ends", async () => {

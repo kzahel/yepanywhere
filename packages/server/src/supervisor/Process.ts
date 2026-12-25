@@ -155,6 +155,7 @@ export interface ProcessConstructorOptions
   refreshPromptCacheFn?: (options: {
     sessionId: string;
   }) => Promise<PromptCacheRefreshResult>;
+  onPromptCacheRefreshed?: (sessionId: string) => void;
   /** Durable YA automation pause owned by session metadata. */
   isAutomationPaused?: () => boolean;
   appendConversationContextFn?: (
@@ -344,6 +345,7 @@ export class Process {
     const isAutomationPaused = options.isAutomationPaused ?? (() => false);
     this.keepalive = new PromptCacheKeepalive(this, {
       refresh: options.refreshPromptCacheFn,
+      onRefreshed: options.onPromptCacheRefreshed,
       isAutomationPaused,
       onRetentionChanged: () => this.viewerLifecycle.retentionChanged(),
     });

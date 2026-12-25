@@ -21,6 +21,7 @@ function parseIsoMs(value: string | null | undefined): number | null {
 
 /** What a keepalive reads from the process whose cache it refreshes. */
 export interface PromptCacheKeepaliveHost extends ProcessIdentity {
+  readonly resolvedModel?: string;
   readonly state: ProcessState;
   readonly startedAt: Date;
   readonly queueDepth: number;
@@ -34,6 +35,7 @@ export interface PromptCacheKeepaliveOptions {
     | ((options: { sessionId: string }) => Promise<PromptCacheRefreshResult>)
     | undefined;
   isAutomationPaused: () => boolean;
+  onRefreshed?: (sessionId: string) => void;
   /** Leases hold a process against idle reaping, so their end matters. */
   onRetentionChanged: () => void;
 }
@@ -50,6 +52,7 @@ export class PromptCacheKeepalive {
   private inFlight = false;
 
   private refreshedAt: Date | null = null;
+  private refreshedModel?: string;
 
   constructor(
     private readonly host: PromptCacheKeepaliveHost,
@@ -61,7 +64,9 @@ export class PromptCacheKeepalive {
   }
 
   get lastRefreshAt(): Date | null {
-    return this.refreshedAt;
+    return this.refreshedModel === this.host.resolvedModel
+      ? this.refreshedAt
+      : null;
   }
 
   get hasLease(): boolean {
@@ -157,7 +162,7 @@ export class PromptCacheKeepalive {
 
     const candidates = [
       this.host.state.since.getTime(),
-      this.refreshedAt?.getTime() ?? null,
+      this.lastRefreshAt?.getTime() ?? null,
       parseIsoMs(liveness.lastProviderMessageAt),
       parseIsoMs(liveness.lastRawProviderEventAt),
     ].filter((value): value is number => value !== null);
@@ -195,11 +200,14 @@ export class PromptCacheKeepalive {
     const log = getLogger();
     this.inFlight = true;
     try {
+      const model = this.host.resolvedModel;
       const result = await this.options.refresh({
         sessionId: this.host.sessionId,
       });
       if (result.refreshed) {
+        this.refreshedModel = model;
         this.refreshedAt = new Date();
+        this.options.onRefreshed?.(this.host.sessionId);
         log.info(
           {
             event: "prompt_cache_keepalive_refreshed",

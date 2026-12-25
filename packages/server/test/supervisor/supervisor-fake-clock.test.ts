@@ -924,6 +924,7 @@ describe("Supervisor on a fake clock", () => {
     });
 
     it("runs prompt-cache keepalive only while a viewer lease is active", async () => {
+      const cacheRefreshed = vi.fn();
       let aborted = false;
       let resolveAbort!: () => void;
       const abortSignal = new Promise<void>((resolve) => {
@@ -981,6 +982,12 @@ describe("Supervisor on a fake clock", () => {
       };
       const supervisorWithProvider = new Supervisor({
         provider,
+        sessionInput: {
+          prepareInput: (_id, _project, message) => message,
+          noteSettled: vi.fn(),
+          compacted: vi.fn(),
+          cacheRefreshed,
+        },
         idleTimeoutMs: 10 * 60 * 1000,
         getPromptCacheKeepaliveSettings: () => ({
           enabled: true,
@@ -1008,6 +1015,14 @@ describe("Supervisor on a fake clock", () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(refreshPromptCache).toHaveBeenCalledTimes(1);
+      expect(cacheRefreshed).toHaveBeenCalledWith(created.sessionId);
+      const switched = vi
+        .spyOn(created, "resolvedModel", "get")
+        .mockReturnValue("other-model");
+      expect(
+        supervisorWithProvider.promptCacheExpiresAt(created.sessionId),
+      ).toBeUndefined();
+      switched.mockRestore();
       expect(
         supervisorWithProvider.promptCacheExpiresAt(created.sessionId),
       ).toBeGreaterThan(Date.now());

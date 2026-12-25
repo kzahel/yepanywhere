@@ -164,4 +164,5 @@ export interface SessionInputPreparation {
   /** The provider read a message holding this note, or never will. */
   noteSettled(sessionId: string, note: string, read: boolean): void;
   compacted(sessionId: string): void;
+  cacheRefreshed?(sessionId: string): void;
 }

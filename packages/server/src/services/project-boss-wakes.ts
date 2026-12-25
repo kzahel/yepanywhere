@@ -110,7 +110,15 @@ export class BossWakes {
       () => this.posted.get(bossId) === posted && this.isDue(bossId),
     );
     if (this.posted.get(bossId) !== posted) return;
-    if (!accepted) return this.lost(bossId);
+    if (!accepted) {
+      // A refresh or a cooling cache can withdraw admission. Recompute the
+      // deadline without applying the failed-delivery penalty to urgent news.
+      if (!this.isDue(bossId) || this.deps.busy(bossId)) {
+        this.posted.delete(bossId);
+        return this.schedule(bossId);
+      }
+      return this.lost(bossId);
+    }
     posted.lookAt = Date.now() + RECHECK_MS;
     this.watch(bossId);
   }

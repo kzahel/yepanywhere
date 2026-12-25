@@ -297,12 +297,13 @@ export class CacheMissBillingMonitor {
   promptCacheExpiresAt(process: Process): number | undefined {
     const state = this.processStates.get(process.id);
     const refreshedAt = process.lastPromptCacheRefreshTime?.getTime();
-    const observedAt = state?.lastExpectedWarmAtMs;
+    const observedAt =
+      state?.warmModel === process.resolvedModel
+        ? state?.lastExpectedWarmAtMs
+        : undefined;
     if (observedAt === undefined && refreshedAt === undefined) return;
     const latest = Math.max(observedAt ?? 0, refreshedAt ?? 0);
     if (state?.coldAtMs !== undefined && latest <= state.coldAtMs) return;
-    if (observedAt !== undefined && state?.warmModel !== process.resolvedModel)
-      return;
     const minutes = retentionMinutes(process.provider, process.resolvedModel);
     if (!minutes) return;
     return latest + minutes * 60_000;

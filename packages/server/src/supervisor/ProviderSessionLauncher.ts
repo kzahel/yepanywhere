@@ -593,6 +593,8 @@ export class ProviderSessionLauncher {
       getRuntimeUnviewedSinceFn: result.getRuntimeUnviewedSince,
       setRuntimeViewerPresenceFn: result.setRuntimeViewerPresence,
       refreshPromptCacheFn: result.refreshPromptCache,
+      onPromptCacheRefreshed: (id) =>
+        this.host.sessionInput?.cacheRefreshed?.(id),
       isAutomationPaused: () =>
         this.host.isAutomationPausedUntilUserTurn(
           resumeSessionId ?? plan.sessionId,

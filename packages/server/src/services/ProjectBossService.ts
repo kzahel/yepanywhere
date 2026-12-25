@@ -797,6 +797,11 @@ export class ProjectBossService {
     this.wakes.schedule(callerId);
   }
 
+  /** A keepalive can establish the first warm shelf without a turn ending. */
+  cacheRefreshed(sessionId: string): void {
+    if (this.leads(sessionId)) this.wakes.schedule(sessionId);
+  }
+
   /** After the server starts, also when nobody opens the roster. */
   resumeSoon(): void {
     this.resuming = setTimeout(() => {
