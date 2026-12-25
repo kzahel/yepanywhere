@@ -126,6 +126,7 @@ The observations come from changing revisions.
 | Settings search during a held Agent API reply (`agent-api-settings.spec.ts`) | 63 on `main`, December 12–22, with one miss on [December 22](https://github.com/kzahel/yepanywhere/actions/runs/51108201044/job/157821169680) | 160.0 ms (first frame) |
 | Dictation typing in the in-session and New Session boxes (`speech-caret-insertion.spec.ts`) | [December 25 CI run](https://github.com/kzahel/yepanywhere/actions/runs/51755899789/job/159999467113), New Session box | 112.9 ms |
 | All Sessions search while turn matches stream in (`searchTyping.browser.test.ts`, client Vitest suite) | None yet (added December 24); three local runs | 44.8 ms (local) |
+| Composer while the Inbox updates (`inbox-model-card.spec.ts`) | December 25 CI runs [51746648834](https://github.com/kzahel/yepanywhere/actions/runs/51746648834) and [51776052792](https://github.com/kzahel/yepanywhere/actions/runs/51776052792) | Over 110 ms (the next key arrived before the sample; exact time not recorded) |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
 The shared ceiling provides 1.5–3.8 times the observed maxima. The

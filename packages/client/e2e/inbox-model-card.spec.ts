@@ -6,6 +6,10 @@ import type {
 import { decodeJsonFrame } from "@yep-anywhere/shared";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { readCollectionsOverRest } from "./support/managed-routes.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 import type { InboxItem } from "../src/api/inbox.js";
 
@@ -13,7 +17,7 @@ test.use({ serviceWorkers: "block" });
 
 test("Inbox keeps model cards and typing stable through activity and older-server responses", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(60_000);
   const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
     "base64url",
@@ -278,10 +282,13 @@ test("Inbox keeps model cards and typing stable through activity and older-serve
   await input.focus();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
+  const limitMs = typingAckLimitMs();
+  const recordTyping = await startTypingDiagnostics(input, { limitMs });
   await input.evaluate((node) => {
     const samples: Array<{
       expected: string;
       actual: string;
+      focused: boolean;
       latency: number;
     }> = [];
     Object.assign(window, { inboxTypingSamples: samples });
@@ -296,6 +303,7 @@ test("Inbox keeps model cards and typing stable through activity and older-serve
           samples.push({
             expected: prefix,
             actual: (node as HTMLTextAreaElement).value,
+            focused: node.isConnected && document.activeElement === node,
             latency: performance.now() - start,
           }),
         ),
@@ -310,33 +318,41 @@ test("Inbox keeps model cards and typing stable through activity and older-serve
   }, 650);
   const text = "Keep every typed character";
   const beforeTypingRequests = requests;
-  try {
-    // A later key must not overwrite the sampled prefix before its 100 ms gate.
-    await page.keyboard.type(text, { delay: 110 });
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
-    await expect(input).toHaveValue(text);
-    const samples = await page.evaluate(
+  const readSamples = () =>
+    page.evaluate(
       () =>
         (
           window as unknown as {
             inboxTypingSamples: Array<{
               expected: string;
               actual: string;
+              focused: boolean;
               latency: number;
             }>;
           }
         ).inboxTypingSamples,
     );
+  try {
+    // Dispatch every key without consulting the page: a renderer round trip
+    // between keys would wait out, and so hide, a long task blocking it. The
+    // pace leaves time for several Inbox updates to land while typing.
+    await page.keyboard.type(text, { delay: 110 });
+    await expect
+      .poll(async () => (await readSamples()).length)
+      .toBe(text.length);
+    await expect(input).toHaveValue(text);
+    const samples = await readSamples();
+    const slowest = Math.max(...samples.map(({ latency }) => latency));
+    await recordTyping(testInfo, "inbox-updates", samples, slowest);
     expect(samples).toHaveLength(text.length);
-    for (const sample of samples) {
-      expect(sample.actual).toBe(sample.expected);
-      expect(sample.latency).toBeLessThan(100);
+    for (const [index, sample] of samples.entries()) {
+      expect(sample.expected).toBe(text.slice(0, index + 1));
+      // A frame slower than the key interval may already show later keys.
+      expect(sample.actual.startsWith(sample.expected)).toBe(true);
+      expect(text.startsWith(sample.actual)).toBe(true);
+      expect(sample.focused).toBe(true);
     }
+    expect(slowest).toBeLessThan(limitMs);
     expect(requests).toBeGreaterThan(beforeTypingRequests);
   } finally {
     clearInterval(timer);
