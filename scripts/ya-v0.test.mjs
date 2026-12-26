@@ -66,6 +66,37 @@ function createMockServer(handler) {
   return server;
 }
 
+test("projects lists later pages unless explicitly limited", async () => {
+  const server = createMockServer(({ res, url }) => {
+    const last = url.searchParams.get("cursor") === "more";
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        items: [{ id: last ? "worker" : "boss" }],
+        nextCursor: last ? null : "more",
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const args = [
+      "--url",
+      `http://127.0.0.1:${server.address().port}`,
+      "projects",
+    ];
+    const all = await runCliProc(args);
+    assert.equal(all.status, EXIT_SUCCESS, all.stderr);
+    assert.deepEqual(parseJsonl(all.stdout), [
+      { id: "boss" },
+      { id: "worker" },
+    ]);
+    const limited = await runCliProc([...args, "--limit", "1"]);
+    assert.deepEqual(parseJsonl(limited.stdout), [{ id: "boss" }]);
+  } finally {
+    server.close();
+  }
+});
+
 test("resolveConnection enforces strict env precedence and fails closed", () => {
   assert.throws(
     () => resolveConnection({}, {}),

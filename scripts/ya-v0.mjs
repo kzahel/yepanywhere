@@ -349,17 +349,24 @@ function candidatePaths(p) {
   }
 }
 
+async function* projectPages(conn, serverId, limit) {
+  let cursor;
+  do {
+    const page = await apiJson(conn, {
+      pathname: `${serverBase(serverId)}/projects`,
+      query: { limit: limit ?? 100, cursor },
+    });
+    yield page.items ?? [];
+    cursor = page.nextCursor;
+  } while (cursor && limit === undefined);
+}
+
 async function resolveProjectId(conn, serverId, { project, cwd }) {
   if (project) return project;
   const targetCandidates = candidatePaths(cwd || process.cwd());
-  let cursor;
   let best = null;
-  while (true) {
-    const page = await apiJson(conn, {
-      pathname: `${serverBase(serverId)}/projects`,
-      query: { limit: 100, cursor },
-    });
-    for (const item of page.items ?? []) {
+  for await (const items of projectPages(conn, serverId)) {
+    for (const item of items) {
       if (!item.path) continue;
       const itemCandidates = candidatePaths(item.path);
       for (const t of targetCandidates) {
@@ -374,8 +381,6 @@ async function resolveProjectId(conn, serverId, { project, cwd }) {
         }
       }
     }
-    if (!page.nextCursor) break;
-    cursor = page.nextCursor;
   }
   if (best) return best.id;
   throw new CliError(
@@ -1000,16 +1005,12 @@ export async function runCli(argv, env = process.env) {
         emit({ projectId, matchedPath: path.resolve(flags.match) }, projectId);
         return EXIT_SUCCESS;
       }
-      const data = await apiJson(conn, {
-        pathname: `${base}/projects`,
-        query: {
-          limit: flags.limit
-            ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
-            : 100,
-        },
-      });
-      for (const item of data.items ?? []) {
-        emit(item, `${item.id}\t${item.path ?? item.name ?? ""}`);
+      const limit = flags.limit
+        ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
+        : undefined;
+      for await (const items of projectPages(conn, serverId, limit)) {
+        for (const item of items)
+          emit(item, `${item.id}\t${item.path ?? item.name ?? ""}`);
       }
       return EXIT_SUCCESS;
     }
