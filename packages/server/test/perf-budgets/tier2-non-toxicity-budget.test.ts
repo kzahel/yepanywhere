@@ -123,9 +123,13 @@ describe("Tier-2 stores behind retained collections", () => {
         return response.text();
       };
       expect(await get(), url).toMatch(/grok-|db-|file-|0000-4000/);
+      const reread = vi.spyOn(f.collections, "readRow");
       const warm = await f.measure(get);
       expect(warm.counts, url).toEqual(NO_FS);
       expect(warm.databaseCalls, url).toBe(0);
+      // Nor is any row projected again: that costs SQL for each one it names.
+      expect(reread, url).not.toHaveBeenCalled();
+      reread.mockRestore();
     }
   });
 

@@ -16,7 +16,11 @@ import type {
 /** The sources of one public session, as the index stores them. */
 export type IndexedSources = ReturnType<SessionCollectionSql["sourcesFor"]>;
 
-/** 2 is a withheld identity conflict; 1 is ordinary revalidation. */
+/**
+ * 2 is a withheld identity conflict; 1 is ordinary revalidation. A Claude or
+ * OpenCode row filed under a saved folder other than its own is checked again
+ * because the folder that justifies it can be moved without a catalog change.
+ */
 function sourceInstability(
   row: Readonly<SessionCatalogRow>,
   publicRow: ProjectedCatalogRow | undefined,
@@ -28,9 +32,8 @@ function sourceInstability(
   return Number(
     !row.nativeStorageScope ||
       !publicRow ||
-      (row.catalogFamily === "claude" &&
-        folderProjectId(publicRow) !== row.projectId) ||
-      Boolean(row.catalogFamily === "opencode" && row.nativeDirectoryProjectId),
+      ((row.catalogFamily === "claude" || row.catalogFamily === "opencode") &&
+        folderProjectId(publicRow) !== row.projectId),
   );
 }
 
