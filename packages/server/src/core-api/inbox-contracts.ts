@@ -1,5 +1,49 @@
-import { isValidRelayUsername } from "@yep-anywhere/shared";
+import {
+  type InboxItem,
+  isValidRelayUsername,
+  type RetainedSessionCollectionState,
+} from "@yep-anywhere/shared";
 import { z } from "zod";
+
+export interface InboxResponse {
+  nextTransitionAt?: number;
+  catalog?: RetainedSessionCollectionState;
+  needsAttention: InboxItem[];
+  active: InboxItem[];
+  recentActivity: InboxItem[];
+  unread8h: InboxItem[];
+  unread24h: InboxItem[];
+  /**
+   * Unarchived ancestors of tier rows that are in no tier, by session id.
+   * Limited to `projectId` when the request names one. Absent when empty.
+   */
+  parents?: Record<string, InboxItem>;
+  /**
+   * Unarchived created children in no tier, by the id of a tier row or
+   * `parents` entry. A listed intermediate parent still counts, since it is in
+   * no tier. Same project scope as `parents`. Absent when empty.
+   */
+  hiddenChildCounts?: Record<string, number>;
+}
+
+export interface InboxReadQuery {
+  additionalParentIds?: readonly string[];
+  filterProjectId?: string;
+  accessibleProjectIds?: readonly string[];
+  includeHidden: boolean;
+  includeCreators: boolean;
+  useRetained: boolean;
+}
+
+export interface InboxReader {
+  read(query: InboxReadQuery): Promise<InboxResponse>;
+  readonly revision: number;
+  wait(
+    cursor: number | undefined,
+    waitMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ revision: number; changed: boolean }>;
+}
 
 const decimal = z
   .string()

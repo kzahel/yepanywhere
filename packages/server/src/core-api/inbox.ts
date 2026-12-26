@@ -1,19 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { cpus, freemem, loadavg, platform } from "node:os";
 import type { InboxItem } from "@yep-anywhere/shared";
-import type { createInboxSnapshotReader } from "../services/inbox-snapshot.js";
 import { CoreApiError } from "./errors.js";
 import {
   inboxFollowQuery,
   inboxFollowSchema,
+  type InboxReader,
   inboxSchema,
 } from "./inbox-contracts.js";
 import type { ApiPrincipal } from "./peer-policy.js";
 import type { ApiReadInput } from "./read-port.js";
 import type { CoreApiSources } from "./sources.js";
 
-export { inboxFollowQuery, inboxFollowSchema, inboxSchema };
-export type InboxReader = ReturnType<typeof createInboxSnapshotReader>;
+export { inboxFollowSchema, type InboxReader, inboxSchema };
 
 // Leave room for setup, a retained read and forwarding within the controller
 // (10s) and peer (12s) deadlines.

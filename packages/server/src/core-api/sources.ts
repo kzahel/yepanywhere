@@ -1,4 +1,3 @@
-import type { InboxReader } from "./inbox.js";
 import type { ConversationFiles } from "../conversation/conversation-files.js";
 import type { SessionApiPageQuery } from "../services/session-api-collection.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
@@ -17,6 +16,7 @@ import type {
   ConversationFollowQuery,
   ConversationReadQuery,
 } from "./conversation.js";
+import type { InboxReader } from "./inbox-contracts.js";
 import type { LaunchDefaults } from "./launch-resolution.js";
 import type { ApiProviderUsage } from "./provider-usage.js";
 import type { ScheduleApi } from "./schedule-handlers.js";
