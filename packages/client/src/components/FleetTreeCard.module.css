@@ -30,10 +30,6 @@
   text-decoration: none;
 }
 
-.rootLink:any-link:hover .title {
-  text-decoration: underline;
-}
-
 /* The card clips an outset ring. */
 .rootLink:focus-visible {
   outline: 2px solid var(--focus-border);
@@ -95,6 +91,10 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.rootLink:any-link:hover .title {
+  text-decoration: underline;
 }
 
 .titleUnread {
