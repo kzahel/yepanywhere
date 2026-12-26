@@ -1,9 +1,11 @@
 import type { ProjectBossEntry } from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
+import { bossHref, useBossBanner } from "../hooks/useBossBanner";
 import { useProjectBossActions } from "../hooks/useProjectBossActions";
 import { useProjectBosses } from "../hooks/useProjectBosses";
 import { useI18n } from "../i18n";
 import { SessionParentBar } from "./SessionParentBar";
+import { XIcon } from "./QueuedMessageActions";
 import { Button } from "./ui/Button";
 
 /**
@@ -22,18 +24,22 @@ export function ProjectBossBar({
   creatorId?: string;
   creator: ReactNode;
 }) {
-  const { bosses, members } = useProjectBosses();
-  const projectId = members.find(
-    (member) => member.sessionId === sessionId,
-  )?.projectId;
-  const boss = projectId
-    ? bosses.find((candidate) => candidate.projectId === projectId)
-    : undefined;
+  const { boss, isHidden, setHidden } = useBossBanner(
+    useProjectBosses(),
+    sessionId,
+  );
   if (!boss) return creator;
   return (
     <>
       {boss.sessionId !== creatorId && creator}
-      <BossBar basePath={basePath} sessionId={sessionId} boss={boss} />
+      {!isHidden && (
+        <BossBar
+          basePath={basePath}
+          sessionId={sessionId}
+          boss={boss}
+          onHide={() => setHidden(true)}
+        />
+      )}
     </>
   );
 }
@@ -42,7 +48,9 @@ function BossBar({
   basePath,
   sessionId,
   boss,
+  onHide,
 }: {
+  onHide: () => void;
   basePath: string;
   sessionId: string;
   boss: ProjectBossEntry;
@@ -51,7 +59,7 @@ function BossBar({
   const { end } = useProjectBossActions();
   return (
     <SessionParentBar
-      href={`${basePath.replace(/\/$/, "")}/projects/${encodeURIComponent(boss.projectId)}/sessions/${encodeURIComponent(boss.sessionId)}`}
+      href={bossHref(basePath, boss)}
       label={t("projectBossBarLabel")}
       title={boss.title || t("projectBossUntitled")}
     >
@@ -62,6 +70,15 @@ function BossBar({
         title={t("projectBossRemove")}
       >
         {t("projectBossBarRemove")}
+      </Button>
+      <Button
+        variant="ghost"
+        size="small"
+        title={t("projectBossHideBanner")}
+        aria-label={t("projectBossHideBanner")}
+        onClick={onHide}
+      >
+        <XIcon size={16} />
       </Button>
     </SessionParentBar>
   );

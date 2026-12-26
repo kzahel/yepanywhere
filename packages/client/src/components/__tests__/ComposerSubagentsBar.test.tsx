@@ -316,7 +316,7 @@ describe("ComposerSubagentsBar", () => {
     await act(async () => {
       fireEvent.click(trigger);
     });
-    fireEvent.click(screen.getByText("Remove from boss"));
+    fireEvent.click(screen.getByText("Detach from boss"));
     expect(actions.end).toHaveBeenCalledWith("worker");
   });
   it("has no chrome when empty", () => {

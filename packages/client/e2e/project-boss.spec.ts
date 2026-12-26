@@ -468,7 +468,7 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await held(QUERY).hover();
     await held(QUERY).getByRole("button", { name: "Session options" }).click();
     await expect(
-      page.getByRole("menuitem", { name: "Remove from boss" }),
+      page.getByRole("menuitem", { name: "Detach from boss" }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
@@ -498,7 +498,21 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.goto(sessionUrl(ids[LOGIN]!));
     await expect(page.getByText("Boss:")).toBeVisible();
     await capture(page, "member");
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("button", { name: "Hide boss banner" }).click();
+    await page.reload();
+    await openMenu();
+    const openBoss = page.getByRole("menuitem", { name: /^Open boss:/ });
+    await expect(openBoss).toHaveAttribute(
+      "href",
+      new RegExp(`/sessions/${bossId}$`),
+    );
+    await expect(page.getByText("Boss:")).toHaveCount(0);
+    await capture(page, "member-hidden", async () => {
+      if (!(await openBoss.isVisible())) await openMenu();
+      await openBoss.scrollIntoViewIfNeeded();
+    });
+    await page.getByRole("menuitem", { name: "Show boss banner" }).click();
+    await page.getByRole("button", { name: "Detach", exact: true }).click();
     await expect(page.getByText("Boss:")).toHaveCount(0);
     await openMenu();
     await expect(

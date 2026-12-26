@@ -202,7 +202,7 @@ reported its commands; a session's first message goes out before that, so there
 
 - **Session menu**, in sidebar rows, session lists and the session header. A
   session with no part offers **Make project boss** and **Assign boss…**, or
-  **Add to boss** where the project's is the only one; otherwise **Remove from
+  **Add to boss** where the project's is the only one; otherwise **Detach from
   boss** or **Stop being boss**.
 - **Assign boss… → New session** puts the session on the roster and starts a
   boss at once with the saved launch choices, which fall back to new-session
@@ -230,7 +230,9 @@ reported its commands; a session's first message goes out before that, so there
   they do the user's own change (graehl, 2026-12-25). Its prompt says to do this
   when the user asks, and otherwise only to offer. It cannot take a session from
   another boss. It gets no note about a change it made.
-- **An added session** shows **Boss:** in its header, with a link and Remove.
+- **An added session** shows **Boss:** in its header with a link and **Detach**.
+  **×** hides this banner across sessions in this browser. The session menu
+  then offers **Open boss** and **Show boss banner**.
 - **The sidebar** has a collapsible **Boss sessions** section above Starred. A
   boss is listed there only, however old it is. Its row is a folder: it opens to
   the sessions under it, which are listed there instead of in their usual

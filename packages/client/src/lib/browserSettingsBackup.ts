@@ -79,6 +79,7 @@ export const BROWSER_SETTINGS_BACKUP_KEYS = [
   UI_KEYS.transcriptMarginNavigation,
   UI_KEYS.escapeInterruptDisabled,
   UI_KEYS.composerPromptRail,
+  UI_KEYS.bossBannerHidden,
   UI_KEYS.sourceControlCleanLanding,
   UI_KEYS.sidebarWidth,
   UI_KEYS.sidebarExpanded,

@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { MemoryRouter } from "react-router-dom";
+import { ProjectBossBar } from "../ProjectBossBar";
 import { ProjectBossMenuItems } from "../ProjectBossMenuItems";
 import { Menu } from "../ui/Menu";
 
@@ -120,9 +122,50 @@ it("ends the part the session has", () => {
     bosses: [boss],
     members: [{ projectId: "app", sessionId: "s" }],
   });
-  expect(show()()).toEqual(["Remove from boss"]);
+  expect(show()()).toEqual(["Detach from boss"]);
   state.roster = roster({ bosses: [{ ...boss, sessionId: "s" }] });
   expect(show()()).toEqual(["Stop being boss"]);
   pick("Stop being boss");
+  expect(state.calls).toEqual([["end", "s"]]);
+});
+
+it("hides only the banner and keeps the same cross-project boss in the menu", () => {
+  state.roster = roster({
+    bosses: [{ projectId: "other", sessionId: "b", title: "Lead" }],
+    members: [{ projectId: "other", sessionId: "s" }],
+  });
+  render(
+    <MemoryRouter>
+      <I18nProvider>
+        <ProjectBossBar
+          basePath=""
+          sessionId="s"
+          creatorId="b"
+          creator="Creator"
+        />
+        <Menu
+          open
+          onClose={() => {}}
+          anchorRef={{ current: document.body }}
+          aria-label="Session options"
+        >
+          <ProjectBossMenuItems sessionId="s" projectId="app" />
+        </Menu>
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+  const href = screen.getByRole("link").getAttribute("href");
+  expect(href).toBe("/projects/other/sessions/b");
+  fireEvent.click(screen.getByRole("button", { name: "Hide boss banner" }));
+  expect(screen.queryByText("Creator")).toBeNull();
+  expect(screen.queryByText("Detach")).toBeNull();
+  expect(
+    screen
+      .getByRole("menuitem", { name: "Open boss: Lead" })
+      .getAttribute("href"),
+  ).toBe(href);
+  pick("Show boss banner");
+  expect(state.calls).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Detach" }));
   expect(state.calls).toEqual([["end", "s"]]);
 });

@@ -1,11 +1,14 @@
-import type { ProjectBossRoster } from "@yep-anywhere/shared";
+import type { ProjectBossEntry, ProjectBossRoster } from "@yep-anywhere/shared";
 import { type ReactNode, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { bossHref, useBossBanner } from "../hooks/useBossBanner";
+import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useProjectBossActions } from "../hooks/useProjectBossActions";
 import { useProjectBosses } from "../hooks/useProjectBosses";
 import { useProjectName } from "../hooks/useProjectName";
 import { useI18n } from "../i18n";
 import menuStyles from "./SessionMenu.module.css";
-import { MenuGroup, MenuItem } from "./ui/Menu";
+import { MenuGroup, MenuItem, MenuLinkItem } from "./ui/Menu";
 
 const BOSS_ICON = (
   <svg
@@ -40,13 +43,15 @@ export function ProjectBossMenuItems(props: {
 function BossItems({
   sessionId,
   projectId,
-  roster: { bosses, members },
+  roster,
 }: {
   sessionId: string;
   projectId: string;
   roster: ProjectBossRoster;
 }) {
   const { t } = useI18n();
+  const { bosses } = roster;
+  const { boss, isHidden, setHidden } = useBossBanner(roster, sessionId);
   const actions = useProjectBossActions();
   const projectName = useProjectName();
   const [choosing, setChoosing] = useState(false);
@@ -59,11 +64,18 @@ function BossItems({
   if (bosses.some((boss) => boss.sessionId === sessionId))
     return item("stop", t("projectBossStop"), () => actions.end(sessionId));
 
-  const memberOf = members.find(
-    (member) => member.sessionId === sessionId,
-  )?.projectId;
-  if (memberOf && bosses.some((boss) => boss.projectId === memberOf))
-    return item("remove", t("projectBossRemove"), () => actions.end(sessionId));
+  if (boss)
+    return (
+      <>
+        {isHidden && (
+          <>
+            <OpenBossLink boss={boss} />
+            {item("show", t("projectBossShowBanner"), () => setHidden(false))}
+          </>
+        )}
+        {item("remove", t("projectBossRemove"), () => actions.end(sessionId))}
+      </>
+    );
 
   const own = bosses.find((boss) => boss.projectId === projectId);
   const others = bosses.filter((boss) => boss !== own);
@@ -115,5 +127,23 @@ function BossItems({
         </div>
       )}
     </>
+  );
+}
+
+function OpenBossLink({ boss }: { boss: ProjectBossEntry }) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const href = bossHref(useRemoteBasePath(), boss);
+  return (
+    <MenuLinkItem
+      icon={BOSS_ICON}
+      href={href}
+      onNavigate={(event) => {
+        event.preventDefault();
+        void navigate(href);
+      }}
+    >
+      {t("projectBossOpen", { title: boss.title || t("projectBossUntitled") })}
+    </MenuLinkItem>
   );
 }

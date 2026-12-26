@@ -47,7 +47,12 @@ Select **×** beside **Boss of** to hide the current Done workers in this
 browser. They stay on the roster and reappear when they resume. Active
 and idle workers stay visible.
 
-**Remove from boss** leaves the worker running independently.
+Select **×** beside **Detach** to hide the boss banner across sessions in
+this browser. The worker stays on the roster. In the worker’s **…** menu,
+choose **Open boss** to visit the boss or **Show boss banner** to bring
+the banner back.
+
+**Detach from boss** leaves the worker running independently.
 **Stop being boss** ends coordination for the project.
 
 ## Control when the boss gets updates
