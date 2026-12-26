@@ -20,6 +20,10 @@ while keeping each worker's conversation open for direct follow-up.
 
 ## Read the roster
 
+When a worker runs in another project, **Boss of** shows that project's
+name beside the worker's status. You can ask the boss to start a worker
+in a different repository and still follow its progress here.
+
 | Status | What it means |
 | --- | --- |
 | Active | The worker is running, doing background work or waiting for input. |
