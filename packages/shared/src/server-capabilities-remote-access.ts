@@ -133,6 +133,27 @@ export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
         "An artifact link is opaque to the client, which cannot learn the file behind it from an older server.",
     },
   },
+  artifactGrantCheck: {
+    id: CAPABILITY_ID_ALLOCATIONS.artifactGrantCheck.id,
+    name: "artifact-grant-check",
+    kind: "permanent",
+    area: "remoteAccess",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Check whether an artifact grant is live before offering its App link.",
+    clientFallback: "Discover artifact links without checking grants.",
+    serverContract: {
+      routes: ["GET /api/artifacts/grants/:token"],
+      routeModules: ["packages/server/src/routes/artifact-grant-check.ts"],
+      responseFields: ["valid"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Only the server can tell whether a grant has expired or been revoked.",
+    },
+  },
   artifactViewer: {
     id: CAPABILITY_ID_ALLOCATIONS.artifactViewer.id,
     name: "artifact-viewer",
@@ -150,7 +171,6 @@ export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
     serverContract: {
       routes: [
         "POST /api/artifacts",
-        "GET /api/artifacts/grants/:token",
         "DELETE /api/artifacts/:id",
         "PUT /api/artifacts/config",
       ],

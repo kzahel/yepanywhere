@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  artifactGrantCheck: {
+    id: 179,
+    direction: "server",
+    name: "artifact-grant-check",
+    introducedIn: "0.15.2",
+  },
   taskBoundary: {
     id: 178,
     direction: "server",

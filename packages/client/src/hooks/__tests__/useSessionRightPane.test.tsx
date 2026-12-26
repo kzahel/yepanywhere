@@ -14,6 +14,11 @@ import { UI_KEYS } from "../../lib/storageKeys";
 import { useSessionRightPane } from "../useSessionRightPane";
 import { clearCurrentSessionViewer } from "../../lib/sessionViewerController";
 
+const version = vi.hoisted(() => ({ current: "0.15.1" }));
+vi.mock("../useVersion", () => ({
+  useRetainedVersionInfo: () => version,
+}));
+
 const config: ArtifactViewerStatus = {
   port: 4402,
   available: true,
@@ -30,6 +35,7 @@ const output = (path: string): Message => ({
 
 describe("session right pane lifecycle", () => {
   beforeEach(() => {
+    version.current = "0.15.1";
     clearCurrentSessionViewer();
     localStorage.clear();
     invalidateLocalStorageValues();
@@ -176,7 +182,22 @@ describe("session right pane lifecycle", () => {
       "/review",
     );
   });
+  it("keeps artifact links without probing a server that predates grant checks", () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const url = `${config.localOrigin}/a/old/review.html`;
+    const messages: Message[] = [
+      { content: [{ type: "tool_result", content: url }] },
+    ];
+    const { result } = renderHook(() =>
+      useSessionRightPane("old", messages, config, true, "old"),
+    );
+    expect(result.current.apps.at(-1)?.url).toBe(url);
+    expect(
+      fetch.mock.calls.map(([input]) => String(input)).join(),
+    ).not.toContain("/artifacts/grants/");
+  });
   it("auto-opens a fresh verified artifact without vhosts and rejects invalid grants", async () => {
+    version.current = "0.15.2";
     localStorage.setItem(UI_KEYS.sessionRightPane, "true");
     invalidateLocalStorageValues();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

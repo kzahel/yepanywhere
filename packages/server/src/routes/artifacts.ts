@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Hono } from "hono";
+import { registerArtifactGrantCheck } from "./artifact-grant-check.js";
 import type { ArtifactServer } from "../artifacts/ArtifactServer.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
@@ -66,12 +67,7 @@ export function createArtifactRoutes(options: {
       );
     return c.json(grant);
   });
-  routes.get("/artifacts/grants/:token", async (c) => {
-    const valid =
-      options.server.available &&
-      (await options.server.hasGrant(c.req.param("token")));
-    return c.json({ valid });
-  });
+  registerArtifactGrantCheck(routes, options.server);
   routes.delete("/artifacts/:id", async (c) => {
     await options.server.revoke(c.req.param("id"));
     return c.json({ success: true });

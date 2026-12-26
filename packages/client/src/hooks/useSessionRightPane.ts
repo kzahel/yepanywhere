@@ -114,7 +114,9 @@ export function useSessionRightPane(
   const [verifiedGrants, setVerifiedGrants] = useState<Record<string, boolean>>(
     {},
   );
-  const canVerifyGrants = options.fetchAppLinks !== false;
+  const canVerifyGrants =
+    options.fetchAppLinks !== false &&
+    serverHasCapability(version, SERVER_CAPABILITIES.artifactGrantCheck.name);
   const [state, setState] = useState(() => emptyPane(key, savedApps.latest));
   const current = state.key === key ? state : emptyPane(key, savedApps.latest);
   if (state.key !== key) setState(current);
@@ -241,9 +243,8 @@ export function useSessionRightPane(
             error && typeof error === "object" && "status" in error
               ? (error as { status?: unknown }).status
               : undefined;
-          if (status === 404 || status === 403) {
-            // Older server without the grant-check route, or limited user:
-            // preserve legacy discovery behavior.
+          if (status === 403) {
+            // Limited users cannot check grants.
             setVerifiedGrants((prev) =>
               prev[token] === true ? prev : { ...prev, [token]: true },
             );
