@@ -258,6 +258,8 @@ function random(seed: number) {
   };
 }
 
+// The 120 disk-backed comparisons and restarts exceeded 5 s in Actions
+// job 160458145623. Allow 3x that lower bound for the full sweep.
 it("agrees with buildDag on random out-of-order transcripts", async () => {
   let extended = 0;
   let rebuilt = 0;
@@ -321,4 +323,4 @@ it("agrees with buildDag on random out-of-order transcripts", async () => {
   // Both paths ran, or the comparison above proved nothing about one of them.
   expect(extended).toBeGreaterThan(20);
   expect(rebuilt).toBeGreaterThan(20);
-});
+}, 15_000);
