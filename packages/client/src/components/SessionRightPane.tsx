@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useArtifactScroll } from "../hooks/useArtifactScroll";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import type { useSessionRightPane } from "../hooks/useSessionRightPane";
 import { useViewerFind } from "../hooks/useViewerFind";
@@ -214,6 +215,10 @@ function SessionRightPaneContent({
   );
   const url = pane.selected?.url;
   useArtifactTabHandoff(artifactFrame, url);
+  const onArtifactLoad = useArtifactScroll(
+    pane.selected?.artifactToken ? url : undefined,
+    reloadKey,
+  );
   const viewerIdentity =
     url ?? pane.paneViewer?.id ?? (projectApp ? "project-app" : undefined);
   const hide = projectAppOpen ? onHideProjectApp : pane.hide;
@@ -390,7 +395,10 @@ function SessionRightPaneContent({
                 key={`${pane.frameKey}:${url}:${reloadKey}`}
                 ref={setFrame}
                 src={url}
-                onLoad={pane.onFrameLoad}
+                onLoad={(event) => {
+                  pane.onFrameLoad();
+                  onArtifactLoad(event);
+                }}
                 title=""
                 aria-label={pane.selected.label}
                 onPointerEnter={() => suppressTooltipsFor(0)}

@@ -1,6 +1,7 @@
 import { ARTIFACT_SANDBOX } from "@yep-anywhere/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useArtifactScroll } from "../hooks/useArtifactScroll";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
@@ -46,6 +47,7 @@ export function ArtifactLinkViewer({
     ),
   );
   useArtifactTabHandoff(frame, controller.url);
+  const onArtifactLoad = useArtifactScroll(controller.url, reloadKey);
   useModalBackGesture(
     controller.close,
     !hidden && !standalone,
@@ -118,7 +120,8 @@ export function ArtifactLinkViewer({
         </Banner>
       ) : (
         <iframe
-          key={reloadKey}
+          key={`${controller.url}:${reloadKey}`}
+          onLoad={onArtifactLoad}
           ref={setFrame}
           className={styles.frame}
           title={controller.label}

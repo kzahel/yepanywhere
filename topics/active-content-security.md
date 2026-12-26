@@ -581,12 +581,17 @@ files is sufficient; no YA manifest or ZIP packaging is required. Artifact
 producers provide compatible relative asset URLs and any mocked or real
 services needed by the application. YA serves original bytes; it does not
 rewrite JavaScript, emulate an application backend, or run a project's dev server.
-The one addition is find: an HTML response to a frame navigation
+An HTML response to a frame navigation
 (`Sec-Fetch-Dest: iframe`) gets a small script appended after the document,
 the find agent generated from `packages/shared/src/find/`. It lets the
 embedding viewer search that frame alone. It answers only its parent window,
 through the validated `yep-find/1` messages, and reports match counts plus
-the reader's selection when they press Ctrl+F. Downloads, top-level tabs,
+the reader's selection when they press Ctrl+F. On load, the viewer also
+transfers a message port to the artifact origin (`yep-frame-scroll/1`).
+The agent reports window offsets and the last scrolled panel's DOM address
+and offsets over that port. Reload reuses them only for the same viewer
+and URL. Wheel, touch, pointer or keyboard input cancels the retries after
+fonts and layout settle. Downloads, top-level tabs,
 fetches, range reads and XHTML still receive the original bytes.
 
 ### Configuration and delivery

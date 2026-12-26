@@ -16,6 +16,7 @@ import { useSessionAppAnnouncer } from "./SessionAppLinks";
 import { ViewerModeToggle } from "./ViewerModeToggle";
 import { useScriptlessPreviewLinks } from "../hooks/useScriptlessPreviewLinks";
 import { useArtifactGrant } from "../hooks/useArtifactGrant";
+import { useArtifactScroll } from "../hooks/useArtifactScroll";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import { useI18n } from "../i18n";
 import {
@@ -207,6 +208,10 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const running = Boolean(grant);
   useArtifactTabHandoff(running ? frame : null, grant?.url);
+  const onArtifactLoad = useArtifactScroll(
+    grant?.url ?? JSON.stringify([props.projectId, props.path]),
+    props.reloadKey ?? 0,
+  );
   const { onFindSource } = props;
   useEffect(() => {
     onFindSource?.(frame ? { kind: running ? "agent" : "frame", frame } : null);
@@ -295,6 +300,7 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
       ) : grant ? (
         <iframe
           key={`${grant.id}:${props.reloadKey ?? 0}`}
+          onLoad={onArtifactLoad}
           ref={setFrame}
           className={styles.frame}
           title={props.title}
@@ -312,6 +318,7 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
           sandbox={SCRIPTLESS_PREVIEW_SANDBOX}
           referrerPolicy="no-referrer"
           srcDoc={scriptlessDocument}
+          onLoad={onArtifactLoad}
         />
       )}
     </div>

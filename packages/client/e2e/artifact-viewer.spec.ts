@@ -681,6 +681,68 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   await recordUiCapture(page, "viewer-find-artifact-375");
 });
 
+test("restores artifact scroll after late layout and yields to wheel input", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const path = join(directory, "bundle", "scroll.html");
+  const deck = (version: string, script = "") =>
+    writeFile(
+      path,
+      `<!doctype html>
+    <body data-version="${version}" style="height:4000px">
+    <aside id="notes" style="position:fixed;top:0;overflow:auto;height:160px;width:240px">
+      <div style="height:2200px">Speaker notes</div>
+    </aside><script>${script}</script></body>`,
+    );
+  await deck("start");
+  const grant = await instance.artifactServer.createGrant(path, "local");
+  await page.goto(
+    `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
+  );
+  const frame = page.frameLocator('iframe[title="scroll.html"]');
+  const reload = page.getByRole("button", { name: "Reload from disk" });
+  await expect(frame.locator("body")).toHaveAttribute("data-version", "start", {
+    timeout: appLoadTimeoutMs,
+  });
+  await frame.locator("#notes").evaluate(async (notes) => {
+    window.scrollTo(0, 1200);
+    notes.scrollTop = 730;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  const position = () =>
+    frame
+      .locator("#notes")
+      .evaluate((notes) => [window.scrollY, notes.scrollTop]);
+  // Reset both offsets after the first restore, as a deck's layout code can.
+  await deck(
+    "rebuilt",
+    `addEventListener("scroll", () => setTimeout(() => {
+    scrollTo(0, 0);
+    document.querySelector("#notes").scrollTop = 0;
+    document.body.dataset.shifted = "yes";
+  }, 65), {once:true});`,
+  );
+  await reload.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-shifted", "yes");
+  await expect.poll(position).toEqual([1200, 730]);
+  // Deliver input in the frame on the first restore, independent of how
+  // quickly the test runner can drive a cross-process iframe.
+  await deck(
+    "input",
+    `addEventListener("scroll", () => {
+    document.body.dispatchEvent(new WheelEvent("wheel", {bubbles:true,deltaY:400}));
+    scrollTo(0, 1600);
+    setTimeout(() => document.body.dataset.settled = "yes", 250);
+  }, {once:true});`,
+  );
+  await reload.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-settled", "yes");
+  expect(await position()).toEqual([1600, 730]);
+});
+
 test("limits nested artifact frames to the current grant in the viewer and a tab", async ({
   page,
 }) => {

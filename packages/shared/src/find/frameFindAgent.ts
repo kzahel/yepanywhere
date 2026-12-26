@@ -6,6 +6,12 @@
  */
 import { createDocumentFinder, findShortcut } from "./documentFind.js";
 import {
+  FRAME_SCROLL,
+  readFrameScroll,
+  trackFrameScroll,
+  watchFrameInput,
+} from "./frameScroll.js";
+import {
   FIND_PROTOCOL,
   type FindReport,
   findSeed,
@@ -15,6 +21,39 @@ import {
 function install(): void {
   const parent = window.parent;
   if (parent === window) return;
+  // Only the direct viewer transfers a port. Do not broadcast scroll
+  // positions to the find agent's wildcard target.
+  let connected = false;
+  // A slow subresource can hold up iframe load after the page is usable.
+  let interacted = false;
+  const unwatch = watchFrameInput(document, () => {
+    interacted = true;
+  });
+  window.addEventListener("message", (event) => {
+    const port = event.ports[0];
+    if (
+      connected ||
+      event.source !== parent ||
+      !port ||
+      event.data?.protocol !== FRAME_SCROLL
+    )
+      return;
+    connected = true;
+    unwatch();
+    const stop = trackFrameScroll(
+      document,
+      interacted ? undefined : readFrameScroll(event.data.saved),
+      (position) => port.postMessage(position),
+    );
+    window.addEventListener(
+      "pagehide",
+      () => {
+        stop();
+        port.close();
+      },
+      { once: true },
+    );
+  });
   const finder = createDocumentFinder(document, {
     injectHighlightStyle: true,
   });
