@@ -1,4 +1,8 @@
-import { inboxSchema, inboxFollowSchema, inboxFollowQuery } from "./inbox.js";
+import {
+  inboxSchema,
+  inboxFollowSchema,
+  inboxFollowQuery,
+} from "./inbox-contracts.js";
 import { switchRouterAccountBody } from "./router-account-switch-contracts.js";
 import {
   controlRequest,
