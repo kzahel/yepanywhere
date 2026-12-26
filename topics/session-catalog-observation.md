@@ -121,8 +121,10 @@ scoped update does not see: a change nobody reported, and an OpenCode directory
 alias pointed elsewhere without a change to its row.
 
 On a filesystem that ignores case, a path can be reported in another case than
-the file has, or had before it was deleted. The disk's own spelling is used
-where the file exists, and each known spelling that no longer does is removed.
+the file has, or had before it was deleted. Where the file exists, the name its
+directory lists decides, as in a complete scan: a link goes by its own name
+rather than its target's, and a legacy OpenCode file must end in lowercase
+`.json`. Each known spelling that no longer exists is removed.
 
 A scoped update needs facts its rows do not hold: which parent hides a child,
 which files claim an id, and which ids OpenCode's database has. The catalog's

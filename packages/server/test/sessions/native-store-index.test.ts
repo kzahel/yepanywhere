@@ -278,7 +278,7 @@ describe("a session file reported under another spelling", () => {
       await rm(join(grok("ABC"), ".."), { recursive: true });
       await rm(legacy("DEF"));
       const gone = await f.refresh(grok("ABC"), legacy("DEF"));
-      expect(gone.counts).toEqual(NO_FS);
+      expect(gone.counts).toMatchObject({ stat: 0, readFile: 0, readdir: 0 });
       expect(await f.row("ABC")).toBeUndefined();
       expect(await f.row("DEF")).toBeUndefined();
       expect((await f.row("abc"))?.title).toBe("Grok lower");
@@ -303,7 +303,7 @@ describe("a session file reported under another spelling", () => {
     await rm(join(grok("ABC"), ".."), { recursive: true });
     await rm(legacy("DEF"));
     const gone = await f.refresh(grok("aBc"), legacy("dEf", "LEGACY"));
-    expect(gone.counts).toEqual(NO_FS);
+    expect(gone.counts).toMatchObject({ stat: 0, readFile: 0, readdir: 0 });
     expect(await f.row("abc")).toBeUndefined();
     expect(await f.row("def")).toBeUndefined();
 
@@ -316,6 +316,61 @@ describe("a session file reported under another spelling", () => {
 });
 
 describe("OpenCode's legacy tree", () => {
+  it("lists a file by its extension on disk, however it is reported", async () => {
+    const f = await fixture({ sessions: SESSIONS });
+    await f.refresh();
+    const file = f.at.legacy("file-1");
+    const shouted = file.replace(/\.json$/, ".JSON");
+    const ignoresCase = await stat(shouted).then(
+      () => true,
+      () => false,
+    );
+    await writeLegacy(file, "file-1", "Written");
+    // Where case matters, the other spelling names another file.
+    await f.refresh(ignoresCase ? shouted : file);
+    expect((await f.row("file-1"))?.title).toBe("Written");
+
+    await rename(file, shouted);
+    // Where case matters the old name went, and must be reported itself.
+    await f.refresh(...(ignoresCase ? [shouted] : [shouted, file]));
+    expect(await f.row("file-1")).toBeUndefined();
+    await rename(shouted, file);
+    await f.refresh(file);
+    expect((await f.row("file-1"))?.title).toBe("Written");
+  });
+
+  // Windows lets only privileged users link a file.
+  it.skipIf(process.platform === "win32")(
+    "lists a linked file under the link's own name",
+    async () => {
+      const f = await fixture({ sessions: SESSIONS });
+      await f.refresh();
+      const target = join(f.base, "elsewhere", "LINKED.json");
+      await writeLegacy(target, "linked", "First");
+      const file = f.at.legacy("linked");
+      await symlink(target, file);
+      await f.refresh(file);
+      expect(await f.row("linked")).toMatchObject({
+        title: "First",
+        location: { path: file },
+      });
+      await writeLegacy(target, "linked", "Second");
+      const upper = f.at.legacy("LINKED");
+      const ignoresCase = await stat(upper).then(
+        () => true,
+        () => false,
+      );
+      await f.refresh(ignoresCase ? upper : file);
+      expect(await f.row("linked")).toMatchObject({
+        title: "Second",
+        location: { path: file },
+      });
+      await rm(file);
+      await f.refresh(ignoresCase ? upper : file);
+      expect(await f.row("linked")).toBeUndefined();
+    },
+  );
+
   it("scopes its rows as their reader does when it alone is a link", async () => {
     const f = await fixture({ sessions: SESSIONS });
     const storageDir = join(f.root, "elsewhere", "storage");

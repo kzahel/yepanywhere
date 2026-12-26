@@ -244,7 +244,8 @@ export class OpenCodeSessionCatalogAdapter
       known.files,
       async (file) => {
         const name = await nameOnDisk(join(this.storeKey, "session", file));
-        return name && join(dirname(file), name);
+        // Any case can be reported, but a whole scan lists only this one.
+        return name?.endsWith(".json") ? join(dirname(file), name) : undefined;
       },
       context.signal,
     );

@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -33,15 +33,22 @@ export async function physicalPath(path: string): Promise<string> {
 }
 
 /**
- * The name the disk has for a file, which a case-insensitive filesystem lets
- * differ from the one given; none when there is no such file. A link keeps
- * the name it was given.
+ * The name a directory lists for an entry, which a case-insensitive filesystem
+ * lets differ from the one given; none when there is no such entry. Resolving
+ * a link would name its target, so only its directory can say how the link
+ * itself is spelled.
  */
 export async function nameOnDisk(path: string): Promise<string | undefined> {
   const name = basename(path);
   try {
-    const actual = basename(await realpath(path));
-    return actual.toLowerCase() === name.toLowerCase() ? actual : name;
+    if (!(await lstat(path)).isSymbolicLink())
+      return basename(await realpath(path));
+    const names = await readdir(dirname(path));
+    if (names.includes(name)) return name;
+    const alike = names.filter(
+      (other) => other.toLowerCase() === name.toLowerCase(),
+    );
+    return alike.length === 1 ? alike[0] : name;
   } catch {
     return undefined;
   }

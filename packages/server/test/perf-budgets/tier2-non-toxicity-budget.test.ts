@@ -151,7 +151,11 @@ describe("Tier-2 stores behind retained collections", () => {
     expect((await f.refresh(transcript)).counts).toEqual(NO_FS);
 
     await rm(join(summary("grok-4"), ".."), { recursive: true });
-    expect((await f.refresh(summary("grok-4"))).counts).toEqual(NO_FS);
+    expect((await f.refresh(summary("grok-4"))).counts).toEqual({
+      ...NO_FS,
+      // Its project directory, and its own.
+      lstat: 2,
+    });
     expect(await f.row("grok-4")).toBeUndefined();
 
     // A published session becomes a child, and stays one when it is written.
@@ -259,7 +263,7 @@ describe("Tier-2 stores behind retained collections", () => {
     expect((await f.row("file-2"))?.title).toBe("Migrated");
 
     await rm(edited);
-    expect((await f.refresh(edited)).counts).toEqual(NO_FS);
+    expect((await f.refresh(edited)).counts).toEqual({ ...NO_FS, lstat: 1 });
     expect(await f.row("file-1")).toBeUndefined();
 
     // Legacy messages are no part of a row; a moved project is all of its rows.
@@ -672,7 +676,11 @@ describe("Tier-2 store scans", () => {
       const root = await temporaryRoot();
       const { at } = await seed(root);
       const read = copilotTranscript.readCopilotTranscriptHead;
-      const waiting: { finish(): void; fail(error: Error): void }[] = [];
+      const waiting: {
+        id: string;
+        finish(): void;
+        fail(error: Error): void;
+      }[] = [];
       const state = { running: 0, most: 0, calls: 0 };
       vi.spyOn(
         copilotTranscript,
@@ -683,7 +691,7 @@ describe("Tier-2 store scans", () => {
         try {
           const head = await read(...args);
           await new Promise<void>((finish, fail) => {
-            waiting.push({ finish, fail });
+            waiting.push({ id: args[1], finish, fail });
           });
           return head;
         } finally {
@@ -721,8 +729,11 @@ describe("Tier-2 store scans", () => {
       const { listed, scan, state, waiting, isWaiting } = await held();
       for (let left = SESSIONS; left > 0; left -= MAX_CONCURRENT_READS) {
         await isWaiting(Math.min(left, MAX_CONCURRENT_READS));
-        // Each batch ends last first.
-        for (const read of waiting.splice(0).reverse()) {
+        // Each batch ends last listed first, in whatever order it was read.
+        const batch = new Map(waiting.splice(0).map((read) => [read.id, read]));
+        for (const id of listed.toReversed()) {
+          const read = batch.get(id);
+          if (!read) continue;
           read.finish();
           await tick();
         }
