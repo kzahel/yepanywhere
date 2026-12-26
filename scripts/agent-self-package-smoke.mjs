@@ -55,14 +55,14 @@ try {
       recursive: true,
       filter: (source) => !source.split(/[\\/]/).includes("node_modules"),
     });
-    const packed = JSON.parse(
-      execFileSync(
-        npm,
-        ["pack", "./package", "--json", "--ignore-scripts"],
-        options,
-      ),
-    );
-    tarball = join(directory, packed[0].filename);
+    // Only consume the filename. The JSON file inventory can exceed
+    // execFileSync's output buffer on a full client bundle.
+    const filename = execFileSync(
+      npm,
+      ["pack", "./package", "--silent", "--ignore-scripts"],
+      options,
+    ).trim();
+    tarball = join(directory, filename);
   }
   // Retain exactly the bytes being installed; publishing must use this archive.
   if (artifactDir) {
