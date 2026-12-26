@@ -1,5 +1,10 @@
 import type { InboxItem } from "../api/inbox";
 import { useI18n } from "../i18n";
+import {
+  fleetHostIcon,
+  fleetHostName,
+  peerLauncherHost,
+} from "../lib/fleetHostDisplay";
 import { describeProviderRuntimeStatus } from "../lib/providerRuntimeStatus";
 import { formatSessionRelativeTime } from "../lib/sessionAge";
 import { ProviderBadge } from "./ProviderBadge";
@@ -58,6 +63,31 @@ function InboxSessionLabels({ item }: { item: InboxItem }) {
   );
 }
 
+/** Which other server launched the session, when one did. */
+function InboxPeerLauncher({ peer }: { peer: InboxItem["createdByPeer"] }) {
+  const { t } = useI18n();
+  if (!peer) return null;
+  const host = peerLauncherHost(peer);
+  const name = fleetHostName(host, t("fleetPeerFallback"));
+  const hint = peer.titleHint?.trim();
+  return (
+    <Badge
+      size="small"
+      className={styles.peer}
+      tooltip={
+        hint
+          ? t("inboxViaPeerTooltipTitled", { title: hint, peer: name })
+          : t("inboxViaPeerTooltip", { peer: name })
+      }
+      data-testid="inbox-peer-launcher"
+    >
+      <span className={styles.peerText}>
+        {t("inboxViaPeer", { peer: `${fleetHostIcon(host)} ${hint || name}` })}
+      </span>
+    </Badge>
+  );
+}
+
 export function InboxSessionMetadata({
   item,
   showProjectName,
@@ -102,6 +132,7 @@ export function InboxSessionMetadata({
             {t(badge.label as never)}
           </Badge>
         )}
+        <InboxPeerLauncher peer={item.createdByPeer} />
         <InboxSessionLabels item={item} />
         {showActivity && item.providerPhase && (
           <span className={styles.activity}>

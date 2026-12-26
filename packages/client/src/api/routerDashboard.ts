@@ -7,6 +7,7 @@ import type {
   AgentAuthRouterOverview,
 } from "@yep-anywhere/shared/agent-auth-router";
 import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
+import { readSseFrames, type SseFrame } from "../lib/sseFrames";
 import { fetchJSON } from "./sourceApiFetch";
 
 const CONNECTIONS = "/agent-auth-router/connections";
@@ -46,34 +47,12 @@ export function isRevokedRouterError(error: unknown): boolean {
   return candidate.code === "revoked" || candidate.status === 401;
 }
 
-function nextSseBoundary(buffer: string): { index: number; length: number } {
-  const lf = buffer.indexOf("\n\n");
-  const crlf = buffer.indexOf("\r\n\r\n");
-  if (lf === -1 && crlf === -1) return { index: -1, length: 0 };
-  if (lf !== -1 && (crlf === -1 || lf < crlf)) return { index: lf, length: 2 };
-  return { index: crlf, length: 4 };
-}
-
-function parseSseFrame(raw: string): { event: string; data: string } | null {
-  let event = "message";
-  const dataLines: string[] = [];
-  for (const line of raw.replace(/\r\n/g, "\n").split("\n")) {
-    if (!line || line.startsWith(":")) continue;
-    if (line.startsWith("event:")) {
-      event = line.slice(6).trim();
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trimStart());
-    }
-  }
-  if (!dataLines.length && event !== "revoked") return null;
-  return { event, data: dataLines.join("\n") };
-}
-
 /** Hand one frame to its handler; a frame that ends the stream returns why. */
 function deliverDashboardFrame(
-  { event, data }: { event: string; data: string },
+  { event, data }: SseFrame,
   handlers: RouterDashboardStreamHandlers,
 ): RouterDashboardStreamExit | null {
+  if (data === null && event !== "revoked") return null;
   if (event === "revoked") {
     handlers.onRevoked();
     return { kind: "revoked" };
@@ -91,30 +70,6 @@ function deliverDashboardFrame(
     handlers.onOverview(payload as AgentAuthRouterOverview);
   }
   return null;
-}
-
-async function readDashboardFrames(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  handlers: RouterDashboardStreamHandlers,
-  signal: AbortSignal,
-): Promise<RouterDashboardStreamExit> {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    if (signal.aborted) return { kind: "aborted" };
-    buffer += decoder.decode(chunk.value, { stream: true });
-    let boundary = nextSseBoundary(buffer);
-    while (boundary.index !== -1) {
-      const frame = parseSseFrame(buffer.slice(0, boundary.index));
-      buffer = buffer.slice(boundary.index + boundary.length);
-      const exit = frame && deliverDashboardFrame(frame, handlers);
-      if (exit) return exit;
-      boundary = nextSseBoundary(buffer);
-    }
-  }
-  return signal.aborted ? { kind: "aborted" } : { kind: "closed" };
 }
 
 /** The error a response that is not an event stream describes. */
@@ -217,7 +172,12 @@ export async function streamRouterDashboard(
   };
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    return await readDashboardFrames(reader, handlers, signal);
+    const exit = await readSseFrames(
+      reader,
+      (frame) => deliverDashboardFrame(frame, handlers),
+      signal,
+    );
+    return exit ?? (signal.aborted ? { kind: "aborted" } : { kind: "closed" });
   } finally {
     signal.removeEventListener("abort", onAbort);
     await reader.cancel().catch(() => {});

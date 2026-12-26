@@ -349,6 +349,78 @@ the corresponding Inbox. A receipt can still be dispatching. Retrying the
 same decision reuses its command key. A conflicting decision cannot replace
 it.
 
+### Fleet Inbox in the client
+
+The global Inbox header offers **Local | Fleet** when the server advertises
+`fleet-inbox`, the viewer is not a limited user, and the server has at least
+one paired peer. `?scope=fleet` selects Fleet and offers the control even
+before a peer answers. Local is the default and is the single-host Inbox,
+unchanged. To learn whether a peer is paired, Local reads the fleet snapshot
+once per visit and follows nothing. A server without the capability is asked
+nothing. A refusal (HTTP 403 or 401, on either read) hides the control and
+shows Local without an error, including when Fleet was requested.
+
+Fleet follows `GET /api/fleet/events` over direct HTTP or the encrypted
+relay stream. The first snapshot shows at once. A host status event replaces
+that host alone. Row updates are answered by one snapshot read at a time: any
+that arrive during a read cost one more read, and a revision already shown
+costs none. A closed stream reconnects after 1 second, doubling to 30 and
+starting over once a snapshot arrives. A failed stream also reads the snapshot
+once per attempt. If that read fails too, the last rows stay on screen under
+a warning. Leaving Fleet or the page ends the stream and any pending
+reconnect.
+
+The host strip lists **All** and each server: its emoji (a generic mark when
+it has none), its label or else hostname, the live session count it reports
+(or the loaded attention and active rows), and `load/CPUs · GiB free` while
+it is current. A server whose rows are not current has a dashed chip that
+says `reconnecting`, `cached`, `offline`, `unsupported` or `sign-in needed`,
+with a **Retry** that asks the hub to retry that peer alone. Choosing a chip
+keeps the rows that run on that server. The strip scrolls sideways on a
+phone and wraps on a wide page. Beside the layout control, a summary counts
+current servers (`5/5 warm`, `4/5 warm · 1 reconnecting`).
+
+**Grouped | Flat** starts Grouped and is remembered in localStorage per hub,
+apart from the single-host choice. Project pills offer up to eight project
+names with loaded rows, most rows first; projects of one name on different
+servers are one pill. Fleet has no selection, row menu, Started via or
+Labels filter, and neither filter choice outlives the visit.
+
+Rows, open trees, dismissals, ancestors and hidden-child counts are all keyed
+by `${serverId}:${sessionId}`, so equal session ids on two servers stay
+separate sessions. Grouped follows `createdBy` to a creator on any server,
+through `parents` and through tier rows alike, under the
+[Grouped view](#grouped-view) rules for sections, idle roots, cycles and
+depth. A host filter says where work runs, not who started it: a creator on
+another server, or one whose own row the filter left out, still heads its
+tree. A creator outside the project filter is not shown, and its children
+become top-level.
+
+A card leads with its server's emoji. A session launched from another server
+leads with `☁️ → 🏋️` instead, and names its launcher as `via ☁️ title` when
+that row is known, else by the launching server's name. A tree whose members
+run on more than one server lists their emojis on its strip. A nested row
+shows its own server's emoji and name, its model, one label (`implementor`,
+`reviewer` or `supervisor` when it has one, else its first), **remote from
+☁️** when its server is not its root's, and **cached** when its server is not
+current. A tree whose child needs attention opens by itself, on whichever
+server the child runs.
+
+A row for a pending `tool-approval` has **Allow** and **Deny**. They answer
+`pendingRequestId` through the hub, or read the session's requests first
+when the row has none and answer its one answerable permission request. With
+none, the row says to open the session. A sent answer replaces the buttons
+with **Allowed** or **Denied** until the row's request changes; a failure
+shows its message and leaves both buttons. Questions have no inline answer.
+
+A row on the viewed server is an in-app link. A row on a peer opens that
+server's own session page in a new tab, marked `↗`. A viewer on the relay
+uses `/-/relay/<relayUsername>` on its own origin, else the peer's direct
+URL. A direct viewer uses the direct URL, else the relay route when its own
+origin serves relay routes (the hosted client). Only `http` and `https`
+direct URLs are followed. A peer with neither is plain content whose tooltip
+says no web address is configured.
+
 ### Session labels in the client
 
 Card rows on single-host and merged Multi-Host Inbox show labels as subdued

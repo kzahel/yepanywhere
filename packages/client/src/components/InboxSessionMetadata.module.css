@@ -36,6 +36,21 @@
   text-overflow: ellipsis;
 }
 
+/* Scannable at a glance; a long server or title gives way to the age. */
+.peer {
+  min-width: 0;
+  max-width: 22ch;
+  flex-shrink: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.peerText {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 .labels {
   display: flex;
   align-items: center;

@@ -22,7 +22,7 @@ import { SessionRouterAccountChip } from "./SessionRouterAccountChip";
 import { SessionAppAction } from "./SessionRightPane";
 import { ProjectBossBar } from "./ProjectBossBar";
 import { ProjectBossMenuItems } from "./ProjectBossMenuItems";
-import { SessionCreatorBar } from "./SessionCreatorBar";
+import { SessionCreatorBar, SessionPeerLauncherBar } from "./SessionCreatorBar";
 import { SidebarLauncher } from "./SidebarLauncher";
 import { Badge } from "./ui/Badge";
 import { ButtonBase, IconButton } from "./ui/Button";
@@ -1039,6 +1039,8 @@ export function SessionHeader(props: SessionHeaderProps) {
               sessionId={actualSessionId}
               creatorId={session.createdBySessionId}
             />
+          ) : session?.createdByPeer ? (
+            <SessionPeerLauncherBar peer={session.createdByPeer} />
           ) : null
         }
       />

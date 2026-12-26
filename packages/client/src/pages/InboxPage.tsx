@@ -1,7 +1,13 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
+import {
+  FleetInboxView,
+  type InboxScope,
+  InboxScopeControl,
+} from "../components/FleetInboxView";
 import { InboxContent } from "../components/InboxContent";
 import { PageHeader } from "../components/PageHeader";
+import { useFleetInboxScope } from "../hooks/useFleetInbox";
 import { useProjects } from "../hooks/useProjects";
 import { useI18n } from "../i18n";
 import { MainContent, useNavigationLayout } from "../layouts";
@@ -17,6 +23,19 @@ export function InboxPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const projectId = searchParams.get("project") ?? undefined;
+  const fleetScope = useFleetInboxScope(searchParams.get("scope") === "fleet");
+
+  const handleScopeChange = useCallback(
+    (scope: InboxScope) => {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        if (scope === "fleet") next.set("scope", "fleet");
+        else next.delete("scope");
+        return next;
+      });
+    },
+    [setSearchParams],
+  );
 
   const handleProjectChange = useCallback(
     (newProjectId: string | undefined) => {
@@ -39,17 +58,30 @@ export function InboxPage() {
     <MainContent isWideScreen={isWideScreen}>
       <PageHeader
         title={
-          projectName
+          projectName && !fleetScope.active
             ? t("inboxTitleWithProject", { project: projectName })
             : t("inboxTitle")
         }
+        crossHost={fleetScope.active}
+        actions={
+          fleetScope.offered ? (
+            <InboxScopeControl
+              scope={fleetScope.active ? "fleet" : "local"}
+              onChange={handleScopeChange}
+            />
+          ) : undefined
+        }
       />
 
-      <InboxContent
-        projectId={projectId}
-        projects={projects}
-        onProjectChange={handleProjectChange}
-      />
+      {fleetScope.active ? (
+        <FleetInboxView fleet={fleetScope.fleet} />
+      ) : (
+        <InboxContent
+          projectId={projectId}
+          projects={projects}
+          onProjectChange={handleProjectChange}
+        />
+      )}
     </MainContent>
   );
 }

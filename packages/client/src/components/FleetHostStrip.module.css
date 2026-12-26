@@ -1,0 +1,97 @@
+/*
+ * The fleet's servers: one row that scrolls sideways on a phone, wrapping
+ * onto further rows where the page is wide enough to show every server.
+ */
+
+.strip {
+  display: flex;
+  overflow-x: auto;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 2px 2px var(--space-1);
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.host {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Sized by its content, not the card's full width. */
+.strip .chip {
+  display: inline-flex;
+  width: auto;
+  max-width: 78vw;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.icon {
+  flex-shrink: 0;
+  font-size: var(--font-size-lg);
+  line-height: 1;
+}
+
+.name {
+  overflow: hidden;
+  min-width: 0;
+  font-size: var(--font-size-base);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.telemetry,
+.status {
+  flex-shrink: 0;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry {
+  color: var(--text-muted);
+}
+
+.status {
+  color: var(--warning-color);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+}
+
+.dotWarm {
+  background: var(--success-color);
+}
+
+.dotRetrying {
+  background: var(--warning-color);
+}
+
+.dotDown {
+  box-sizing: border-box;
+  border: 1.5px solid var(--text-dimmed);
+}
+
+@media (width > 600px) {
+  .strip {
+    overflow-x: visible;
+    flex-wrap: wrap;
+  }
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

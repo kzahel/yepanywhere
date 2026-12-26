@@ -1,0 +1,326 @@
+/*
+ * A Fleet Inbox entry: a session card that names its server, a strip that
+ * sums up the sessions it launched, and the outline that strip opens.
+ */
+
+.card {
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  list-style: none;
+}
+
+.cardAttention {
+  border-color: color-mix(in srgb, var(--attention-color) 42%, transparent);
+}
+
+.root {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.rootLink {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: var(--space-3) 1rem;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.rootLink:any-link:hover .title {
+  text-decoration: underline;
+}
+
+/* The card clips an outset ring. */
+.rootLink:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: -2px;
+}
+
+.rootApproval {
+  padding: 0 1rem var(--space-3);
+}
+
+/* The title may wrap; its server and mark stay on the first line. */
+.titleLine {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--space-2);
+  line-height: 1.35;
+}
+
+.route {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--font-size-lg);
+  line-height: 1.35;
+}
+
+.routeArrow {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.markSlot {
+  display: inline-flex;
+  width: 12px;
+  height: 1.35em;
+  flex: 0 0 12px;
+  align-items: center;
+  justify-content: center;
+}
+
+.idleMark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 1.5px dotted var(--text-dimmed);
+  border-radius: var(--radius-full);
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-title);
+  font-size: var(--font-size-lg);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.titleUnread {
+  font-weight: 600;
+}
+
+/* One line of fixed height, so a badge arriving never moves the card. */
+.meta {
+  display: flex;
+  min-width: 0;
+  min-height: 24px;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.details {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.project,
+.host,
+.launcher,
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The project and age hold their place; what follows gives way first. */
+.project {
+  max-width: 120px;
+  flex-shrink: 0;
+}
+
+.age {
+  flex-shrink: 0;
+}
+
+.host {
+  min-width: 0;
+}
+
+/* A label stays readable; the launcher after it takes what room is left. */
+.label {
+  min-width: 9ch;
+}
+
+.launcher {
+  min-width: 0;
+  max-width: 28ch;
+  flex-shrink: 8;
+}
+
+.model {
+  display: flex;
+  min-width: 0;
+  max-width: 48%;
+  justify-content: flex-end;
+}
+
+.labelText {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.fullModel {
+  display: flex;
+  min-width: 0;
+}
+
+.shortModel {
+  display: none;
+  min-width: 0;
+}
+
+.strip {
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 55%, transparent);
+  background: color-mix(in srgb, var(--bg-tertiary) 42%, transparent);
+}
+
+.toggle {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 1rem;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.toggle:hover {
+  background: var(--bg-hover);
+}
+
+.toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+.chevron {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  transition: transform 0.15s ease;
+}
+
+.chevronExpanded {
+  transform: rotate(90deg);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.summary {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-3);
+}
+
+.rollup {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* Status hues stay on the marks: as text this small, some fall below 4.5:1. */
+.rollupStrong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.spread {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  font-size: var(--font-size-base);
+  line-height: 1;
+}
+
+.hiddenCount {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer {
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 38%, var(--bg-secondary));
+}
+
+.outline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 0 var(--space-2);
+  border-left: 2px solid
+    color-mix(in srgb, var(--border-color) 75%, transparent);
+  list-style: none;
+}
+
+.footnote {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+@media (width <= 600px) {
+  .host,
+  .hiddenCount,
+  .fullModel {
+    display: none;
+  }
+
+  .shortModel {
+    display: flex;
+  }
+
+  .project {
+    max-width: 96px;
+  }
+
+  .rootLink {
+    padding-inline: var(--space-3);
+  }
+
+  .rootApproval {
+    padding-inline: var(--space-3);
+  }
+
+  .drawer {
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  }
+}
+
+@media (width <= 600px), (pointer: coarse) {
+  .toggle {
+    min-height: 44px;
+  }
+}

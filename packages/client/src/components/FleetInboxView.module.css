@@ -1,0 +1,24 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+/* The connection count keeps to the far edge, whatever wraps before it. */
+.summary {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.projects {
+  margin-bottom: var(--space-4);
+}
+
+/* Clip only sideways: the control trims its label to the letters' height. */
+.projectName {
+  max-width: 18ch;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+}

@@ -1,10 +1,19 @@
+import type { CreatedByPeerSummary } from "@yep-anywhere/shared";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
+import { useFleetViewer } from "../hooks/useFleetViewer";
 import {
   useCanReadSessionRelationships,
   useSessionRelationships,
 } from "../hooks/useSessionRelationships";
 import { useI18n } from "../i18n";
 import { useSessionCollectionRecord } from "../lib/clientSummaryStore";
+import {
+  fleetHostIcon,
+  fleetHostName,
+  peerLauncherHost,
+} from "../lib/fleetHostDisplay";
+import { peerLauncherUrl } from "../lib/fleetSessionUrl";
+import styles from "./SessionCreatorBar.module.css";
 import { SessionParentBar } from "./SessionParentBar";
 import { Badge } from "./ui/Badge";
 
@@ -50,6 +59,47 @@ export function SessionCreatorBar({
       title={
         parent?.customTitle || parent?.title || t("providerChildParentFallback")
       }
+    >
+      <Badge size="small">{t("composerSubagentV0")}</Badge>
+    </SessionParentBar>
+  );
+}
+
+/**
+ * Names the session on another server that launched this one. It links to
+ * that server's own web UI in a new tab when this tab can reach one, and
+ * otherwise only states where the session came from.
+ */
+export function SessionPeerLauncherBar({
+  peer,
+}: {
+  peer: CreatedByPeerSummary;
+}) {
+  const { t } = useI18n();
+  const { principal } = useActingPrincipal();
+  const viewer = useFleetViewer();
+  if (principal.username !== null) return null;
+  const host = peerLauncherHost(peer);
+  const name = fleetHostName(host, t("fleetPeerFallback"));
+  const href = peerLauncherUrl(peer, viewer) ?? undefined;
+  const hint = peer.titleHint?.trim();
+  return (
+    <SessionParentBar
+      href={href}
+      external
+      label={t("sessionPeerLauncherLabel")}
+      icon={
+        <span className={styles.peerIcon} aria-hidden="true">
+          {fleetHostIcon(host)}
+        </span>
+      }
+      title={hint ? `${name} · ${hint}` : name}
+      tooltip={t(
+        href ? "sessionPeerLauncherOpen" : "sessionPeerLauncherNoUrl",
+        {
+          peer: name,
+        },
+      )}
     >
       <Badge size="small">{t("composerSubagentV0")}</Badge>
     </SessionParentBar>

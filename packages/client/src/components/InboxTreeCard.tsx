@@ -88,7 +88,8 @@ function RootTitle({ group }: { group: Group }) {
   );
 }
 
-function StatusMark({ status }: { status: InboxChildStatus }) {
+/** The mark for what a nested or rolled-up session is doing. */
+export function InboxChildStatusMark({ status }: { status: InboxChildStatus }) {
   switch (status) {
     case "attention":
       return <span className={styles.attentionDot} aria-hidden="true" />;
@@ -127,7 +128,7 @@ function ChildrenSummary({ group }: { group: Group }) {
         if (count === 0) return null;
         return (
           <span key={status} className={`${styles.rollup} ${className ?? ""}`}>
-            <StatusMark status={status} />
+            <InboxChildStatusMark status={status} />
             {status === "attention" && count === 1
               ? t("inboxChildrenAttentionOne")
               : t(label, { count })}
@@ -185,7 +186,7 @@ function ChildRow({
         onAuxClick={onAuxClick(href)}
       >
         <span className={styles.statusSlot}>
-          <StatusMark status={status} />
+          <InboxChildStatusMark status={status} />
         </span>
         <span className={styles.childMain}>
           <span className={styles.childTitleLine}>

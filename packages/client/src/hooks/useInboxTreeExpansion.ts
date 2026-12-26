@@ -2,12 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import type { InboxItem } from "../api/inbox";
 import type { InboxTreeGroup, InboxTreeSections } from "../lib/inboxHierarchy";
 
+/** The fields that say which session a row is and what it is asking for. */
+type AttentionRow = Pick<InboxItem, "sessionId" | "pendingInputType">;
+
 /** One thing a session is asking for. Inbox rows carry no request id. */
-const attentionKey = (item: InboxItem) =>
+const attentionKey = (item: AttentionRow) =>
   `${item.sessionId}:${item.pendingInputType ?? ""}`;
 
 /** What a tree's children are asking for, which opens it. */
-function attentionInTree(group: InboxTreeGroup<InboxItem>): string[] {
+function attentionInTree<T extends AttentionRow>(
+  group: InboxTreeGroup<T>,
+): string[] {
   return group.children
     .filter((child) => child.status === "attention")
     .map((child) => attentionKey(child.item));
@@ -20,9 +25,9 @@ function attentionInTree(group: InboxTreeGroup<InboxItem>): string[] {
  * `attention` is every session needing attention before view filters, so hiding
  * a child, or showing Inbox Flat, does not pass for its request being answered.
  */
-export function useInboxTreeExpansion(
-  sections: InboxTreeSections<InboxItem>,
-  attention: readonly InboxItem[],
+export function useInboxTreeExpansion<T extends AttentionRow>(
+  sections: InboxTreeSections<T>,
+  attention: readonly T[],
 ) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   /** Requests whose tree was collapsed anyway. */

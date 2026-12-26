@@ -14,14 +14,23 @@
   font-size: var(--font-size-sm);
 }
 
-.parentLink {
+.parentLink,
+.parentOrigin {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  color: var(--link-color);
   font-weight: 500;
+}
+
+.parentLink {
+  color: var(--link-color);
   text-decoration: none;
+}
+
+/* An origin with no page to open. */
+.parentOrigin {
+  color: var(--text-primary);
 }
 
 .parentLabel {

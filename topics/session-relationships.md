@@ -617,6 +617,17 @@ browser login). Incoming credentials alone imply no reverse route. No
 network lookup is needed. These hints and the reserved optional `titleHint`
 are for display only and grant no authority. Older servers omit the field.
 
+A session with `createdByPeer` and no local creator shows **Launched by**,
+the launching server's emoji, its label or else hostname, and `titleHint`
+when present, in the bar where a local creator is named. The summary names a
+session without its project, so the bar links to the launching server's
+Inbox in a new tab, at the address the
+[Fleet Inbox](inbox.md#fleet-inbox-in-the-client) rules give for `directUrl`
+and `relayUsername`. With no usable address it states the origin and links
+nowhere. The Inbox card adds one `via ☁️ name` pill, preferring `titleHint`
+over the server's name, on its existing metadata line. Neither needs the
+Fleet Inbox or a capability, and limited users see neither.
+
 ### Sidebar nesting for created sessions
 
 Sidebar nesting for API-created (`created_session`) children is an opt-in

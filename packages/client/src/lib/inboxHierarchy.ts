@@ -99,8 +99,12 @@ export function liveSectionOf(
     : null;
 }
 
-function childStatus(
-  item: InboxHierarchyItem,
+/** What a row in `section` is doing, as an outline row or a rollup shows it. */
+export function inboxChildStatus(
+  item: Pick<
+    InboxHierarchyItem,
+    "providerPhase" | "activityInferredFromInboxTier"
+  >,
   section: InboxSection,
 ): InboxChildStatus {
   switch (section) {
@@ -302,7 +306,7 @@ export function groupInboxSections<T extends InboxHierarchyItem>({
       result[node.section].push(root.group);
     }
     if (root === node) continue;
-    const status = childStatus(node.item, node.section);
+    const status = inboxChildStatus(node.item, node.section);
     root.group.children.push({
       item: node.item,
       section: node.section,
