@@ -327,25 +327,40 @@ multiplier, unbounded parses and `gemini-project-map.json`.
    walk per sessions directory
    ([grok-session-scan.ts](../../packages/server/src/sessions/grok-session-scan.ts)).
    It is reused for five seconds whatever it found, and a later walk reads
-   only summaries whose file changed. A session newer than the walk is found
-   by its own directory rather than by another walk.
+   only summaries whose file changed. A session newer than the walk is found by its own directory. Only one
+   whose id is not its directory's name takes another walk, which every
+   lookup waiting for it shares. Readers keep no copy of a walk; the process
+   keeps those of eight directories at most, and releases one unused for five
+   minutes.
 2. **Scoped `forChangedPaths` and `ownsPath` for Grok and OpenCode:** one
-   changed Grok session reads its summary and its `subagents` list. An
-   OpenCode database, WAL or shared-memory change queries the database only,
-   and a changed legacy file reads itself and its project descriptor. Both
-   adapters remember what their last full scan found, which settles
-   removals, hidden children and a legacy file whose database row is gone.
-   Changes that can affect sessions they do not name still scan the store.
+   changed Grok session reads its summary and its `subagents` list, and a
+   change to its transcript reads nothing. An OpenCode database, WAL or
+   shared-memory change queries the database only and publishes the rows that
+   differ; a changed legacy file reads itself and queries nothing. Each
+   catalog owner holds one index per store of what its published rows were
+   made from
+   ([accepted-store-index.ts](../../packages/server/src/sessions/catalog-adapters/accepted-store-index.ts)),
+   which settles removals, hidden children, contested ids and a legacy file
+   whose database row is gone. It advances only when the catalog accepts the
+   publication. Changes that can affect sessions they do not name still scan
+   the store.
    Paths are placed whether they name a store by its configured or physical
    path, for Copilot too.
 3. **Copilot initial scan:** sixteen sessions at once, in directory order,
    stopping on abort.
 4. **`packages/server/test/perf-budgets/tier2-non-toxicity-budget.test.ts`**
-   holds these work counts and checks each scoped update against a rebuild.
+   holds these work counts, checks each scoped update against a rebuild, and
+   requires the same work for one change in a store of 5 sessions as of 50.
+   `test/sessions/native-store-index.test.ts` covers the index's ownership and
+   OpenCode's database outcomes.
+5. **YA activity on an OpenCode session** reports its database, so production
+   refreshes take the scoped path without the legacy tree.
 
-Remaining: YA activity on a Grok or OpenCode session invalidates its whole
-store rather than its file, because their watchers do not report to the
-catalog. The [catalog gap](../../gaps/session-catalog-rewrites-whole-generation-per-change.md)
+Remaining: the scoped path serves Grok only for changes reported by path, and
+nothing in production reports them yet. YA activity on a Grok session still
+scans its whole store, which is also what reveals sessions started outside YA
+until Grok's watcher events reach the catalog. Activity on a session kept only
+in OpenCode's legacy tree scans that store too. The [catalog gap](../../gaps/session-catalog-rewrites-whole-generation-per-change.md)
 holds that decision.
 
 **Verification:** `pnpm test`, `pnpm lint`, and `pnpm typecheck`.
@@ -475,7 +490,7 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | Gap | Classification | Owner stage & action |
 | --- | --- | --- |
 | [sqlite-backed-cold-storage-startup.md](../../gaps/sqlite-backed-cold-storage-startup.md) | Narrow (residual open) | Stage 7: narrow to remaining `SessionDiscoveryIndex` day shards and startup reconciliation residuals (do not close while those remain open). |
-| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4 & 5 (done): Tier-1 Antigravity and Tier-2 `forChangedPaths` landed. Stage 7: narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals and whole-store invalidation from Grok/OpenCode activity. |
+| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4 & 5 (done): Tier-1 Antigravity and Tier-2 `forChangedPaths` landed. Stage 7: narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals and whole-store scans from Grok activity. |
 | [active-session-tab-background-cost.md](../../gaps/active-session-tab-background-cost.md) | Superseded CPU framing; narrow residuals | Stage 7: mark Plan 190 CPU-ms targets superseded by [performance-contract.md](../../topics/performance-contract.md); narrow rather than close until whole-browser retention and any remaining concrete residuals are verified or split out. |
 | [blocking-work-off-the-event-loop.md](../../gaps/sketches/blocking-work-off-the-event-loop.md) | 3 direct SQLite opens; Shapes 2–4 deferred | Stage 2: close all three remaining main-thread provider-SQLite opens (`antigravity-summaries.ts`, `antigravity-db-errors.ts`, `codex-thread-index.ts` / `codex-spawn-index.ts`); keep Shapes 2–4 and per-provider worker pools explicitly deferred. |
 | [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4 & 5 (done): fixed `ProjectScanner` handover invalidation, unserialized `scheduleBackgroundValidation`, added retained Inbox coalescing, and ended Tier-2 sequential and per-project scans (Gemini's went with its removal in Plan 210); Stage 6: close once both nightly restart-herd gating and controlled-host restart verification pass. |

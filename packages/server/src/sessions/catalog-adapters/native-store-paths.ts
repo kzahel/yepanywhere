@@ -1,8 +1,41 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 /** Files a catalog adapter reads at once. */
 export const CATALOG_READ_CONCURRENCY = 16;
+
+/**
+ * The path with every link resolved. What is missing, such as a file just
+ * deleted, is named below its nearest existing parent.
+ */
+export async function physicalPath(path: string): Promise<string> {
+  const absolute = resolve(path);
+  const missing: string[] = [];
+  let current = absolute;
+  for (;;) {
+    try {
+      return join(await realpath(current), ...missing);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      missing.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/** Whether two spellings name one path, by the host's own case rules. */
+export function samePath(left: string, right: string): boolean {
+  return relative(left, right) === "";
+}
 
 function partsWithin(root: string, path: string): string[] | undefined {
   const child = relative(root, path);
@@ -17,7 +50,7 @@ function partsWithin(root: string, path: string): string[] | undefined {
  * paths, while the configured root may be or contain a link.
  */
 export class NativeStorePaths {
-  private physicalRoot?: string;
+  private physicalRoot?: Promise<string>;
 
   constructor(private readonly root: string) {}
 
@@ -25,13 +58,10 @@ export class NativeStorePaths {
   async locate(path: string): Promise<string[] | undefined> {
     const lexical = partsWithin(this.root, path);
     if (lexical) return lexical;
-    this.physicalRoot ??= await realpath(this.root).catch(() => undefined);
-    if (!this.physicalRoot) return undefined;
-    const physical = partsWithin(this.physicalRoot, path);
-    if (physical) return physical;
-    const target = await realpath(path).catch(() => undefined);
-    return target === undefined
-      ? undefined
-      : partsWithin(this.physicalRoot, target);
+    this.physicalRoot ??= physicalPath(this.root);
+    const root = await this.physicalRoot;
+    return (
+      partsWithin(root, path) ?? partsWithin(root, await physicalPath(path))
+    );
   }
 }

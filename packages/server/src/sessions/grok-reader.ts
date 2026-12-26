@@ -16,7 +16,7 @@
  */
 
 import { readFile, readdir, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { type AgentStatus, parseNativeSessionId } from "@yep-anywhere/shared";
 import type {
   NativeSessionId,
@@ -46,10 +46,11 @@ import { sortProviderChildSessions } from "./types.js";
 import { createGrokChildSource } from "./grok-child-source.js";
 import {
   type GrokSessionInfo,
-  type GrokSessionsByProject,
+  type GrokSessionScope,
+  findGrokSession,
   invalidateGrokSessionsDir,
-  locateGrokSession,
-  scanGrokSessionsDir,
+  listGrokSessions,
+  peekGrokSession,
 } from "./grok-session-scan.js";
 import type { NativeSessionRef } from "@yep-anywhere/shared";
 import {
@@ -91,19 +92,22 @@ interface GrokStoredSummary {
   current_model_id?: string;
 }
 
+/** The store directories Grok can have named for this cwd. */
+function encodedCwds(cwd: string): string[] {
+  return [
+    encodeURIComponent(cwd),
+    ...(process.platform === "win32"
+      ? [encodeURIComponent(cwd.replace(/\//g, "\\"))]
+      : []),
+  ];
+}
+
 export class GrokSessionReader implements ISessionReader {
   private closed = false;
   private readonly retirementListeners = new Set<() => void>();
   private sessionsDir: string;
   private projectPath?: string;
   private projectIdentityKey?: string;
-
-  /**
-   * This project's share of the last directory scan by session id, with
-   * sessions since located by name. Replaced with each scan.
-   */
-  private sessionCache: Map<string, GrokSessionInfo> = new Map();
-  private cachedScan?: GrokSessionsByProject;
 
   constructor(options: GrokSessionReaderOptions = {}) {
     this.sessionsDir = options.sessionsDir ?? GROK_SESSIONS_DIR;
@@ -115,56 +119,32 @@ export class GrokSessionReader implements ISessionReader {
       : undefined;
   }
 
-  /** This reader's sessions: the shared directory scan narrowed to its project. */
-  private async scanSessions(): Promise<GrokSessionInfo[]> {
-    if (this.closed) return [];
-    const scan = await scanGrokSessionsDir(this.sessionsDir);
-    if (this.closed) return [];
-    if (scan !== this.cachedScan) {
-      this.cachedScan = scan;
-      const infos = this.projectIdentityKey
-        ? (scan.get(this.projectIdentityKey) ?? [])
-        : [...scan.values()].flat();
-      // Copies, because a reader brings its own up to date.
-      this.sessionCache = new Map(infos.map((info) => [info.id, { ...info }]));
-    }
-    return Array.from(this.sessionCache.values());
+  private get scope(): GrokSessionScope {
+    return {
+      sessionsDir: this.sessionsDir,
+      projectIdentityKey: this.projectIdentityKey,
+    };
   }
 
-  /**
-   * One session by id. One that started after the shared scan is read from
-   * its own directory, so a miss does not walk the store again.
-   */
+  /** This reader's sessions, from the directory scan every reader shares. */
+  private async scanSessions(): Promise<GrokSessionInfo[]> {
+    if (this.closed) return [];
+    const sessions = await listGrokSessions(this.scope);
+    return this.closed ? [] : sessions;
+  }
+
   private async findSession(
     sessionId: string,
   ): Promise<GrokSessionInfo | undefined> {
-    await this.scanSessions();
-    const known = this.sessionCache.get(sessionId);
-    if (known || this.closed) return known;
-    const info = await locateGrokSession(
-      this.sessionsDir,
-      sessionId,
-      this.projectPath === undefined ? undefined : this.encodedCwds(),
-    );
-    if (this.closed || !info) return undefined;
-    this.sessionCache.set(info.id, info);
-    return info;
-  }
-
-  /** The store directories this project's sessions can be in. */
-  private encodedCwds(): string[] {
-    const cwd = this.projectPath ?? "";
-    return [
-      ...new Set([
-        encodeURIComponent(cwd),
-        ...(process.platform === "win32"
-          ? [encodeURIComponent(cwd.replace(/\//g, "\\"))]
-          : []),
-        ...[...this.sessionCache.values()].map((info) =>
-          basename(dirname(info.dirPath)),
-        ),
-      ]),
-    ];
+    if (this.closed) return undefined;
+    const info = await findGrokSession(this.scope, sessionId, {
+      encodedCwds:
+        this.projectPath === undefined
+          ? undefined
+          : encodedCwds(this.projectPath),
+      isCancelled: () => this.closed,
+    });
+    return this.closed ? undefined : info;
   }
 
   private async readStoredSummary(
@@ -188,7 +168,6 @@ export class GrokSessionReader implements ISessionReader {
         id !== info.id ||
         getProjectIdentityKey(cwd) !== getProjectIdentityKey(info.cwd)
       ) {
-        this.sessionCache.delete(info.id);
         invalidateGrokSessionsDir(this.sessionsDir);
         return null;
       }
@@ -741,7 +720,7 @@ export class GrokSessionReader implements ISessionReader {
       meta.parent_session_id !== parent.dirBasename
     )
       return null;
-    let child = this.sessionCache.get(agentId);
+    let child = peekGrokSession(this.scope, agentId);
     if (!child && parent && meta) {
       // Native metadata proves this exact child. Probe its conventional sibling
       // directly; do not re-enumerate the project on every cache miss.
@@ -757,7 +736,6 @@ export class GrokSessionReader implements ISessionReader {
       };
       if (await this.readStoredSummary(candidate)) {
         if (this.closed) return null;
-        this.sessionCache.set(candidate.id, candidate);
         child = candidate;
       }
     }
@@ -804,7 +782,8 @@ export class GrokSessionReader implements ISessionReader {
       parent,
       root: this.sessionsDir,
       projectPath: this.projectPath,
-      knownParentPath: () => this.sessionCache.get(parent.id)?.summaryPath,
+      knownParentPath: () =>
+        peekGrokSession(this.scope, parent.id)?.summaryPath,
       isRetired: () => this.closed,
       onRetire: (listener) => {
         this.retirementListeners.add(listener);
@@ -875,7 +854,6 @@ export class GrokSessionReader implements ISessionReader {
     this.closed = true;
     for (const listener of this.retirementListeners) listener();
     this.retirementListeners.clear();
-    this.sessionCache.clear();
   }
 
   private async collectProviderChildIds(

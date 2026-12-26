@@ -73,8 +73,16 @@ export interface OpenCodeDbCatalogRow {
   directory: string;
   title: string | null;
   timeCreated: number | null;
-  timeUpdated: number | null;
+  timeUpdated: number;
 }
+
+/** Every session id in the store: null for a child, or one with no place. */
+export type OpenCodeDbCatalog =
+  | {
+      state: "read";
+      sessions: ReadonlyMap<string, OpenCodeDbCatalogRow | null>;
+    }
+  | { state: "unreadable" };
 
 /** Child session keyed by `session.parent_id` (OpenCode task / subagent). */
 export interface OpenCodeDbChildSessionRow {
@@ -93,6 +101,27 @@ export interface OpenCodeRelationshipSnapshot {
 
 interface DbRow {
   [column: string]: unknown;
+}
+
+function parseCatalogRow(id: string, row: DbRow): OpenCodeDbCatalogRow | null {
+  if (
+    row.parent_id ||
+    typeof row.worktree !== "string" ||
+    typeof row.directory !== "string" ||
+    !isAbsolutePath(row.directory)
+  )
+    return null;
+  const timeCreated = numberOrNull(row.time_created);
+  const timeUpdated = numberOrNull(row.time_updated) ?? timeCreated;
+  if (timeUpdated === null) return null;
+  return {
+    id,
+    worktree: row.worktree,
+    directory: row.directory,
+    title: typeof row.title === "string" ? row.title : null,
+    timeCreated,
+    timeUpdated,
+  };
 }
 
 export class OpenCodeDbReader {
@@ -118,30 +147,24 @@ export class OpenCodeDbReader {
     this.dbStamp = undefined;
   }
 
-  private async batch(
+  /** None when there is no database; throws when it cannot be read. */
+  private async query(
     steps: readonly ProviderSqliteBatchStep[],
-    options: { transactional?: boolean; strict?: boolean } = {},
-  ): Promise<unknown[] | null> {
-    if (this.closed || !openCodeDbReaderEnabled()) {
-      if (options.strict) {
-        throw new Error("OpenCode native relationship store unavailable");
-      }
-      return null;
-    }
+    transactional?: boolean,
+  ): Promise<unknown[] | undefined> {
+    if (this.closed) throw new Error("OpenCode database reader is closed");
+    if (!openCodeDbReaderEnabled()) return undefined;
     try {
       const reply = await this.workerHost.run<ProviderSqliteBatchQueryResult>({
         op: "batchQuery",
         path: this.databasePath,
         steps,
-        transactional: options.transactional,
+        transactional,
         keepOpen: true,
       });
       if (reply.unavailable || !reply.results) {
         this.resetCaches();
-        if (options.strict) {
-          throw new Error("OpenCode native relationship store unavailable");
-        }
-        return null;
+        return undefined;
       }
       if (this.dbStamp !== reply.stamp) {
         this.projectIdCache.clear();
@@ -151,9 +174,24 @@ export class OpenCodeDbReader {
       return reply.results;
     } catch (error) {
       this.resetCaches();
+      throw error;
+    }
+  }
+
+  private async batch(
+    steps: readonly ProviderSqliteBatchStep[],
+    options: { transactional?: boolean; strict?: boolean } = {},
+  ): Promise<unknown[] | null> {
+    try {
+      const results = await this.query(steps, options.transactional);
+      if (results) return results;
+    } catch (error) {
       if (options.strict) throw error;
       return null;
     }
+    if (options.strict)
+      throw new Error("OpenCode native relationship store unavailable");
+    return null;
   }
 
   private async getSessionColumns(
@@ -173,7 +211,7 @@ export class OpenCodeDbReader {
     return columns;
   }
 
-  private directoryExpressionFor(columns: Set<string>): string {
+  private directoryExpressionFor(columns: ReadonlySet<unknown>): string {
     return columns.has("directory")
       ? "COALESCE(NULLIF(s.directory, ''), p.worktree)"
       : "p.worktree";
@@ -397,39 +435,39 @@ export class OpenCodeDbReader {
   }
 
   /**
-   * Every session in the store, joined to its project's worktree, in one
-   * query. This is the install-wide catalog primitive: `listSessionRows` and
-   * `getProjectId` answer "this project's sessions", which a per-project
-   * caller multiplies by the project count.
+   * Every session in the store with its project's worktree and its parentage,
+   * as one statement sees them. This is the install-wide catalog primitive:
+   * `listSessionRows` and `getProjectId` answer "this project's sessions",
+   * which a per-project caller multiplies by the project count. Unlike the
+   * other reads it tells a store that holds nothing from one it cannot read,
+   * because a catalog removes sessions on the first and keeps them on the
+   * second.
    */
-  async listAllSessionRows(): Promise<OpenCodeDbCatalogRow[]> {
-    const columns = await this.getSessionColumns();
-    if (!columns) return [];
-    const dirExpr = this.directoryExpressionFor(columns);
-    const results = await this.batch([
-      {
-        sql: `SELECT s.id AS id, s.title AS title, s.time_created AS time_created, s.time_updated AS time_updated, ${dirExpr} AS directory, CASE WHEN p.id = 'global' THEN ${dirExpr} ELSE p.worktree END AS worktree FROM session s JOIN project p ON p.id = s.project_id`,
-        mode: "all",
-      },
-    ]);
-    const rows = (results?.[0] as DbRow[] | undefined) ?? [];
-    const out: OpenCodeDbCatalogRow[] = [];
-    for (const row of rows) {
-      if (typeof row.id !== "string") continue;
-      if (typeof row.directory !== "string" || !isAbsolutePath(row.directory)) {
-        continue;
-      }
-      out.push({
-        id: row.id,
-        worktree:
-          typeof row.worktree === "string" ? row.worktree : row.directory,
-        directory: row.directory,
-        title: typeof row.title === "string" ? row.title : null,
-        timeCreated: numberOrNull(row.time_created),
-        timeUpdated: numberOrNull(row.time_updated),
-      });
+  async readCatalog(): Promise<OpenCodeDbCatalog> {
+    try {
+      // A new read of the columns: these rows are not retried without them.
+      const table = await this.query([
+        { sql: "PRAGMA table_info(session)", mode: "all" },
+      ]);
+      const columns = new Set(
+        ((table?.[0] as DbRow[] | undefined) ?? []).map((row) => row.name),
+      );
+      const sessions = new Map<string, OpenCodeDbCatalogRow | null>();
+      if (!columns.size) return { state: "read", sessions };
+      const directory = this.directoryExpressionFor(columns);
+      const results = await this.query([
+        {
+          sql: `SELECT s.id AS id, ${columns.has("parent_id") ? "s.parent_id" : "NULL"} AS parent_id, s.title AS title, s.time_created AS time_created, s.time_updated AS time_updated, ${directory} AS directory, CASE WHEN p.id = 'global' THEN ${directory} ELSE p.worktree END AS worktree FROM session s LEFT JOIN project p ON p.id = s.project_id`,
+          mode: "all",
+        },
+      ]);
+      for (const row of (results?.[0] as DbRow[] | undefined) ?? [])
+        if (typeof row.id === "string")
+          sessions.set(row.id, parseCatalogRow(row.id, row));
+      return { state: "read", sessions };
+    } catch {
+      return { state: "unreadable" };
     }
-    return out;
   }
 
   /**

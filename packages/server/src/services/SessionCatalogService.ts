@@ -5,6 +5,7 @@ import { getLogger } from "../logging/logger.js";
 import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import type {
   NativeSessionCatalogAdapter,
+  SessionCatalogAdapterScan,
   SessionCatalogRow,
   SessionCatalogScanMode,
 } from "../sessions/catalog-types.js";
@@ -552,7 +553,7 @@ export class SessionCatalogService {
     );
   }
   private scopedRows(
-    kind: "path" | "native" | "questions" | "project",
+    kind: "path" | "native" | "questions" | "project" | "store",
     value: string,
   ) {
     this.ensureRunning();
@@ -740,7 +741,8 @@ export class SessionCatalogService {
     const rows: Readonly<SessionCatalogRow>[] = [],
       index = new Map<string, number>(),
       removed: SessionCatalogSqliteKey[] = [],
-      completeStores: SessionCatalogSqliteSource[] = [];
+      completeStores: SessionCatalogSqliteSource[] = [],
+      scans: SessionCatalogAdapterScan[] = [];
     const sources = replaceAll ? [] : [...basis.sources];
     let rowsScanned = 0;
     for (const adapter of adapters) {
@@ -750,7 +752,13 @@ export class SessionCatalogService {
         targetGeneration: basis.generation + 1,
         mode,
         signal,
+        publishedRows: () =>
+          this.scopedRows(
+            "store",
+            JSON.stringify([adapter.catalogFamily, adapter.storeKey]),
+          ),
       });
+      scans.push(scan);
       requireNonEmpty(scan.sourceVersion, "adapter sourceVersion");
       for await (const candidate of scan.rows) {
         throwIfAborted(signal);
@@ -812,6 +820,10 @@ export class SessionCatalogService {
         sources,
       );
     }
+    const publication = this.getToken();
+    // Another process's lineage does not hold the rows these scans describe.
+    if (publication.catalogEpoch === basis.epoch)
+      for (const scan of scans) scan.accepted?.(publication);
     const metrics = {
       durationMs: this.now() - startedAt,
       adapterScans: adapters.length,

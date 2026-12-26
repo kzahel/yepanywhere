@@ -793,12 +793,16 @@ it("maps an event's session id to the native id the catalog keys rows by", () =>
   expect(resolve("public-pending")).toBeUndefined();
 });
 
-it("rescans only the store of an unwatched session that reports activity", async () => {
+it("refreshes only the store of an unwatched session that reports activity", async () => {
   dataDir = await mkdtemp(join(tmpdir(), "retained-unwatched-"));
   const projectPath = join(dataDir, "project");
   const row = (
-    catalogFamily: "claude" | "grok",
+    catalogFamily: "claude" | "grok" | "opencode",
     sessionId: string,
+    location: SessionCatalogRow["location"] = {
+      kind: "file",
+      path: join(dataDir, `${sessionId}.jsonl`),
+    },
   ): SessionCatalogRow => ({
     catalogFamily,
     storeKey: `${catalogFamily}-store`,
@@ -807,9 +811,19 @@ it("rescans only the store of an unwatched session that reports activity", async
     updatedAt: "2026-09-08T00:00:00.000Z",
     fidelity: "head",
     sourceVersion: "v1",
-    location: { kind: "file", path: join(dataDir, `${sessionId}.jsonl`) },
+    location,
   });
-  const rows = [row("claude", "watched"), row("grok", "unwatched")];
+  const databasePath = join(dataDir, "opencode.db");
+  const rows = [
+    row("claude", "watched"),
+    row("grok", "unwatched"),
+    row("opencode", "legacy"),
+    row("opencode", "stored", {
+      kind: "database",
+      path: databasePath,
+      recordId: "stored",
+    }),
+  ];
   const requests: (string[] | undefined)[] = [];
   const bus = new EventBus();
   collections = new RetainedSessionCollections({
@@ -818,8 +832,8 @@ it("rescans only the store of an unwatched session that reports activity", async
     eventBus: bus,
     adapters: async (_rows, _signal, paths) => {
       requests.push(paths && [...paths]);
-      return ["claude", "grok"].map((family) => ({
-        catalogFamily: family as "claude" | "grok",
+      return (["claude", "grok", "opencode"] as const).map((family) => ({
+        catalogFamily: family,
         storeKey: `${family}-store`,
         scan: async () => ({
           sourceVersion: "v1",
@@ -840,6 +854,13 @@ it("rescans only the store of an unwatched session that reports activity", async
   bus.emit(event("unwatched"));
   await vi.waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[1]).toEqual(["grok-store"]);
+  // OpenCode's active sessions are in its database, which is read alone.
+  bus.emit(event("stored"));
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]).toEqual([databasePath]);
+  bus.emit(event("legacy"));
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]).toEqual(["opencode-store"]);
 });
 
 it("rescans a native store and rereads a known file from one changed set", async () => {

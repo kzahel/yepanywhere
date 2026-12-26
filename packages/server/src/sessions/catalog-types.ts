@@ -70,6 +70,13 @@ export interface SessionCatalogScanContext {
   targetGeneration: number;
   mode: SessionCatalogScanMode;
   signal: AbortSignal;
+  /** This store's rows as published, to keep what cannot now be read. */
+  publishedRows?(): readonly Readonly<SessionCatalogRow>[];
+}
+
+export interface SessionCatalogPublication {
+  catalogEpoch: string;
+  catalogGeneration: number;
 }
 
 export interface SessionCatalogAdapterScan {
@@ -80,6 +87,12 @@ export interface SessionCatalogAdapterScan {
   /** A point update leaves unmentioned keys in this source unchanged. */
   partial?: boolean;
   removed?: readonly SessionCatalogRowKey[];
+  /**
+   * Called once this scan is published, whether or not it changed a row, and
+   * never for a publication that failed. Facts an adapter keeps between scans
+   * change only here, so they always describe the published rows.
+   */
+  accepted?(publication: SessionCatalogPublication): void;
 }
 
 /** One install-wide scan adapter per eligible native provider store. */

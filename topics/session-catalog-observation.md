@@ -112,24 +112,42 @@ belong to one project joins that project the same way. Other unknown files
 request discovery (Codex still does, see
 [the gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
 A changed set that mixes native-store paths and files updates those stores and
-rereads those files. A native store updates from the named sessions alone when
-they settle the result, and otherwise scans itself whole. A path naming the
-store or a project directory, a parent that no longer names a child, and a
-session id two files claim all take the whole scan. An OpenCode database or
-sidecar path reads the database without the legacy tree; the legacy file of a
-session deleted there is listed again. Either result equals a complete scan. Session activity events do not invalidate the catalog:
-most families hear of it from their watchers, and activity on a session in a
-store observed only internally (Grok, OpenCode) rescans that one store. Event
-session ids are native unless they name a registered YA identity. Each
-`session-created` event waits three seconds for its session to arrive by its
-own file, then requests discovery only if it is still missing. Notifications
-coalesce for 300 ms; events arriving during work survive into one trailing
-pass. The dirty-path set caps at 1,024 paths,
-then becomes a single discovery request. Unarchiving reconsiders deferred
-questions without rediscovery. No timer repeatedly scans an unchanged corpus.
-Failures keep the prior generation and impose a five-second admission backoff;
-a later request or event can retry. Shutdown cancels queued work and prevents
-further publication.
+rereads those files. A Grok or OpenCode store updates from the named sessions
+alone, and otherwise scans itself whole: for a path naming the store, a project
+directory or an OpenCode project descriptor, or when a file it falls back to
+has changed unreported. Either result equals a complete scan.
+
+A scoped update needs facts its rows do not hold: which parent hides a child,
+which files claim an id, and which ids OpenCode's database has. The catalog's
+owner holds one index of them per store, for its own lifetime. A scan proposes
+changes to it, and they apply only once the catalog accepts that publication,
+so a failed one leaves both as they were. An index made for another catalog
+epoch, store location or database is not used. Of several files claiming one
+id, the last Grok directory and the first legacy OpenCode file by path are
+listed.
+
+An OpenCode database or sidecar path reads the database without the legacy
+tree, and publishes only the rows that differ. One statement reads every
+session id with its parentage. An id the database holds, even as a child,
+supersedes a legacy file with that id; once it is deleted there, only that
+file is read and listed again. A database that is absent holds no sessions,
+but one that cannot be read keeps its published rows, and is read again with
+the next change to the store.
+
+Session activity events do not invalidate the whole catalog: most families hear
+of it from their watchers. Two stores are observed only internally. Activity on
+an OpenCode session in its database reports the database. Activity on a Grok
+session, or a legacy OpenCode one, rescans that store; for Grok this is also
+how sessions started outside YA are found. Event session ids are native unless
+they name a registered YA identity. Each `session-created` event waits three
+seconds for its session to arrive by its own file, then requests discovery only
+if it is still missing. Notifications coalesce for 300 ms; events arriving
+during work survive into one trailing pass. The dirty-path set caps at 1,024
+paths, then becomes a single discovery request. Unarchiving reconsiders
+deferred questions without rediscovery. No timer repeatedly scans an unchanged
+corpus. Failures keep the prior generation and impose a five-second admission
+backoff; a later request or event can retry. Shutdown cancels queued work and
+prevents further publication.
 
 `session-catalog-updated` carries catalog status and revalidates active client
 queries. A refresh announces itself twice, once when its rows are published

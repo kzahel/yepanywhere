@@ -665,17 +665,16 @@ describe.skipIf(!loadSqliteDriver())(
       );
       const native = new OpenCodeDbReader(databasePath);
       try {
-        const rows = await native.listAllSessionRows();
-        expect(rows).toHaveLength(3);
-        expect(
-          rows.map((row) => [row.id, row.directory, row.worktree]),
-        ).toEqual(
-          expect.arrayContaining([
-            ["ses_global_a", original, original],
-            ["ses_global_b", otherDirectory, otherDirectory],
-            ["ses_global_child", original, original],
+        const at = (directory: string) =>
+          expect.objectContaining({ directory, worktree: directory });
+        expect(await native.readCatalog()).toEqual({
+          state: "read",
+          sessions: new Map([
+            ["ses_global_a", at(original)],
+            ["ses_global_b", at(otherDirectory)],
+            ["ses_global_child", null],
           ]),
-        );
+        });
       } finally {
         native.close();
       }
@@ -798,13 +797,15 @@ describe.skipIf(!loadSqliteDriver())(
       );
       const native = new OpenCodeDbReader(databasePath);
       try {
-        expect(await native.listAllSessionRows()).toEqual([
-          expect.objectContaining({
-            id: "ses_nested",
-            worktree: projectPath,
-            directory,
-          }),
-        ]);
+        expect(await native.readCatalog()).toEqual({
+          state: "read",
+          sessions: new Map([
+            [
+              "ses_nested",
+              expect.objectContaining({ worktree: projectPath, directory }),
+            ],
+          ]),
+        });
       } finally {
         native.close();
       }

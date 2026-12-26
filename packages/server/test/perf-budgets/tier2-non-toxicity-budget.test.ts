@@ -1,298 +1,70 @@
-import {
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runIdleSweeps } from "../../src/lib/processIdleSweep.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createGlobalSessionsRoutes } from "../../src/routes/global-sessions.js";
 import { createInboxRoutes } from "../../src/routes/inbox.js";
-import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
-import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
 import { CopilotSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/copilot-catalog-adapter.js";
-import {
-  nativeCatalogAdapters,
-  type NativeCatalogOptions,
-} from "../../src/sessions/catalog-adapters/native-catalog-registry.js";
-import {
-  sessionCatalogRowKey,
-  type SessionCatalogRow,
-} from "../../src/sessions/catalog-types.js";
+import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import * as copilotTranscript from "../../src/sessions/copilot-transcript.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
+import { createTestSessionMetadataService } from "../utils/session-metadata-database.js";
+import { withFsCounters } from "./helpers/fs-counter.js";
 import {
-  closeProviderSqliteWorker,
-  getProviderSqliteWorker,
-} from "../../src/storage/provider-sqlite-worker-host.js";
-import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
-import {
-  closeTestDiscoveryDatabases,
-  createTestSessionMetadataService,
-  openTestDiscoveryDatabase,
-} from "../utils/session-metadata-database.js";
-import {
-  type FsCounterSnapshot,
-  withFsCounters,
-} from "./helpers/fs-counter.js";
+  EMPTY_PROJECTS,
+  NO_FS,
+  SESSIONS,
+  cleanups,
+  cleanupTier2Stores,
+  copilotId,
+  fixture,
+  seed,
+  temporaryRoot,
+  time,
+  writeCopilot,
+  writeGrok,
+  writeJson,
+  writeLegacy,
+} from "./helpers/tier2-stores.js";
 
-const SESSIONS = 50;
-const EMPTY_PROJECTS = 20;
-const FAMILIES = ["grok", "opencode", "copilot"] as const;
 /** More file reads at once than this would starve other work of its share. */
 const MAX_CONCURRENT_READS = 16;
 
-const cleanups: Array<() => unknown> = [];
-afterEach(async () => {
-  vi.restoreAllMocks();
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+afterEach(cleanupTier2Stores);
 
-async function temporaryRoot(): Promise<string> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "ya-tier2-")));
-  cleanups.push(() => rm(root, { recursive: true, force: true }));
-  // Runs first: SQLite files must be closed before their folder is removed.
-  cleanups.push(closeProviderSqliteWorker);
-  cleanups.push(closeTestDiscoveryDatabases);
-  return root;
-}
-
-async function writeJson(path: string, value: unknown): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, JSON.stringify(value));
-}
-const time = (n: number) => Date.UTC(2026, 10, 1) + n * 60_000;
-const copilotId = (n: number) =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-/** The three Tier-2 stores below `base`, whatever path names it. */
-function stores(base: string) {
-  const grok = join(base, "grok");
-  const storage = join(base, "opencode", "storage");
-  const database = join(base, "opencode", "opencode.db");
-  const copilot = join(base, "copilot");
-  return {
-    grok,
-    storage,
-    database,
-    copilot,
-    options: {
-      grokSessionsDir: grok,
-      openCodeStorageDir: storage,
-      openCodeDatabasePath: database,
-      copilotSessionsDir: copilot,
-    } satisfies NativeCatalogOptions,
-    grokSession: (cwd: string, id: string, ...rest: string[]) =>
-      join(grok, encodeURIComponent(cwd), id, ...rest),
-    legacy: (id: string, project = "legacy") =>
-      join(storage, "session", project, `${id}.json`),
-    copilotSession: (n: number) => join(copilot, copilotId(n), "events.jsonl"),
-  };
-}
-
-async function writeGrok(
-  path: string,
-  cwd: string,
-  id: string,
-  title: string,
-): Promise<void> {
-  await writeJson(path, {
-    info: { id, cwd },
-    created_at: new Date(time(0)).toISOString(),
-    updated_at: new Date(time(1)).toISOString(),
-    generated_title: title,
-  });
-}
-const writeLegacy = (
-  path: string,
-  id: string,
-  title: string,
-  extra: object = {},
-) =>
-  writeJson(path, {
-    id,
-    title,
-    time: { created: time(0), updated: time(1) },
-    ...extra,
-  });
-async function writeCopilot(
-  path: string,
-  n: number,
-  cwd: string,
-  title: string,
-): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  const events = [
-    {
-      type: "session.start",
-      id: "start",
-      data: { sessionId: copilotId(n), context: { cwd } },
-    },
-    { type: "user.message", id: "user", data: { content: title } },
-  ];
-  await writeFile(
-    path,
-    events.map((event) => `${JSON.stringify(event)}\n`).join(""),
-  );
-}
-
-/** Fifty sessions for each store, OpenCode's in both of its own. */
-async function seed(root: string) {
-  const base = join(root, "stores");
-  const at = stores(base);
-  const project = join(root, "project");
-  await mkdir(project);
-  const pending: Promise<unknown>[] = [];
-  for (let n = 0; n < EMPTY_PROJECTS; n++) {
-    pending.push(
-      mkdir(join(at.grok, encodeURIComponent(`/work/empty-${n}`)), {
-        recursive: true,
-      }),
-      writeJson(join(at.storage, "project", `empty-${n}.json`), {
-        id: `empty-${n}`,
-        worktree: `/work/empty-${n}`,
-      }),
-    );
-  }
-  pending.push(
-    writeJson(join(at.storage, "project", "legacy.json"), {
-      id: "legacy",
-      worktree: project,
-    }),
-  );
-  for (let n = 0; n < SESSIONS; n++) {
-    pending.push(
-      writeGrok(
-        at.grokSession(project, `grok-${n}`, "summary.json"),
-        project,
-        `grok-${n}`,
-        `Grok ${n}`,
-      ),
-      writeLegacy(at.legacy(`file-${n}`), `file-${n}`, `File ${n}`),
-      writeCopilot(at.copilotSession(n), n, project, `Copilot ${n}`),
-    );
-  }
-  await Promise.all(pending);
-
-  const db = openSqliteOrThrow(at.database);
-  cleanups.push(() => db.close());
-  db.exec("PRAGMA journal_mode=WAL");
-  db.exec("CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL)");
-  db.exec(
-    "CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT, time_created INTEGER, time_updated INTEGER)",
-  );
-  db.prepare("INSERT INTO project (id, worktree) VALUES (?, ?)").run(
-    "native",
-    project,
-  );
-  const insert = db.prepare(
-    "INSERT INTO session (id, project_id, title, time_created, time_updated) VALUES (?, 'native', ?, ?, ?)",
-  );
-  const addToDatabase = (id: string, title: string) =>
-    insert.run(id, title, time(0), time(2));
-  for (let n = 0; n < SESSIONS; n++) addToDatabase(`db-${n}`, `Database ${n}`);
-  return { base, at, project, db, addToDatabase };
-}
-
-async function fixture(options: { linked?: boolean } = {}) {
-  const root = await temporaryRoot();
-  const seeded = await seed(root);
-  const { base } = seeded;
-  const link = async (name: string) => {
-    const path = join(root, name);
-    await symlink(base, path, "junction");
-    return path;
-  };
-  // What the server is configured with. Changes are always reported below
-  // `base`, the physical path, as the watcher does.
-  const configured = options.linked ? await link("configured") : base;
-  // Rebuilt under another name, so that a rebuild replaces nothing the
-  // server's own scans have learnt.
-  const mirror = await link("mirror");
-
-  const dataDir = join(root, "data");
-  const collections = new RetainedSessionCollections({
-    dataDir,
-    database: openTestDiscoveryDatabase(dataDir),
-    adapters: createCollectionCatalogAdapters({
-      scanner: { listFileCatalogProjects: async () => [] } as never,
-      readerFactory: () => {
-        throw new Error("unexpected file reader");
-      },
-      getCatalogFamilies: () => FAMILIES,
-      ...stores(configured).options,
-    }),
-  });
-  cleanups.push(() => collections.dispose());
-
-  /** Provider work anywhere in the stores: file calls and database reads. */
-  const measure = async <T>(work: () => Promise<T>) => {
-    const run = vi.spyOn(getProviderSqliteWorker(), "run");
-    const { result, counts } = await withFsCounters({ root: base }, work);
-    const databaseCalls = run.mock.calls.length;
-    run.mockRestore();
-    return { result, counts, databaseCalls };
-  };
-  const rows = async () => (await collections.read()).rows;
-  const expectParity = async () => {
-    // The catalog keeps the last row a scan yields for a key.
-    const rebuilt = new Map<string, SessionCatalogRow>();
-    for (const adapter of nativeCatalogAdapters(
-      FAMILIES,
-      stores(mirror).options,
-    )) {
-      const scan = await adapter.scan({
-        catalogEpoch: "rebuild",
-        targetGeneration: 1,
-        mode: { kind: "complete" },
-        signal: new AbortController().signal,
+/** The size of the largest map or set anything iterates until it is called. */
+function recordLargestWalk(): () => number {
+  let largest = 0;
+  const restore: (() => void)[] = [];
+  for (const prototype of [Map.prototype, Set.prototype] as {
+    size: number;
+  }[])
+    for (const name of [
+      Symbol.iterator,
+      "entries",
+      "keys",
+      "values",
+      "forEach",
+    ]) {
+      const original = Object.getOwnPropertyDescriptor(prototype, name)!;
+      const iterate = original.value as (...args: unknown[]) => unknown;
+      Object.defineProperty(prototype, name, {
+        ...original,
+        value(this: { size: number }, ...args: unknown[]) {
+          largest = Math.max(largest, this.size);
+          return iterate.apply(this, args);
+        },
       });
-      for await (const row of scan.rows) {
-        const listed: SessionCatalogRow = JSON.parse(
-          JSON.stringify(row).replaceAll(
-            JSON.stringify(mirror).slice(1, -1),
-            JSON.stringify(configured).slice(1, -1),
-          ),
-        );
-        rebuilt.set(sessionCatalogRowKey(listed), listed);
-      }
+      restore.push(() => Object.defineProperty(prototype, name, original));
     }
-    const sorted = (list: readonly Readonly<SessionCatalogRow>[]) =>
-      list
-        .map((row) => ({ ...row }))
-        .sort((a, b) => (a.sessionId < b.sessionId ? -1 : 1));
-    expect(sorted(await rows())).toEqual(
-      sorted([...rebuilt.values()]).map((row) => expect.objectContaining(row)),
-    );
+  return () => {
+    for (const undo of restore) undo();
+    return largest;
   };
-  /** One refresh for the reported paths, checked against a rebuild. */
-  const refresh = async (...paths: string[]) => {
-    for (const path of paths) collections.invalidate(path);
-    const measured = await measure(() => collections.refresh());
-    expect(collections.getState().refreshError).toBeUndefined();
-    await expectParity();
-    return measured;
-  };
-  const row = async (id: string) =>
-    (await rows()).find((candidate) => candidate.sessionId === id);
-  return { ...seeded, root, collections, measure, refresh, rows, row };
 }
-
-const NO_FS: FsCounterSnapshot = {
-  open: 0,
-  stat: 0,
-  lstat: 0,
-  readdir: 0,
-  readFile: 0,
-  read: 0,
-  bytesRead: 0,
-};
 
 describe("Tier-2 stores behind retained collections", () => {
   it("answers warm sidebar and Inbox reads without touching a provider store", async () => {
@@ -378,32 +150,35 @@ describe("Tier-2 stores behind retained collections", () => {
     expect(await f.row("grok-new")).toBeUndefined();
   });
 
-  it("walks the Grok store when a change can affect sessions it does not name", async () => {
+  it("settles Grok's hidden and contested sessions from what it knows", async () => {
     const f = await fixture();
     const parent = f.at.grokSession(f.project, "grok-0");
-    const child = join(parent, "subagents", "grok-1");
-    await mkdir(child, { recursive: true });
+    await mkdir(join(parent, "subagents", "grok-1"), { recursive: true });
     await f.refresh();
     expect(await f.row("grok-1")).toBeUndefined();
 
-    const expectWalk = (counts: FsCounterSnapshot) =>
-      expect(counts.readdir).toBeGreaterThan(EMPTY_PROJECTS);
     // Without its parent the child is a session of its own.
     await rm(parent, { recursive: true });
-    expectWalk((await f.refresh(join(parent, "summary.json"))).counts);
+    const lost = await f.refresh(join(parent, "summary.json"));
+    expect(lost.counts).toMatchObject({ stat: 2, readFile: 1, readdir: 1 });
+    expect(lost.emitted).toEqual([{ rows: 1, removed: 1, partial: true }]);
     expect(await f.row("grok-1")).toBeDefined();
 
     // Two directories claim one id, and then one of them goes.
     const twin = f.at.grokSession(f.project, "twin", "summary.json");
     await writeGrok(twin, f.project, "grok-2", "Twin");
-    expectWalk((await f.refresh(twin)).counts);
+    expect((await f.refresh(twin)).counts.readdir).toBe(1);
+    expect((await f.row("grok-2"))?.title).toBe("Twin");
     await rm(twin);
-    expectWalk((await f.refresh(twin)).counts);
+    expect((await f.refresh(twin)).counts.readdir).toBe(1);
     expect((await f.row("grok-2"))?.title).toBe("Grok 2");
 
+    // A project's directory names no session, so the store is walked.
     const cwd = join(f.at.grok, encodeURIComponent(f.project));
     await rm(cwd, { recursive: true });
-    expectWalk((await f.refresh(cwd)).counts);
+    expect((await f.refresh(cwd)).counts.readdir).toBeGreaterThan(
+      EMPTY_PROJECTS,
+    );
   });
 
   it("answers an OpenCode database change from the database alone", async () => {
@@ -432,19 +207,16 @@ describe("Tier-2 stores behind retained collections", () => {
     expect((await f.row("file-5"))?.title).toBe("Migrated");
 
     f.db.exec("DELETE FROM session WHERE id = 'file-5'");
-    // Its own project descriptor and its own file.
-    expect((await f.refresh(wal)).counts).toMatchObject({
-      stat: 1,
-      readFile: 2,
-      readdir: 0,
-    });
+    const revived = await f.refresh(wal);
+    expect(revived.counts).toMatchObject({ stat: 1, readFile: 1, readdir: 0 });
+    expect(revived.emitted).toEqual([{ rows: 1, removed: 0, partial: true }]);
     expect((await f.row("file-5"))?.title).toBe("File 5");
   });
 
   it("reads one changed legacy OpenCode session", async () => {
     const f = await fixture();
     await f.refresh();
-    const one = { stat: 1, readFile: 2, readdir: 0 };
+    const one = { stat: 1, readFile: 1, readdir: 0 };
     const edited = f.at.legacy("file-1");
     await writeLegacy(edited, "file-1", "Renamed");
     expect((await f.refresh(edited)).counts).toMatchObject(one);
@@ -469,7 +241,7 @@ describe("Tier-2 stores behind retained collections", () => {
     await rm(edited);
     expect((await f.refresh(edited)).counts).toMatchObject({
       stat: 1,
-      readFile: 1,
+      readFile: 0,
       readdir: 0,
     });
     expect(await f.row("file-1")).toBeUndefined();
@@ -527,15 +299,125 @@ describe("Tier-2 stores behind retained collections", () => {
     for (const id of ["grok-1", "file-1", copilotId(1), "db-1"])
       expect((await f.row(id))?.title, id).toBe("Renamed");
 
-    await Promise.all([rm(summary), rm(legacy), rm(events)]);
+    // Gone, and reported by a third name that no longer resolves.
+    await Promise.all(
+      [summary, events].map((path) =>
+        rm(join(path, ".."), { recursive: true }),
+      ),
+    );
+    await rm(legacy);
     f.db.exec("DELETE FROM session WHERE id = 'db-1'");
-    expect((await f.refresh(...paths)).counts.readdir).toBe(0);
+    const gone = await f.refresh(
+      f.mirror.grokSession(f.project, "grok-1", "summary.json"),
+      f.mirror.legacy("file-1"),
+      f.mirror.copilotSession(1),
+      `${f.mirror.database}-wal`,
+    );
+    expect(gone.counts.readdir).toBe(0);
     expect(await f.rows()).toHaveLength((SESSIONS - 1) * 4);
+  });
+
+  it("reads as much for one change in a large store as in a small one", async () => {
+    const work = async (sessions: number) => {
+      const f = await fixture({ sessions });
+      await f.refresh();
+      const change = async (apply: () => unknown, path: string) => {
+        await apply();
+        const walked = recordLargestWalk();
+        const { counts, databaseCalls, emitted } = await f.report(path);
+        const largest = walked();
+        await f.expectParity();
+        return { counts, databaseCalls, emitted, largest };
+      };
+      const summary = f.at.grokSession(f.project, "grok-1", "summary.json");
+      const transcript = f.at.grokSession(f.project, "grok-1", "updates.jsonl");
+      const wal = `${f.at.database}-wal`;
+      return {
+        grok: await change(
+          () => writeGrok(summary, f.project, "grok-1", "Renamed"),
+          summary,
+        ),
+        grokTranscript: await change(
+          () => writeFile(transcript, "{}\n"),
+          transcript,
+        ),
+        openCodeFile: await change(
+          () => writeLegacy(f.at.legacy("file-1"), "file-1", "Renamed"),
+          f.at.legacy("file-1"),
+        ),
+        openCodeDatabase: await change(
+          () =>
+            f.db.exec("UPDATE session SET title = 'Renamed' WHERE id = 'db-1'"),
+          wal,
+        ),
+        openCodeRemoval: await change(
+          () => f.db.exec("DELETE FROM session WHERE id = 'db-2'"),
+          wal,
+        ),
+        copilot: await change(
+          () => writeCopilot(f.at.copilotSession(1), 1, f.project, "Renamed"),
+          f.at.copilotSession(1),
+        ),
+      };
+    };
+    const small = await work(5);
+    const large = await work(SESSIONS);
+    const emitted = (rows: number, removed = 0) => [
+      { rows, removed, partial: true },
+    ];
+    expect(large).toMatchObject({
+      grok: { emitted: emitted(1), databaseCalls: 0 },
+      grokTranscript: { emitted: emitted(0), counts: NO_FS, databaseCalls: 0 },
+      openCodeFile: { emitted: emitted(1), databaseCalls: 0 },
+      openCodeDatabase: { emitted: emitted(1), counts: NO_FS },
+      openCodeRemoval: { emitted: emitted(0, 1), counts: NO_FS },
+      copilot: { emitted: emitted(1), databaseCalls: 0 },
+    });
+    for (const kind of Object.keys(large) as (keyof typeof large)[]) {
+      const { largest, ...cost } = large[kind];
+      const { largest: _, ...smallCost } = small[kind];
+      expect(cost, kind).toEqual(smallCost);
+      // One database query answers with every session, which is compared here.
+      if (!kind.startsWith("openCodeDatabase") && kind !== "openCodeRemoval")
+        expect(largest, kind).toBeLessThan(SESSIONS);
+    }
+  });
+
+  it("refreshes from reported activity what the store's watcher would", async () => {
+    const f = await fixture();
+    await f.refresh();
+    const active = async (sessionId: string) => {
+      f.bus.emit({
+        type: "session-updated",
+        sessionId,
+        projectId: toUrlProjectId(f.project),
+        timestamp: new Date().toISOString(),
+      });
+      return f.report();
+    };
+    f.db.exec("UPDATE session SET title = 'Active' WHERE id = 'db-1'");
+    const database = await active("db-1");
+    expect(database.counts).toEqual(NO_FS);
+    expect(database.databaseCalls).toBeGreaterThan(0);
+    expect(database.emitted).toEqual([{ rows: 1, removed: 0, partial: true }]);
+    expect((await f.row("db-1"))?.title).toBe("Active");
+
+    // Grok's whole store is read, which also finds a session begun elsewhere.
+    const elsewhere = f.at.grokSession(f.project, "elsewhere", "summary.json");
+    await writeGrok(elsewhere, f.project, "elsewhere", "Elsewhere");
+    const grok = await active("grok-1");
+    expect(grok.counts.readdir).toBeGreaterThan(EMPTY_PROJECTS);
+    expect(grok.databaseCalls).toBe(0);
+    expect(grok.emitted).toEqual([
+      { rows: SESSIONS + 1, removed: 0, partial: false },
+    ]);
+    expect(await f.row("elsewhere")).toBeDefined();
   });
 });
 
 describe("Tier-2 store scans", () => {
   it("walks the Grok store once for every project's reader, empty or not", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const root = await temporaryRoot();
     const { at, project } = await seed(root);
     const other = join(root, "other");
@@ -591,12 +473,44 @@ describe("Tier-2 store scans", () => {
       "grok-1",
       "Renamed, and longer",
     );
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    vi.advanceTimersByTime(4_999);
+    expect((await files()).counts).toMatchObject({ stat: 0, readFile: 0 });
+    vi.advanceTimersByTime(1);
     expect((await files()).counts).toMatchObject({
       stat: sessions,
       readFile: 1,
       readdir: 1 + cwdDirs + sessions,
     });
+
+    // Unused for five minutes, what the walk held is released.
+    vi.advanceTimersByTime(299_999);
+    runIdleSweeps(Date.now());
+    expect((await files()).counts.readFile).toBe(0);
+    vi.advanceTimersByTime(300_000);
+    runIdleSweeps(Date.now());
+    expect((await files()).counts.readFile).toBe(sessions);
+  });
+
+  it("holds the walks of no more than eight Grok stores", async () => {
+    const root = await temporaryRoot();
+    const read = async (n: number) => {
+      const sessionsDir = join(root, `store-${n}`);
+      const reader = new GrokSessionReader({ sessionsDir });
+      const { result, counts } = await withFsCounters({ root }, () =>
+        reader.listSessionFiles(sessionsDir),
+      );
+      reader.close();
+      expect(result).toHaveLength(1);
+      return counts.stat;
+    };
+    for (let n = 0; n < 9; n++) {
+      const directory = join(root, `store-${n}`, "%2Fwork", "one");
+      await writeGrok(join(directory, "summary.json"), "/work", "one", "One");
+    }
+    for (let n = 0; n < 9; n++) expect(await read(n)).toBe(1);
+    expect(await read(8)).toBe(0);
+    expect(await read(1)).toBe(0);
+    expect(await read(0)).toBe(1);
   });
 
   it("finds a Grok session newer than the shared walk by its own directory", async () => {
@@ -621,13 +535,13 @@ describe("Tier-2 store scans", () => {
       "late",
       "Late",
     );
-    for (const reader of readers) {
+    // The first finds it for every reader.
+    for (const [index, reader] of readers.entries()) {
       const { result, counts } = await withFsCounters({ root: at.grok }, () =>
         reader.getSessionSummary("late", toUrlProjectId(cwd)),
       );
       expect(result?.title).toBe("Late");
-      expect(counts.readFile).toBe(2);
-      expect(counts.readdir).toBeLessThanOrEqual(1);
+      expect(counts).toMatchObject({ readFile: 2 - index, readdir: 0 });
     }
     expect(await elsewhere.getSessionFilePath("late")).toBeNull();
     const missing = await withFsCounters({ root: at.grok }, () =>
@@ -636,47 +550,136 @@ describe("Tier-2 store scans", () => {
     expect(missing).toMatchObject({ result: null, counts: NO_FS });
   });
 
-  it("bounds a Copilot store's concurrent reads and stops them on abort", async () => {
+  it("finds a fresh Grok session whose id is not its directory's name", async () => {
     const root = await temporaryRoot();
-    const { at } = await seed(root);
-    const locate = copilotTranscript.locateCopilotTranscript;
-    let running = 0;
-    let most = 0;
-    let calls = 0;
-    let onCall = () => {};
-    vi.spyOn(copilotTranscript, "locateCopilotTranscript").mockImplementation(
-      async (...args) => {
-        calls += 1;
-        onCall();
-        most = Math.max(most, ++running);
-        try {
-          return await locate(...args);
-        } finally {
-          running -= 1;
+    const { at, project } = await seed(root);
+    const readers = Array.from(
+      { length: 6 },
+      () =>
+        new GrokSessionReader({ sessionsDir: at.grok, projectPath: project }),
+    );
+    cleanups.push(() => {
+      for (const reader of readers) reader.close();
+    });
+    const find = (id: string) =>
+      withFsCounters({ root: at.grok }, () =>
+        Promise.all(readers.map((reader) => reader.getSessionFilePath(id))),
+      );
+    const summary = (directory: string) =>
+      at.grokSession(project, directory, "summary.json");
+    // The walk that every later lookup would otherwise trust.
+    await find("grok-1");
+    const walk = { readdir: 1 + EMPTY_PROJECTS + 1 };
+
+    await writeGrok(summary("some-directory"), project, "late", "Late");
+    const late = await find("late");
+    expect(new Set(late.result)).toEqual(new Set([summary("some-directory")]));
+    // Six misses share one more walk.
+    expect(late.counts).toMatchObject(walk);
+
+    await writeGrok(summary("grok-1"), project, "replacement", "Replaced");
+    const replaced = await find("replacement");
+    expect(new Set(replaced.result)).toEqual(new Set([summary("grok-1")]));
+    expect(replaced.counts).toMatchObject(walk);
+    expect(new Set((await find("grok-1")).result)).toEqual(new Set([null]));
+
+    // One closed while it waits answers nothing.
+    await writeGrok(summary("another"), project, "closing", "Closing");
+    const closing = readers[0]!.getSessionFilePath("closing");
+    readers[0]!.close();
+    expect(await closing).toBeNull();
+    expect(await readers[1]!.getSessionFilePath("closing")).toBe(
+      summary("another"),
+    );
+  });
+
+  describe("of Copilot", () => {
+    /** Holds every session's read until it is let go. */
+    async function held() {
+      const root = await temporaryRoot();
+      const { at } = await seed(root);
+      const locate = copilotTranscript.locateCopilotTranscript;
+      const waiting: { finish(): void; fail(error: Error): void }[] = [];
+      const state = { running: 0, most: 0, calls: 0 };
+      vi.spyOn(copilotTranscript, "locateCopilotTranscript").mockImplementation(
+        async (...args) => {
+          state.calls += 1;
+          state.most = Math.max(state.most, ++state.running);
+          try {
+            await new Promise<void>((finish, fail) => {
+              waiting.push({ finish, fail });
+            });
+            return await locate(...args);
+          } finally {
+            state.running -= 1;
+          }
+        },
+      );
+      const controller = new AbortController();
+      const scan = new CopilotSessionCatalogAdapter(at.copilot).scan({
+        catalogEpoch: "epoch",
+        targetGeneration: 1,
+        mode: { kind: "complete" },
+        signal: controller.signal,
+      });
+      let settled = false;
+      const settle = () => {
+        settled = true;
+      };
+      scan.then(settle, settle);
+      const isWaiting = (count: number) =>
+        vi.waitFor(() => expect(waiting).toHaveLength(count), { interval: 1 });
+      return {
+        at,
+        scan,
+        state,
+        waiting,
+        controller,
+        isWaiting,
+        isSettled: () => settled,
+      };
+    }
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+    it("reads at most sixteen sessions at once, and keeps their order", async () => {
+      const { at, scan, state, waiting, isWaiting } = await held();
+      for (let left = SESSIONS; left > 0; left -= MAX_CONCURRENT_READS) {
+        await isWaiting(Math.min(left, MAX_CONCURRENT_READS));
+        // Each batch ends last first.
+        for (const read of waiting.splice(0).reverse()) {
+          read.finish();
+          await tick();
         }
+      }
+      const rows = [...((await scan).rows as SessionCatalogRow[])];
+      expect(rows.map((row) => row.sessionId)).toEqual(
+        await readdir(at.copilot),
+      );
+      expect(state).toEqual({
+        running: 0,
+        most: MAX_CONCURRENT_READS,
+        calls: SESSIONS,
+      });
+    });
+
+    it.each(["an abort", "a failed read"])(
+      "starts no other read after %s, and waits for those running",
+      async (cause) => {
+        const { scan, state, waiting, controller, isWaiting, isSettled } =
+          await held();
+        await isWaiting(MAX_CONCURRENT_READS);
+        const reads = waiting.splice(0);
+        if (cause === "an abort") controller.abort(new Error("stopped"));
+        else reads.splice(5, 1)[0]!.fail(new Error("stopped"));
+        await tick();
+        expect(isSettled()).toBe(false);
+        for (const read of reads) read.finish();
+        await expect(scan).rejects.toThrow("stopped");
+        expect(state).toMatchObject({
+          running: 0,
+          calls: MAX_CONCURRENT_READS,
+        });
       },
     );
-    const scan = async (signal: AbortSignal) => [
-      ...((
-        await new CopilotSessionCatalogAdapter(at.copilot).scan({
-          catalogEpoch: "epoch",
-          targetGeneration: 1,
-          mode: { kind: "complete" },
-          signal,
-        })
-      ).rows as SessionCatalogRow[]),
-    ];
-    const first = await scan(new AbortController().signal);
-    expect(first).toHaveLength(SESSIONS);
-    expect(await scan(new AbortController().signal)).toEqual(first);
-    expect(most).toBeGreaterThan(1);
-    expect(most).toBeLessThanOrEqual(MAX_CONCURRENT_READS);
-
-    const controller = new AbortController();
-    calls = 0;
-    onCall = () => controller.abort(new Error("stopped"));
-    await expect(scan(controller.signal)).rejects.toThrow("stopped");
-    expect(calls).toBeLessThanOrEqual(MAX_CONCURRENT_READS);
-    expect(running).toBe(0);
   });
 });

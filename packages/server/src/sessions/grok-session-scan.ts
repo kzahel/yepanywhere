@@ -1,6 +1,8 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { mapConcurrent } from "../lib/mapConcurrent.js";
+import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import { provesAbsence } from "../projects/projectPathTrieModel.js";
 import { getProjectIdentityKey } from "../projects/paths.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
@@ -24,36 +26,70 @@ export interface GrokSessionInfo {
   size: number;
 }
 
-/** One walk's sessions by project identity, in directory order. */
-export type GrokSessionsByProject = ReadonlyMap<
-  string,
-  readonly GrokSessionInfo[]
->;
-
-interface ScannedSession extends GrokSessionInfo {
+interface ScannedSession extends Readonly<GrokSessionInfo> {
   sourceVersion: string;
 }
 
 interface GrokSessionsDirScan {
-  startedAt: number;
+  /** Its place among every walk this process has begun. */
+  readonly walk: number;
+  readonly startedAt: number;
+  usedAt: number;
   settled: boolean;
-  sessions: Promise<GrokSessionsByProject>;
+  /** A summary has been seen to say something else since. */
+  stale: boolean;
+  done: Promise<void>;
+  /** By project identity and session id; empty until the walk settles. */
+  byProject: Map<string, Map<string, ScannedSession>>;
   /** Last settled result by summary path; spares unchanged files a read. */
-  byPath: ReadonlyMap<string, ScannedSession>;
+  byPath: Map<string, ScannedSession>;
+}
+
+/** Whose sessions, and where they are kept. */
+export interface GrokSessionScope {
+  sessionsDir: string;
+  /** None for every project's. */
+  projectIdentityKey?: string;
 }
 
 const GROK_SCAN_TTL_MS = 5000;
 const GROK_SCAN_CONCURRENCY = 16;
+/** Past the TTL a walk only spares the next one its reads. */
+const GROK_SCAN_IDLE_MS = 5 * 60_000;
+const MAX_GROK_SCANS = 8;
 
 /**
  * One enumeration per sessions directory, shared by every reader. Readers are
  * per project, but Grok stores every project's sessions under one directory,
  * so a walk per reader costs a list over N projects N walks, and a project
- * without Grok sessions repeated its walk on every call. Keys are configured
- * sessions directories, so the map stays small; each entry holds the sessions
- * its last walk found.
+ * without Grok sessions repeated its walk on every call.
+ *
+ * Bounded to the eight directories used last, normally one. Each holds one
+ * small record for each session its last walk found, and is released once
+ * unused for five minutes. Readers take copies and keep none.
  */
-const grokSessionsDirScans = new Map<string, GrokSessionsDirScan>();
+const grokScans = createLruMap<string, GrokSessionsDirScan>();
+let unregisterIdleSweep: (() => void) | undefined;
+let walks = 0;
+
+function releaseIdleGrokScans(now: number): void {
+  for (const [sessionsDir, scan] of grokScans)
+    if (scan.settled && now - scan.usedAt >= GROK_SCAN_IDLE_MS)
+      grokScans.delete(sessionsDir);
+  if (grokScans.size) return;
+  unregisterIdleSweep?.();
+  unregisterIdleSweep = undefined;
+}
+
+function retainGrokScan(sessionsDir: string, scan: GrokSessionsDirScan): void {
+  scan.usedAt = Date.now();
+  refreshLruMap(grokScans, sessionsDir, scan);
+  for (const oldest of grokScans.keys()) {
+    if (grokScans.size <= MAX_GROK_SCANS) break;
+    grokScans.delete(oldest);
+  }
+  unregisterIdleSweep ??= registerIdleSweep(releaseIdleGrokScans);
+}
 
 async function readSummaryInfo(
   sessionsDir: string,
@@ -114,76 +150,190 @@ async function walkGrokSessionsDir(
     ({ encoded, uuid }) =>
       readSummaryInfo(sessionsDir, encoded, uuid, previous),
   );
-  return found.filter((info) => info !== undefined);
+  // The last of several directories claiming one id is found, as in the
+  // catalog, so their order must not be the filesystem's.
+  return found
+    .filter((info) => info !== undefined)
+    .sort((a, b) => (a.dirPath < b.dirPath ? -1 : 1));
+}
+
+function addScannedSession(
+  scan: GrokSessionsDirScan,
+  info: ScannedSession,
+): void {
+  scan.byPath.set(info.summaryPath, info);
+  const key = getProjectIdentityKey(info.cwd);
+  const project = scan.byProject.get(key);
+  if (project) project.set(info.id, info);
+  else scan.byProject.set(key, new Map([[info.id, info]]));
+}
+
+function startGrokScan(sessionsDir: string): GrokSessionsDirScan {
+  const now = Date.now();
+  const scan: GrokSessionsDirScan = {
+    walk: ++walks,
+    startedAt: now,
+    usedAt: now,
+    settled: false,
+    stale: false,
+    done: Promise.resolve(),
+    byProject: new Map(),
+    byPath: grokScans.get(sessionsDir)?.byPath ?? new Map(),
+  };
+  scan.done = walkGrokSessionsDir(sessionsDir, scan.byPath).then(
+    (found) => {
+      scan.byPath = new Map();
+      for (const info of found) addScannedSession(scan, info);
+      scan.settled = true;
+    },
+    (error: unknown) => {
+      // A store never used is empty; one that could not be read is unknown.
+      if (provesAbsence(error)) scan.byPath = new Map();
+      else scan.stale = true;
+      scan.settled = true;
+    },
+  );
+  retainGrokScan(sessionsDir, scan);
+  return scan;
+}
+
+/** A walk reused for five seconds, whatever it found. */
+async function sharedGrokScan(
+  sessionsDir: string,
+): Promise<GrokSessionsDirScan> {
+  let scan = grokScans.get(sessionsDir);
+  if (
+    scan &&
+    !scan.stale &&
+    (!scan.settled || Date.now() - scan.startedAt < GROK_SCAN_TTL_MS)
+  )
+    retainGrokScan(sessionsDir, scan);
+  else scan = startGrokScan(sessionsDir);
+  await scan.done;
+  return scan;
 }
 
 /**
- * Every Grok session under `sessionsDir`, by project. A walk is reused for
- * five seconds, whatever it found. Callers share these objects and must not
- * change them.
+ * A walk begun after walk `after`. Callers that arrive while an older one runs
+ * wait for it and then share one more.
  */
-export function scanGrokSessionsDir(
+async function newerGrokScan(
   sessionsDir: string,
-): Promise<GrokSessionsByProject> {
-  const now = Date.now();
-  const current = grokSessionsDirScans.get(sessionsDir);
-  if (
-    current &&
-    (!current.settled || now - current.startedAt < GROK_SCAN_TTL_MS)
-  )
-    return current.sessions;
-  const scan: GrokSessionsDirScan = {
-    startedAt: now,
-    settled: false,
-    sessions: Promise.resolve(new Map()),
-    byPath: current?.byPath ?? new Map(),
-  };
-  const forget = () => {
-    if (grokSessionsDirScans.get(sessionsDir) === scan)
-      grokSessionsDirScans.delete(sessionsDir);
-  };
-  scan.sessions = walkGrokSessionsDir(sessionsDir, scan.byPath).then(
-    (found) => {
-      scan.settled = true;
-      scan.byPath = new Map(found.map((info) => [info.summaryPath, info]));
-      const byProject = new Map<string, GrokSessionInfo[]>();
-      for (const info of found) {
-        const key = getProjectIdentityKey(info.cwd);
-        const project = byProject.get(key);
-        if (project) project.push(info);
-        else byProject.set(key, [info]);
-      }
-      return byProject;
-    },
-    (error: unknown) => {
-      scan.settled = true;
-      // A store never used is empty; one that could not be read is unknown.
-      if (!provesAbsence(error)) forget();
-      return new Map();
-    },
+  after: number,
+): Promise<GrokSessionsDirScan> {
+  const running = grokScans.get(sessionsDir);
+  if (running && running.walk <= after && !running.settled) await running.done;
+  const current = grokScans.get(sessionsDir);
+  const scan =
+    current && current.walk > after && !current.stale
+      ? current
+      : startGrokScan(sessionsDir);
+  await scan.done;
+  return scan;
+}
+
+function scannedSession(
+  scan: GrokSessionsDirScan,
+  scope: GrokSessionScope,
+  sessionId: string,
+): GrokSessionInfo | undefined {
+  let found: ScannedSession | undefined;
+  if (scope.projectIdentityKey !== undefined)
+    found = scan.byProject.get(scope.projectIdentityKey)?.get(sessionId);
+  else
+    for (const project of scan.byProject.values())
+      found = project.get(sessionId) ?? found;
+  return found && { ...found };
+}
+
+/** The scope's sessions as of a walk at most five seconds old. */
+export async function listGrokSessions(
+  scope: GrokSessionScope,
+): Promise<GrokSessionInfo[]> {
+  const { byProject } = await sharedGrokScan(scope.sessionsDir);
+  const projects =
+    scope.projectIdentityKey === undefined
+      ? [...byProject.values()]
+      : [byProject.get(scope.projectIdentityKey) ?? new Map()];
+  const sessions = new Map<string, GrokSessionInfo>();
+  for (const project of projects)
+    for (const info of project.values()) sessions.set(info.id, { ...info });
+  return [...sessions.values()];
+}
+
+/** What the last walk knows of one session, without waiting for another. */
+export function peekGrokSession(
+  scope: GrokSessionScope,
+  sessionId: string,
+): GrokSessionInfo | undefined {
+  const scan = grokScans.get(scope.sessionsDir);
+  return scan && scannedSession(scan, scope, sessionId);
+}
+
+/**
+ * One session by id, however recently it was written. One the shared walk
+ * misses is looked for in the directory of its own name, which is where Grok
+ * puts it. A summary can give another id than its directory, so only then is
+ * the store walked again, reading the summaries that changed; every miss that
+ * waits for that walk shares it.
+ */
+export async function findGrokSession(
+  scope: GrokSessionScope,
+  sessionId: string,
+  options: {
+    /** The encoded cwds to look under first; none for all of them. */
+    encodedCwds?: readonly string[];
+    isCancelled(): boolean;
+  },
+): Promise<GrokSessionInfo | undefined> {
+  const { sessionsDir } = scope;
+  const before = walks;
+  const scan = await sharedGrokScan(sessionsDir);
+  const info = scannedSession(scan, scope, sessionId);
+  if (info || options.isCancelled()) return info;
+  // The id may come from a request, and names a directory below. No session
+  // has one that cannot, so it is not worth a walk either.
+  if (["", ".", ".."].includes(sessionId) || basename(sessionId) !== sessionId)
+    return undefined;
+  const located = await locateGrokSession(
+    sessionsDir,
+    sessionId,
+    options.encodedCwds,
   );
-  grokSessionsDirScans.set(sessionsDir, scan);
-  return scan.sessions;
+  if (options.isCancelled()) return undefined;
+  if (
+    located &&
+    (scope.projectIdentityKey === undefined ||
+      getProjectIdentityKey(located.cwd) === scope.projectIdentityKey)
+  ) {
+    const current = grokScans.get(sessionsDir);
+    if (current?.settled) addScannedSession(current, located);
+    return { ...located };
+  }
+  // The walk was this call's own, so it saw everything the call can expect.
+  if (scan.walk > before) return undefined;
+  return scannedSession(
+    await newerGrokScan(sessionsDir, before),
+    scope,
+    sessionId,
+  );
 }
 
 /** Walk again on the next scan: a summary no longer says what it did. */
 export function invalidateGrokSessionsDir(sessionsDir: string): void {
-  grokSessionsDirScans.delete(sessionsDir);
+  const scan = grokScans.get(sessionsDir);
+  if (scan) scan.stale = true;
 }
 
 /**
- * The session in its own directory, for one that started after the shared
- * walk. Reads that directory under each encoded cwd given, or under all of
- * them, and lists no sessions.
+ * The session in the directory of its own name, under each encoded cwd given
+ * or under all of them. Lists no sessions.
  */
-export async function locateGrokSession(
+async function locateGrokSession(
   sessionsDir: string,
   sessionId: string,
   encodedCwds?: readonly string[],
-): Promise<GrokSessionInfo | undefined> {
-  // The id may come from a request; only a directory name can be probed.
-  if (["", ".", ".."].includes(sessionId) || basename(sessionId) !== sessionId)
-    return undefined;
+): Promise<ScannedSession | undefined> {
   const found = await mapConcurrent(
     encodedCwds ?? (await readdir(sessionsDir).catch(() => [])),
     GROK_SCAN_CONCURRENCY,

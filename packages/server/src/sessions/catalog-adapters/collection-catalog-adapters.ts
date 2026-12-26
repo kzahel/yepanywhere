@@ -37,6 +37,7 @@ import {
   readClaudeCatalogTail,
 } from "../claude-summary.js";
 import {
+  NativeCatalogIndexes,
   nativeCatalogAdapters,
   type NativeCatalogOptions,
 } from "./native-catalog-registry.js";
@@ -390,13 +391,18 @@ export async function collectionCatalogAdapters(
     "catalogFamily" | "storeKey"
   >[] = [],
   lookup?: CatalogFileLookup,
+  indexes?: NativeCatalogIndexes,
 ): Promise<
   | NativeSessionCatalogAdapter[]
   | import("../../services/SessionCatalogService.js").SessionCatalogReconcilePlan
 > {
   if (changedPaths) {
     // Native stores own their changed paths. File readers reconcile the rest.
-    const native = nativeCatalogAdapters(deps.getCatalogFamilies(), deps);
+    const native = nativeCatalogAdapters(
+      deps.getCatalogFamilies(),
+      deps,
+      indexes,
+    );
     const contains = async (
       store: NativeSessionCatalogAdapter,
       path: string,
@@ -539,18 +545,37 @@ export async function collectionCatalogAdapters(
       }),
     });
   }
-  adapters.push(...nativeCatalogAdapters([...families], deps));
+  adapters.push(...nativeCatalogAdapters([...families], deps, indexes));
   return adapters;
 }
 
-/** Explicit scoped-read factory; unmarked legacy factories receive full rows. */
+/**
+ * Explicit scoped-read factory; unmarked legacy factories receive full rows.
+ * It holds the native stores' indexes for the one catalog it serves, which
+ * disposes it.
+ */
 export function createCollectionCatalogAdapters(deps: CollectionCatalogDeps) {
+  const indexes = new NativeCatalogIndexes();
   return Object.assign(
     (
-      ...scan: Parameters<
-        import("../../services/RetainedSessionCollections.js").RetainedSessionCollectionsOptions["adapters"]
-      >
-    ) => collectionCatalogAdapters(deps, ...scan),
-    { scoped: true },
+      rows: readonly Readonly<SessionCatalogRow>[],
+      signal: AbortSignal,
+      changedPaths?: ReadonlySet<string>,
+      sources?: readonly Pick<
+        NativeSessionCatalogAdapter,
+        "catalogFamily" | "storeKey"
+      >[],
+      lookup?: CatalogFileLookup,
+    ) =>
+      collectionCatalogAdapters(
+        deps,
+        rows,
+        signal,
+        changedPaths,
+        sources,
+        lookup,
+        indexes,
+      ),
+    { scoped: true, dispose: () => indexes.clear() },
   );
 }

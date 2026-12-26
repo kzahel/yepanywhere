@@ -1,5 +1,5 @@
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { mapConcurrent } from "../../lib/mapConcurrent.js";
 import {
   GROK_SESSIONS_DIR,
@@ -9,11 +9,20 @@ import type {
   NativeSessionCatalogAdapter,
   SessionCatalogAdapterScan,
   SessionCatalogRow,
+  SessionCatalogRowKey,
   SessionCatalogScanContext,
 } from "../catalog-types.js";
 import {
+  AcceptedStoreIndex,
+  SessionIdClaims,
+  byCodeUnit,
+  claimsOf,
+  lastOf,
+} from "./accepted-store-index.js";
+import {
   CATALOG_READ_CONCURRENCY,
   NativeStorePaths,
+  physicalPath,
 } from "./native-store-paths.js";
 import { buildCatalogRow, fileSourceVersion, isWithinScanMode } from "./row.js";
 
@@ -35,7 +44,7 @@ interface GrokSummaryJson {
   session_summary?: unknown;
 }
 
-/** What a full scan knew of one session directory. */
+/** One session directory, whether listed or hidden. */
 interface GrokSessionFacts {
   id: string;
   /** Its `subagents` entries; each names a session the catalog hides. */
@@ -47,14 +56,46 @@ interface GrokSessionRead extends GrokSessionFacts {
   mtimeMs: number;
 }
 
+const NO_CHILDREN: readonly string[] = [];
+
 /**
- * Each store's sessions by `<encoded cwd>/<uuid>`, as of its last scan. Only
- * a parent names its children, and a deleted summary no longer names its id,
- * so a change to one session needs these facts about the others. A store with
- * none is read whole. Keys are configured sessions directories; each full
- * scan replaces its store's entry, so it holds the sessions on disk.
+ * Sessions by `<encoded cwd>/<uuid>`. Only a parent names its children, and a
+ * deleted summary no longer names its id. Every question is answered by key,
+ * so a change to one session costs nothing for the others.
  */
-const grokStoreSessions = new Map<string, Map<string, GrokSessionFacts>>();
+export class GrokStoreIndex {
+  private readonly sessions = new Map<string, GrokSessionFacts>();
+  readonly claims = new SessionIdClaims();
+  /** How many parents name each child. */
+  private readonly parents = new Map<string, number>();
+
+  get(key: string): GrokSessionFacts | undefined {
+    return this.sessions.get(key);
+  }
+
+  parentCount(id: string): number {
+    return this.parents.get(id) ?? 0;
+  }
+
+  set(key: string, facts: GrokSessionFacts | undefined): void {
+    const before = this.sessions.get(key);
+    if (before) {
+      this.claims.remove(before.id, key);
+      for (const child of before.children) this.countParent(child, -1);
+      this.sessions.delete(key);
+    }
+    if (!facts) return;
+    this.sessions.set(key, { id: facts.id, children: facts.children });
+    this.claims.add(facts.id, key);
+    for (const child of facts.children) this.countParent(child, 1);
+  }
+
+  private countParent(child: string, change: number): void {
+    const count = this.parentCount(child) + change;
+    if (count > 0) this.parents.set(child, count);
+    else this.parents.delete(child);
+  }
+}
 
 /** Grok's own search index beside the cwd directories, and its sidecars. */
 const isSearchIndex = (name: string) =>
@@ -86,23 +127,19 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
 
   constructor(
     options: GrokCatalogAdapterOptions = {},
+    private readonly known = new AcceptedStoreIndex<GrokStoreIndex>(),
     /** Set for a scan of only what these paths changed. */
-    private readonly changed?: {
-      paths: ReadonlySet<string>;
-      previousRows: readonly Readonly<SessionCatalogRow>[];
-    },
+    private readonly changedPaths?: ReadonlySet<string>,
   ) {
     this.storeKey = options.sessionsDir ?? GROK_SESSIONS_DIR;
     this.paths = new NativeStorePaths(this.storeKey);
   }
 
-  forChangedPaths(
-    paths: ReadonlySet<string>,
-    previousRows: readonly Readonly<SessionCatalogRow>[] = [],
-  ): GrokSessionCatalogAdapter {
+  forChangedPaths(paths: ReadonlySet<string>): GrokSessionCatalogAdapter {
     return new GrokSessionCatalogAdapter(
       { sessionsDir: this.storeKey },
-      { paths, previousRows },
+      this.known,
+      paths,
     );
   }
 
@@ -113,14 +150,30 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
   async scan(
     context: SessionCatalogScanContext,
   ): Promise<SessionCatalogAdapterScan> {
-    return (await this.scanChanged(context)) ?? this.scanAll(context);
+    const changed =
+      this.changedPaths && (await this.changedSessions(this.changedPaths));
+    // Sessions' transcripts change most, and are no part of the catalog.
+    if (changed && !changed.length)
+      return {
+        sourceVersion: String(context.targetGeneration),
+        partial: true,
+        rows: [],
+      };
+    const scope = await physicalPath(this.storeKey);
+    return (
+      (changed && (await this.scanChanged(context, scope, changed))) ??
+      this.scanAll(context, scope)
+    );
   }
 
-  /** The changed session directories; none when a change names no session. */
+  /**
+   * The changed session directories by `<encoded cwd>/<uuid>`; none when a
+   * change names no session.
+   */
   private async changedSessions(
     paths: ReadonlySet<string>,
-  ): Promise<{ encoded: string; uuid: string }[] | undefined> {
-    const sessions = new Map<string, { encoded: string; uuid: string }>();
+  ): Promise<string[] | undefined> {
+    const sessions = new Set<string>();
     for (const path of paths) {
       const parts = await this.paths.locate(path);
       if (!parts) continue;
@@ -132,192 +185,182 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
         file === "subagents" ||
         (file === "summary.json" && parts.length === 3)
       )
-        sessions.set(join(encoded, uuid), { encoded, uuid });
+        sessions.add(join(encoded, uuid));
     }
-    return [...sessions.values()];
+    return [...sessions];
   }
 
   /** None when the changed sessions alone cannot settle the catalog. */
   private async scanChanged(
     context: SessionCatalogScanContext,
+    scope: string,
+    keys: readonly string[],
   ): Promise<SessionCatalogAdapterScan | undefined> {
-    const known = grokStoreSessions.get(this.storeKey);
-    if (!this.changed || !known || context.mode.kind !== "complete")
-      return undefined;
-    const sessions = await this.changedSessions(this.changed.paths);
-    const scope = await realpath(this.storeKey).catch(() => undefined);
-    if (!sessions || !scope) return undefined;
+    const index = this.known.get(context, scope);
+    if (!index || context.mode.kind !== "complete") return undefined;
 
-    const read = await mapConcurrent(
-      sessions,
-      CATALOG_READ_CONCURRENCY,
-      ({ encoded, uuid }) => this.readSession(context, scope, encoded, uuid),
-      context.signal,
+    const read = async (key: string) => {
+      const session = await this.readSession(context, scope, key);
+      return session === "outside-mode" ? undefined : session;
+    };
+    const sessions = new Map(
+      await mapConcurrent(
+        keys,
+        CATALOG_READ_CONCURRENCY,
+        async (key) => [key, await read(key)] as const,
+        context.signal,
+      ),
     );
-    const now = new Map<string, GrokSessionRead | undefined>();
-    for (const [index, { encoded, uuid }] of sessions.entries()) {
-      const session = read[index];
-      now.set(
-        join(encoded, uuid),
-        session === "outside-mode" ? undefined : session,
-      );
+
+    const affected = new Set<string>();
+    /** How many more or fewer parents name each child now. */
+    const parents = new Map<string, number>();
+    const countParent = (child: string, change: number) => {
+      affected.add(child);
+      parents.set(child, (parents.get(child) ?? 0) + change);
+    };
+    const changed = new Map<string, string | undefined>();
+    for (const [key, session] of sessions) {
+      changed.set(key, session?.id);
+      const before = index.get(key);
+      if (before) affected.add(before.id);
+      if (session) affected.add(session.id);
+      for (const child of before?.children ?? NO_CHILDREN)
+        countParent(child, -1);
+      for (const child of session?.children ?? NO_CHILDREN)
+        countParent(child, 1);
     }
 
-    const hidden = new Set<string>();
-    for (const session of now.values())
-      for (const child of session?.children ?? []) hidden.add(child);
-    // Named even when already hidden, so a child published before its parent
-    // named it leaves the catalog.
-    const dropped = new Set(hidden);
-    const claimed = new Set<string>();
-    for (const [key, session] of now) {
-      const before = known.get(key);
-      // A child its parent no longer names is a session of its own, anywhere
-      // in the store.
-      if (before?.children.some((id) => !session?.children.includes(id)))
-        return undefined;
-      if (before) dropped.add(before.id);
-      if (!session) continue;
-      if (claimed.has(session.id)) return undefined;
-      claimed.add(session.id);
-    }
-    const changedFiles = new Set(
-      [...now.keys()].map((key) => join(this.storeKey, key, "summary.json")),
-    );
-    for (const row of this.changed.previousRows)
-      if (
-        row.catalogFamily === this.catalogFamily &&
-        row.storeKey === this.storeKey &&
-        row.location.kind === "file" &&
-        changedFiles.has(row.location.path)
-      )
-        dropped.add(row.sessionId);
-
-    const others = [...known].filter(([key]) => !now.has(key));
-    for (const [, session] of others)
-      for (const child of session.children) hidden.add(child);
-    // Another directory claims an id that changed; the walk's order elects one.
-    if (
-      others.some(
-        ([, { id }]) => !hidden.has(id) && (claimed.has(id) || dropped.has(id)),
-      )
-    )
-      return undefined;
-
+    const changedClaims = claimsOf(changed);
     const rows: SessionCatalogRow[] = [];
-    for (const [key, session] of now) {
-      if (session) {
-        known.set(key, { id: session.id, children: session.children });
-        if (hidden.has(session.id)) {
-          dropped.add(session.id);
-          continue;
-        }
-        rows.push(session.row);
-        dropped.delete(session.id);
-      } else known.delete(key);
+    const removed: SessionCatalogRowKey[] = [];
+    for (const id of affected) {
+      const parentsBefore = index.parentCount(id);
+      const listedBefore = parentsBefore
+        ? undefined
+        : lastOf(index.claims.get(id));
+      const listed =
+        parentsBefore + (parents.get(id) ?? 0) > 0
+          ? undefined
+          : lastOf(index.claims.after(id, changed, changedClaims));
+      if (listed === undefined) {
+        if (listedBefore !== undefined)
+          removed.push({
+            catalogFamily: this.catalogFamily,
+            storeKey: this.storeKey,
+            sessionId: id,
+          });
+        continue;
+      }
+      if (listed === listedBefore && !changed.has(listed)) continue;
+      const session = sessions.get(listed) ?? (await read(listed));
+      // It changed since the index was accepted, unreported.
+      if (session?.id !== id) return undefined;
+      rows.push(session.row);
     }
+    context.signal.throwIfAborted();
     return {
       sourceVersion: String(context.targetGeneration),
-      rows,
-      metrics: { sessionDirsVisited: sessions.length, rows: rows.length },
       partial: true,
-      removed: [...dropped].map((sessionId) => ({
-        catalogFamily: this.catalogFamily,
-        storeKey: this.storeKey,
-        sessionId,
-      })),
+      rows,
+      metrics: { sessionDirsVisited: keys.length, rows: rows.length },
+      removed,
+      accepted: this.known.advancing(index, () => {
+        for (const [key, session] of sessions) index.set(key, session);
+      }),
     };
   }
 
   private async scanAll(
     context: SessionCatalogScanContext,
+    scope: string,
   ): Promise<SessionCatalogAdapterScan> {
     let cwdEntries: string[];
     try {
       cwdEntries = await readdir(this.storeKey);
     } catch {
       // A never-used store is not an error; it simply has no rows.
-      grokStoreSessions.delete(this.storeKey);
-      return { sourceVersion: "absent", rows: [], metrics: {} };
+      return {
+        sourceVersion: "absent",
+        rows: [],
+        metrics: {},
+        accepted: this.known.replacing(scope, undefined),
+      };
     }
-    const scope = await realpath(this.storeKey);
-
     let cwdDirsVisited = 0;
-    const sessions = (
+    // The last of several directories claiming one id is listed, so their
+    // order must not be the filesystem's.
+    const keys = (
       await mapConcurrent(
-        cwdEntries.filter(
-          (encoded) =>
-            !isSearchIndex(encoded) && decodeCwd(encoded) !== undefined,
-        ),
+        cwdEntries.filter((encoded) => !isSearchIndex(encoded)),
         CATALOG_READ_CONCURRENCY,
         async (encoded) => {
+          if (decodeCwd(encoded) === undefined) return [];
           const uuids = await readdir(join(this.storeKey, encoded)).catch(
             () => undefined,
           );
           if (!uuids) return [];
           cwdDirsVisited += 1;
-          return uuids.map((uuid) => ({ encoded, uuid }));
+          return uuids.map((uuid) => join(encoded, uuid));
         },
         context.signal,
       )
-    ).flat();
+    )
+      .flat()
+      .sort(byCodeUnit);
 
     let summariesRead = 0;
     const read = await mapConcurrent(
-      sessions,
+      keys,
       CATALOG_READ_CONCURRENCY,
-      ({ encoded, uuid }) =>
-        this.readSession(context, scope, encoded, uuid, () => {
+      (key) =>
+        this.readSession(context, scope, key, () => {
           summariesRead += 1;
         }),
       context.signal,
     );
 
-    const known = new Map<string, GrokSessionFacts>();
-    const childIds = new Set<string>();
+    const index = new GrokStoreIndex();
     const rows: SessionCatalogRow[] = [];
     let skippedByMode = 0;
     let newestMs = 0;
-    for (const [index, session] of read.entries()) {
+    for (const [position, session] of read.entries()) {
       if (session === "outside-mode") skippedByMode += 1;
       if (!session || session === "outside-mode") continue;
-      const { encoded, uuid } = sessions[index]!;
-      known.set(join(encoded, uuid), {
-        id: session.id,
-        children: session.children,
-      });
-      for (const child of session.children) childIds.add(child);
+      index.set(keys[position]!, session);
       newestMs = Math.max(newestMs, session.mtimeMs);
       rows.push(session.row);
     }
-    // A recent pass skips parents, so it cannot say what they hide.
-    if (context.mode.kind === "complete")
-      grokStoreSessions.set(this.storeKey, known);
-
-    const visibleRows = rows.filter((row) => !childIds.has(row.sessionId));
+    const listed = rows.filter((row) => !index.parentCount(row.sessionId));
     return {
-      sourceVersion: `${cwdDirsVisited}:${visibleRows.length}:${Math.trunc(newestMs)}`,
-      rows: visibleRows,
+      sourceVersion: `${cwdDirsVisited}:${listed.length}:${Math.trunc(newestMs)}`,
+      rows: listed,
       metrics: {
         cwdDirsVisited,
-        sessionDirsVisited: sessions.length,
+        sessionDirsVisited: keys.length,
         summariesRead,
         skippedByMode,
-        rows: visibleRows.length,
+        rows: listed.length,
       },
+      // A recent pass skips parents, so it cannot say what they hide.
+      accepted: this.known.replacing(
+        scope,
+        context.mode.kind === "complete" ? index : undefined,
+      ),
     };
   }
 
+  /** Reads the session directory `<encoded cwd>/<uuid>`. */
   private async readSession(
     context: SessionCatalogScanContext,
     nativeStorageScope: string,
-    encoded: string,
-    uuid: string,
+    key: string,
     onSummaryRead?: () => void,
   ): Promise<GrokSessionRead | "outside-mode" | undefined> {
+    const encoded = dirname(key);
     const decodedCwd = decodeCwd(encoded);
     if (decodedCwd === undefined) return undefined;
-    const sessionDir = join(this.storeKey, encoded, uuid);
+    const sessionDir = join(this.storeKey, key);
     const summaryPath = join(sessionDir, "summary.json");
     const stats = await stat(summaryPath).catch(() => undefined);
     if (!stats) return undefined; // not a session directory
@@ -342,7 +385,7 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
 
     // The directory name is the locatable id on disk; summary.json's own id
     // is the ACP-visible one and wins when both exist.
-    const id = asString(summary.info?.id) ?? uuid;
+    const id = asString(summary.info?.id) ?? basename(key);
     return {
       id,
       children: await readdir(join(sessionDir, "subagents")).catch(() => []),

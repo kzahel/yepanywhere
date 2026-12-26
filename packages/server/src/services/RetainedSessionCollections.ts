@@ -52,6 +52,8 @@ export interface RetainedSessionCollectionsOptions {
   ) => Promise<NativeSessionCatalogAdapter[] | SessionCatalogReconcilePlan>) & {
     /** Explicit opt-in: previous rows contain only the changed files. */
     scoped?: boolean;
+    /** Releases what the adapters keep between scans. */
+    dispose?(): void;
   };
   eventBus?: EventBus;
   projectStores?: () => readonly CatalogProjectStore[];
@@ -441,7 +443,10 @@ export class RetainedSessionCollections {
   /**
    * Session activity reaches most rows through their watched files. Stores
    * observed only internally (Grok, OpenCode) are not, so activity on one of
-   * their sessions rescans that one store rather than every provider.
+   * their sessions refreshes that one store rather than every provider. An
+   * OpenCode database holds every session that can be active, so it is read
+   * without the legacy tree. A Grok store is scanned whole, because nothing
+   * else yet reports a session started outside YA.
    */
   private refreshUnwatchedStore(sessionId: string): void {
     const id = this.nativeId(sessionId);
@@ -449,7 +454,11 @@ export class RetainedSessionCollections {
     if (!this.initialized) return;
     for (const row of this.catalog.readNativeRows(id))
       if (INTERNALLY_OBSERVED_FAMILIES.has(row.catalogFamily))
-        this.invalidate(row.storeKey);
+        this.invalidate(
+          row.catalogFamily === "opencode" && row.location.kind === "database"
+            ? row.location.path
+            : row.storeKey,
+        );
   }
 
   /**
@@ -688,6 +697,7 @@ export class RetainedSessionCollections {
     this.createdTimer = undefined;
     this.catalog.stop();
     await this.work?.catch(() => {});
+    this.options.adapters.dispose?.();
   }
 }
 
