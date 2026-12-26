@@ -99,7 +99,6 @@ test("late work counts for the operation, and earlier work does not", async () =
 
 test("work that outlives its requests is counted from the first sample", async () => {
   const samples = [
-    // No store is touched: this SQL alone must not pass for quiet unseen.
     work({ background: { sqlQueries: 7, sqlRowsScanned: 5_000 } }),
     work({ background: { nativeStats: 1 } }),
     work({ background: { sqlQueries: 2 } }),
@@ -113,6 +112,33 @@ test("work that outlives its requests is counted from the first sample", async (
   assert.equal(workTotal(settled, "sqlQueries"), 9);
   assert.equal(workTotal(settled, "sqlRowsScanned"), 5_000);
   assert.equal(workTotal(settled, "nativeStats"), 1);
+});
+
+test("SQL alone keeps the server from passing for quiet", async () => {
+  for (const [lane, metric] of [
+    ["background", "sqlQueries"],
+    ["background", "sqlWrites"],
+    ["providerSqlite", "sqlQueries"],
+  ]) {
+    // Longer than the quiet asked for, then one pause short of it.
+    const samples = [
+      ...Array.from({ length: 5 }, () => work({ [lane]: { [metric]: 1 } })),
+      work({}),
+      work({ [lane]: { [metric]: 1 } }),
+    ];
+    const settled = await settleWork(
+      sampled(samples),
+      async () => {},
+      200,
+      1_000,
+    );
+    assert.equal(workTotal(settled, metric), 6, `${lane} ${metric}`);
+    const endless = {
+      takeWork: async () => work({ [lane]: { [metric]: 1 } }),
+    };
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 1));
+    await assert.rejects(settleWork(endless, pause, 200, 20), /still working/);
+  }
 });
 
 test("a server that never goes quiet fails instead of being measured", async () => {

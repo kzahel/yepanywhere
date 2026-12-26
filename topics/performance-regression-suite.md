@@ -238,13 +238,13 @@ and one check fails.
   jobs, and whether a request, a stream or background work caused them. It reads
   each statement's query plan, again whenever the schema changes, and charges
   every walk of a whole table that table's rows: a lookup that lost its index
-  still returns one row, but now costs the store. Only a plain read of one
-  table is charged the rows its limit let through: an aggregate, a filter, a
-  sort or an offset costs the whole table, however few rows come back. So does a
-  `max` or `min` that no index or key answers, which a plan calls a search. A
+  still returns one row, but now costs the store. A walk costs the whole table
+  even where a limit may end it early, and so does a `max` or `min` with nothing
+  to look it up by, because no plan says reliably which rows were skipped. A
   condition that can never hold is no walk. A phase's count includes what the
-  server goes on doing until it is quiet; after a restart nothing is left out
-  between the last client's answer and that quiet.
+  server goes on doing until it has read no file and run no SQL for a while;
+  after a restart nothing is left out between the last client's answer and that
+  quiet.
 - **Population and history.** Page reads must touch no provider file. Page reads,
   opens and single changes must cost the same at both populations, rows walked
   included, within a small margin.

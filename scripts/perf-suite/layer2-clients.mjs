@@ -190,15 +190,20 @@ export function markerCounts(messages, markers) {
 
 /**
  * What a client shows of one message, whichever way its provider's messages
- * are shaped: who said it, and its text without differences in whitespace. A
- * block of any other kind is named, so that it cannot go unnoticed.
+ * are shaped: who said it, and its text without differences in whitespace. Only
+ * text blocks are text. Any other, such as thinking, is named instead, whatever
+ * it says, so that it neither passes for the reply nor goes unnoticed.
  */
 export function readMessage(message) {
   const content = message.message?.content ?? message.content ?? "";
   const text = [content]
     .flat()
     .map((block) =>
-      typeof block === "string" ? block : (block.text ?? `[${block.type}]`),
+      typeof block === "string"
+        ? block
+        : block.type === "text"
+          ? block.text
+          : `[${block.type}]`,
     )
     .join(" ");
   return {

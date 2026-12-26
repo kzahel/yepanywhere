@@ -128,6 +128,11 @@ test("a message must be the expected one, not only mention it", () => {
   assert.deepEqual(catchUp(reply("m2", "stale text, then two")), [
     's delivered assistant "stale text, then two" as message 0, not assistant "two"',
   ]);
+  const thought = reply("m2", "two");
+  thought.message.content[0].type = "thinking";
+  assert.deepEqual(catchUp(thought), [
+    's delivered assistant "[thinking]" as message 0, not assistant "two"',
+  ]);
   const withTool = reply("m2", "two");
   withTool.message.content.push({ type: "tool_use", name: "Bash" });
   assert.match(catchUp(withTool)[0], /assistant "two \[tool_use\]"/);

@@ -13,7 +13,7 @@ const quoted = (name) => `"${name.replaceAll('"', '""')}"`;
 /** `name` as a pattern, for finding what a statement calls by it. */
 const literal = (name) => name.replace(/[^\w]/g, "\\$&");
 
-/** The table a plan means by `name`, which may be the statement's alias. */
+/** The table a plan means by `name`, which may be an alias given in `sql`. */
 function resolveTable(name, sql, tables) {
   if (tables.has(name)) return name;
   const aliased = new RegExp(
@@ -24,60 +24,34 @@ function resolveTable(name, sql, tables) {
 }
 
 /**
- * Whether a search with nothing to look up, which is how a plan shows a lone
- * `max` or `min`, is over at its first row: only if nothing filters the rows
- * and they lie in the order of an index or of the table's own `key`.
+ * A step that may visit every row: a scan, the building of an automatic index,
+ * and a search that does not say in parentheses what it looks up, which is how
+ * a plan shows `max` and `min`. Such a step can end early, at a limit or at the
+ * first row of an index, but neither the plan nor the statement says so
+ * reliably, so none is taken to.
  */
-const endsAtOnce = (sql, key, index) =>
-  !/\bWHERE\b/i.test(sql) &&
-  (index !== undefined ||
-    new RegExp(
-      `\\b(?:max|min)\\(\\s*(?:\\w+\\.)?"?(?:rowid${key ? `|${literal(key)}` : ""})"?\\s*\\)`,
-      "i",
-    ).test(sql));
+const WALK =
+  /^(?:SCAN|SEARCH(?= \S+ USING AUTOMATIC |[^(]*$)) (\S+)(?:.* USING (?:COVERING )?INDEX (\S+))?/;
 
 /**
- * The tables a plan walks from end to end, by table or whole index. Building
- * an automatic index is such a walk; reading a partial index is not, as that
- * holds only the rows it was made to find. `tables` maps each to the column
- * its rows are kept in the order of, if any.
+ * The tables a plan walks, by table or whole index. Reading a partial index is
+ * no walk, as that holds only the rows it was made to find. `sql` is the
+ * statement and the views it may read through.
  */
-export function scannedTables(plan, sql, tables, partialIndexes) {
+function walkedTables(plan, sql, tables, partialIndexes) {
   return plan.flatMap((detail) => {
-    if (detail.includes("VIRTUAL TABLE")) return [];
-    const step =
-      /^SCAN (?:TABLE )?(\S+)(?:.* USING (?:COVERING )?INDEX (\S+))?/.exec(
-        detail,
-      ) ?? /^SEARCH (?:TABLE )?(\S+) USING AUTOMATIC /.exec(detail);
-    const search =
-      /^SEARCH (\S+)(?: USING (?:(?:COVERING )?INDEX (\S+)|PRIMARY KEY))?$/.exec(
-        detail,
-      );
-    const [, name, index] = step ?? search ?? [];
-    if (!name || partialIndexes.has(index)) return [];
-    const table = resolveTable(name, sql, tables);
-    if (!table || (search && endsAtOnce(sql, tables.get(table), index)))
+    const [, name, index] = WALK.exec(detail) ?? [];
+    if (!name || detail.includes("VIRTUAL TABLE") || partialIndexes.has(index))
       return [];
-    return [table];
+    return resolveTable(name, sql, tables) ?? [];
   });
 }
 
 /** A condition no row can meet: SQLite tests it before it visits any. */
-const neverStarts = (sql) =>
+const neverStarts = (sql, plan) =>
+  plan.length === 1 &&
   /\bAND 0\s*(?:LIMIT\b|ORDER\b|GROUP\b|$)/i.test(sql) &&
-  !/\bOR\b/i.test(sql) &&
-  sql.match(/\bSELECT\b/gi)?.length === 1;
-
-/** Columns of one table, perhaps in order, up to a limit, and nothing else. */
-const FIRST_ROWS =
-  /^\s*SELECT\s(?:(?!\b(?:DISTINCT|FROM)\b)[^()])+\sFROM\s+"?\w+"?(?:\s+(?:AS\s+)?\w+)?(?:\s+ORDER\s+BY\s[^()]+?)?\s+LIMIT\s+(?:\d+|\?\d*|[:@$]\w+)\s*;?\s*$/i;
-
-/**
- * Whether a walk visits only the rows it returns. That is so for the plainest
- * read alone: an aggregate, a filter, a sort or an offset visits rows that
- * no limit shows, so whatever is not known to stop is charged its whole table.
- */
-const stopsAtLimit = (sql, plan) => plan.length === 1 && FIRST_ROWS.test(sql);
+  !/\bOR\b/i.test(sql);
 
 /**
  * Patch the driver so that `count(metric, amount)` hears of everything run
@@ -113,51 +87,33 @@ export function countSql({ DatabaseSync, StatementSync }, count) {
     }
     return known;
   };
-  /** The column a table's rows are kept in the order of, if it has one. */
-  const keyColumn = (database, { name, sql }) => {
-    const key = query(database, `PRAGMA table_info(${quoted(name)})`).find(
-      ({ pk }) => pk === 1,
-    );
-    return /^INTEGER$/i.test(key?.type) || /\bWITHOUT\s+ROWID\b/i.test(sql)
-      ? key?.name
-      : undefined;
-  };
-  const describe = (database, sql) => {
+  /** The tables one run of `sql` walks. */
+  const walksOf = (database, sql) => {
     const { plans } = planned(database);
     const known = plans.get(sql);
     if (known) return known;
     const plan = query(database, `EXPLAIN QUERY PLAN ${sql}`).map(
       ({ detail }) => detail,
     );
-    const found = { scans: [], stopsAtLimit: stopsAtLimit(sql, plan) };
-    if (
-      // A lookup says in parentheses what it looks up.
-      plan.some((detail) => /^SCAN|AUTOMATIC|^SEARCH [^(]*$/.test(detail)) &&
-      !neverStarts(sql)
-    ) {
+    let walks = [];
+    if (plan.some((detail) => WALK.test(detail)) && !neverStarts(sql, plan)) {
       const schema = query(
         database,
         "SELECT type, name, sql FROM sqlite_schema UNION ALL SELECT type, name, sql FROM sqlite_temp_schema",
       );
-      found.scans = scannedTables(
+      const ofType = (wanted) => schema.filter(({ type }) => type === wanted);
+      const names = (rows) => new Set(rows.map(({ name }) => name));
+      walks = walkedTables(
         plan,
-        sql,
-        new Map(
-          schema
-            .filter(({ type }) => type === "table")
-            .map((table) => [table.name, keyColumn(database, table)]),
-        ),
-        new Set(
-          schema
-            .filter(
-              (row) => row.type === "index" && /\bWHERE\b/i.test(row.sql ?? ""),
-            )
-            .map(({ name }) => name),
+        [sql, ...ofType("view").map((view) => view.sql)].join("\n"),
+        names(ofType("table")),
+        names(
+          ofType("index").filter((row) => /\bWHERE\b/i.test(row.sql ?? "")),
         ),
       );
     }
-    plans.set(sql, found);
-    return found;
+    plans.set(sql, walks);
+    return walks;
   };
   const tableRows = (database, table) => {
     const { sizes } = databases.get(database);
@@ -173,21 +129,17 @@ export function countSql({ DatabaseSync, StatementSync }, count) {
     }
     return sizes.get(table).rows;
   };
-  const countScans = ({ database, sql }, returned) => {
+  const countScans = ({ database, sql }) => {
     if (
       !/^\s*(--[^\n]*\n\s*)*(SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(
         sql,
       )
     )
       return;
-    const { scans, stopsAtLimit } = describe(database, sql);
-    for (const table of scans) {
+    for (const table of walksOf(database, sql)) {
       count("sqlFullScans");
       count(`scan.${table}`);
-      count(
-        "sqlRowsScanned",
-        stopsAtLimit ? returned : tableRows(database, table),
-      );
+      count("sqlRowsScanned", tableRows(database, table));
     }
   };
 
@@ -214,7 +166,7 @@ export function countSql({ DatabaseSync, StatementSync }, count) {
         count("sqlQueries");
         count("sqlRowsRead", returned);
       }
-      if (statement) countScans(statement, returned);
+      if (statement) countScans(statement);
       return result;
     };
   }

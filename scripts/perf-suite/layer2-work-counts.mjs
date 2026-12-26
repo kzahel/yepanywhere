@@ -88,10 +88,13 @@ const NATIVE_METRICS = [
   "nativeBytes",
 ];
 
+/** Any of these means the server is still at work, whichever lane it is in. */
+const ACTIVITY_METRICS = [...NATIVE_METRICS, "jobs", "sqlQueries", "sqlWrites"];
+
 /** Long enough to see that work an earlier phase waited out has ended. */
 const SETTLED_MS = 200;
 
-/** Every sample from now until the server has touched no store for `quietMs`. */
+/** Every sample from now until the server has read no file and run no SQL for `quietMs`. */
 async function samplesUntilQuiet(server, wait, quietMs, limitMs) {
   const samples = [];
   let quiet = 0;
@@ -103,8 +106,7 @@ async function samplesUntilQuiet(server, wait, quietMs, limitMs) {
     samples.push(sample);
     const busy =
       sample.inFlight > 0 ||
-      workTotal(sample, "jobs") > 0 ||
-      NATIVE_METRICS.some((metric) => workTotal(sample, metric) > 0);
+      ACTIVITY_METRICS.some((metric) => workTotal(sample, metric) > 0);
     quiet = busy ? 0 : quiet + pause;
     if (performance.now() > deadline)
       throw new Error(`The server was still working after ${limitMs} ms`);
@@ -123,7 +125,7 @@ export async function settleWork(server, wait, quietMs, limitMs) {
 /**
  * Run `operation` and return everything the server did for it. Work left over
  * from earlier is let finish first; work the operation leaves behind is
- * counted until the server has touched no store for `quietMs`.
+ * counted until the server has read no file and run no SQL for `quietMs`.
  */
 export async function measureWork(server, wait, operation, quietMs, limitMs) {
   await samplesUntilQuiet(server, wait, SETTLED_MS, limitMs);
