@@ -41,6 +41,8 @@ See also:
   Agent session commands on, and only if it was launched after that. Codex
   gets the connection only in Bypass permissions mode
   ([gap](../gaps/project-boss-without-api-connection.md)).
+  For work in another repository, the launch instructions point the boss
+  to `ya-v0 projects` for that repository's `--project` ID.
 - **Superuser only.** The routes are not in the limited-user policy, a limited
   user's activity stream carries no change of a relation, since a boss can be in
   a project hidden from them, and a message they sent never starts a boss.
@@ -208,6 +210,8 @@ reported its commands; a session's first message goes out before that, so there
   options…** always opens the form, with `/boss ` in the composer.
 - **The boss's composer rail** lists the sessions under it, and ends with **Add
   session…**, a list of the project's latest sessions to tick.
+  When the worker's project differs from the roster's project, its short
+  project name follows its status. The worker link opens its own project.
   **Boss of** counts active, idle and done workers. A task report leaves
   the worker available. Neither a report nor an idle timeout marks it Done.
   **Terminate** in the worker row or `/done` in its composer sets

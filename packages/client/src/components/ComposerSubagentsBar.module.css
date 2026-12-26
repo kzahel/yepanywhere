@@ -177,6 +177,19 @@
   max-width: 50%;
 }
 
+.status:has(.project) {
+  white-space: normal;
+}
+
+.project {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 .attention {
   color: var(--link-color);
 }

@@ -321,7 +321,10 @@ function WorkerProject({ id }: { id: string }) {
   return name ? (
     <>
       {" "}
-      · <span title={name}>{name}</span>
+      ·{" "}
+      <span className={styles.project} title={name}>
+        {name}
+      </span>
     </>
   ) : null;
 }
