@@ -111,7 +111,9 @@ export function createProviderConversationSource(
       signal.throwIfAborted();
       if (
         row.location.kind !== "file" ||
-        !["claude", "codex", "antigravity", "pi"].includes(row.catalogFamily)
+        !["claude", "codex", "antigravity", "pi", "grok"].includes(
+          row.catalogFamily,
+        )
       )
         throw new Error("Unsupported conversation source");
       const { reader, nativeId, scope } = rowReader(deps.readerFactory, row);

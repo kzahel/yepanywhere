@@ -141,7 +141,8 @@ export function createConversationSource(
   const supports = (family?: string) =>
     family === "claude" ||
     family === "codex" ||
-    ((family === "antigravity" || family === "pi") && !!deps.readWindow);
+    ((family === "antigravity" || family === "pi" || family === "grok") &&
+      !!deps.readWindow);
   return async (sessionId, invalidate, signal, compactions = 2) => {
     let row: SourceRow | undefined;
     let baseline: ConversationInput | undefined;
@@ -496,7 +497,8 @@ export function createConversationSource(
       if (start.settled && !dirty) {
         liveLimits.clear();
         liveOmittedPrefix = false;
-        if (from.catalogFamily === "pi") releaseSettledPiRows(result, start);
+        if (from.catalogFamily === "pi" || from.catalogFamily === "grok")
+          releaseSettledPiRows(result, start);
       }
       if (from.catalogFamily === "antigravity")
         releaseAntigravityRows(from, result, start);
@@ -517,7 +519,7 @@ export function createConversationSource(
         sourceCoverage: { complete: false, earlierOutsideScope: "unknown" },
       };
       const messages =
-        row?.catalogFamily === "pi"
+        row?.catalogFamily === "pi" || row?.catalogFamily === "grok"
           ? mergePiLiveRows(savedWindow(durable), liveRows())
           : mergeLiveRows(savedWindow(durable), liveRows(), savedIds());
       const state = process?.state;

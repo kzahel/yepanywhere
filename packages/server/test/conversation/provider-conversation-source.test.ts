@@ -40,6 +40,7 @@ import { createProviderConversationSource } from "../../src/conversation/provide
 import { ConversationSubscriptions } from "../../src/conversation/conversation-subscriptions.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
+import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import { closeTestDiscoveryDatabases } from "../utils/session-metadata-database.js";
 
@@ -858,4 +859,79 @@ describe.each([
       await reader.close();
     }
   });
+});
+
+it("opens a Grok conversation through provider-conversation-source", async () => {
+  const nativeId = randomUUID();
+  const projectPath = "/test/grok-project";
+  const projectId = toUrlProjectId(projectPath);
+  const ts = "2026-12-26T06:00:00.000Z";
+  const sessionDir = join(dir, encodeURIComponent(projectPath), nativeId);
+  await mkdir(sessionDir, { recursive: true });
+  const summaryPath = join(sessionDir, "summary.json");
+  await writeFile(
+    summaryPath,
+    JSON.stringify({
+      info: { id: nativeId, cwd: projectPath },
+      created_at: ts,
+      updated_at: ts,
+      generated_title: "Grok session",
+      current_model_id: "grok-4.7-build",
+    }),
+  );
+  await writeFile(
+    join(sessionDir, "updates.jsonl"),
+    [
+      JSON.stringify({
+        timestamp: ts,
+        params: {
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: "Check Grok read support." },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: ts,
+        params: {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Grok read support verified." },
+          },
+        },
+      }),
+    ].join("\n") + "\n",
+  );
+
+  const reader = new GrokSessionReader({ sessionsDir: dir });
+  const row: SessionCatalogRow = {
+    sessionId: nativeId,
+    catalogFamily: "grok",
+    storeKey: dir,
+    projectId,
+    projectPath,
+    projectIdentityKey: projectPath,
+    updatedAt: ts,
+    fidelity: "head",
+    sourceVersion: "1",
+    location: { kind: "file", path: summaryPath },
+    nativeStorageScope: dir,
+  };
+  const open = createProviderConversationSource({
+    readerFactory: () => reader,
+    resolve: async () => row,
+    getProcess: () => undefined,
+  });
+  const abort = new AbortController();
+  try {
+    const source = await open(nativeId, () => {}, abort.signal);
+    const input = await source.read(abort.signal);
+    const texts = JSON.stringify(input.messages);
+    expect(texts).toContain("Check Grok read support.");
+    expect(texts).toContain("Grok read support verified.");
+    source.close();
+  } finally {
+    abort.abort();
+    await reader.close();
+  }
 });

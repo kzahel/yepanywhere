@@ -236,9 +236,14 @@ export class SupervisorEventPublisher {
       activity,
       pendingInputType,
     );
-    // Its log watcher skips what this server's own agent writes, so nothing
-    // else reports what the turn left behind, such as a question.
-    if (process.provider === "antigravity" && activity === "idle")
+    // Antigravity's log watcher skips what this server's own agent writes, and
+    // Grok sessions are internally observed without a JSONL file watcher, so
+    // nothing else reports what the turn left behind (such as [YA-ASK] or
+    // [YA-DONE]).
+    if (
+      (process.provider === "antigravity" || process.provider === "grok") &&
+      activity === "idle"
+    )
       void this.emitReconciledSessionUpdate(
         process.sessionId,
         process.projectId,

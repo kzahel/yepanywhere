@@ -4,9 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readAntigravityAskQuestions } from "../../src/sessions/antigravity-ask-questions.js";
+import { GrokSessionCatalogAdapter } from "../../src/sessions/catalog-adapters/grok-catalog-adapter.js";
 import { readClaudeAskQuestions } from "../../src/sessions/claude-ask-questions.js";
 import { readCodexAsyncQuestions } from "../../src/sessions/codex-async-questions.js";
+import { readGrokAskQuestions } from "../../src/sessions/grok-ask-questions.js";
+import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import type { QuestionSummary } from "../../src/sessions/open-question-scan.js";
+import { toUrlProjectId } from "@yep-anywhere/shared";
 
 const ID = "c0ffee00-0000-4000-8000-000000000210";
 const at = "2026-12-20T08:00:00.000Z";
@@ -114,6 +118,29 @@ const providers: Record<string, Transcript> = {
     read: (root) =>
       readAntigravityAskQuestions(join(root, "conversations"), ID),
   },
+  grok: {
+    said: (role, text, step) => [
+      role === "user"
+        ? {
+            type: "user",
+            prompt_index: step,
+            timestamp: at,
+            content: [
+              { type: "text", text: `<user_query>\n${text}\n</user_query>` },
+            ],
+          }
+        : {
+            type: "assistant",
+            id: `m${step}`,
+            timestamp: at,
+            content: text,
+            model_id: "grok-4.7-build",
+          },
+    ],
+    messageId: (step) => `m${step}`,
+    path: (root) => join(root, "grok", ID, "chat_history.jsonl"),
+    read: (root) => readGrokAskQuestions(join(root, "grok", ID)),
+  },
 };
 
 let root: string;
@@ -157,7 +184,7 @@ it.each(Object.entries(providers))(
           messageId: provider.messageId(1),
           index: 0,
           title: "Rename it?",
-          ...(name === "antigravity"
+          ...(name === "antigravity" || name === "grok"
             ? { askFingerprint: expect.any(String) }
             : {}),
           mode: "async",
@@ -168,7 +195,7 @@ it.each(Object.entries(providers))(
           messageId: provider.messageId(2),
           index: 0,
           title: "Drop the column?",
-          ...(name === "antigravity"
+          ...(name === "antigravity" || name === "grok"
             ? { askFingerprint: expect.any(String) }
             : {}),
           mode: "blocking",
@@ -276,3 +303,156 @@ it.each(Object.entries(providers))(
     expect((await provider.read(root))?.latestDone?.age).toBe(1);
   },
 );
+
+it("ignores synthetic Grok user rows and exposes asyncQuestions via GrokSessionReader and catalog adapter", async () => {
+  const cwd = "/work/grok-project";
+  const sessionsDir = join(root, "grok-sessions");
+  const sessionDir = join(sessionsDir, encodeURIComponent(cwd), ID);
+  await mkdir(sessionDir, { recursive: true });
+  const nowIso = new Date().toISOString();
+  await writeFile(
+    join(sessionDir, "summary.json"),
+    JSON.stringify({
+      info: { id: ID, cwd },
+      created_at: nowIso,
+      updated_at: nowIso,
+      generated_title: "Grok worker task",
+      current_model_id: "grok-4.7-build",
+    }),
+  );
+  await writeFile(
+    join(sessionDir, "chat_history.jsonl"),
+    lines([
+      {
+        type: "user",
+        content: [
+          {
+            type: "text",
+            text: "<user_info>\nOS Version: linux\n</user_info>",
+          },
+        ],
+      },
+      {
+        type: "user",
+        synthetic_reason: "system_reminder",
+        content: [
+          {
+            type: "text",
+            text: "<system-reminder>\nSkills...\n</system-reminder>",
+          },
+        ],
+      },
+      {
+        type: "user",
+        prompt_index: 0,
+        content: [
+          {
+            type: "text",
+            text: "<user_query>\nShip the change.\n</user_query>",
+          },
+        ],
+      },
+      {
+        type: "assistant",
+        content: `${ask("blocking", "Proceed with deploy?")}\n\n${doneBlock("all", "All three renders passed.")}`,
+        model_id: "grok-4.7-build",
+      },
+      {
+        type: "user",
+        prompt_index: 1,
+        synthetic_reason: "task_completed",
+        content: [
+          {
+            type: "text",
+            text: "<system-reminder>\nBackground task completed\n</system-reminder>",
+          },
+        ],
+      },
+    ]),
+  );
+
+  const summary = await readGrokAskQuestions(sessionDir);
+  expect(summary?.questions).toMatchObject([
+    { title: "Proceed with deploy?", mode: "blocking", age: 0 },
+  ]);
+  expect(summary?.latestDone).toMatchObject({
+    scope: "all",
+    summary: "All three renders passed.",
+    age: 0,
+  });
+  expect(summary?.latestDone?.messageId).toMatch(/^grok-chat-p0-[0-9a-f]{16}$/);
+
+  const projectId = toUrlProjectId(cwd);
+  const reader = new GrokSessionReader({ sessionsDir });
+  try {
+    const sessionSummary = await reader.getSessionSummary(ID, projectId);
+    expect(sessionSummary?.asyncQuestions?.latestDone).toMatchObject({
+      scope: "all",
+      summary: "All three renders passed.",
+      age: 0,
+    });
+  } finally {
+    await reader.close();
+  }
+
+  const adapter = new GrokSessionCatalogAdapter({ sessionsDir });
+  const scan1 = await adapter.scan({
+    catalogEpoch: "test-epoch",
+    mode: { kind: "complete" },
+    targetGeneration: 1,
+    signal: new AbortController().signal,
+  });
+  const rows1 = [];
+  for await (const row of scan1.rows) rows1.push(row);
+  expect(rows1).toHaveLength(1);
+  expect(rows1[0]?.asyncQuestions?.latestDone).toMatchObject({
+    scope: "all",
+    summary: "All three renders passed.",
+    age: 0,
+  });
+  scan1.accepted?.({ catalogEpoch: "test-epoch", catalogGeneration: 1 });
+
+  // Appending an identical completion on a later turn produces a distinct
+  // messageId (via prompt_index) and advances the catalog sourceVersion even
+  // when summary.json is untouched.
+  await appendFile(
+    join(sessionDir, "chat_history.jsonl"),
+    lines([
+      {
+        type: "user",
+        prompt_index: 2,
+        content: [
+          { type: "text", text: "<user_query>\nRun again.\n</user_query>" },
+        ],
+      },
+      {
+        type: "assistant",
+        content: `${ask("blocking", "Proceed with deploy?")}\n\n${doneBlock("all", "All three renders passed.")}`,
+        model_id: "grok-4.7-build",
+      },
+    ]),
+  );
+  const summary2 = await readGrokAskQuestions(sessionDir);
+  expect(summary2?.latestDone?.messageId).toMatch(
+    /^grok-chat-p2-[0-9a-f]{16}$/,
+  );
+  expect(summary2?.latestDone?.messageId).not.toBe(
+    summary?.latestDone?.messageId,
+  );
+  const scan2 = await adapter
+    .forChangedPaths(new Set([join(sessionDir, "chat_history.jsonl")]))
+    .scan({
+      catalogEpoch: "test-epoch",
+      mode: { kind: "complete" },
+      targetGeneration: 2,
+      signal: new AbortController().signal,
+    });
+  expect(scan2.partial).toBe(true);
+  const rows2 = [];
+  for await (const row of scan2.rows) rows2.push(row);
+  expect(rows2).toHaveLength(1);
+  expect(rows2[0]?.asyncQuestions?.latestDone?.messageId).toBe(
+    summary2?.latestDone?.messageId,
+  );
+  expect(rows2[0]?.sourceVersion).not.toBe(rows1[0]?.sourceVersion);
+});

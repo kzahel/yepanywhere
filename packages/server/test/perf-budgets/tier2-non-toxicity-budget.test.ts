@@ -138,8 +138,8 @@ describe("Tier-2 stores behind retained collections", () => {
     await f.refresh();
     const summary = (id: string) =>
       f.at.grokSession(f.project, id, "summary.json");
-    // Its summary and its own list of subagents.
-    const one = { stat: 1, readFile: 1, readdir: 1 };
+    // Its summary, transcript metadata, and its own list of subagents.
+    const one = { stat: 2, readFile: 1, readdir: 1 };
 
     await writeGrok(summary("grok-3"), f.project, "grok-3", "Renamed");
     expect((await f.refresh(summary("grok-3"))).counts).toMatchObject(one);
@@ -149,7 +149,7 @@ describe("Tier-2 stores behind retained collections", () => {
     expect((await f.refresh(summary("grok-new"))).counts).toMatchObject(one);
     expect((await f.row("grok-new"))?.title).toBe("New");
 
-    // Its transcript is no part of its row.
+    // Only chat_history.jsonl supplies the catalog's question preview.
     const transcript = f.at.grokSession(f.project, "grok-3", "updates.jsonl");
     await writeFile(transcript, "{}\n");
     expect((await f.refresh(transcript)).counts).toEqual(NO_FS);
@@ -188,7 +188,7 @@ describe("Tier-2 stores behind retained collections", () => {
     // Without its parent the child is a session of its own.
     await rm(parent, { recursive: true });
     const lost = await f.refresh(join(parent, "summary.json"));
-    expect(lost.counts).toMatchObject({ stat: 1, readFile: 1, readdir: 1 });
+    expect(lost.counts).toMatchObject({ stat: 2, readFile: 1, readdir: 1 });
     expect(lost.emitted).toEqual([{ rows: 1, removed: 1, partial: true }]);
     expect(await f.row("grok-1")).toBeDefined();
 

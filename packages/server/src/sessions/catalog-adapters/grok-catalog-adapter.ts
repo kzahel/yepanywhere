@@ -12,6 +12,7 @@ import type {
   SessionCatalogRowKey,
   SessionCatalogScanContext,
 } from "../catalog-types.js";
+import { readGrokAskQuestions } from "../grok-ask-questions.js";
 import {
   AcceptedStoreIndex,
   SessionFiles,
@@ -28,10 +29,13 @@ import {
 } from "./native-store-paths.js";
 import { buildCatalogRow, fileSourceVersion, isWithinScanMode } from "./row.js";
 
+/** Questions are read for conversations updated within this time. */
+const QUESTIONS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * Grok's store is `<sessions>/<encodeURIComponent(cwd)>/<uuid>/summary.json`,
- * so the whole install is one two-level walk, and one changed session is one
- * summary and one `subagents` listing.
+ * so the whole install is one two-level walk and file changes can refresh a
+ * single session.
  */
 export interface GrokCatalogAdapterOptions {
   sessionsDir?: string;
@@ -150,7 +154,6 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
   ): Promise<SessionCatalogAdapterScan> {
     const changed =
       this.changedPaths && (await this.changedSessions(this.changedPaths));
-    // Sessions' transcripts change most, and are no part of the catalog.
     if (changed && !changed.length)
       return {
         sourceVersion: String(context.targetGeneration),
@@ -182,7 +185,8 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
       if (
         file === undefined ||
         file === "subagents" ||
-        (file === "summary.json" && parts.length === 3)
+        (parts.length === 3 &&
+          (file === "summary.json" || file === "chat_history.jsonl"))
       )
         sessions.add(join(encoded, uuid));
     }
@@ -394,6 +398,18 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
       stats.mtimeMs;
     if (!isWithinScanMode(context.mode, updatedAtMs)) return "outside-mode";
 
+    const chatStats = await stat(join(sessionDir, "chat_history.jsonl")).catch(
+      () => undefined,
+    );
+    const asyncQuestions =
+      chatStats && Date.now() - updatedAtMs < QUESTIONS_MAX_AGE_MS
+        ? await readGrokAskQuestions(sessionDir)
+        : undefined;
+    const summaryVersion = fileSourceVersion(stats.mtimeMs, stats.size);
+    const sourceVersion = chatStats
+      ? `${summaryVersion}:${fileSourceVersion(chatStats.mtimeMs, chatStats.size)}`
+      : summaryVersion;
+
     // The directory name is the locatable id on disk; summary.json's own id
     // is the ACP-visible one and wins when both exist.
     const id = asString(summary.info?.id) ?? basename(key);
@@ -416,10 +432,11 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
           // summary.json is the provider's own head projection: a title
           // without opening the transcript.
           fidelity: "head",
-          sourceVersion: fileSourceVersion(stats.mtimeMs, stats.size),
+          sourceVersion,
           location: { kind: "file", path: summaryPath },
         }),
         nativeStorageScope,
+        ...(asyncQuestions ? { asyncQuestions } : {}),
       },
     };
   }

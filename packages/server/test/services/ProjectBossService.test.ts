@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +8,10 @@ import {
   toUrlProjectId,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
+import { SupervisorEventPublisher } from "../../src/supervisor/SupervisorEventPublisher.js";
+import type { Process } from "../../src/supervisor/Process.js";
+import { EventBus } from "../../src/watcher/EventBus.js";
 import {
   type AgentApiReach,
   bossApiInstructions,
@@ -1582,4 +1586,95 @@ it("cancels a pending [YA-DONE scope=all] wake if the member resumes working or 
   await quiet(35 * MINUTE);
   expect(delivered).toHaveLength(1);
   expect(send("boss", "status?")).toContain("Done quietly.");
+});
+
+it("wakes the boss at 5s when a Grok worker finishes a turn with [YA-DONE scope=all]", async () => {
+  await bossOfTwo();
+  bossState = "idle";
+  cacheExpiry = Date.now() + 5 * MINUTE;
+
+  const grokSessionsDir = join(dir, "grok-sessions");
+  const cwd = "/work/app";
+  const sessionDir = join(grokSessionsDir, encodeURIComponent(cwd), "a");
+  await mkdir(sessionDir, { recursive: true });
+  const nowIso = new Date().toISOString();
+  await writeFile(
+    join(sessionDir, "summary.json"),
+    JSON.stringify({
+      info: { id: "a", cwd },
+      created_at: nowIso,
+      updated_at: nowIso,
+      generated_title: "Grok worker",
+      current_model_id: "grok-4.7-build",
+    }),
+  );
+  await writeFile(
+    join(sessionDir, "chat_history.jsonl"),
+    `${[
+      JSON.stringify({
+        type: "user",
+        prompt_index: 0,
+        content: [
+          {
+            type: "text",
+            text: "<user_query>\nBuild the posters.\n</user_query>",
+          },
+        ],
+      }),
+      JSON.stringify({
+        type: "assistant",
+        content:
+          "Done.\n\n[YA-DONE scope=all]\nSummary: Three Grok posters rendered cleanly.\n[/YA-DONE]",
+        model_id: "grok-4.7-build",
+      }),
+    ].join("\n")}\n`,
+  );
+
+  const reader = new GrokSessionReader({ sessionsDir: grokSessionsDir });
+  const bus = new EventBus();
+  let resolveUpdated!: () => void;
+  const updated = new Promise<void>((resolve) => {
+    resolveUpdated = resolve;
+  });
+  bus.subscribe((event) => {
+    bosses.observe(event);
+    if (event.type === "session-updated" && event.sessionId === "a") {
+      resolveUpdated();
+    }
+  });
+  const publisher = new SupervisorEventPublisher({
+    eventBus: bus,
+    onSessionSummary: (sid, pid) => reader.getSessionSummary(sid, pid),
+    processes: new Map(),
+    workerQueue: { length: 0 },
+    pendingCreationStarts: () => 0,
+    requestMaintenanceSweep: () => {},
+  });
+
+  try {
+    const grokProc = {
+      sessionId: "a",
+      projectId: project,
+      provider: "grok",
+      state: { type: "in-turn" },
+      getPendingInputRequest: () => null,
+      isRetainingProviderWork: () => false,
+    } as unknown as Process;
+    publisher.emitProcessActivity(grokProc);
+    (grokProc as { state: { type: string } }).state = { type: "idle" };
+    publisher.emitProcessActivity(grokProc);
+
+    await updated;
+    expect(delivered).toHaveLength(0);
+    await quiet(4_999);
+    expect(delivered).toHaveLength(0);
+    await quiet(1);
+    expect(delivered).toHaveLength(1);
+    const { note } = readWake();
+    expect(note).toContain(
+      "Task complete just now — Three Grok posters rendered cleanly.",
+    );
+  } finally {
+    await reader.close();
+  }
 });

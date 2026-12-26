@@ -24,6 +24,8 @@ import type {
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
+import { readGrokAskQuestions } from "./grok-ask-questions.js";
+import type { QuestionSummary } from "./open-question-scan.js";
 import { attachToolResultMediaCandidates } from "../media/inlineImageData.js";
 import { splitGrokUserMessageTexts } from "../sdk/providers/grok-interject-text.js";
 import { grokEventUuid } from "../sdk/providers/grok-message-identity.js";
@@ -183,6 +185,7 @@ export class GrokSessionReader implements ISessionReader {
     info: GrokSessionInfo,
     data: GrokStoredSummary,
     projectId: UrlProjectId,
+    asyncQuestions?: QuestionSummary,
   ): SessionSummary {
     return {
       id: info.id,
@@ -198,6 +201,7 @@ export class GrokSessionReader implements ISessionReader {
       messageCount: data.num_messages ?? data.num_chat_messages ?? 0,
       provider: "grok",
       model: data.current_model_id ?? "grok-build",
+      ...(asyncQuestions ? { asyncQuestions } : {}),
     };
   }
 
@@ -211,7 +215,11 @@ export class GrokSessionReader implements ISessionReader {
       if (childIds.has(info.id) || childIds.has(info.dirBasename)) continue;
       const data = await this.readStoredSummary(info);
       if (this.closed) return [];
-      if (data) out.push(this.summaryFrom(info, data, projectId));
+      if (data) {
+        const asyncQuestions = await readGrokAskQuestions(info.dirPath);
+        if (this.closed) return [];
+        out.push(this.summaryFrom(info, data, projectId, asyncQuestions));
+      }
     }
     return this.closed ? [] : out;
   }
@@ -223,8 +231,10 @@ export class GrokSessionReader implements ISessionReader {
     const info = await this.findSession(sessionId);
     if (this.closed || !info) return null;
     const data = await this.readStoredSummary(info);
-    return !this.closed && data
-      ? this.summaryFrom(info, data, projectId)
+    if (this.closed || !data) return null;
+    const asyncQuestions = await readGrokAskQuestions(info.dirPath);
+    return !this.closed
+      ? this.summaryFrom(info, data, projectId, asyncQuestions)
       : null;
   }
 
@@ -244,9 +254,11 @@ export class GrokSessionReader implements ISessionReader {
     )
       return null;
     const data = await this.readStoredSummary(info);
-    return !this.closed && data
+    if (this.closed || !data) return null;
+    const asyncQuestions = await readGrokAskQuestions(info.dirPath);
+    return !this.closed
       ? {
-          summary: this.summaryFrom(info, data, projectId),
+          summary: this.summaryFrom(info, data, projectId, asyncQuestions),
           mtime: info.mtime,
           size: info.size,
         }

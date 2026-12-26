@@ -60,7 +60,18 @@ export function findQuestionTarget(
     (q) => q.messageId === target.messageId && q.index === target.index,
   );
   const { title, askedAtMs } = target;
-  if (exact || !title || askedAtMs === undefined) return exact;
+  if (exact || !title) return exact;
+  if (target.messageId.startsWith("grok-chat-")) {
+    const matches = questions.filter(
+      (q) =>
+        q.title.slice(0, QUESTION_PREVIEW_TITLE_LIMIT) === title &&
+        (target.askFingerprint
+          ? askFingerprint(q) === target.askFingerprint
+          : q.index === target.index),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  if (askedAtMs === undefined) return exact;
   const conversation = /^([^:]+):step-\d+:text$/.exec(target.messageId)?.[1];
   if (!conversation) return;
   const matches = questions.filter(
