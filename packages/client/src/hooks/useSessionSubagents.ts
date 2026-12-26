@@ -132,7 +132,10 @@ function createdSubagent(
   member: ProjectBossMember | undefined,
 ): SessionSubagent | undefined {
   const projectId =
-    record?.projectId ?? process?.projectId ?? relationship?.projectId;
+    member?.sessionProjectId ??
+    record?.projectId ??
+    process?.projectId ??
+    relationship?.projectId;
   if (!projectId) return undefined;
 
   // The activity stream can report a transition before the process query settles.
@@ -183,16 +186,25 @@ function createdSubagent(
     }
   }
 
-  const updatedAt = [
+  // Reattaching idle workers resets both process clocks. Neither a restart
+  // nor discovering a creator relationship is conversation activity.
+  const activityTimes = [
     record?.updatedAt,
-    liveness?.lastStateChangeAt ?? undefined,
+    member?.updatedAt,
     liveness?.lastProviderMessageAt ?? undefined,
-    process?.startedAt,
-  ].reduce<string | undefined>(
-    (latest, candidate) =>
-      timestamp(candidate) > timestamp(latest) ? candidate : latest,
-    relationship?.updatedAt,
-  );
+  ];
+  if (!underBoss)
+    activityTimes.push(
+      liveness?.lastStateChangeAt ?? undefined,
+      process?.startedAt,
+      relationship?.updatedAt,
+    );
+  const updatedAt =
+    activityTimes.reduce<string | undefined>(
+      (latest, candidate) =>
+        timestamp(candidate) > timestamp(latest) ? candidate : latest,
+      undefined,
+    ) ?? relationship?.updatedAt;
   return {
     kind: "created_session",
     projectId,

@@ -64,6 +64,7 @@ function connect(): ProjectBossService {
         : {
             projectId: projectOf(id),
             provider: "claude",
+            updatedAt: "2026-12-25T10:00:00Z",
             title: metadata.getMetadata(id)?.customTitle ?? `T-${id}`,
             transcript: `/native/${id}.jsonl`,
             conversation: `/data/${id}.md`,
@@ -245,6 +246,23 @@ it("sends no message of its own once there is nothing left to tell", async () =>
   await bosses.end("boss");
   await quiet();
   expect(delivered).toHaveLength(1);
+});
+
+it("keeps session activity for workers outside the client's session list", async () => {
+  await tellableBoss();
+  await bosses.addMember("a", project);
+  const updated = async () => (await bosses.roster()).members[0]?.updatedAt;
+  expect(await updated()).toBe("2026-12-25T10:00:00Z");
+  for (const hour of [12, 11]) {
+    bosses.observe({
+      type: "session-updated",
+      sessionId: "a",
+      projectId: project,
+      updatedAt: `2026-12-25T${hour}:00:00Z`,
+      timestamp: "2026-12-25T13:00:00Z",
+    });
+  }
+  expect(await updated()).toBe("2026-12-25T12:00:00Z");
 });
 
 it("restores a stopped worker's native title when its override is cleared", async () => {

@@ -2,10 +2,12 @@ import {
   defaultProjectNameForPath,
   fromUrlProjectId,
   isUrlProjectId,
+  projectDisplayName,
 } from "@yep-anywhere/shared";
 import { memo, type ReactNode, useId, useState } from "react";
 import { Link, useHref } from "react-router-dom";
-import { useProjectName } from "../hooks/useProjectName";
+import { useProjectCollectionRecord } from "../lib/clientSummaryStore";
+import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
 import { useMinuteNow } from "../hooks/useRelativeNow";
 import { useClearedSubagents } from "../hooks/useClearedSubagents";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
@@ -308,8 +310,13 @@ const isSettled = ({ status }: SessionSubagent) =>
   status === "finished";
 
 function WorkerProject({ id }: { id: string }) {
-  const projectName = useProjectName();
-  let name = projectName(id);
+  const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
+  const project = useProjectCollectionRecord(id);
+  let name =
+    project &&
+    (projectCodeNamesEnabled && project.codeName
+      ? project.codeName
+      : projectDisplayName(project));
   if (!name && isUrlProjectId(id)) {
     try {
       const path = fromUrlProjectId(id);
@@ -319,13 +326,9 @@ function WorkerProject({ id }: { id: string }) {
     }
   }
   return name ? (
-    <>
-      {" "}
-      ·{" "}
-      <span className={styles.project} title={name}>
-        {name}
-      </span>
-    </>
+    <span className={styles.project} title={name}>
+      {name}
+    </span>
   ) : null;
 }
 
@@ -389,13 +392,13 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
               </span>
             )}
             {status}
-            {row.kind === "created_session" &&
-              row.bossProjectId &&
-              row.projectId !== row.bossProjectId && (
-                <WorkerProject id={row.projectId} />
-              )}
           </span>
         </span>
+        {row.kind === "created_session" &&
+          row.bossProjectId &&
+          row.projectId !== row.bossProjectId && (
+            <WorkerProject id={row.projectId} />
+          )}
         <span className={styles.rowMeta}>
           {row.kind === "created_session" && row.provider ? (
             <ProviderBadge

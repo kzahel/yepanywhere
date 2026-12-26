@@ -177,17 +177,15 @@
   max-width: 50%;
 }
 
-.status:has(.project) {
-  white-space: normal;
-}
-
 .project {
-  display: inline-block;
-  max-width: 100%;
+  flex: 0 0 auto;
+  max-width: 24%;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
   overflow: hidden;
+  text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: bottom;
 }
 
 .attention {
@@ -205,6 +203,16 @@
 .rowMeta {
   flex-shrink: 0;
   max-width: 45%;
+}
+
+.bar[data-boss] .rowMeta {
+  display: grid;
+  grid-template-columns: 4.25em 3.5ch;
+  justify-items: start;
+}
+
+.bar[data-boss] .age {
+  justify-self: end;
 }
 
 .openInTab {
@@ -239,6 +247,12 @@
 }
 
 @media (width <= 768px) {
+  .bar[data-boss] .row,
+  .bar[data-boss] .rowLink,
+  .bar[data-boss] .rowMeta {
+    gap: var(--space-1);
+  }
+
   .rowMain {
     flex-direction: column;
     align-items: stretch;

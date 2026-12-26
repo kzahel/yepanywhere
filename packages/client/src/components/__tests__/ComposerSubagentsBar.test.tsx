@@ -15,6 +15,13 @@ import {
   groupSessionSubagents,
 } from "../../lib/sessionSubagentGroups";
 import { ComposerSubagentsBar } from "../ComposerSubagentsBar";
+import {
+  LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+  reportProjectCollectionSnapshot,
+  resetClientSummaryStoreForTests,
+} from "../../lib/clientSummaryStore";
+import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
+import { UI_KEYS } from "../../lib/storageKeys";
 
 const actions = vi.hoisted(() => ({
   end: vi.fn(),
@@ -87,6 +94,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(UI_KEYS.projectCodeNamesEnabled);
+  invalidateLocalStorageValues(UI_KEYS.projectCodeNamesEnabled);
+  resetClientSummaryStoreForTests();
   vi.useRealTimers();
 });
 
@@ -114,6 +124,34 @@ describe("ComposerSubagentsBar", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Boss of/ }));
     expect(screen.getByText("agents")).toBeTruthy();
+    expect(screen.queryByText("yepanywhere")).toBeNull();
+    act(() =>
+      reportProjectCollectionSnapshot(LOCAL_CLIENT_SUMMARY_SOURCE_KEY, {
+        project: {
+          id: toUrlProjectId("/work/agents"),
+          name: "Tools",
+          codeName: "agt",
+          path: "/work/agents",
+          sessionCount: 1,
+          activeOwnedCount: 0,
+          activeExternalCount: 0,
+          lastActivity: null,
+        },
+      }),
+    );
+    expect(screen.getByText("Tools")).toBeTruthy();
+    act(() => {
+      localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");
+      invalidateLocalStorageValues(UI_KEYS.projectCodeNamesEnabled);
+      vi.advanceTimersByTime(60000);
+    });
+    const label = screen.getByText("agt");
+    expect(
+      label.nextElementSibling?.querySelector("[data-provider-badge]"),
+    ).toBeTruthy();
+    expect(label.nextElementSibling?.querySelector("time")?.textContent).toBe(
+      "2m",
+    );
     expect(screen.queryByText("yepanywhere")).toBeNull();
   });
   it("clears only settled rows across remounts and shows new and revived children", () => {

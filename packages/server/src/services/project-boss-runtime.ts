@@ -107,6 +107,7 @@ export function createProjectBossService(
       };
       return {
         projectId: session.projectId as UrlProjectId,
+        updatedAt: session.updatedAt,
         provider: session.provider ?? undefined,
         title: session.title ?? undefined,
         transcript: session.backingStore?.path ?? undefined,

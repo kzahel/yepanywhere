@@ -60,6 +60,7 @@ const RESUME_NEWS_MS = 30_000;
 
 export interface BossSessionFacts {
   projectId: UrlProjectId;
+  updatedAt?: string;
   provider?: string;
   title?: string;
   /** Where the harness saves the session, on this server. */
@@ -314,6 +315,7 @@ export class ProjectBossService {
           projectId,
           sessionId,
           sessionProjectId: this.facts.get(sessionId)?.projectId,
+          updatedAt: this.facts.get(sessionId)?.updatedAt,
           ...this.rosterTitle(sessionId),
           ...(this.isDone(sessionId) && { done: true as const }),
           ...(this.isUntold(bosses.get(projectId), sessionId) && {
@@ -689,10 +691,17 @@ export class ProjectBossService {
         // A native title can arrive after the first roster read. Keep the
         // cached facts current even while a custom title takes precedence.
         const facts = this.facts.get(event.sessionId);
-        if (facts && event.title !== undefined)
+        if (facts && (event.title !== undefined || event.updatedAt))
           this.facts.set(event.sessionId, {
             ...facts,
-            title: event.title ?? undefined,
+            ...(event.title !== undefined && {
+              title: event.title ?? undefined,
+            }),
+            ...(event.updatedAt &&
+              Date.parse(event.updatedAt) >
+                (Date.parse(facts.updatedAt ?? "") || 0) && {
+                updatedAt: event.updatedAt,
+              }),
           });
         break;
       }

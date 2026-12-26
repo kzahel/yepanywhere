@@ -175,6 +175,8 @@ export interface ProjectBossMember {
   sessionId: string;
   /** Where the session itself runs, for its link. */
   sessionProjectId?: UrlProjectId;
+  /** Latest session activity known even when the worker isn't in the sidebar. */
+  updatedAt?: string;
   title?: string;
   /** YA metadata currently masks the provider's title. */
   hasTitleOverride?: true;

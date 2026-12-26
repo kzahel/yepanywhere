@@ -297,6 +297,48 @@ describe("useSessionSubagents", () => {
     );
   });
 
+  it("ages reattached workers by session activity and links the roster's worker project", async () => {
+    publish(
+      row("claude", { projectId: PROJECT, updatedAt: at(-900000) }),
+      row("agy"),
+    );
+    const members = ["claude", "agy", "codex", "stopped"].map((sessionId) => ({
+      projectId: PROJECT,
+      sessionId,
+      sessionProjectId: OTHER,
+      updatedAt: at(-600000),
+    }));
+    provideProcesses(
+      ...["claude", "agy", "codex"].map((id) =>
+        proc(id, {
+          provider:
+            id === "agy" ? "antigravity" : id === "claude" ? "claude" : "codex",
+          startedAt: at(-30000),
+          state: "idle",
+          liveness: {
+            ...liveness("idle", undefined),
+            lastStateChangeAt: at(-1000),
+            lastProviderMessageAt: id === "codex" ? at(-4000) : null,
+          },
+        }),
+      ),
+    );
+    const { result } = renderHook(() =>
+      useSessionSubagents({ ...props, underBoss: { members } }),
+    );
+    await settle();
+    const rows = result.current.groups.inactive;
+    expect(rows.find((r) => r.id === "claude")?.href).toContain(
+      "/projects/work/",
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.updatedAt]))).toEqual({
+      claude: at(-600000),
+      agy: at(-60000),
+      codex: at(-4000),
+      stopped: at(-600000),
+    });
+  });
+
   it("drops an archived Done worker even while its creator record remains", async () => {
     publish(row("worker"));
     const { result, rerender } = renderHook(useSessionSubagents, {
