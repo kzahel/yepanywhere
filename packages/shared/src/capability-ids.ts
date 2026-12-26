@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  taskBoundary: {
+    id: 178,
+    direction: "server",
+    name: "task-boundary",
+    introducedIn: "0.15.2",
+  },
   projectBoss: {
     id: 177,
     direction: "server",

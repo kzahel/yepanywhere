@@ -26,6 +26,8 @@ import { generateUUID } from "./uuid";
 
 export interface PreparedComposerSubmission {
   outgoingText: string;
+  /** Server admission can direct this prompt to a fresh session. */
+  taskBoundary?: true;
   /** Queued provider control must never fall back to a fresh resume turn. */
   queuedCompact?: true;
   thinking?: ThinkingOption;

@@ -156,9 +156,11 @@ export function useQuestionAside(options: {
             executor: context.executor,
           },
         );
-        pending.processId = result.processId;
+        const { processId } = result;
+        if (!processId) throw new Error(t("questionAsideNoAnswer"));
+        pending.processId = processId;
         if (!isCurrent()) {
-          await context.sourceApi.abortProcess(result.processId);
+          await context.sourceApi.abortProcess(processId);
           return;
         }
         update({ ...pending, status: "running" });
@@ -210,7 +212,7 @@ export function useQuestionAside(options: {
                 error: String(error),
               });
             await context.sourceApi
-              .abortProcess(result.processId)
+              .abortProcess(processId)
               .catch((stopError: unknown) => {
                 context.showToast(String(stopError), "error");
               });

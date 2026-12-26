@@ -174,21 +174,30 @@ export function createSessionApi(fetchJSON: SourceTransport["fetch"]) {
       clientTimestamp?: number,
       messageMetadata?: UserMessageMetadata,
     ) =>
-      fetchJSON<{
-        processId: string;
-        permissionMode: PermissionMode;
-        appliedPermissionMode?: PermissionMode;
-        modeVersion: number;
-        recapAfterSeconds?: number;
-        sandboxEnforcement?: SessionSandboxEnforcement;
-        serverTimestamp: number;
-        resume?: {
-          requestedMode: "full" | "compact-first";
-          provider?: ProviderName;
-          outcome?: "queued" | "started";
-          compaction?: { status: string; [key: string]: unknown };
-        };
-      }>(`/projects/${projectId}/sessions/${sessionId}/resume`, {
+      fetchJSON<
+        | {
+            processId: string;
+            sessionId?: never;
+            permissionMode: PermissionMode;
+            appliedPermissionMode?: PermissionMode;
+            modeVersion: number;
+            recapAfterSeconds?: number;
+            sandboxEnforcement?: SessionSandboxEnforcement;
+            serverTimestamp: number;
+            resume?: {
+              requestedMode: "full" | "compact-first";
+              provider?: ProviderName;
+              outcome?: "queued" | "started";
+              compaction?: { status: string; [key: string]: unknown };
+            };
+          }
+        | {
+            queued: true;
+            sessionId: string;
+            processId?: string;
+            serverTimestamp: number;
+          }
+      >(`/projects/${projectId}/sessions/${sessionId}/resume`, {
         method: "POST",
         body: JSON.stringify({
           message,

@@ -676,6 +676,7 @@ export const api = {
     fetchJSON<{
       queued: boolean;
       compactQueued?: boolean;
+      sessionId?: string;
       restarted?: boolean;
       processId?: string;
       deferred?: boolean;

@@ -1,6 +1,7 @@
 import {
   type AppSessionSummary,
   classifyQueuedYaCommand,
+  hasTaskBoundary,
   type ProviderName,
   type QueuedYaCommand,
   SERVER_CAPABILITIES,
@@ -35,6 +36,7 @@ import {
 type ComposerSendMessageKey =
   | "sessionCorrectionNoChanges"
   | "queuedCompactRequiresUpdate"
+  | "taskBoundaryRequiresUpdate"
   | "queuedCompactSeparateAttachments"
   | "turnEffortUnavailable"
   | "routedSessionHandoffRequired"
@@ -60,6 +62,7 @@ export interface ComposerSubmissionContext {
   /** The original text of the turn being corrected, when correcting. */
   correctionOriginalText: string | null;
   rewindSupported: boolean;
+  taskBoundarySupported: boolean;
   manualCompactSupported: boolean;
   queuedCompactionSupported: boolean;
   syntheticDoneEnabled: boolean;
@@ -162,6 +165,13 @@ export function resolveComposerSubmission(
   const hasAttachments =
     context.attachmentCount > 0 || context.pendingUploadCount > 0;
 
+  // The server must see the header and body together, even on a deferred
+  // send. In particular, don't run a local rewind and lose the prompt.
+  if (hasTaskBoundary(text)) {
+    return context.taskBoundarySupported
+      ? { kind: "submit", prepared: { outgoingText: text, taskBoundary: true } }
+      : refuse(t("taskBoundaryRequiresUpdate"));
+  }
   const slashTurn = resolveComposerSlashTurn(text, {
     rewindSupported: context.rewindSupported,
   });
@@ -316,10 +326,8 @@ export function planSend({
   goalActive: boolean;
   localControlRequested: boolean;
 }): SendPlan {
-  if (
-    prepared.turnEffort &&
-    (processState === "in-turn" || processState === "waiting-input")
-  ) {
+  const busy = processState === "in-turn" || processState === "waiting-input";
+  if (prepared.turnEffort && busy) {
     return { kind: "queue-instead" };
   }
   // "Now" aborts the request in flight, which here would be the summary.
@@ -332,6 +340,9 @@ export function planSend({
     : steerMetadata;
   const localControl =
     localControlRequested ||
+    // An idle-only command can be refused. Don't mark active work idle
+    // or clear its pending input while waiting for the server to decide.
+    (busy && prepared.taskBoundary === true) ||
     (goalActive && /^\/goal(?:\s|$)/i.test(prepared.outgoingText));
   return { kind: "send", metadata: sendMetadata, localControl };
 }

@@ -10,6 +10,7 @@
   "queuedCompactUnconfirmed": "Compaction outcome unconfirmed; waiting",
   "queuedCompactRunning": "Compacting",
   "queuedCompactRequiresUpdate": "Update this server to queue compaction. Manual Compact is still available when idle.",
+  "taskBoundaryRequiresUpdate": "Update this server to use /new-task or send a prompt after /clear.",
   "queuedCompactSeparateAttachments": "Queue /compact separately from attachments.",
   "diagramViewerOpen": "Expand diagram",
   "diagramViewerTitle": "Diagram",

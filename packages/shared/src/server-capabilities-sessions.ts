@@ -35,6 +35,30 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     },
     lifecycle: { kind: "transitional" },
   },
+  taskBoundary: {
+    id: CAPABILITY_ID_ALLOCATIONS.taskBoundary.id,
+    name: "task-boundary",
+    kind: "permanent",
+    area: "sessions",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Admit /new-task and /clear with a prompt only at an idle boundary. A reset may return a new session ID.",
+    clientFallback:
+      "Keep the draft and ask for a server update without sending it. Bare /clear [N] keeps its existing behavior.",
+    serverContract: {
+      routes: [
+        "POST /api/sessions/:sessionId/messages",
+        "POST /api/projects/:projectId/sessions/:sessionId/resume",
+      ],
+      requestFields: ["message"],
+      responseFields: ["sessionId"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason: "Older servers can pass a reset command through to the provider.",
+    },
+  },
   queuedSessionCompaction: {
     id: CAPABILITY_ID_ALLOCATIONS.queuedSessionCompaction.id,
     name: "queued-session-compaction",

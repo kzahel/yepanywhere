@@ -21,6 +21,7 @@ const context = (
 ): ComposerSubmissionContext => ({
   correctionOriginalText: null,
   rewindSupported: true,
+  taskBoundarySupported: true,
   manualCompactSupported: true,
   queuedCompactionSupported: true,
   syntheticDoneEnabled: true,

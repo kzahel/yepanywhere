@@ -97,6 +97,7 @@ export interface SessionComposerSendDeps
 
 /** One send or queue attempt: what its requests carry, and when it began. */
 interface ComposerAttempt {
+  taskView?: ReturnType<SessionComposerSendDeps["captureCreationView"]>;
   /** The composer text as typed, for recall. */
   text: string;
   tempId: string;
@@ -225,6 +226,10 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     const decision = resolveComposerSubmission(text, queueIntent, {
       correctionOriginalText: correctionDraft?.originalText ?? null,
       rewindSupported: supportsRewind,
+      taskBoundarySupported: serverHasCapability(
+        versionInfo,
+        SERVER_CAPABILITIES.taskBoundary,
+      ),
       manualCompactSupported: supportsManualCompact,
       queuedCompactionSupported: serverHasCapability(
         versionInfo,
@@ -289,6 +294,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     return {
       text,
       prepared,
+      taskView: prepared.taskBoundary ? deps.captureCreationView() : undefined,
       metadata,
       thinking,
       showThinking,
@@ -341,6 +347,11 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
   const adoptResumedProcess = (
     result: Awaited<ReturnType<typeof api.resumeSession>>,
   ) => {
+    if ("queued" in result) {
+      if (result.processId)
+        setStatus({ owner: "self", processId: result.processId });
+      return;
+    }
     setStatus({
       owner: "self",
       processId: result.processId,
@@ -369,7 +380,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
   };
 
   const settleRunningSend = (
-    attempt: SendAttempt,
+    attempt: ComposerAttempt,
     requestSentAtMs: number,
     result: Awaited<ReturnType<typeof api.queueMessage>>,
   ) => {
@@ -383,8 +394,14 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     if (result.compactQueued) {
       setIsCompacting(true);
     }
-    // If process was restarted due to thinking mode change, reconnect stream
-    const restartedProcessId = result.restarted ? result.processId : null;
+    // A rewind can replace the running process while keeping the session.
+    const restartedProcessId =
+      result.restarted ||
+      (attempt.prepared.taskBoundary &&
+        status.owner === "self" &&
+        status.processId !== result.processId)
+        ? result.processId
+        : null;
     if (restartedProcessId) {
       setStatus((prev) =>
         prev.owner === "self"
@@ -527,6 +544,27 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     );
   };
 
+  // A full reset can create a session. Don't bind its process or queue to
+  // the old page, or navigate away from a page opened during admission.
+  const followTaskSession = (
+    attempt: SendAttempt | QueueAttempt,
+    target: string | undefined,
+  ) => {
+    if (!attempt.taskView || !target || target === sessionId) return false;
+    if (!deps.ownsCreationView(attempt.taskView)) return true;
+    if ("localControl" in attempt) {
+      removePendingMessage(attempt.tempId);
+      if (!attempt.localControl) setProcessState("idle");
+      confirmSend(attempt);
+    } else {
+      clearQueuedComposer(attempt, "delivered");
+    }
+    void navigate(
+      `${basePath}/projects/${projectId}/sessions/${encodeURIComponent(target)}`,
+    );
+    return true;
+  };
+
   /** Confirms, hands off or retries a failed send, else restores the draft. */
   const recoverSend = async (
     attempt: SendAttempt,
@@ -571,6 +609,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       try {
         const requestSentAtMs = Date.now();
         const result = await requestResume(attempt);
+        if (followTaskSession(attempt, result.sessionId)) return true;
         settleResumedSend(
           "composer-send-retry-resume-success",
           attempt,
@@ -649,6 +688,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       const requestSentAtMs = Date.now();
       if (status.owner === "none") {
         const result = await requestResume(attempt);
+        if (followTaskSession(attempt, result.sessionId)) return true;
         settleResumedSend(
           "composer-send-resume-success",
           attempt,
@@ -657,6 +697,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
         );
       } else {
         const result = await requestMessage(attempt);
+        if (followTaskSession(attempt, result.sessionId)) return true;
         settleRunningSend(attempt, requestSentAtMs, result);
       }
       return confirmSend(attempt);
@@ -717,6 +758,14 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     result: Awaited<ReturnType<typeof api.queueMessage>>,
   ) => {
     const { tempId, text } = attempt;
+    // Task boundaries are either refused or delivered immediately. They
+    // never enter the deferred queue, even when submitted with Queue.
+    if (attempt.prepared.taskBoundary) {
+      settleRunningSend(attempt, requestSentAtMs, result);
+      rememberSentSubmission(text, tempId);
+      clearQueuedComposer(attempt, "delivered");
+      return;
+    }
     logSessionUiTrace("composer-deferred-result", {
       sessionId,
       tempId,
@@ -781,6 +830,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
     if (shouldRetryWithResume(err, prepared.queuedCompact === true)) {
       try {
         const result = await requestResume(attempt);
+        if (followTaskSession(attempt, result.sessionId)) return true;
         logSessionUiTrace("composer-deferred-retry-resume-success", {
           sessionId,
           tempId,
@@ -829,6 +879,7 @@ export function createSessionComposerSend(deps: SessionComposerSendDeps) {
       );
       const requestSentAtMs = Date.now();
       const result = await requestMessage(attempt, true);
+      if (followTaskSession(attempt, result.sessionId)) return true;
       settleQueued(attempt, requestSentAtMs, result);
       return true;
     } catch (err) {
