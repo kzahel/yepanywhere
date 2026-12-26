@@ -176,7 +176,6 @@ function SubagentsDisclosure({
               isBoss ? "composerClearDoneHint" : "composerClearFinishedHint",
             )}
             size="small"
-            subdued
             touchTarget="large"
             onClick={clear}
           >
