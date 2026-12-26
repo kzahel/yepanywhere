@@ -52,7 +52,10 @@ const openRequest = z.strictObject({
 
 /** Project authorization is refreshed at entry and again when queued work executes. */
 export function createProjectAppRoutes(deps: {
-  scanner: Pick<ProjectScanner, "getProject" | "listProjects">;
+  scanner: Pick<
+    ProjectScanner,
+    "getProject" | "listProjects" | "readRetainedProjects"
+  >;
   store: ProjectAppStore;
   services: ProjectServices;
   artifacts: ArtifactServer;
@@ -308,7 +311,13 @@ export function createProjectAppRoutes(deps: {
     const reservedProjects = new Set(reservations.map((row) => row.projectId));
     const inventory: ProjectAppInventory = { projects: [], reservations };
     // Bound filesystem work; opening Settings must not start a service or watcher.
-    const projects = await deps.scanner.listProjects();
+    // Settings has no later refresh, so only a list with nothing missing may
+    // stand in for complete discovery.
+    const retained = await deps.scanner.readRetainedProjects();
+    const projects =
+      retained.complete && !retained.refreshError
+        ? retained.projects
+        : await deps.scanner.listProjects();
     for (let offset = 0; offset < projects.length; offset += 8) {
       const batch = await Promise.all(
         projects.slice(offset, offset + 8).map(async (project) => {

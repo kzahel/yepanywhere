@@ -409,6 +409,19 @@ The list's App buttons come from `GET /projects/:id/app` per project. That read
 accepts the last known project snapshot instead of starting discovery; actions
 on the app still resolve the project afresh.
 
+`ProjectScanner.listProjects` waits for the session catalog to reconcile, which
+took four minutes after one restart. A request that shows something must not call
+it while the retained projects suffice. Opening a path, naming a file's owner,
+the review feed and Settings' app inventory read retained projects first; each
+states when it falls back:
+[opening a path](media-rendering-and-routing.md),
+[file owner](project-path-links.md#new-session-from-a-host-path) and
+[review feed](source-review-to-session.md). The app inventory falls back unless
+the retained list is complete without a refresh error. Callers that must have
+every project wait on purpose: public shares and published addresses, moving
+review storage, complete Sessions, Inbox and Recents requests, and holding
+declared app ports at startup.
+
 At startup, retained reads can return while the first complete discovery joins
 eligible project watchers. Watcher startup remains asynchronous after listen.
 The wait is finite and ends on app shutdown. Only an exact root epoch captured

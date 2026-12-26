@@ -3,11 +3,8 @@ import { dirname, isAbsolute, normalize, relative, resolve } from "node:path";
 import type { Context } from "hono";
 import { isLimitedRequest } from "../auth/principal.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
-import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import type { LocalResourcePathPolicy } from "./local-resource-policy.js";
 
-export type LocalResourcePathPolicy = ReturnType<
-  typeof createLocalResourcePathPolicy
->;
 export const OUTSIDE_ALLOWED_FOLDERS = Symbol("outside allowed folders");
 export const FILE_NOT_FOUND = Symbol("file not found");
 
@@ -51,14 +48,8 @@ export async function resolveFilePath(
     // inside an allowed prefix (projects ∪ uploads ∪ temp ∪ home ∪ custom).
     // Without a policy (tests/embedding) the legacy any-readable-path behavior
     // is preserved.
-    if (pathPolicy) {
-      const allowed = await pathPolicy.getAllowedPaths();
-      const ok = allowed.some((prefix) =>
-        isPathInsideDirectory(resolved, prefix),
-      );
-      if (!ok) {
-        return OUTSIDE_ALLOWED_FOLDERS;
-      }
+    if (pathPolicy && !(await pathPolicy.isAllowedDirectory(resolved))) {
+      return OUTSIDE_ALLOWED_FOLDERS;
     }
     return resolved;
   }

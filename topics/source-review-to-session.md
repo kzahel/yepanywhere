@@ -471,8 +471,10 @@ delta. Reading or filtering Inbox performs no project listing, full
 `ReviewStoreFile` loading, Git work, response-file probing, provider work, or
 transcript work. The durable projection and any project manifest live under YA
 app data and must share the central-storage owner described by
-[project-directory-storage](project-directory-storage.md). The implementation
-handoff is
+[project-directory-storage](project-directory-storage.md). While discovery runs
+after a restart, the feed covers the projects already known, even if that list
+is incomplete, and waits only when none is known. A project found later joins on
+the next Inbox load or refresh. The implementation handoff is
 [`docs/tactical/099-retained-source-review-inbox.md`](../docs/tactical/099-retained-source-review-inbox.md).
 
 ### Turn composition

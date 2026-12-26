@@ -6,7 +6,7 @@ import {
   findArtifactSources,
 } from "../artifacts/artifactSources.js";
 import type { ProjectScanner } from "../projects/scanner.js";
-import { findFileOwner } from "./file-owner.js";
+import { findKnownFileOwners } from "./file-owner.js";
 
 /**
  * `GET /api/artifacts/files?url=<artifact link>`: the HTML file behind a live
@@ -16,7 +16,7 @@ import { findFileOwner } from "./file-owner.js";
  */
 export function createArtifactFilesRoutes(deps: {
   server: Pick<ArtifactServer, "resolveSourceUrl">;
-  scanner: Pick<ProjectScanner, "listProjects">;
+  scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects">;
   policy: ArtifactFilePolicy;
 }) {
   const routes = new Hono();
@@ -25,18 +25,17 @@ export function createArtifactFilesRoutes(deps: {
     if (!url || !URL.canParse(url))
       return c.json({ error: "Expected an artifact url" }, 400);
     const page = await deps.server.resolveSourceUrl(url);
-    const [sources, projects] = await Promise.all([
-      findArtifactSources(page, deps.policy),
-      deps.scanner.listProjects(),
-    ]);
+    const paths = [page, ...(await findArtifactSources(page, deps.policy))];
+    const owners = await findKnownFileOwners(
+      deps.scanner,
+      paths.map((path) => ({ written: path, resolved: path })),
+    );
     const response: ArtifactFilesResponse = {
-      files: await Promise.all(
-        [page, ...sources].map(async (path, index) => ({
-          role: index === 0 ? ("page" as const) : ("source" as const),
-          path,
-          owner: await findFileOwner(path, path, projects, path),
-        })),
-      ),
+      files: paths.map((path, index) => ({
+        role: index === 0 ? ("page" as const) : ("source" as const),
+        path,
+        owner: owners[index] ?? null,
+      })),
     };
     return c.json(response);
   });

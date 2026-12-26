@@ -13,7 +13,7 @@ import { HTTPException } from "hono/http-exception";
 import { getMimeType } from "hono/utils/mime";
 import {
   isPathInsideDirectory,
-  type createLocalResourcePathPolicy,
+  type LocalResourcePathPolicy,
 } from "../routes/local-resource-policy.js";
 import { openMutableFileSnapshot } from "../routes/mutable-file-cache.js";
 import { validateArtifactConfig, type ArtifactConfig } from "./config.js";
@@ -170,7 +170,7 @@ export class ArtifactServer {
 
   constructor(
     public config: ArtifactConfig,
-    private readonly policy: ReturnType<typeof createLocalResourcePathPolicy>,
+    private readonly policy: LocalResourcePathPolicy,
     options: ArtifactServerOptions = {},
   ) {
     this.config = validateArtifactConfig(config);
@@ -283,7 +283,12 @@ export class ArtifactServer {
         throw error;
       }
       if (!isPathInsideDirectory(canonical, grant.root)) return c.notFound();
-      const allowed = await this.policy.resolveAllowedFilePath(canonical);
+      const policy = this.policyFor(
+        this.isLocalHost(c.req.header("Host") ?? new URL(c.req.url).host)
+          ? "local"
+          : "public",
+      );
+      const allowed = await policy.resolveAllowedFilePath(canonical);
       if (!allowed.ok) return c.text(allowed.error, allowed.status);
       if (!grant.files.has(canonical) && grant.files.size >= 1024)
         return c.text("Artifact file limit reached", 413);
@@ -461,6 +466,15 @@ export class ArtifactServer {
     return app;
   }
 
+  /**
+   * The local origin serves the owner's own viewer, which opens from the
+   * projects already known. Anyone may hold a public link, so its reads wait
+   * for discovery to settle.
+   */
+  private policyFor(audience: "local" | "public") {
+    return audience === "local" ? this.policy : this.policy.settled;
+  }
+
   /** What a file vhost rooted at the file `path` serves now. */
   async linkedSite(path: string, projectRoot?: string) {
     return linkedVhostSite(await realpath(path), this.policy, projectRoot);
@@ -470,13 +484,13 @@ export class ArtifactServer {
     this.fileSiteAdmitted = admitted;
   }
 
-  /** Whether the local file policy admits `path`, a file or directory. */
+  /** Whether `path`, a file or directory, may be published at an address. */
   async allowsPath(
     path: string,
   ): Promise<
     { ok: true } | { ok: false; error: string; status: 400 | 403 | 404 }
   > {
-    const result = await this.policy.resolveAllowedDirectory(path);
+    const result = await this.policy.settled.resolveAllowedDirectory(path);
     return result.ok
       ? { ok: true }
       : { ok: false, error: result.error, status: result.status };
@@ -486,6 +500,14 @@ export class ArtifactServer {
     return [this.config.localOrigin, this.config.publicOrigin].some(
       (origin) => origin && new URL(origin).host === host.toLowerCase(),
     );
+  }
+
+  /** A host that is the local origin's and not also the public one's. */
+  private isLocalHost(host: string): boolean {
+    const { localOrigin, publicOrigin } = this.config;
+    const names = (origin: string | undefined) =>
+      !!origin && new URL(origin).host === host.toLowerCase();
+    return names(localOrigin) && !names(publicOrigin);
   }
 
   matchesVhost(host: string | undefined) {
@@ -547,7 +569,7 @@ export class ArtifactServer {
         !!admission,
       );
       const response = authorized
-        ? await serveVhostSite(authorized.request, site, this.policy)
+        ? await serveVhostSite(authorized.request, site, this.policy.settled)
         : site.public && site.passwordHash
           ? new Response("Password required", {
               status: 401,
@@ -747,7 +769,8 @@ export class ArtifactServer {
       throw new HTTPException(409, {
         message: `No ${audience} artifact origin configured`,
       });
-    const allowed = await this.policy.resolveAllowedFilePath(filePath);
+    const allowed =
+      await this.policyFor(audience).resolveAllowedFilePath(filePath);
     if (!allowed.ok)
       throw new HTTPException(allowed.status, { message: allowed.error });
     if (

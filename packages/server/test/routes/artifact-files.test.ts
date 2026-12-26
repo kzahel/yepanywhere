@@ -14,22 +14,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ArtifactServer } from "../../src/artifacts/ArtifactServer.js";
 import { createArtifactFilesRoutes } from "../../src/routes/artifact-files.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
+import { projectForPath } from "./route-fixtures.js";
 
 let scratch: string;
 let project: string;
 let server: ArtifactServer;
+let policy: ReturnType<typeof createLocalResourcePathPolicy>;
 let routes: ReturnType<typeof createArtifactFilesRoutes>;
 
 beforeEach(async () => {
   scratch = await realpath(await mkdtemp(join(tmpdir(), "ya-artifact-files-")));
   project = join(scratch, "project");
   await mkdir(project);
-  const filePolicy = createLocalResourcePathPolicy({
+  policy = createLocalResourcePathPolicy({
     allowedPaths: [project, join(scratch, "loose")],
   });
   server = new ArtifactServer(
     { port: 4402, localOrigin: "http://artifacts.localhost:4402" },
-    filePolicy,
+    policy,
   );
   routes = createArtifactFilesRoutes({
     server,
@@ -37,8 +40,13 @@ beforeEach(async () => {
       listProjects: vi
         .fn()
         .mockResolvedValue([{ id: toUrlProjectId(project), path: project }]),
+      readRetainedProjects: async () => ({
+        projects: [],
+        complete: false,
+        refreshing: true,
+      }),
     },
-    policy: filePolicy,
+    policy,
   });
 });
 afterEach(async () => {
@@ -141,6 +149,17 @@ it("never names a declared path the file-access policy refuses", async () => {
       .join(""),
   );
   expect((await filesOf(page)).map((file) => file.path)).toEqual([page]);
+});
+
+it("names known owners while project discovery is stalled", async () => {
+  const scanner = stalledDiscovery([projectForPath(project)]);
+  routes = createArtifactFilesRoutes({ server, scanner, policy });
+  const page = await write(join(project, "report.html"));
+  await write(join(project, "report.md"));
+  expect((await filesOf(page)).map((file) => file.owner?.relativePath)).toEqual(
+    ["report.html", "report.md"],
+  );
+  expect(scanner.listProjects).not.toHaveBeenCalled();
 });
 
 it("reports no owner for a page outside every project", async () => {

@@ -84,6 +84,39 @@ export async function findFileOwner(
 }
 
 /**
+ * `findFileOwner` for several files, each by its written and resolved path,
+ * from the projects already known. It waits for complete discovery only for a
+ * file they leave unowned while their list is incomplete. A project not
+ * discovered yet can therefore leave its file with an enclosing known project.
+ */
+export async function findKnownFileOwners(
+  scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects">,
+  files: readonly { written: string; resolved: string }[],
+  currentProjectPath?: string,
+): Promise<(FileOwnerProject | null)[]> {
+  const ownersIn = (projects: readonly Pick<Project, "id" | "path">[]) =>
+    Promise.all(
+      files.map(({ written, resolved }) =>
+        findFileOwner(
+          written,
+          resolved,
+          projects,
+          currentProjectPath ?? written,
+        ),
+      ),
+    );
+  const retained = await scanner.readRetainedProjects();
+  const known = await ownersIn(retained.projects);
+  if (
+    (retained.complete && !retained.refreshError) ||
+    known.every((owner) => owner !== null)
+  )
+    return known;
+  const settled = await ownersIn(await scanner.listProjects());
+  return known.map((owner, index) => owner ?? settled[index] ?? null);
+}
+
+/**
  * `GET /api/projects/:projectId/file-owner?path=<absolute or ~/ path>`.
  * The project in the URL only authorizes the request. Naming a host path is
  * superuser-only, like every other absolute-path read, and the file must pass
@@ -118,15 +151,12 @@ export function createFileOwnerRoutes(deps: FileOwnerRoutesDeps) {
     const written = expandHomePath(requested);
     const allowed = await pathPolicy.resolveAllowedFilePath(written);
     if (!allowed.ok) return c.json({ error: allowed.error }, allowed.status);
-    const response: FileOwnerResponse = {
-      owner: await findFileOwner(
-        written,
-        allowed.file.resolvedPath,
-        await deps.scanner.listProjects(),
-        projectPath,
-      ),
-    };
-    return c.json(response);
+    const [owner = null] = await findKnownFileOwners(
+      deps.scanner,
+      [{ written, resolved: allowed.file.resolvedPath }],
+      projectPath,
+    );
+    return c.json({ owner } satisfies FileOwnerResponse);
   });
 
   return routes;

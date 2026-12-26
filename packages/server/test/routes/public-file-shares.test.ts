@@ -277,6 +277,7 @@ describe("public file shares", () => {
         getPublicSharesEnabled: () => true,
         fetchProjectFile,
         localFilePolicy: {
+          discovery: "settled",
           resolveAllowedFilePath: async (filePath: string) => {
             const stats = await fs.stat(filePath).catch(() => null);
             return outsideAllowed && stats?.isFile()

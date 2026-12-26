@@ -34,10 +34,8 @@ import { createArtifactPreviewRoutes } from "./artifact-previews.js";
 import { createArtifactConfigWriter } from "./artifactConfigWriter.js";
 import { createArtifactRoutes } from "./artifacts.js";
 import { createFileEditRoutes } from "./file-edit.js";
-import {
-  createLocalResourcePathPolicy,
-  isPathInsideDirectory,
-} from "./local-resource-policy.js";
+import { findFileOwner, findKnownFileOwners } from "./file-owner.js";
+import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
 import { createProjectAccessRoutes } from "./project-access.js";
 import { createProjectAppRoutes } from "./project-app.js";
 import { createSessionLocalFileRoutes } from "./session-local-files.js";
@@ -214,14 +212,13 @@ export function mountArtifactDeliveryRoutes(
       locked: options.artifacts !== undefined,
       writer: artifactConfigWriter,
       onArtifactCreated: async (path, projectId) => {
-        const candidates = projectId
-          ? [await scanner.getProject(projectId)]
-          : await scanner.listProjects();
-        const project = candidates
-          .filter((candidate) => candidate !== null)
-          .filter((candidate) => isPathInsideDirectory(path, candidate.path))
-          .sort((left, right) => right.path.length - left.path.length)[0];
-        if (project) await projectAppStore.associate(project.id, path);
+        const named = projectId ? await scanner.getProject(projectId) : null;
+        const [owner] = projectId
+          ? [await findFileOwner(path, path, named ? [named] : [], path)]
+          : await findKnownFileOwners(scanner, [
+              { written: path, resolved: path },
+            ]);
+        if (owner) await projectAppStore.associate(owner.projectId, path);
       },
     }),
   );

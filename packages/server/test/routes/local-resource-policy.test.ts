@@ -1,7 +1,18 @@
 import * as path from "node:path";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { describe, expect, it, vi } from "vitest";
+import { toUrlProjectId } from "@yep-anywhere/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
+import { ProjectScanner } from "../../src/projects/scanner.js";
+import { resolveFilePath } from "../../src/routes/project-file-paths.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
   isPathInsideDirectory,
@@ -9,6 +20,8 @@ import {
   LOCAL_MEDIA_EXTENSIONS,
   createLocalResourcePathPolicy,
 } from "../../src/routes/local-resource-policy.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
+import { projectForPath } from "./route-fixtures.js";
 
 describe("local resource path policy", () => {
   it("classifies local absolute path syntax by server platform", () => {
@@ -107,11 +120,6 @@ describe("local resource path policy", () => {
       expect(readRetainedProjects).toHaveBeenCalledTimes(1);
       expect(listProjects).not.toHaveBeenCalled();
 
-      // Opening a file still decides from complete discovery.
-      const opened = policy.resolveAllowedFilePath(file);
-      discovery.resolve([]);
-      expect(await opened).toMatchObject({ ok: false, status: 403 });
-
       // Narrowing file access applies to the next lookup.
       includeProjects = false;
       expect(await policy.findAllowedFilePaths([file])).toEqual(new Set());
@@ -133,5 +141,179 @@ describe("local resource path policy", () => {
       "read failed",
     );
     expect(await policy.findAllowedFilePaths(["/x"])).toEqual(new Set());
+  });
+});
+
+describe("opening a path while project discovery is stalled", () => {
+  let root: string;
+  let project: string;
+  let file: string;
+
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(path.join(tmpdir(), "ya-open-path-")));
+    project = path.join(root, "project");
+    file = path.join(project, "docs", "notes.md");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "notes\n");
+  });
+  afterEach(() => rm(root, { recursive: true, force: true }));
+
+  it("opens configured folders without reading projects", async () => {
+    const scanner = stalledDiscovery([]);
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [project],
+      scanner,
+    });
+    for (const checks of [policy, policy.settled]) {
+      expect(await checks.resolveAllowedFilePath(file)).toMatchObject({
+        ok: true,
+        file: { resolvedPath: file },
+      });
+      expect(await checks.resolveAllowedDirectory(project)).toEqual({
+        ok: true,
+        directory: project,
+      });
+    }
+    expect(scanner.readRetainedProjects).not.toHaveBeenCalled();
+    expect(scanner.listProjects).not.toHaveBeenCalled();
+  });
+
+  it("opens files and folders of a known project at once", async () => {
+    const scanner = stalledDiscovery([projectForPath(project)]);
+    const policy = createLocalResourcePathPolicy({ allowedPaths: [], scanner });
+    expect((await policy.resolveAllowedFilePath(file)).ok).toBe(true);
+    expect(await policy.resolveAllowedDirectory(file)).toEqual({
+      ok: true,
+      directory: path.dirname(file),
+      file,
+    });
+    expect(await policy.isAllowedDirectory(project)).toBe(true);
+    expect(await resolveFilePath(root, file, policy)).toBe(file);
+    expect(scanner.listProjects).not.toHaveBeenCalled();
+  });
+
+  it("answers malformed and missing paths at once", async () => {
+    const scanner = stalledDiscovery([]);
+    const { settled, ...policy } = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      scanner,
+    });
+    for (const checks of [policy, settled]) {
+      for (const resolve of [
+        checks.resolveAllowedFilePath,
+        checks.resolveAllowedDirectory,
+      ]) {
+        expect(await resolve("docs/notes.md")).toMatchObject({ status: 400 });
+        expect(await resolve(path.join(root, "gone.md"))).toMatchObject({
+          status: 404,
+        });
+      }
+    }
+    expect(scanner.listProjects).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { found: "in a project discovery then finds", allowed: true },
+    { found: "in no project", allowed: false },
+  ])("waits before judging a path $found", async ({ allowed }) => {
+    const scanner = stalledDiscovery([]);
+    const policy = createLocalResourcePathPolicy({ allowedPaths: [], scanner });
+    const opened = policy.resolveAllowedFilePath(file);
+    const browsed = policy.resolveAllowedDirectory(project);
+    expect(await scanner.outcome(Promise.race([opened, browsed]))).toBe(
+      "waits",
+    );
+    scanner.settle(allowed ? [projectForPath(project)] : []);
+    const expected = allowed ? { ok: true } : { ok: false, status: 403 };
+    expect(await opened).toMatchObject(expected);
+    expect(await browsed).toMatchObject(expected);
+  });
+
+  it("never settles on a project only the saved list names", async () => {
+    const scanner = stalledDiscovery([projectForPath(project)]);
+    const { settled } = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      scanner,
+    });
+    const opened = settled.resolveAllowedFilePath(file);
+    expect(await scanner.outcome(opened)).toBe("waits");
+    scanner.settle([]);
+    expect(await opened).toMatchObject({ ok: false, status: 403 });
+    expect(scanner.readRetainedProjects).not.toHaveBeenCalled();
+  });
+
+  it("applies a setting turned off during the wait", async () => {
+    let includeProjects = true;
+    const scanner = stalledDiscovery([]);
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      includeProjects: () => includeProjects,
+      scanner,
+    });
+    const opened = policy.resolveAllowedFilePath(file);
+    expect(await scanner.outcome(opened)).toBe("waits");
+    includeProjects = false;
+    scanner.settle([projectForPath(project)]);
+    expect(await opened).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "judges the file a link names after the wait, not before it",
+    async () => {
+      const secret = path.join(root, "secret.md");
+      await writeFile(secret, "secret\n");
+      const scanner = stalledDiscovery([]);
+      const policy = createLocalResourcePathPolicy({
+        allowedPaths: [],
+        scanner,
+      });
+      const opened = policy.settled.resolveAllowedFilePath(file);
+      expect(await scanner.outcome(opened)).toBe("waits");
+      await rm(file);
+      await symlink(secret, file);
+      scanner.settle([projectForPath(project)]);
+      expect(await opened).toMatchObject({ ok: false, status: 403 });
+    },
+  );
+
+  it("stops admitting a project once it is hidden or projects are excluded", async () => {
+    const metadata = new ProjectMetadataService({
+      dataDir: path.join(root, "data"),
+    });
+    await metadata.initialize();
+    await metadata.addProject(toUrlProjectId(project), project);
+    const scanner = new ProjectScanner({
+      projectsDir: path.join(root, "claude"),
+      enableCodex: false,
+      projectMetadataService: metadata,
+    });
+    await scanner.listProjects();
+    const stalled = stalledDiscovery([]);
+    vi.spyOn(scanner, "listProjects").mockImplementation(stalled.listProjects);
+    let includeProjects = true;
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [],
+      includeProjects: () => includeProjects,
+      scanner,
+    });
+    try {
+      expect((await policy.resolveAllowedFilePath(file)).ok).toBe(true);
+
+      includeProjects = false;
+      expect(await policy.resolveAllowedFilePath(file)).toMatchObject({
+        status: 403,
+      });
+      expect(stalled.listProjects).not.toHaveBeenCalled();
+
+      includeProjects = true;
+      expect((await policy.resolveAllowedFilePath(file)).ok).toBe(true);
+      await metadata.hideProject(toUrlProjectId(project), project);
+      const opened = policy.resolveAllowedFilePath(file);
+      expect(await stalled.outcome(opened)).toBe("waits");
+      stalled.settle([]);
+      expect(await opened).toMatchObject({ ok: false, status: 403 });
+    } finally {
+      await scanner.dispose();
+    }
   });
 });

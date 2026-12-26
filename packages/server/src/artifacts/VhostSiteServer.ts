@@ -6,7 +6,8 @@ import { renderMarkdownFilePreview } from "../augments/markdown-file-preview.js"
 import { renderMarkdownDocument } from "../routes/local-file.js";
 import {
   isPathInsideDirectory,
-  type createLocalResourcePathPolicy,
+  type LocalResourcePathPolicy,
+  type SettledResourcePathPolicy,
 } from "../routes/local-resource-policy.js";
 import { openMutableFileSnapshot } from "../routes/mutable-file-cache.js";
 import {
@@ -16,8 +17,6 @@ import {
 } from "../utils/linkedSiteCache.js";
 import { fileBytesResponse } from "./fileResponse.js";
 import type { ArtifactVhostSite } from "./vhosts.js";
-
-type PathPolicy = ReturnType<typeof createLocalResourcePathPolicy>;
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
@@ -69,12 +68,13 @@ async function canonicalWithin(
  * transitively (`linkedVhostSite`); a Markdown file opened as a page is
  * rendered, and `?raw` gives its bytes. A directory serves the files under
  * it, `index.html` for a folder. Every served path must also pass the local
- * file policy. Access was decided by the caller.
+ * file policy, settled because the reader is no YA principal. Access was
+ * decided by the caller.
  */
 export async function serveVhostSite(
   request: Request,
   site: ArtifactVhostSite,
-  policy: PathPolicy,
+  policy: SettledResourcePathPolicy,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return text("Read only", 405);
@@ -185,15 +185,20 @@ async function renderedMarkdownPage(
 
 /**
  * What a file vhost rooted at `rootPath` serves: everything the file links
- * to, transitively, that the local file policy admits.
+ * to, transitively, that the local file policy admits. An owner's view of the
+ * list may come from retained projects, so it is kept apart from the one
+ * readers are served from.
  */
 export async function linkedVhostSite(
   rootPath: string,
-  policy: PathPolicy,
+  policy: Pick<
+    LocalResourcePathPolicy | SettledResourcePathPolicy,
+    "discovery" | "resolveAllowedFilePath"
+  >,
   projectRoot?: string,
 ): Promise<LinkedSite> {
   return cachedLinkedSite(
-    `vhost:${projectRoot ?? ""}`,
+    `vhost:${policy.discovery}:${projectRoot ?? ""}`,
     rootPath,
     async (path, document) => {
       const allowed = await policy.resolveAllowedFilePath(path);

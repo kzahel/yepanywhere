@@ -1264,6 +1264,24 @@ access. `ALLOWED_FILE_PATHS` (alias `ALLOWED_IMAGE_PATHS`) pins it from the
 environment. Secure by default: out-of-project absolute paths are denied unless
 their folder is in the set. See `docs/tactical/018-file-access-scoping.md`.
 
+**Opening a path during project discovery.** Complete discovery can take
+minutes after a restart. For a signed-in user's file, folder, image, preview,
+edit and search:
+
+- A path under a configured folder opens without reading projects.
+- A path in a project YA already knows opens at once. Projects are read afresh
+  for each path, so hiding one, excluding projects, or repointing a project's
+  folder applies to the next open.
+- YA waits for complete discovery only before refusing a path. The path is then
+  resolved again, so what is judged is what it names after the wait.
+- A malformed or missing path is reported as such without waiting.
+
+Readers YA has not authenticated get no such shortcut: a link a public file
+share follows out of its project, an artifact on the public origin, and a
+published file address wait for discovery and never open on a project only the
+saved list names. A configured folder still opens without waiting. In code
+these take the policy's `settled` form.
+
 Two client routing systems decide *which* surface a link opens:
 
 - **Tool-result filename links** — `SessionFilePathLink` → `FilePathLink`. These

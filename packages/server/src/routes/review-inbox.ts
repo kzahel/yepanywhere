@@ -48,11 +48,13 @@ export function createReviewInboxRoutes(deps: ReviewInboxDeps): Hono {
   };
 
   const buildProjection = async (): Promise<ReviewInboxProjection> => {
-    // A saved snapshot can be served during restart refresh. Newly
-    // discovered projects join the next project-set bucket.
+    // Known projects are served during restart refresh, complete or not: this
+    // is an optional feed of the visible Inbox. Newly discovered projects join
+    // the next project-set bucket. An empty list is an answer only once
+    // discovery vouches for it.
     const view = await deps.scanner.readRetainedProjects();
     const projects =
-      view.complete && !view.refreshError
+      view.projects.length > 0 || (view.complete && !view.refreshError)
         ? view.projects
         : await deps.scanner.listProjects();
     return { items: await deps.inbox.read(projects) };

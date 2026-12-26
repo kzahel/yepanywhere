@@ -1068,7 +1068,10 @@ once an artifact host has been registered, every YA request carrying it is
 also refused outright. Native named Tauri origins keep their existing rules.
 
 Admission authorizes the selected HTML file's containing directory, subject to
-the current file-access allow-set on every read. Relative traversal, hidden
+the current file-access allow-set on every read. On the local origin that check
+may use projects already known while discovery runs; on the public origin, and
+for a published file address, it
+[waits for discovery](media-rendering-and-routing.md). Relative traversal, hidden
 path components, and symlinks escaping that directory are rejected. A random
 256-bit bearer URL permits reads for the configured lifetime or until revocation
 or delivery reconfiguration;

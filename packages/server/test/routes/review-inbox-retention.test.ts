@@ -4,6 +4,8 @@ import type { ProjectScanner } from "../../src/projects/scanner.js";
 import type { ReviewCommentService } from "../../src/review/ReviewCommentService.js";
 import { ReviewInboxSources } from "../../src/review/ReviewInboxSources.js";
 import { createReviewInboxRoutes } from "../../src/routes/review-inbox.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
+import { projectForPath } from "./route-fixtures.js";
 
 type ScannerProjects = Awaited<ReturnType<ProjectScanner["listProjects"]>>;
 type StoreFile = Awaited<ReturnType<ReviewCommentService["getStoreFile"]>>;
@@ -466,6 +468,28 @@ describe("review inbox retention", () => {
       });
       expect((await routes.request("/review/inbox")).status).toBe(200);
       expect(listings).toBe(1);
+    },
+  );
+
+  it.each([{ complete: false }, { complete: true, refreshError: "failed" }])(
+    "serves the known projects while discovery is stalled (%j)",
+    async (view) => {
+      const scanner = stalledDiscovery([projectForPath("/projects/p7")], view);
+      const sources = new ReviewInboxSources(
+        async (path) => unreadStore(path) as unknown as StoreFile,
+        () => [],
+        () => true,
+      );
+      const routes = createReviewInboxRoutes({
+        scanner,
+        inbox: sources,
+        isEnabled: () => true,
+      });
+      const response = await routes.request("/review/inbox");
+      expect(await response.json()).toMatchObject({
+        items: [{ submissionId: "/projects/p7" }],
+      });
+      expect(scanner.listProjects).not.toHaveBeenCalled();
     },
   );
 

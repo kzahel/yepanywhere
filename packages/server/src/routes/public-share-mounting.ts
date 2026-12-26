@@ -388,7 +388,7 @@ export function mountPublicShareRoutes(
       loadSessionSummary: loadPublicShareSessionSummary,
       fetchProjectFile: fetchPublicShareProjectFile,
       dataDir: effectiveDataDir,
-      localFilePolicy: localResourcePathPolicy,
+      localFilePolicy: localResourcePathPolicy.settled,
       getRelayConfig: () =>
         options.remoteAccessService?.getRelayConfig() ?? null,
       getPublicSharesEnabled: () =>

@@ -292,6 +292,17 @@ it("reads a known project's app without waiting for discovery", async () => {
   expect(discovery).not.toHaveBeenCalled();
 });
 
+it("lists known projects' apps while discovery is stalled", async () => {
+  principal = { kind: "superuser" };
+  await scanner.refreshRetainedProjects();
+  const discovery = vi
+    .spyOn(scanner, "listProjects")
+    .mockReturnValue(new Promise(() => {}));
+  const inventory = await (await app.request("/api/project-apps")).json();
+  expect(inventory.projects).toMatchObject([{ projectId, owner: "archer" }]);
+  expect(discovery).not.toHaveBeenCalled();
+});
+
 it("does not show an unrelated missing project as a missing app", async () => {
   principal = { kind: "superuser" };
   await rm(projectPath, { recursive: true });

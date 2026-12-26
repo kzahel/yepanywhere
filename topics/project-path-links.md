@@ -294,6 +294,10 @@ claims its own files; on equal depth the requesting project wins, then the
 lexically first path. The session opens in the owner with the project-relative
 path prefilled, whatever the link label says.
 
+The owner comes from the projects already known. The lookup waits for complete
+discovery only when none of them owns the file and their list is incomplete, so
+until a nested project is discovered its files go to the enclosing one.
+
 A file inside no registered project, a failed lookup, or an older server keeps
 the previous behavior: the linking project with the path exactly as written,
 so the prefill never names a project the file was not proven to be in.

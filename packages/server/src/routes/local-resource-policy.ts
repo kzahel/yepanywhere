@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { normalizeWindowsDrivePathname } from "@yep-anywhere/shared";
 import type { ProjectScanner } from "../projects/scanner.js";
 
-/** Policies that only open files, and never discover links, need no retained read. */
+/** Without a retained read, every check waits for complete discovery. */
 type LocalResourceScanner = Pick<ProjectScanner, "listProjects"> &
   Partial<Pick<ProjectScanner, "readRetainedProjects">>;
 
@@ -30,13 +30,35 @@ interface LocalResourceFileError {
   status: 400 | 403 | 404;
 }
 
+type LocalResourceRefusal = LocalResourceFileError & { ok: false };
+
 type LocalResourceFileResult =
   | { file: LocalResourceFile; ok: true }
-  | (LocalResourceFileError & { ok: false });
+  | LocalResourceRefusal;
 
 type LocalResourceDirectoryResult =
   | { directory: string; file?: string; ok: true }
-  | (LocalResourceFileError & { ok: false });
+  | LocalResourceRefusal;
+
+/** Which project list may admit a path; see `admit`. */
+type ProjectDiscoveryEvidence = "retained" | "settled";
+
+export type LocalResourcePathPolicy = ReturnType<
+  typeof createLocalResourcePathPolicy
+>;
+
+/**
+ * The policy for a reader YA has not authenticated, such as a public share or
+ * a published address: a project saved before a restart admits nothing until
+ * discovery confirms it.
+ */
+export type SettledResourcePathPolicy = LocalResourcePathPolicy["settled"];
+
+const NOT_ALLOWED: LocalResourceRefusal = {
+  error: "Path not in allowed directories",
+  ok: false,
+  status: 403,
+};
 
 const MAX_KNOWN_ALLOWED_FILE_PATHS = 512;
 /** How long link discovery may reuse one resolution of the allow-set. */
@@ -156,19 +178,37 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     return resolvedAllowedPaths;
   }
 
+  function projectsIncluded(): boolean {
+    return Boolean(deps.scanner) && (deps.includeProjects?.() ?? true);
+  }
+
+  /**
+   * The projects already known, currently hidden ones left out. Read afresh for
+   * each opened path, so hiding a project or repointing its folder applies to
+   * the next one. A failed read is no evidence; complete discovery decides.
+   */
+  async function readRetainedProjects(
+    scanner: LocalResourceScanner,
+  ): Promise<readonly { path: string }[]> {
+    try {
+      return (await scanner.readRetainedProjects?.())?.projects ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   async function getProjectAllowedPaths(
     listProjects: (
       scanner: LocalResourceScanner,
     ) => Promise<readonly { path: string }[]>,
   ): Promise<string[]> {
-    if (!deps.scanner) {
-      return [];
-    }
-    if (deps.includeProjects && !deps.includeProjects()) {
+    if (!deps.scanner || !projectsIncluded()) {
       return [];
     }
 
     const projects = await listProjects(deps.scanner);
+    // The setting can be turned off while discovery is awaited.
+    if (!projectsIncluded()) return [];
     const projectPaths = await Promise.all(
       projects.map(async (project) => {
         try {
@@ -210,7 +250,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
    * answered. `listProjects` waits for the session catalog to reconcile, which
    * on a loaded host took four minutes after a restart, and each fresh answer
    * costs a `realpath` per project. A project not known yet only leaves its
-   * paths unlinked. Opening a file must use `getAllowedPaths`' default.
+   * paths unlinked. Opening a file must use `admit`, which has no such cache
+   * and never refuses on this evidence.
    */
   function getLinkDiscoveryRoots(): Promise<string[]> {
     const key = JSON.stringify([
@@ -242,39 +283,57 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     return entry.paths;
   }
 
-  async function resolveAllowedFilePath(
-    filePath: string,
-  ): Promise<LocalResourceFileResult> {
-    return resolveFilePathWithin(filePath, await getAllowedPaths());
+  /**
+   * What `locate` finds, once an allowed root contains it.
+   *
+   * `retained` accepts on a project already known, and waits for complete
+   * discovery only before refusing. `settled` never takes a retained project as
+   * evidence. Both take a configured folder without reading projects at all.
+   */
+  async function admit<T extends { ok: true }>(
+    discovery: ProjectDiscoveryEvidence,
+    locate: () => Promise<T | LocalResourceRefusal>,
+    contains: (located: T, root: string) => boolean,
+  ): Promise<T | LocalResourceRefusal> {
+    const located = await locate();
+    if (!located.ok) return located;
+    const inConfigured = (await getConfiguredAllowedPaths()).some((root) =>
+      contains(located, root),
+    );
+    if (inConfigured) return located;
+    if (discovery === "retained") {
+      const roots = await getProjectAllowedPaths(readRetainedProjects);
+      if (roots.some((root) => contains(located, root))) return located;
+    }
+    if (!projectsIncluded()) return NOT_ALLOWED;
+
+    const roots = await getAllowedPaths();
+    // Discovery can take minutes, long enough for a link to be repointed:
+    // judge, and return, what the path names now.
+    const current = await locate();
+    if (!current.ok) return current;
+    return roots.some((root) => contains(current, root))
+      ? current
+      : NOT_ALLOWED;
   }
 
-  async function resolveFilePathWithin(
+  async function locateFile(
     filePath: string,
-    allowedPaths: readonly string[],
-  ): Promise<LocalResourceFileResult> {
+  ): Promise<{ ok: true; resolvedPath: string } | LocalResourceRefusal> {
     const normalizedFilePath = normalizePathForPlatform(filePath);
     if (!isSupportedAbsoluteLocalPath(normalizedFilePath, platform)) {
       return { error: "Path must be absolute", ok: false, status: 400 };
     }
-
-    let resolvedPath: string;
     try {
-      resolvedPath = await realpath(normalizedFilePath);
+      return { ok: true, resolvedPath: await realpath(normalizedFilePath) };
     } catch {
       return { error: "File not found", ok: false, status: 404 };
     }
+  }
 
-    const isAllowed = allowedPaths.some((prefix) =>
-      isPathInsideDirectory(resolvedPath, prefix),
-    );
-    if (!isAllowed) {
-      return {
-        error: "Path not in allowed directories",
-        ok: false,
-        status: 403,
-      };
-    }
-
+  async function openLocated(
+    resolvedPath: string,
+  ): Promise<LocalResourceFileResult> {
     try {
       const stats = await stat(resolvedPath);
       if (!stats.isFile()) {
@@ -289,15 +348,24 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     }
   }
 
-  /**
-   * Resolve an absolute file or directory to the directory that contains it,
-   * when that directory is an allowed prefix or lies inside one. A prefix
-   * itself qualifies here, unlike a file: browsing the allowed directory is
-   * what the prefix permits.
-   */
-  async function resolveAllowedDirectory(
+  async function resolveFilePathWithin(
+    filePath: string,
+    allowedPaths: readonly string[],
+  ): Promise<LocalResourceFileResult> {
+    const located = await locateFile(filePath);
+    if (!located.ok) return located;
+    return allowedPaths.some((root) =>
+      isPathInsideDirectory(located.resolvedPath, root),
+    )
+      ? openLocated(located.resolvedPath)
+      : NOT_ALLOWED;
+  }
+
+  async function locateDirectory(
     requestedPath: string,
-  ): Promise<LocalResourceDirectoryResult> {
+  ): Promise<
+    { ok: true; directory: string; file?: string } | LocalResourceRefusal
+  > {
     const normalizedPath = normalizePathForPlatform(requestedPath);
     if (!isSupportedAbsoluteLocalPath(normalizedPath, platform)) {
       return { error: "Path must be absolute", ok: false, status: 400 };
@@ -310,32 +378,60 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     } catch {
       return { error: "Path not found", ok: false, status: 404 };
     }
-    if (!stats.isFile() && !stats.isDirectory()) {
-      return { error: "Not a file or directory", ok: false, status: 404 };
-    }
-    const directory = stats.isFile()
-      ? path.dirname(resolvedPath)
-      : resolvedPath;
-    if (!(await isAllowedDirectory(directory))) {
+    if (stats.isFile()) {
       return {
-        error: "Path not in allowed directories",
-        ok: false,
-        status: 403,
+        directory: path.dirname(resolvedPath),
+        file: resolvedPath,
+        ok: true,
       };
     }
-    return {
-      directory,
-      ok: true,
-      ...(stats.isFile() ? { file: resolvedPath } : {}),
-    };
+    return stats.isDirectory()
+      ? { directory: resolvedPath, ok: true }
+      : { error: "Not a file or directory", ok: false, status: 404 };
   }
 
-  async function isAllowedDirectory(directory: string): Promise<boolean> {
-    const allowedPaths = await getAllowedPaths();
-    return allowedPaths.some(
-      (prefix) =>
-        directory === prefix || isPathInsideDirectory(directory, prefix),
-    );
+  const containsDirectory = (
+    { directory }: { directory: string },
+    root: string,
+  ) => directory === root || isPathInsideDirectory(directory, root);
+
+  /** The checks that open a path, deciding from one kind of evidence. */
+  function openingChecks<const D extends ProjectDiscoveryEvidence>(
+    discovery: D,
+  ) {
+    return {
+      discovery,
+      async resolveAllowedFilePath(
+        filePath: string,
+      ): Promise<LocalResourceFileResult> {
+        const located = await admit(
+          discovery,
+          () => locateFile(filePath),
+          ({ resolvedPath }, root) => isPathInsideDirectory(resolvedPath, root),
+        );
+        return located.ok ? openLocated(located.resolvedPath) : located;
+      },
+      /**
+       * Resolve an absolute file or directory to the directory that contains
+       * it, when that directory is an allowed prefix or lies inside one. A
+       * prefix itself qualifies here, unlike a file: browsing the allowed
+       * directory is what the prefix permits.
+       */
+      resolveAllowedDirectory(
+        requestedPath: string,
+      ): Promise<LocalResourceDirectoryResult> {
+        return admit(
+          discovery,
+          () => locateDirectory(requestedPath),
+          containsDirectory,
+        );
+      },
+      /** Whether an already resolved path is an allowed prefix or inside one. */
+      async isAllowedDirectory(directory: string): Promise<boolean> {
+        const located = async () => ({ directory, ok: true }) as const;
+        return (await admit(discovery, located, containsDirectory)).ok;
+      },
+    };
   }
 
   async function findAllowedFilePaths(
@@ -369,6 +465,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     return found;
   }
 
+  const known = openingChecks("retained");
   return {
     findAllowedFilePaths,
     findKnownAllowedFilePaths(filePaths: readonly string[]) {
@@ -377,14 +474,17 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       );
     },
     getAllowedPaths,
-    isAllowedDirectory,
-    resolveAllowedDirectory,
     isAbsolutePath(filePath: string) {
       return isSupportedAbsoluteLocalPath(
         normalizePathForPlatform(filePath),
         platform,
       );
     },
-    resolveAllowedFilePath,
+    discovery: known.discovery,
+    isAllowedDirectory: known.isAllowedDirectory,
+    resolveAllowedDirectory: known.resolveAllowedDirectory,
+    resolveAllowedFilePath: known.resolveAllowedFilePath,
+    /** The same checks for an unauthenticated reader. */
+    settled: openingChecks("settled"),
   };
 }

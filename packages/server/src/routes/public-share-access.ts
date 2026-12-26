@@ -21,7 +21,7 @@ import {
 import type { Message } from "../supervisor/types.js";
 import { messageId } from "./session-message-id.js";
 import type { RelayClientStatus } from "../services/RelayClientService.js";
-import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import type { SettledResourcePathPolicy } from "./local-resource-policy.js";
 
 export interface RelayConfigForPublicShare {
   url: string;
@@ -91,10 +91,12 @@ export interface PublicSharePublicRoutesDeps {
   /**
    * The local file policy, for what a live file share's links reach outside
    * its project. Without it, a file share serves only in-project targets.
+   * Settled: a share's reader waits rather than be served from a project only
+   * a saved list still names.
    */
   localFilePolicy?: Pick<
-    ReturnType<typeof createLocalResourcePathPolicy>,
-    "resolveAllowedFilePath"
+    SettledResourcePathPolicy,
+    "discovery" | "resolveAllowedFilePath"
   >;
 }
 

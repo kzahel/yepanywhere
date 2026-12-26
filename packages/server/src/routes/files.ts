@@ -39,7 +39,10 @@ import {
   type TextContentSlice,
   truncateUtf8,
 } from "./file-text-ranges.js";
-import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import {
+  createLocalResourcePathPolicy,
+  type LocalResourcePathPolicy,
+} from "./local-resource-policy.js";
 import {
   createMutableFileCacheMetadata,
   createMutableFileResponse,
@@ -50,7 +53,6 @@ import {
 import {
   FILE_NOT_FOUND,
   isPathInsideDirectory,
-  type LocalResourcePathPolicy,
   OUTSIDE_ALLOWED_FOLDERS,
   refusesHostPath,
   resolveFilePath,
