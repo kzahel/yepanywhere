@@ -51,6 +51,37 @@ describe("Process", () => {
   });
 
   describe("idle lifecycle", () => {
+    it("lets a viewer reconnect after expiry without exceeding the server grace", async () => {
+      vi.useFakeTimers();
+      try {
+        const controller = createControllableIterator();
+        const abortFn = vi.fn(() => controller.finish());
+        const process = new Process(controller.iterator, {
+          queue: new MessageQueue(),
+          projectPath: "/test",
+          projectId: "proj-1" as UrlProjectId,
+          sessionId: "sess-1",
+          provider: "claude",
+          initialState: "idle",
+          abortFn,
+        });
+        process.configureIdleReap("cache", (since) => since + 10, 500);
+        const leave = process.registerViewer();
+        await vi.advanceTimersByTimeAsync(1000);
+        leave();
+        await vi.advanceTimersByTimeAsync(50);
+        const disconnect = process.registerViewer();
+        await vi.advanceTimersByTimeAsync(1000);
+        disconnect();
+        await vi.advanceTimersByTimeAsync(499);
+        expect(abortFn).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(abortFn).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it.each([
       ["cache", 500, 50],
       ["cache", 20, 20],
@@ -114,6 +145,10 @@ describe("Process", () => {
           expect(abortFn).not.toHaveBeenCalled();
           retained = false;
           process.handleProviderRetentionChanged();
+          if (policy === "cache") {
+            await vi.advanceTimersByTimeAsync(59_999);
+            expect(abortFn).not.toHaveBeenCalled();
+          }
           await vi.advanceTimersByTimeAsync(1);
           expect(abortFn).toHaveBeenCalledOnce();
         } finally {

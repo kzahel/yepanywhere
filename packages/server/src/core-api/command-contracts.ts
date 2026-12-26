@@ -33,7 +33,7 @@ export const createSessionRequest = z
       .max(Number.MAX_SAFE_INTEGER / 1000)
       .optional()
       .describe(
-        "Override idle reaping for the launched process in seconds. Zero stops as soon as safely idle. Defaults to the earlier of the server timeout and prompt cache expiry plus one minute.",
+        "Override idle reaping for this session in seconds, including on resume. Zero stops as soon as safely idle. Defaults to the earlier of the server timeout and prompt cache expiry plus one minute.",
       ),
     projectId: z
       .string()

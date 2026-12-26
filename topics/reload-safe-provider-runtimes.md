@@ -800,7 +800,7 @@ reload. A real viewer reconnect refreshes only that session's runtime.
 
 `idleReapHours` is the server-wide number of idle hours after which a harness
 process may be reaped. It is a finite floating-point value and defaults to
-`24`. Negative values disable idle reaping. Zero makes a truly idle process
+`1`. Negative values disable default idle reaping. Zero makes a truly idle process
 immediately eligible, but this remains a best-effort cleanup threshold rather
 than a promise to terminate at an exact wall-clock instant.
 
@@ -820,9 +820,26 @@ one absolute deadline. A deadline beyond Node's maximum single-timer delay is
 armed in bounded chunks, so a long legacy `IDLE_TIMEOUT` cannot overflow into
 near-immediate teardown.
 
+Agent API v0 creates use the earlier of this deadline and estimated prompt
+cache expiry plus 60 seconds. The optional server setting
+`idleReapAtCacheExpiry` applies the same cap to other launches. The billing
+monitor uses the latest root usage or cache refresh, falling back to the
+provider/model retention window from idle settlement when telemetry is
+missing. Unknown windows leave the server deadline alone. A viewer leaving
+starts another idle grace but cannot extend the cache shelf.
+
+The API's explicit `idleTimeoutSeconds` replaces both limits for that
+session, even with **Never** selected. The saved creation carries the
+override through queueing, dispatch retries, hosted reattachment and cold
+resume. Neither an expired cache nor a zero timeout
+overrides the eligibility checks below.
+
 An idle process that is temporarily ineligible because another owner retains
 it, or because input for it is being prepared, is rechecked periodically. An explicit retention-release signal starts a
-fresh full grace; the periodic check is the backstop for retention sources
+fresh grace. With a cache cap, a release or last viewer departure allows
+at least a minute for follow-up work or reconnect, bounded by the server
+timeout. Explicit zero still requires the provider to signal pending work
+before releasing retention. The periodic check is the backstop for sources
 without such a signal. Rechecks use a nonzero interval even when the configured
 grace is zero, avoiding a busy timer loop.
 

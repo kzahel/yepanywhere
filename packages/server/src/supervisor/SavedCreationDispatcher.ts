@@ -49,6 +49,7 @@ import {
 } from "./provider-launch-admission.js";
 import {
   SessionMessageRejectedError,
+  apiIdleTimeout,
   type ManagedProviderLaunch,
   type QueueFullResponse,
   type SessionLaunchOptions,
@@ -451,6 +452,7 @@ export class SavedCreationDispatcher {
     };
     return {
       identity: creationProcessIdentity(store!, saved.attempt, namespace),
+      apiIdleTimeout: apiIdleTimeout(saved),
       authorize,
       runtime: this.hostedCreationRuntime(
         saved,
@@ -624,9 +626,7 @@ export class SavedCreationDispatcher {
         request.intent !== "prepare",
         {
           identity: managedIdentity,
-          apiIdleTimeout: request.input?.nativeReceiptId
-            ? (request.input.idleTimeoutSeconds ?? "cache")
-            : undefined,
+          apiIdleTimeout: apiIdleTimeout(saved),
           authorize: currentAuthority,
           sessionSandbox,
           runtime: hosted

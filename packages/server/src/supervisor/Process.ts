@@ -1503,10 +1503,12 @@ export class Process {
   configureIdleReap(
     apiTimeout: number | "cache" | undefined,
     deadline: (since: number) => number | undefined,
+    serverTimeoutMs?: number,
   ): void {
     this.viewerLifecycle.configureIdleReap(
       typeof apiTimeout === "number" ? apiTimeout * 1000 : undefined,
       deadline,
+      serverTimeoutMs,
     );
   }
 

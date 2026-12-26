@@ -30,8 +30,11 @@ inactivity; what dies is the *process* and the *cache warmth*.
   provider prompt-cache TTL YA requests). A mounted view of that
   session suspends its own process's deadline; global app activity and views of
   other sessions do not. The final viewer release or a later verified-idle
-  transition starts a fresh full grace. Active and waiting-input sessions have
-  no viewer-absence deadline. Negative hours disable idle reaping. Until the
+  transition starts a fresh grace. API-created sessions and optionally
+  interactive sessions [cap the grace at cache expiry plus one minute](reload-safe-provider-runtimes.md#configurable-idle-reap-courtesy).
+  Active and waiting-input sessions have no viewer-absence deadline.
+  Negative hours disable default reaping. An explicit API session timeout
+  overrides both the hours setting and the cache cap. Until the
   setting is first saved, legacy `IDLE_TIMEOUT` seconds remain authoritative
   (`DEFAULT_IDLE_TIMEOUT_MS`/`DEFAULT_IDLE_TIMEOUT_SECONDS` in
   `packages/server/src/defaults.ts`, env parsing in `config.ts`). The supervisor

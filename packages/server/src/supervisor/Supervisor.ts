@@ -491,13 +491,16 @@ export class Supervisor {
       agentAccess: this.agentAccess,
       observer: this.observer,
       terminalStatuses: this.terminalStatuses,
-      idleTimeoutMs: () => this.idleTimeoutMs,
-      configureIdleReap: (process, apiTimeout) =>
-        process.configureIdleReap(apiTimeout, (since) =>
-          apiTimeout === "cache" || options.getIdleReapAtCacheExpiry?.()
-            ? this.cacheMissBillingMonitor.idleCacheDeadline(process, since)
-            : undefined,
-        ),
+      configureIdleReap: (process, apiTimeout) => {
+        process.configureIdleReap(
+          apiTimeout,
+          (since) =>
+            apiTimeout === "cache" || options.getIdleReapAtCacheExpiry?.()
+              ? this.cacheMissBillingMonitor.idleCacheDeadline(process, since)
+              : undefined,
+          this.idleTimeoutMs,
+        );
+      },
       resolveProvider: (settings) => this.resolveProvider(settings),
       hostedSavedLaunch: (sessionId) =>
         this.creations.hostedSavedLaunch(sessionId),

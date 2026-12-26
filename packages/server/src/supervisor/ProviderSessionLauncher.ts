@@ -57,6 +57,7 @@ import { queueAfterResumeCompaction } from "./resume-compaction.js";
 import type { ResumeTruncation } from "./resume-truncation.js";
 import {
   STARTUP_INCOMPLETE,
+  apiIdleTimeout,
   SessionMessageRejectedError,
   type ManagedProviderLaunch,
 } from "./session-launch-contract.js";
@@ -122,7 +123,6 @@ export interface SupervisorLaunchHost
   agentAccess: AgentAccessLeases;
   observer: ProcessEventObserver;
   terminalStatuses: Pick<TerminalProviderStatuses, "get">;
-  idleTimeoutMs(): number;
   configureIdleReap(process: Process, apiTimeout?: number | "cache"): void;
   resolveProvider(modelSettings?: ModelSettings): AgentProvider | null;
   hostedSavedLaunch(
@@ -250,6 +250,15 @@ export class ProviderSessionLauncher {
           activeProvider,
         );
     const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
+    const idlePolicy = managedLaunch
+      ? managedLaunch.apiIdleTimeout
+      : resumeSessionId && isYaSessionId(resumeSessionId)
+        ? apiIdleTimeout(
+            this.host.sessionMetadataService?.creations?.getForSession(
+              resumeSessionId,
+            ),
+          )
+        : undefined;
     if (!retainedOnly && !(resumeSessionId && managedLaunch?.runtime))
       modelSettings = await resolveProviderLaunchModel(
         activeProvider,
@@ -349,7 +358,7 @@ export class ProviderSessionLauncher {
       await this.completeStartup(process, plan);
       // In particular, zero must never fire in the initial idle state before
       // the first input has been queued and ownership registered.
-      this.host.configureIdleReap(process, plan.managedLaunch?.apiIdleTimeout);
+      this.host.configureIdleReap(process, idlePolicy);
       return process;
     } catch (error) {
       await this.abandonStartup(
@@ -577,7 +586,8 @@ export class ProviderSessionLauncher {
       projectId,
       sessionId: plan.sessionId,
       managedIdentity: plan.managedIdentity,
-      idleTimeoutMs: this.host.idleTimeoutMs(),
+      // Startup can span timers even when the server limit is zero.
+      idleTimeoutMs: -1,
       projectDisplayName: this.host.projectDisplayName,
       initialState: result.initialTurnState ?? "idle",
       queue: result.queue,

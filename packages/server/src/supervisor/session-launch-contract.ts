@@ -40,6 +40,16 @@ export interface QueueFullResponse {
   maxQueueSize: number;
 }
 
+/** Only native API receipts opt into the default cache cap. */
+export function apiIdleTimeout(
+  saved: SavedSessionCreation | undefined,
+): number | "cache" | undefined {
+  const input = saved?.request?.input;
+  return input?.nativeReceiptId
+    ? (input.idleTimeoutSeconds ?? "cache")
+    : undefined;
+}
+
 /** The saved identity and owner a launch must start or attach to. */
 export interface ManagedProviderLaunch {
   apiIdleTimeout?: number | "cache";

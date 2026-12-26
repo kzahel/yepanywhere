@@ -719,7 +719,11 @@ it("uses the canonical existing native directory leaf for allocation, reader pro
   );
 });
 
-async function retainedHostFixture(maxWorkers = 0) {
+async function retainedHostFixture(
+  maxWorkers = 0,
+  api?: { idleTimeoutSeconds?: number },
+  getIdleReapAtCacheExpiry?: () => boolean,
+) {
   const f = await storageFixture();
   const available = vi
     .spyOn(providerHost, "isProviderRuntimeHostAvailable")
@@ -732,6 +736,15 @@ async function retainedHostFixture(maxWorkers = 0) {
     context: f.saved.context,
     request: {
       ...f.saved.request!,
+      ...(api
+        ? {
+            input: {
+              schemaVersion: 1 as const,
+              nativeReceiptId: "retained-host",
+              ...api,
+            },
+          }
+        : {}),
       launch: { schemaVersion: 1, runtimeOwner: "host" },
     },
   });
@@ -812,6 +825,7 @@ async function retainedHostFixture(maxWorkers = 0) {
     provider,
     sessionMetadataService: f.metadata,
     maxWorkers,
+    getIdleReapAtCacheExpiry,
   });
   cleanup.push(async () => {
     for (const process of supervisor.getAllProcesses())
@@ -877,6 +891,59 @@ it.each(["survives", "lost"])(
       ).toBeUndefined();
     }
     expect(f.allocations).toBe(1); // Only the unrelated capacity blocker allocated.
+  },
+);
+
+it("keeps an API idle override when reattaching the hosted process", async () => {
+  const f = await retainedHostFixture(0, { idleTimeoutSeconds: 0 });
+  f.supervisor.updateIdleTimeoutMs(-1);
+  const process = await f.supervisor.reactivateSession(
+    f.root,
+    f.saved.sessionId,
+    undefined,
+    undefined,
+    { retainedRuntimeOnly: true },
+  );
+  expect(process.state.type).toBe("idle");
+  await waitFor(() =>
+    expect(
+      f.supervisor.getProcessForSession(f.saved.sessionId),
+    ).toBeUndefined(),
+  );
+});
+
+it.each(["api", "interactive"])(
+  "bounds %s reattachment by cache lifetime for API or live opt-in",
+  async (kind) => {
+    vi.stubEnv("DISABLE_PROMPT_CACHING", "0");
+    vi.stubEnv("ENABLE_PROMPT_CACHING_1H", "0");
+    let enabled = false;
+    const f = await retainedHostFixture(
+      0,
+      kind === "api" ? {} : undefined,
+      () => enabled,
+    );
+    vi.useFakeTimers();
+    try {
+      const process = await f.supervisor.reactivateSession(
+        f.root,
+        f.saved.sessionId,
+      );
+      await vi.advanceTimersByTimeAsync(6 * 60_000 - 1);
+      expect(process.state.type).toBe("idle");
+      await vi.advanceTimersByTimeAsync(2);
+      if (kind === "interactive") {
+        expect(process.state.type).toBe("idle");
+        enabled = true;
+        f.supervisor.updateIdleTimeoutMs(f.supervisor.getIdleTimeoutMs());
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(
+        f.supervisor.getProcessForSession(f.saved.sessionId),
+      ).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 
