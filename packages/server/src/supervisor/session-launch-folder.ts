@@ -28,9 +28,9 @@ export type SessionLaunchFolderSource = Pick<
 
 /**
  * Where a stopped session's next process runs, and the project it counts
- * under. Usually both are the requested, working project's; a sandbox or a
- * folder-bound conversation keeps its own folder, however the session has since
- * been filed.
+ * under. Usually both are the requested, working project's; a sandbox, a
+ * worktree session or a folder-bound conversation keeps its own folder, however
+ * the session has since been filed.
  */
 export function sessionLaunchPlace(
   saved: SessionLaunchFolderSource | undefined,
@@ -40,8 +40,17 @@ export function sessionLaunchPlace(
   const metadata = saved?.getMetadata(sessionId);
   if (metadata?.sandboxLevel === "project-write") {
     const folder = metadata.sandboxProjectPath ?? requestedFolder;
-    return { folder, projectId: encodeProjectId(folder) };
+    return {
+      folder,
+      projectId: metadata.workingProjectId ?? encodeProjectId(folder),
+    };
   }
+  if (metadata?.worktreePath)
+    return {
+      folder: metadata.worktreePath,
+      projectId:
+        metadata.workingProjectId ?? encodeProjectId(metadata.worktreePath),
+    };
   const identity = isYaSessionId(sessionId)
     ? saved?.identities?.resolveYa(sessionId)
     : undefined;

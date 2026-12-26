@@ -55,10 +55,19 @@ export function writeStoredMetadata(
  * feature was removed. Production code only reads this field, so a live
  * service has no public way to write it. `undefined` removes the label.
  */
-export async function seedLegacyExecutor(
+export function seedLegacyExecutor(
   service: SessionMetadataService,
   sessionId: string,
   executor: string | undefined,
+): Promise<void> {
+  return seedSavedMetadata(service, sessionId, { executor });
+}
+
+/** Set fields that production writes only when a session is created. */
+export async function seedSavedMetadata(
+  service: SessionMetadataService,
+  sessionId: string,
+  fields: Partial<SessionMetadata>,
 ): Promise<void> {
   const writer = service as unknown as {
     updateSessionMetadata(
@@ -69,7 +78,7 @@ export async function seedLegacyExecutor(
   };
   writer.updateSessionMetadata(sessionId, (metadata) => ({
     ...metadata,
-    executor,
+    ...fields,
   }));
   await writer.save();
 }

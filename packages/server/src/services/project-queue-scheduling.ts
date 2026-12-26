@@ -8,6 +8,7 @@ import type { SessionMetadataService } from "../metadata/index.js";
 import { effectiveGlobalInstructions } from "../sessions/derived-launch-sources.js";
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type { EventBus } from "../watcher/index.js";
 import { ProjectQueueScheduler } from "./ProjectQueueScheduler.js";
@@ -94,6 +95,12 @@ export function createProjectQueueScheduler(
           provider: options.sessionMetadataService?.getProvider(sessionId),
         };
       },
+      getSessionLaunchFolder: (sessionId, projectPath) =>
+        sessionLaunchPlace(
+          options.sessionMetadataService,
+          sessionId,
+          projectPath,
+        ).folder,
       getLimitedUserGrants: getActiveLimitedGrants,
       isSessionFreshForLimitedTurn: async (sessionId, grants) => {
         const facts = await sessionAccessResolver.resolve(sessionId);

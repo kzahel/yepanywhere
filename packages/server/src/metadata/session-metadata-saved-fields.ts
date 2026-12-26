@@ -64,6 +64,7 @@ const SAVED_FIELDS: Record<keyof SessionMetadata, IsSaved> = {
   sandboxProjectPath: whenSet,
   workingProjectId: whenSet,
   transcriptProjectId: whenSet,
+  worktreePath: whenSet,
 };
 
 const SAVED_FIELD_NAMES = Object.keys(

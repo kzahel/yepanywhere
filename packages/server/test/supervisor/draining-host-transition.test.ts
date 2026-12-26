@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderName } from "@yep-anywhere/shared";
@@ -292,6 +292,36 @@ describe("moving an idle session off a draining provider host", () => {
     ]);
     processes.delete("intruder");
   });
+
+  // The request names the project a session is filed under, not its worktree.
+  it.each([true, false])(
+    "checks the folder a worktree worker runs in (still there: %s)",
+    async (exists) => {
+      const f = fixture();
+      const filedUnder = join(projectPath, "main");
+      await mkdir(filedUnder);
+      const worktree = join(projectPath, "worktree");
+      await mkdir(worktree);
+      hosts.active = "base";
+      const old = await f.supervisor.reactivateSession(worktree, "session");
+      await vi.waitFor(() => expect(old.state.type).toBe("idle"));
+      hosts.active = "r-new";
+      await rm(exists ? filedUnder : worktree, { recursive: true });
+
+      const sent = await f.supervisor.queueMessageToSession(
+        "session",
+        filedUnder,
+        { text: "continue" },
+        undefined,
+        settings,
+      );
+      if (!sent.success) throw new Error(sent.error);
+      expect(sent.process === old).toBe(!exists);
+      expect(f.starts.map((start) => start.cwd)).toEqual(
+        exists ? [worktree, worktree] : [worktree],
+      );
+    },
+  );
 
   it("leaves a draining worker in place when the session is only reactivated", async () => {
     const f = fixture();

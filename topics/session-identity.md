@@ -729,10 +729,12 @@ the CLI observations above. The Inbox warning still names no withheld session
 ## Folder a resumed session runs in
 
 A session's project in YA is where it is filed, and the user may change it. Its
-next process normally starts in that project's folder. Two kinds of session
+next process normally starts in that project's folder. Three kinds of session
 keep their own folder whatever project they are filed under:
 
 - A sandboxed session runs in the folder its sandbox was built for.
+- A session created in a linked Git worktree of its project runs in that
+  worktree. This holds for every provider, including Claude and Codex.
 - An Antigravity, Grok or Pi session runs in the folder it started in. Those
   adapters refuse to continue a conversation from any other folder.
 
@@ -740,8 +742,33 @@ Every resume, wake and reactivation follows this rule, in the app and in HTTP
 API v0. The saved project does not change, so the session stays listed where
 the user put it, and its events, access checks and queue state go by that
 project too. If the folder it needs is gone, the resume is refused; the app
-names that folder with `project-folder-missing`.
+names that folder with `project-folder-missing`, and so does the message of
+v0's failed receipt.
 `packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
+
+A session created in a worktree saves three facts, together with its creation:
+
+- `session_identities.project_id` and `transcriptProjectId` name the worktree,
+  where the provider files its transcript.
+- `workingProjectId` names the owning project. Lists, access checks, queues and
+  v0's `projectId` go by it, during the session's life and after it.
+- `worktreePath` is the folder to run in. It is kept after the worktree is
+  removed, so history stays readable and a resume is refused rather than
+  started in the main checkout. Files queued for the session are stored for
+  this folder, or for the project's once it is gone.
+
+The launch must declare `worktreePath`, after checking it as
+[project paths](project-paths.md#linked-git-worktrees) describes. It is never
+inferred from a folder that differs from the project's: `/clear` starts the
+successor of a moved Antigravity, Grok or Pi session in the folder the source
+started in. That successor saves the first two facts, for its own folder, and
+no `worktreePath`. `/clear` in a worktree session declares the worktree again.
+
+A sandboxed session runs in the folder its sandbox record names, and counts
+under its `workingProjectId` like any other. A fork or clone follows its
+source's transcript, saves no `worktreePath` and runs in the project's folder.
+A Claude session that entered a worktree by itself has no `worktreePath` and
+keeps the [deleted worktree](#claude-transcript-relocation) rule.
 
 ## Selected behavior
 

@@ -848,6 +848,7 @@ async function startServer() {
     maxUploadSizeBytes: config.maxUploadSizeBytes,
     attachmentStagingService,
     storagePolicy: projectStoragePolicy,
+    sessionMetadataService,
     thumbnails: mediaThumbnails,
   });
   app.route("/api", uploadRoutes);

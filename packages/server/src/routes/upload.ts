@@ -18,11 +18,13 @@ import {
 import {
   resolveAttachmentFile,
   sessionAttachmentDirectories,
+  sessionAttachmentFolders,
 } from "../uploads/attachmentAccess.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 import { createUploadWebSocketEvents } from "./upload-websocket-events.js";
 import { actingUsername } from "../auth/limitedLaunchPolicy.js";
 import type { RendezDraftDelivery } from "../services/RendezDraftDelivery.js";
+import type { SessionLaunchFolderSource } from "../supervisor/session-launch-folder.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: Complex third-party type from @hono/node-server
 type UpgradeWebSocketFn = (createEvents: (c: Context) => WSEvents) => any;
@@ -35,6 +37,8 @@ export interface UploadDeps {
   attachmentStagingService?: AttachmentStagingService;
   storagePolicy?: ProjectStoragePolicy;
   rendezDraftDelivery?: RendezDraftDelivery;
+  /** Finds files stored with a session that runs outside its project's folder. */
+  sessionMetadataService?: SessionLaunchFolderSource;
   /** Answers `?w=`; without it every request gets the original. */
   thumbnails?: MediaThumbnailService;
 }
@@ -315,11 +319,18 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
 
       try {
         let found: { path: string; size: number } | null = null;
-        for (const location of sessionAttachmentDirectories(
-          storagePolicy,
-          project.path,
-          projectId,
+        for (const location of sessionAttachmentFolders(
+          deps.sessionMetadataService,
           sessionId,
+          projectId,
+          project.path,
+        ).flatMap((folder) =>
+          sessionAttachmentDirectories(
+            storagePolicy,
+            folder,
+            projectId,
+            sessionId,
+          ),
         )) {
           const path = await resolveAttachmentFile(location, filename);
           if (!path) continue;

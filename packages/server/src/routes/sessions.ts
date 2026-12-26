@@ -248,6 +248,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       metadata: metadata
         ? { ...metadata, workingProjectId: undefined }
         : undefined,
+      folderOptional: true,
       scanner: deps.scanner,
       providerDeps: providerResolutionDeps(deps),
     });

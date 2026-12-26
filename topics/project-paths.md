@@ -80,6 +80,8 @@ afterward.
   whose working folder was a worktree its transcript records for the saved
   project continues in the saved project, as Claude itself does
   ([Claude transcript relocation](session-identity.md#claude-transcript-relocation)).
+  A session [created in a worktree](session-identity.md#folder-a-resumed-session-runs-in)
+  is refused like any other when that worktree is gone, naming the worktree.
   A session whose process is still running keeps accepting input.
 - **A Claude session keeps its saved project when its link changes.** A
   session saved under a link is listed under that saved project even after

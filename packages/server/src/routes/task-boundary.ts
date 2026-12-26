@@ -185,9 +185,10 @@ async function freshTask(
   });
   const api = message.metadata?.apiSubmissionId;
   let accepted: string | undefined;
+  const { folder } = sessionLaunchPlace(metadata, sessionId, projectPath);
   const started = await supervisor
     .startSession(
-      sessionLaunchPlace(metadata, sessionId, projectPath).folder,
+      folder,
       message,
       launch.permissionMode,
       {
@@ -203,6 +204,7 @@ async function freshTask(
       },
       {
         projectId,
+        ...(saved?.worktreePath === folder ? { worktreePath: folder } : {}),
         requireProviderSessionId: true,
         creation: {
           requestId: api,

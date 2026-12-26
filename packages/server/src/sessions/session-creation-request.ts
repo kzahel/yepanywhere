@@ -44,6 +44,8 @@ export interface SavedCreationRequest {
   provider: ProviderName;
   projectId: UrlProjectId;
   projectPath: string;
+  /** `projectPath` again, when it is a verified worktree the session keeps. */
+  worktreePath?: string;
   message: string;
   intent?: "prepare" | "copy";
   copy?: CreationCopySnapshot;
@@ -218,6 +220,11 @@ export function snapshotCreationRequest(
     !isAbsolute(request.projectPath)
   )
     throw new Error("Invalid saved creation request");
+  if (
+    request.worktreePath !== undefined &&
+    (request.worktreePath !== request.projectPath || copy)
+  )
+    throw new Error("Invalid saved creation worktree");
   assertUrlProjectId(request.projectId);
   const settings = snapshotCreationSettings(request.settings);
   return {
@@ -230,6 +237,7 @@ export function snapshotCreationRequest(
       : {}),
     projectId: request.projectId,
     projectPath: request.projectPath,
+    ...(request.worktreePath ? { worktreePath: request.worktreePath } : {}),
     message: request.message,
     ...(request.intent ? { intent: request.intent } : {}),
     ...(copy ? { copy } : {}),

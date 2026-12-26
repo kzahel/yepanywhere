@@ -169,4 +169,10 @@ export interface SessionMetadata {
   workingProjectId?: UrlProjectId;
   /** Provider transcript project when it differs from the effective project. */
   transcriptProjectId?: UrlProjectId;
+  /**
+   * Folder every process of this session runs in, saved at creation when it is
+   * not the working project's own: a linked Git worktree of that project.
+   * It outlives the folder; a resume without it is refused.
+   */
+  worktreePath?: string;
 }

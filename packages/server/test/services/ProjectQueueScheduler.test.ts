@@ -33,6 +33,8 @@ import {
 } from "../../src/services/ProjectQueueScheduler.js";
 import { ProjectQueueService } from "../../src/services/ProjectQueueService.js";
 import { SessionQueuePersistenceService } from "../../src/services/SessionQueuePersistenceService.js";
+import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
+import { AttachmentStagingService } from "../../src/uploads/AttachmentStagingService.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
@@ -781,6 +783,72 @@ describe("ProjectQueueScheduler", () => {
       sandboxNetworkFirewall: false,
       sandboxStateKey: "state-1",
     });
+  });
+
+  it("stores a queued turn's files where its session runs, unless that is gone", async () => {
+    await scheduler.dispose();
+    const project = path.join(testDir, "project");
+    const worktree = path.join(testDir, "project-feature");
+    await fs.mkdir(project);
+    await fs.mkdir(worktree);
+    const staging = new AttachmentStagingService({
+      stagingRoot: path.join(testDir, "staging"),
+      storagePolicy: new ProjectStoragePolicy({
+        dataDir: testDir,
+        getMode: () => "project",
+      }),
+    });
+    service.setAttachmentStagingService(staging);
+    scheduler = new ProjectQueueScheduler({
+      creations: admittedCreations,
+      projectQueueService: service,
+      supervisor,
+      eventBus,
+      idleGraceMs: 1,
+      blockedRetryMs: 10,
+      attachmentStagingService: staging,
+      getSessionLaunchFolder: () => worktree,
+    });
+    const queueFile = async () => {
+      const upload = await staging.startDraftUpload({
+        originalName: "notes.txt",
+        size: 5,
+        mimeType: "text/plain",
+      });
+      await staging.writeChunk(upload.uploadId, Buffer.from("notes"));
+      const ref = await staging.completeUpload(upload.uploadId);
+      const calls = supervisor.resumeCalls.length;
+      await service.createItem({
+        creationProvenance: { surface: "api" },
+        projectId,
+        projectPath: project,
+        request: {
+          target: { type: "existing-session", sessionId: "session-1" },
+          message: {
+            text: "read the notes",
+            stagedAttachments: {
+              batchId: ref.batchId,
+              refs: [ref],
+              updatedAt: "2026-12-26T00:00:00.000Z",
+            },
+          },
+        },
+      });
+      await waitFor(() =>
+        expect(supervisor.resumeCalls).toHaveLength(calls + 1),
+      );
+      return supervisor.resumeCalls.at(-1)!.message.attachments![0]!.path;
+    };
+    const stored = (folder: string) =>
+      path.join(folder, ".yep", "attachments", "session-1");
+    const first = await queueFile();
+    expect(path.dirname(first)).toBe(stored(worktree));
+    expect(await fs.readFile(first, "utf8")).toBe("notes");
+
+    // Writing there would recreate the worktree as an empty folder.
+    await fs.rm(worktree, { recursive: true });
+    expect(path.dirname(await queueFile())).toBe(stored(project));
+    await expect(fs.stat(worktree)).rejects.toThrow("ENOENT");
   });
 
   describe("an item a limited user queued", () => {

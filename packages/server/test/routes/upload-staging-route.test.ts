@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
@@ -19,6 +19,7 @@ import { attachUnifiedUpgradeHandler } from "../../src/frontend/index.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createUploadRoutes } from "../../src/routes/upload.js";
+import { sessionAttachmentFolders } from "../../src/uploads/attachmentAccess.js";
 import { AttachmentStagingService } from "../../src/uploads/index.js";
 
 describe("staged upload direct route", () => {
@@ -89,6 +90,16 @@ describe("staged upload direct route", () => {
         upgradeWebSocket,
         attachmentStagingService: stagingService,
         storagePolicy,
+        sessionMetadataService: {
+          getMetadata: (id) =>
+            id === "worktree-session" || id === "foreign-session"
+              ? {
+                  worktreePath: join(testDir, "worktree"),
+                  workingProjectId:
+                    id === "foreign-session" ? unreadableProjectId : projectId,
+                }
+              : undefined,
+        },
       }),
     );
 
@@ -302,6 +313,51 @@ describe("staged upload direct route", () => {
     );
     expect(served.status).toBe(200);
     await expect(served.text()).resolves.toBe("central materialize");
+  });
+
+  it.each(["app-data", "project"] as const)(
+    "serves a file stored for the worktree its session runs in (%s)",
+    async (mode) => {
+      storageMode = mode;
+      await mkdir(join(testDir, "worktree"));
+      const name = `${randomUUID()}_notes.txt`;
+      const serve = async (sessionId: string) => {
+        const directory = await storagePolicy.ensureWriteDirectory(
+          join(testDir, "worktree"),
+          "attachments",
+          sessionId,
+        );
+        await writeFile(join(directory, name), "from the worktree");
+        return fetch(
+          `http://localhost:${port}/api/projects/${projectId}/sessions/${sessionId}/upload/${name}`,
+        );
+      };
+      const served = await serve("worktree-session");
+      expect(served.status).toBe(200);
+      expect(await served.text()).toBe("from the worktree");
+      // A session filed under another project is not this project's to serve.
+      expect((await serve("foreign-session")).status).toBe(404);
+    },
+  );
+
+  it("takes another spelling of the same Windows project for its own", () => {
+    const folders = (projectId: string) =>
+      sessionAttachmentFolders(
+        {
+          getMetadata: () => ({
+            worktreePath: "C:\\Work\\App-feature",
+            workingProjectId: toUrlProjectId("C:\\Work\\App"),
+          }),
+        },
+        "worktree-session",
+        projectId,
+        "c:/work/app",
+      );
+    expect(folders(toUrlProjectId("c:/work/app"))).toEqual([
+      "c:/work/app",
+      "C:\\Work\\App-feature",
+    ]);
+    expect(folders(toUrlProjectId("c:/work/other"))).toEqual(["c:/work/app"]);
   });
 
   it("forces materialized SVG attachments to download with a scriptless CSP", async () => {

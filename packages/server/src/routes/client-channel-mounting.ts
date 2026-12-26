@@ -123,6 +123,7 @@ export function mountClientChannelRoutes(
         attachmentStagingService,
         rendezDraftDelivery,
         storagePolicy: projectStoragePolicy,
+        sessionMetadataService: supervisor.getSessionMetadataService(),
         thumbnails: mediaThumbnails,
       }),
     );

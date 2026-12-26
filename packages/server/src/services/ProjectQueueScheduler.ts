@@ -33,6 +33,7 @@ import {
 import { limitedLaunchProject } from "../auth/limitedLaunchDirectory.js";
 import { levelFor } from "../auth/limitedUserPolicy.js";
 import { getLogger } from "../logging/logger.js";
+import { isLaunchablePath } from "../projects/launch-project.js";
 import type { UserMessage } from "../sdk/types.js";
 import { RouterRefusedBeforeProvider } from "./AgentAuthRouter.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
@@ -219,6 +220,8 @@ export interface ProjectQueueSchedulerOptions {
   getSessionLaunchMetadata?: (
     sessionId: string,
   ) => ProjectQueueSessionLaunchMetadata | undefined;
+  /** The folder an existing session of a project runs in, by default its own. */
+  getSessionLaunchFolder?: (sessionId: string, projectPath: string) => string;
   /**
    * Current grants of the limited user who queued an item; null when that
    * user is gone, disabled, or limited users are off. Without this option no
@@ -1135,6 +1138,7 @@ export class ProjectQueueScheduler {
     const stagedAttachments = await this.materializeStagedAttachments(
       item,
       item.target.sessionId,
+      projectPath,
     );
     return this.supervisor.resumeSession(
       item.target.sessionId,
@@ -1268,6 +1272,7 @@ export class ProjectQueueScheduler {
   private async materializeStagedAttachments(
     item: ProjectQueueItem,
     sessionId: string,
+    projectPath: string,
   ): Promise<UploadedFile[]> {
     const stagedAttachments = item.message.stagedAttachments;
     if (!stagedAttachments) {
@@ -1276,13 +1281,18 @@ export class ProjectQueueScheduler {
     if (!this.options.attachmentStagingService) {
       throw new Error("Attachment staging service is unavailable");
     }
+    const folder =
+      this.options.getSessionLaunchFolder?.(sessionId, projectPath) ??
+      projectPath;
     return queueItemAttachmentStore(
       this.options.attachmentStagingService,
       item,
     ).materializeQueueAttachmentsForSession({
       queueItemId: item.id,
       refs: stagedAttachments.refs,
-      projectPath: item.projectPath,
+      // Storing files would bring a deleted folder back, empty, and the
+      // session would then resume in it.
+      projectPath: (await isLaunchablePath(folder)) ? folder : item.projectPath,
       sessionId,
     });
   }

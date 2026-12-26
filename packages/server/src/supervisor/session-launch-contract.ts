@@ -32,6 +32,13 @@ export interface SessionLaunchOptions extends WorkerLaunchOptions {
   };
   /** Canonical YA project id when it differs from the provider cwd. */
   projectId?: UrlProjectId;
+  /**
+   * The cwd, when it is a linked worktree of the project that this session
+   * must keep. Only for callers that checked it with `isLinkedWorktreeOf`, or
+   * that continue from a session already saved with it. A cwd that merely
+   * differs from the project's is not kept.
+   */
+  worktreePath?: string;
 }
 
 /** Error response when queue is full */

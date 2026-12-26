@@ -211,7 +211,7 @@ export function nativeSessionResume(
           authorize();
           if (directoryExists && !(await directoryExists(launchFolder)))
             throw new ResumeAdmissionError(
-              "The session's project directory no longer exists on this server.",
+              `The session's directory no longer exists on this server (project-folder-missing): ${launchFolder}. Its history is still available. Restore the directory to continue here.`,
             );
           authorize();
           checkStopped(session.id);

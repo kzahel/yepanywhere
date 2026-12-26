@@ -268,7 +268,66 @@ describe("Supervisor settled launch folder", () => {
       }).resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
     ).rejects.toThrow("sandboxed-launch");
     expect(sandboxRequests[0]?.projectPath).toBe("/srv/sandboxed-project");
+    const place = (workingProjectId?: string) =>
+      sessionLaunchPlace(
+        {
+          getMetadata: () =>
+            ({
+              sandboxLevel: "project-write",
+              sandboxProjectPath: "/srv/sandboxed-project",
+              workingProjectId,
+            }) as SessionMetadata,
+        },
+        "moved-session",
+        FILED_UNDER,
+      ).projectId;
+    expect(place(encodeProjectId(FILED_UNDER))).toBe(
+      encodeProjectId(FILED_UNDER),
+    );
+    expect(place()).toBe(encodeProjectId("/srv/sandboxed-project"));
   });
+
+  it.each(["claude", "codex", "antigravity", "grok", "pi"] as const)(
+    "runs a %s worktree session in its worktree, filed under its project",
+    async (provider) => {
+      const worktreePath = "/srv/started-here-feature";
+      const filed = encodeProjectId(FILED_UNDER);
+      const launches: string[] = [];
+      const start = vi
+        .spyOn(ProviderSessionLauncher.prototype, "startProviderSession")
+        .mockImplementation((path, project) => {
+          launches.push(path, project);
+          throw new Error("launched");
+        });
+      const supervisor = movedSession(provider, { worktreePath });
+      await expect(
+        supervisor.reactivateSession(FILED_UNDER, "moved-session"),
+      ).rejects.toThrow("launched");
+      await expect(
+        supervisor.resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
+      ).rejects.toThrow("launched");
+      start.mockRestore();
+      expect(launches).toEqual([worktreePath, filed, worktreePath, filed]);
+
+      const place = (metadata: SessionMetadata) =>
+        sessionLaunchPlace(
+          { getMetadata: () => ({ provider, worktreePath, ...metadata }) },
+          "moved-session",
+          FILED_UNDER,
+        );
+      expect(place({})).toEqual({
+        folder: worktreePath,
+        projectId: encodeProjectId(worktreePath),
+      });
+      expect(
+        place({
+          sandboxLevel: "project-write",
+          sandboxProjectPath: "/srv/sandboxed-project",
+          workingProjectId: filed,
+        }),
+      ).toEqual({ folder: "/srv/sandboxed-project", projectId: filed });
+    },
+  );
 
   // Its events, access checks and project's idle state go by this project.
   it("counts a session under the project it is filed in, wherever it runs", async () => {

@@ -948,8 +948,8 @@ whose provider shutdown is still unverified returns `409 session_not_ready`. A m
 
 Follow the receipt while worker capacity is unavailable and after dispatch.
 If another activation wins after admission, the resume receipt fails with
-`session_already_running`. Known launch refusals, including a deleted project
-directory, retired or unconfigured provider, removed SSH executor, router
+`session_already_running`. Known launch refusals, including a deleted session
+directory (named in the message with `project-folder-missing`), retired or unconfigured provider, removed SSH executor, router
 refusal before provider start or memory limit, settle as `failed`. A
 `session_not_ready` refusal discovered after admission also settles as
 `failed`. When startup confirmation fails or the router pin changes after

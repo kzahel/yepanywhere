@@ -20,6 +20,7 @@ import {
   type NativeSessionRef,
   type SessionCreationStatus,
   type SessionCreationProvenance,
+  type UrlProjectId,
   type YaSessionId,
 } from "@yep-anywhere/shared";
 import {
@@ -30,6 +31,8 @@ import {
   assertProviderSupported,
   isUnsupportedProvider,
 } from "../sdk/providers/unsupported-provider.js";
+import { encodeProjectId } from "../projects/paths.js";
+import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
 import type {
   CreationOwner,
@@ -196,6 +199,20 @@ function contextSnapshot(context: CreationContext): CreationContext {
       },
     },
   };
+}
+/**
+ * The native project of a session created in another folder than its project's,
+ * or undefined when the project's own folder names it. This says where the
+ * transcript lies, not that the session stays there: `/clear` starts a moved
+ * Antigravity, Grok or Pi session's successor in such a folder too. A copy
+ * follows its source's transcript, and a sandbox records its own folder.
+ */
+function overlayTranscriptProject(
+  request: SavedCreationRequest,
+): UrlProjectId | undefined {
+  if (request.copy || request.launch?.sandboxLevel === "project-write") return;
+  const launched = encodeProjectId(request.projectPath);
+  return isSameProjectId(launched, request.projectId) ? undefined : launched;
 }
 /** Conservative liveness only; a live/reused PID never authorizes recovery. */
 function controllerAlive(pid: number): boolean {
@@ -596,6 +613,7 @@ export class SessionCreationStore {
       ...(request.intent === "copy" ? { kind: "copy" } : {}),
     });
     const detailBytes = Buffer.byteLength(detail);
+    const transcriptProjectId = overlayTranscriptProject(request);
     try {
       this.metadata.commitNewSession(
         this.database,
@@ -649,6 +667,10 @@ export class SessionCreationStore {
                   : {}),
               }
             : {}),
+          ...(transcriptProjectId ? { transcriptProjectId } : {}),
+          ...(request.worktreePath
+            ? { worktreePath: request.worktreePath }
+            : {}),
           ...(customTitle ? { customTitle } : {}),
           ...(request.lineage?.asideOf
             ? {
@@ -675,7 +697,10 @@ export class SessionCreationStore {
           this.metadata.identities.allocateWithinTransaction({
             sessionId,
             provider: request.provider,
-            projectId: request.copy?.source.projectId ?? request.projectId,
+            projectId:
+              request.copy?.source.projectId ??
+              transcriptProjectId ??
+              request.projectId,
             createdAt: now,
           });
           this.statements.insert.run(

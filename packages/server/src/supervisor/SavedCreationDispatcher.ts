@@ -155,6 +155,9 @@ export class SavedCreationDispatcher {
       lineage: creation.lineage,
       projectId,
       projectPath,
+      ...(launchOptions.worktreePath
+        ? { worktreePath: launchOptions.worktreePath }
+        : {}),
       provider: provider.name,
       message: message.text,
       ...(creation.intent === "prepare" ? { intent: "prepare" as const } : {}),

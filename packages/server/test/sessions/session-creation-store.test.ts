@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   nativeSessionRef,
   parseNativeSessionId,
+  parseYaSessionId,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
@@ -1102,4 +1103,104 @@ it("saves a creation's router session size only as a valid pool choice", async (
       routerSessionSize: "small",
     }),
   ).toThrow("Invalid saved router session size");
+});
+it("splits a worktree session's native project from the project that owns it", async () => {
+  const { metadata, store } = await fixture();
+  const owner = request.projectId;
+  const worktree = "/fixture/project-feature";
+  const admit = (requestId: string, overrides: Partial<SavedCreationRequest>) =>
+    store.admit({
+      requestId,
+      context,
+      request: { ...request, projectPath: worktree, ...overrides },
+    });
+  const place = (sessionId: string) => ({
+    native: metadata.identities.resolveYa(parseYaSessionId(sessionId))
+      ?.projectId,
+    owner: metadata.getMetadata(sessionId)?.workingProjectId,
+    transcript: metadata.getMetadata(sessionId)?.transcriptProjectId,
+    worktree: metadata.getMetadata(sessionId)?.worktreePath,
+  });
+
+  for (const provider of [
+    "claude",
+    "codex",
+    "antigravity",
+    "grok",
+    "pi",
+  ] as const) {
+    const saved = admit(`worktree-${provider}`, {
+      provider,
+      worktreePath: worktree,
+    });
+    expect(place(saved.sessionId)).toEqual({
+      native: toUrlProjectId(worktree),
+      owner,
+      transcript: toUrlProjectId(worktree),
+      worktree,
+    });
+    expect(
+      admit(`worktree-${provider}`, { provider, worktreePath: worktree })
+        .sessionId,
+    ).toBe(saved.sessionId);
+    // Dispatch reads the saved request, which keeps naming both.
+    expect(saved.request).toMatchObject({
+      projectId: owner,
+      projectPath: worktree,
+      worktreePath: worktree,
+    });
+    // Another folder alone, as `/clear` on a moved session starts in, says
+    // where the transcript lies and nothing more.
+    const elsewhere = admit(`elsewhere-${provider}`, { provider });
+    expect(place(elsewhere.sessionId)).toEqual({
+      native: toUrlProjectId(worktree),
+      owner,
+      transcript: toUrlProjectId(worktree),
+      worktree: undefined,
+    });
+    expect(elsewhere.request).not.toHaveProperty("worktreePath");
+  }
+  expect(() =>
+    admit("other-worktree", { worktreePath: "/fixture/another" }),
+  ).toThrow("Invalid saved creation worktree");
+
+  const plain = { native: owner, owner, transcript: undefined };
+  expect(
+    place(admit("own-folder", { projectPath: "/fixture/project" }).sessionId),
+  ).toEqual({ ...plain, worktree: undefined });
+  // A sandbox records its own folder, and a copy follows its source.
+  expect(
+    place(
+      admit("sandboxed-overlay", {
+        launch: { schemaVersion: 1, sandboxLevel: "project-write" },
+      }).sessionId,
+    ),
+  ).toEqual({ ...plain, worktree: undefined });
+  const elsewhere = toUrlProjectId("/fixture/source");
+  const native = nativeSessionRef(
+    "claude",
+    "/native/project",
+    parseNativeSessionId("copied_native"),
+  );
+  expect(
+    place(
+      admit("copied-overlay", {
+        intent: "copy",
+        copy: {
+          kind: "fork",
+          sourceSessionId: "source-session",
+          source: {
+            native,
+            filePath: "/native/project/copied_native.jsonl",
+            projectId: elsewhere,
+          },
+        },
+      }).sessionId,
+    ),
+  ).toEqual({
+    native: elsewhere,
+    owner,
+    transcript: elsewhere,
+    worktree: undefined,
+  });
 });

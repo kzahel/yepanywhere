@@ -65,6 +65,7 @@ export function createStoredSessionFiles(
         requestProjectId: toUrlProjectId(projectPath),
         preferredProvider: provider,
         metadata: options.sessionMetadataService?.getMetadata(sessionId),
+        folderOptional: true,
         scanner,
         providerDeps: sessionProviderResolutionDeps(),
       });
@@ -117,7 +118,11 @@ export function createStoredSessionFiles(
       const native = identity.native;
       if (!native || !FOCUSED_NATIVE_FAMILIES.includes(native.family))
         return null;
-      const project = await scanner.getOrCreateProject(identity.projectId);
+      const project = await scanner.getOrCreateProject(
+        identity.projectId,
+        undefined,
+        { savedSession: true },
+      );
       if (!project || signal.aborted) return null;
       const reader = readerFactory(
         { ...project, provider: identity.provider },

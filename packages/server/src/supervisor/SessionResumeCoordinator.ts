@@ -609,12 +609,19 @@ export class SessionResumeCoordinator {
         requested.compact.forceYaOrchestratedCompaction,
     });
 
+    // The host move keeps the worker's own folder, which is what the preflight
+    // checks; the caller names the project the session is filed under.
     const moved = await this.host.hostTransition.migrate(
-      { process, projectPath, message, requested: modelSettings },
+      {
+        process,
+        projectPath: process.projectPath,
+        message,
+        requested: modelSettings,
+      },
       (mode, settings) =>
         this.resumeOrDeliver(
           sessionId,
-          projectPath,
+          process.projectPath,
           message,
           mode,
           settings,

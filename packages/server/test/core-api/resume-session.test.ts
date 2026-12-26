@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -49,6 +49,7 @@ import {
 } from "../../src/supervisor/Supervisor.js";
 import { AutomatedLaunchGuard } from "../../src/supervisor/automated-launch-guard.js";
 import { ProviderStartupUnavailable } from "../../src/supervisor/provider-launch-admission.js";
+import { sessionLaunchPlace } from "../../src/supervisor/session-launch-folder.js";
 import { encodeProjectId } from "../../src/supervisor/types.js";
 import { getProjectAttachmentUploadDir } from "../../src/uploads/manager.js";
 import { createControllableIterator } from "../process.test-support.js";
@@ -59,6 +60,7 @@ import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
   seedLegacyExecutor,
+  seedSavedMetadata,
 } from "../utils/session-metadata-database.js";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -442,6 +444,101 @@ it.each(["claude", "codex", "antigravity"] as const)(
     expect(
       (await f.submit("rejected-while-running", { prompt: "Resume again" })).id,
     ).not.toBe(accepted.id);
+  },
+);
+
+it.each([
+  ["claude", "filed"],
+  ["codex", "filed"],
+  ["antigravity", "started"],
+  ["grok", "started"],
+  ["pi", "started"],
+  ["claude", "worktree"],
+  ["antigravity", "worktree"],
+] as const)(
+  "clears a moved %s session into its %s folder, keeping only a worktree",
+  async (provider, expected) => {
+    const f = await setup({ provider });
+    const startedIn = join(dirname(f.projectPath), "started-here");
+    await mkdir(startedIn);
+    await seedSavedMetadata(f.metadata, sessionId, {
+      workingProjectId: f.projectId,
+      transcriptProjectId: encodeProjectId(startedIn),
+      ...(expected === "worktree" ? { worktreePath: startedIn } : {}),
+    });
+    const { sessionId: cleared } = await taskDelivery(
+      f.supervisor,
+      f.metadata,
+      async () => {},
+    )({
+      sessionId,
+      projectId: f.projectId,
+      projectPath: f.projectPath,
+      settings: { providerName: provider },
+      message: { text: "/clear\nNext task" },
+      task: {
+        body: "Next task",
+        action: "clear",
+        turn: 0,
+        above: { tokens: 0 },
+      },
+      authorize: () => {},
+      allowClear: true,
+    });
+    const folder = expected === "filed" ? f.projectPath : startedIn;
+    expect(f.startSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cwd: folder }),
+    );
+    expect(cleared).not.toBe(sessionId);
+    expect(f.metadata.getMetadata(cleared)).toMatchObject({
+      workingProjectId: f.projectId,
+    });
+    expect(f.metadata.getMetadata(cleared)?.worktreePath).toBe(
+      expected === "worktree" ? startedIn : undefined,
+    );
+    // Its next resume finds the folder its conversation belongs to.
+    expect(sessionLaunchPlace(f.metadata, cleared, f.projectPath)).toEqual({
+      folder,
+      projectId: f.projectId,
+    });
+  },
+);
+
+it.each(["claude", "codex", "antigravity", "grok", "pi"] as const)(
+  "resumes a %s worktree session there, and refuses once it is gone",
+  async (provider) => {
+    const f = await setup({ provider });
+    const worktreePath = join(dirname(f.projectPath), "project-feature");
+    await mkdir(worktreePath);
+    await seedSavedMetadata(f.metadata, sessionId, {
+      worktreePath,
+      workingProjectId: f.projectId,
+      transcriptProjectId: encodeProjectId(worktreePath),
+    });
+    const accepted = await f.submit("worktree-resume");
+    await f.commands.idle();
+    expect(await f.receipt(accepted.id)).toMatchObject({
+      state: "accepted",
+      projectId: f.projectId,
+    });
+    expect(f.startSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cwd: worktreePath }),
+    );
+    expect(f.supervisor.getProcessForSession(sessionId)).toMatchObject({
+      projectId: f.projectId,
+      projectPath: worktreePath,
+    });
+    await f.supervisor.abortSessionWithVerification(sessionId);
+
+    await rm(worktreePath, { recursive: true });
+    const refused = await f.submit("worktree-removed");
+    await f.commands.idle();
+    const { state, failure } = await f.receipt(refused.id);
+    expect(state).toBe("failed");
+    expect(failure?.code).toBe("admission_rejected");
+    expect(failure?.message).toContain("project-folder-missing");
+    expect(failure?.message).toContain(worktreePath);
+    expect(f.startSession).toHaveBeenCalledOnce();
   },
 );
 

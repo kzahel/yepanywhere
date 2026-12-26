@@ -123,6 +123,7 @@ async function findCloneSource(
     identityLookup,
     preferredProvider,
     metadata,
+    folderOptional: true,
     scanner: deps.scanner,
     providerDeps: providerResolutionDeps(deps),
   });

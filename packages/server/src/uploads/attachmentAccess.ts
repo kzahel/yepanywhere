@@ -1,7 +1,12 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import {
+  type SessionLaunchFolderSource,
+  sessionLaunchPlace,
+} from "../supervisor/session-launch-folder.js";
 import {
   getLegacyProjectAttachmentDir,
   isSafeUploadPathSegment,
@@ -12,6 +17,24 @@ export interface AttachmentDirectory {
   directory: string;
   /** Trusted ancestor. Nothing below it may be a symlink. */
   anchor: string;
+}
+
+/**
+ * The folders a session's uploads are stored for: its project's, and the one it
+ * runs in when that is another, such as a worktree. Files queued for the
+ * session are stored for the latter.
+ */
+export function sessionAttachmentFolders(
+  saved: SessionLaunchFolderSource | undefined,
+  sessionId: string,
+  projectId: string,
+  projectPath: string,
+): string[] {
+  const launch = sessionLaunchPlace(saved, sessionId, projectPath);
+  return isSameProjectId(launch.projectId, projectId) &&
+    launch.folder !== projectPath
+    ? [projectPath, launch.folder]
+    : [projectPath];
 }
 
 /** Every directory that can hold a session's uploads, newest layout first. */
