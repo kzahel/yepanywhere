@@ -506,7 +506,7 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
       "href",
       new RegExp(`/sessions/${bossId}$`),
     );
-    await expect(page.getByText("Boss:")).toHaveCount(0);
+    await expect(page.getByText("Boss:", { exact: true })).toHaveCount(0);
     await capture(page, "member-hidden", async () => {
       if (!(await openBoss.isVisible())) await openMenu();
       await openBoss.scrollIntoViewIfNeeded();

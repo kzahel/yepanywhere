@@ -130,6 +130,7 @@ it("ends the part the session has", () => {
 });
 
 it("hides only the banner and keeps the same cross-project boss in the menu", () => {
+  const closeDrawer = vi.fn();
   state.roster = roster({
     bosses: [{ projectId: "other", sessionId: "b", title: "Lead" }],
     members: [{ projectId: "other", sessionId: "s" }],
@@ -149,7 +150,11 @@ it("hides only the banner and keeps the same cross-project boss in the menu", ()
           anchorRef={{ current: document.body }}
           aria-label="Session options"
         >
-          <ProjectBossMenuItems sessionId="s" projectId="app" />
+          <ProjectBossMenuItems
+            sessionId="s"
+            projectId="app"
+            onNavigate={closeDrawer}
+          />
         </Menu>
       </I18nProvider>
     </MemoryRouter>,
@@ -164,6 +169,8 @@ it("hides only the banner and keeps the same cross-project boss in the menu", ()
       .getByRole("menuitem", { name: "Open boss: Lead" })
       .getAttribute("href"),
   ).toBe(href);
+  pick("Open boss: Lead");
+  expect(closeDrawer).toHaveBeenCalledOnce();
   pick("Show boss banner");
   expect(state.calls).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Detach" }));

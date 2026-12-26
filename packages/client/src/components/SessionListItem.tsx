@@ -424,6 +424,7 @@ function SessionRowMenu({
   actions,
   sidebarCategoryNames,
   offersBoss,
+  onNavigate,
   ...menuProps
 }: Pick<
   SessionListItemProps,
@@ -436,6 +437,7 @@ function SessionRowMenu({
   | "provider"
   | "sidebarCategory"
   | "sidebarCategoryNames"
+  | "onNavigate"
   | "onEditLabels"
 > &
   Pick<
@@ -470,6 +472,7 @@ function SessionRowMenu({
         offersBoss
           ? () => (
               <ProjectBossMenuItems
+                onNavigate={onNavigate}
                 sessionId={sessionId}
                 projectId={projectId}
               />
@@ -1027,6 +1030,7 @@ function SessionListItemRow({
   const inTurnShown = showActivityIndicator && activity === "in-turn";
   const sessionMenuNode = menuAvailable ? (
     <SessionRowMenu
+      onNavigate={onNavigate}
       controlRef={menuControlRef}
       sessionId={sessionId}
       nativeSessionId={nativeSessionId}

@@ -32,10 +32,13 @@ const BOSS_ICON = (
  * A session menu's boss entries, which follow the part this session has
  * (topics/project-boss.md). Nothing where bosses are unavailable.
  */
-export function ProjectBossMenuItems(props: {
+interface BossMenuProps {
   sessionId: string;
   projectId: string;
-}) {
+  onNavigate?: () => void;
+}
+
+export function ProjectBossMenuItems(props: BossMenuProps) {
   const roster = useProjectBosses();
   return roster.enabled ? <BossItems {...props} roster={roster} /> : null;
 }
@@ -44,9 +47,8 @@ function BossItems({
   sessionId,
   projectId,
   roster,
-}: {
-  sessionId: string;
-  projectId: string;
+  onNavigate,
+}: BossMenuProps & {
   roster: ProjectBossRoster;
 }) {
   const { t } = useI18n();
@@ -69,7 +71,7 @@ function BossItems({
       <>
         {isHidden && (
           <>
-            <OpenBossLink boss={boss} />
+            <OpenBossLink boss={boss} onNavigate={onNavigate} />
             {item("show", t("projectBossShowBanner"), () => setHidden(false))}
           </>
         )}
@@ -130,7 +132,13 @@ function BossItems({
   );
 }
 
-function OpenBossLink({ boss }: { boss: ProjectBossEntry }) {
+function OpenBossLink({
+  boss,
+  onNavigate,
+}: {
+  boss: ProjectBossEntry;
+  onNavigate?: () => void;
+}) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const href = bossHref(useRemoteBasePath(), boss);
@@ -141,6 +149,7 @@ function OpenBossLink({ boss }: { boss: ProjectBossEntry }) {
       onNavigate={(event) => {
         event.preventDefault();
         void navigate(href);
+        onNavigate?.();
       }}
     >
       {t("projectBossOpen", { title: boss.title || t("projectBossUntitled") })}
