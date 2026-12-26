@@ -5,6 +5,7 @@ import {
   computeSpeechDelta,
   createSpeechInsertionRange,
   getSpeechInterimDisplayTranscript,
+  getSpeechInterimPreview,
   getSpeechSelectionFinalDelayMs,
   getSpeechTranscriptInsertionParts,
   getSpeechTranscriptReplacementParts,
@@ -135,6 +136,118 @@ describe("appendSpeechTranscript", () => {
 });
 
 describe("speech transcript text edits", () => {
+  it.each([
+    ["First line\n", "First line\ndictated words"],
+    ["First line\n\n", "First line\n\ndictated words"],
+    ["First line\n  ", "First line\n  dictated words"],
+  ])("keeps the line break and indentation after %j", (draft, expected) => {
+    expect(
+      insertSpeechTranscriptAt(draft, "dictated words", draft.length),
+    ).toEqual({ text: expected, cursor: expected.length });
+  });
+
+  it.each([
+    ["First\nSecond", 5, "First dictated\nSecond", 14],
+    ["First\n\nSecond", 6, "First\ndictated\nSecond", 14],
+  ])(
+    "keeps the line break after the caret in %j",
+    (draft, index, text, cursor) => {
+      expect(insertSpeechTranscriptAt(draft, "dictated", index)).toEqual({
+        text,
+        cursor,
+      });
+    },
+  );
+
+  it.each([
+    ["First ", ", world", "", "First, world"],
+    ["First\n", ", world", "", "First\n, world"],
+    ["First ", ".", "", "First."],
+    ["First\n\t", ".", "", "First\n\t."],
+    ["First", "words", " .", "First words."],
+    ["First", "words", "\n.", "First words\n."],
+  ])(
+    "keeps punctuation spacing at the insertion point in %j + %j + %j",
+    (before, transcript, after, expected) => {
+      expect(
+        insertSpeechTranscriptAt(before + after, transcript, before.length)
+          .text,
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    ["First\nthis\nLast", 6, 10, "spoken", "First\nspoken\nLast"],
+    ["First\nthis\nLast", 6, 10, ".", "First\n.\nLast"],
+    ["replace this text", 8, 12, "spoken", "replace spoken text"],
+    ["replace this.", 8, 13, ".", "replace."],
+  ])(
+    "keeps preview and final replacement in sync for %j at %i..%i with %j",
+    (draft, start, end, transcript, text) => {
+      const range = createSpeechInsertionRange(start, end);
+      const { interimInsertion } = getSpeechInterimPreview(
+        draft,
+        transcript,
+        range,
+      );
+      const final = replaceSpeechTranscriptInRange(draft, transcript, range, 0);
+
+      const { before, separatorBefore, separatorAfter, after } =
+        interimInsertion;
+      const throughTranscript =
+        before + separatorBefore + interimInsertion.transcript;
+      expect(throughTranscript + separatorAfter + after).toBe(text);
+      expect(interimInsertion.text).toBe(text);
+      expect(interimInsertion.cursor).toBe(throughTranscript.length);
+      expect(final).toMatchObject(interimInsertion);
+      expect(final.range.chunks).toEqual([
+        { start: before.length, end: throughTranscript.length },
+      ]);
+      expect(getSpeechVisibleDraftText(draft, transcript, range)).toBe(text);
+    },
+  );
+
+  it("revises and cancels a chunk on a blank line without taking the newlines", () => {
+    const draft = "First\n\nSecond";
+    const range = createSpeechInsertionRange(6, 6);
+    const { interimInsertion } = getSpeechInterimPreview(
+      draft,
+      "draft words",
+      range,
+    );
+    const first = replaceSpeechTranscriptInRange(
+      draft,
+      "draft words",
+      range,
+      0,
+    );
+
+    expect(interimInsertion).toEqual({
+      before: "First\n",
+      separatorBefore: "",
+      transcript: "draft words",
+      separatorAfter: "",
+      after: "\nSecond",
+      text: "First\ndraft words\nSecond",
+      cursor: "First\ndraft words".length,
+    });
+    expect(first).toMatchObject(interimInsertion);
+
+    const revised = replaceSpeechTranscriptInRange(
+      first.text,
+      "revised words",
+      first.range,
+      "draft words".length,
+    );
+    expect(revised.text).toBe("First\nrevised words\nSecond");
+    expect(
+      removeLatestSpeechChunkFromRange(revised.text, revised.range),
+    ).toMatchObject({
+      text: draft,
+      cursor: 6,
+    });
+  });
+
   it("inserts transcript at a selected replacement point", () => {
     expect(insertSpeechTranscriptAt("Fix this please", "exactly", 4)).toEqual({
       text: "Fix exactly this please",

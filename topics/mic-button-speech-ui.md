@@ -103,6 +103,12 @@ When a provisional selected replacement target exists, the preview mirror
 renders as if the selected text were replaced so following text wraps at the
 same positions it will use once a final chunk commits.
 
+The preview and committed text preserve line breaks outside the selection,
+including blank lines and any spaces or tabs in the same whitespace run.
+Within a line, dictation uses one space between adjacent words at each
+insertion boundary and closes up spaces before punctuation such as commas
+and periods. Punctuation dictated on a new line stays on that line.
+
 If the user makes a non-empty selection after the mic transaction is already
 active, YA treats that selection as a provisional replacement target for the
 next non-command final speech chunk. The replacement is not committed

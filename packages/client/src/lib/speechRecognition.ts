@@ -64,7 +64,8 @@ export function computeSpeechDelta(
   return latestFinal;
 }
 
-const NO_SPACE_BEFORE_TRANSCRIPT = /^[,.;:!?%)]/;
+const NO_SPACE_BEFORE_TRANSCRIPT = /^[\s,.;:!?%)]/;
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
 const INITIAL_TITLE_CASE_WORD = /^(\s*[(["'`]*)([A-Z])(?=[a-z])/;
 const INITIAL_TITLE_CASE_TOKEN = /^(\s*[(["'`]*)([A-Z][a-z]+)(?=$|[^A-Za-z])/;
 const LOWERCASE_CONTEXT_WORD = /^[^A-Za-z]*[a-z]/;
@@ -152,8 +153,8 @@ export function getSpeechTranscriptSeparator(
   base: string,
   transcript: string,
 ): "" | " " {
-  if (!base.trimEnd() || !transcript.trim()) return "";
-  return NO_SPACE_BEFORE_TRANSCRIPT.test(transcript.trim()) ? "" : " ";
+  if (!base || !transcript || /\s/.test(base.slice(-1))) return "";
+  return NO_SPACE_BEFORE_TRANSCRIPT.test(transcript) ? "" : " ";
 }
 
 export interface SpeechTranscriptInsertion {
@@ -214,20 +215,30 @@ export function getSpeechTranscriptInsertionParts(
 ): SpeechTranscriptInsertionParts {
   const trimmedTranscript = transcript.trim();
   const clampedIndex = Math.max(0, Math.min(index, base.length));
-  const before = base.slice(0, clampedIndex).trimEnd();
-  const after = base.slice(clampedIndex).trimStart();
+  const draftBefore = base.slice(0, clampedIndex);
+  const draftAfter = base.slice(clampedIndex);
   if (!trimmedTranscript) {
     return {
-      before,
+      before: draftBefore,
       separatorBefore: "",
       transcript: "",
       separatorAfter: "",
-      after,
+      after: draftAfter,
       text: base,
       cursor: clampedIndex,
     };
   }
 
+  const trimmedBefore = draftBefore.trimEnd();
+  const trimmedAfter = draftAfter.trimStart();
+  const before = LINE_BREAK.test(draftBefore.slice(trimmedBefore.length))
+    ? draftBefore
+    : trimmedBefore;
+  const after = LINE_BREAK.test(
+    draftAfter.slice(0, draftAfter.length - trimmedAfter.length),
+  )
+    ? draftAfter
+    : trimmedAfter;
   const separatorBefore = getSpeechTranscriptSeparator(
     before,
     trimmedTranscript,
@@ -640,7 +651,7 @@ export function replaceSpeechTranscriptInRange(
       ),
     )
     .filter((chunk): chunk is SpeechOwnedChunk => chunk !== null);
-  if (insertedLength > 0) {
+  if (insertion.cursor > insertionStart) {
     nextChunks.push({
       start: insertionStart,
       end: insertion.cursor,
