@@ -758,6 +758,7 @@ export function parseArgs(argv) {
     "router-policy",
     "boot-text",
     "boot-file",
+    "idle-timeout",
     "prompt",
     "idempotency-key",
     "wait-timeout",
@@ -775,6 +776,7 @@ export function parseArgs(argv) {
     "acli-quiet",
     "help",
     "boot-none",
+    "stop-on-idle",
     "detach",
     "compact",
     "new-task",
@@ -803,7 +805,16 @@ export function parseArgs(argv) {
     const eq = arg.indexOf("=");
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
     const inlineVal = eq === -1 ? null : arg.slice(eq + 1);
-    if (["new-task", "above", "on-exceed"].includes(key) && key in flags) {
+    if (
+      [
+        "new-task",
+        "above",
+        "on-exceed",
+        "idle-timeout",
+        "stop-on-idle",
+      ].includes(key) &&
+      key in flags
+    ) {
       throw new CliError("invalid_argument", `Duplicate --${key}`, EXIT_USAGE);
     }
 
@@ -890,6 +901,9 @@ Commands:
         --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>,
         --routing <direct>, --service-tier <id>, --api-client <name>,
         --title <title> (not needed for antigravity, which titles its own),
+        --stop-on-idle | --idle-timeout <seconds> (0 stops when safely idle).
+        Default: server idle limit capped at prompt cache expiry + 60s.
+        Stopping releases the process. Session history remains resumable.
         --boot-none | --boot-text <str> | --boot-file <abs-path>,
         --idempotency-key <key>, --detach, --wait-timeout <s> (default: 1800),
         --no-block-exit.
@@ -945,6 +959,25 @@ Exit codes:
 acli: 1
 `;
 
+function launchIdleTimeout(flags, cmd) {
+  const timeout = flags["idle-timeout"];
+  if (timeout === undefined && !flags["stop-on-idle"]) return;
+  if (
+    cmd !== "new" ||
+    (timeout !== undefined &&
+      (flags["stop-on-idle"] ||
+        !/^\d+(?:\.\d+)?$/.test(timeout) ||
+        Number(timeout) > Number.MAX_SAFE_INTEGER / 1000))
+  ) {
+    throw new CliError(
+      "invalid_argument",
+      "Use ya-v0 new with either --stop-on-idle or --idle-timeout <nonnegative seconds>",
+      EXIT_USAGE,
+    );
+  }
+  return flags["stop-on-idle"] ? 0 : Number(timeout);
+}
+
 export async function runCli(argv, env = process.env) {
   const { flags, positionals } = parseArgs(argv);
   const cmd = positionals[0];
@@ -954,6 +987,7 @@ export async function runCli(argv, env = process.env) {
   }
 
   const taskHeader = newTaskHeader(flags, positionals);
+  const idleTimeoutSeconds = launchIdleTimeout(flags, cmd);
   const format = flags.format || (process.stdout.isTTY ? "pretty" : "json");
   if (!flags.acliQuiet && !env.ACLI_QUIET) {
     process.stderr.write("# acli: 1\n");
@@ -1122,6 +1156,7 @@ export async function runCli(argv, env = process.env) {
 
       const body = {
         projectId,
+        idleTimeoutSeconds,
         ...(flags.provider ? { provider: flags.provider } : {}),
         prompt,
         ...(flags.model ? { model: flags.model } : {}),

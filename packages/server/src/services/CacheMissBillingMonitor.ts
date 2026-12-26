@@ -293,6 +293,16 @@ export class CacheMissBillingMonitor {
     this.processStates.delete(processId);
   }
 
+  /** Providers without usage telemetry still have a finite shelf from settlement. */
+  idleCacheDeadline(process: Process, idleSinceMs: number): number | undefined {
+    const minutes = retentionMinutes(process.provider, process.resolvedModel);
+    if (!minutes) return;
+    return (
+      (this.promptCacheExpiresAt(process) ?? idleSinceMs + minutes * 60_000) +
+      60_000
+    );
+  }
+
   /** No idle timestamps, UI activity or subagent output can extend this shelf. */
   promptCacheExpiresAt(process: Process): number | undefined {
     const state = this.processStates.get(process.id);

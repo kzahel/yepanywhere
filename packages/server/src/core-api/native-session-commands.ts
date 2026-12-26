@@ -457,6 +457,7 @@ export function nativeSessionCommandOwner(
             creation: {
               requestId: receipt.id,
               nativeReceiptId: receipt.id,
+              idleTimeoutSeconds: request.idleTimeoutSeconds,
               ...(attachments
                 ? { attachments: { files: attachments, authorize } }
                 : {}),

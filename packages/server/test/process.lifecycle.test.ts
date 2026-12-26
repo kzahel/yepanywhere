@@ -51,6 +51,77 @@ describe("Process", () => {
   });
 
   describe("idle lifecycle", () => {
+    it.each([
+      ["cache", 500, 50],
+      ["cache", 20, 20],
+      [0.08, 10, 80],
+      [0, -1, 0],
+    ] as const)(
+      "uses %s with a server grace of %i ms",
+      async (policy, server, expected) => {
+        vi.useFakeTimers();
+        try {
+          const controller = createControllableIterator();
+          const abortFn = vi.fn(() => controller.finish());
+          const process = new Process(controller.iterator, {
+            queue: new MessageQueue(),
+            projectPath: "/test",
+            projectId: "proj-1" as UrlProjectId,
+            sessionId: "sess-1",
+            provider: "claude",
+            initialState: "idle",
+            idleTimeoutMs: 1000,
+            abortFn,
+          });
+          process.configureIdleReap(policy, (since) => since + 50);
+          process.updateIdleTimeoutMs(server);
+          if (expected > 0) await vi.advanceTimersByTimeAsync(expected - 1);
+          expect(abortFn).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(abortFn).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it.each([0, "cache"] as const)(
+      "waits for both viewer and background job with %s",
+      async (policy) => {
+        vi.useFakeTimers();
+        try {
+          const controller = createControllableIterator();
+          const abortFn = vi.fn(() => controller.finish());
+          let retained = true;
+          const process = new Process(controller.iterator, {
+            queue: new MessageQueue(),
+            projectPath: "/test",
+            projectId: "proj-1" as UrlProjectId,
+            sessionId: "sess-1",
+            provider: "claude",
+            initialState: "idle",
+            abortFn,
+            getProviderRetentionFn: () => ({
+              retained,
+              reasons: retained ? ["background-task"] : [],
+            }),
+          });
+          process.configureIdleReap(policy, (since) => since + 50);
+          const leave = process.registerViewer();
+          await vi.advanceTimersByTimeAsync(100);
+          leave();
+          await vi.advanceTimersByTimeAsync(60_001);
+          expect(abortFn).not.toHaveBeenCalled();
+          retained = false;
+          process.handleProviderRetentionChanged();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(abortFn).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
     it("reaps a verified-idle process after the configured grace", async () => {
       vi.useFakeTimers();
       try {

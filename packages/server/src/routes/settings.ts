@@ -444,6 +444,11 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
       await applyProviderSettings(deps, updates, settings);
       if (typeof updates.idleReapHours === "number" && onIdleReapHoursChanged) {
         onIdleReapHoursChanged(updates.idleReapHours);
+      } else if (
+        updates.idleReapAtCacheExpiry !== undefined &&
+        getIdleReapHours
+      ) {
+        onIdleReapHoursChanged?.(getIdleReapHours());
       }
 
       if (durabilityError) throw durabilityError;

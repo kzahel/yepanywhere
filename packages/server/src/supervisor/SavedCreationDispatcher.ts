@@ -185,6 +185,7 @@ export class SavedCreationDispatcher {
         priority: message.priority,
         recapResumeHandled: message.recapResumeHandled,
         nativeReceiptId: creation.nativeReceiptId,
+        idleTimeoutSeconds: creation.idleTimeoutSeconds,
         mode: message.mode,
         metadata: message.metadata,
       }),
@@ -623,6 +624,9 @@ export class SavedCreationDispatcher {
         request.intent !== "prepare",
         {
           identity: managedIdentity,
+          apiIdleTimeout: request.input?.nativeReceiptId
+            ? (request.input.idleTimeoutSeconds ?? "cache")
+            : undefined,
           authorize: currentAuthority,
           sessionSandbox,
           runtime: hosted

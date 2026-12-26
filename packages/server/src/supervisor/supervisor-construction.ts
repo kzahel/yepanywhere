@@ -163,6 +163,9 @@ export function createAppSupervisor(
         ? options.provider
         : resolveConfiguredProvider("claude"),
     idleTimeoutMs: options.idleTimeoutMs,
+    getIdleReapAtCacheExpiry: () =>
+      options.serverSettingsService?.getSetting("idleReapAtCacheExpiry") ===
+      true,
     defaultPermissionMode: options.defaultPermissionMode,
     eventBus: options.eventBus,
     sessionMetadataService: options.sessionMetadataService,

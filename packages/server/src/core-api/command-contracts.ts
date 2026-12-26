@@ -27,6 +27,14 @@ export const requestIdSchema = z
 export const createSessionRequest = z
   .object({
     requestId: requestIdSchema,
+    idleTimeoutSeconds: z
+      .number()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER / 1000)
+      .optional()
+      .describe(
+        "Override idle reaping for the launched process in seconds. Zero stops as soon as safely idle. Defaults to the earlier of the server timeout and prompt cache expiry plus one minute.",
+      ),
     projectId: z
       .string()
       .min(1)

@@ -25,6 +25,7 @@ export interface SessionLaunchOptions extends WorkerLaunchOptions {
     attachments?: CreationAttachmentSource;
     intent?: "prepare";
     nativeReceiptId?: string;
+    idleTimeoutSeconds?: number;
     lineage?: CreationLineage;
     onAccepted?: (saved: SavedSessionCreation) => void | Promise<void>;
     authorize: AuthorizeSessionCreation;
@@ -41,6 +42,7 @@ export interface QueueFullResponse {
 
 /** The saved identity and owner a launch must start or attach to. */
 export interface ManagedProviderLaunch {
+  apiIdleTimeout?: number | "cache";
   identity: ManagedProcessIdentity;
   authorize(): Promise<void>;
   runtime?: StartSessionOptions["creationRuntime"];

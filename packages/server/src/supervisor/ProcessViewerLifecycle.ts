@@ -47,6 +47,8 @@ export class ProcessViewerLifecycle {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private idleDeadlineMs: number | null = null;
   private idleTimeoutMs: number;
+  private timeoutOverrideMs?: number;
+  private cacheDeadline?: (idleSinceMs: number) => number | undefined;
   private unviewedSince: Date | null;
   private detachingForServerReload = false;
   private providerTeardownUnverified = false;
@@ -135,7 +137,18 @@ export class ProcessViewerLifecycle {
     }
   }
 
+  configureIdleReap(
+    overrideMs: number | undefined,
+    deadline: (since: number) => number | undefined,
+  ): void {
+    this.timeoutOverrideMs = overrideMs;
+    this.cacheDeadline = overrideMs === undefined ? deadline : undefined;
+    if (overrideMs !== undefined) this.idleTimeoutMs = overrideMs;
+    if (this.state.type === "idle") this.rescheduleCurrentIdlePeriod();
+  }
+
   updateIdleTimeoutMs(idleTimeoutMs: number): void {
+    if (this.timeoutOverrideMs !== undefined) return;
     this.idleTimeoutMs = idleTimeoutMs;
     if (this.state.type === "idle") {
       this.rescheduleCurrentIdlePeriod();
@@ -188,10 +201,15 @@ export class ProcessViewerLifecycle {
     }
   }
 
-  private restartIdleGrace(delayMs = this.idleTimeoutMs): void {
+  private restartIdleGrace(delayMs = this.idleTimeoutMs, retry = false): void {
     this.clearIdleDeadline();
     if (!this.shouldScheduleIdleReapCheck()) return;
     this.idleDeadlineMs = Date.now() + Math.max(0, delayMs);
+    if (!retry && this.state.type === "idle") {
+      const cap = this.cacheDeadline?.(this.state.since.getTime());
+      if (cap !== undefined)
+        this.idleDeadlineMs = Math.min(this.idleDeadlineMs, cap);
+    }
     this.armIdleTimer();
   }
 
@@ -240,7 +258,8 @@ export class ProcessViewerLifecycle {
           },
           `Idle cleanup deferred: ${this.options.getSessionId()} is not currently eligible`,
         );
-        this.restartIdleGrace(IDLE_REAP_ELIGIBILITY_RECHECK_MS);
+        // An expired cache cap must not turn a retention lock into a busy loop.
+        this.restartIdleGrace(IDLE_REAP_ELIGIBILITY_RECHECK_MS, true);
         return;
       }
 

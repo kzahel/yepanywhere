@@ -121,6 +121,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   codexUpdatePolicy: "notify",
   codexReloadSafeSessions: false,
   mcpAppViews: false,
+  idleReapAtCacheExpiry: false,
   claudeSteerBackgroundBash: DEFAULT_CLAUDE_STEER_BACKGROUND_BASH,
   clientDefaults: DEFAULT_CLIENT_DEFAULTS,
   cacheMissBilling: DEFAULT_CACHE_MISS_BILLING_SETTINGS,
@@ -300,6 +301,7 @@ function normalizeLoadedSettings(
   normalized.idleReapHours = isIdleReapHours(settings.idleReapHours)
     ? normalizeIdleReapHours(settings.idleReapHours)
     : undefined;
+  normalized.idleReapAtCacheExpiry = settings.idleReapAtCacheExpiry === true;
   normalized.hostAwakeMode = isHostAwakeMode(settings.hostAwakeMode)
     ? settings.hostAwakeMode
     : DEFAULT_SERVER_SETTINGS.hostAwakeMode;

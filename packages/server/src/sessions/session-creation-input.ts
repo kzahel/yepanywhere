@@ -11,6 +11,7 @@ export interface CreationInputSnapshot {
   automaticSource?: "project-queue";
   /** Server receipt identity only, never taken from composer metadata. */
   nativeReceiptId?: string;
+  idleTimeoutSeconds?: number;
   tempId?: string;
   documents?: string[];
   tempIds?: string[];
@@ -71,6 +72,18 @@ export function snapshotCreationInput(
   if (input?.schemaVersion !== 1)
     throw new Error("Invalid saved input version");
   const result: CreationInputSnapshot = { schemaVersion: 1 };
+  put(
+    result,
+    "idleTimeoutSeconds",
+    checked(
+      input.idleTimeoutSeconds,
+      (seconds) =>
+        Number.isFinite(seconds) &&
+        seconds >= 0 &&
+        seconds <= Number.MAX_SAFE_INTEGER / 1000,
+      "Invalid saved idle timeout",
+    ),
+  );
   put(result, "tempId", text(input.tempId, 256 * 1024));
   for (const field of ["documents", "tempIds"] as const) {
     const values = checked(

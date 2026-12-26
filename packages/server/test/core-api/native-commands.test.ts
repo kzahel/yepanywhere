@@ -207,6 +207,7 @@ it.each(["superuser", "peer"] as const)(
       };
       const request = createSessionRequest.parse({
         requestId: "native-review-1",
+        idleTimeoutSeconds: 42,
         projectId: project.id,
         provider: "codex",
         model: "fixture-model",
@@ -243,7 +244,9 @@ it.each(["superuser", "peer"] as const)(
       ).toMatchObject({
         sessionId: publicId,
         initialInputId: receipt.id,
-        request: { input: { nativeReceiptId: receipt.id } },
+        request: {
+          input: { nativeReceiptId: receipt.id, idleTimeoutSeconds: 42 },
+        },
         attempt: { delivery: "consumed" },
       });
       expect(store.get(receipt.id)).toMatchObject({

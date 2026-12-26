@@ -520,6 +520,28 @@ describe("Settings Routes", () => {
       expect((await response.json()).settings.idleReapHours).toBe(7.5);
     });
 
+    it("validates the cache cap and reschedules existing timers at the current hours limit", async () => {
+      const onIdleReapHoursChanged = vi.fn();
+      const routes = createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+        getIdleReapHours: () => 12,
+        onIdleReapHoursChanged,
+      });
+      const put = (idleReapAtCacheExpiry: unknown) =>
+        routes.request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idleReapAtCacheExpiry }),
+        });
+      expect((await put("false")).status).toBe(400);
+      expect(onIdleReapHoursChanged).not.toHaveBeenCalled();
+      expect((await put(true)).status).toBe(200);
+      expect(onIdleReapHoursChanged).toHaveBeenCalledWith(12);
+      expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
+        idleReapAtCacheExpiry: true,
+      });
+    });
+
     it("persists fractional idle-reap hours and applies them live", async () => {
       const onIdleReapHoursChanged = vi.fn();
       const routes = createSettingsRoutes({

@@ -62,6 +62,7 @@ export interface SupervisorOptions extends InstructionLaunchDeps {
   /** Agent provider interface; null disables registry-backed provider discovery. */
   provider?: AgentProvider | null;
   idleTimeoutMs?: number;
+  getIdleReapAtCacheExpiry?: () => boolean;
   /** Names a process's project; defaults to the path's name. */
   projectDisplayName?: ProjectDisplayNameResolver;
   /** Default permission mode for new sessions */

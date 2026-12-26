@@ -376,7 +376,12 @@ export class Process {
       getLiveDeltaSubscriberCount: () => this.liveDeltaSubscriberCount,
       getRuntimeUnviewedSince: options.getRuntimeUnviewedSinceFn,
       setRuntimeViewerPresence: options.setRuntimeViewerPresenceFn,
-      isPreparingInput: () => isPreparingInput(this),
+      isPreparingInput: () =>
+        isPreparingInput(this) ||
+        this.queueDepth > 0 ||
+        this.getPendingInputRequest() !== null ||
+        this.hasPendingYaCommand() ||
+        this.deferred.hasVolatileMessages(),
       onIdleReap: () => this.teardown.reapIdle(),
     };
     this.viewerLifecycle = new ProcessViewerLifecycle(viewerLifecycleOptions);
@@ -1493,6 +1498,16 @@ export class Process {
     views: Parameters<AgentSessionPublisher["publishViews"]>[0],
   ): void {
     this.agentPublisher.publishViews(views);
+  }
+
+  configureIdleReap(
+    apiTimeout: number | "cache" | undefined,
+    deadline: (since: number) => number | undefined,
+  ): void {
+    this.viewerLifecycle.configureIdleReap(
+      typeof apiTimeout === "number" ? apiTimeout * 1000 : undefined,
+      deadline,
+    );
   }
 
   updateIdleTimeoutMs(idleTimeoutMs: number): void {

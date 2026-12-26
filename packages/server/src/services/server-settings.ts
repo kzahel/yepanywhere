@@ -258,6 +258,7 @@ export interface ServerSettings {
   mcpAppViews: boolean;
   /** Best-effort idle provider reap grace in hours; negative disables it. */
   idleReapHours?: number;
+  idleReapAtCacheExpiry?: boolean;
   /**
    * Max seconds between consecutive compose times for queued-while-busy turns
    * to join into one `--------`-joined provider turn at a delivery boundary.

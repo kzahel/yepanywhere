@@ -291,6 +291,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
         "--api-client",
         "neon-subagent",
         "--boot-none",
+        "--stop-on-idle",
         "--wait-timeout",
         "10",
       ],
@@ -304,6 +305,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
     );
     assert.equal(res.status, EXIT_SUCCESS, res.stderr);
     assert.equal(capturedCreate.body.projectId, "proj-1");
+    assert.equal(capturedCreate.body.idleTimeoutSeconds, 0);
     assert.equal(capturedCreate.body.model, "gpt-6.2-astra");
     assert.equal(capturedCreate.body.apiClient, "neon-subagent");
     assert.deepEqual(capturedCreate.body.bootInstructions, { text: "" });
@@ -515,8 +517,12 @@ test("send resumes a session that is not running, unless the caller's key names 
   }
 });
 
-test("invalid new-task options fail before connecting", async () => {
+test("invalid idle and new-task options fail before connecting", async () => {
   for (const args of [
+    ["new", "--idle-timeout=-1"],
+    ["new", "--idle-timeout=NaN"],
+    ["new", "--idle-timeout=30", "--stop-on-idle"],
+    ["send", "s1", "--stop-on-idle"],
     ["new", "--new-task"],
     ["send", "s1", "--above", "150k"],
     ["send", "s1", "--on-exceed=compact"],
@@ -656,7 +662,18 @@ test("scope names a session's conversation file, and new can leave the provider 
       /\nconversation: \/data\/conversations\/s\.md \(1200 bytes\)\n\[first user message \S+\] Fix the login \[…\]\n/,
     );
     const created = await runCliProc(
-      ["--url", url, "new", "--project", "p", "--model", "opus", "--detach"],
+      [
+        "--url",
+        url,
+        "new",
+        "--project",
+        "p",
+        "--model",
+        "opus",
+        "--idle-timeout",
+        "12.5",
+        "--detach",
+      ],
       { input: "Look at X" },
     );
     assert.equal(created.status, EXIT_SUCCESS, created.stderr);
@@ -665,7 +682,12 @@ test("scope names a session's conversation file, and new can leave the provider 
       ["GET /v0/servers/self/sessions/s/scope", null],
       [
         "POST /v0/servers/self/sessions",
-        { projectId: "p", prompt: "Look at X", model: "opus" },
+        {
+          projectId: "p",
+          prompt: "Look at X",
+          model: "opus",
+          idleTimeoutSeconds: 12.5,
+        },
       ],
     ]);
   } finally {

@@ -3508,6 +3508,8 @@
   "providersIdleReapHoursAria": "Hours before an eligible idle provider process may be reaped",
   "providersIdleReapNever": "Never",
   "providersIdleReapNeverHint": "-1 disables this cleanup. It never ends a running turn or a provider process waiting for user or provider input.",
+  "providersIdleReapCacheLabel": "Limit idle time to prompt cache life",
+  "providersIdleReapCacheDescription": "Stop unviewed idle processes one minute after estimated cache expiry or at the hours limit, whichever comes first. Choosing “Never” disables both limits. API launches use this cap by default.",
   "providersLongContextEffortWarningTitle": "Warn before effort changes on long contexts",
   "providersLongContextEffortWarningDescription": "For each checked provider, changing effort mid-session on a session whose last request was at least this many tokens asks first, because the change re-reads the cached context. The dialog offers a fork at the new effort instead. Claude Opus 5.5 and 5.6, Claude Sonnet 5.6 and Codex GPT-6 or newer keep the cache and never ask; older Codex models (GPT-5 and earlier, Daybreak) do. Default on for Claude and Codex at 5,000 tokens.",
   "providersLongContextEffortWarningThresholdAria": "Long-context threshold in tokens",

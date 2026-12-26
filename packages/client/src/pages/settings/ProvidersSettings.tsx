@@ -1072,6 +1072,7 @@ export function ProvidersSettings() {
         </SettingsItem>
         <SettingsItem
           id="providers-idle-reap-hours"
+          shared
           label={t("providersIdleReapHoursLabel")}
           description={t("providersIdleReapHoursDescription")}
           className={rowsStyles.itemWideControl}
@@ -1116,6 +1117,22 @@ export function ProvidersSettings() {
             <p className={rowsStyles.hint}>{t("providersIdleReapNeverHint")}</p>
           </div>
         </SettingsItem>
+        {settings?.idleReapAtCacheExpiry !== undefined && (
+          <SettingsItem
+            shared
+            id="providers-idle-reap-cache"
+            label={t("providersIdleReapCacheLabel")}
+            description={t("providersIdleReapCacheDescription")}
+          >
+            <Switch
+              aria-label={t("providersIdleReapCacheLabel")}
+              checked={settings.idleReapAtCacheExpiry}
+              onCheckedChange={(checked) =>
+                void updateSetting("idleReapAtCacheExpiry", checked)
+              }
+            />
+          </SettingsItem>
+        )}
         {settings?.instructionRestoration !== undefined && (
           <InstructionRestorationControl
             value={settings.instructionRestoration}

@@ -123,6 +123,7 @@ export interface SupervisorLaunchHost
   observer: ProcessEventObserver;
   terminalStatuses: Pick<TerminalProviderStatuses, "get">;
   idleTimeoutMs(): number;
+  configureIdleReap(process: Process, apiTimeout?: number | "cache"): void;
   resolveProvider(modelSettings?: ModelSettings): AgentProvider | null;
   hostedSavedLaunch(
     sessionId: string,
@@ -346,6 +347,9 @@ export class ProviderSessionLauncher {
       this.host.observer.observeProcessEvents(process);
       result.activateCallbacks?.();
       await this.completeStartup(process, plan);
+      // In particular, zero must never fire in the initial idle state before
+      // the first input has been queued and ownership registered.
+      this.host.configureIdleReap(process, plan.managedLaunch?.apiIdleTimeout);
       return process;
     } catch (error) {
       await this.abandonStartup(

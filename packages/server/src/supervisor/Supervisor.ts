@@ -492,6 +492,12 @@ export class Supervisor {
       observer: this.observer,
       terminalStatuses: this.terminalStatuses,
       idleTimeoutMs: () => this.idleTimeoutMs,
+      configureIdleReap: (process, apiTimeout) =>
+        process.configureIdleReap(apiTimeout, (since) =>
+          apiTimeout === "cache" || options.getIdleReapAtCacheExpiry?.()
+            ? this.cacheMissBillingMonitor.idleCacheDeadline(process, since)
+            : undefined,
+        ),
       resolveProvider: (settings) => this.resolveProvider(settings),
       hostedSavedLaunch: (sessionId) =>
         this.creations.hostedSavedLaunch(sessionId),

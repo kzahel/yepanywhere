@@ -647,6 +647,7 @@ const SETTINGS_FIELD_READERS: readonly SettingsFieldReader[] = [
   ),
   strictBoolean("codexReloadSafeSessions"),
   strictBoolean("mcpAppViews"),
+  strictBoolean("idleReapAtCacheExpiry"),
   parsedField(
     "idleReapHours",
     (raw) => (isIdleReapHours(raw) ? normalizeIdleReapHours(raw) : null),

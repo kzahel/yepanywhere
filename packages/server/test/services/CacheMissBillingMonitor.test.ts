@@ -125,6 +125,19 @@ describe("CacheMissBillingMonitor", () => {
         ),
       );
       const expiry = start + 60 * 60_000;
+      expect(monitor.idleCacheDeadline(session, start + 50_000)).toBe(
+        expiry + 60_000,
+      );
+      expect(
+        monitor.idleCacheDeadline(
+          fakeProcess({
+            provider: "antigravity",
+            resolvedModel: "gemini-pro",
+            id: "other",
+          }),
+          start,
+        ),
+      ).toBe(start + 6 * 60_000);
       expect(monitor.promptCacheExpiresAt(session)).toBe(expiry);
       now.mockReturnValue(start + 60_000);
       monitor.observeMessage(
