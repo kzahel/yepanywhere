@@ -189,6 +189,11 @@ test("each kind of regression fails the check that names it", () => {
     "restart.herd.updates": (e) => {
       e.restart.herd.violations = ["append-pi delivered x 0 times"];
     },
+    "population.build.nativeStatsPerSession": (e) => {
+      // One sweep more than the smaller build is allowed, two are not.
+      const { build, expectedSessions } = large(e);
+      build.work = work({ nativeStats: ((2 * 18) / 7) * expectedSessions });
+    },
     "restart.herd.startCost.nativeBytes": (e) => {
       e.restart.herd.work = work({ nativeBytes: 20 * 2 * MIB });
     },

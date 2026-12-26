@@ -46,6 +46,42 @@ test("a lookup that walks its table costs the table, whatever it returns", () =>
   );
 });
 
+test("a limit hides none of the rows an answer was made from", () => {
+  for (const sql of [
+    "SELECT count(*) FROM sessions LIMIT 1",
+    "SELECT sum(updated) AS total FROM sessions LIMIT 1",
+    "SELECT avg(updated) FROM sessions LIMIT 1",
+    "SELECT max(starred) FROM sessions LIMIT 1",
+    "SELECT group_concat(id) FROM sessions LIMIT 1",
+    "SELECT id, row_number() OVER () FROM sessions LIMIT 1",
+    "SELECT provider FROM sessions GROUP BY provider LIMIT 1",
+    "SELECT DISTINCT provider FROM sessions LIMIT 1",
+    `SELECT id FROM sessions LIMIT 1 OFFSET ${ROWS - 1}`,
+    `SELECT id FROM sessions ORDER BY updated DESC LIMIT 1 OFFSET ${ROWS - 1}`,
+    `SELECT id FROM sessions LIMIT ${ROWS - 1}, 1`,
+    "SELECT * FROM (SELECT count(*) FROM sessions) LIMIT 1",
+  ])
+    assert.deepEqual(cost(sql), { returned: 1, scanned: ROWS }, sql);
+  counts = {};
+  database.prepare("SELECT id FROM sessions LIMIT 1 OFFSET ?").get(ROWS - 1);
+  assert.equal(counts.sqlRowsScanned, ROWS, "read by get()");
+});
+
+test("the largest value is one row away only where rows are in its order", () => {
+  database.exec(`CREATE TABLE changes(revision INTEGER PRIMARY KEY, size INTEGER);
+    INSERT INTO changes(size) SELECT updated FROM sessions;`);
+  for (const [sql, scanned] of [
+    ["SELECT coalesce(max(revision), 0) FROM changes", 0],
+    ["SELECT min(c.rowid) FROM changes AS c", 0],
+    ["SELECT max(updated) FROM sessions", 0],
+    ["SELECT max(size) FROM changes", ROWS],
+    ["SELECT max(c.size) FROM changes AS c LIMIT 1", ROWS],
+    ["SELECT max(revision) FROM changes WHERE size < 0", ROWS],
+    ["SELECT size FROM changes WHERE revision = 7", 0],
+  ])
+    assert.deepEqual(cost(sql), { returned: 1, scanned }, sql);
+});
+
 test("a plan is read again once an index comes or goes", () => {
   const byProvider = "SELECT id FROM sessions WHERE provider = ?";
   assert.equal(cost(byProvider, "x").scanned, ROWS);
@@ -60,6 +96,8 @@ test("reads that end early or walk no table are not charged for one", () => {
     cost("SELECT id FROM sessions ORDER BY updated DESC LIMIT 3").scanned,
     3,
   );
+  assert.equal(cost("SELECT s.id FROM sessions AS s LIMIT ?", 2).scanned, 2);
+  assert.equal(cost("SELECT max(updated) FROM sessions LIMIT 1").scanned, 0);
   assert.equal(cost("SELECT id FROM sessions WHERE starred = 1").scanned, 0);
   assert.equal(
     cost("SELECT value FROM json_each(?)", JSON.stringify([1, 2])).scanned,
@@ -68,6 +106,13 @@ test("reads that end early or walk no table are not charged for one", () => {
   assert.equal(cost("SELECT 1").scanned, 0);
   const never = "SELECT id FROM sessions WHERE provider = 'pi' AND 0 LIMIT 9";
   assert.equal(cost(never).scanned, 0);
+  assert.equal(
+    cost(
+      "SELECT id FROM sessions UNION ALL SELECT id FROM sessions WHERE +id = 'x' AND 0",
+    ).scanned,
+    2 * ROWS,
+    "only its own part never starts",
+  );
   assert.equal(
     cost("WITH picked AS MATERIALIZED (SELECT 's7' AS id) SELECT * FROM picked")
       .scanned,

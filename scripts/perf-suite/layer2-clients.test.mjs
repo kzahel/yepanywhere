@@ -44,7 +44,12 @@ test("a follower reports a missed, repeated and out-of-date frame", () => {
   assert.match(follower.violations[2], /replacement 7 after 7/);
 });
 
-const reply = (id, text) => ({ uuid: id, message: { content: text } });
+const reply = (id, text, role = "assistant") => ({
+  uuid: id,
+  type: role,
+  message: { role, content: [{ type: "text", text, _html: `<p>${text}</p>` }] },
+});
+const replyMessages = (marker) => [{ role: "assistant", text: marker }];
 
 test("markers are counted whole, and not again in their rendered copy", () => {
   const messages = [
@@ -61,7 +66,12 @@ const opened = (session, id = "m1") => {
 };
 
 test("catching up delivers the new messages and nothing else", () => {
-  const session = { id: "s", key: "append-pi", projectPath: "/p" };
+  const session = {
+    id: "s",
+    key: "append-pi",
+    projectPath: "/p",
+    replyMessages,
+  };
   const client = opened(session);
   assert.match(client.catchUpPath(), /afterMessageId=m1$/);
   const fork = client.fork();
@@ -70,10 +80,10 @@ test("catching up delivers the new messages and nothing else", () => {
   assert.equal(catchUp(client, [reply("m2", "two")], ["two"]), "");
   assert.equal(client.cursor(), "m2");
   assert.equal(fork.cursor(), "m1", "a fork keeps its own place");
-  assert.match(catchUp(fork.fork(), [], ["two"]), /two 0 times/);
+  assert.match(catchUp(fork.fork(), [], ["two"]), /0 messages, not 1/);
   assert.match(
     catchUp(fork.fork(), [reply("m2", "two two")], ["two"]),
-    /two 2 times/,
+    /assistant "two two" as message 0, not assistant "two"/,
   );
   assert.match(
     catchUp(fork.fork(), [reply("m1", "opening"), reply("m2", "two")], ["two"]),
@@ -98,18 +108,45 @@ test("catching up delivers the new messages and nothing else", () => {
       [reply("m3", "three"), reply("m2", "two")],
       ["two", "three"],
     ),
-    /did not deliver two as message 0/,
+    /assistant "three" as message 0, not assistant "two"/,
     "out of order",
   );
+});
+
+test("a message must be the expected one, not only mention it", () => {
+  const session = { id: "s", key: "s", projectPath: "/p", replyMessages };
+  const catchUp = (...messages) =>
+    opened(session).catchUp({ messages }, ["two"]);
+  assert.deepEqual(catchUp(reply("m2", " two\n")), []);
+  assert.deepEqual(
+    catchUp({ id: "m2", type: "assistant", content: "two" }),
+    [],
+  );
+  assert.deepEqual(catchUp(reply("m2", "two", "user")), [
+    's delivered user "two" as message 0, not assistant "two"',
+  ]);
+  assert.deepEqual(catchUp(reply("m2", "stale text, then two")), [
+    's delivered assistant "stale text, then two" as message 0, not assistant "two"',
+  ]);
+  const withTool = reply("m2", "two");
+  withTool.message.content.push({ type: "tool_use", name: "Bash" });
+  assert.match(catchUp(withTool)[0], /assistant "two \[tool_use\]"/);
 });
 
 test("a prompt written with a reply belongs to what is caught up", () => {
   const client = opened({
     id: "s",
     projectPath: "/p",
-    replyMessages: (marker) => ["Continue", marker],
+    replyMessages: (marker) => [
+      { role: "user", text: "Continue" },
+      ...replyMessages(marker),
+    ],
   });
-  const messages = [reply("m2", "Continue"), reply("m3", "two")];
+  const messages = [reply("m2", "Continue", "user"), reply("m3", "two")];
+  assert.match(
+    client.fork().catchUp({ messages: messages.toReversed() }, ["two"])[0],
+    /assistant "two" as message 0, not user "Continue"/,
+  );
   assert.deepEqual(client.catchUp({ messages }, ["two"]), []);
   assert.deepEqual(client.delivered(["two", "three"]), [1, 0]);
   assert.match(

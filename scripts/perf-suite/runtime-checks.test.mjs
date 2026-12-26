@@ -117,6 +117,59 @@ test("whatever a check opened is closed, newest first, however it ends", async (
   assert.equal(await runOwned(50, async () => "answer"), "answer");
 });
 
+test("a check that passed still fails when something would not close", async () => {
+  const closed = [];
+  await assert.rejects(
+    runOwned(5_000, async (own) => {
+      own("the root", async () => closed.push("root"));
+      own("a broken one", () => {
+        throw new Error("would not close");
+      });
+      return "answer";
+    }),
+    /^Error: would not close$/,
+  );
+  assert.deepEqual(closed, ["root"]);
+});
+
+test("what an overdue check opens after its deadline is closed at once", async () => {
+  // When the check goes on: while the rest is closed, once that is done, and
+  // after nobody waits for it any more.
+  for (const resumes of ["closing", "closed", "settled"]) {
+    const closed = [];
+    const resume = Promise.withResolvers();
+    const registered = Promise.withResolvers();
+    const run = runOwned(50, async (own) => {
+      own("the root", async () => {
+        closed.push("root");
+        if (resumes === "settled") return;
+        if (resumes === "closed") setImmediate(resume.resolve);
+        else {
+          resume.resolve();
+          await registered.promise;
+        }
+      });
+      await resume.promise;
+      own("a late host", async () => closed.push("late host"));
+      if (resumes !== "settled")
+        own("a late broken one", async () => {
+          throw new Error("late would not close");
+        });
+      registered.resolve();
+    });
+    await assert.rejects(
+      run,
+      resumes === "settled"
+        ? /did not finish within 50 ms$/
+        : /did not finish within 50 ms; late would not close$/,
+      resumes,
+    );
+    resume.resolve();
+    await registered.promise;
+    assert.deepEqual(closed, ["root", "late host"], resumes);
+  }
+});
+
 test("a failed locking assertion still closes its host and writers", () =>
   inTemporaryDirectory(async (root) => {
     let closed = 0;

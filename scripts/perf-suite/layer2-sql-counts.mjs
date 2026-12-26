@@ -24,9 +24,23 @@ function resolveTable(name, sql, tables) {
 }
 
 /**
+ * Whether a search with nothing to look up, which is how a plan shows a lone
+ * `max` or `min`, is over at its first row: only if nothing filters the rows
+ * and they lie in the order of an index or of the table's own `key`.
+ */
+const endsAtOnce = (sql, key, index) =>
+  !/\bWHERE\b/i.test(sql) &&
+  (index !== undefined ||
+    new RegExp(
+      `\\b(?:max|min)\\(\\s*(?:\\w+\\.)?"?(?:rowid${key ? `|${literal(key)}` : ""})"?\\s*\\)`,
+      "i",
+    ).test(sql));
+
+/**
  * The tables a plan walks from end to end, by table or whole index. Building
  * an automatic index is such a walk; reading a partial index is not, as that
- * holds only the rows it was made to find.
+ * holds only the rows it was made to find. `tables` maps each to the column
+ * its rows are kept in the order of, if any.
  */
 export function scannedTables(plan, sql, tables, partialIndexes) {
   return plan.flatMap((detail) => {
@@ -35,21 +49,35 @@ export function scannedTables(plan, sql, tables, partialIndexes) {
       /^SCAN (?:TABLE )?(\S+)(?:.* USING (?:COVERING )?INDEX (\S+))?/.exec(
         detail,
       ) ?? /^SEARCH (?:TABLE )?(\S+) USING AUTOMATIC /.exec(detail);
-    if (!step || partialIndexes.has(step[2])) return [];
-    const table = resolveTable(step[1], sql, tables);
-    return table ? [table] : [];
+    const search =
+      /^SEARCH (\S+)(?: USING (?:(?:COVERING )?INDEX (\S+)|PRIMARY KEY))?$/.exec(
+        detail,
+      );
+    const [, name, index] = step ?? search ?? [];
+    if (!name || partialIndexes.has(index)) return [];
+    const table = resolveTable(name, sql, tables);
+    if (!table || (search && endsAtOnce(sql, tables.get(table), index)))
+      return [];
+    return [table];
   });
 }
 
 /** A condition no row can meet: SQLite tests it before it visits any. */
 const neverStarts = (sql) =>
-  /\bAND 0\s*(?:LIMIT\b|ORDER\b|GROUP\b|$)/i.test(sql) && !/\bOR\b/i.test(sql);
+  /\bAND 0\s*(?:LIMIT\b|ORDER\b|GROUP\b|$)/i.test(sql) &&
+  !/\bOR\b/i.test(sql) &&
+  sql.match(/\bSELECT\b/gi)?.length === 1;
 
-/** Whether a walk ends once enough rows are found: every row it meets counts. */
-const stopsAtLimit = (sql, plan) =>
-  /\bLIMIT\b/i.test(sql) &&
-  !/\b(WHERE|HAVING|DISTINCT|GROUP BY|JOIN)\b/i.test(sql) &&
-  !plan.some((detail) => detail.includes("TEMP B-TREE"));
+/** Columns of one table, perhaps in order, up to a limit, and nothing else. */
+const FIRST_ROWS =
+  /^\s*SELECT\s(?:(?!\b(?:DISTINCT|FROM)\b)[^()])+\sFROM\s+"?\w+"?(?:\s+(?:AS\s+)?\w+)?(?:\s+ORDER\s+BY\s[^()]+?)?\s+LIMIT\s+(?:\d+|\?\d*|[:@$]\w+)\s*;?\s*$/i;
+
+/**
+ * Whether a walk visits only the rows it returns. That is so for the plainest
+ * read alone: an aggregate, a filter, a sort or an offset visits rows that
+ * no limit shows, so whatever is not known to stop is charged its whole table.
+ */
+const stopsAtLimit = (sql, plan) => plan.length === 1 && FIRST_ROWS.test(sql);
 
 /**
  * Patch the driver so that `count(metric, amount)` hears of everything run
@@ -85,6 +113,15 @@ export function countSql({ DatabaseSync, StatementSync }, count) {
     }
     return known;
   };
+  /** The column a table's rows are kept in the order of, if it has one. */
+  const keyColumn = (database, { name, sql }) => {
+    const key = query(database, `PRAGMA table_info(${quoted(name)})`).find(
+      ({ pk }) => pk === 1,
+    );
+    return /^INTEGER$/i.test(key?.type) || /\bWITHOUT\s+ROWID\b/i.test(sql)
+      ? key?.name
+      : undefined;
+  };
   const describe = (database, sql) => {
     const { plans } = planned(database);
     const known = plans.get(sql);
@@ -94,22 +131,28 @@ export function countSql({ DatabaseSync, StatementSync }, count) {
     );
     const found = { scans: [], stopsAtLimit: stopsAtLimit(sql, plan) };
     if (
-      plan.some((detail) => /^SCAN|AUTOMATIC/.test(detail)) &&
+      // A lookup says in parentheses what it looks up.
+      plan.some((detail) => /^SCAN|AUTOMATIC|^SEARCH [^(]*$/.test(detail)) &&
       !neverStarts(sql)
     ) {
       const schema = query(
         database,
         "SELECT type, name, sql FROM sqlite_schema UNION ALL SELECT type, name, sql FROM sqlite_temp_schema",
       );
-      const names = (rows) => new Set(rows.map(({ name }) => name));
       found.scans = scannedTables(
         plan,
         sql,
-        names(schema.filter(({ type }) => type === "table")),
-        names(
-          schema.filter(
-            (row) => row.type === "index" && /\bWHERE\b/i.test(row.sql ?? ""),
-          ),
+        new Map(
+          schema
+            .filter(({ type }) => type === "table")
+            .map((table) => [table.name, keyColumn(database, table)]),
+        ),
+        new Set(
+          schema
+            .filter(
+              (row) => row.type === "index" && /\bWHERE\b/i.test(row.sql ?? ""),
+            )
+            .map(({ name }) => name),
         ),
       );
     }

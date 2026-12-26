@@ -188,6 +188,25 @@ export function markerCounts(messages, markers) {
   );
 }
 
+/**
+ * What a client shows of one message, whichever way its provider's messages
+ * are shaped: who said it, and its text without differences in whitespace. A
+ * block of any other kind is named, so that it cannot go unnoticed.
+ */
+export function readMessage(message) {
+  const content = message.message?.content ?? message.content ?? "";
+  const text = [content]
+    .flat()
+    .map((block) =>
+      typeof block === "string" ? block : (block.text ?? `[${block.type}]`),
+    )
+    .join(" ");
+  return {
+    role: message.message?.role ?? message.role ?? message.type,
+    text: text.replace(/\s+/g, " ").trim(),
+  };
+}
+
 /** One client's saved place in one session, and all it was ever sent. */
 export function createDetailClient(session) {
   const project = Buffer.from(session.projectPath).toString("base64url");
@@ -222,28 +241,27 @@ export function createDetailClient(session) {
     follow: (body) => receive(body.messages),
     /**
      * An answer after which exactly `markers` were appended: those messages,
-     * in that order, and nothing older, repeated or left out.
+     * in that order and word for word, and nothing older, repeated, left out
+     * or said by another.
      */
     catchUp({ messages }, markers) {
       const violations = receive(messages);
       const expected = markers.flatMap((marker) =>
-        session.replyMessages ? session.replyMessages(marker) : [marker],
+        session.replyMessages(marker),
       );
       if (messages.length !== expected.length)
         violations.push(
           `${name} delivered ${messages.length} messages, not ${expected.length}`,
         );
-      expected.forEach((text, index) => {
-        const message = messages[index];
-        if (!message || markerCounts([message], [text])[0] !== 1)
+      const shown = ({ role, text }) => `${role} "${text.slice(0, 200)}"`;
+      for (const [index, message] of messages.entries()) {
+        const actual = readMessage(message);
+        const wanted = expected[index];
+        if (actual.role !== wanted?.role || actual.text !== wanted.text)
           violations.push(
-            `${name} did not deliver ${text} as message ${index}`,
+            `${name} delivered ${shown(actual)} as message ${index}, not ${wanted ? shown(wanted) : "nothing"}`,
           );
-      });
-      markerCounts(messages, markers).forEach((count, index) => {
-        if (count !== 1)
-          violations.push(`${name} delivered ${markers[index]} ${count} times`);
-      });
+      }
       return violations;
     },
     /** How often each marker has been delivered since the first answer. */

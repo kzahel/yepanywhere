@@ -213,11 +213,11 @@
         },
         "nativeOpens": {
           "fixed": 200,
-          "perSession": 0.5
+          "perSession": 0.75
         },
         "nativeStats": {
           "fixed": 500,
-          "perSession": 8
+          "perSession": 10
         },
         "sqlRowsScanned": {
           "fixed": 2000,

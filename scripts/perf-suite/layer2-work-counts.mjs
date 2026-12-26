@@ -91,36 +91,49 @@ const NATIVE_METRICS = [
 /** Long enough to see that work an earlier phase waited out has ended. */
 const SETTLED_MS = 200;
 
+/** Every sample from now until the server has touched no store for `quietMs`. */
+async function samplesUntilQuiet(server, wait, quietMs, limitMs) {
+  const samples = [];
+  let quiet = 0;
+  const deadline = performance.now() + limitMs;
+  while (quiet < quietMs) {
+    const pause = Math.min(100, quietMs);
+    await wait(pause);
+    const sample = await server.takeWork();
+    samples.push(sample);
+    const busy =
+      sample.inFlight > 0 ||
+      workTotal(sample, "jobs") > 0 ||
+      NATIVE_METRICS.some((metric) => workTotal(sample, metric) > 0);
+    quiet = busy ? 0 : quiet + pause;
+    if (performance.now() > deadline)
+      throw new Error(`The server was still working after ${limitMs} ms`);
+  }
+  return samples;
+}
+
+/**
+ * All the server does from the last sample until it is quiet, for work that
+ * goes on after the requests that began it: nothing is let finish uncounted.
+ */
+export async function settleWork(server, wait, quietMs, limitMs) {
+  return mergeWork(await samplesUntilQuiet(server, wait, quietMs, limitMs));
+}
+
 /**
  * Run `operation` and return everything the server did for it. Work left over
  * from earlier is let finish first; work the operation leaves behind is
  * counted until the server has touched no store for `quietMs`.
  */
 export async function measureWork(server, wait, operation, quietMs, limitMs) {
-  const untilQuiet = async (quietMs) => {
-    const samples = [];
-    let quiet = 0;
-    const deadline = performance.now() + limitMs;
-    while (quiet < quietMs) {
-      const pause = Math.min(100, quietMs);
-      await wait(pause);
-      const sample = await server.takeWork();
-      samples.push(sample);
-      const busy =
-        sample.inFlight > 0 ||
-        workTotal(sample, "jobs") > 0 ||
-        NATIVE_METRICS.some((metric) => workTotal(sample, metric) > 0);
-      quiet = busy ? 0 : quiet + pause;
-      if (performance.now() > deadline)
-        throw new Error(`The server was still working after ${limitMs} ms`);
-    }
-    return samples;
-  };
-  await untilQuiet(SETTLED_MS);
+  await samplesUntilQuiet(server, wait, SETTLED_MS, limitMs);
   const result = await operation();
   const immediate = await server.takeWork();
   return {
     result,
-    work: mergeWork([immediate, ...(await untilQuiet(quietMs))]),
+    work: mergeWork([
+      immediate,
+      await settleWork(server, wait, quietMs, limitMs),
+    ]),
   };
 }

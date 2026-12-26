@@ -62,6 +62,7 @@ const HARNESS_SOURCE_URLS = [
   "request-clients.mjs",
   "run-cohort.mjs",
   "run.mjs",
+  "runtime-cleanup.mjs",
   "server-driver.mjs",
   "simulated-provider-worker.mjs",
   "simulated-transcript.mjs",

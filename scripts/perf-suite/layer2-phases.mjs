@@ -13,7 +13,12 @@ import {
   reconnectingRequest,
 } from "./layer2-clients.mjs";
 import { isPopulationId } from "./layer2-fixture.mjs";
-import { measureWork, mergeWork, workTotal } from "./layer2-work-counts.mjs";
+import {
+  measureWork,
+  mergeWork,
+  settleWork,
+  workTotal,
+} from "./layer2-work-counts.mjs";
 import { round } from "./core.mjs";
 import { requestJson, wait } from "./process-fixture.mjs";
 import { TIER1_PROVIDERS } from "./layer2-native-stores.mjs";
@@ -72,9 +77,11 @@ export async function measureCatalogBuild(context, expected) {
   }
   const completeMs = performance.now() - server.spawnedAt;
   const during = await server.takeWork();
-  const { work: after } = await context.measure(
-    async () => {},
+  const after = await settleWork(
+    server,
+    wait,
     CHANGE_QUIET_MS,
+    profile.ceilings.requestMs,
   );
   return {
     listed: total,
@@ -311,6 +318,12 @@ export async function measureRestart({
   };
   const [server] = await Promise.all([start(), work()]);
   const requestWork = await server.takeWork();
+  const backgroundWork = await settleWork(
+    server,
+    wait,
+    CHANGE_QUIET_MS,
+    profile.ceilings.requestMs,
+  );
   // The saved places move on, so the next restart resumes from here.
   for (const client of cursors) client.adopt(firstAt(plan, client.path));
   return {
@@ -326,6 +339,7 @@ export async function measureRestart({
       ),
       violations,
       work: requestWork,
+      backgroundWork,
     },
   };
 }

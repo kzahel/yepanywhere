@@ -5,6 +5,7 @@
 import { round, summarize } from "./core.mjs";
 import { appendTurns, markerRows } from "./layer2-browser-page.mjs";
 import { wait } from "./process-fixture.mjs";
+import { throwFailures } from "./runtime-cleanup.mjs";
 
 const TYPED =
   "every key stays exactly where it was typed while turns from another process keep arriving in this transcript";
@@ -74,6 +75,26 @@ async function measureControlledStall(page, editor) {
   return { stallMs: STALL_MS, keyMs: round(keys[0]?.ms ?? 0, 1) };
 }
 
+/**
+ * Run `operation` while `update(n)` is called again and again. An update that
+ * fails ends the updates, not the operation, and is thrown once that is over:
+ * its rejection is handled from the start, so it cannot end the process.
+ */
+export async function duringUpdates(update, operation) {
+  const failures = [];
+  const failed = (error) => {
+    failures.push(error);
+  };
+  let running = true;
+  const updates = (async () => {
+    for (let n = 0; running; n += 1) await update(n);
+  })().catch(failed);
+  await operation().catch(failed);
+  running = false;
+  await updates;
+  throwFailures(failures);
+}
+
 /** Type one key at a time while the open transcript keeps growing. */
 export async function typeDuringUpdates(run, page, session) {
   const timeout = run.profile.ceilings.requestMs;
@@ -82,22 +103,16 @@ export async function typeDuringUpdates(run, page, session) {
   const editor = await input.elementHandle();
   await editor.evaluate(recordTyping, `${session.key}-typing\\d+(?= arrived)`);
   const markers = [];
-  let typing = true;
-  const updates = (async () => {
-    while (typing) {
-      const marker = `${session.key}-typing${markers.length}`;
+  await duringUpdates(
+    async (n) => {
+      const marker = `${session.key}-typing${n}`;
       markers.push(marker);
       await appendTurns(run, session, [marker]);
       await wait(TURN_EVERY_MS);
-    }
-  })();
-  try {
+    },
     // The field was focused once; nothing here waits for the page to answer.
-    await page.keyboard.type(TYPED, { delay: KEY_PAUSE_MS });
-  } finally {
-    typing = false;
-    await updates;
-  }
+    () => page.keyboard.type(TYPED, { delay: KEY_PAUSE_MS }),
+  );
   await markerRows(page, markers.at(-1)).first().waitFor({ timeout });
   const {
     finalValue,

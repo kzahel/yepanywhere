@@ -9,6 +9,7 @@ import {
   measureWork,
   mergeWork,
   nativeRootMatcher,
+  settleWork,
   sqlKind,
   workTotal,
 } from "./layer2-work-counts.mjs";
@@ -94,6 +95,24 @@ test("late work counts for the operation, and earlier work does not", async () =
   );
   assert.equal(result, "answer");
   assert.equal(workTotal(measured, "nativeStats"), 3);
+});
+
+test("work that outlives its requests is counted from the first sample", async () => {
+  const samples = [
+    // No store is touched: this SQL alone must not pass for quiet unseen.
+    work({ background: { sqlQueries: 7, sqlRowsScanned: 5_000 } }),
+    work({ background: { nativeStats: 1 } }),
+    work({ background: { sqlQueries: 2 } }),
+  ];
+  const settled = await settleWork(
+    sampled(samples),
+    async () => {},
+    200,
+    1_000,
+  );
+  assert.equal(workTotal(settled, "sqlQueries"), 9);
+  assert.equal(workTotal(settled, "sqlRowsScanned"), 5_000);
+  assert.equal(workTotal(settled, "nativeStats"), 1);
 });
 
 test("a server that never goes quiet fails instead of being measured", async () => {

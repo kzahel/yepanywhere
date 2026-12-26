@@ -110,8 +110,7 @@ async function measureRestarts(run, arm, evidence, step) {
       start: () =>
         arm.start({ barrierDir, cacheBudgetMiB: profile.cacheBudgetMiB }),
     });
-    const { work } = await arm.context().measure(async () => {}, 1_500);
-    return { ...result, backgroundWork: work };
+    return result;
   };
   evidence.restart = {};
   evidence.restart.solo = await step("restart, one client", () =>

@@ -202,14 +202,18 @@ function checkPopulation(checks, { small, large }, allowances) {
       { added, perSession: change },
     );
   }
-  // The first index visits every session, but only once for each.
+  // The first index visits every session, but only once for each; Antigravity's
+  // whole store is swept once more or not, as the runner's timing has it.
+  const { change: sweep = {} } = allowances.antigravity ?? {};
   for (const metric of ["nativeOpens", "nativeStats", "nativeDirectoryReads"]) {
     const rate = (arm) =>
       arm.build && workMetric(arm.build.work, metric) / arm.expectedSessions;
     checks.atMost(
       `population.build.${metric}PerSession`,
       rate(large),
-      (rate(small) ?? Number.NaN) * RATIO + 0.5,
+      (rate(small) ?? Number.NaN) * RATIO +
+        0.5 +
+        (sweep[metric] ?? 0) / LAYER2_PROVIDERS.length,
     );
   }
 }

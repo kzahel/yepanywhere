@@ -530,10 +530,13 @@ class NativeSession {
     return this;
   }
 
-  /** The text of each message that `appendReply(marker)` adds. */
+  /** Each message that `appendReply(marker)` adds, as a client reads it. */
   replyMessages(marker) {
+    const reply = { role: "assistant", text: marker };
     // Grok writes chunks: without a prompt between them, two replies are one.
-    return this.provider === "grok" ? ["Continue", marker] : [marker];
+    return this.provider === "grok"
+      ? [{ role: "user", text: "Continue" }, reply]
+      : [reply];
   }
 
   /** Append one reply now, transcript first as the CLIs do. */
@@ -544,7 +547,7 @@ class NativeSession {
     } else {
       const prompts = this.replyMessages(marker).slice(0, -1);
       const steps = [
-        ...prompts.map((text) => ({ type: "prompt", text })),
+        ...prompts.map(({ text }) => ({ type: "prompt", text })),
         step,
       ];
       const rows = steps.flatMap((next) => this.encode(next, at));

@@ -238,9 +238,13 @@ and one check fails.
   jobs, and whether a request, a stream or background work caused them. It reads
   each statement's query plan, again whenever the schema changes, and charges
   every walk of a whole table that table's rows: a lookup that lost its index
-  still returns one row, but now costs the store. A condition that can never
-  hold, and a limit that ends an unfiltered read, are not walks. A phase's count
-  includes what the server goes on doing until it is quiet.
+  still returns one row, but now costs the store. Only a plain read of one
+  table is charged the rows its limit let through: an aggregate, a filter, a
+  sort or an offset costs the whole table, however few rows come back. So does a
+  `max` or `min` that no index or key answers, which a plan calls a search. A
+  condition that can never hold is no walk. A phase's count includes what the
+  server goes on doing until it is quiet; after a restart nothing is left out
+  between the last client's answer and that quiet.
 - **Population and history.** Page reads must touch no provider file. Page reads,
   opens and single changes must cost the same at both populations, rows walked
   included, within a small margin.
@@ -251,10 +255,10 @@ and one check fails.
   [the catalog gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md).
 - **Restart and herd.** While the server is down, every followed session gains a
   reply. Twenty clients then reconnect with their saved cursors. Each must be
-  sent exactly the messages added since its cursor, in order: an older or
-  repeated message fails it as a missing one does. Together they may cost one
-  cold start and one warm read each, and what the server does on its own must
-  not grow with them.
+  sent exactly the messages added since its cursor, in order, each with the
+  expected role and text: an older, repeated or merely similar message fails it
+  as a missing one does. Together they may cost one cold start and one warm read
+  each, and what the server does on its own must not grow with them.
 - **Simultaneous herd.** Whether warm list reads overlap over real sockets
   depends on the clock, so a separate step holds the herd's requests until all
   have arrived and then starts them together. They may cost one shared read plus
