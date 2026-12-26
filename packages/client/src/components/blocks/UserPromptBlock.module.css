@@ -234,7 +234,13 @@
 }
 
 .bossPreamble > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: fit-content;
+  min-width: 32px;
+  min-height: 24px;
+  font-size: var(--font-size-sm);
   padding: 0 var(--space-2);
   cursor: pointer;
   list-style: none;
@@ -244,6 +250,7 @@
 
 .bossSession {
   margin-block-start: var(--space-2);
+  line-height: 1.35;
 }
 
 .bossSession > strong,

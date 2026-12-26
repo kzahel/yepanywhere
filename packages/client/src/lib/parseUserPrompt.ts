@@ -10,6 +10,7 @@ import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
 /** ProjectBossService.heading, including older digests and roster notes. */
 export function splitBossSessions(note: string) {
   const sessions: {
+    preamble: string;
     title: string;
     facts: string;
     event?: string;
@@ -20,15 +21,18 @@ export function splitBossSessions(note: string) {
     const match = /^- (.+?) (\(session [^()]+\))(?:: (.*))?$/.exec(line);
     if (match) {
       sessions.push({
+        preamble: (sessions.length ? intro.slice(1) : intro).join("\n"),
         title: match[1]!,
         facts: match[2]!,
         event: match[3],
         lines: [],
       });
+      intro.length = 0;
       continue;
     }
     const session = sessions.at(-1);
-    if (!session) {
+    // compose() joins roster and news prompts with a blank line.
+    if (!session || intro.length || !line) {
       intro.push(line);
       continue;
     }
@@ -39,7 +43,7 @@ export function splitBossSessions(note: string) {
       );
     session.lines.push({ text: line, update });
   }
-  return { preamble: intro.join("\n"), sessions };
+  return { trailing: intro.join("\n"), sessions };
 }
 
 /** Only summarize an unambiguous, single-worker completion. Keep the full

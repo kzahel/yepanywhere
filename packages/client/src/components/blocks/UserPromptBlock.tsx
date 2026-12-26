@@ -136,7 +136,7 @@ function BossNote({ note }: { note?: string }) {
   const { t } = useI18n();
   if (!note) return null;
   const completion = bossCompletion(note);
-  const { preamble, sessions } = splitBossSessions(note);
+  const { trailing, sessions } = splitBossSessions(note);
   return (
     <details className={styles.bossNote} data-boss-note>
       <summary>
@@ -154,10 +154,8 @@ function BossNote({ note }: { note?: string }) {
         )}
       </summary>
       <div className={styles.bossNoteText}>
-        {sessions.length === 0 ? (
-          note
-        ) : (
-          <>
+        {sessions.map(({ preamble, title, facts, event, lines }, index) => (
+          <div key={index}>
             {preamble && (
               <details className={styles.bossPreamble}>
                 <summary title={preamble} aria-label={t("projectBossPreamble")}>
@@ -166,22 +164,18 @@ function BossNote({ note }: { note?: string }) {
                 {preamble}
               </details>
             )}
-            {sessions.map(({ title, facts, event, lines }, index) => (
-              <div className={styles.bossSession} key={index}>
-                <strong>{title}</strong> {facts}
-                {event && <div className={styles.bossEvent}>{event}</div>}
-                {lines.map(({ text, update }, i) => (
-                  <div
-                    key={i}
-                    className={update ? styles.bossEvent : undefined}
-                  >
-                    {text}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </>
-        )}
+            <div className={styles.bossSession}>
+              <strong>{title}</strong> {facts}
+              {event && <div className={styles.bossEvent}>{event}</div>}
+              {lines.map(({ text, update }, i) => (
+                <div key={i} className={update ? styles.bossEvent : undefined}>
+                  {text}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+        {trailing}
       </div>
     </details>
   );

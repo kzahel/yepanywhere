@@ -76,6 +76,30 @@ News of the sessions under you.`;
     expect(details.open).toBe(false);
   });
 
+  it("separates news from a roster delivered in the same turn", () => {
+    const content = `<ya-boss>
+Roster
+- Build (session a, idle)
+
+News
+- Build (session a, Done)
+  Session marked Done.
+</ya-boss>
+
+OK`;
+    render(
+      <I18nProvider>
+        <UserPromptBlock content={content} />
+      </I18nProvider>,
+    );
+    expect(
+      screen
+        .getAllByLabelText("Boss instructions")
+        .map((button) => button.title),
+    ).toEqual(["Roster", "News"]);
+    expect(screen.getByText("Session marked Done.")).toBeDefined();
+  });
+
   it("keeps unstructured boss notes readable without an extra disclosure", () => {
     render(
       <I18nProvider>
