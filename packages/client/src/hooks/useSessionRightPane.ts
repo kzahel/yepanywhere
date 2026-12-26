@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "../types";
 import { wasLoadedTrimmed } from "../lib/sessionDetail/trimmedBodyMerge";
 import {
-  sessionToolUrls,
+  collectToolUseOrigins,
+  sessionToolUrlsWithOrigins,
   sessionVhostApp,
   type SessionVhostApp,
 } from "../lib/sessionVhostApps";
@@ -102,6 +103,18 @@ export function useSessionRightPane(
   const [killing, setKilling] = useState(false);
   const initialized = useRef(new Set<string>());
   const announced = useRef(new Set<string>());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const pendingGrantChecks = useRef(new Set<string>());
+  const [verifiedGrants, setVerifiedGrants] = useState<Record<string, boolean>>(
+    {},
+  );
+  const canVerifyGrants = options.fetchAppLinks !== false;
   const [state, setState] = useState(() => emptyPane(key, savedApps.latest));
   const current = state.key === key ? state : emptyPane(key, savedApps.latest);
   if (state.key !== key) setState(current);
@@ -140,12 +153,13 @@ export function useSessionRightPane(
       string,
       SessionVhostApp & { announcementId: string }
     >();
+    const toolUseById = collectToolUseOrigins(messages);
     const initializing = !initialized.current.has(key);
     for (const message of messages) {
       // The server trims only finished, saved output. The row itself says so,
       // however late this pane first sees it.
       const historical = initializing || wasLoadedTrimmed(message);
-      for (const raw of sessionToolUrls(message)) {
+      for (const raw of sessionToolUrlsWithOrigins(message, toolUseById)) {
         const app = sessionVhostApp(raw, config, window.location.href);
         const announcementId = `${message.uuid ?? message.id ?? "output"}:${raw}`;
         // Historical tool URLs stay historical even if bearer access, vhost
@@ -186,18 +200,89 @@ export function useSessionRightPane(
     });
   }, [active, config, key, messages]);
 
+  // Verify discovered artifact grant tokens against the server before
+  // associating or auto-presenting them, so fixture/bogus/expired URLs never
+  // hijack the session header or right pane. Limited users cannot call
+  // `/api/artifacts/*` (403) and keep existing discovery behavior.
+  useEffect(() => {
+    if (!active || !canVerifyGrants) return;
+    const tokens = new Set<string>();
+    for (const app of current.apps) {
+      if (
+        !app.artifactToken ||
+        app.announcementId.startsWith(PLAY_ANNOUNCEMENT_PREFIX) ||
+        savedApps.dismissed.includes(app.announcementId)
+      )
+        continue;
+      if (
+        verifiedGrants[app.artifactToken] === undefined &&
+        !pendingGrantChecks.current.has(app.artifactToken)
+      ) {
+        tokens.add(app.artifactToken);
+      }
+    }
+    if (!tokens.size) return;
+    for (const token of tokens) {
+      pendingGrantChecks.current.add(token);
+      void runtime.transport
+        .fetch<{ valid?: boolean }>(
+          `/artifacts/grants/${encodeURIComponent(token)}`,
+        )
+        .then((body) => {
+          if (!mountedRef.current) return;
+          const valid = body?.valid === true;
+          setVerifiedGrants((prev) =>
+            prev[token] === valid ? prev : { ...prev, [token]: valid },
+          );
+        })
+        .catch((error: unknown) => {
+          if (!mountedRef.current) return;
+          const status =
+            error && typeof error === "object" && "status" in error
+              ? (error as { status?: unknown }).status
+              : undefined;
+          if (status === 404 || status === 403) {
+            // Older server without the grant-check route, or limited user:
+            // preserve legacy discovery behavior.
+            setVerifiedGrants((prev) =>
+              prev[token] === true ? prev : { ...prev, [token]: true },
+            );
+          }
+        })
+        .finally(() => {
+          pendingGrantChecks.current.delete(token);
+        });
+    }
+  }, [
+    active,
+    canVerifyGrants,
+    current.apps,
+    runtime.transport,
+    savedApps.dismissed,
+    verifiedGrants,
+  ]);
+
   const apps = useMemo(
     () =>
       current.apps.filter(
         (app) =>
           !savedApps.dismissed.includes(app.announcementId) &&
+          (!canVerifyGrants ||
+            !app.artifactToken ||
+            app.announcementId.startsWith(PLAY_ANNOUNCEMENT_PREFIX) ||
+            verifiedGrants[app.artifactToken] === true) &&
           sessionVhostApp(app.sourceUrl, config, window.location.href)?.url ===
             app.url,
       ),
-    [current.apps, config, savedApps.dismissed],
+    [
+      canVerifyGrants,
+      current.apps,
+      config,
+      savedApps.dismissed,
+      verifiedGrants,
+    ],
   );
   const latest = apps.at(-1);
-  const latestId = latest ? `vhost:${key}:${latest.announcementId}` : undefined;
   useEffect(() => {
     if (!active) return;
     // Publish local discovery changes, never echo another tab's storage write.
@@ -211,31 +296,34 @@ export function useSessionRightPane(
         : undefined,
     );
   }, [active, latest, saveLatest]);
-  // Only a fresh tool announcement opens the pane. A viewer-activated app is
-  // already on screen in its announcing viewer, and a seeded one is a saved
-  // grant that storage cannot establish is still alive.
+  // Only a fresh tool announcement opens the pane. Mark every currently
+  // eligible announcement as seen in the same batch so dismissing the newest
+  // app never unexpectedly auto-opens an older one behind it.
   useEffect(() => {
-    if (
-      !active ||
-      !latest ||
-      !latestId ||
-      latest.announcementId.startsWith(PLAY_ANNOUNCEMENT_PREFIX) ||
-      announced.current.has(latestId)
-    )
-      return;
-    announced.current.add(latestId);
+    if (!active || !apps.length) return;
+    let freshLatest: PaneApp | undefined;
+    let freshLatestId: string | undefined;
+    for (const app of apps) {
+      if (app.announcementId.startsWith(PLAY_ANNOUNCEMENT_PREFIX)) continue;
+      const id = `vhost:${key}:${app.announcementId}`;
+      if (announced.current.has(id)) continue;
+      announced.current.add(id);
+      freshLatest = app;
+      freshLatestId = id;
+    }
+    if (!freshLatest || !freshLatestId) return;
     if (sessionRightPaneEnabled)
       presentSessionViewer({
-        id: latestId,
+        id: freshLatestId,
         kind: "vhost",
         sessionId,
-        label: latest.label,
-        url: latest.url,
-        sourceUrl: latest.sourceUrl,
-        artifactToken: latest.artifactToken,
+        label: freshLatest.label,
+        url: freshLatest.url,
+        sourceUrl: freshLatest.sourceUrl,
+        artifactToken: freshLatest.artifactToken,
         openedBy: "session",
       });
-  }, [active, latest, latestId, sessionId, sessionRightPaneEnabled]);
+  }, [active, apps, key, sessionId, sessionRightPaneEnabled]);
   const owned =
     controller?.kind === "vhost" &&
     controller.sessionId === sessionId &&
@@ -379,6 +467,23 @@ export function useSessionRightPane(
     enabled: sessionRightPaneEnabled,
     select,
     announce,
+    dismiss: useCallback(
+      (announcementId: string) => {
+        dismissApps([announcementId]);
+        if (
+          owned &&
+          apps.find((app) => app.announcementId === announcementId)?.url ===
+            owned.url
+        ) {
+          owned.close();
+        }
+      },
+      [apps, dismissApps, owned],
+    ),
+    dismissAll: useCallback(() => {
+      dismissApps(current.apps.map((app) => app.announcementId));
+      owned?.close();
+    }, [current.apps, dismissApps, owned]),
     hide: () => (paneViewer ?? owned)?.minimize(),
     close: () => (paneViewer ?? owned)?.close(),
     canKill,

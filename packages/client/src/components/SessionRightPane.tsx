@@ -25,6 +25,7 @@ import { ViewerFindField } from "./ViewerFindField";
 import { ViewerWindowActions } from "./ViewerWindowActions";
 import { Banner } from "./ui/Banner";
 import { ButtonBase, buttonClassName, IconButton } from "./ui/Button";
+import { Menu, MenuItem } from "./ui/Menu";
 import { ComposerMicAction } from "./ComposerMicAction";
 import type { VoiceInputButtonRef } from "./VoiceInputButton";
 import { suppressTooltipsFor } from "../hooks/useTooltipAppearance";
@@ -45,35 +46,78 @@ const widthStore = createLocalStorageValue(
 
 export function SessionAppAction({ pane }: { pane: Pane }) {
   const { t } = useI18n();
+  const anchorRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const app = pane.apps.at(-1);
   if (!app) return null;
-  return pane.enabled ? (
-    <IconButton
-      className={styles.launcher}
-      onClick={() =>
-        pane.selected && pane.expanded ? pane.close() : pane.select(app.url)
-      }
-      aria-pressed={!!pane.selected && pane.expanded}
-      label={t("sessionRightPaneApps")}
-      tooltip={app.label}
-    >
-      {/* An icon, not a label, keeps the session title's room in the header. */}
-      <LastViewIcon />
-    </IconButton>
-  ) : (
-    <a
-      className={buttonClassName({
-        variant: "ghost",
-        className: styles.launcher,
-      })}
-      href={app.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={`${t("sessionRightPaneApps")} ↗`}
-      title={app.label}
-    >
-      <LastViewIcon /> ↗
-    </a>
+  const openContextMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    setMenuOpen(true);
+  };
+  return (
+    <>
+      {pane.enabled ? (
+        <IconButton
+          ref={(node) => {
+            anchorRef.current = node;
+          }}
+          className={styles.launcher}
+          onClick={() =>
+            pane.selected && pane.expanded ? pane.close() : pane.select(app.url)
+          }
+          onContextMenu={openContextMenu}
+          aria-pressed={!!pane.selected && pane.expanded}
+          label={t("sessionRightPaneApps")}
+          tooltip={app.label}
+        >
+          {/* An icon, not a label, keeps the session title's room in the header. */}
+          <LastViewIcon />
+        </IconButton>
+      ) : (
+        <a
+          ref={(node) => {
+            anchorRef.current = node;
+          }}
+          className={buttonClassName({
+            variant: "ghost",
+            className: styles.launcher,
+          })}
+          href={app.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onContextMenu={openContextMenu}
+          aria-label={`${t("sessionRightPaneApps")} ↗`}
+          title={app.label}
+        >
+          <LastViewIcon /> ↗
+        </a>
+      )}
+      <Menu
+        open={menuOpen}
+        anchorRef={anchorRef}
+        onClose={() => setMenuOpen(false)}
+        placement="bottom-start"
+      >
+        <MenuItem
+          onSelect={() => {
+            setMenuOpen(false);
+            pane.dismiss(app.announcementId);
+          }}
+        >
+          {t("sessionRightPaneDismiss", { label: app.label })}
+        </MenuItem>
+        {pane.apps.length > 1 && (
+          <MenuItem
+            onSelect={() => {
+              setMenuOpen(false);
+              pane.dismissAll();
+            }}
+          >
+            {t("sessionRightPaneDismissAll")}
+          </MenuItem>
+        )}
+      </Menu>
+    </>
   );
 }
 

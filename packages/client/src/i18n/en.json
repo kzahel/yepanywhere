@@ -808,6 +808,8 @@
   "pdfjsZoomIn": "Zoom in",
   "pdfjsZoomFit": "Fit to width",
   "sessionRightPaneApps": "App",
+  "sessionRightPaneDismiss": "Dismiss {label}",
+  "sessionRightPaneDismissAll": "Dismiss all apps",
   "sessionRightPaneChecking": "Checking app…",
   "sessionRightPaneUnavailable": "App is not running. Start it again, then reopen this pane.",
   "viewerLinkHint": "Copy viewer link; Shift-click or middle-click opens a new tab",

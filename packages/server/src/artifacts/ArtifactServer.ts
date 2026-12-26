@@ -880,6 +880,12 @@ export class ArtifactServer {
   }
 
   /** Revoking an owning grant pays its deletion now, not at its old deadline. */
+  async hasGrant(token: string): Promise<boolean> {
+    await this.ready;
+    const grant = this.grants.get(token);
+    return Boolean(grant && grant.expiresAt > Date.now());
+  }
+
   async revoke(id: string): Promise<void> {
     await this.ready;
     for (const [token, grant] of this.grants)

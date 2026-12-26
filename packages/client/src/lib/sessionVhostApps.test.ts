@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
 import {
+  collectToolUseOrigins,
   publicSessionLocalhostHref,
   rewriteSessionLocalhostHref,
   sessionLocalhostRewriteApplies,
   sessionToolUrls,
+  sessionToolUrlsWithOrigins,
   sessionVhostApp,
   unmappedLoopbackPorts,
 } from "./sessionVhostApps";
@@ -344,5 +346,79 @@ describe("session vhost apps", () => {
         sessionVhostApp(raw, vhostConfig, "http://localhost:3400"),
       ).toBeUndefined();
     }
+  });
+  it("skips incidental artifact and loopback URLs from read/search tools and rg/tail shells", () => {
+    const messages = [
+      {
+        content: [
+          {
+            type: "tool_use" as const,
+            id: "t-read",
+            name: "Read",
+            input: { file_path: "safe-markdown.test.ts" },
+          },
+          {
+            type: "tool_use" as const,
+            id: "t-rg",
+            name: "Bash",
+            input: { command: "rg '/a/' packages/" },
+          },
+          {
+            type: "tool_use" as const,
+            id: "t-tail",
+            name: "Bash",
+            input: { command: "tail -n 80 /tmp/other-session.md" },
+          },
+          {
+            type: "tool_use" as const,
+            id: "t-grant",
+            name: "Bash",
+            input: { command: "ya-artifact grant report.html" },
+          },
+          {
+            type: "tool_use" as const,
+            id: "t-dev",
+            name: "Bash",
+            input: { command: "pnpm dev" },
+          },
+        ],
+      },
+      {
+        content: [
+          {
+            type: "tool_result" as const,
+            tool_use_id: "t-read",
+            content:
+              "http://artifacts.localhost:3400/a/tok/index.html http://localhost:5173/",
+          },
+          {
+            type: "tool_result" as const,
+            tool_use_id: "t-rg",
+            content: "http://artifacts.localhost:3400/a/tok/index.html",
+          },
+          {
+            type: "tool_result" as const,
+            tool_use_id: "t-tail",
+            content:
+              "[Talk](http://artifacts.localhost:3400/a/other/talk.html):",
+          },
+          {
+            type: "tool_result" as const,
+            tool_use_id: "t-grant",
+            content: "http://artifacts.localhost:3400/a/realgrant/report.html",
+          },
+          {
+            type: "tool_result" as const,
+            tool_use_id: "t-dev",
+            content: "Local: http://localhost:5173/",
+          },
+        ],
+      },
+    ];
+    const origins = collectToolUseOrigins(messages);
+    expect(sessionToolUrlsWithOrigins(messages[1]!, origins)).toEqual([
+      "http://artifacts.localhost:3400/a/realgrant/report.html",
+      "http://localhost:5173/",
+    ]);
   });
 });

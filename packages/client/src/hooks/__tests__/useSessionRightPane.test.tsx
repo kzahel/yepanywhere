@@ -1,5 +1,5 @@
-import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactViewerStatus } from "@yep-anywhere/shared";
 import { trimConversationBodies } from "@yep-anywhere/shared/transcript/conversationBodyTrim";
 import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
@@ -33,6 +33,9 @@ describe("session right pane lifecycle", () => {
     clearCurrentSessionViewer();
     localStorage.clear();
     invalidateLocalStorageValues();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
   it("offers loaded history without reopening it, then opens fresh output", () => {
     localStorage.setItem(UI_KEYS.sessionRightPane, "true");
@@ -173,9 +176,25 @@ describe("session right pane lifecycle", () => {
       "/review",
     );
   });
-  it("auto-opens a fresh artifact without vhosts and does not open older history", async () => {
+  it("auto-opens a fresh verified artifact without vhosts and rejects invalid grants", async () => {
     localStorage.setItem(UI_KEYS.sessionRightPane, "true");
     invalidateLocalStorageValues();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/artifacts/grants/bogus-token")) {
+        return new Response(JSON.stringify({ valid: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/artifacts/grants/")) {
+        return new Response(JSON.stringify({ valid: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    });
     const artifact = (id: string): Message => ({
       uuid: id,
       content: [
@@ -186,6 +205,7 @@ describe("session right pane lifecycle", () => {
       ],
     });
     const previous = artifact("previous-token");
+    const bogus = artifact("bogus-token");
     const latest = artifact("latest-token");
     const { result, rerender } = renderHook(
       ({ messages }) =>
@@ -198,9 +218,17 @@ describe("session right pane lifecycle", () => {
         ),
       { initialProps: { messages: [previous] } },
     );
+    await waitFor(() => expect(result.current.apps).toHaveLength(1));
     expect(result.current.selected).toBeUndefined();
-    rerender({ messages: [previous, latest] });
-    expect(result.current.selected?.artifactToken).toBe("latest-token");
+    rerender({ messages: [previous, bogus, latest] });
+    await waitFor(() =>
+      expect(result.current.selected?.artifactToken).toBe("latest-token"),
+    );
+    // Bogus token is never associated; dismissing latest does not reopen previous.
+    expect(result.current.apps.map((a) => a.artifactToken)).toEqual([
+      "previous-token",
+      "latest-token",
+    ]);
     act(() => result.current.close());
     act(() => result.current.select(result.current.apps[0]!.url));
     await act(() => result.current.kill());
@@ -208,6 +236,9 @@ describe("session right pane lifecycle", () => {
     expect(result.current.selected).toBeUndefined();
     act(() => result.current.select(result.current.apps[0]!.url));
     expect(result.current.selected?.artifactToken).toBe("previous-token");
+    act(() => result.current.close());
+    act(() => result.current.dismiss(result.current.apps[1]!.announcementId));
+    expect(result.current.selected).toBeUndefined();
   });
   it("defaults off, retains selectable links, isolates sessions and honors close", () => {
     const messages = [output("one")];

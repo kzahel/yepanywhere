@@ -110,12 +110,22 @@ it("configures, creates, and revokes artifacts through the app's public routes",
     });
     expect(response.status).toBe(200);
     const grant = await response.json();
+    const token = new URL(grant.url).pathname.split("/")[2]!;
+    expect(
+      await (await call(`/api/artifacts/grants/${token}`, "GET")).json(),
+    ).toEqual({ valid: true });
+    expect(
+      await (await call("/api/artifacts/grants/bogus-tok", "GET")).json(),
+    ).toEqual({ valid: false });
     expect(
       await (await instance.artifactServer.app.request(grant.url)).text(),
     ).toBe("<h1>Public route</h1>");
     expect((await call(`/api/artifacts/${grant.id}`, "DELETE")).status).toBe(
       200,
     );
+    expect(
+      await (await call(`/api/artifacts/grants/${token}`, "GET")).json(),
+    ).toEqual({ valid: false });
     expect((await instance.artifactServer.app.request(grant.url)).status).toBe(
       404,
     );

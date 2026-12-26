@@ -66,6 +66,12 @@ export function createArtifactRoutes(options: {
       );
     return c.json(grant);
   });
+  routes.get("/artifacts/grants/:token", async (c) => {
+    const valid =
+      options.server.available &&
+      (await options.server.hasGrant(c.req.param("token")));
+    return c.json({ valid });
+  });
   routes.delete("/artifacts/:id", async (c) => {
     await options.server.revoke(c.req.param("id"));
     return c.json({ success: true });

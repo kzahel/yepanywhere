@@ -1,7 +1,11 @@
 import { createContext, useContext, useMemo } from "react";
 import type { SessionAppConfig } from "../lib/sessionVhostApps";
 import type { Message } from "../types";
-import { sessionToolUrls, sessionVhostApp } from "../lib/sessionVhostApps";
+import {
+  collectToolUseOrigins,
+  sessionToolUrlsWithOrigins,
+  sessionVhostApp,
+} from "../lib/sessionVhostApps";
 import styles from "./SessionAppLinks.module.css";
 
 export const SessionAppLinkContext = createContext<{
@@ -84,8 +88,9 @@ export function SessionAppLinks({
     string,
     NonNullable<ReturnType<typeof sessionVhostApp>>
   >();
+  const toolUseById = collectToolUseOrigins(messages);
   for (const message of messages) {
-    for (const raw of sessionToolUrls(message)) {
+    for (const raw of sessionToolUrlsWithOrigins(message, toolUseById)) {
       const app = sessionVhostApp(raw, context.config, window.location.href);
       if (app) apps.set(app.url, app);
     }

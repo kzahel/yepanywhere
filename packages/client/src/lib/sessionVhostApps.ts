@@ -26,22 +26,244 @@ export interface SessionVhostLinkContext {
 }
 
 const toolUrls = new WeakMap<Message, string[]>();
+const toolResultUrlBlocks = new WeakMap<
+  Message,
+  Array<{ toolUseId?: string; urls: string[] }>
+>();
+
+export interface ToolUseOrigin {
+  name: string;
+  command?: string;
+}
+
+const READ_SEARCH_TOOL_NAMES = new Set([
+  "read",
+  "grep",
+  "glob",
+  "lsp",
+  "webfetch",
+  "websearch",
+  "read_file",
+  "grep_search",
+  "find_by_name",
+  "list_dir",
+  "view_file",
+  "view_file_outline",
+  "view_code_item",
+  "search_web",
+]);
+
+const SHELL_TOOL_NAMES = new Set(["bash", "exec", "run_command", "shell"]);
+
+const READ_INSPECT_EXECUTABLES = new Set([
+  "rg",
+  "grep",
+  "egrep",
+  "fgrep",
+  "cat",
+  "tail",
+  "head",
+  "sed",
+  "awk",
+  "less",
+  "more",
+  "nl",
+  "jq",
+  "ls",
+  "find",
+  "wc",
+  "diff",
+  "bat",
+  "strings",
+  "xxd",
+  "od",
+  "hexdump",
+  "echo",
+  "printf",
+  "true",
+]);
+
+const GIT_READ_SUBCOMMANDS = new Set(["diff", "show", "log", "grep", "status"]);
+const SESSIONS_READ_SUBCOMMANDS = new Set(["read", "search", "sql", "list"]);
+
+/** Extract the executable basename and first arg of one shell command segment. */
+function parseShellSegment(
+  segment: string,
+): { exe: string; sub?: string } | undefined {
+  const tokens = segment.trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  // Skip leading env assignments and trivial wrappers (`env`, `command`).
+  while (i < tokens.length) {
+    const tok = tokens[i]!;
+    if (
+      /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok) ||
+      tok === "env" ||
+      tok === "command"
+    ) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  const rawExe = tokens[i];
+  if (!rawExe) return undefined;
+  const exe =
+    rawExe
+      .replace(/^['"]|['"]$/g, "")
+      .split("/")
+      .at(-1)
+      ?.toLowerCase() ?? "";
+  const sub = tokens[i + 1]?.replace(/^['"]|['"]$/g, "").toLowerCase();
+  return exe ? { exe, sub } : undefined;
+}
+
+/**
+ * True when a shell command consists exclusively of directory changes and
+ * read/search/inspection commands (never invoking `ya-artifact` or another
+ * non-read command).
+ */
+function isReadInspectShellCommand(command: string): boolean {
+  const segments = command
+    .split(/(?:&&|\|\||;|\||\r?\n)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!segments.length) return false;
+  let sawReadCmd = false;
+  for (const segment of segments) {
+    const parsed = parseShellSegment(segment);
+    if (!parsed) continue;
+    const { exe, sub } = parsed;
+    if (exe === "cd" || exe === "pushd" || exe === "popd") continue;
+    if (exe === "ya-artifact") return false;
+    if (READ_INSPECT_EXECUTABLES.has(exe)) {
+      sawReadCmd = true;
+      continue;
+    }
+    if (exe === "git" && sub && GIT_READ_SUBCOMMANDS.has(sub)) {
+      sawReadCmd = true;
+      continue;
+    }
+    if (exe === "sessions" && sub && SESSIONS_READ_SUBCOMMANDS.has(sub)) {
+      sawReadCmd = true;
+      continue;
+    }
+    return false;
+  }
+  return sawReadCmd;
+}
+
+/** Map each `tool_use` block id across `messages` to its tool name and shell command. */
+export function collectToolUseOrigins(
+  messages: readonly Message[],
+): Map<string, ToolUseOrigin> {
+  const origins = new Map<string, ToolUseOrigin>();
+  for (const message of messages) {
+    const content = message.message?.content ?? message.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (
+        block.type !== "tool_use" ||
+        typeof block.id !== "string" ||
+        typeof block.name !== "string"
+      )
+        continue;
+      const input =
+        block.input && typeof block.input === "object"
+          ? (block.input as Record<string, unknown>)
+          : undefined;
+      const command =
+        typeof input?.command === "string"
+          ? input.command
+          : typeof input?.CommandLine === "string"
+            ? input.CommandLine
+            : typeof input?.cmd === "string"
+              ? input.cmd
+              : undefined;
+      origins.set(block.id, { name: block.name, command });
+    }
+  }
+  return origins;
+}
+
+function isArtifactPathnameUrl(raw: string): boolean {
+  try {
+    return new URL(raw).pathname.startsWith("/a/");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Exclude incidental URLs scraped from read/search tools (or read/grep shell
+ * commands printing test fixtures or other sessions' logs).
+ */
+function shouldSkipToolUrl(
+  raw: string,
+  origin: ToolUseOrigin | undefined,
+): boolean {
+  if (!origin) return false;
+  const tool = origin.name.trim().toLowerCase();
+  if (READ_SEARCH_TOOL_NAMES.has(tool)) return true;
+  if (
+    SHELL_TOOL_NAMES.has(tool) &&
+    isArtifactPathnameUrl(raw) &&
+    origin.command &&
+    isReadInspectShellCommand(origin.command)
+  )
+    return true;
+  return false;
+}
+
+function extractToolResultUrlBlocks(
+  message: Message,
+): Array<{ toolUseId?: string; urls: string[] }> {
+  const cached = toolResultUrlBlocks.get(message);
+  if (cached) return cached;
+  const content = message.message?.content ?? message.content;
+  const blocks: Array<{ toolUseId?: string; urls: string[] }> = [];
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (block.type !== "tool_result") continue;
+      const urls =
+        trimmedOutputFacts(message, block)?.appUrls ??
+        localAppUrls(block.content);
+      if (!urls.length) continue;
+      blocks.push({
+        toolUseId:
+          typeof block.tool_use_id === "string" ? block.tool_use_id : undefined,
+        urls,
+      });
+    }
+  }
+  toolResultUrlBlocks.set(message, blocks);
+  return blocks;
+}
 
 /** Discover local app URLs only in tool result text, without rescanning immutable history. */
 export function sessionToolUrls(message: Message): string[] {
   const cached = toolUrls.get(message);
   if (cached) return cached;
-  const content = message.message?.content ?? message.content;
-  const urls = Array.isArray(content)
-    ? content.flatMap((block) =>
-        block.type === "tool_result"
-          ? (trimmedOutputFacts(message, block)?.appUrls ??
-            localAppUrls(block.content))
-          : [],
-      )
-    : [];
+  const urls = extractToolResultUrlBlocks(message).flatMap(
+    (block) => block.urls,
+  );
   toolUrls.set(message, urls);
   return urls;
+}
+
+/**
+ * Discover local app URLs in tool result text while filtering out incidental
+ * URLs scraped from read/search tools or read/grep shell commands.
+ */
+export function sessionToolUrlsWithOrigins(
+  message: Message,
+  toolUseById: ReadonlyMap<string, ToolUseOrigin>,
+): string[] {
+  return extractToolResultUrlBlocks(message).flatMap(({ toolUseId, urls }) => {
+    const origin = toolUseId ? toolUseById.get(toolUseId) : undefined;
+    return origin
+      ? urls.filter((raw) => !shouldSkipToolUrl(raw, origin))
+      : urls;
+  });
 }
 
 /** Rewrite a loopback tool URL through the operator's static vhost table. */
