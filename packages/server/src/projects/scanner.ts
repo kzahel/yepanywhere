@@ -150,6 +150,7 @@ export class ProjectScanner {
     | null;
   private cacheRevision = 0;
   private cleanRevision = 0;
+  private snapshotRevision = -1;
   private snapshot: ProjectSnapshot | null = null;
   private claudeDirectories: Map<string, ClaudeProjectDirectory> | null = null;
   private changedClaudeDirectories = new Set<string>();
@@ -170,6 +171,7 @@ export class ProjectScanner {
   private retainedTimer: ReturnType<typeof setTimeout> | null = null;
   private retainedNeedsRefresh = true;
   private retainedRetryAfter = 0;
+  private retainedDiscardStreak = 0;
   private retainedRefreshError: string | undefined;
   private eventBus: EventBus | undefined;
   private unsubscribeEventBus: (() => void) | null = null;
@@ -433,13 +435,18 @@ export class ProjectScanner {
       (!this.retainedNeedsRefresh && this.cleanRevision === this.cacheRevision)
     )
       return;
-    this.retainedTimer = setTimeout(
-      () => {
-        this.retainedTimer = null;
-        void this.refreshRetainedProjects();
-      },
-      this.snapshot ? 300 : 0,
-    );
+    // Single invalidations coalesce at 300ms; sustained write storms that
+    // repeatedly discard retained refreshes back off exponentially up to 5s
+    // so external bulk writers cannot pin the main thread in a discard loop.
+    const delayMs = !this.snapshot
+      ? 0
+      : this.retainedDiscardStreak >= 2
+        ? Math.min(5_000, 300 * 2 ** (this.retainedDiscardStreak - 1))
+        : 300;
+    this.retainedTimer = setTimeout(() => {
+      this.retainedTimer = null;
+      void this.refreshRetainedProjects();
+    }, delayMs);
     this.retainedTimer.unref?.();
   }
 
@@ -541,12 +548,24 @@ export class ProjectScanner {
         if (timing && !this.disposed)
           this.handover.settle(timing, accepted, snapshot.projects.length);
         if (accepted) {
+          this.retainedDiscardStreak = 0;
           this.projectFacts?.replace(snapshot.projects, proof);
           this.snapshot = snapshot;
+          this.snapshotRevision = scanRevision;
           this.cleanRevision = scanRevision;
           if (shouldPersist) {
             this.scheduleSnapshotSave(snapshot, scanRevision);
           }
+        } else if (!this.disposed) {
+          this.retainedDiscardStreak += 1;
+          // Advance the display snapshot for newer revisions even during a
+          // sustained write storm (fencing obsolete older scans), while keeping
+          // cleanRevision behind cacheRevision so a trailing refresh converges.
+          if (scanRevision > this.snapshotRevision) {
+            this.snapshot = snapshot;
+            this.snapshotRevision = scanRevision;
+          }
+          this.scheduleRetainedRefresh();
         }
         return snapshot;
       })
@@ -931,7 +950,15 @@ export class ProjectScanner {
 
   private handleFileChange(event: FileChangeEvent): void {
     const observed = this.projectFacts?.observe(event) ?? false;
-    if (event.fileType !== "session" && event.fileType !== "agent-session") {
+    const isCodexDateDir =
+      event.provider === "codex" &&
+      event.fileType === "other" &&
+      this.isCodexDateDirPath(event.path);
+    if (
+      event.fileType !== "session" &&
+      event.fileType !== "agent-session" &&
+      !isCodexDateDir
+    ) {
       return;
     }
 
@@ -955,6 +982,17 @@ export class ProjectScanner {
     if (event.provider === "codex") {
       this.codexScanner?.invalidateCache(event.path);
     }
+  }
+
+  private isCodexDateDirPath(targetPath: string): boolean {
+    const rel = relative(this.codexSessionsDir, targetPath);
+    if (!rel || rel.startsWith("..")) return false;
+    const parts = rel.split(sep).filter(Boolean);
+    return (
+      parts.length >= 1 &&
+      parts.length <= 3 &&
+      parts.every((segment) => /^\d{2,4}$/.test(segment))
+    );
   }
 
   private async scanProjects(

@@ -756,6 +756,10 @@ export class SessionCatalogService {
         throwIfAborted(signal);
         const { row, key } = this.prepareRow(candidate, adapter);
         rowsScanned++;
+        if (rowsScanned % 100 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          throwIfAborted(signal);
+        }
         const previous = index.get(key);
         if (previous !== undefined) {
           this.duplicateRows++;

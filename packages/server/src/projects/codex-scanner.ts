@@ -11,7 +11,7 @@
  * when multiple callers need session data in the same request cycle.
  */
 
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { SessionDiscoveryIndex } from "../indexes/SessionDiscoveryIndex.js";
@@ -96,6 +96,37 @@ export interface CodexScannerOptions {
 /** How long to cache scan results (ms) */
 const SCAN_CACHE_TTL = 5_000;
 const DEFAULT_SLOW_LOG_THRESHOLD_MS = 250;
+const DIR_YIELD_INTERVAL = 16;
+
+const yieldEventLoop = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
+function isPathWithinDir(filePath: string, dirPath: string): boolean {
+  const rel = relative(dirPath, filePath);
+  return rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
+}
+
+/** True for a Codex date subtree under sessionsDir (`YYYY`, `YYYY/MM`, `YYYY/MM/DD`). */
+function isCodexDateSubdirRelativePath(relativePath: string): boolean {
+  const parts = relativePath.split(sep).filter(Boolean);
+  return (
+    parts.length >= 1 &&
+    parts.length <= 3 &&
+    parts.every((segment) => /^\d{2,4}$/.test(segment))
+  );
+}
+
+/** Drop redundant descendant directories so overlapping roots are walked once. */
+function collapseOverlappingDirs(dirs: readonly string[]): string[] {
+  const unique = [...new Set(dirs)].sort((a, b) => a.length - b.length);
+  const roots: string[] = [];
+  for (const dir of unique) {
+    if (!roots.some((parent) => isPathWithinDir(dir, parent))) {
+      roots.push(dir);
+    }
+  }
+  return roots;
+}
 
 export interface CodexScannerMetrics {
   sessionsDir: string;
@@ -125,6 +156,7 @@ export class CodexSessionScanner {
   } | null = null;
   private lastScanMetrics: CodexScannerMetrics | null = null;
   private changedFiles = new Set<string>();
+  private changedDirs = new Set<string>();
   private scanEpoch = 0;
   private inFlightScan: Promise<CodexSessionInfo[]> | null = null;
   /** The tree observation epoch the in-flight scan will be accepted under. */
@@ -145,17 +177,29 @@ export class CodexSessionScanner {
     if (filePath) {
       const relativePath = relative(this.sessionsDir, filePath);
       if (
+        relativePath !== "" &&
         relativePath.split(sep)[0] !== ".." &&
-        !isAbsolute(relativePath) &&
-        isCodexRolloutFileName(filePath)
+        !isAbsolute(relativePath)
       ) {
-        this.changedFiles.add(plainCodexRolloutPath(filePath));
+        if (isCodexRolloutFileName(filePath)) {
+          this.changedFiles.add(plainCodexRolloutPath(filePath));
+          return;
+        }
+        // Dirty date subdirectory (e.g. ~/.codex/sessions/2026/12/26): refresh
+        // only this subtree rather than discarding the full historical cache.
+        if (isCodexDateSubdirRelativePath(relativePath)) {
+          this.changedDirs.add(filePath);
+          return;
+        }
+        // Ignore unrelated non-rollout files inside the sessions tree so they
+        // never poison dirty-dir reads with ENOTDIR or force a full-tree walk.
         return;
       }
     }
     this.scanEpoch += 1;
     this.cachedScan = null;
     this.changedFiles.clear();
+    this.changedDirs.clear();
   }
 
   /**
@@ -317,6 +361,7 @@ export class CodexSessionScanner {
     if (
       this.cachedScan &&
       this.changedFiles.size === 0 &&
+      this.changedDirs.size === 0 &&
       (allowStaleSnapshot ||
         isCodexRolloutTreeEnumerationTrusted(
           this.sessionsDir,
@@ -329,9 +374,12 @@ export class CodexSessionScanner {
 
     const epoch = this.scanEpoch;
     const changed = [...this.changedFiles];
+    const changedDirs = [...this.changedDirs];
     this.changedFiles.clear();
+    this.changedDirs.clear();
     const accepted = this.cachedScan;
-    const incremental = accepted !== null && changed.length > 0;
+    const incremental =
+      accepted !== null && (changed.length > 0 || changedDirs.length > 0);
     // A rescan proves only what the watcher could have reported from its
     // start, so read the epoch before walking.
     const observationEpoch = incremental
@@ -339,7 +387,10 @@ export class CodexSessionScanner {
       : getCodexRolloutTreeEpoch(this.sessionsDir);
     const scan = (async () => {
       try {
-        const updates = await this.scanFiles(incremental ? changed : null);
+        const updates =
+          incremental && changedDirs.length > 0
+            ? await this.scanFiles(changed, changedDirs)
+            : await this.scanFiles(incremental ? changed : null);
         let result = updates;
         if (incremental) {
           const sessions = new Map(
@@ -349,20 +400,29 @@ export class CodexSessionScanner {
             ]),
           );
           for (const filePath of changed) sessions.delete(filePath);
+          if (changedDirs.length > 0) {
+            for (const key of sessions.keys()) {
+              if (changedDirs.some((dir) => isPathWithinDir(key, dir))) {
+                sessions.delete(key);
+              }
+            }
+          }
           for (const row of updates)
             sessions.set(plainCodexRolloutPath(row.filePath), row);
           result = [...sessions.values()];
         }
-        if (epoch === this.scanEpoch)
+        if (epoch === this.scanEpoch) {
           this.cachedScan = {
             result,
             timestamp: Date.now(),
             epoch: observationEpoch,
           };
+        }
         return result;
       } catch (error) {
         if (epoch === this.scanEpoch) {
           for (const filePath of changed) this.changedFiles.add(filePath);
+          for (const dir of changedDirs) this.changedDirs.add(dir);
         }
         throw error;
       }
@@ -378,6 +438,7 @@ export class CodexSessionScanner {
 
   private async scanFiles(
     changed: string[] | null,
+    changedDirs?: string[],
   ): Promise<CodexSessionInfo[]> {
     const metrics = createCodexScannerMetrics(this.sessionsDir);
     const scanStartedAt = Date.now();
@@ -395,32 +456,57 @@ export class CodexSessionScanner {
       return [];
     }
 
-    // Recursively find all Codex rollout files. Codex may compress cold
-    // rollouts from rollout-*.jsonl to rollout-*.jsonl.zst.
-    const files = changed
-      ? []
-      : await this.findJsonlFiles(this.sessionsDir, metrics);
-    if (changed) {
-      for (const plainPath of changed) {
+    // Recursively find Codex rollout files (full tree, or only dirty subtrees
+    // and dirty files on incremental refresh). Codex may compress cold rollouts
+    // from rollout-*.jsonl to rollout-*.jsonl.zst.
+    const dirs = collapseOverlappingDirs(changedDirs ?? []);
+    let files: string[];
+    if (!changed && dirs.length === 0) {
+      files = await this.findJsonlFiles(this.sessionsDir, metrics);
+    } else {
+      const discovered = new Set<string>();
+      for (const dir of dirs) {
+        let dirStats: Awaited<ReturnType<typeof lstat>>;
+        try {
+          dirStats = await lstat(dir);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "ENOENT" || code === "ENOTDIR") continue;
+          throw error;
+        }
+        // Match full enumeration: never follow symlinks or read regular files.
+        if (!dirStats.isDirectory() || dirStats.isSymbolicLink()) continue;
+        const dirFiles: string[] = [];
+        await this.collectJsonlFiles(dir, dirFiles, metrics);
+        for (const f of dirFiles) discovered.add(f);
+      }
+      for (const plainPath of changed ?? []) {
+        if (dirs.some((dir) => isPathWithinDir(plainPath, dir))) continue;
         const filePath = await findCodexRolloutRepresentation(plainPath);
-        if (!filePath) continue;
-        files.push(filePath);
+        if (!filePath || discovered.has(filePath)) continue;
+        discovered.add(filePath);
         metrics.rolloutFilesFound += 1;
         if (codexRolloutRepresentation(filePath) === "zstd")
           metrics.compressedRolloutFiles += 1;
         else metrics.plainRolloutFiles += 1;
       }
+      const discoveredList = [...discovered];
+      files = preferPlainCodexRollouts(discoveredList);
       metrics.rolloutFilesAfterPrecedence = files.length;
+      metrics.precedenceSkippedCompressed =
+        discoveredList.length - files.length;
     }
 
     getLogger().debug(
       `[CodexScanner] Found ${files.length} .jsonl files in ${this.sessionsDir}`,
     );
 
-    // Read first line of each file in parallel (with concurrency limit)
+    // Read first line of each file in parallel (with concurrency limit),
+    // yielding between batches so unrelated HTTP routes are not starved.
     const BATCH_SIZE = 50;
     let failCount = 0;
     for (let i = 0; i < files.length; i += BATCH_SIZE) {
+      if (i > 0) await yieldEventLoop();
       const batch = files.slice(i, i + BATCH_SIZE);
       const results = await Promise.allSettled(
         batch.map((f) => this.readSessionMeta(f, metrics)),
@@ -476,6 +562,9 @@ export class CodexSessionScanner {
   ): Promise<void> {
     try {
       metrics.directoriesVisited += 1;
+      if (metrics.directoriesVisited % DIR_YIELD_INTERVAL === 0) {
+        await yieldEventLoop();
+      }
       const entries = await readdir(dir, { withFileTypes: true });
 
       for (const entry of entries) {
