@@ -355,7 +355,11 @@ export class PeerAccessManager {
           ? { serverHostname: host.identity.hostname }
           : {}),
         ...(host?.identity?.icon ? { serverIcon: host.identity.icon } : {}),
-        ...(route?.kind === "relay" ? { relayUsername: route.username } : {}),
+        // An outgoing relay route names a peer-only registration, not a login.
+        ...(host?.setupRoute?.kind === "relay" &&
+        isValidRelayUsername(host.setupRoute.username)
+          ? { relayUsername: host.setupRoute.username }
+          : {}),
         ...(directUrl ? { directUrl } : {}),
       };
     } catch {

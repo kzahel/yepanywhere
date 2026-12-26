@@ -6,6 +6,7 @@ import type {
 import { SUPERUSER } from "../auth/principal.js";
 import { CoreApiError } from "../core-api/errors.js";
 import {
+  type HostInbox,
   inboxFollowSchema,
   inboxSchema,
   readHostInbox,
@@ -19,11 +20,11 @@ import type { SessionRelationshipStore } from "../sessions/SessionRelationshipSt
 import { busEventChangesSessionCollection } from "../sessions/sessionCollectionGeneration.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import {
-  type HostInbox,
-  localParents,
-  mergeInbox,
-  webTarget,
-} from "./fleet-inbox-merge.js";
+  EIGHT_HOURS_MS,
+  THIRTY_MINUTES_MS,
+  TWENTY_FOUR_HOURS_MS,
+} from "./inbox-snapshot.js";
+import { localParents, mergeInbox, webTarget } from "./fleet-inbox-merge.js";
 
 interface Peer {
   id: string;
@@ -34,6 +35,12 @@ interface Peer {
   lastSyncedAt?: string;
   inbox?: HostInbox;
   retry?: ReturnType<typeof setTimeout>;
+  /** A full snapshot read, rather than a follow, is waiting or in flight. */
+  snapshotting: boolean;
+  /** A nudge arrived during that read, which may predate its cause. */
+  refreshRequested: boolean;
+  /** When a peer that reports no change is reread anyway. */
+  nextRefreshAt: number;
 }
 
 interface Listener {
@@ -52,6 +59,26 @@ interface FleetDeps {
 
 const WATCH_SLOTS = 24;
 const delays = [2000, 4000, 8000, 15000, 30000];
+const QUIET_REFRESH_MS = 60_000;
+
+/**
+ * Nothing advances a peer's revision when a row merely ages out of its tier or
+ * the host's health drifts. Both are read against the peer's own clock.
+ */
+function quietRefreshDelay(inbox: HostInbox) {
+  const observed = Date.parse(inbox.observedAt);
+  let delay = QUIET_REFRESH_MS;
+  for (const [rows, window] of [
+    [inbox.recentActivity, THIRTY_MINUTES_MS],
+    [inbox.unread8h, EIGHT_HOURS_MS],
+    [inbox.unread24h, TWENTY_FOUR_HOURS_MS],
+  ] as const)
+    for (const { updatedAt } of rows) {
+      const left = Date.parse(updatedAt) + window - observed;
+      if (left >= 0) delay = Math.min(delay, left + 1);
+    }
+  return delay;
+}
 
 function failureStatus(error: unknown, attempts: number): FleetHostStatus {
   if (error instanceof CoreApiError) {
@@ -166,16 +193,25 @@ export class FleetInboxService {
 
   private start(id: string, route: OutgoingRoute, previous?: Peer) {
     const granted = route.operations.includes("inbox");
+    // Rows stay current while a connected peer is reread.
+    const connected = previous?.status === "connected";
     const peer: Peer = {
       id,
       access: route,
       controller: new AbortController(),
-      status: granted ? "connecting" : "auth-required",
+      status: !granted
+        ? "auth-required"
+        : connected
+          ? "connected"
+          : "connecting",
       inbox: previous?.inbox,
       lastSyncedAt: previous?.lastSyncedAt,
+      snapshotting: granted,
+      refreshRequested: false,
+      nextRefreshAt: 0,
     };
     this.peers.set(id, peer);
-    this.changed(id);
+    if (!connected) this.changed(id);
     if (
       granted &&
       route.expiresAt !== undefined &&
@@ -198,11 +234,14 @@ export class FleetInboxService {
       this.changed();
     for (const peer of this.peers.values()) {
       if (serverId && serverId !== peer.id) continue;
+      if (!peer.access.operations.includes("inbox")) continue;
       if (
-        !peer.access.operations.includes("inbox") ||
-        peer.status === "connecting"
-      )
+        peer.snapshotting &&
+        (peer.status === "connecting" || peer.status === "connected")
+      ) {
+        peer.refreshRequested = true;
         continue;
+      }
       peer.controller.abort();
       this.start(peer.id, peer.access, peer);
     }
@@ -245,7 +284,8 @@ export class FleetInboxService {
       signal.throwIfAborted();
       if (cursor === undefined) return inboxSchema.parse(result);
       const update = inboxFollowSchema.parse(result);
-      if (!update.changed && update.revision === cursor) return undefined;
+      // A revision behind the cursor means the peer restarted its counter.
+      if (!update.changed && update.revision <= cursor) return update.revision;
       if (
         !update.changed ||
         update.revision !== update.inbox.revision ||
@@ -266,9 +306,13 @@ export class FleetInboxService {
     while (!signal.aborted) {
       try {
         const started = performance.now();
+        peer.snapshotting = cursor === undefined;
         const inbox = await this.request(peer, cursor);
+        peer.snapshotting = false;
         if (signal.aborted) return;
-        if (!inbox) {
+        if (typeof inbox === "number") {
+          if (inbox !== cursor || Date.now() >= peer.nextRefreshAt)
+            cursor = undefined;
           // Protect against peers that acknowledge a long poll immediately.
           if (performance.now() - started < 1000) await pause(peer, 1000);
           continue;
@@ -284,10 +328,14 @@ export class FleetInboxService {
         peer.status = "connected";
         peer.lastError = undefined;
         peer.lastSyncedAt = new Date().toISOString();
+        peer.nextRefreshAt = Date.now() + quietRefreshDelay(inbox);
         cursor = inbox.revision;
         attempts = 0;
         this.changed(connected ? undefined : peer.id);
-        if (!peer.access.operations.includes("followInbox")) {
+        if (peer.refreshRequested) {
+          peer.refreshRequested = false;
+          cursor = undefined;
+        } else if (!peer.access.operations.includes("followInbox")) {
           peer.status = "unsupported";
           peer.lastError = "follow_not_granted";
           this.changed(peer.id);
@@ -297,6 +345,7 @@ export class FleetInboxService {
           await pause(peer, 40);
       } catch (error) {
         if (signal.aborted) return;
+        peer.snapshotting = false;
         cursor = undefined;
         const status = failureStatus(error, ++attempts);
         const lastError =
@@ -312,6 +361,10 @@ export class FleetInboxService {
           this.changed(peer.id);
         }
         if (status === "auth-required" || status === "unsupported") return;
+        if (peer.refreshRequested) {
+          peer.refreshRequested = false;
+          continue;
+        }
         await pause(peer, delays[Math.min(attempts, delays.length) - 1]!);
       }
     }
@@ -361,8 +414,7 @@ export class FleetInboxService {
             this.host(this.peers.get(key)!),
           );
           this.statuses.clear();
-          for (const listener of this.listeners)
-            listener.changed(this.revision, hosts);
+          for (const listener of this.listeners) this.notify(listener, hosts);
         },
         this.listeners.size ? 40 : 250,
       );
@@ -370,11 +422,29 @@ export class FleetInboxService {
     });
   }
 
+  /** A listener that throws is dropped; the others are still told. */
+  private notify(listener: Listener, hosts: FleetHostSummary[]) {
+    try {
+      listener.changed(this.revision, hosts);
+    } catch {
+      this.listeners.delete(listener);
+      this.close(listener);
+    }
+  }
+
+  private close(listener: Listener) {
+    try {
+      listener.close();
+    } catch {
+      // Its stream is already gone.
+    }
+  }
+
   subscribe(listener: Listener, since: number) {
-    if (this.closed) listener.close();
+    if (this.closed) this.close(listener);
     else {
       this.listeners.add(listener);
-      if (since < this.revision) listener.changed(this.revision, []);
+      if (since < this.revision) this.notify(listener, []);
     }
     return () => {
       this.listeners.delete(listener);
@@ -459,7 +529,7 @@ export class FleetInboxService {
     clearTimeout(this.publishTimer);
     clearTimeout(this.expiryTimer);
     this.statuses.clear();
-    for (const listener of this.listeners) listener.close();
+    for (const listener of this.listeners) this.close(listener);
     this.listeners.clear();
   }
 }

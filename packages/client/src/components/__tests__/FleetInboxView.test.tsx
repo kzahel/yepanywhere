@@ -132,22 +132,23 @@ const crossHost = () =>
     ],
   });
 
-function renderFleet(response: FleetInboxResponse | null, error?: Error) {
-  return render(
-    <I18nProvider>
-      <MemoryRouter>
-        <FleetInboxView
-          fleet={{
-            snapshot: response,
-            loading: response === null && !error,
-            error: error ?? null,
-            unavailable: false,
-          }}
-        />
-      </MemoryRouter>
-    </I18nProvider>,
-  );
-}
+const fleetView = (response: FleetInboxResponse | null, error?: Error) => (
+  <I18nProvider>
+    <MemoryRouter>
+      <FleetInboxView
+        fleet={{
+          snapshot: response,
+          loading: response === null && !error,
+          error: error ?? null,
+          unavailable: false,
+        }}
+      />
+    </MemoryRouter>
+  </I18nProvider>
+);
+
+const renderFleet = (response: FleetInboxResponse | null, error?: Error) =>
+  render(fleetView(response, error));
 
 const tree = (key: string) =>
   document.querySelector<HTMLElement>(`[data-fleet-tree="${key}"]`)!;
@@ -309,6 +310,62 @@ describe("FleetInboxView trees", () => {
     expect(treeKeys()).toHaveLength(4);
   });
 
+  it("names a launching server the fleet does not list from the row", () => {
+    const launchedElsewhere = (serverId: string) =>
+      snapshot({
+        active: [
+          item(HUB, "worker", {
+            activity: "in-turn",
+            createdBy: {
+              serverId: "away-id",
+              sessionId: "boss",
+              trust: "peer-attested",
+            },
+            createdByPeer: {
+              serverId,
+              sessionId: "boss",
+              serverIcon: "🚀",
+              serverLabel: "away",
+            },
+          }),
+        ],
+      });
+    const view = renderFleet(launchedElsewhere("away-id"));
+    const route = screen.getByTestId("fleet-route");
+    expect(route.textContent).toBe("🚀→☁️");
+    expect(route.getAttribute("aria-label")).toBe(
+      "Launched from away, runs on work-desktop",
+    );
+    expect(screen.getByTestId("fleet-via-parent").textContent).toBe(
+      "via 🚀 away",
+    );
+    // Details of some other server are not borrowed.
+    view.rerender(fleetView(launchedElsewhere("other-id")));
+    expect(screen.getByTestId("fleet-route").textContent).toBe("🖥️→☁️");
+  });
+
+  it("says when a root is unread or holds only background work", () => {
+    renderFleet(
+      snapshot({
+        active: [
+          item(HUB, "boss", {
+            hasUnread: true,
+            providerPhase: { phase: "background" },
+          }),
+          item(GYM, "worker", { activity: "in-turn", ...fromHub("boss") }),
+          item(HUB, "held", { providerPhase: { phase: "background" } }),
+        ],
+      }),
+    );
+    const boss = within(tree(`${HUB}:boss`));
+    expect(boss.getByText("Unread")).toBeTruthy();
+    expect(boss.getByText("parent bg")).toBeTruthy();
+    // In the Background section the section already says so.
+    const held = within(tree(`${HUB}:held`));
+    expect(held.queryByText("Unread")).toBeNull();
+    expect(held.queryByText("parent bg")).toBeNull();
+  });
+
   it("keeps the last rows on screen when the stream fails", () => {
     renderFleet(crossHost(), new Error("stream down"));
     expect(screen.getByText(/stream down/)).toBeTruthy();
@@ -350,6 +407,19 @@ describe("FleetInboxView approvals", () => {
     );
     expect(api.getFleetSessionRequests).not.toHaveBeenCalled();
     expect(worker.queryByTestId("fleet-approve")).toBeNull();
+  });
+
+  it("keeps a sent answer through unrelated updates, until the next request", async () => {
+    const view = renderFleet(blocked());
+    const worker = () => within(child(`${GYM}:worker`));
+    fireEvent.click(worker().getByTestId("fleet-approve"));
+    await waitFor(() => expect(worker().getByText("Allowed")).toBeTruthy());
+    const updatedAt = new Date(Date.now() + 60_000).toISOString();
+    view.rerender(fleetView(blocked({ updatedAt })));
+    expect(worker().getByText("Allowed")).toBeTruthy();
+    view.rerender(fleetView(blocked({ updatedAt, pendingRequestId: "req-2" })));
+    expect(worker().queryByText("Allowed")).toBeNull();
+    expect(worker().getByTestId("fleet-approve")).toBeTruthy();
   });
 
   it("looks up the request when the row carries no id", async () => {

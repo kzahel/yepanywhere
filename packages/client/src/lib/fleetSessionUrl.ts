@@ -3,6 +3,7 @@
  * that server's own web UI, reached the way this tab reaches its server:
  * through the relay when this tab is on the relay, directly otherwise.
  */
+import { isValidRelayUsername } from "@yep-anywhere/shared";
 import { getRelayBasePath, RELAY_ROUTE_PREFIX } from "./remoteRoutePaths";
 
 /** How this tab is viewing its own server. */
@@ -43,7 +44,8 @@ function relayBaseUrl(
   relayUsername: string | undefined,
   viewer: FleetViewer,
 ): string | null {
-  if (!relayUsername) return null;
+  // Anything else, such as "..", could leave the relay route.
+  if (!relayUsername || !isValidRelayUsername(relayUsername)) return null;
   if (!isRelayViewer(viewer) && !viewer.servesRelayRoutes) return null;
   const path = getRelayBasePath(relayUsername);
   return `${viewer.origin}${viewer.browserPath?.(path) ?? path}`;

@@ -86,9 +86,9 @@ function refusalExit(status: number | undefined): FleetEventsExit | null {
   return null;
 }
 
-/** Whether a failed fleet request was refused for lack of owner proof. */
-export function isFleetForbidden(error: unknown): boolean {
-  return refusalExit(httpStatus(error))?.kind === "forbidden";
+/** Whether a failed fleet request would be refused again: 401, 403 or 404. */
+export function isFleetRefused(error: unknown): boolean {
+  return refusalExit(httpStatus(error)) !== null;
 }
 
 function deliverFleetFrame(

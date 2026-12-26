@@ -611,11 +611,17 @@ Local aliases and grouping never interpret the peer id. The local
 
 Remembered host details can supply `serverLabel`, `serverIcon` and
 `serverHostname`. Only a selected outgoing route supplies `directUrl`
-(the HTTP or HTTPS origin matching the direct peer WebSocket) or
-`relayUsername` (the peer relay registration, which may differ from the
-browser login). Incoming credentials alone imply no reverse route. No
+(the HTTP or HTTPS origin matching the direct peer WebSocket).
+`relayUsername` is the browser login remembered when the servers were
+connected over a relay, and only while it is a valid relay username. The
+route's own relay registration is for peers and never appears here.
+Incoming credentials alone imply no reverse route. No
 network lookup is needed. These hints and the reserved optional `titleHint`
 are for display only and grant no authority. Older servers omit the field.
+
+A peer that reads the v0 Inbox receives only `serverId`, `sessionId` and
+`titleHint`. How this server labels and reaches the launching server is not
+disclosed to another one.
 
 A session with `createdByPeer` and no local creator shows **Launched by**,
 the launching server's emoji, its label or else hostname, and `titleHint`

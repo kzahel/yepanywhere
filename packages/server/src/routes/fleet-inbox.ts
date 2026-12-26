@@ -51,22 +51,37 @@ function events(
         clearTimeout(heartbeat);
         signal.removeEventListener("abort", stop);
         unsubscribe();
-        if (!cancelled) controller.close();
+        if (cancelled) return;
+        try {
+          controller.close();
+        } catch {
+          // The stream already closed or errored on its own.
+        }
       };
+      // A full queue reports zero or less, and an errored stream null.
+      const writable = () => (controller.desiredSize ?? 0) > 0;
       function write(data: string) {
         if (closed || !authorized()) return stop();
-        controller.enqueue(encoder.encode(data));
+        try {
+          controller.enqueue(encoder.encode(data));
+        } catch {
+          stop();
+        }
+      }
+      function beat() {
+        heartbeat = setTimeout(tick, 15000);
+        heartbeat.unref?.();
       }
       flush = () => {
-        if (pending && controller.desiredSize) {
+        if (pending && writable()) {
           write(frame({ type: "fleet-updated", revision: pending }));
           pending = 0;
         }
       };
       function tick() {
         if (!authorized()) return stop();
-        if (controller.desiredSize) write(": keepalive\n\n");
-        if (!closed) heartbeat = setTimeout(tick, 15000);
+        if (writable()) write(": keepalive\n\n");
+        if (!closed) beat();
       }
       if (signal.aborted) return stop();
       signal.addEventListener("abort", stop, { once: true });
@@ -78,10 +93,11 @@ function events(
           close: stop,
           changed(revision, hosts) {
             if (revision <= since) return;
-            if (!controller.desiredSize) {
+            if (!writable()) {
               pending = revision;
               return;
             }
+            pending = 0;
             write(
               hosts
                 .map((host) =>
@@ -93,7 +109,9 @@ function events(
         },
         since,
       );
-      if (!closed) heartbeat = setTimeout(tick, 15000);
+      // Subscribing can deliver at once, and that write can end the stream.
+      if (closed) unsubscribe();
+      else beat();
     },
     pull() {
       flush();

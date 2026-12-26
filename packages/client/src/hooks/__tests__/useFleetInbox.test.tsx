@@ -20,8 +20,8 @@ const { api, server } = vi.hoisted(() => ({
   api: {
     getFleetInbox: vi.fn(),
     subscribeFleetEvents: vi.fn(),
-    isFleetForbidden: (error: unknown) =>
-      (error as { status?: number } | null)?.status === 403,
+    isFleetRefused: (error: unknown) =>
+      [401, 403, 404].includes((error as { status?: number }).status ?? 0),
   },
   server: {
     capabilities: ["fleet-inbox"] as string[],
@@ -204,6 +204,41 @@ describe("useFleetInbox live", () => {
     await act(async () => streams[0]?.fail(new Error("socket closed")));
     expect(result.current.snapshot?.revision).toBe(4);
     expect(result.current.error?.message).toBe("hub unreachable");
+  });
+
+  it.each([401, 403, 404])(
+    "stops reconnecting when the fallback read is refused with %i",
+    async (status) => {
+      vi.useFakeTimers();
+      api.getFleetInbox.mockRejectedValue(
+        Object.assign(new Error("refused"), { status }),
+      );
+      const { result } = renderHook(() => useFleetInbox("live"));
+      await act(async () => streams[0]?.fail(new Error("socket closed")));
+      expect(result.current).toMatchObject({
+        unavailable: true,
+        loading: false,
+        error: null,
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(streams).toHaveLength(1);
+      expect(api.getFleetInbox).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("closes a live stream when a reread is refused", async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useFleetInbox("live"));
+    act(() => streams[0]?.handlers.onSnapshot(snapshot(4)));
+    api.getFleetInbox.mockRejectedValueOnce(
+      Object.assign(new Error("refused"), { status: 403 }),
+    );
+    await act(async () => streams[0]?.handlers.onUpdated(5));
+    expect(result.current.unavailable).toBe(true);
+    expect(streams[0]?.signal.aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(streams).toHaveLength(1);
   });
 
   it("stops for good when the server refuses", async () => {

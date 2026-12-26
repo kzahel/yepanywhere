@@ -7,7 +7,7 @@ import {
 import { useEffect, useState } from "react";
 import {
   getFleetInbox,
-  isFleetForbidden,
+  isFleetRefused,
   subscribeFleetEvents,
 } from "../api/fleetInbox";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
@@ -107,6 +107,12 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
       patch(() => ({ snapshot, error: null, settled: true }));
     };
     patch(() => ({ error: null, settled: false }));
+    /** Neither the stream nor a read is tried again. */
+    const refuse = () => {
+      patch(() => ({ unavailable: true, settled: true }));
+      clearTimeout(retryTimer);
+      abort.abort();
+    };
 
     /** One snapshot read at a time; updates during it cost one more read. */
     const read = async (): Promise<void> => {
@@ -123,8 +129,7 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
           accept(next);
         } while (rereadWanted);
       } catch (failure) {
-        if (isFleetForbidden(failure))
-          patch(() => ({ unavailable: true, settled: true }));
+        if (isFleetRefused(failure)) refuse();
         // A probe that fails leaves the Local Inbox as it was.
         else
           patch(() => ({
@@ -171,7 +176,7 @@ export function useFleetInbox(mode: FleetInboxMode): FleetInboxState {
         );
         if (signal.aborted || exit.kind === "aborted") return;
         if (exit.kind === "closed") reconnectLater();
-        else patch(() => ({ unavailable: true, settled: true }));
+        else refuse();
       } catch {
         if (signal.aborted) return;
         // The stream is down; a plain read still shows the fleet meanwhile,

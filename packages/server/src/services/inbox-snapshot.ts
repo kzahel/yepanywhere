@@ -154,9 +154,9 @@ function summarizeProviderRuntimeStatus(
 }
 
 /** Time thresholds in milliseconds */
-const THIRTY_MINUTES_MS = 30 * 60 * 1000;
-const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+export const THIRTY_MINUTES_MS = 30 * 60 * 1000;
+export const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
+export const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 function getActiveProjectQueueSessionIds(
   projectQueueService: InboxDeps["projectQueueService"],

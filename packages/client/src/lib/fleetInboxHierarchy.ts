@@ -12,6 +12,7 @@ import type {
   FleetInboxItem,
   FleetInboxResponse,
 } from "@yep-anywhere/shared";
+import { inboxAncestorVisible } from "./inboxFilters";
 import {
   flatInboxSections,
   groupInboxSections,
@@ -128,7 +129,8 @@ function matchesFilters(row: FleetRow, filters: FleetFilters): boolean {
  * says where work runs, not who started it, so an ancestor on another server
  * still heads its tree, as does one whose own row the filter left out. The
  * project filter applies to ancestors as to any row: one outside the project
- * is not shown, and its children become top-level.
+ * is not shown, and its children become top-level. So do those of an ancestor
+ * whose own Inbox visibility hides it.
  */
 function ancestorsOf(
   kept: ReadonlyMap<string, FleetRow>,
@@ -143,6 +145,7 @@ function ancestorsOf(
     while (next && !kept.has(next.sessionId) && !ancestors[next.sessionId]) {
       if (filters.projectName && next.item.projectName !== filters.projectName)
         break;
+      if (!inboxAncestorVisible(next.item, false)) break;
       ancestors[next.sessionId] = next;
       next = index.rows.get(next.createdBySessionId ?? "");
     }

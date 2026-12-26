@@ -259,7 +259,7 @@ export function FleetApprovalActions({
 
 /** Remounts the approval controls whenever the request they answer changes. */
 export const fleetApprovalKey = (item: FleetInboxItem) =>
-  `${item.pendingRequestId ?? ""}:${item.updatedAt}`;
+  item.pendingRequestId ?? item.updatedAt;
 
 /** Shown on a row whose server is not connected: its last known state. */
 export function FleetCachedBadge({

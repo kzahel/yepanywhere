@@ -315,7 +315,8 @@ row, a returned ancestor or an unarchived hub session outside the tiers.
 Unresolved pointers never trigger remote reads or match by session id alone.
 Browser link hints use the host's Remote Access username and the selected
 route's direct HTTP origin or relay URL. The peer registration username
-cannot substitute for a browser login.
+cannot substitute for a browser login. A relay username that is not a valid
+registration name is dropped, by the hub and again by the client.
 
 Each enabled outgoing Inbox grant owns at most one cached protected reply
 (256 KiB, 64 targets). At most 24 snapshot or six-second follow requests
@@ -326,8 +327,15 @@ the last rows and marks them and the host stale. Reconnection waits 2, 4,
 `offline`. Expiry or an explicit authorization refusal clears the rows.
 Missing or unsupported operations do not trigger repeated retries. A grant
 for snapshots alone can show a stale snapshot with `unsupported` status.
+A connected peer that reports no change is still reread once a row is due to
+leave its tier, and at least about once a minute, so ages and health stay
+current. A peer whose revision falls behind the hub's cursor has restarted
+and is reread without a retry delay.
 `POST /api/fleet/refresh` with `{}` or `{"serverId":"…"}` requests an immediate
 attempt for all peers or one peer and returns `{"ok":true}` without waiting.
+A connected peer stays `connected` and its rows current during the attempt.
+Requests that arrive while a snapshot is being read share one more read
+after it.
 
 `GET /api/fleet/events` sends named SSE events. On an encrypted browser
 tunnel request streaming with `stream: true`. The JSON data has the same
@@ -336,6 +344,7 @@ A coalesced `fleet-updated` carries the new `revision` and tells the client
 to reread the snapshot. A `fleet-host-status` can also provide `host` and
 `revision`. Slow subscribers may receive just the latest revision. Reconnect
 always starts with a new snapshot. Revisions are local to a running hub.
+A subscriber whose stream breaks is released without affecting the others.
 
 Inbox rows can include `pendingRequestId` for a single pending request, even
 before the first native history appears. Only `tool-approval` supports inline
@@ -357,8 +366,9 @@ one paired peer. `?scope=fleet` selects Fleet and offers the control even
 before a peer answers. Local is the default and is the single-host Inbox,
 unchanged. To learn whether a peer is paired, Local reads the fleet snapshot
 once per visit and follows nothing. A server without the capability is asked
-nothing. A refusal (HTTP 403 or 401, on either read) hides the control and
-shows Local without an error, including when Fleet was requested.
+nothing. A refusal (HTTP 401, 403 or 404, on either read) hides the control
+and shows Local without an error, including when Fleet was requested. It also
+ends the stream and its reconnects.
 
 Fleet follows `GET /api/fleet/events` over direct HTTP or the encrypted
 relay stream. The first snapshot shows at once. A host status event replaces
@@ -393,13 +403,16 @@ through `parents` and through tier rows alike, under the
 [Grouped view](#grouped-view) rules for sections, idle roots, cycles and
 depth. A host filter says where work runs, not who started it: a creator on
 another server, or one whose own row the filter left out, still heads its
-tree. A creator outside the project filter is not shown, and its children
-become top-level.
+tree. A creator outside the project filter, or one whose
+[Inbox visibility](#session-labels-and-inbox-visibility) hides it, is not
+shown, and its children become top-level.
 
 A card leads with its server's emoji. A session launched from another server
 leads with `☁️ → 🏋️` instead, and names its launcher as `via ☁️ title` when
-that row is known, else by the launching server's name. A tree whose members
-run on more than one server lists their emojis on its strip. A nested row
+that row is known, else by the launching server's name. A launching server
+the hub is not paired with uses the row's own `createdByPeer` details. A tree
+whose members run on more than one server lists their emojis on its strip. A
+nested row
 shows its own server's emoji and name, its model, one label (`implementor`,
 `reviewer` or `supervisor` when it has one, else its first), **remote from
 ☁️** when its server is not its root's, and **cached** when its server is not
@@ -410,8 +423,8 @@ A row for a pending `tool-approval` has **Allow** and **Deny**. They answer
 `pendingRequestId` through the hub, or read the session's requests first
 when the row has none and answer its one answerable permission request. With
 none, the row says to open the session. A sent answer replaces the buttons
-with **Allowed** or **Denied** until the row's request changes; a failure
-shows its message and leaves both buttons. Questions have no inline answer.
+with **Allowed** or **Denied** until the row's request changes, even if the
+row updates otherwise; a failure shows its message and leaves both buttons. Questions have no inline answer.
 
 A row on the viewed server is an in-app link. A row on a peer opens that
 server's own session page in a new tab, marked `↗`. A viewer on the relay

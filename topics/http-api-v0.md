@@ -37,11 +37,12 @@ when the creator is among the returned rows or parents. No catalog-wide
 diagnostics accompany these rows.
 
 `observedAt` is an ISO timestamp. `host.id` identifies the target. Hostname,
-OS, architecture, icon and label are optional display facts. A configured
-Remote Access username may appear as `host.relayUsername`. Health reports the
-one-minute load, logical CPU count, available GiB (Linux MemAvailable when
-readable, otherwise free memory), and live nonterminated sessions in scope
-including idle owners. Health does not trigger events.
+OS, architecture, icon and label are optional display facts. A configured,
+valid Remote Access username may appear as `host.relayUsername`. A row's
+`createdByPeer` carries no server label or address for a peer caller. Health
+reports the one-minute load, logical CPU count, available GiB (Linux
+MemAvailable when readable, otherwise free memory), and live nonterminated
+sessions in scope including idle owners. Health does not trigger events.
 
 `revision` is a positive, process-local host counter. It advances on session
 collection changes including live provider phases. It may advance without a

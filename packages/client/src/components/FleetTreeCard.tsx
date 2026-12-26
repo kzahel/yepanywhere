@@ -1,6 +1,10 @@
 import { useId } from "react";
 import { useI18n } from "../i18n";
-import { fleetHostIcon, fleetHostName } from "../lib/fleetHostDisplay";
+import {
+  fleetHostIcon,
+  fleetHostName,
+  peerLauncherHost,
+} from "../lib/fleetHostDisplay";
 import {
   type FleetTreeGroup,
   fleetHostSpread,
@@ -50,6 +54,17 @@ function RootMark({ group }: { group: FleetTreeGroup }) {
   );
 }
 
+/** A launching server the fleet does not list, as its session remembers it. */
+function launcherHost(
+  { createdByPeer }: FleetTreeGroup["root"]["item"],
+  serverId: string,
+  context: FleetRowContext,
+) {
+  const host = context.hosts.get(serverId);
+  if (host || createdByPeer?.serverId !== serverId) return host;
+  return peerLauncherHost(createdByPeer);
+}
+
 /**
  * The servers a cross-server launch went between, as `☁️ → 🏋️`. A session
  * launched on its own server shows that server alone.
@@ -64,10 +79,11 @@ function RootHosts({
   const { t } = useI18n();
   const { item } = group.root;
   const route = fleetLaunchRoute(item);
-  const from = useFleetHostName(route?.from ?? item.serverId, context);
   const to = useFleetHostName(item.serverId, context);
   if (!route)
     return <FleetHostBadge serverId={item.serverId} context={context} />;
+  const launcher = launcherHost(item, route.from, context);
+  const from = fleetHostName(launcher, t("fleetPeerFallback"));
   return (
     <span
       className={styles.route}
@@ -76,7 +92,7 @@ function RootHosts({
       title={t("fleetRouteLabel", { from, to })}
       data-testid="fleet-route"
     >
-      {fleetHostIcon(context.hosts.get(route.from))}
+      {fleetHostIcon(launcher)}
       <span className={styles.routeArrow}>→</span>
       {fleetHostIcon(context.hosts.get(route.to))}
     </span>
@@ -93,14 +109,16 @@ function RootLauncher({
 }) {
   const { t } = useI18n();
   const route = fleetLaunchRoute(group.root.item);
-  const from = useFleetHostName(route?.from ?? "", context);
   if (!route) return null;
+  const launcher = launcherHost(group.root.item, route.from, context);
   const parent = context.rows.get(group.root.createdBySessionId ?? "");
-  const name = parent ? fleetItemTitle(parent.item) : from;
+  const name = parent
+    ? fleetItemTitle(parent.item)
+    : fleetHostName(launcher, t("fleetPeerFallback"));
   return (
     <span className={styles.launcher} data-testid="fleet-via-parent">
       {t("fleetViaParent", {
-        parent: `${fleetHostIcon(context.hosts.get(route.from))} ${name}`,
+        parent: `${fleetHostIcon(launcher)} ${name}`,
       })}
     </span>
   );
@@ -232,9 +250,17 @@ export function FleetTreeCard({
             >
               {title}
             </span>
+            {item.hasUnread && (
+              <span className={styles.srOnly}>{t("sessionUnreadLabel")}</span>
+            )}
             {rootIsIdle(group) && (
               <Badge size="small" tooltip={t("inboxParentIdleTooltip")}>
                 {t("inboxParentIdle")}
+              </Badge>
+            )}
+            {rootState === "background" && group.section !== "background" && (
+              <Badge size="small" tooltip={t("inboxParentBackgroundTooltip")}>
+                {t("inboxParentBackground")}
               </Badge>
             )}
             {link.kind === "external" && <FleetExternalMark />}

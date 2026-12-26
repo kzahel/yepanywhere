@@ -6,7 +6,14 @@ import { join } from "node:path";
 import { toUrlProjectId, type InboxItem } from "@yep-anywhere/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { receiptSchema } from "../../src/core-api/command-contracts.js";
-import { inboxSchema, inboxFollowSchema } from "../../src/core-api/inbox.js";
+import {
+  inboxFollowSchema,
+  inboxSchema,
+  readApiInbox,
+} from "../../src/core-api/inbox.js";
+import type { ApiPrincipal } from "../../src/core-api/peer-policy.js";
+import type { CoreApiSources } from "../../src/core-api/sources.js";
+import { SUPERUSER } from "../../src/auth/principal.js";
 import { readServerIdentity } from "../../src/core-api/server-identity.js";
 import { ProjectMetadataService } from "../../src/metadata/ProjectMetadataService.js";
 import { PeerAccessManager } from "../../src/peer-api/manager.js";
@@ -265,8 +272,11 @@ it("scopes protected snapshots before caps, follows a target change and preserve
     serverIcon: "L",
     directUrl: source.route.url.replace("ws:", "http:").replace("/peer/ws", ""),
   };
-  const check = (row: InboxItem | undefined) => {
-    expect(row?.createdByPeer).toEqual(expected);
+  const check = (
+    row: InboxItem | undefined,
+    launcher: InboxItem["createdByPeer"] = expected,
+  ) => {
+    expect(row?.createdByPeer).toEqual(launcher);
     expect(row).not.toHaveProperty("createdBySessionId");
   };
   const local = await (
@@ -282,6 +292,7 @@ it("scopes protected snapshots before caps, follows a target change and preserve
     [...peer.active, ...peer.recentActivity].find(
       (r) => r.sessionId === sessionId,
     ),
+    { serverId: source.id, sessionId: "listed" },
   );
   const detail = await app.request(
     `/api/projects/${projectId}/sessions/${sessionId}`,
@@ -289,7 +300,7 @@ it("scopes protected snapshots before caps, follows a target change and preserve
   expect(detail.status).toBe(200);
   check((await detail.json()).session);
 
-  // Only the selected route is a hint. Neither SRP login nor registration proof belongs here.
+  // The selected route gives the direct address; only setup knows a login.
   const replace = async (
     route:
       | typeof source.route
@@ -312,18 +323,97 @@ it("scopes protected snapshots before caps, follows a target change and preserve
   await replace({
     kind: "relay",
     url: "wss://relay.example/ws",
-    username: "peer-launcher",
+    username: "peer-0123456789abcdef0123",
   });
-  expect(manager.creatorPeerMetadata(source.id)).toEqual({
+  const named = {
     serverLabel: "Control",
     serverHostname: "launcher",
     serverIcon: "L",
-    relayUsername: "peer-launcher",
+  };
+  expect(manager.creatorPeerMetadata(source.id)).toEqual(named);
+  const setUpAs = (username: string) =>
+    manager.store.mutate((next) => {
+      const host = next.connections?.find((p) => p.serverId === source.id);
+      if (!host) throw new Error("Missing connection");
+      host.setupRoute = {
+        kind: "relay",
+        url: "wss://relay.example/ws",
+        username,
+      };
+    });
+  await setUpAs("browser-login");
+  expect(manager.creatorPeerMetadata(source.id)).toEqual({
+    ...named,
+    relayUsername: "browser-login",
   });
+  await setUpAs("..");
+  expect(manager.creatorPeerMetadata(source.id)).toEqual(named);
   await manager.store.revokeOutgoing(source.id);
-  expect(manager.creatorPeerMetadata(source.id)).toEqual({
-    serverLabel: "Control",
-    serverHostname: "launcher",
-    serverIcon: "L",
+  expect(manager.creatorPeerMetadata(source.id)).toEqual(named);
+});
+
+it("tells a peer who launched a session but not how this server reaches them", async () => {
+  const launcher = { serverId: "third", sessionId: "boss", titleHint: "Plan" };
+  const row = (sessionId: string): InboxItem => ({
+    sessionId,
+    projectId: "p",
+    projectName: "P",
+    updatedAt: new Date().toISOString(),
+    createdByPeer: {
+      ...launcher,
+      serverLabel: "Third",
+      serverIcon: "3",
+      serverHostname: "third.lan",
+      relayUsername: "third-login",
+      directUrl: "http://third.lan:3400",
+    },
   });
+  const tiers = {
+    needsAttention: [row("needsAttention")],
+    active: [row("active")],
+    recentActivity: [row("recentActivity")],
+    unread8h: [row("unread8h")],
+    unread24h: [row("unread24h")],
+    parents: { parent: row("parent") },
+  };
+  const sources = {
+    relayUsername: () => "..",
+    inbox: {
+      revision: 1,
+      read: async () => tiers,
+      wait: async () => ({ revision: 1, changed: true }),
+    },
+  } as unknown as CoreApiSources;
+  const peer = {
+    kind: "peer",
+    allProjects: true,
+    projects: [],
+    assertActive() {},
+  } as unknown as ApiPrincipal;
+  const read = async (caller: ApiPrincipal, follow: boolean) => {
+    const reply = await readApiInbox(follow, "here", sources, caller, {});
+    const inbox = inboxSchema.parse("inbox" in reply ? reply.inbox : reply);
+    return {
+      host: inbox.host,
+      launchers: [
+        ...inbox.needsAttention,
+        ...inbox.active,
+        ...inbox.recentActivity,
+        ...inbox.unread8h,
+        ...inbox.unread24h,
+        ...Object.values(inbox.parents ?? {}),
+      ].map((item) => item.createdByPeer),
+    };
+  };
+  for (const follow of [false, true])
+    expect((await read(peer, follow)).launchers).toEqual(
+      Array.from({ length: 6 }, () => launcher),
+    );
+  // This server's own operator still sees them, and the rows were not edited.
+  const own = await read(SUPERUSER, false);
+  expect(own.launchers).toEqual(
+    Array.from({ length: 6 }, () => row("x").createdByPeer),
+  );
+  // A name no relay would register is not advertised.
+  expect(own.host.relayUsername).toBeUndefined();
 });

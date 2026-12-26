@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { cpus, freemem, loadavg, platform } from "node:os";
+import { type InboxItem, isValidRelayUsername } from "@yep-anywhere/shared";
 import { z } from "zod";
 import type { createInboxSnapshotReader } from "../services/inbox-snapshot.js";
 import { CoreApiError } from "./errors.js";
@@ -26,6 +27,12 @@ export const inboxFollowQuery = z.strictObject({
     .describe("Milliseconds, clamped to 1000–7000. Default 6000."),
 });
 
+// An unusable hint is dropped; it must not cost the host its whole snapshot.
+const relayUsername = z
+  .string()
+  .refine(isValidRelayUsername)
+  .optional()
+  .catch(undefined);
 const row = z.looseObject({
   sessionId: z.string(),
   projectId: z.string(),
@@ -47,7 +54,7 @@ const row = z.looseObject({
       serverLabel: z.string().optional(),
       serverIcon: z.string().optional(),
       serverHostname: z.string().optional(),
-      relayUsername: z.string().optional(),
+      relayUsername,
       directUrl: z.string().optional(),
       titleHint: z.string().max(160).optional(),
     })
@@ -64,7 +71,7 @@ export const inboxSchema = z.object({
     hostname: z.string().optional(),
     os: z.string().optional(),
     architecture: z.string().optional(),
-    relayUsername: z.string().optional(),
+    relayUsername,
     health: z
       .object({
         load1: z.number().optional(),
@@ -102,6 +109,41 @@ async function availableMemory() {
   return freemem() / 1024 ** 3;
 }
 
+/** How this server names and reaches a third one is not a peer's to learn. */
+function withoutPeerHints(item: InboxItem): InboxItem {
+  if (!item.createdByPeer) return item;
+  const { serverId, sessionId, titleHint } = item.createdByPeer;
+  return {
+    ...item,
+    createdByPeer: {
+      serverId,
+      sessionId,
+      ...(titleHint ? { titleHint } : {}),
+    },
+  };
+}
+
+function peerInbox(inbox: HostInbox): HostInbox {
+  return {
+    ...inbox,
+    needsAttention: inbox.needsAttention.map(withoutPeerHints),
+    active: inbox.active.map(withoutPeerHints),
+    recentActivity: inbox.recentActivity.map(withoutPeerHints),
+    unread8h: inbox.unread8h.map(withoutPeerHints),
+    unread24h: inbox.unread24h.map(withoutPeerHints),
+    ...(inbox.parents
+      ? {
+          parents: Object.fromEntries(
+            Object.entries(inbox.parents).map(([id, item]) => [
+              id,
+              withoutPeerHints(item),
+            ]),
+          ),
+        }
+      : {}),
+  };
+}
+
 export async function readApiInbox(
   follow: boolean,
   serverId: string,
@@ -136,13 +178,16 @@ export async function readApiInbox(
   }
   const accessibleProjectIds =
     caller.kind === "peer" && !caller.allProjects ? caller.projects : undefined;
-  const { inbox } = await readHostInbox(serverId, sources, reader, {
+  const host = await readHostInbox(serverId, sources, reader, {
     accessibleProjectIds,
   });
   input.signal?.throwIfAborted();
   if (caller.kind === "peer") caller.assertActive();
+  const inbox = caller.kind === "peer" ? peerInbox(host.inbox) : host.inbox;
   return follow ? { revision: inbox.revision, changed: true, inbox } : inbox;
 }
+
+export type HostInbox = Awaited<ReturnType<typeof readHostInbox>>["inbox"];
 
 export async function readHostInbox(
   serverId: string,

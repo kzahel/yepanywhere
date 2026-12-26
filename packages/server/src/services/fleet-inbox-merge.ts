@@ -1,16 +1,16 @@
-import type {
-  FleetHostSummary,
-  FleetHostWebTarget,
-  FleetInboxItem,
-  FleetInboxResponse,
-  InboxItem,
+import {
+  type CreatedByPeerSummary,
+  type FleetHostSummary,
+  type FleetHostWebTarget,
+  type FleetInboxItem,
+  type FleetInboxResponse,
+  type InboxItem,
+  isValidRelayUsername,
 } from "@yep-anywhere/shared";
-import type { readHostInbox } from "../core-api/inbox.js";
+import type { HostInbox } from "../core-api/inbox.js";
 import type { PeerRoute } from "../peer-api/state.js";
 import { readOutboundCreators } from "../sessions/created-session-parent-read.js";
 import type { SessionRelationshipStore } from "../sessions/SessionRelationshipStore.js";
-
-export type HostInbox = Awaited<ReturnType<typeof readHostInbox>>["inbox"];
 
 const tiers = [
   "needsAttention",
@@ -22,7 +22,8 @@ const tiers = [
 
 export function webTarget(route?: PeerRoute, relayUsername?: string) {
   const target: FleetHostWebTarget = {};
-  if (relayUsername) target.relayUsername = relayUsername;
+  if (relayUsername && isValidRelayUsername(relayUsername))
+    target.relayUsername = relayUsername;
   if (route?.kind === "relay") target.relayUrl = route.url;
   if (route?.kind === "direct") {
     const url = new URL(route.url);
@@ -69,6 +70,12 @@ export function localParents(
   return [...ids];
 }
 
+/** Drops a relay name no relay would register, such as "..". */
+function launcherHints(peer: CreatedByPeerSummary): CreatedByPeerSummary {
+  const { relayUsername, ...rest } = peer;
+  return relayUsername && isValidRelayUsername(relayUsername) ? peer : rest;
+}
+
 function normalize(
   self: string,
   { host, outbound }: HostRows,
@@ -97,7 +104,13 @@ function normalize(
       trust: "local-authenticated",
     };
   // Fleet fields always belong to the hub, even with a newer peer row schema.
-  return { ...item, serverId, stale, createdBy };
+  return {
+    ...item,
+    ...(peer ? { createdByPeer: launcherHints(peer) } : {}),
+    serverId,
+    stale,
+    createdBy,
+  };
 }
 
 export function mergeInbox(

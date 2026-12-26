@@ -12,6 +12,7 @@ vi.mock("../../lib/sourceRuntime", () => ({
 }));
 
 import {
+  isFleetRefused,
   refreshFleetPeer,
   respondFleetSessionRequest,
   subscribeFleetEvents,
@@ -104,6 +105,11 @@ it("reports a refusal the same way on either transport", async () => {
   await expect(subscribeFleetEvents(handlers(), signal)).resolves.toEqual({
     kind: "unsupported",
   });
+  // A plain read tells the same refusals from failures worth retrying.
+  expect(
+    [401, 403, 404, 503].map((status) => isFleetRefused({ status })),
+  ).toEqual([true, true, true, false]);
+  expect(isFleetRefused(new Error("offline"))).toBe(false);
   // Anything else is worth another attempt, so it is the caller's to retry.
   await expect(subscribeFleetEvents(handlers(), signal)).rejects.toThrow(
     "boom",

@@ -145,9 +145,10 @@
   min-width: 0;
 }
 
-/* A label stays readable; the launcher after it takes what room is left. */
+/* A short label takes only its own width; a long one gives way. */
 .label {
-  min-width: 9ch;
+  min-width: 0;
+  max-width: 14ch;
 }
 
 .launcher {

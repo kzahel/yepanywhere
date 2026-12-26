@@ -235,6 +235,44 @@ describe("buildFleetSections", () => {
     expect(shape(result)).toEqual({ active: ["gym:worker"] });
   });
 
+  it("never heads a tree with an ancestor its own visibility hides", () => {
+    const response = (
+      inboxVisibility: FleetInboxItem["inboxVisibility"],
+      extra: Partial<FleetInboxItem> = {},
+    ) =>
+      fleet(
+        {
+          active: [
+            item(GYM, "worker", {
+              activity: "in-turn",
+              ...launchedBy(HUB, "boss"),
+            }),
+          ],
+        },
+        [
+          item(HUB, "boss", {
+            inboxVisibility,
+            ...launchedBy(MAC, "top"),
+            ...extra,
+          }),
+          item(MAC, "top"),
+        ],
+      );
+    for (const visibility of ["active-only", "attention-only"] as const)
+      expect(shape(sections(response(visibility)))).toEqual({
+        active: ["gym:worker"],
+      });
+    // While it qualifies, it heads the tree as any other ancestor does.
+    for (const shown of [
+      response("active-only", { activity: "in-turn" }),
+      response("attention-only", { pendingInputType: "tool-approval" }),
+      response("default"),
+    ])
+      expect(shape(sections(shown))).toEqual({
+        active: ["mac:top[gym:worker]"],
+      });
+  });
+
   it("puts a tree in Needs Attention when a child on a peer is blocked", () => {
     const result = sections(
       fleet({

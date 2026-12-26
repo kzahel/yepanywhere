@@ -86,6 +86,8 @@ describe("fleetSessionLink", () => {
       {},
       { directUrl: "javascript:alert(1)" },
       { directUrl: "not a url" },
+      { relayUsername: ".." },
+      { relayUsername: "../../login" },
     ]) {
       expect(
         fleetSessionLink(session, { local: false, webTarget }, relay),
@@ -112,6 +114,16 @@ describe("peer launcher addresses", () => {
     expect(
       peerLauncherUrl({ sessionId: "s1", projectId: "p", ...both }, direct),
     ).toBe("http://gym.lan:3400/projects/p/sessions/s1");
+  });
+
+  it("never lets a relay name leave the relay route", () => {
+    expect(
+      peerLauncherUrl({ sessionId: "s1", relayUsername: ".." }, relay),
+    ).toBeNull();
+    // The direct address still stands on its own.
+    expect(fleetHostBaseUrl({ ...both, relayUsername: ".." }, relay)).toBe(
+      "http://gym.lan:3400",
+    );
   });
 
   it("has no address without a route hint", () => {
