@@ -70,7 +70,11 @@ describe("ProjectWorktreeSubscriptionManager", () => {
   it("rejects subscriptions without scanning while monitoring is disabled", async () => {
     const getProject = vi.fn();
     const manager = new ProjectWorktreeSubscriptionManager({
-      scanner: { getProject },
+      scanner: {
+        getProject,
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
+      },
       enabled: false,
     });
 
@@ -92,6 +96,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const watchers: FakeWatcher[] = [];
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -156,6 +162,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
       }));
       const manager = new ProjectWorktreeSubscriptionManager({
         scanner: {
+          isHiddenProjectPath: () => false,
+          listProjects: async () => [],
           getProject: vi.fn(async () => ({
             id: projectId,
             path: projectPath,
@@ -222,6 +230,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     }));
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -325,6 +335,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     }));
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -392,6 +404,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     }));
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -477,6 +491,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const watchers: FakeWatcher[] = [];
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async (projectId) => ({
           id: projectId,
           path: projectId === firstId ? projectPath : secondPath,
@@ -557,6 +573,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const manager = new ProjectWorktreeSubscriptionManager({
       platform: "linux",
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -695,6 +713,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const manager = new ProjectWorktreeSubscriptionManager({
       platform: "linux",
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -812,6 +832,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const manager = new ProjectWorktreeSubscriptionManager({
       platform: "linux",
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -880,6 +902,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const manager = new ProjectWorktreeSubscriptionManager({
       platform: "linux",
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -935,6 +959,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     }));
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1027,6 +1053,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     }));
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1137,6 +1165,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     });
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1222,6 +1252,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     }));
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1277,6 +1309,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const watchOptions = new Map<string, { recursive: boolean }>();
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1359,6 +1393,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     });
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1418,6 +1454,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const watchers = new Map<string, FakeWatcher[]>();
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1541,6 +1579,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const projectId = "project-bounded-git-projection" as UrlProjectId;
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1616,6 +1656,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     );
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1763,6 +1805,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const watchers = new Map<string, FakeWatcher>();
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1867,6 +1911,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const events: GitWorktreeSubscriptionEvent[] = [];
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -1950,6 +1996,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const events: GitWorktreeSubscriptionEvent[] = [];
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -2009,6 +2057,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
     const events: GitWorktreeSubscriptionEvent[] = [];
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,
@@ -2114,6 +2164,8 @@ describe("ProjectWorktreeSubscriptionManager", () => {
       | undefined;
     const manager = new ProjectWorktreeSubscriptionManager({
       scanner: {
+        isHiddenProjectPath: () => false,
+        listProjects: async () => [],
         getProject: vi.fn(async () => ({
           id: projectId,
           path: projectPath,

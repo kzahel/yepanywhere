@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { GlobalSessionItem } from "../api/globalSessionItem";
+import { sessionFilesProjectId } from "../contexts/SessionMetadataContext";
+import { useSourceTree } from "../contexts/SourceTreeContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { loadProjectSessions } from "../lib/reviewSessions";
 
@@ -16,11 +18,17 @@ export interface ProjectReviewSessions {
  * the only destination meanwhile; the server's retained catalog
  * rows answer first so the most recent session is offered immediately,
  * and the complete rows replace them (adding titles and models) on arrival.
+ *
+ * A worktree's sessions are usually listed under the main project, beside those
+ * of its other trees. Only the ones running in the reviewed tree are
+ * offered: the review names files by relative path, and a stopped session
+ * would be resumed in the reviewed folder.
  */
 export function useProjectReviewSessions(
   projectId: string,
 ): ProjectReviewSessions {
   const { sourceKey } = useCurrentSourceRuntime();
+  const { sessionProjectId } = useSourceTree(projectId);
   const [state, setState] = useState<ProjectReviewSessions>({
     sessions: null,
     error: null,
@@ -32,7 +40,13 @@ export function useProjectReviewSessions(
     let completeArrived = false;
     setState({ sessions: null, error: null });
 
-    loadProjectSessions(projectId)
+    const load = async (summaryMode?: "retained") =>
+      (await loadProjectSessions(sessionProjectId, summaryMode)).filter(
+        ({ worktreePath }) =>
+          sessionFilesProjectId(sessionProjectId, worktreePath) === projectId,
+      );
+
+    load()
       .then((sessions) => {
         completeArrived = true;
         if (!cancelled) setState({ sessions, error: null });
@@ -45,7 +59,7 @@ export function useProjectReviewSessions(
         }));
       });
 
-    loadProjectSessions(projectId, "retained")
+    load("retained")
       .then((sessions) => {
         if (cancelled || completeArrived) return;
         setState((current) =>
@@ -60,7 +74,7 @@ export function useProjectReviewSessions(
     return () => {
       cancelled = true;
     };
-  }, [projectId, sourceKey]);
+  }, [projectId, sessionProjectId, sourceKey]);
 
   return state;
 }

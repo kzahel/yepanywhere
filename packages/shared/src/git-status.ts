@@ -2,6 +2,7 @@ import type {
   ReviewCommentSide,
   ReviewSourceProjection,
 } from "./review-comments.js";
+import type { UrlProjectId } from "./projectId.js";
 import type { PatchHunk } from "./types.js";
 
 export {
@@ -437,6 +438,20 @@ export interface GitDiffResult {
   >;
 }
 
+/** One working tree of the inspected project's repository. */
+export interface GitWorktreeSummary {
+  /** Names this tree's folder in every project-scoped Git request. */
+  projectId: UrlProjectId;
+  /** The project's own place in this tree: below its root for a subfolder. */
+  path: string;
+  /** The tree's own folder name, as a session's worktree badge shows it. */
+  name: string;
+  /** Null when HEAD is detached. */
+  branch: string | null;
+  /** Whether this is the main working tree rather than a linked one. */
+  isMain: boolean;
+}
+
 export interface GitStatusInfo {
   /** Whether the project path is a git repository */
   isGitRepo: boolean;
@@ -456,6 +471,12 @@ export interface GitStatusInfo {
   recentCommits?: GitRecentCommit[];
   /** Last successful remote fetch/check detected from this server or git metadata */
   checkedRemoteAt?: string | null;
+  /**
+   * The repository's working trees the reader may open, main first. Sent only
+   * by the status read, and only when there are at least two; older servers
+   * never send it.
+   */
+  worktrees?: GitWorktreeSummary[];
 }
 
 export type GitRemoteCheckStatus =

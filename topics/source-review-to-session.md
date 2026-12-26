@@ -220,6 +220,8 @@ submit-time relocation below.
   their provider/model; a fresh session exposes provider and model choices
   explicitly. "Recent" is a default, not a gate; absent a prior review session,
   the most recently updated project session is a reasonable follow-up default.
+  The same goes for one that is no longer among the sessions offered, which run
+  in [the working tree under review](source-control.md#worktree-switcher).
   Each consumed batch records which session it went to.
 - **The seeded turn: short prompt + review file, small snippets inline.** The
   delivered turn is a short prompt — naming what this is (a source review),

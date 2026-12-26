@@ -13,7 +13,11 @@ import type { SessionStatus } from "../types";
 export interface GlobalSessionItem
   extends Pick<
     AppSessionSummary,
-    "nativeSessionId" | "nativeSessionFamily" | "labels" | "inboxVisibility"
+    | "nativeSessionId"
+    | "nativeSessionFamily"
+    | "labels"
+    | "inboxVisibility"
+    | "worktreePath"
   > {
   creationProvenance?: SessionCreationProvenance;
   nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];

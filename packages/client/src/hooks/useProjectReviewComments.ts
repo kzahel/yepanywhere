@@ -3,14 +3,16 @@ import type {
   ReviewComment,
   ReviewSiteStateSummary,
 } from "@yep-anywhere/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { subscribeReviewComments } from "../lib/reviewCommentsBus";
 
 /**
  * The project's server-owned review comments, kept fresh across the diff
  * viewer and the review tray/modal (topic: source-review-to-session). Refetches
- * on mount and whenever any component signals a change through the bus.
+ * on mount and whenever any component signals a change through the bus. Only
+ * the current project's answers are ever returned, so changing the project
+ * starts empty.
  */
 export interface ProjectReviewComments {
   pending: ReviewComment[];
@@ -22,45 +24,69 @@ export interface ProjectReviewComments {
   refresh: () => Promise<void>;
 }
 
+interface LoadedReviews {
+  projectId: string | undefined;
+  comments: ReviewComment[];
+  batches: ReviewBatch[];
+  siteStates: ReviewSiteStateSummary[];
+}
+
+const NOTHING_LOADED: LoadedReviews = {
+  projectId: undefined,
+  comments: [],
+  batches: [],
+  siteStates: [],
+};
+
 export function useProjectReviewComments(
   projectId: string | undefined,
   includeSiteStates = false,
 ): ProjectReviewComments {
-  const [comments, setComments] = useState<ReviewComment[]>([]);
-  const [batches, setBatches] = useState<ReviewBatch[]>([]);
-  const [siteStates, setSiteStates] = useState<ReviewSiteStateSummary[]>([]);
+  const [loaded, setLoaded] = useState(NOTHING_LOADED);
+  const { comments, batches, siteStates } =
+    loaded.projectId === projectId ? loaded : NOTHING_LOADED;
+  const latestRequestRef = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (!projectId) {
-      setComments([]);
-      setBatches([]);
-      setSiteStates([]);
-      return;
-    }
+    const request = ++latestRequestRef.current;
+    if (!projectId) return;
+    const apply = (answer: Partial<LoadedReviews>) => {
+      // A newer read, or another project, has taken over.
+      if (request !== latestRequestRef.current) return;
+      setLoaded((previous) => ({
+        ...(previous.projectId === projectId ? previous : NOTHING_LOADED),
+        ...answer,
+        projectId,
+      }));
+    };
     try {
       const result = await api.listReviewComments(projectId);
-      setComments(result.comments);
-      setBatches(result.batches);
+      apply({ comments: result.comments, batches: result.batches });
     } catch {
       // Non-fatal: the tray just shows a stale/empty count.
     }
-    if (includeSiteStates) {
+    if (!includeSiteStates) {
+      apply({ siteStates: NOTHING_LOADED.siteStates });
+    } else if (request === latestRequestRef.current) {
       try {
-        setSiteStates(await api.listReviewSiteStates(projectId));
+        apply({ siteStates: await api.listReviewSiteStates(projectId) });
       } catch {
         // Capability-gated callers can keep rendering without annotations.
       }
-    } else {
-      setSiteStates([]);
     }
   }, [includeSiteStates, projectId]);
 
   useEffect(() => {
-    if (!projectId) return;
     void refresh();
-    return subscribeReviewComments(projectId, () => {
-      void refresh();
-    });
+    const unsubscribe = projectId
+      ? subscribeReviewComments(projectId, () => {
+          void refresh();
+        })
+      : undefined;
+    return () => {
+      latestRequestRef.current += 1;
+      unsubscribe?.();
+    };
   }, [projectId, refresh]);
 
   return {

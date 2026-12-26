@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -106,4 +107,75 @@ test("narrow diff panes keep wrapping identity and controls separate", async ({
     page.getByRole("dialog").locator("[data-diff-line]").first(),
   ).toBeVisible();
   await capture(page, "source-control-toolbar-mobile-375x812");
+});
+
+test("the header fits the project, its worktrees and the branch at every width", async ({
+  page,
+  baseURL,
+}) => {
+  const worktreePath = `${projectPath}-with-a-long-worktree-name`;
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", projectPath, ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  const longBranch = (name: string) =>
+    `feature/an-intentionally-long-branch-name-for-the-header-${name}`;
+  const own = git("branch", "--show-current");
+  const project = page.locator("[data-project-selector]");
+  const switcher = page.getByTestId("source-worktree-selector");
+  const status = page.getByText("Dirty", { exact: true });
+
+  /** Checks that the items stand apart, in order; returns the first's widths. */
+  const layOut = async (items: Locator[], name: string) => {
+    const widths: number[] = [];
+    for (const width of [481, 560, 640, 760, 1000]) {
+      await page.setViewportSize({ width, height: 700 });
+      const boxes = await Promise.all(
+        items.map(async (item) => (await item.boundingBox())!),
+      );
+      for (const [index, box] of boxes.entries())
+        expect(
+          box.x + box.width,
+          `item ${index} of ${name} at ${width}px`,
+        ).toBeLessThan((boxes[index + 1]?.x ?? width) + 1);
+      widths.push(boxes[0]!.width);
+      await capture(page, `source-control-header-${name}-${width}x700`);
+    }
+    return widths;
+  };
+  const branchLink = (branch: string) =>
+    page.getByRole("link", { name: branch });
+
+  git("branch", "-m", longBranch("own"));
+  try {
+    await page.goto(`${baseURL}/git-status?projectId=${projectId}`);
+    await expect(branchLink(longBranch("own"))).toBeVisible();
+    await expect(status).toBeVisible();
+    await expect(switcher).toHaveCount(0);
+    const alone = await layOut(
+      [project, branchLink(longBranch("own")), status],
+      "alone",
+    );
+
+    git("worktree", "add", "-q", "-b", longBranch("other"), worktreePath);
+    writeFileSync(join(worktreePath, "new.txt"), "new\n");
+    await page.reload();
+    await switcher.click();
+    await page.getByRole("menuitemradio", { name: /long-worktree/ }).click();
+    await expect(branchLink(longBranch("other"))).toBeVisible();
+    await expect(status).toBeVisible();
+    // The project keeps its width; the selector and the branch give way.
+    expect(
+      await layOut(
+        [project, switcher, branchLink(longBranch("other")), status],
+        "worktree",
+      ),
+    ).toEqual(alone);
+  } finally {
+    git("worktree", "prune");
+    if (git("worktree", "list").includes(worktreePath))
+      git("worktree", "remove", "--force", worktreePath);
+    git("branch", "-m", longBranch("own"), own);
+  }
 });

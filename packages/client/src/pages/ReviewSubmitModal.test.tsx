@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -56,6 +57,17 @@ function comment(id: string, text: string) {
     },
   };
 }
+
+const RECENT_SESSION = {
+  id: "sess-recent",
+  title: "Recent",
+  provider: "claude",
+};
+const LATEST_SESSION = {
+  id: "sess-latest",
+  title: "Latest",
+  provider: "claude",
+};
 
 const PREVIEW = {
   pendingCount: 2,
@@ -154,15 +166,45 @@ describe("ReviewSubmitModal", () => {
     ).toBe(true);
   });
 
-  it("defaults the target to the recent review session when present", async () => {
+  const target = () =>
+    screen.getByLabelText("sourceReviewTargetLegend") as HTMLSelectElement;
+
+  it("defaults the target to the recent review session once it is listed", async () => {
     previewReview.mockResolvedValue(PREVIEW);
+    let list!: (page: { sessions: object[] }) => void;
+    getGlobalSessions.mockReturnValue(
+      new Promise((resolve) => {
+        list = resolve;
+      }),
+    );
     renderModal("sess-recent");
 
     await screen.findByText("stale one");
-    const target = screen.getByLabelText(
-      "sourceReviewTargetLegend",
-    ) as HTMLSelectElement;
-    expect(target.value).toBe("sess-recent");
+    // Until then a review could only go to a session the reviewer never chose.
+    const submit = screen.getByRole("button", {
+      name: "sourceReviewSubmitReview",
+    }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await act(async () => list({ sessions: [LATEST_SESSION, RECENT_SESSION] }));
+    expect(target().value).toBe("sess-recent");
+    expect(submit.disabled).toBe(false);
+  });
+
+  it("never offers a recent session that is not listed for this tree", async () => {
+    previewReview.mockResolvedValue(PREVIEW);
+    submitReview.mockResolvedValue({ sessionId: "sess-latest" });
+    getGlobalSessions.mockResolvedValue({ sessions: [LATEST_SESSION] });
+    renderModal("sess-recent");
+
+    await waitFor(() => expect(target().value).toBe("sess-latest"));
+    expect([...target().options].map(({ value }) => value)).toEqual([
+      "new",
+      "sess-latest",
+    ]);
+    fireEvent.click(screen.getByText("sourceReviewSubmitReview"));
+    await waitFor(() =>
+      expect(submitReview.mock.calls[0]?.[2]).toBe("sess-latest"),
+    );
   });
 
   it("offers a new session with explicit provider and model controls", async () => {
@@ -190,9 +232,12 @@ describe("ReviewSubmitModal", () => {
       sessionId: "sess-9",
       consumed: ["live1"],
     });
+    getGlobalSessions.mockResolvedValue({
+      sessions: [LATEST_SESSION, RECENT_SESSION],
+    });
     const { onNavigateSession } = renderModal("sess-recent");
 
-    await screen.findByText("stale one");
+    await waitFor(() => expect(target().value).toBe("sess-recent"));
     fireEvent.click(screen.getByText("sourceReviewSubmitReview"));
 
     await waitFor(() =>

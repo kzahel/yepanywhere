@@ -56,7 +56,10 @@ import {
   type ReconciliationMode,
   type Subscriber,
 } from "./projectWorktreeSubscriptionState.js";
-import type { ProjectScanner } from "./scanner.js";
+import {
+  type FileProjectSource,
+  findProjectFolder,
+} from "./worktree-file-folder.js";
 
 const DEFAULT_DEBOUNCE_MS = 150;
 const DEFAULT_MAX_EVENT_AGE_MS = 5_000;
@@ -102,7 +105,7 @@ export interface ProjectWorktreeSubscription {
 }
 
 export interface ProjectWorktreeSubscriptionManagerOptions {
-  scanner: Pick<ProjectScanner, "getProject">;
+  scanner: FileProjectSource;
   enabled?: boolean;
   debounceMs?: number;
   maxEventAgeMs?: number;
@@ -370,9 +373,7 @@ export class ProjectWorktreeSubscriptionManager {
     if (this.disposed) {
       throw new Error("Worktree subscription manager disposed");
     }
-    const project = await this.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(this.scanner, projectId);
     if (pending.cancelled) return;
     if (!project) throw new Error("Project not found");
     const projectPath = await realpath(project.path);

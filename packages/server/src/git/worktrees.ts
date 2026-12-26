@@ -255,7 +255,8 @@ async function isRepository(commonDir: string): Promise<boolean> {
   return head !== null && objects === true && (refs || reftable) === true;
 }
 
-async function isDirectory(path: string): Promise<boolean> {
+/** False when nothing is there; throws when the system refuses to say. */
+export async function isDirectory(path: string): Promise<boolean> {
   return (await stat(path).catch(ignoreMissing))?.isDirectory() === true;
 }
 

@@ -11,6 +11,7 @@ import { Button } from "../components/ui/Button";
 import { Checkbox } from "../components/ui/Checkbox";
 import { Field, Select, TextInput } from "../components/ui/Field";
 import { Dialog } from "../components/ui/Dialog";
+import { useSourceTree } from "../contexts/SourceTreeContext";
 import { useProjectReviewSessions } from "../hooks/useProjectReviewSessions";
 import {
   getAvailableProviders,
@@ -49,10 +50,8 @@ export function ReviewSubmitModal({
 }) {
   const [items, setItems] = useState<ReviewPreviewItem[] | null>(null);
   const [included, setIncluded] = useState<Set<string>>(new Set());
-  const [targetSessionId, setTargetSessionId] = useState(
-    recentReviewSessionId ?? "new",
-  );
-  const targetTouchedRef = useRef(false);
+  /** The destination picked here, if any. */
+  const [chosenTarget, setChosenTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,6 +63,24 @@ export function ReviewSubmitModal({
   }
   const { sessions, error: sessionsError } =
     useProjectReviewSessions(projectId);
+  const { confirmed } = useSourceTree(projectId);
+  // Only a listed session can receive the review: the recent one may have run
+  // in another working tree, or be gone.
+  const listed = (id: string | null) =>
+    sessions?.some((session) => session.id === id) ? id : null;
+  const targetSessionId =
+    chosenTarget === "new"
+      ? "new"
+      : (listed(chosenTarget) ??
+        listed(recentReviewSessionId) ??
+        sessions?.[0]?.id ??
+        "new");
+  /** The recent session is the default, but not yet known to be listed. */
+  const targetPending =
+    chosenTarget === null &&
+    recentReviewSessionId !== null &&
+    sessions === null &&
+    sessionsError === null;
   const { providers, loading: providersLoading } = useProviders();
   const availableProviders = useMemo(
     () => getAvailableProviders(providers),
@@ -83,13 +100,6 @@ export function ReviewSubmitModal({
     const preferred = getDefaultProvider(providers);
     if (preferred) setProviderName((current) => current || preferred.name);
   }, [providers]);
-
-  // Load the project's sessions so a review can target any of them, not just a
-  // fresh one or the recent review session.
-  useEffect(() => {
-    if (!sessions || targetTouchedRef.current) return;
-    setTargetSessionId(recentReviewSessionId ?? sessions[0]?.id ?? "new");
-  }, [recentReviewSessionId, sessions]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -204,7 +214,10 @@ export function ReviewSubmitModal({
             variant="primary"
             onClick={submit}
             busy={busy}
-            disabled={queued || included.size === 0}
+            disabled={
+              queued || included.size === 0 || targetPending || !confirmed
+            }
+            title={confirmed ? undefined : t("sourceWorktreeConfirming")}
           >
             {t("sourceReviewSubmitReview", { count: included.size })}
           </Button>
@@ -243,21 +256,9 @@ export function ReviewSubmitModal({
           >
             <Select
               value={targetSessionId}
-              onChange={(event) => {
-                targetTouchedRef.current = true;
-                setTargetSessionId(event.target.value);
-              }}
+              onChange={(event) => setChosenTarget(event.target.value)}
             >
               <option value="new">{t("sourceReviewTargetNew")}</option>
-              {recentReviewSessionId &&
-                !sessions?.some(
-                  (session) => session.id === recentReviewSessionId,
-                ) && (
-                  <option value={recentReviewSessionId}>
-                    {t("sourceReviewTargetRecent")} ·{" "}
-                    {recentReviewSessionId.slice(0, 8)}
-                  </option>
-                )}
               {sessions?.map((session) => (
                 <option key={session.id} value={session.id}>
                   {reviewSessionLabel(

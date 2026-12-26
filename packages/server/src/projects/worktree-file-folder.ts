@@ -1,6 +1,10 @@
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
-import { isLinkedWorktreeOf, resolveGitWorktree } from "../git/worktrees.js";
+import {
+  isDirectory,
+  isLinkedWorktreeOf,
+  resolveGitWorktree,
+} from "../git/worktrees.js";
 import type { Project } from "../supervisor/types.js";
 import { isHomeFallbackProject } from "./catalog-projects.js";
 import { physicalProjectPath } from "./launch-project.js";
@@ -91,20 +95,18 @@ export async function projectsAndWorktrees<T extends { path: string }>(
   ];
 }
 
-type FileProjectSource = {
+/** What a scanner must answer for {@link findFileProject}. */
+export type FileProjectSource = {
   getProject(
     ...lookup: Parameters<ProjectScanner["getProject"]>
   ): Promise<Pick<Project, "path"> | null>;
-} & Pick<ProjectScanner, "listProjects"> &
+} & Pick<ProjectScanner, "isHiddenProjectPath" | "listProjects"> &
   Partial<Pick<ProjectScanner, "readRetainedProjects">>;
 
 /**
  * The folder whose files a request's project id names: a known project's, or a
  * linked worktree's of a listed project. Whether the reader may use that
  * folder was judged by the same id before this.
- *
- * An unlisted worktree must be named by its own path. Grants are judged by the
- * path as written, which a link could make lead anywhere.
  */
 export async function findFileProject(
   scanner: FileProjectSource,
@@ -122,9 +124,53 @@ export async function findFileProject(
   }
   // Settled by a few file lookups, before waiting for discovery.
   const owner = await worktreeOwnerPath(path).catch(() => null);
-  if (owner === null || (await physicalProjectPath(path)) !== path) return null;
-  const key = worktreeIdentityKey(owner);
-  const ownerIn = (projects: readonly Project[]) =>
+  if (owner === null) return null;
+  const listed = await findListedProject(scanner, owner);
+  return listed && (await isOpenWorktreeOf(scanner, listed.path, path))
+    ? { path }
+    : null;
+}
+
+/**
+ * {@link findFileProject} for a request that works in the folder: null as well
+ * once the folder is gone, which a listed project outlives. A folder that
+ * cannot be read is a failure, not a missing one.
+ */
+export async function findProjectFolder(
+  scanner: FileProjectSource,
+  projectId: UrlProjectId,
+): Promise<Pick<Project, "path"> | null> {
+  const project = await findFileProject(scanner, projectId);
+  return project && (await isDirectory(project.path)) ? project : null;
+}
+
+/**
+ * Whether a request may name this folder as a linked worktree of a listed
+ * project. One that access rules keep as a project of its own can be hidden
+ * while the main project is not.
+ *
+ * It must be named by its own path. Grants are judged by the path as written,
+ * which a link could make lead anywhere, another worktree included.
+ */
+export async function isOpenWorktreeOf(
+  scanner: Pick<FileProjectSource, "isHiddenProjectPath">,
+  ownerPath: string,
+  path: string,
+): Promise<boolean> {
+  return (
+    !scanner.isHiddenProjectPath(path) &&
+    (await physicalProjectPath(path)) === path &&
+    (await isLinkedWorktreeOf(ownerPath, path))
+  );
+}
+
+/** The listed project whose folder this is, by either of its spellings. */
+export async function findListedProject(
+  scanner: Pick<FileProjectSource, "listProjects" | "readRetainedProjects">,
+  folder: string,
+): Promise<Project | undefined> {
+  const key = worktreeIdentityKey(folder);
+  const projectIn = (projects: readonly Project[]) =>
     projects.find(
       (candidate) =>
         !isHomeFallbackProject(candidate) &&
@@ -133,9 +179,7 @@ export async function findFileProject(
         ),
     );
   const known = await scanner.readRetainedProjects?.().catch(() => null);
-  const listed =
-    ownerIn(known?.projects ?? []) ?? ownerIn(await scanner.listProjects());
-  return listed && (await isLinkedWorktreeOf(listed.path, path))
-    ? { path }
-    : null;
+  return (
+    projectIn(known?.projects ?? []) ?? projectIn(await scanner.listProjects())
+  );
 }

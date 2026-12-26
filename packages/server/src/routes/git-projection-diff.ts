@@ -6,7 +6,7 @@ import { buildGitDiffResultFromBytes } from "../git/diffResult.js";
 import { readGitDiffFileChanges } from "../git/fileChanges.js";
 import { runGit, runGitBytes } from "../git/gitExec.js";
 import type { ProjectScanner } from "../projects/scanner.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 export interface GitProjectionDeps {
   scanner: ProjectScanner;
@@ -56,7 +56,7 @@ export async function renderComparisonDiff(
   deps: GitProjectionDeps,
   allowTreeBase: boolean,
 ) {
-  const projectPath = await resolveProjectPath(c, deps.scanner);
+  const projectPath = await resolveProjectFolder(c, deps.scanner);
   if (typeof projectPath !== "string") return projectPath;
   const projectId = c.req.param("projectId");
   if (!projectId) return c.json({ error: "Missing project id" }, 400);

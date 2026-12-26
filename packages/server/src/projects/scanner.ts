@@ -1280,7 +1280,7 @@ export class ProjectScanner {
   }
 
   /** A folder filed under a project is shown or hidden with that project. */
-  private isHiddenProjectPath(projectPath: string): boolean {
+  isHiddenProjectPath(projectPath: string): boolean {
     return (
       this.projectMetadataService?.isHiddenProjectPath(
         this.folding?.owningPath(projectPath) ?? projectPath,

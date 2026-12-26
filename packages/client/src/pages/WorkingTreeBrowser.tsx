@@ -52,6 +52,7 @@ import {
   type SourceContextMenuOpenOptions,
   useSourceContextMenu,
 } from "../components/SourceContextMenu";
+import { useSourceTree } from "../contexts/SourceTreeContext";
 import {
   sourceFileDisplayPath,
   useChangesetFileFilter,
@@ -802,6 +803,7 @@ export function WorkingTreeBrowser({
     retainedScrollRatioRef.current.set(fileKey, ratio);
   }, []);
 
+  const { sessionProjectId } = useSourceTree(projectId);
   const lastEditorSessionLabel = useCallback(
     (sessionId: string) => {
       void sessionTitleRevision;
@@ -819,7 +821,7 @@ export function WorkingTreeBrowser({
   const fileMenuActions = useCallback(
     (file: WorktreeFileChange): SourceContextMenuAction[] => {
       const lastEditorSessionHref = file.lastEditor
-        ? `${basePath}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(file.lastEditor.sessionId)}`
+        ? `${basePath}/projects/${encodeURIComponent(sessionProjectId)}/sessions/${encodeURIComponent(file.lastEditor.sessionId)}`
         : undefined;
       const editorSessionLabel = file.lastEditor
         ? lastEditorSessionLabel(file.lastEditor.sessionId)
@@ -849,10 +851,17 @@ export function WorkingTreeBrowser({
           : []),
       ];
     },
-    [basePath, lastEditorSessionLabel, navigateTo, onBlameFile, projectId, t],
+    [
+      basePath,
+      lastEditorSessionLabel,
+      navigateTo,
+      onBlameFile,
+      sessionProjectId,
+      t,
+    ],
   );
 
-  const loadSessionTitle = useLoadSessionTitle(projectId);
+  const loadSessionTitle = useLoadSessionTitle(sessionProjectId);
 
   const menuOpenOptionsForFile = useCallback(
     (file: WorktreeFileChange): SourceContextMenuOpenOptions => {
@@ -876,7 +885,7 @@ export function WorkingTreeBrowser({
   );
 
   const lastEditorSessionHref = selectedFile?.lastEditor
-    ? `${basePath}/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(selectedFile.lastEditor.sessionId)}`
+    ? `${basePath}/projects/${encodeURIComponent(sessionProjectId)}/sessions/${encodeURIComponent(selectedFile.lastEditor.sessionId)}`
     : undefined;
   const selectedLastEditorSessionLabel = selectedFile?.lastEditor
     ? lastEditorSessionLabel(selectedFile.lastEditor.sessionId)

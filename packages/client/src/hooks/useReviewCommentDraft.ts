@@ -6,6 +6,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { useSourceTree } from "../contexts/SourceTreeContext";
 import { useSourceReviewDefaultSession } from "../contexts/SourceReviewDefaultSessionContext";
 import {
   notifyReviewCommentsChanged,
@@ -33,6 +34,7 @@ export function useReviewCommentDraft(
   const navigate = useNavigate();
   const basePath = useRemoteBasePath();
   const defaultSession = useSourceReviewDefaultSession();
+  const { sessionProjectId } = useSourceTree(projectId);
   const [pending, setPending] = useState<ReviewComment[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +131,7 @@ export function useReviewCommentDraft(
         if (result.sessionId) {
           immediateAttemptRef.current = null;
           void navigate(
-            `${basePath}/projects/${projectId}/sessions/${result.sessionId}`,
+            `${basePath}/projects/${sessionProjectId}/sessions/${result.sessionId}`,
           );
           return "navigated";
         }
@@ -144,7 +146,14 @@ export function useReviewCommentDraft(
         setBusy(false);
       }
     },
-    [projectId, navigate, basePath, refreshPending, submissionsEnabled],
+    [
+      projectId,
+      sessionProjectId,
+      navigate,
+      basePath,
+      refreshPending,
+      submissionsEnabled,
+    ],
   );
 
   return {

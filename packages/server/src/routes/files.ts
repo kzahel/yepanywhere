@@ -63,7 +63,8 @@ import {
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 
 /** The file routes need a project's folder, and the policy its allow-set. */
-interface FilesProjectSource extends Pick<ProjectScanner, "listProjects"> {
+interface FilesProjectSource
+  extends Pick<ProjectScanner, "isHiddenProjectPath" | "listProjects"> {
   getProject(
     ...lookup: Parameters<ProjectScanner["getProject"]>
   ): Promise<Pick<Project, "path"> | null>;

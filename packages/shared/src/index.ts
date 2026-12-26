@@ -772,6 +772,7 @@ export type {
   GitWorktreePathChangeType,
   GitWorktreeSnapshotEvent,
   GitWorktreeSubscriptionEvent,
+  GitWorktreeSummary,
   GitIntegrationOptionReason,
   GitIntegrationOptionsResult,
   GitIntegrationOptionsStatus,
@@ -1957,3 +1958,4 @@ export type {
   FleetInboxEvent,
 } from "./fleet-inbox.js";
 export type { InboxItem, InboxProviderRuntimeStatus } from "./inbox.js";
+export { worktreeFolderName } from "./worktree-name.js";

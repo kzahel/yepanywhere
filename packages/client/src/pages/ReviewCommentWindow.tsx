@@ -11,6 +11,7 @@ import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { Field, Select, Textarea } from "../components/ui/Field";
 import type { SourceReviewDefaultSession } from "../contexts/SourceReviewDefaultSessionContext";
+import { useSourceTree } from "../contexts/SourceTreeContext";
 import { useProjectReviewSessions } from "../hooks/useProjectReviewSessions";
 import type { TranslationFn } from "../i18n";
 import { reviewSessionLabel } from "../lib/reviewSessions";
@@ -55,6 +56,7 @@ export function ReviewCommentWindow({
   );
   const targetTouchedRef = useRef(false);
   const canSubmit = text.trim().length > 0 && !busy;
+  const { confirmed } = useSourceTree(projectId);
 
   useEffect(() => {
     if (!sessions || defaultSession || targetTouchedRef.current) return;
@@ -67,7 +69,8 @@ export function ReviewCommentWindow({
     <Button
       variant="primary"
       onClick={() => onSubmit(text, targetSessionId)}
-      disabled={!canSubmit}
+      disabled={!canSubmit || !confirmed}
+      title={confirmed ? undefined : t("sourceWorktreeConfirming")}
     >
       {t("sourceReviewSubmitComment")}
     </Button>

@@ -110,8 +110,14 @@ export function useGitStatus(
     useUntrackedCache?: boolean;
     /** Source Control reads exact status; other views accept seconds-old. */
     fresh?: boolean;
+    /**
+     * The project a worktree belongs to. Sessions running in the worktree are
+     * listed, and report their activity, under it.
+     */
+    ownerProjectId?: string;
   } = {},
 ) {
+  const { ownerProjectId } = options;
   const fresh = options.fresh === true;
   const sourceKey = useClientSummarySourceKey();
   const ready = useRemoteReady();
@@ -166,6 +172,14 @@ export function useGitStatus(
     () => Boolean(projectId) && gitStatus === null,
   );
   const [statusError, setStatusError] = useState<Error | null>(null);
+  /**
+   * What the latest read since this selection said about the folder, even
+   * while an older status is shown. Null until one has answered.
+   */
+  const [answer, setAnswer] = useState<{
+    identity: string;
+    missing: boolean;
+  } | null>(null);
   const [untrackedError, setUntrackedError] = useState<Error | null>(null);
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
@@ -207,6 +221,7 @@ export function useGitStatus(
     void sourceKey;
     void queryKey;
     setStatusError(null);
+    setAnswer(null);
     setStatusLoading(Boolean(projectId) && gitStatusRef.current === null);
   }, [projectId, queryKey, sourceKey]);
 
@@ -282,7 +297,7 @@ export function useGitStatus(
       if (!projectId || !ready) return;
 
       const requestId = ++requestSequenceRef.current;
-      const hasPayload = statusSnapshotRef.current !== null;
+      const mustRead = force || statusSnapshotRef.current === null;
       const hasVisibleStatus = gitStatusRef.current !== null;
       if (!background && !hasVisibleStatus) {
         setStatusLoading(true);
@@ -328,7 +343,7 @@ export function useGitStatus(
         const settlement = await ensureClientQuery({
           sourceKey,
           key: queryKey,
-          force: force || !hasPayload,
+          force: mustRead,
           meta,
           fetcher,
           applySnapshot,
@@ -338,10 +353,16 @@ export function useGitStatus(
         }
         if (settlement.status !== "obsolete") {
           setStatusError(null);
+          // Otherwise a recent status may have answered without a read.
+          if (mustRead)
+            setAnswer({ identity: snapshotIdentity, missing: false });
         }
       } catch (err) {
         if (!mountedRef.current || requestId !== requestSequenceRef.current) {
           return;
+        }
+        if ((err as { status?: unknown } | null)?.status === 404) {
+          setAnswer({ identity: snapshotIdentity, missing: true });
         }
         if (
           gitStatusRef.current === null &&
@@ -361,6 +382,7 @@ export function useGitStatus(
       projectId,
       queryKey,
       ready,
+      snapshotIdentity,
       sourceKey,
       useUntrackedCache,
     ],
@@ -368,8 +390,12 @@ export function useGitStatus(
 
   useEffect(() => {
     if (!projectId || !ready) return;
-    void fetchStatus({ background: gitStatusRef.current !== null });
-  }, [fetchStatus, projectId, ready]);
+    // A status kept from an earlier visit is shown, but not taken for exact.
+    void fetchStatus({
+      force: fresh,
+      background: gitStatusRef.current !== null,
+    });
+  }, [fetchStatus, fresh, projectId, ready]);
 
   useEffect(() => {
     const previous = payloadStateRef.current;
@@ -504,7 +530,11 @@ export function useGitStatus(
       sourceKey,
       "process-state-changed",
       (event) => {
-        if (event.projectId === projectId && event.activity !== "in-turn") {
+        if (
+          (event.projectId === projectId ||
+            event.projectId === ownerProjectId) &&
+          event.activity !== "in-turn"
+        ) {
           scheduleActivityRefresh();
         }
       },
@@ -534,6 +564,7 @@ export function useGitStatus(
     fetchStatus,
     fetchUntrackedFiles,
     options.poll,
+    ownerProjectId,
     projectId,
     ready,
     sourceKey,
@@ -551,6 +582,7 @@ export function useGitStatus(
     ]);
   }, [fetchStatus, fetchUntrackedFiles]);
 
+  const answered = answer?.identity === snapshotIdentity ? answer : null;
   return {
     gitStatus,
     untrackedFiles,
@@ -558,6 +590,14 @@ export function useGitStatus(
     untrackedError,
     loading: statusLoading,
     error: statusError,
+    /** The server knows no such project, or its folder is gone. */
+    missing: answered?.missing === true,
+    /**
+     * `gitStatus` was read since this project was selected. A status kept from
+     * an earlier visit is shown before that, and may describe a folder that
+     * holds something else by now.
+     */
+    verified: answered?.missing === false,
     refetch,
   };
 }

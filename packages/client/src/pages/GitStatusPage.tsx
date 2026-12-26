@@ -33,6 +33,10 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Popover } from "../components/ui/Popover";
 import { Spinner } from "../components/ui/Spinner";
 import { GlossaryProjectBoundary } from "../contexts/GlossaryContext";
+import {
+  SourceTreeContext,
+  useSourceTree,
+} from "../contexts/SourceTreeContext";
 import { SourceReviewDefaultSessionContext } from "../contexts/SourceReviewDefaultSessionContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useDocumentAttention } from "../hooks/useDocumentAttention";
@@ -80,6 +84,8 @@ import { ReviewCommentsPanel } from "./ReviewCommentsPanel";
 import { ReviewSubmissionsPanel } from "./ReviewSubmissionsPanel";
 import { ReviewSubmitModal } from "./ReviewSubmitModal";
 import { SourceModeTabs, type SourceTab } from "./SourceModeTabs";
+import { SourceWorktreeSelector } from "./SourceWorktreeSelector";
+import { useWorktreeParam, useWorktreeSelection } from "./useWorktreeSelection";
 import { WorkingTreeBrowser } from "./WorkingTreeBrowser";
 
 interface SourceControlRouteState {
@@ -246,6 +252,7 @@ function SourceHeaderActions({
   reviewsEnabled,
   worktreePaused,
   gitActions,
+  confirmed,
   isWideScreen,
   onToggleWorktreePaused,
   t,
@@ -255,6 +262,8 @@ function SourceHeaderActions({
   reviewsEnabled: boolean;
   worktreePaused?: boolean;
   gitActions: GitActionState;
+  /** Git may act on the tree shown; its status is not an old one. */
+  confirmed: boolean;
   isWideScreen: boolean;
   onToggleWorktreePaused?: () => void;
   t: TranslationFn;
@@ -331,6 +340,7 @@ function SourceHeaderActions({
       >
         <SourceHeaderControls
           gitActions={gitActions}
+          confirmed={confirmed}
           worktreePaused={worktreePaused}
           onToggleWorktreePaused={onToggleWorktreePaused}
           t={t}
@@ -377,15 +387,19 @@ function cssPixels(value: string): number {
 
 function SourceHeaderControls({
   gitActions,
+  confirmed,
   worktreePaused,
   onToggleWorktreePaused,
   t,
 }: {
   gitActions: GitActionState;
+  confirmed: boolean;
   worktreePaused?: boolean;
   onToggleWorktreePaused?: () => void;
   t: TranslationFn;
 }) {
+  const disabled = gitActions.isRunning || !confirmed;
+  const waiting = confirmed ? undefined : t("sourceWorktreeConfirming");
   const nowMs = useRelativeNow();
   const remoteTitle = t("gitStatusLastCheckedRemote", {
     time: formatRemoteCheckTime(gitActions.checkedRemoteAt, nowMs, t),
@@ -399,8 +413,9 @@ function SourceHeaderControls({
         running={gitActions.isPulling}
         feedback={gitActions.pullFeedback}
         tone={gitActions.pullFeedbackTone}
+        title={waiting}
         onClick={gitActions.handlePull}
-        disabled={gitActions.isRunning}
+        disabled={disabled}
       />
       <SourceActionButton
         action="push"
@@ -409,8 +424,9 @@ function SourceHeaderControls({
         running={gitActions.isPushing}
         feedback={gitActions.pushFeedback}
         tone={gitActions.pushFeedbackTone}
+        title={waiting}
         onClick={gitActions.handlePush}
-        disabled={gitActions.isRunning}
+        disabled={disabled}
       />
       <SourceActionButton
         action="check"
@@ -420,13 +436,14 @@ function SourceHeaderControls({
         feedback={gitActions.checkFeedback}
         tone={gitActions.checkFeedbackTone}
         title={
-          gitActions.checkFeedback
+          waiting ??
+          (gitActions.checkFeedback
             ? `${gitActions.checkFeedback} · ${remoteTitle}`
-            : remoteTitle
+            : remoteTitle)
         }
         className={styles.checkRemote}
         onClick={gitActions.handleCheckRemote}
-        disabled={gitActions.isRunning}
+        disabled={disabled}
       />
       {onToggleWorktreePaused && (
         <Button
@@ -664,7 +681,7 @@ export function GitStatusPage() {
     loading: projectsLoading,
     complete: projectsComplete,
   } = useProjects();
-  const effectiveProjectId =
+  const requestedProjectId =
     projectId ||
     resolvePreferredProjectId(
       projects,
@@ -673,7 +690,8 @@ export function GitStatusPage() {
       sourceKey,
     ) ||
     undefined;
-  const { project } = useProject(effectiveProjectId);
+  // The folder every Git request names: a selected worktree's, else the project's.
+  const activeProjectId = useWorktreeParam(requestedProjectId);
   const { version } = useVersion();
   const { settings: serverSettings } = useServerSettings();
   const reviewsEnabled =
@@ -689,25 +707,53 @@ export function GitStatusPage() {
     serverHasCapability(version, GIT_WORKING_TREE_COMPLETE_SCAN_CAPABILITY);
 
   const {
-    gitStatus: statusMetadata,
+    gitStatus: activeStatus,
     untrackedFiles: legacyUntrackedFiles,
     untrackedLoading,
     untrackedError,
     loading: statusLoading,
     error: statusError,
+    missing: statusMissing,
+    verified: statusVerified,
     refetch,
-  } = useGitStatus(effectiveProjectId, {
+  } = useGitStatus(activeProjectId, {
+    ownerProjectId: requestedProjectId,
     omitUntracked: supportsWorkingTreeSections,
     useUntrackedCache: !supportsWorkingTreeSections,
     fresh: true,
   });
+  const hasCard = (id: string | undefined) =>
+    projects.some((project) => project.id === id);
+  const {
+    ownerProjectId,
+    sessionProjectId,
+    confirmed: treeConfirmed,
+    gitStatus: statusMetadata,
+    worktrees,
+    selectWorktree,
+    unavailable: worktreeUnavailable,
+    dismissUnavailable: dismissWorktreeUnavailable,
+  } = useWorktreeSelection({
+    projectId: requestedProjectId,
+    activeProjectId,
+    listed:
+      hasCard(requestedProjectId) || (projectsComplete ? false : undefined),
+    treeListed: hasCard(activeProjectId),
+    gitStatus: activeStatus,
+    missing: statusMissing,
+    verified: statusVerified,
+  });
+  const sourceTree = useMemo(
+    () =>
+      sessionProjectId ? { sessionProjectId, confirmed: treeConfirmed } : null,
+    [sessionProjectId, treeConfirmed],
+  );
+  const { project } = useProject(ownerProjectId);
   const liveWorktreeEnabled = Boolean(
-    effectiveProjectId &&
-      supportsWorkingTreeSections &&
-      statusMetadata?.isGitRepo,
+    activeProjectId && supportsWorkingTreeSections && statusMetadata?.isGitRepo,
   );
   const liveWorktree = useProjectWorktree(
-    effectiveProjectId ?? "",
+    activeProjectId ?? "",
     { tracked: true, untracked: true, ignored: false },
     liveWorktreeEnabled,
     worktreeLeasePaused,
@@ -731,27 +777,28 @@ export function GitStatusPage() {
     liveWorktreeEnabled && liveWorktree.generation === null;
   const loading = statusLoading;
   const error = statusError;
-  const reviewComments = useProjectReviewComments(effectiveProjectId);
-  const headCommitLink = useHeadCommitLink(effectiveProjectId, gitStatus);
+  const reviewComments = useProjectReviewComments(activeProjectId);
+  const headCommitLink = useHeadCommitLink(ownerProjectId, gitStatus);
   const { defaultSession: routeDefaultSession } = useMemo(
     () => parseSourceControlNavigationState(location.state),
     [location.state],
   );
   const defaultSession =
-    routeDefaultSession?.projectId === effectiveProjectId
-      ? (routeDefaultSession ?? null)
+    routeDefaultSession &&
+    [ownerProjectId, activeProjectId].includes(routeDefaultSession.projectId)
+      ? routeDefaultSession
       : null;
   const [showReviewModal, setShowReviewModal] = useState(false);
   const routeRetentionKey = useMemo(
     () =>
-      effectiveProjectId
-        ? getSourceControlRouteRetentionKey(sourceKey, effectiveProjectId)
+      activeProjectId
+        ? getSourceControlRouteRetentionKey(sourceKey, activeProjectId)
         : null,
-    [effectiveProjectId, sourceKey],
+    [activeProjectId, sourceKey],
   );
   const retainedRouteState = useSourceControlRouteState(routeRetentionKey);
   const gitActions = useGitActions({
-    projectId: effectiveProjectId,
+    projectId: activeProjectId,
     status: gitStatus,
     routeRetentionKey,
     onRefreshStatus: refetch,
@@ -782,20 +829,21 @@ export function GitStatusPage() {
   }, [routeRetentionKey]);
 
   useEffect(() => {
-    if (effectiveProjectId && project) {
-      setRecentProjectId(effectiveProjectId, sourceKey);
+    if (ownerProjectId && project) {
+      setRecentProjectId(ownerProjectId, sourceKey);
     }
-  }, [effectiveProjectId, project, sourceKey]);
+  }, [ownerProjectId, project, sourceKey]);
 
   const handleProjectChange = (newProjectId: string) => {
     setRecentProjectId(newProjectId, sourceKey);
+    dismissWorktreeUnavailable();
     setSearchParams(
       { projectId: newProjectId },
       { replace: true, state: null },
     );
   };
 
-  if (!effectiveProjectId && !projectsLoading && projects.length === 0) {
+  if (!activeProjectId && !projectsLoading && projects.length === 0) {
     return (
       <div className={pageStyles.error} data-error>
         {t("gitStatusNoProjects")}
@@ -811,17 +859,27 @@ export function GitStatusPage() {
       <PageHeader
         title={project?.name ?? t("gitStatusTitle")}
         titleElement={
-          effectiveProjectId ? (
+          activeProjectId && ownerProjectId ? (
             <div className={styles.sourceHeaderIdentity}>
-              <ProjectSelector
-                currentProjectId={effectiveProjectId}
-                currentProjectName={project?.name}
-                onProjectChange={(p) => handleProjectChange(p.id)}
-              />
+              <div className={styles.sourceHeaderTree}>
+                <ProjectSelector
+                  currentProjectId={ownerProjectId}
+                  currentProjectName={project?.name}
+                  onProjectChange={(p) => handleProjectChange(p.id)}
+                />
+                {worktrees.length > 0 && (
+                  <SourceWorktreeSelector
+                    worktrees={worktrees}
+                    activeProjectId={activeProjectId}
+                    onSelect={selectWorktree}
+                    t={t}
+                  />
+                )}
+              </div>
               {gitStatus?.isGitRepo && (
                 <RepoStatusBar
                   status={gitStatus}
-                  projectId={effectiveProjectId}
+                  projectId={activeProjectId}
                   className={styles.sourceHeaderRepoStatus}
                   onSelectChanges={() => setHeaderTab("changes")}
                   {...headCommitLink}
@@ -832,12 +890,13 @@ export function GitStatusPage() {
           ) : undefined
         }
         actions={
-          effectiveProjectId && gitStatus?.isGitRepo ? (
+          activeProjectId && gitStatus?.isGitRepo ? (
             <SourceHeaderActions
               status={gitStatus}
               pendingCount={reviewComments.pending.length}
               reviewsEnabled={reviewsEnabled}
               gitActions={gitActions}
+              confirmed={treeConfirmed}
               isWideScreen={isWideScreen}
               worktreePaused={worktreePaused}
               onToggleWorktreePaused={
@@ -857,6 +916,16 @@ export function GitStatusPage() {
         ref={pageScrollRef}
       >
         <div className={pageStyles.pageContentInner} data-page-content-inner>
+          {worktreeUnavailable && (
+            <Banner
+              tone="warning"
+              className={styles.worktreeNotice}
+              onDismiss={dismissWorktreeUnavailable}
+              dismissLabel={t("sourceWorktreeDismissUnavailable")}
+            >
+              {t("sourceWorktreeUnavailable")}
+            </Banner>
+          )}
           {projectsLoading || loading ? (
             <div className={pageStyles.loading} data-loading>
               {t("gitStatusLoading")}
@@ -867,13 +936,13 @@ export function GitStatusPage() {
             </Banner>
           ) : gitStatus &&
             !gitStatus.isGitRepo &&
-            effectiveProjectId &&
+            activeProjectId &&
             supportsWorkingTreeSections ? (
-            <GlossaryProjectBoundary projectId={effectiveProjectId}>
+            <GlossaryProjectBoundary projectId={activeProjectId}>
               <ProjectWorktreePauseContext.Provider value={worktreeLeasePaused}>
                 <div className={styles.gitStatus} data-source-status>
                   <BlameBrowser
-                    projectId={effectiveProjectId}
+                    projectId={activeProjectId}
                     isWideScreen={isWideScreen}
                     status={gitStatus}
                     supportsWorktreeSections
@@ -889,40 +958,43 @@ export function GitStatusPage() {
             <div className={statusStyles.statusEmpty} data-source-empty>
               {t("gitStatusNotRepo")}
             </div>
-          ) : gitStatus && effectiveProjectId ? (
-            <GlossaryProjectBoundary projectId={effectiveProjectId}>
+          ) : gitStatus && activeProjectId && ownerProjectId ? (
+            <GlossaryProjectBoundary projectId={activeProjectId}>
               <ProjectWorktreePauseContext.Provider value={worktreeLeasePaused}>
-                <SourceReviewDefaultSessionContext.Provider
-                  value={defaultSession}
-                >
-                  <GitStatusContent
-                    key={`${sourceKey}:${effectiveProjectId}`}
-                    status={gitStatus}
-                    projectId={effectiveProjectId}
-                    isWideScreen={isWideScreen}
-                    supportsWorkingTreeSections={supportsWorkingTreeSections}
-                    supportsCompleteFilesystemScan={
-                      supportsCompleteFilesystemScan
-                    }
-                    untrackedFiles={untrackedFiles}
-                    untrackedLoading={untrackedLoading}
-                    untrackedError={untrackedError}
-                    inventoryPending={liveInventoryPending}
-                    inventoryLoading={
-                      liveInventoryPending && liveWorktree.loading
-                    }
-                    inventoryError={
-                      liveInventoryPending ? liveWorktree.error : null
-                    }
-                    gitActions={gitActions}
-                    reviewComments={reviewComments}
-                    reviewsEnabled={reviewsEnabled}
-                    showReviewModal={showReviewModal}
-                    onOpenReview={() => setShowReviewModal(true)}
-                    onCloseReview={() => setShowReviewModal(false)}
-                    t={t}
-                  />
-                </SourceReviewDefaultSessionContext.Provider>
+                <SourceTreeContext.Provider value={sourceTree}>
+                  <SourceReviewDefaultSessionContext.Provider
+                    value={defaultSession}
+                  >
+                    <GitStatusContent
+                      key={`${sourceKey}:${activeProjectId}`}
+                      status={gitStatus}
+                      projectId={activeProjectId}
+                      ownerProjectId={ownerProjectId}
+                      isWideScreen={isWideScreen}
+                      supportsWorkingTreeSections={supportsWorkingTreeSections}
+                      supportsCompleteFilesystemScan={
+                        supportsCompleteFilesystemScan
+                      }
+                      untrackedFiles={untrackedFiles}
+                      untrackedLoading={untrackedLoading}
+                      untrackedError={untrackedError}
+                      inventoryPending={liveInventoryPending}
+                      inventoryLoading={
+                        liveInventoryPending && liveWorktree.loading
+                      }
+                      inventoryError={
+                        liveInventoryPending ? liveWorktree.error : null
+                      }
+                      gitActions={gitActions}
+                      reviewComments={reviewComments}
+                      reviewsEnabled={reviewsEnabled}
+                      showReviewModal={showReviewModal}
+                      onOpenReview={() => setShowReviewModal(true)}
+                      onCloseReview={() => setShowReviewModal(false)}
+                      t={t}
+                    />
+                  </SourceReviewDefaultSessionContext.Provider>
+                </SourceTreeContext.Provider>
               </ProjectWorktreePauseContext.Provider>
             </GlossaryProjectBoundary>
           ) : null}
@@ -935,6 +1007,7 @@ export function GitStatusPage() {
 function GitStatusContent({
   status,
   projectId,
+  ownerProjectId,
   isWideScreen,
   supportsWorkingTreeSections,
   supportsCompleteFilesystemScan,
@@ -953,7 +1026,10 @@ function GitStatusContent({
   t,
 }: {
   status: GitStatusInfo;
+  /** The working tree's own project, which every Git request names. */
   projectId: string;
+  /** The project the page's address names beside the selected worktree. */
+  ownerProjectId: string;
   isWideScreen: boolean;
 
   supportsWorkingTreeSections: boolean;
@@ -978,6 +1054,7 @@ function GitStatusContent({
   const basePath = useRemoteBasePath();
   const [searchParams, setSearchParams] = useSearchParams();
   const { tab } = useSourceTab(reviewsEnabled);
+  const { sessionProjectId } = useSourceTree(projectId);
   const blameFile = searchParams.get("bf") ?? undefined;
   const commitSha = searchParams.get("rev") ?? undefined;
   const commitFile = searchParams.get("commitFile") ?? undefined;
@@ -1058,12 +1135,12 @@ function GitStatusContent({
   const focusedRevisionHref = useCallback(
     (sha: string | null) => {
       const params = new URLSearchParams(searchParams);
-      params.set("projectId", projectId);
+      params.set("projectId", ownerProjectId);
       for (const key of SOURCE_SELECTION_PARAMS) params.delete(key);
       if (sha) params.set("rev", sha);
       return toBrowserAppHref(`${basePath}/git-status?${params.toString()}`);
     },
-    [basePath, projectId, searchParams],
+    [basePath, ownerProjectId, searchParams],
   );
   const handleSelectRevision = useCallback(
     (sha: string | null) => {
@@ -1159,7 +1236,7 @@ function GitStatusContent({
           projectId={projectId}
           initialSubmissionId={searchParams.get("submission") ?? undefined}
           sessionHref={(sessionId) =>
-            `${basePath}/projects/${projectId}/sessions/${sessionId}`
+            `${basePath}/projects/${sessionProjectId}/sessions/${sessionId}`
           }
           t={t}
         />
@@ -1184,7 +1261,9 @@ function GitStatusContent({
           submissionsEnabled={reviewsEnabled}
           onClose={onCloseReview}
           onNavigateSession={(sessionId) =>
-            navigate(`${basePath}/projects/${projectId}/sessions/${sessionId}`)
+            navigate(
+              `${basePath}/projects/${sessionProjectId}/sessions/${sessionId}`,
+            )
           }
           t={t}
         />

@@ -1,5 +1,36 @@
+.link {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+}
+
+/* The tag keeps its drawn size; fingers get a full target around it. */
+@media (pointer: coarse) {
+  .link::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2));
+  }
+}
+
+.badge {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
+}
+
+.link:hover .name {
+  text-decoration: underline;
 }

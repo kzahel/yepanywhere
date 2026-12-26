@@ -1104,7 +1104,6 @@
   "sourceReviewStale": "上下文已失效",
   "sourceReviewMoved": "已移动",
   "sourceReviewTargetLegend": "发送到",
-  "sourceReviewTargetRecent": "最近的审查会话",
   "sourceReviewTargetNew": "新建审查会话",
   "sourceReviewTargetOther": "其他会话",
   "sourceReviewRecentSuffix": "最近审查",

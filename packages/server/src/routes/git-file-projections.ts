@@ -23,7 +23,7 @@ import {
   repositoryFilePathIfExists,
   repositoryRelativePath,
 } from "../review/repositoryPath.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 export interface GitFileProjectionDeps {
   scanner: ProjectScanner;
@@ -43,7 +43,7 @@ export function createGitFileProjectionRoutes(
   const routes = new Hono();
 
   routes.get("/:projectId/git/file-projections", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     try {
@@ -54,7 +54,7 @@ export function createGitFileProjectionRoutes(
   });
 
   routes.post("/:projectId/git/file-projection-diff", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     let body: {

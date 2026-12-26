@@ -15,7 +15,10 @@ import {
   wasDirectoryWatchAttached,
   watchSharedDirectory,
 } from "../watcher/SharedDirectoryWatcher.js";
-import type { ProjectScanner } from "./scanner.js";
+import {
+  type FileProjectSource,
+  findProjectFolder,
+} from "./worktree-file-folder.js";
 import type { GlossaryIndexService } from "./glossaryIndexService.js";
 import {
   getProjectPathIndex,
@@ -85,7 +88,7 @@ interface ProjectGlossaryState {
 }
 
 export interface ProjectGlossarySubscriptionManagerOptions {
-  scanner: Pick<ProjectScanner, "getProject">;
+  scanner: FileProjectSource;
   glossaryIndexService: Pick<
     GlossaryIndexService,
     "getObservedGlossaryPaths" | "invalidateProject" | "onObservationsChanged"
@@ -200,9 +203,7 @@ export class ProjectGlossarySubscriptionManager {
   ): Promise<void> {
     if (this.disposed)
       throw new Error("Glossary subscription manager disposed");
-    const project = await this.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(this.scanner, projectId);
     if (pending.cancelled) return;
     if (!project) throw new Error("Project not found");
 

@@ -979,6 +979,7 @@ export function SessionHeader(props: SessionHeaderProps) {
             <SessionWorktreeBadge
               className={sessionHeaderStyles.worktreeBadge}
               worktreePath={session?.worktreePath}
+              projectId={project?.id ?? projectId}
               projectPath={project?.path}
             />
           )}

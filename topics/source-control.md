@@ -180,6 +180,64 @@ Push contracts. Clients receiving an older response without the count retain
 the generic **Pull complete** or **Pushed commits** feedback and make no
 different request.
 
+## Worktree switcher
+
+A repository's linked Git worktrees belong to
+[one project](project-paths.md#linked-git-worktrees). When the selected project
+has any, a selector beside the project picker chooses which working tree the
+page shows. It is absent otherwise. Where the header is narrow, the selector
+and the branch shorten before the project's name does.
+
+- **The project stays selected.** The address is
+  `?projectId=<project>&worktree=<worktree id>`, and without `worktree` it is
+  the project's own folder. The picker, the page's links and the recent project
+  keep naming the project. An address that names a worktree as `projectId`
+  becomes this form, unless access rules keep that worktree a project of its
+  own. Such a project stays selected while another tree is shown.
+- **Everything acts on the chosen tree.** Status, diffs, history, files,
+  comments, Check remote, Pull, Push and the live subscription all name the
+  worktree folder's own id. Choosing another tree keeps the mode and clears the
+  selected file, commit and review, which that tree need not have.
+- **Reviews reach that tree's sessions.** The destinations are the sessions that
+  run in the tree shown, listed under its own project if it has a card and
+  otherwise under the main project, whichever one the picker names. One in
+  another tree is not offered: a review names files by relative path, and a
+  stopped session would resume in the reviewed folder. So the last review's
+  session is the default only while it is on that list, and the session that
+  opened the page stops being the default once another tree is chosen.
+- **Entries.** The main checkout comes first, then linked worktrees by path,
+  each with its folder name and branch. A detached one has no branch. For a
+  project below the repository root each entry is that same subfolder, and a
+  worktree without it is left out, as is one where a link leads elsewhere. A
+  bare repository's worktrees are separate projects and are not listed. Nor is
+  a hidden worktree that access rules keep a project of its own.
+- **No earlier session is needed.** The Git routes and live subscriptions
+  accept any worktree that passes
+  [the check for files](project-paths.md#files-opened-from-a-worktrees-session),
+  and refuse the same look-alikes. Listing reads the repository's files on each
+  status read and never runs `git worktree list`.
+- **A limited user sees only what they may open.** `worktrees` in the status
+  response names a tree, the main checkout included, only when their grants
+  cover its folder. With one left the field is omitted, so its absence does not
+  say whether others exist. Every request for another tree is refused.
+- **A worktree that is gone** answers 404 to every read of its folder and to
+  live subscriptions, also while a scan still lists it. A folder that cannot be
+  read stays a failure. The page shows the project's own folder, read afresh,
+  with a notice that can be dismissed and does not follow to another project.
+- **A folder that is something else now** is treated the same. The page accepts
+  a status only when its list names both the project and the chosen tree, so
+  Pull and Push never act on one repository under another's name. If the folder
+  became a worktree of another project, that project is selected. A status kept
+  from an earlier visit is shown at once, but cannot vouch for the folder: with
+  a worktree chosen, Pull, Push, Check remote and sending a review stay disabled
+  until it has been read again.
+- **From a session.** The worktree name in a session's header opens this page
+  on that worktree.
+
+`worktrees` is optional. An older server omits it, so the selector stays
+hidden and an address with `worktree` shows the project's own folder. `packages/server/src/projects/repository-worktrees.ts` builds the list
+and `useWorktreeSelection` in the client owns the choice.
+
 ## Workbench geometry
 
 Source Control is a workbench, not prose or a transcript. It must use the

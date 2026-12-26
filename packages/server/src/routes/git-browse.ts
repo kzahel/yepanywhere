@@ -25,7 +25,7 @@ import {
 } from "../git/gitExec.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 /**
  * Read-only git browse surface (topic: source-review-to-session, stage 3):
@@ -71,7 +71,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // Paged commit list for the browser's commit column.
   routes.get("/:projectId/git/commits", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const limit = clampInt(
@@ -109,7 +109,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // Complete lightweight history for the client-owned commit search index.
   routes.get("/:projectId/git/commit-search-manifest", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     try {
@@ -139,7 +139,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
   // Bounded changed-line/path records. The browser requests manifest-order
   // batches once, then every typed query stays inside its client-owned index.
   routes.post("/:projectId/git/commit-search-records", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     let body: { shas?: unknown };
@@ -177,7 +177,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // A commit's metadata plus the files it changed (no diffs — fetched per file).
   routes.get("/:projectId/git/commit/:sha", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const sha = c.req.param("sha");
@@ -193,7 +193,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // One changed file's diff within a commit — mirrors POST /git/diff.
   routes.post("/:projectId/git/commit-diff", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     let body: {
@@ -270,7 +270,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // Whole-file blame for the all-files provenance browser.
   routes.get("/:projectId/git/blame", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const path = c.req.query("path");
@@ -295,7 +295,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // Tracked-file list for the all-files tree + filename search.
   routes.get("/:projectId/git/files", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const query = (c.req.query("q") ?? "").toLowerCase();
@@ -315,7 +315,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
 
   // Rudimentary filename / commit-delta search.
   routes.get("/:projectId/git/search", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const query = c.req.query("q") ?? "";

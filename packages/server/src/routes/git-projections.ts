@@ -8,14 +8,14 @@ import {
   renderComparisonDiff,
   resolveCommit,
 } from "./git-projection-diff.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 /** Direct selected-revision-tree-to-pinned-HEAD projections. */
 export function createGitProjectionRoutes(deps: GitProjectionDeps): Hono {
   const routes = new Hono();
 
   routes.get("/:projectId/git/compare/:sha", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const requestedBase = c.req.param("sha");

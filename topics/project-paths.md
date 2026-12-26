@@ -9,7 +9,8 @@ Topic: project-paths
 Status: **implemented (2026-11-14)** for adding a project and starting a
 session from the UI, on macOS and Linux. Qualified with real Claude and Codex
 processes on both; see [limits](#limits). Filing linked worktrees under their
-project, and opening their files: **implemented (2026-12-26)**.
+project, opening their files, starting v0 sessions in them and switching
+between them in Source Control: **implemented (2026-12-26)**.
 
 ## Why
 
@@ -136,9 +137,11 @@ one, inside or outside YA and with any provider, belongs to the main project:
   ([session identity](session-identity.md#folder-a-resumed-session-runs-in)).
 - **The session names its worktree.** Session lists, details and metadata carry
   `worktreePath` when a session runs in a worktree of the project it is listed
-  under. The session header shows that folder's name beside the project, and
-  the full path as its tooltip. For a project below the repository root it
-  names the worktree, not the folder both have. Public shares omit the path.
+  under. The session header shows that folder's name beside the project, with
+  the full path as its tooltip. It links to
+  [Source Control on that worktree](source-control.md#worktree-switcher). For a
+  project below the repository root it names the worktree, not the folder both
+  have. Public shares omit the path.
 - **Links are remembered.** `project_worktree_links` records a worktree's owner
   once the check above has passed. Nothing on disk can say whose a deleted
   worktree was, so the record is kept and the sessions stay where they were,
@@ -211,8 +214,8 @@ stands in for the worktree:
   [the check above](#linked-git-worktrees) passes for that request. A project
   listed only for its worktrees' sessions counts, and so do its own files. A
   folder beside a project, a `.git` file the repository does not name back, a
-  worktree of a repository that is no project here, and a hidden project's
-  worktree are refused. Its id must spell the folder's real path, because access
+  worktree of a repository that is no project here, a hidden project's
+  worktree, and a worktree that is itself a hidden project are refused. Its id must spell the folder's real path, because access
   is judged by the path as written.
 - **A reader without the folder learns nothing about it.** For a limited user
   whose grants do not cover the worktree, its requests answer 404 and the
@@ -239,13 +242,29 @@ Limits:
   matching subfolder.
 - A session is refused, not started in the main checkout, when its worktree is
   gone.
-- Saving an edit, running a preview, and pull or push need a worktree that
-  discovery lists, meaning one with a session.
+- Saving an edit and running a preview need a worktree that discovery lists,
+  meaning one with a session.
 - A review or a [project app](project-service.md) is stored for the folder it
   was made in.
 - Fork, clone and restart of a session YA itself created in a worktree run in
   the main checkout; those of a session started there by hand stay in the
   worktree.
+
+### Listing and choosing a repository's worktrees
+
+`listLinkedWorktrees` reads what a repository has registered now, from its
+files and without running `git`. It is not the same list as the remembered
+links above, which keep deleted worktrees and only cover folders that hold
+sessions or were added.
+
+- **Source Control** lists them for the selected project, and reads, compares,
+  pulls and pushes the one chosen, seen by a scan or not
+  ([worktree switcher](source-control.md#worktree-switcher)).
+- **HTTP v0** starts a session in one when `createSession` names its
+  `worktreePath`, and refuses a folder that is no worktree of the project
+  ([run in a Git worktree](http-api-v0.md#run-in-a-git-worktree)).
+
+Neither creates or removes a worktree, and neither makes one a project.
 
 ## What a provider is told
 
@@ -302,7 +321,8 @@ spelling keep that project and their public ids. After upgrading:
   [HTTP v0](http-api-v0.md) create operation, review launches and
   continuations of an existing session (fork, clone, restart) start in the
   project they name. Each is keyed to that project or continues one of its
-  sessions.
+  sessions. The v0 operation can also name a
+  [worktree of that project](http-api-v0.md#run-in-a-git-worktree) to run in.
 - **Windows** paths are not resolved. A Windows process keeps the path it was
   given, and resolving there rewrites mapped and `subst` drives to network
   paths.
@@ -334,6 +354,8 @@ and adds Claude, Codex and Antigravity worktree sessions through the whole app,
 `test/routes/worktree-session-files.test.ts` opens files whose bytes differ
 between the two checkouts through every address, and refuses look-alikes.
 `WorktreeSessionFileLinks.test.tsx` covers the client's links and requests.
+`test/routes/source-control-worktrees.test.ts` and
+`GitStatusPage.worktrees.test.tsx` cover the switcher.
 
 ## See also
 

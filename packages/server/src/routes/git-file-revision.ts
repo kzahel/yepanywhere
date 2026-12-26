@@ -8,7 +8,7 @@ import { runGit } from "../git/gitExec.js";
 import { githubFileLink } from "../git/githubFileLink.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { repositoryRelativePath } from "../review/repositoryPath.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 const SHA_RE = /^[0-9a-f]{4,64}$/i;
 const COMMIT_FORMAT = "%H%x00%h%x00%an%x00%aI%x00%s%x00%B%x00";
@@ -25,7 +25,7 @@ export function createGitFileRevisionRoutes(deps: GitFileRevisionDeps): Hono {
   const git = deps.runGit ?? runGit;
 
   routes.get("/:projectId/git/file-revision", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const rawPath = c.req.query("path");

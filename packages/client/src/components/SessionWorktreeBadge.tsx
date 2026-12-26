@@ -1,56 +1,98 @@
+import { worktreeFolderName } from "@yep-anywhere/shared";
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { usePublicShareContext } from "../contexts/PublicShareContext";
+import { sessionFilesProjectId } from "../contexts/SessionMetadataContext";
+import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
+import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
 import { useI18n } from "../i18n";
 import styles from "./SessionWorktreeBadge.module.css";
 import { Badge } from "./ui/Badge";
 
 /**
- * The worktree's own folder name. A project below the repository root has the
- * same trailing folders in every worktree, so those say nothing about which.
- */
-function worktreeFolderName(
-  worktreePath: string,
-  projectPath: string | undefined,
-): string {
-  const windows = /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(worktreePath);
-  const folders = (path: string) =>
-    path.split(windows ? /[\\/]/ : "/").filter(Boolean);
-  // Windows folder names differ in case without naming another folder.
-  const name = (folder: string | undefined) =>
-    windows ? folder?.toLowerCase() : folder;
-  const worktree = folders(worktreePath);
-  const project = folders(projectPath ?? "");
-  while (
-    worktree.length > 1 &&
-    name(worktree.at(-1)) === name(project.at(-1))
-  ) {
-    worktree.pop();
-    project.pop();
-  }
-  return worktree.at(-1) ?? worktreePath;
-}
-
-/**
  * Names the git worktree a session runs in, beside the project it is listed
- * under. Nothing is shown for a session in the project's own folder.
+ * under, and opens that worktree in Source Control. Nothing is shown for a
+ * session in the project's own folder. A shared page has no Source Control to
+ * open, so the name stands alone there.
  */
 export function SessionWorktreeBadge({
   worktreePath,
+  projectId,
   projectPath,
   className,
 }: {
   worktreePath: string | undefined;
+  /** The project the session is listed under. */
+  projectId: string;
   projectPath: string | undefined;
   className?: string;
 }) {
   const { t } = useI18n();
+  const shared = usePublicShareContext() !== null;
   if (!worktreePath) return null;
-  const label = t("sessionWorktreeBadge", { path: worktreePath });
+  const name = worktreeFolderName(worktreePath, projectPath);
+  return shared || !projectId ? (
+    <WorktreeName
+      name={name}
+      tooltip={t("sessionWorktreeBadge", { path: worktreePath })}
+      className={className}
+    />
+  ) : (
+    <WorktreeLink
+      worktreePath={worktreePath}
+      projectId={projectId}
+      className={className}
+    >
+      <WorktreeName name={name} />
+    </WorktreeLink>
+  );
+}
+
+function WorktreeLink({
+  worktreePath,
+  projectId,
+  className,
+  children,
+}: {
+  worktreePath: string;
+  projectId: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const basePath = useRemoteBasePath();
+  const label = t("sessionWorktreeOpenSource", { path: worktreePath });
+  const tooltipAttributes = useTextTooltipAttributes(label);
+  const query = new URLSearchParams({
+    projectId,
+    worktree: sessionFilesProjectId(projectId, worktreePath),
+  });
+  return (
+    <Link
+      {...tooltipAttributes}
+      className={[styles.link, className].filter(Boolean).join(" ")}
+      to={`${basePath}/git-status?${query}`}
+      aria-label={label}
+      data-testid="session-worktree-badge"
+    >
+      {children}
+    </Link>
+  );
+}
+
+function WorktreeName({
+  name,
+  tooltip,
+  className,
+}: {
+  name: string;
+  tooltip?: string;
+  className?: string;
+}) {
   return (
     <Badge
-      className={className}
-      role="img"
-      aria-label={label}
-      tooltip={label}
-      data-testid="session-worktree-badge"
+      className={[styles.badge, className].filter(Boolean).join(" ")}
+      tooltip={tooltip}
       icon={
         <svg
           width="10"
@@ -70,9 +112,7 @@ export function SessionWorktreeBadge({
         </svg>
       }
     >
-      <span className={styles.name}>
-        {worktreeFolderName(worktreePath, projectPath)}
-      </span>
+      <span className={styles.name}>{name}</span>
     </Badge>
   );
 }

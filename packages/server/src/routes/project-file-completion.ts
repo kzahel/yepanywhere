@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { ProjectFileCompletion } from "../services/projectFileCompletion.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 export function createProjectFileCompletionRoutes(deps: {
   scanner: ProjectScanner;
@@ -11,7 +11,7 @@ export function createProjectFileCompletionRoutes(deps: {
   const routes = new Hono();
   const service = deps.service ?? new ProjectFileCompletion(deps.dataDir);
   routes.get("/:projectId/file-completion", async (c) => {
-    const project = await resolveProjectPath(c, deps.scanner);
+    const project = await resolveProjectFolder(c, deps.scanner);
     if (typeof project !== "string") return project;
     const query = c.req.query("q") ?? "";
     const recent = c.req.queries("recent") ?? [];

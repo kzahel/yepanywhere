@@ -9,7 +9,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ToolResultMedia, toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  type GitStatusInfo,
+  type ToolResultMedia,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppResult } from "../../src/app.js";
 import { AuthService } from "../../src/auth/AuthService.js";
@@ -46,6 +50,7 @@ describe("a limited user's project creation through the app", () => {
   let projectMetadataService: ProjectMetadataService;
   let sessionMetadataService: SessionMetadataService;
   let cookie: string;
+  let superuserSession: () => Promise<string>;
 
   beforeEach(async () => {
     testDir = await realpath(tmpdir()).then((base) =>
@@ -65,6 +70,7 @@ describe("a limited user's project creation through the app", () => {
     await authService.initialize();
     await authService.enableAuth("superuser-password");
     cookie = `${SESSION_COOKIE_NAME}=${await authService.createSession("archer", "archer")}`;
+    superuserSession = () => authService.createSession("superuser");
 
     limitedUsersService = new LimitedUsersService({ dataDir });
     await limitedUsersService.initialize();
@@ -424,6 +430,82 @@ describe("a limited user's project creation through the app", () => {
     expect(await links()).toEqual([
       { text: "secret.txt", filePath: "secret.txt" },
     ]);
+  });
+
+  it("names in Source Control only the worktrees the user may open", async () => {
+    const main = await createRepository(join(outside, "team"));
+    const shared = await addWorktree(main, join(outside, "team-a"), "a");
+    const secret = await addWorktree(main, join(outside, "team-b"), "secret");
+    const mainId = toUrlProjectId(main);
+    const sharedId = toUrlProjectId(shared);
+    const secretId = toUrlProjectId(secret);
+    await claudeSession("11111111-1111-4111-8111-111111111111", main);
+    await instance.scanner.refreshRetainedProjects();
+    const grant = async (viewProjects: string[]) =>
+      limitedUsersService.update("archer", { viewProjects });
+    const read = async (projectId: string) => {
+      const response = await get(`/api/projects/${projectId}/git`);
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+      expect(text).not.toContain(secret);
+      expect(text).not.toContain(secretId);
+      const { worktrees } = JSON.parse(text) as GitStatusInfo;
+      return worktrees?.map(({ projectId: id }) => id);
+    };
+
+    // One tree of theirs is nothing to switch between.
+    await grant([mainId]);
+    expect(await read(mainId)).toBeUndefined();
+    await grant([sharedId]);
+    expect(await read(sharedId)).toBeUndefined();
+    await grant([mainId, sharedId]);
+    // The same shared read answers both, from either tree.
+    expect(await read(mainId)).toEqual([mainId, sharedId]);
+    expect(await read(sharedId)).toEqual([mainId, sharedId]);
+    expect((await get(`/api/projects/${secretId}/git`)).status).toBe(404);
+    for (const operation of ["check-remote", "pull", "push"]) {
+      const response = await instance.app.request(
+        `/api/projects/${sharedId}/git/${operation}`,
+        {
+          method: "POST",
+          headers: { Cookie: cookie, "X-Yep-Anywhere": "true" },
+        },
+      );
+      expect(response.status, operation).toBe(403);
+    }
+  });
+
+  it("keeps a hidden worktree hidden while its main project is not", async () => {
+    const main = await createRepository(join(outside, "team"));
+    const tree = await addWorktree(main, join(outside, "team-fix"), "fix");
+    const other = await addWorktree(main, join(outside, "team-old"), "old");
+    const treeId = toUrlProjectId(tree);
+    await claudeSession("11111111-1111-4111-8111-111111111111", main);
+    await claudeSession("22222222-2222-4222-8222-222222222222", tree);
+    // More access to the worktree than to its project keeps it a project.
+    await limitedUsersService.update("archer", { viewProjects: [treeId] });
+    await instance.scanner.refreshRetainedProjects();
+    const listed = async () =>
+      new Set((await instance.scanner.listProjects()).map(({ path }) => path));
+    expect(await listed()).toEqual(new Set([main, tree]));
+
+    cookie = `${SESSION_COOKIE_NAME}=${await superuserSession()}`;
+    const trees = async () => {
+      const response = await get(
+        `/api/projects/${toUrlProjectId(main)}/git?fresh=1`,
+      );
+      expect(response.status).toBe(200);
+      const { worktrees } = (await response.json()) as GitStatusInfo;
+      return worktrees?.map(({ path }) => path);
+    };
+    expect(await trees()).toEqual([main, tree, other]);
+
+    await projectMetadataService.hideProject(treeId, tree);
+    expect(await listed()).toEqual(new Set([main]));
+    expect(await trees()).toEqual([main, other]);
+    expect((await get(`/api/projects/${treeId}/git`)).status).toBe(404);
+    const file = await get(`/api/projects/${treeId}/files?path=README.md`);
+    expect(file.status).toBe(404);
   });
 
   it("shows a worktree session's images only as far as its folder is granted", async () => {

@@ -11,7 +11,7 @@ import {
   searchFileView,
 } from "../services/projectFileViewSearch.js";
 import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 /**
  * `GET /api/projects/:projectId/file-view-search?part=…&part=…` resolves the
@@ -38,7 +38,7 @@ export function createProjectFileViewSearchRoutes(deps: {
       : undefined;
 
   routes.get("/:projectId/file-view-search", async (c) => {
-    const project = await resolveProjectPath(c, deps.scanner);
+    const project = await resolveProjectFolder(c, deps.scanner);
     if (typeof project !== "string") return project;
     const parts = c.req.queries("part") ?? [];
     const recent = c.req.queries("recent") ?? [];
