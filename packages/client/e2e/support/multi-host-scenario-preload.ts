@@ -31,6 +31,7 @@ import {
   type SessionUpdatedEvent,
 } from "../../../server/src/watcher/EventBus.js";
 import {
+  FLEET_LAUNCH_SCENARIO,
   MULTI_HOST_APPROVAL_DONE,
   MULTI_HOST_APPROVAL_SCENARIO,
   MULTI_HOST_REPLY,
@@ -124,6 +125,11 @@ MockServerClaudeProvider.prototype.startSession = async function startSession(
         options.onNativeInputConsumed?.(sessionId, next.value.uuid);
       const prompt = JSON.stringify(next.value);
       turn += 1;
+
+      if (prompt.includes(FLEET_LAUNCH_SCENARIO)) {
+        const { launchFleetChildren } = await import("./fleet-inbox-launch.js");
+        await launchFleetChildren(options, sessionId);
+      }
 
       if (prompt.includes(MULTI_HOST_APPROVAL_SCENARIO)) {
         const toolUseId = `toolu_multi_host_${turn}`;

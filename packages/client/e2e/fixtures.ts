@@ -241,11 +241,13 @@ export async function waitForRelayStatus(
   baseURL: string,
   targetStatus: string,
   timeoutMs = 10000,
+  cookie?: string,
 ): Promise<void> {
   const startTime = Date.now();
   while (Date.now() - startTime < timeoutMs) {
     const response = await fetch(`${baseURL}/api/remote-access/relay/status`, {
       headers: {
+        ...(cookie ? { Cookie: cookie } : {}),
         "X-Yep-Anywhere": "true",
       },
     });

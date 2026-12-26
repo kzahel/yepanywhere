@@ -34,7 +34,7 @@ export interface MultiHostRelayHarness {
   /** Stops one host's server; the relay and its peers keep running. */
   stopHost(host: MultiHostRelayTarget): Promise<void>;
   /** Restarts a stopped host on its port and waits for relay registration. */
-  restartHost(host: MultiHostRelayTarget): Promise<void>;
+  restartHost(host: MultiHostRelayTarget, cookie?: string): Promise<void>;
   /**
    * Sends `message` into the host's shared fixture session through its own
    * API. With `syntheticTurns`, prompt markers from `multi-host-scenarios.ts`
@@ -46,6 +46,9 @@ export interface MultiHostRelayHarness {
 }
 
 export interface StartMultiHostRelayHarnessOptions {
+  profileNames?: readonly [string, string, string];
+  serveBuiltClient?: boolean;
+  env?: NodeJS.ProcessEnv;
   setupProfile?: StartYaServerProcessOptions["setupProfile"];
   relayUrl: string;
   testRoot: string;
@@ -67,6 +70,7 @@ function formatServerOutput(host: MultiHostRelayTarget): string {
 export async function startMultiHostRelayHarness(
   options: StartMultiHostRelayHarnessOptions,
 ): Promise<MultiHostRelayHarness> {
+  const profiles = options.profileNames ?? PROFILE_NAMES;
   const runId = randomUUID().slice(0, 8);
   const projectPath = join(options.testRoot, "multi-host-collision-project");
   const projectId = Buffer.from(projectPath).toString("base64url");
@@ -75,15 +79,17 @@ export async function startMultiHostRelayHarness(
 
   const startedAt = performance.now();
   const starts = await Promise.allSettled(
-    PROFILE_NAMES.map((profile) =>
+    profiles.map((profile) =>
       startYaServerProcess({
         label: `multi-host ${profile}`,
         setupProfile: options.setupProfile,
         tempPrefix: `ya-multi-host-${profile}-`,
-        ...(options.syntheticTurns && {
-          env: { USE_MOCK_SDK: "true" },
-          serverPreload: scenarioPreload,
-        }),
+        serveBuiltClient: options.serveBuiltClient,
+        env: {
+          ...options.env,
+          ...(options.syntheticTurns && { USE_MOCK_SDK: "true" }),
+        },
+        serverPreload: options.syntheticTurns ? scenarioPreload : undefined,
         mockClaudeSession: {
           content: `${profile[0]?.toUpperCase()}${profile.slice(1)} previous message`,
           projectPath,
@@ -115,7 +121,7 @@ export async function startMultiHostRelayHarness(
   );
 
   const hosts = startedServers.map((server, index) => {
-    const profile = PROFILE_NAMES[index];
+    const profile = profiles[index];
     if (!profile) {
       throw new Error(`Missing profile name for server ${index}`);
     }
@@ -182,7 +188,7 @@ export async function startMultiHostRelayHarness(
     formatOutput: () =>
       hosts.map(formatServerOutput).filter(Boolean).join("\n"),
     stopHost: (host) => terminateYaServerProcess(host.server),
-    restartHost: async (host) => {
+    restartHost: async (host, cookie) => {
       if (stopping) throw new Error("Multi-host harness is stopping");
       const restart = restartYaServerProcess(host.server).then((server) => {
         host.server = server;
@@ -193,7 +199,7 @@ export async function startMultiHostRelayHarness(
       } finally {
         restarts.delete(restart);
       }
-      await waitForRelayStatus(host.server.baseUrl, "waiting", 15_000);
+      await waitForRelayStatus(host.server.baseUrl, "waiting", 15_000, cookie);
     },
     startTurn: (host, message) =>
       postJson(
