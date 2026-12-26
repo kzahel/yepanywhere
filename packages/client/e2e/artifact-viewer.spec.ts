@@ -681,6 +681,50 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   await recordUiCapture(page, "viewer-find-artifact-375");
 });
 
+test("limits nested artifact frames to the current grant in the viewer and a tab", async ({
+  page,
+}) => {
+  const bundle = join(directory, "bundle");
+  const index = join(bundle, "deck.html");
+  await mkdir(join(bundle, "slides"), { recursive: true });
+  await writeFile(index, '<iframe src="slides/one.html"></iframe>');
+  await writeFile(
+    join(bundle, "slides/one.html"),
+    '<a href="two.html">Next</a>',
+  );
+  await writeFile(join(bundle, "slides/two.html"), "<p>Second slide</p>");
+  const grant = await instance.artifactServer.createGrant(index, "local");
+  const other = await instance.artifactServer.createGrant(entry, "local");
+  for (const embedded of [false, true]) {
+    await page.goto(
+      embedded
+        ? `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`
+        : grant.url,
+    );
+    const deck = embedded
+      ? page.frameLocator('iframe[title="deck.html"]')
+      : page;
+    const slide = deck.frameLocator("iframe");
+    await slide.getByText("Next").click({ timeout: appLoadTimeoutMs });
+    await expect(slide.getByText("Second slide")).toBeVisible();
+    for (const url of [other.url, base, "https://example.invalid/"]) {
+      const directive = await deck.locator("iframe").evaluate(
+        (frame, src) =>
+          new Promise<string>((resolve) => {
+            document.addEventListener(
+              "securitypolicyviolation",
+              (event) => resolve(event.effectiveDirective),
+              { once: true },
+            );
+            frame.setAttribute("src", src);
+          }),
+        url,
+      );
+      expect(directive).toBe("frame-src");
+    }
+  }
+});
+
 test("hands a framed PDF to a new tab through the viewer, never a popup", async ({
   page,
 }) => {

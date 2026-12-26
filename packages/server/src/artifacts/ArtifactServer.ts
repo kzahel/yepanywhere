@@ -151,7 +151,10 @@ type ArtifactIngress = "local" | "public";
 export class ArtifactServer {
   readonly vhostAccess: VhostAccess;
   readonly vhostOauth: VhostOauth;
-  readonly app = new Hono<{ Bindings: { ingress?: ArtifactIngress } }>();
+  readonly app = new Hono<{
+    Bindings: { ingress?: ArtifactIngress };
+    Variables: { grantFramePath?: string };
+  }>();
   /** Expired grants are deleted on access and on each new grant; revoked ones at once. */
   private readonly grants = new Map<string, Grant>();
   /** Bounded by `MAX_SESSION_APPS`. */
@@ -213,8 +216,10 @@ export class ArtifactServer {
     this.registerHosts(this.config);
     this.app.use("*", async (c, next) => {
       await this.ready;
-      if (!this.matchesHost(c.req.header("Host") ?? new URL(c.req.url).host))
-        return c.text("Unknown artifact host", 421);
+      const origin = this.artifactOrigin(
+        c.req.header("Host") ?? new URL(c.req.url).host,
+      );
+      if (!origin) return c.text("Unknown artifact host", 421);
       for (const [name, value] of Object.entries(ARTIFACT_RESPONSE_HEADERS))
         c.header(name, value);
       if (
@@ -228,6 +233,17 @@ export class ArtifactServer {
       // isolated-origin policy after dispatch so they cannot replace it.
       for (const [name, value] of Object.entries(ARTIFACT_RESPONSE_HEADERS))
         c.res.headers.set(name, value);
+      // 'self' would also admit unrelated grants and proxy routes. Use the
+      // configured origin (TLS may terminate upstream) and a directory prefix.
+      const framePath = c.get("grantFramePath");
+      if (framePath && c.res.ok)
+        c.res.headers.set(
+          "Content-Security-Policy",
+          ARTIFACT_CSP.replace(
+            "frame-src 'none'",
+            `frame-src ${origin}${framePath}`,
+          ),
+        );
       if (c.req.path.startsWith("/p/"))
         c.res.headers.set(
           "Content-Security-Policy",
@@ -318,6 +334,7 @@ export class ArtifactServer {
       }
       grant.files.add(canonical);
       const mime = getMimeType(canonical) ?? "application/octet-stream";
+      if (mime.startsWith("text/html")) c.set("grantFramePath", prefix);
       if (isFramePdfNavigation(c.req.raw, mime)) {
         await handle.close();
         return c.html(pdfInFrameDocument(basename(canonical)));
@@ -509,10 +526,14 @@ export class ArtifactServer {
       : { ok: false, error: result.error, status: result.status };
   }
 
-  matchesHost(host: string): boolean {
-    return [this.config.localOrigin, this.config.publicOrigin].some(
+  private artifactOrigin(host: string) {
+    return [this.config.localOrigin, this.config.publicOrigin].find(
       (origin) => origin && new URL(origin).host === host.toLowerCase(),
     );
+  }
+
+  matchesHost(host: string): boolean {
+    return Boolean(this.artifactOrigin(host));
   }
 
   /** A host that is the local origin's and not also the public one's. */

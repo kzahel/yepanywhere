@@ -275,6 +275,50 @@ it("serves an authorized HTML directory with executable bytes and revocable acce
   expect((await server.app.request(grant.url)).status).toBe(404);
 });
 
+it("scopes HTML frames to the grant on the configured serving origin", async () => {
+  directory = await mkdtemp(join(tmpdir(), "ya-artifact-frames-"));
+  const entry = join(directory, "index.html");
+  await writeFile(entry, '<iframe src="slides/one.html"></iframe>');
+  await mkdir(join(directory, "slides"));
+  await writeFile(join(directory, "slides/one.html"), "<p>Slide</p>");
+  const server = new ArtifactServer(
+    {
+      port: 4402,
+      localOrigin: "http://artifacts.localhost:4402",
+      publicOrigin: "https://artifacts.example.org",
+    },
+    createLocalResourcePathPolicy({ allowedPaths: [directory] }),
+  );
+  try {
+    for (const audience of ["local", "public"] as const) {
+      const grant = await server.createGrant(entry, audience);
+      const root = new URL(".", grant.url);
+      for (const file of ["index.html", "slides/one.html", "missing.html"]) {
+        const request = new URL(file, root);
+        // TLS may terminate before the artifact listener.
+        request.protocol = "http:";
+        const response = await server.app.request(request, {
+          headers: { "Sec-Fetch-Dest": "iframe" },
+        });
+        const missing = file === "missing.html";
+        expect(response.status).toBe(missing ? 404 : 200);
+        const directives = response.headers
+          .get("content-security-policy")
+          ?.split("; ");
+        expect(directives?.filter((d) => d.startsWith("frame-src "))).toEqual([
+          missing ? "frame-src 'none'" : `frame-src ${root.href}`,
+        ]);
+        expect(directives).toContain(
+          "sandbox allow-scripts allow-same-origin allow-downloads",
+        );
+        await response.text();
+      }
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 it("adds the find agent only to HTML framed by a viewer", async () => {
   directory = await mkdtemp(join(tmpdir(), "ya-artifact-find-"));
   const source = "<p>Findable text</p>";
