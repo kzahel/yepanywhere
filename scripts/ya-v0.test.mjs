@@ -12,7 +12,9 @@ import {
   EXIT_OBSERVER_TIMEOUT,
   EXIT_SUCCESS,
   EXIT_TRANSPORT_FAILURE,
+  EXIT_USAGE,
   resolveConnection,
+  runCli,
 } from "./ya-v0.mjs";
 
 const scriptPath = fileURLToPath(new URL("./ya-v0.mjs", import.meta.url));
@@ -443,6 +445,31 @@ test("send resumes a session that is not running, unless the caller's key names 
       ["resume", { prompt: "go on" }],
     ]);
     posts.length = 0;
+    const input = "User representative: Review this.\r\n  Keep indentation.\n";
+    for (const [options, header] of [
+      [["--prompt", input], "/new-task"],
+      [["--above=60%", "--on-exceed", "clear"], "/new-task clear 60%"],
+    ]) {
+      const task = await runCliProc(
+        ["send", "s1", "--detach", "--new-task", ...options],
+        { env, input: options.includes("--prompt") ? undefined : input },
+      );
+      assert.equal(task.status, EXIT_SUCCESS, task.stderr);
+      const text = `${header}\n${input}`;
+      assert.deepEqual(posts, [
+        ["inputs", { type: "prompt", text }],
+        ["resume", { prompt: text }],
+      ]);
+      posts.length = 0;
+    }
+    for (const prompt of ["  ", "/new-task always\nreview"]) {
+      const invalid = await runCliProc(
+        ["send", "s1", "--detach", "--new-task", "--prompt", prompt],
+        { env },
+      );
+      assert.equal(invalid.status, EXIT_USAGE);
+      assert.deepEqual(posts, []);
+    }
     const keyed = await runCliProc(
       ["send", "s1", "--detach", "--idempotency-key", "mine-1234"],
       { env, input: "go on" },
@@ -454,6 +481,27 @@ test("send resumes a session that is not running, unless the caller's key names 
     );
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("invalid new-task options fail before connecting", async () => {
+  for (const args of [
+    ["new", "--new-task"],
+    ["send", "s1", "--above", "150k"],
+    ["send", "s1", "--on-exceed=compact"],
+    ["send", "s1", "--new-task", "--compact"],
+    ["send", "s1", "--new-task", "--instructions=x"],
+    ["send", "s1", "--new-task", "--clear"],
+    ["send", "s1", "--new-task", "--on-exceed=delete"],
+    ["send", "s1", "--new-task", "--above=101%"],
+    ["send", "s1", "--new-task", "--above=0\nclear"],
+    ["send", "s1", "--new-task", "--above=0", "--above=60%"],
+  ]) {
+    await assert.rejects(
+      runCli(args, {}),
+      { code: "invalid_argument", exitCode: EXIT_USAGE },
+      args.join(" "),
+    );
   }
 });
 

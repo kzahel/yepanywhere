@@ -666,6 +666,63 @@ function parseNumber(
   return n;
 }
 
+function newTaskHeader(flags, positionals) {
+  const action = flags["on-exceed"];
+  const above = flags.above;
+  if (!flags["new-task"] && action === undefined && above === undefined)
+    return "";
+  if (
+    positionals[0] !== "send" ||
+    positionals.length !== 2 ||
+    !flags["new-task"]
+  ) {
+    throw new CliError(
+      "invalid_argument",
+      "Usage: ya-v0 send <sessionId> --new-task [--above <threshold>] [--on-exceed compact|clear]",
+      EXIT_USAGE,
+    );
+  }
+  if (flags.compact || flags.clear || flags.instructions !== undefined) {
+    throw new CliError(
+      "invalid_argument",
+      "Cannot combine --new-task with --compact, --clear, or --instructions",
+      EXIT_USAGE,
+    );
+  }
+  if (action !== undefined && action !== "compact" && action !== "clear") {
+    throw new CliError(
+      "invalid_argument",
+      "--on-exceed must be compact or clear",
+      EXIT_USAGE,
+    );
+  }
+  if (above !== undefined && above !== "always") {
+    const [, digits, unit] = /^(\d+)(k|%)?$/.exec(above.toLowerCase()) ?? [];
+    const count = Number(digits) * (unit === "k" ? 1000 : 1);
+    if (!Number.isSafeInteger(count) || (unit === "%" && count > 100)) {
+      throw new CliError(
+        "invalid_argument",
+        "--above requires a token count (e.g. 150k), 0–100%, or always",
+        EXIT_USAGE,
+      );
+    }
+  }
+  return ["/new-task", action, above].filter(Boolean).join(" ");
+}
+
+async function sendPrompt(flags, header) {
+  const text = flags.prompt ?? (await readStdinText());
+  if (!header) return text;
+  if (!text.trim() || /^\s*\/(?:new-task|clear)(?:\s|$)/.test(text)) {
+    throw new CliError(
+      "invalid_argument",
+      "--new-task requires a prompt without a /new-task or /clear header",
+      EXIT_USAGE,
+    );
+  }
+  return `${header}\n${text}`;
+}
+
 export function parseArgs(argv) {
   const flags = {
     server: "self",
@@ -703,6 +760,8 @@ export function parseArgs(argv) {
     "after",
     "tail-compactions",
     "instructions",
+    "above",
+    "on-exceed",
   ]);
   const boolFlags = new Set([
     "json",
@@ -713,6 +772,7 @@ export function parseArgs(argv) {
     "boot-none",
     "detach",
     "compact",
+    "new-task",
     "follow",
     "allow",
     "clear",
@@ -738,6 +798,9 @@ export function parseArgs(argv) {
     const eq = arg.indexOf("=");
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
     const inlineVal = eq === -1 ? null : arg.slice(eq + 1);
+    if (["new-task", "above", "on-exceed"].includes(key) && key in flags) {
+      throw new CliError("invalid_argument", `Duplicate --${key}`, EXIT_USAGE);
+    }
 
     if (boolFlags.has(key)) {
       if (inlineVal !== null) {
@@ -828,6 +891,9 @@ Commands:
   send <sessionId> [options]
       Queue a follow-up prompt (from --prompt or stdin) or --compact. A
       prompt without --idempotency-key resumes a session that is not running.
+      --new-task [--above 150k|60%|always] [--on-exceed compact|clear]
+        Add a /new-task line before the prompt (default compact at 150k).
+        Keep any sender prefix at the start of the prompt.
       Options: --compact, --instructions <text>, --idempotency-key <key>,
         --detach, --wait-timeout <s> (default: 1800), --no-block-exit.
   follow <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
@@ -882,6 +948,7 @@ export async function runCli(argv, env = process.env) {
     return EXIT_SUCCESS;
   }
 
+  const taskHeader = newTaskHeader(flags, positionals);
   const format = flags.format || (process.stdout.isTTY ? "pretty" : "json");
   if (!flags.acliQuiet && !env.ACLI_QUIET) {
     process.stderr.write("# acli: 1\n");
@@ -1161,8 +1228,7 @@ export async function runCli(argv, env = process.env) {
           }
         : {
             type: "prompt",
-            text:
-              flags.prompt !== undefined ? flags.prompt : await readStdinText(),
+            text: await sendPrompt(flags, taskHeader),
           };
       const idempotencyKey = flags["idempotency-key"] || randomUUID();
       const post = (operation, content) =>
