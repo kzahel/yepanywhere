@@ -87,6 +87,36 @@ afterward.
   raised for it. See
   [session identity](session-identity.md#current-implementation).
 
+## Linked Git worktrees
+
+`packages/server/src/git/worktrees.ts` decides whether a folder is a linked
+worktree of a project, from the repository's files and without running `git`:
+
+- A folder's own `.git` file is only a claim. The repository's `worktrees/`
+  entry must name that exact file back. A copied, linked or handwritten `.git`
+  file makes no folder a worktree of someone else's repository, and neither
+  does a registered worktree when it, or its own `.git`, was replaced by a
+  link.
+- The registration and the repository must each have a valid `HEAD`, and the
+  repository its object and ref stores. Otherwise the folder counts as no
+  worktree; a detached `HEAD` only has no branch.
+- Only regular files of plausible size are read, so a pipe or a huge file under
+  one of git's names cannot stall a scan.
+- A worktree belongs to the same place in the main working tree: its root to
+  the repository root, and `packages/app` to `packages/app`, never to the root.
+- The project's folder is resolved on its own as well, and must be in the main
+  working tree of the same repository. A repository nested at the matching
+  place is independent on either side.
+- Neither path may follow a link or junction below its working tree's root, so
+  a link inside the checkout is not the folder it leads to. A link that leads
+  to the root, or from outside straight to the folder, is accepted.
+- Worktrees of a bare repository, submodules and repositories whose `.git` is
+  kept elsewhere have no main working tree to belong to and stay independent.
+  So do those of a repository whose `core.bare` cannot be told from its own
+  config: a value git would refuse, or an `[include]` that might set it.
+- Both paths are compared by the folder they name on macOS and Linux, and by
+  spelling on Windows, as everywhere in this contract.
+
 ## What a provider is told
 
 A provider process is started in the physical folder and inherits no `PWD`.

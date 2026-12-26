@@ -11,6 +11,7 @@ import {
   encodeProjectId,
   getFileTypeFromRelativePath,
   getProjectIdentityKey,
+  isSameFolderPath,
   getProjectName,
   getSessionFilePath,
   getSessionIdFromPath,
@@ -264,6 +265,17 @@ describe("Project Path Utilities", () => {
       );
       expect(upper).not.toBe(lower);
     });
+  });
+
+  it("compares folder paths by the host's own rules", () => {
+    const same = (platform: NodeJS.Platform, a: string, b: string) =>
+      isSameFolderPath(a, b, platform);
+    expect(same("win32", "C:\\Work\\App", "c:/work/app")).toBe(true);
+    expect(same("win32", "C:\\Work\\App", "D:\\Work\\App")).toBe(false);
+    if (process.platform === "win32") return;
+    expect(same("linux", "/work/a\\b", "/work/a/b")).toBe(false);
+    expect(same("linux", "/work/a\\b", "/work/./a\\b/")).toBe(true);
+    expect(same("darwin", "/work/App", "/work/app")).toBe(false);
   });
 
   describe("getProjectIdentityKey", () => {

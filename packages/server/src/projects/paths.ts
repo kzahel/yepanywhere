@@ -61,7 +61,7 @@
 import { realpathSync } from "node:fs";
 import { type FileHandle, mkdir, open, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { readJsonlRecordStringField } from "../utils/jsonl-string-field.js";
@@ -268,6 +268,20 @@ export function getProjectIdentityKey(path: string): string {
   return isWindowsProjectPath(normalized)
     ? normalized.toLowerCase()
     : normalized;
+}
+
+/**
+ * Whether two paths spell one folder on this host. Unlike the identity key,
+ * this keeps a backslash in a macOS or Linux folder name apart from a `/`.
+ */
+export function isSameFolderPath(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "win32"
+    ? getProjectIdentityKey(left) === getProjectIdentityKey(right)
+    : resolve(left) === resolve(right);
 }
 
 /**

@@ -532,3 +532,4 @@
 - tool-row-mount-cost - Page freeze when many tool rows mount: style recalculation, forced layout and per-row measurement.
 - end-of-year-housecleaning - End-of-year 2026 code health, linting/complexity ratchets, dead-code/Gemini/experimental-UI removal, test hygiene, and worktree verification burndown (plan 210).
 - new-task-context-gate - Idle-only task delivery with conditional compaction or clearing.
+- worktree-aware-projects - Plan 212: linked Git worktrees belong to their main project; execution folder saved apart from the owning project.
