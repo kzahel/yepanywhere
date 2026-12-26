@@ -690,12 +690,15 @@ test("restores artifact scroll after late layout and yields to wheel input", asy
     writeFile(
       path,
       `<!doctype html>
-    <body data-version="${version}" style="height:4000px">
-    <aside id="notes" style="position:fixed;top:0;overflow:auto;height:160px;width:240px">
-      <div style="height:2200px">Speaker notes</div>
+    <body data-version="${version}" style="height:4000px;font:18px system-ui">
+    <p style="position:absolute;top:1200px">Reading at 1200 px</p>
+    <p style="position:absolute;top:1600px">Reading at 1600 px</p>
+    <aside id="notes" style="position:fixed;top:90px;overflow:auto;height:160px;width:240px;background:#eef5ff">
+      <div style="height:2200px"><p style="position:absolute;top:730px">Speaker notes at 730 px</p></div>
     </aside><script>${script}</script></body>`,
     );
   await deck("start");
+  await page.setViewportSize({ width: 1200, height: 600 });
   const grant = await instance.artifactServer.createGrant(path, "local");
   await page.goto(
     `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
@@ -728,6 +731,8 @@ test("restores artifact scroll after late layout and yields to wheel input", asy
   await reload.click();
   await expect(frame.locator("body")).toHaveAttribute("data-shifted", "yes");
   await expect.poll(position).toEqual([1200, 730]);
+  await recordUiCapture(page, "artifact-reload-1200");
+  await page.setViewportSize({ width: 375, height: 812 });
   // Deliver input in the frame on the first restore, independent of how
   // quickly the test runner can drive a cross-process iframe.
   await deck(
@@ -741,6 +746,7 @@ test("restores artifact scroll after late layout and yields to wheel input", asy
   await reload.click();
   await expect(frame.locator("body")).toHaveAttribute("data-settled", "yes");
   expect(await position()).toEqual([1600, 730]);
+  await recordUiCapture(page, "artifact-reload-375");
 });
 
 test("limits nested artifact frames to the current grant in the viewer and a tab", async ({

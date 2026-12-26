@@ -586,12 +586,14 @@ An HTML response to a frame navigation
 the find agent generated from `packages/shared/src/find/`. It lets the
 embedding viewer search that frame alone. It answers only its parent window,
 through the validated `yep-find/1` messages, and reports match counts plus
-the reader's selection when they press Ctrl+F. On load, the viewer also
+the reader's selection when they press Ctrl+F. For direct artifact grants
+in the session pane, link viewer and file preview, the viewer also
 transfers a message port to the artifact origin (`yep-frame-scroll/1`).
 The agent reports window offsets and the last scrolled panel's DOM address
 and offsets over that port. Reload reuses them only for the same viewer
 and URL. Wheel, touch, pointer or keyboard input cancels the retries after
-fonts and layout settle. Downloads, top-level tabs,
+fonts and layout settle. Managed relay previews and project apps have
+separate reload paths without this restoration. Downloads, top-level tabs,
 fetches, range reads and XHTML still receive the original bytes.
 
 ### Configuration and delivery
