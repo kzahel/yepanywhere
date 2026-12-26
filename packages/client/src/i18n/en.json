@@ -1999,6 +1999,7 @@
   "projectBossBarRemove": "Remove",
   "projectBossRail": "Boss of",
   "projectBossRailEmpty": "no sessions yet",
+  "projectBossRailCleared": "done workers hidden",
   "projectBossPending": "Pending",
   "projectBossPendingHint": "The boss has not read about this session yet. It is told shortly after you add it, or when its turn ends.",
   "projectBossAddSessions": "Add session…",

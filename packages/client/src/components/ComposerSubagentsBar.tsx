@@ -64,6 +64,7 @@ function SessionRail({
       isBoss={isBoss}
       footer={footer}
       clear={clear}
+      doneHidden={all.done.length > groups.done.length}
     />
   );
 }
@@ -93,7 +94,8 @@ function SubagentsDisclosure({
   isBoss,
   footer,
   clear,
-}: SubagentsBarProps & { clear?: () => void }) {
+  doneHidden,
+}: SubagentsBarProps & { clear?: () => void; doneHidden: boolean }) {
   const { active, inactive, done, approvalCount, unreadInactiveCount } = groups;
   const { t } = useI18n();
   useMinuteNow();
@@ -152,7 +154,11 @@ function SubagentsDisclosure({
               <span className={styles.truncate}>
                 {total
                   ? countText(subagentHeaderCounts(groups, isBoss))
-                  : t("projectBossRailEmpty")}
+                  : t(
+                      doneHidden
+                        ? "projectBossRailCleared"
+                        : "projectBossRailEmpty",
+                    )}
               </span>
             )}
           </Badge>

@@ -127,6 +127,72 @@ describe("ComposerSubagentsBar", () => {
     next.rerender(rail([native]));
     expect(screen.getByRole("button", { name: "Clear finished" })).toBeTruthy();
   });
+  it("merges clears from separate tabs and reveals later results while away", () => {
+    const worker = { ...v0, status: "finished" as const };
+    const child = { ...native, updatedAt: v0.updatedAt };
+    const rail = (...rows: SessionSubagent[]) => (
+      <MemoryRouter>
+        <I18nProvider>
+          <ComposerSubagentsBar
+            sessionId="tabs"
+            groups={groupSessionSubagents(rows)}
+          />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+    const tabs = render(
+      <>
+        {rail(worker)}
+        {rail(child)}
+      </>,
+    );
+    for (const button of screen.getAllByRole("button", {
+      name: "Clear finished",
+    }))
+      fireEvent.click(button);
+    tabs.unmount();
+    const back = render(
+      rail({ ...worker, updatedAt: "2026-12-18T12:00:30Z" }, child),
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    back.rerender(rail(worker, { ...child, status: "running" }));
+    back.rerender(rail(worker, child));
+    expect(screen.queryByRole("button")).toBeNull();
+    back.rerender(
+      rail(
+        { ...worker, updatedAt: "2026-12-18T12:03:00Z" },
+        { ...child, status: "failed" },
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "Subagents 1 failed · 1 finished" }),
+    ).toBeTruthy();
+  });
+  it("keeps the boss footer with an accurate label until a newer Done result arrives", () => {
+    const rail = (updatedAt: string) => (
+      <MemoryRouter>
+        <I18nProvider>
+          <ComposerSubagentsBar
+            sessionId="done-only"
+            isBoss
+            footer={<span>Add session</span>}
+            groups={groupSessionSubagents([
+              { ...v0, status: "done", updatedAt },
+            ])}
+          />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+    const first = render(rail("2026-12-18T12:00:00Z"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear done" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Boss of done workers hidden" }),
+    );
+    expect(screen.getByText("Add session")).toBeTruthy();
+    first.unmount();
+    render(rail("2026-12-18T12:03:00Z"));
+    expect(screen.getByRole("button", { name: "Clear done" })).toBeTruthy();
+  });
   it("clears the entire Done section without releasing or hiding active and idle members", () => {
     const rows = [
       v0,
