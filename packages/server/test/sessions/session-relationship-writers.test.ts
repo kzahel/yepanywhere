@@ -347,6 +347,31 @@ it("records trusted v0 creation in admission before its later receipt callback, 
   expect(f.metadata.creations.admit(input).sessionId).toBe(saved.sessionId);
 });
 
+it.each(["input", "resumeSession"] as const)(
+  "records the fresh worker created by a clear on a %s receipt",
+  async (kind) => {
+    const f = await fixture();
+    const { receipt } = f.reserve({ kind, sessionId: "old" });
+    expect(f.edges("old")).toEqual([]);
+    const saved = f.metadata.creations.admit({
+      requestId: receipt.id,
+      context,
+      request: {
+        ...request,
+        input: { schemaVersion: 1, nativeReceiptId: receipt.id },
+      },
+    });
+    expect(f.edges(saved.sessionId)).toMatchObject([
+      {
+        type: "created_session",
+        source: f.resource("initiator"),
+        target: f.resource(saved.sessionId),
+      },
+    ]);
+    expect(f.edges("old")).toEqual([]);
+  },
+);
+
 it("publishes creator edges atomically with receipts, only after a destination is known, without rewriting uncertainty or replaying effects", async () => {
   const f = await fixture();
   const { receipt } = f.reserve();

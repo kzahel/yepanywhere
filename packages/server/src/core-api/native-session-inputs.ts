@@ -2,7 +2,11 @@ import {
   DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   parseTaskBoundary,
 } from "@yep-anywhere/shared";
-import { checkTaskIdle, type TaskDelivery } from "../routes/task-boundary.js";
+import {
+  checkTaskIdle,
+  type TaskDelivery,
+  TaskLaunchUncertain,
+} from "../routes/task-boundary.js";
 import type {
   SessionQueuedMessageSummary,
   UserMessageMetadata,
@@ -427,7 +431,7 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
               if (!admissible())
                 throw new Error("Input authority ended before delivery");
             },
-            allowFresh: receipt.creator.principal.kind === "superuser",
+            allowClear: receipt.creator.principal.kind === "superuser",
             onStarted: taskStarted,
           });
           progress({
@@ -440,6 +444,10 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
           });
           return { accepted: true };
         } catch (error) {
+          if (error instanceof TaskLaunchUncertain) {
+            if (error.sessionId) progress({ sessionId: error.sessionId });
+            throw error;
+          }
           await prepared?.discard();
           return {
             accepted: false,

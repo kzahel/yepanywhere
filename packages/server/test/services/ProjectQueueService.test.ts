@@ -759,6 +759,21 @@ describe("ProjectQueueService", () => {
       sessionId: "session-1",
     };
 
+    it.each(["/new-task\nCheck", "/clear\n3"])(
+      "rejects untagged task boundaries: %s",
+      async (text) => {
+        const service = await createService();
+        await expect(
+          service.createItem({
+            creationProvenance: { surface: "api" },
+            projectId,
+            projectPath: "/tmp/project-queue",
+            request: { target: sessionTarget, message: { text } },
+          }),
+        ).rejects.toThrow(/idle session/);
+      },
+    );
+
     async function queueClearloop(service: ProjectQueueService) {
       return service.createItem({
         creationProvenance: { surface: "api" },

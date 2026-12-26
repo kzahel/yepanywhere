@@ -8,6 +8,7 @@ import {
   type StagedAttachmentRef,
   type UploadedFile,
   queuedYaCommandForText,
+  hasTaskBoundary,
   readQueuedYaCommand,
 } from "@yep-anywhere/shared";
 import {
@@ -297,6 +298,10 @@ export function queuedYaCommandToRun(item: {
   target: ProjectQueueTarget;
   message: ProjectQueueMessage;
 }): QueuedYaCommand | undefined {
+  if (hasTaskBoundary(item.message.text.trimStart()))
+    throw new ProjectQueueValidationError(
+      "Send task boundaries directly to an idle session.",
+    );
   const tag = item.message.yaCommand;
   if (!tag) return undefined;
   const command = queuedYaCommandForText(item.message.text);

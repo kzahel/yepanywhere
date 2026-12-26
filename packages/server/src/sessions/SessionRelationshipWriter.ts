@@ -165,7 +165,15 @@ export class SessionRelationshipWriter {
       // Receipts live only in the server process that admitted them; a
       // creation replayed after a restart finds none and records no creator.
       const receipt = this.receiptLookup?.(source.nativeReceiptId);
-      if (receipt?.kind === "createSession") {
+      // A full clear admits a fresh creation under the input or resume
+      // receipt. Its original destination is the old conversation. Only
+      // this durable creation proves that a new session was created.
+      if (receipt?.kind === "input" || receipt?.kind === "resumeSession") {
+        this.receiptWithinTransaction(
+          { ...receipt, kind: "createSession", sessionId: source.sessionId },
+          resolveId,
+        );
+      } else if (receipt?.kind === "createSession") {
         if (
           receipt.sessionId &&
           resolveId(receipt.sessionId) !== resolveId(source.sessionId)

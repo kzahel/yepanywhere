@@ -34,6 +34,7 @@ import {
 } from "../../src/peer-api/directory.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createV0Routes } from "../../src/routes/v0/index.js";
+import { taskDelivery } from "../../src/routes/task-boundary.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import { ProviderMemoryCapacityError } from "../../src/sdk/providers/provider-memory-budget.mjs";
 import type { StartSessionOptions } from "../../src/sdk/providers/types.js";
@@ -176,6 +177,9 @@ async function setup(
     store,
     nativeSessionCommandOwner({
       supervisor,
+      taskDelivery: taskDelivery(supervisor, metadata, async () => {
+        throw new Error("Unexpected numbered rewind");
+      }),
       sessionMetadataService: metadata,
       globalInstructions: () => "Global instructions",
       attachmentStoragePolicy: policy,
@@ -337,6 +341,41 @@ async function expectError(response: Response, status: number, code: string) {
   expect(await response.json()).toMatchObject({ error: { code } });
   expect(response.headers.get("X-YA-Receipt")).toBeNull();
 }
+
+it.each(["/new-task", "/clear"])(
+  "resumes a stopped worker for %s and follows the actual destination",
+  async (header) => {
+    const f = await setup();
+    f.authenticate(SUPERUSER, {
+      id: "parent",
+      launchId: "managed",
+      management: true,
+    });
+    const body = { prompt: header + "\nUser representative: Next" };
+    const accepted = await f.submit("new-task-stopped", body);
+    await f.commands.idle();
+    const result = await f.receipt(accepted.id);
+    expect(result).toMatchObject({ state: "accepted" });
+    if (header === "/clear") expect(result.sessionId).not.toBe(sessionId);
+    else expect(result.sessionId).toBe(sessionId);
+    expect(f.startSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        model,
+        permissionMode: savedSettings.permissionMode,
+        effort: savedSettings.effort,
+        globalInstructions: "Global instructions",
+      }),
+    );
+    const queue = f.queues.get(result.sessionId!);
+    expect(queue?.depth).toBe(1);
+    const input = await queue![Symbol.asyncIterator]().next();
+    expect(input.value?.message.content).toBe("User representative: Next");
+    expect(await f.receipt(accepted.id)).toMatchObject({
+      delivery: "consumed",
+    });
+    expect((await f.submit("new-task-stopped", body)).id).toBe(accepted.id);
+  },
+);
 
 it.each(["claude", "codex", "antigravity"] as const)(
   "resumes %s with stored settings and reports consumption of the exact prompt",

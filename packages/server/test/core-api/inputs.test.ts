@@ -210,7 +210,8 @@ it.each([
       text: `/new-task${header}\nUser representative: Next\n  details`,
     };
     const result = await f.create("task-request", body);
-    expect(result.state).toBe("accepted");
+    await f.commands.idle();
+    expect(f.store.get(result.id)?.state).toBe("accepted");
     expect((await f.create("task-request", body)).id).toBe(result.id);
     expect(f.compact).toHaveBeenCalledTimes(shouldCompact ? 1 : 0);
     expect(f.queue.drain()).toMatchObject([
@@ -241,9 +242,12 @@ it.each(["/new-task", "/clear", "/clear 1"])(
 it("does not compact or send the task when authority is lost while reading usage", async () => {
   const f = fixture({ tokens: 150000, duringUsage: () => f.disable() });
   await f.event({ type: "result" });
-  expect(
-    await f.create("task-request", { type: "prompt", text: "/new-task\nNext" }),
-  ).toMatchObject({ state: "failed" });
+  const receipt = await f.create("task-request", {
+    type: "prompt",
+    text: "/new-task\nNext",
+  });
+  await f.commands.idle();
+  expect(f.store.get(receipt.id)).toMatchObject({ state: "failed" });
   expect(f.compact).not.toHaveBeenCalled();
   expect(f.queue.depth).toBe(0);
 });
@@ -260,16 +264,32 @@ it.each([
     type: "prompt",
     text: header + "\nNext",
   });
-  expect(result.state).toBe("accepted");
+  await f.commands.idle();
+  expect(f.store.get(result.id)?.state).toBe("accepted");
   expect(f.fresh).toHaveBeenCalledWith(
     "/test",
     expect.objectContaining({ text: "Next" }),
-    undefined,
+    f.process.permissionMode,
     expect.objectContaining({ providerName: "codex" }),
     expect.objectContaining({ projectId: "p" }),
   );
   expect(f.compact).not.toHaveBeenCalled();
   expect(f.queue.depth).toBe(0);
+});
+
+it("leaves an unconfirmed fresh launch uncertain rather than inviting a duplicate", async () => {
+  const f = fixture();
+  await f.event({ type: "result" });
+  f.fresh.mockRejectedValueOnce(new Error("launch confirmation lost"));
+  const result = await f.create("new-task-lost", {
+    type: "prompt",
+    text: "/clear\nNext",
+  });
+  await f.commands.idle();
+  expect(f.store.get(result.id)).toMatchObject({
+    state: "uncertain",
+    delivery: "uncertain",
+  });
 });
 
 it("awaits /clear N before sending the trailing body", async () => {
@@ -282,7 +302,7 @@ it("awaits /clear N before sending the trailing body", async () => {
         finish = resolve;
       }),
   );
-  const task = f.create("task-request", {
+  const task = await f.create("task-request", {
     type: "prompt",
     text: "/clear 3\nNext",
   });
@@ -296,7 +316,9 @@ it("awaits /clear N before sending the trailing body", async () => {
   );
   expect(f.queue.depth).toBe(0);
   finish();
-  expect((await task).state).toBe("accepted");
+  expect(task.state).toBe("dispatching");
+  await f.commands.idle();
+  expect(f.store.get(task.id)?.state).toBe("accepted");
   expect(f.queue.drain()).toMatchObject([{ text: "Next" }]);
 });
 

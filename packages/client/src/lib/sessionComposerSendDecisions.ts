@@ -511,6 +511,13 @@ export function resolveProjectQueueCommand({
   pendingUploadCount: number;
   t: Translate;
 }): ProjectQueueCommandDecision {
+  if (hasTaskBoundary(text.trimStart()))
+    return {
+      kind: "refuse",
+      message: t("projectQueueComposerOnlyCommand", {
+        command: text.trimStart().startsWith("/clear") ? "clear" : "new-task",
+      }),
+    };
   const classified = classifyQueuedYaCommand(text, {
     rewindSupported,
     fileViewSupported,

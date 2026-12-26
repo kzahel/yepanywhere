@@ -133,6 +133,54 @@ export function registerSessionMessageRoute(
       ); // 410 Gone
     }
 
+    const executorError =
+      retiredExecutorError(
+        deps.sessionMetadataService?.getExecutor(sessionId),
+      ) || retiredExecutorError(body.executor);
+    if (executorError) return c.json({ error: executorError }, 400);
+    const liveSettings = () => {
+      const { thinking, effort } = buildThinkingOptions(body);
+
+      const metadataProvider = deps.sessionMetadataService?.getProvider(
+        sessionId,
+      ) as ProviderName | undefined;
+      const model =
+        body.model && body.model !== "default"
+          ? body.model
+          : (process.resolvedModel ?? process.model);
+      const serviceTier = normalizeOptionalServiceTier(body.serviceTier);
+      const requestedProvider =
+        metadataProvider ?? body.provider ?? process.provider;
+
+      // Per-model preemptive-compaction threshold (task 029). The route holds the
+      // settings; the Supervisor stays settings-agnostic. Key strictly by the YA
+      // model id: the alias the user picked this turn, else the live requested
+      // alias, else the alias persisted at launch (survives restart), else the
+      // provider's reported→YA-id helper for sessions YA didn't start. No family
+      // fallback. See topics/provider-abstraction.md § Per-model settings keying.
+      const yaModelId =
+        body.model ??
+        process.requestedModel ??
+        deps.sessionMetadataService?.getRequestedModel(sessionId) ??
+        getProvider(requestedProvider)?.yaModelIdForReported?.(
+          process.resolvedModel,
+        );
+      const compactSettings = resolveCompactModelSettings(deps, {
+        provider: requestedProvider,
+        yaModelId,
+      });
+
+      return {
+        model,
+        serviceTier,
+        thinking,
+        effort,
+        providerName: requestedProvider,
+        globalInstructions: getGlobalInstructions(),
+        permissions: body.permissions,
+        ...compactSettings,
+      };
+    };
     const task = parseTaskBoundary(body.message ?? "");
     if (task)
       return submitWebTask(
@@ -145,8 +193,8 @@ export function registerSessionMessageRoute(
           projectPath: process.projectPath,
           live: process,
           settings: {
-            providerName: process.provider,
-            globalInstructions: getGlobalInstructions(),
+            ...liveSettings(),
+            requestedModel: body.model ?? process.requestedModel,
           },
           task,
           message: userMessage,
@@ -233,63 +281,12 @@ export function registerSessionMessageRoute(
       });
     }
 
-    const { thinking, effort } = buildThinkingOptions(body);
-
-    const metadataProvider = deps.sessionMetadataService?.getProvider(
-      sessionId,
-    ) as ProviderName | undefined;
-    const executorError =
-      retiredExecutorError(
-        deps.sessionMetadataService?.getExecutor(sessionId),
-      ) || retiredExecutorError(body.executor);
-    if (executorError) {
-      return c.json({ error: executorError }, 400);
-    }
-
-    const model =
-      body.model && body.model !== "default"
-        ? body.model
-        : (process.resolvedModel ?? process.model);
-    const serviceTier = normalizeOptionalServiceTier(body.serviceTier);
-    const requestedProvider =
-      metadataProvider ?? body.provider ?? process.provider;
-
-    // Per-model preemptive-compaction threshold (task 029). The route holds the
-    // settings; the Supervisor stays settings-agnostic. Key strictly by the YA
-    // model id: the alias the user picked this turn, else the live requested
-    // alias, else the alias persisted at launch (survives restart), else the
-    // provider's reported→YA-id helper for sessions YA didn't start. No family
-    // fallback. See topics/provider-abstraction.md § Per-model settings keying.
-    const yaModelId =
-      body.model ??
-      process.requestedModel ??
-      deps.sessionMetadataService?.getRequestedModel(sessionId) ??
-      getProvider(requestedProvider)?.yaModelIdForReported?.(
-        process.resolvedModel,
-      );
-    const compactSettings = resolveCompactModelSettings(deps, {
-      provider: requestedProvider,
-      yaModelId,
-    });
-
-    // Use queueMessageToSession which handles thinking mode changes
-    // If thinking mode changed, it will restart the process automatically
-    const queueGlobalInstructions = getGlobalInstructions();
     const result = await deps.supervisor.queueMessageToSession(
       sessionId,
       process.projectPath,
       userMessage,
       body.mode,
-      {
-        model,
-        serviceTier,
-        thinking,
-        effort,
-        providerName: requestedProvider,
-        globalInstructions: queueGlobalInstructions,
-        permissions: body.permissions,
-        ...compactSettings,
-      },
+      liveSettings(),
     );
 
     if (!result.success) {

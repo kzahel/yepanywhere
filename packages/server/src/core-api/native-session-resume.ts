@@ -3,7 +3,10 @@ import {
   parseTaskBoundary,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
-import type { TaskDelivery } from "../routes/task-boundary.js";
+import {
+  type TaskDelivery,
+  TaskLaunchUncertain,
+} from "../routes/task-boundary.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
@@ -291,7 +294,7 @@ export function nativeSessionResume(
               task,
               message,
               authorize,
-              allowFresh: receipt.creator.principal.kind === "superuser",
+              allowClear: receipt.creator.principal.kind === "superuser",
               onStarted: (process) => {
                 started(process.sessionId);
                 try {
@@ -303,6 +306,10 @@ export function nativeSessionResume(
             });
             if (!result.process) started(result.sessionId);
           } catch (error) {
+            if (error instanceof TaskLaunchUncertain) {
+              handedToSupervisor = true;
+              throw error;
+            }
             throw new ResumeAdmissionError(
               error instanceof Error ? error.message : "Task boundary failed",
             );

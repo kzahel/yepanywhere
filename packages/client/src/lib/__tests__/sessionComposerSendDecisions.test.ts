@@ -490,6 +490,10 @@ describe("Project Queue decisions", () => {
 
   it("prepares a prompt and refuses commands that cannot be queued", () => {
     expect(command("Run the checks")).toEqual({ kind: "prepare" });
+    expect(command("/new-task\nReview")).toMatchObject({ kind: "refuse" });
+    expect(command("/clear\n2", { rewindSupported: false })).toMatchObject({
+      kind: "refuse",
+    });
     expect(command("/model")).toEqual({
       kind: "refuse",
       message: "t:projectQueueComposerOnlyCommand:model",

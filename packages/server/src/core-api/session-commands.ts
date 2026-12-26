@@ -25,6 +25,7 @@ import {
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
 import { CoreApiError } from "./errors.js";
+import { parseTaskBoundary } from "@yep-anywhere/shared";
 import type { SwitchRouterAccountRequest } from "./router-account-switch-contracts.js";
 import {
   SessionRouterSwitchError,
@@ -639,6 +640,11 @@ export class SessionCommands {
     await this.owner.checkInput?.(session.id, request);
     admissible();
     authorize();
+    const task = request.type === "prompt" && parseTaskBoundary(request.text);
+    if (task && "error" in task)
+      throw new CoreApiError("invalid_request", task.error, 400);
+    if (task && this.active.size >= 16)
+      throw new CoreApiError("command_capacity", "Task delivery is busy", 503);
     const { created, receipt } = this.store.reserve({
       requestId: request.requestId,
       kind: "input",
@@ -649,52 +655,68 @@ export class SessionCommands {
       payload: request,
     });
     if (!created) return receipt;
-    try {
-      const result = await this.owner.send(
-        session.id,
-        request,
-        receipt,
-        () => this.consumed(receipt.id),
-        () => this.ended(receipt.id),
-        (patch) => this.inputProgress(receipt.id, patch),
-        () => {
-          try {
-            admissible();
-            authorize();
-            return true;
-          } catch {
-            return false;
-          }
-        },
-        attachments,
-      );
-      if (this.disposed) return this.store.get(receipt.id)!;
-      this.store.update(
-        receipt.id,
-        result.accepted
-          ? { state: "accepted" }
-          : {
-              state: "failed",
-              failure: result.failure ?? {
-                code: "input_rejected",
-                message:
-                  "The native owner rejected input before queue admission",
-              },
-            },
-      );
-    } catch (error) {
-      this.onError(error);
-      if (this.store.get(receipt.id)?.delivery !== "consumed")
-        this.store.update(receipt.id, {
-          state: "uncertain",
-          delivery: "uncertain",
-          failure: {
-            code: "input_uncertain",
-            message:
-              "Input admission did not establish a durable outcome; do not automatically resend",
-          },
-        });
+    if (task && task.action === "clear") {
+      const refusal = this.refuseLaunch(receipt);
+      if (refusal) return refusal;
     }
+    const send = async () => {
+      try {
+        const result = await this.owner.send!(
+          session.id,
+          request,
+          receipt,
+          () => this.consumed(receipt.id),
+          () => this.ended(receipt.id),
+          (patch) => this.inputProgress(receipt.id, patch),
+          () => {
+            try {
+              admissible();
+              authorize();
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          attachments,
+        );
+        if (this.disposed) return;
+        this.store.update(
+          receipt.id,
+          result.accepted
+            ? { state: "accepted" }
+            : {
+                state: "failed",
+                failure: result.failure ?? {
+                  code: "input_rejected",
+                  message:
+                    "The native owner rejected input before queue admission",
+                },
+              },
+        );
+      } catch (error) {
+        this.onError(error);
+        if (this.store.get(receipt.id)?.delivery !== "consumed")
+          this.store.update(receipt.id, {
+            state: "uncertain",
+            delivery: "uncertain",
+            failure: {
+              code: "input_uncertain",
+              message:
+                "Input admission did not establish a durable outcome; do not automatically resend",
+            },
+          });
+      }
+    };
+    // Native compaction can outlast the HTTP request. After checking idle
+    // synchronously, let the caller follow the same receipt through delivery.
+    if (task) {
+      const work = send()
+        .catch(this.onError)
+        .finally(() => this.active.delete(work));
+      this.active.add(work);
+      return receipt;
+    }
+    await send();
     return this.store.get(receipt.id)!;
   }
   requests(id: string): PendingRequests {

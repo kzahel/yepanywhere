@@ -5,6 +5,8 @@ import type { UserUsageService } from "../auth/UserUsageService.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { UserMessage } from "../sdk/types.js";
 import { routerSelectionFromBinding } from "../services/AgentAuthRouter.js";
+import { createSessionLaunchSettings } from "../sessions/session-launch-settings.js";
+import { persistedSandboxNetworkFirewall } from "../sessions/session-sandbox-inheritance.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
@@ -32,7 +34,17 @@ interface TaskTarget {
   task: TaskBoundary;
   authorize: () => void;
   onStarted?: (process: Process) => void;
-  allowFresh: boolean;
+  allowClear: boolean;
+  sendLive?: (message: UserMessage) => Promise<Process | undefined>;
+}
+
+/** The provider may have received the prompt before launch confirmation failed. */
+export class TaskLaunchUncertain extends Error {
+  constructor(readonly sessionId?: string) {
+    super(
+      "Fresh session launch was not confirmed. Inspect the session list before retrying.",
+    );
+  }
 }
 
 export type TaskDelivery = (
@@ -42,18 +54,23 @@ export type TaskDelivery = (
 export async function submitWebTask(
   c: Context,
   deps: {
-    supervisor: TaskSupervisor;
+    supervisor: Supervisor;
     sessionMetadataService?: SessionMetadataService;
     userUsageService?: UserUsageService;
   },
   rewind: TaskRewind,
-  input: Omit<TaskTarget, "authorize" | "allowFresh" | "task"> & {
+  input: Omit<TaskTarget, "authorize" | "allowClear" | "task"> & {
     task: TaskBoundary | { error: string };
   },
   serverTimestamp: number,
 ) {
   const { task } = input;
   if ("error" in task) return c.json({ error: task.error }, 400);
+  if (task.action === "clear" && principalFor(c).kind === "limited")
+    return c.json(
+      { error: "This session grant does not allow clearing or rewinding." },
+      403,
+    );
   try {
     const { sessionId, process } = await taskDelivery(
       deps.supervisor,
@@ -62,7 +79,18 @@ export async function submitWebTask(
     )({
       ...input,
       task,
-      allowFresh: principalFor(c).kind !== "limited",
+      allowClear: true,
+      sendLive: async (message) => {
+        const result = await deps.supervisor.queueMessageToSession(
+          input.sessionId,
+          input.projectPath,
+          message,
+          message.mode,
+          input.settings,
+        );
+        if (!result.success) throw new Error(result.error);
+        return result.process;
+      },
       authorize: () => c.req.raw.signal.throwIfAborted(),
     });
     void deps.userUsageService?.recordTurn(actingUsername(c), task.body);
@@ -127,60 +155,76 @@ async function freshTask(
   target: TaskTarget,
   message: UserMessage,
 ) {
-  if (!target.allowFresh)
-    throw new Error(
-      "Starting a fresh session requires session creation access.",
-    );
   const { sessionId, projectPath, projectId, live, settings, authorize } =
     target;
   const saved = metadata?.getMetadata(sessionId);
-  const model =
-    settings.model ??
-    live?.requestedModel ??
-    saved?.requestedModel ??
-    live?.model;
   const providerName =
     live?.provider ?? settings.providerName ?? saved?.provider;
   if (!providerName || saved?.executor)
     throw new Error("Cannot resolve the source session's launch settings.");
+  const launch = createSessionLaunchSettings({
+    sessionMetadataService: metadata,
+  }).buildSuccessorLaunch({
+    sessionId,
+    sourceMetadata: saved,
+    sourceProvider: providerName,
+    providerName,
+    sandboxLevel: saved?.sandboxLevel ?? "none",
+    sandboxNetworkFirewall: persistedSandboxNetworkFirewall(saved),
+    request: {
+      model:
+        settings.requestedModel ??
+        settings.model ??
+        live?.requestedModel ??
+        saved?.effectiveLaunchSettings?.requestedModel ??
+        saved?.requestedModel ??
+        live?.model,
+      permissionMode: message.mode ?? live?.permissionMode,
+      recapMode: saved?.recapMode,
+    },
+  });
   const api = message.metadata?.apiSubmissionId;
   let accepted: string | undefined;
-  const started = await supervisor.startSession(
-    sessionLaunchPlace(metadata, sessionId, projectPath).folder,
-    message,
-    message.mode,
-    {
-      providerName,
-      model,
-      requestedModel: model,
-      globalInstructions: settings.globalInstructions,
-      bootInstructions: saved?.bootInstructions,
-      sandboxLevel: saved?.sandboxLevel,
-      sandboxNetworkFirewall: saved?.sandboxNetworkFirewall,
-      ...(saved?.routerBinding &&
-        routerSelectionFromBinding(saved.routerBinding)),
-    },
-    {
-      projectId,
-      requireProviderSessionId: true,
-      creation: {
-        requestId: api,
-        nativeReceiptId: api,
-        context: {
-          owner: { kind: "superuser" },
-          source: {
-            kind: "request",
-            provenance: { surface: api ? "api" : "web" },
+  const started = await supervisor
+    .startSession(
+      sessionLaunchPlace(metadata, sessionId, projectPath).folder,
+      message,
+      launch.permissionMode,
+      {
+        ...launch.settings,
+        ...(settings.thinking !== undefined || settings.effort !== undefined
+          ? { thinking: settings.thinking, effort: settings.effort }
+          : {}),
+        serviceTier: settings.serviceTier ?? launch.settings.serviceTier,
+        permissions: settings.permissions,
+        globalInstructions: settings.globalInstructions,
+        ...(saved?.routerBinding &&
+          routerSelectionFromBinding(saved.routerBinding)),
+      },
+      {
+        projectId,
+        requireProviderSessionId: true,
+        creation: {
+          requestId: api,
+          nativeReceiptId: api,
+          context: {
+            owner: { kind: "superuser" },
+            source: {
+              kind: "request",
+              provenance: { surface: api ? "api" : "web" },
+            },
+          },
+          authorize: async () => authorize(),
+          onAccepted: (creation) => {
+            accepted = creation.sessionId;
           },
         },
-        authorize: async () => authorize(),
-        onAccepted: (creation) => {
-          accepted = creation.sessionId;
-        },
+        onStarted: (_id, process) => target.onStarted?.(process),
       },
-      onStarted: (_id, process) => target.onStarted?.(process),
-    },
-  );
+    )
+    .catch(() => {
+      throw new TaskLaunchUncertain(accepted);
+    });
   if ("error" in started)
     throw new Error("No worker is available for a fresh session.");
   if ("queued" in started) {
@@ -209,6 +253,10 @@ export function taskDelivery(
       live,
     } = target;
     const message = { ...target.message, text: task.body };
+    if (task.action === "clear" && !target.allowClear)
+      throw new Error(
+        "Clearing or rewinding requires local session management access.",
+      );
     const owner = () => {
       const process = supervisor.getProcessForSession(sessionId);
       return process?.isTerminated ? undefined : process;
@@ -237,11 +285,13 @@ export function taskDelivery(
       );
     };
     const deliver = async (process: Process, intent: number) => {
-      await process.primeSupportedCommandsForMessage(message);
+      const configure = process === live && target.sendLive;
+      if (!configure) await process.primeSupportedCommandsForMessage(message);
       authorize();
       if (owner() !== process || process.configurationHeld)
         throw new Error("The session changed before delivery.");
       requireNewTaskIdle(process, intent);
+      if (configure) return { sessionId, process: await configure(message) };
       if (message.mode) process.setPermissionMode(message.mode);
       const result = process.queueMessage(message, { allowSteer: false });
       if (!result.success)
@@ -256,7 +306,9 @@ export function taskDelivery(
     const always = "tokens" in task.above && task.above.tokens === 0;
     if (task.turn) {
       await rewind(sessionId, projectId, task.turn, authorize);
-      const current = owner() ?? (await activate());
+      // A no-op cut can leave the original worker alive. For a real cut
+      // activate it ourselves, refusing a competing resume via stopped().
+      const current = live && owner() === live ? live : await activate();
       checkTaskIdle(current);
       return whilePreparingInput(current, () =>
         deliver(current, current.inputIntentVersion),
