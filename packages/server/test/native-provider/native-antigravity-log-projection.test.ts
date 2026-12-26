@@ -135,7 +135,7 @@ describe.skipIf(!providers.includes("antigravity"))(
       const store = join(f.environment.GEMINI_HOME!, "antigravity-cli");
 
       // Viewing the stopped conversation reads its log: it starts no agy and
-      // leaves every file in the store as it was.
+      // leaves the store intact apart from SQLite reader bookkeeping.
       const before = await snapshot(store);
       const launches = vi.spyOn(AntigravityRuntime.prototype, "connect");
       const viewer = new AntigravitySessionReader({ projectPath: f.project });
@@ -172,15 +172,21 @@ describe.skipIf(!providers.includes("antigravity"))(
       // did (gaps/antigravity-summaries-read-creates-sqlite-sidecars.md).
       // Nothing else in the store may differ.
       const afterView = await snapshot(store);
-      const sidecars = [
-        "conversation_summaries.db-wal",
-        "conversation_summaries.db-shm",
-      ];
-      // A newly created WAL must be empty; then neither sidecar is compared.
-      if (!(sidecars[0]! in before) && sidecars[0]! in afterView)
-        expect(afterView[sidecars[0]!]).toMatch(/^0 /);
-      for (const name of sidecars)
-        if (!(name in before)) delete afterView[name];
+      const wal = "conversation_summaries.db-wal";
+      if (!(wal in before) && wal in afterView) {
+        expect(afterView[wal]).toMatch(/^0 /);
+        delete afterView[wal];
+      }
+      // Even a read-only connection can update WAL read marks in an
+      // existing shared-memory index. Compare its size, not its contents.
+      const shm = "conversation_summaries.db-shm";
+      if (shm in before || shm in afterView) {
+        expect(afterView[shm]?.split(" ")[0]).toBe(
+          before[shm]?.split(" ")[0] ?? "32768",
+        );
+        delete afterView[shm];
+        delete before[shm];
+      }
       expect(afterView).toEqual(before);
 
       const projected = await projectAntigravityLog(
