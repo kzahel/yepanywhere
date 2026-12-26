@@ -45,6 +45,7 @@ import {
 import type { SessionLaunchFolderSource } from "../supervisor/session-launch-folder.js";
 import type { SessionPathScopeResolver } from "./session-path-scope.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
+import { findSessionToolResultMedia } from "../media/session-tool-result-media.js";
 
 export interface MediaGalleryContentDeps {
   thumbnails: MediaThumbnailService;
@@ -101,7 +102,7 @@ async function openAttachment(
   for (const location of sessionAttachmentFolders(
     metadata,
     item.sessionId,
-    item.projectId,
+    item.projectId as UrlProjectId,
     projectPath,
   ).flatMap((folder) =>
     sessionAttachmentDirectories(
@@ -149,12 +150,12 @@ async function resolveOriginal(
   const projectPath = fromUrlProjectId(projectId);
   const validator = handleValidator(item);
   if (item.mediaId && validator) {
-    const media = await deps.media.getMediaFile(
+    const media = await findSessionToolResultMedia(deps.media, deps.metadata, {
       projectPath,
       projectId,
-      item.sessionId,
-      item.mediaId,
-    );
+      sessionId: item.sessionId,
+      mediaId: item.mediaId,
+    });
     if (media?.bytes)
       return {
         bytes: media.bytes,

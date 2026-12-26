@@ -341,7 +341,7 @@ describe("staged upload direct route", () => {
   );
 
   it("takes another spelling of the same Windows project for its own", () => {
-    const folders = (projectId: string) =>
+    const folders = (projectId: UrlProjectId) =>
       sessionAttachmentFolders(
         {
           getMetadata: () => ({

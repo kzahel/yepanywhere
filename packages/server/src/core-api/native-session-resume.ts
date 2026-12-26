@@ -31,6 +31,7 @@ import {
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
 import {
+  currentListedProjectId,
   sessionLaunchPlace,
   type SessionLaunchFolderSource,
 } from "../supervisor/session-launch-folder.js";
@@ -201,11 +202,14 @@ export function nativeSessionResume(
           throw new ResumeAdmissionError(
             "The session's saved provider is not configured on this server.",
           );
-        const { folder: launchFolder } = sessionLaunchPlace(
-          deps.sessionMetadataService,
-          session.id,
-          project.path,
-        );
+        const launchPlace = () =>
+          sessionLaunchPlace(
+            deps.sessionMetadataService,
+            session.id,
+            project.path,
+          );
+        const { folder: launchFolder, projectId: launchProjectId } =
+          launchPlace();
         const directoryExists = deps.projectDirectoryExists;
         const authorizeResume = async () => {
           authorize();
@@ -220,12 +224,21 @@ export function nativeSessionResume(
             throw new ResumeAdmissionError(
               "SSH executors were removed. This session cannot resume locally.",
             );
+          // The caller was authorized for this project. While a resume waits,
+          // a worktree can come to belong to another one, or to none.
           if (
-            current?.workingProjectId &&
-            current.workingProjectId !== session.projectId
+            currentListedProjectId(
+              deps.sessionMetadataService,
+              session.id,
+              session.projectId as UrlProjectId,
+            ) !== session.projectId
           )
             throw new ResumeAdmissionError(
               "The session's working project changed before resume.",
+            );
+          if (launchPlace().folder !== launchFolder)
+            throw new ResumeAdmissionError(
+              "The session's working directory changed before resume.",
             );
         };
         await authorizeResume();
@@ -327,7 +340,9 @@ export function nativeSessionResume(
             globalInstructions: deps.globalInstructions(),
           },
           {
-            projectId: project.id as UrlProjectId,
+            // The process looks up the listed project from this one, so it
+            // follows a worktree link that changes while it runs.
+            projectId: launchProjectId,
             authorizeResume,
             requireProviderSessionId: true,
             onStarted: (sessionId, process) => {

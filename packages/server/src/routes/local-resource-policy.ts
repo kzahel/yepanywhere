@@ -8,6 +8,7 @@ import type { ProjectScanner } from "../projects/scanner.js";
 /**
  * Without a retained read, every check waits for complete discovery; without a
  * settled read, `settled` checks admit no project.
+ * Files are granted by folder, so every read lists a worktree as its own.
  */
 type LocalResourceScanner = Pick<ProjectScanner, "listProjects"> &
   Partial<Pick<ProjectScanner, "listSettledProjects" | "readRetainedProjects">>;
@@ -200,7 +201,10 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     scanner: LocalResourceScanner,
   ): Promise<readonly { path: string }[]> {
     try {
-      return (await scanner.readRetainedProjects?.())?.projects ?? [];
+      return (
+        (await scanner.readRetainedProjects?.({ worktrees: "separate" }))
+          ?.projects ?? []
+      );
     } catch {
       return [];
     }
@@ -236,7 +240,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
 
   async function getAllowedPaths(
     listProjects: Parameters<typeof getProjectAllowedPaths>[0] = (scanner) =>
-      scanner.listProjects(),
+      scanner.listProjects({ worktrees: "separate" }),
   ): Promise<string[]> {
     return Array.from(
       new Set([
@@ -277,8 +281,8 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       key,
       paths: getAllowedPaths(
         async (scanner) =>
-          (await scanner.readRetainedProjects?.())?.projects ??
-          scanner.listProjects(),
+          (await scanner.readRetainedProjects?.({ worktrees: "separate" }))
+            ?.projects ?? scanner.listProjects({ worktrees: "separate" }),
       ),
       expiresAt: Number.POSITIVE_INFINITY,
     };
@@ -329,10 +333,12 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
             return settled?.projects ?? [];
           }
         : async (scanner) => {
-            const projects = await scanner.listProjects();
+            const projects = await scanner.listProjects({
+              worktrees: "separate",
+            });
             // Only qualifies a refusal, so failing to read it refuses nothing.
             const view = await scanner
-              .readRetainedProjects?.()
+              .readRetainedProjects?.({ worktrees: "separate" })
               .catch(() => ({ complete: false, refreshError: undefined }));
             provisional = !!view && (!view.complete || !!view.refreshError);
             return projects;

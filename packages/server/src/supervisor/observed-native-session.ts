@@ -18,6 +18,7 @@ import { readCodexRolloutMetadata } from "../sessions/codex-discovery.js";
 import { resolveCopilotObservedWrite } from "../sessions/copilot-observed-write.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
 import type { ExternalSessionTrackerOptions } from "./ExternalSessionTracker.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
 
 type ObservedSessionResolver = NonNullable<
   ExternalSessionTrackerOptions["resolveObservedSession"]
@@ -199,9 +200,11 @@ export function createObservedSessionResolver(
     return {
       sessionId: identity.sessionId,
       provider: identity.provider,
-      projectId:
-        options.sessionMetadataService?.getMetadata(identity.sessionId)
-          ?.workingProjectId ?? identity.projectId,
+      projectId: filedProjectId(
+        options.sessionMetadataService,
+        options.sessionMetadataService?.getMetadata(identity.sessionId),
+        identity.projectId,
+      ),
     };
   };
 }

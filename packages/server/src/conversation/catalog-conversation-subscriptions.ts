@@ -3,13 +3,17 @@ import type { SessionIndexService } from "../indexes/index.js";
 import type { SessionMetadataService } from "../metadata/index.js";
 import { decodeProjectId, getProjectIdentityKey } from "../projects/paths.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
-import { projectCatalogIdentities } from "../sessions/catalog-identity.js";
+import {
+  inOwnFolder,
+  projectCatalogIdentities,
+} from "../sessions/catalog-identity.js";
 import type { createSessionReaders } from "../sessions/session-readers.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { EventBus, FocusedSessionWatchManager } from "../watcher/index.js";
 import type { ConversationSourceDependencies } from "./conversation-source.js";
 import { ConversationSubscriptions } from "./conversation-subscriptions.js";
 import { createProviderConversationSource } from "./provider-conversation-source.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
 
 type SessionReaders = ReturnType<typeof createSessionReaders>;
 
@@ -88,13 +92,12 @@ export function catalogConversationRows(
     // can retry it once actual native scope evidence has been rebuilt.
     if (!row || (row.catalogFamily === "codex" && !row.nativeStorageScope))
       return undefined;
-    return (
-      await projectCatalogIdentities(
-        [row],
-        options.sessionMetadataService,
-        signal ?? sessionReadLifetime.signal,
-      )
-    )[0];
+    const [projected] = await projectCatalogIdentities(
+      [row],
+      options.sessionMetadataService,
+      signal ?? sessionReadLifetime.signal,
+    );
+    return projected && inOwnFolder(projected);
   };
 }
 
@@ -126,9 +129,11 @@ export function createCatalogConversationSubscriptions(
         focusedSessionWatchManager.subscribe(
           {
             sessionId: row.sessionId,
-            projectId:
-              options.sessionMetadataService?.getMetadata(row.sessionId)
-                ?.workingProjectId ?? row.projectId,
+            projectId: filedProjectId(
+              options.sessionMetadataService,
+              options.sessionMetadataService?.getMetadata(row.sessionId),
+              row.projectId,
+            ),
             providerHint: row.provider ?? row.catalogFamily,
           },
           invalidate,

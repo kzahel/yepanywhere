@@ -36,6 +36,7 @@ import {
   createRestartSourceSessionLoader,
   type RestartSourceSessionDeps,
 } from "./session-restart-source.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 export interface SessionRewindDeps extends RestartSourceSessionDeps {
   supervisor: Supervisor;
@@ -247,7 +248,7 @@ export function createSessionRewindCommands(
     deps.eventBus?.emit({
       type: "session-metadata-changed",
       sessionId,
-      projectId,
+      projectId: listedProjectId(deps.sessionMetadataService, projectId),
       rewindRecord: record,
       timestamp: new Date().toISOString(),
     });

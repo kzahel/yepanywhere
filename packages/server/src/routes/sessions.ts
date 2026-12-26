@@ -77,6 +77,11 @@ import type { UserUsageService } from "../auth/UserUsageService.js";
 import type { EventBus } from "../watcher/index.js";
 import { resolveExistingSessionIdentity } from "./session-existing-identity.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
+import { findSessionWorkProjectId } from "./session-folder-lookup.js";
+import {
+  filedProjectId,
+  listedProjectId,
+} from "../metadata/session-working-project.js";
 
 export interface SessionsDeps {
   providerChildRelationships?: ProviderChildRelationshipService;
@@ -255,14 +260,27 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!identity) {
       return c.json({ error: "Session not found" }, 404);
     }
-    const previousWorkingProjectId =
-      metadata?.workingProjectId ?? identity.workingProjectId;
+    const listedTargetId = listedProjectId(
+      deps.sessionMetadataService,
+      targetProjectId,
+    );
+    const previousWorkingProjectId = filedProjectId(
+      deps.sessionMetadataService,
+      metadata,
+      identity.workingProjectId,
+    );
     const transcriptProjectId = identity.transcriptProjectId;
 
-    const storedWorkingProjectId =
-      targetProjectId === transcriptProjectId ? undefined : targetProjectId;
-    const storedTranscriptProjectId =
-      targetProjectId === transcriptProjectId ? undefined : transcriptProjectId;
+    // A worktree's session already belongs to the owning project. Saving that
+    // project as a move would run its next turn in the main checkout.
+    const returnsHome =
+      targetProjectId === transcriptProjectId ||
+      targetProjectId ===
+        listedProjectId(deps.sessionMetadataService, transcriptProjectId);
+    const storedWorkingProjectId = returnsHome ? undefined : targetProjectId;
+    const storedTranscriptProjectId = returnsHome
+      ? undefined
+      : transcriptProjectId;
 
     await deps.sessionMetadataService.setWorkingProject(
       sessionId,
@@ -271,20 +289,20 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     );
     deps.projectQueueScheduler?.sessionProjectChanged(
       previousWorkingProjectId,
-      targetProjectId,
+      listedTargetId,
     );
 
     deps.eventBus?.emit({
       type: "session-metadata-changed",
       sessionId,
-      projectId: targetProjectId,
+      projectId: listedTargetId,
       transcriptProjectId: storedTranscriptProjectId ?? null,
       timestamp: new Date().toISOString(),
     });
 
     return c.json({
       updated: true,
-      projectId: targetProjectId,
+      projectId: listedTargetId,
       transcriptProjectId: storedTranscriptProjectId ?? null,
     });
   });
@@ -534,7 +552,12 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   // Route tests supply a partial scheduler; the runner is optional like the
   // other scheduler hooks this module calls.
   deps.projectQueueScheduler?.setYaCommandRunner?.({
-    run: async ({ sessionId, projectId, command, commandText }) => {
+    run: async ({ sessionId, command, commandText, ...item }) => {
+      const projectId = await findSessionWorkProjectId(
+        deps,
+        sessionId,
+        item.projectId,
+      );
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) throw new Error("Project not found");
       // The queue refused an unreadable argument when the item was queued,
@@ -574,11 +597,16 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
 
   // POST /api/projects/:projectId/sessions/:sessionId/rewind
   routes.post("/projects/:projectId/sessions/:sessionId/rewind", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
+    const projectId = await findSessionWorkProjectId(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found or path does not exist" }, 404);
@@ -617,14 +645,19 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   routes.post(
     "/projects/:projectId/sessions/:sessionId/clearloop",
     async (c) => {
-      const projectId = c.req.param("projectId");
+      const requestedProjectId = c.req.param("projectId");
       const sessionId = c.req.param("sessionId");
-      if (!isUrlProjectId(projectId)) {
+      if (!isUrlProjectId(requestedProjectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
       if (!deps.clearloopService) {
         return c.json({ error: "clearloop is not available" }, 404);
       }
+      const projectId = await findSessionWorkProjectId(
+        deps,
+        sessionId,
+        requestedProjectId,
+      );
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) {
         return c.json(

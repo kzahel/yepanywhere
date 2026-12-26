@@ -144,6 +144,9 @@ export function mountArtifactDeliveryRoutes(
       artifacts: artifactServer,
       sessionAccess: sessionAccessResolver,
       sessionPathScope,
+      worktreesOf: (projectId) =>
+        options.sessionMetadataService?.worktreeLinks.worktreesOf(projectId) ??
+        [],
       activeGrants: getActiveLimitedGrants,
       delivery: projectApps.delivery,
       autoStart: projectApps.autoStart,
@@ -206,6 +209,7 @@ export function mountArtifactDeliveryRoutes(
   const artifactAssociation = createArtifactAssociation({
     scanner,
     store: projectAppStore,
+    filing: options.sessionMetadataService,
   });
   app.route(
     "/api",

@@ -1,13 +1,8 @@
-import {
-  type ProviderName,
-  type UrlProjectId,
-  isUrlProjectId,
-} from "@yep-anywhere/shared";
+import { type UrlProjectId, isUrlProjectId } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { GrokSessionReader } from "../sessions/grok-reader.js";
-import { findSessionListSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import { creationStatusForSession } from "../sessions/session-creation-view.js";
 import type {
   SessionIdentity,
@@ -16,9 +11,11 @@ import type {
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { Project } from "../supervisor/types.js";
 import {
-  type SessionProviderResolutionDeps,
-  providerResolutionDeps,
-} from "./session-provider-resolution.js";
+  AMBIGUOUS_TRANSCRIPT,
+  findSessionFolder,
+} from "./session-folder-lookup.js";
+import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 /**
  * Decide whether a session request made under `requestProjectId` should be
@@ -99,7 +96,10 @@ export function createSessionProjectRouting(
     if (!projectPath) {
       return null;
     }
-    const canonicalProjectId = encodeProjectId(projectPath);
+    const canonicalProjectId = listedProjectId(
+      deps.sessionMetadataService,
+      encodeProjectId(projectPath),
+    );
     return canonicalProjectId === currentProjectId ? null : canonicalProjectId;
   };
 
@@ -155,8 +155,11 @@ export function createSessionProjectRouting(
     ) {
       return { error: "Session not found", status: 404 };
     }
-    const workingProjectId =
-      deps.sessionMetadataService?.getMetadata(sessionId)?.workingProjectId;
+    const listed = <T extends UrlProjectId | undefined>(id: T) =>
+      id && listedProjectId(deps.sessionMetadataService, id);
+    const workingProjectId = listed(
+      deps.sessionMetadataService?.getMetadata(sessionId)?.workingProjectId,
+    );
     const activeProcess = deps.supervisor.getProcessForSession(sessionId);
     const redirectProjectId = resolveCanonicalProjectRedirect({
       requestProjectId,
@@ -164,7 +167,9 @@ export function createSessionProjectRouting(
       activeProcessProjectId:
         typeof activeProcess?.projectId === "string"
           ? activeProcess.projectId
-          : identity?.projectId,
+          : // An address saved before its folder was filed under a project names
+            // that folder, whether or not the session has a stored identity.
+            listed(identity?.projectId ?? requestProjectId),
     });
     if (redirectProjectId) {
       return { redirectProjectId };
@@ -202,44 +207,16 @@ export function createSessionProjectRouting(
         : { error: "Project not found", status: 404 };
     }
 
-    const metadata = deps.sessionMetadataService?.getMetadata(sessionId);
-    const overlayTranscriptProjectId =
-      metadata?.workingProjectId === requestProjectId &&
-      metadata.transcriptProjectId &&
-      metadata.transcriptProjectId !== requestProjectId
-        ? metadata.transcriptProjectId
-        : undefined;
-
-    // Default: the transcript lives under the working (request) project.
-    let transcriptProjectId: UrlProjectId = requestProjectId;
-    let transcriptProject: Project = workingProject;
-
-    // Overlay case (session "moved" to a different working project): the
-    // transcript may live under a distinct project. Trust the recorded pointer
-    // only if the transcript is actually findable there — a stale/wrong pointer
-    // must not permanently brick viewing, so fall back to the working project.
-    if (overlayTranscriptProjectId) {
-      const overlayProject = await deps.scanner.getOrCreateProject(
-        overlayTranscriptProjectId,
-      );
-      const overlayHasTranscript = overlayProject
-        ? Boolean(
-            await findSessionListSummaryAcrossProviders(
-              overlayProject,
-              sessionId,
-              overlayTranscriptProjectId,
-              providerResolutionDeps(deps),
-              deps.sessionMetadataService?.getProvider(sessionId) as
-                | ProviderName
-                | undefined,
-            ),
-          )
-        : false;
-      if (overlayProject && overlayHasTranscript) {
-        transcriptProjectId = overlayTranscriptProjectId;
-        transcriptProject = overlayProject;
-      }
-    }
+    const found = await findSessionFolder(
+      deps,
+      sessionId,
+      workingProject,
+      workingProjectId === requestProjectId,
+    );
+    if (found === AMBIGUOUS_TRANSCRIPT)
+      return { error: "Session not found", status: 404 };
+    const transcriptProject = found?.project ?? workingProject;
+    const transcriptProjectId = found?.projectId ?? requestProjectId;
 
     return {
       transcriptProject,

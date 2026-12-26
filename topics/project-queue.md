@@ -71,6 +71,11 @@ idle predicate; standalone yacron is explicitly ineligible.
 - Project Queue promotion requires the project to remain idle for the configured
   project-quiet window, then re-checks project idleness immediately after
   claiming the item.
+- Sessions running in a project's
+  [linked Git worktrees](project-paths.md#a-worktrees-sessions-are-listed-under-its-project)
+  are work in that project, so they delay its queue. A queue filled before a
+  worktree was linked is kept under the worktree. It waits for the same work,
+  and only one of a project's queues promotes at a time.
 - An admitted user request to start or reactivate a session reserves that
   project as busy before provider startup begins. The reservation remains until
   the provider harness has successfully started or the request reaches a

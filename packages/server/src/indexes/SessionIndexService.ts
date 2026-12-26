@@ -95,6 +95,8 @@ export interface SessionIndexServiceOptions {
   warmupProgressLogIntervalMs?: number;
   /** Shared process owner for provider discovery shards. */
   sessionDiscoveryIndexRegistry?: SessionDiscoveryIndexRegistry;
+  /** The project a folder's changed sessions are announced under. */
+  listedProjectId?: (projectId: UrlProjectId) => UrlProjectId;
 }
 
 /** Provider summary validation, durable selected-row reads, and bounded hot scopes. */
@@ -129,11 +131,13 @@ export class SessionIndexService implements ISessionIndexService {
   private sessionDiscoveryIndexRegistry: SessionDiscoveryIndexRegistry;
   private unsubscribeEventBus: (() => void) | null = null;
   private eventBus: EventBus | null = null;
+  private readonly listedProjectId: SessionIndexServiceOptions["listedProjectId"];
   /** One-time removal of legacy JSON summary scopes, started by initialize(). */
   private legacyCleanup: Promise<void> | null = null;
 
   constructor(options: SessionIndexServiceOptions) {
     this.summaryStore = new SqliteSessionSummaryIndex(options.database);
+    this.listedProjectId = options.listedProjectId;
     const home = process.env.HOME ?? process.env.USERPROFILE ?? ".";
     this.dataDir =
       options.dataDir ?? path.join(home, ".yep-anywhere", "indexes");
@@ -888,7 +892,12 @@ export class SessionIndexService implements ISessionIndexService {
         largestCacheMisses: full.largestCacheMisses,
       },
     );
-    emitBackgroundIndexChanges(this.eventBus, index, before, projectId);
+    emitBackgroundIndexChanges(
+      this.eventBus,
+      index,
+      before,
+      this.listedProjectId?.(projectId) ?? projectId,
+    );
   }
 
   /**

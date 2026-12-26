@@ -3,16 +3,19 @@ import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Context, Hono } from "hono";
 import { limitedLaunchProject } from "../auth/limitedLaunchDirectory.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
-import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { decodeProjectId, encodeProjectId } from "../projects/paths.js";
 import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { SessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import { isTranscriptReadPost } from "./session-hydration-routes.js";
+import {
+  findSessionWorkProjectId,
+  type SessionFolderLookupDeps,
+} from "./session-folder-lookup.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
-export interface SessionMutationGuardDeps {
+export interface SessionMutationGuardDeps extends SessionFolderLookupDeps {
   supervisor: Pick<Supervisor, "getProcessForSession">;
-  sessionMetadataService?: SessionMetadataService;
 }
 
 const LAUNCH_DIRECTORY_REFUSAL = {
@@ -63,6 +66,11 @@ export function registerSessionMutationGuards(
             deps.sessionMetadataService?.getMetadata?.(
               c.req.param("sessionId"),
             ),
+            await findSessionWorkProjectId(
+              deps,
+              c.req.param("sessionId"),
+              c.req.param("projectId") as UrlProjectId,
+            ),
           ))
         )
           return c.json(LAUNCH_DIRECTORY_REFUSAL, 403);
@@ -101,10 +109,12 @@ export function createSuccessorProjectGuard(
       refusal: c.json({ error: "Session not found in this project" }, 404),
     });
     const metadata = deps.sessionMetadataService?.getMetadata?.(sessionId);
+    const stored = storedIdentityFor(sessionId)?.projectId;
     const liveOrStored =
-      deps.supervisor.getProcessForSession(sessionId)?.projectId ??
-      storedIdentityFor(sessionId)?.projectId;
-    const ownProject = metadata?.workingProjectId ?? liveOrStored;
+      deps.supervisor.getProcessForSession(sessionId)?.projectId ?? stored;
+    const saved = metadata?.workingProjectId ?? liveOrStored;
+    const ownProject =
+      saved && listedProjectId(deps.sessionMetadataService, saved);
     const isOwnProject =
       ownProject === undefined || isSameProjectId(projectId, ownProject);
 
@@ -115,6 +125,7 @@ export function createSuccessorProjectGuard(
         principal.grants,
         projectId,
         metadata,
+        await findSessionWorkProjectId(deps, sessionId, projectId),
       );
       if (!launchProjectId)
         return { refusal: c.json(LAUNCH_DIRECTORY_REFUSAL, 403) };
@@ -126,6 +137,8 @@ export function createSuccessorProjectGuard(
     const recorded = [
       ownProject,
       liveOrStored,
+      stored,
+      metadata?.workingProjectId,
       metadata?.transcriptProjectId,
       sandboxPath ? encodeProjectId(sandboxPath) : undefined,
     ].filter((id): id is UrlProjectId => id !== undefined);

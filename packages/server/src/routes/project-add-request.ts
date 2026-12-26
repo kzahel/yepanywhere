@@ -5,16 +5,25 @@ import {
 } from "@yep-anywhere/shared";
 import { canonicalizeProjectPath } from "../projects/paths.js";
 
-/** A typed project path as the server will store it: `~` expanded, no trailing separator. */
-export function normalizeAddedProjectPath(typed: string): string {
+/**
+ * A typed project path as the server will store it: `~` expanded, no trailing
+ * separator. A backslash is one only in a Windows path; elsewhere a folder's
+ * name may end in it.
+ */
+export function normalizeAddedProjectPath(
+  typed: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   let normalizedPath = typed.trim();
   if (normalizedPath.startsWith("~")) {
     normalizedPath = normalizedPath.replace("~", homedir());
   }
-  if (normalizedPath.length > 1 && /[/\\]$/.test(normalizedPath)) {
+  const trailingSeparator =
+    platform !== "win32" && normalizedPath.startsWith("/") ? /\/$/ : /[/\\]$/;
+  if (normalizedPath.length > 1 && trailingSeparator.test(normalizedPath)) {
     normalizedPath = normalizedPath.slice(0, -1);
   }
-  return canonicalizeProjectPath(normalizedPath);
+  return canonicalizeProjectPath(normalizedPath, platform);
 }
 
 /** A checked `POST /api/projects` body. */

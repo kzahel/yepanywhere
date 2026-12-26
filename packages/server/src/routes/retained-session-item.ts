@@ -1,16 +1,21 @@
 import { projectBossRowRole } from "../services/sidebar-named-section.js";
-import { truncateSessionTitle } from "@yep-anywhere/shared";
+import { fromUrlProjectId, truncateSessionTitle } from "@yep-anywhere/shared";
 import type { ProjectedCatalogRow } from "../sessions/catalog-identity.js";
 import {
   pendingNonHumanUserTurn,
   type SessionMetadata,
 } from "../metadata/SessionMetadataService.js";
 import {
+  filedProjectId,
+  sessionWorktreePath,
+} from "../metadata/session-working-project.js";
+import {
   getEffectiveProviderUpdatedAt,
   recapAwareUpdatedAt,
 } from "../sessions/recap-overlays.js";
 import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
 import { isSessionAutoArchived } from "./session-list-options.js";
+import { encodeProjectId } from "../projects/paths.js";
 import type { GlobalSessionItem } from "../services/global-session-types.js";
 import type { RetainedItemsDeps } from "./global-sessions-deps.js";
 
@@ -22,7 +27,13 @@ export function retainedNativeItem(
   metadata: SessionMetadata | undefined,
 ): GlobalSessionItem {
   const process = deps.supervisor?.getProcessForSession(row.sessionId);
-  const projectId = metadata?.workingProjectId ?? row.projectId;
+  const filing = deps.sessionMetadataService;
+  const projectId = filedProjectId(filing, metadata, row.projectId);
+  const worktreePath = sessionWorktreePath(
+    filing,
+    metadata,
+    row.worktreePath ? encodeProjectId(row.worktreePath) : row.projectId,
+  );
   const providerUpdatedAt = getEffectiveProviderUpdatedAt(
     row.updatedAt,
     process,
@@ -65,7 +76,13 @@ export function retainedNativeItem(
     ...(row.lastHumanTurnAt ? { lastHumanTurnAt: row.lastHumanTurnAt } : {}),
     provider,
     projectId,
-    projectName: projectName(projectId, row.projectPath),
+    projectName: projectName(
+      projectId,
+      projectId === row.projectId
+        ? row.projectPath
+        : fromUrlProjectId(projectId),
+    ),
+    ...(worktreePath ? { worktreePath } : {}),
     ownership: runtime.ownership,
     pendingInputType: runtime.pendingInputType,
     activity: runtime.activity,

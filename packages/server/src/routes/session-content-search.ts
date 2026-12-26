@@ -12,6 +12,7 @@ import { readPublicSessionRows } from "../sessions/public-session-catalog.js";
 import { ContentSearchCursors } from "./session-content-search-cursor.js";
 import { matchContentSearchBatch } from "./session-content-search-matches.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
+import { inOwnFolder } from "../sessions/catalog-identity.js";
 
 const requestSchema = z
   .object({
@@ -150,7 +151,9 @@ export function createSessionContentSearchRoutes(
       )
         return c.json({ error: "Transcript changed; restart search" }, 409);
       const provider = session.provider ?? session.catalogFamily;
-      const project = await deps.scanner.getProject(session.projectId);
+      const project = await deps.scanner.getProject(
+        inOwnFolder(session).projectId,
+      );
       if (!project) return c.json({ error: "Project unavailable" }, 404);
       const sources = getSessionSources(
         { ...project, provider },

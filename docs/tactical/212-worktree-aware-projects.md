@@ -2,7 +2,7 @@
 
 Topic: worktree-aware-projects
 
-Status: active — Phase 1 implemented (2026-12-26); Phases 2–5 open.
+Status: active — Phases 1–2 implemented (2026-12-26); Phases 3–5 open.
 
 Related contracts and gaps:
 - [topics/project-paths.md](../../topics/project-paths.md)
@@ -69,11 +69,29 @@ cluttering the sidebar with ephemeral worktree cards.
      `getProjectActivityCounts`, and `POST /api/projects` redirect.
    - Display a subtle worktree indicator on sessions running in a linked
      worktree.
+   - Implemented as
+     [project paths](../../topics/project-paths.md#a-worktrees-sessions-are-listed-under-its-project)
+     describes. Two choices differ from the plan above. The owner is not saved
+     as `working_project_id` for a session YA did not create: it is looked up
+     from the link on every read, so removing a link needs no repair. And a
+     worktree's transcript folder is not merged into its owner's, because
+     sessions found that way would be adopted by the owner and resume in the
+     main checkout. Each folder is read as itself and the results are filed.
+   - Code that starts, resumes or opens transcripts needs the folder's own
+     project (`sessionWorkProjectId`, `inOwnFolder`); code that lists, counts
+     or authorizes needs `filedProjectId`. A saved `workingProjectId` is never a
+     looked-up owner.
+   - Anything that asks whether two rows are one session compares
+     `folderProjectId`; the filed project cannot tell two worktrees apart.
 3. **Session-scoped worktree file links and viewers**
    - Route transcript linkification, `/api/projects/:projectId/files`,
      `/api/local-file`, `session-path-scope.ts`, and inline diff badges through
      the session's verified worktree root (with `projectRoot` containment for
      limited users).
+   - `listProjects({ worktrees: "separate" })` still names each worktree for
+     file rules. The file routes were left alone, so relative links in a
+     hand-started worktree session open main's files. `session-path-scope.ts`
+     only keeps limited users out of worktrees no grant names.
    - Close `gaps/session-worktree-file-links.md`.
 4. **HTTP API v0 `createSession` worktree target**
    - Add verified optional `worktreePath` to `createSession`, expose optional
@@ -87,6 +105,7 @@ cluttering the sidebar with ephemeral worktree cards.
    - Decide successors before exposing the field. Fork, clone, restart and
      stale handoff take their folder from the owning project
      (`sandboxWorkingProjectPath`), so they leave the worktree; `/clear` stays.
+     Those of a session started by hand in a worktree already stay there.
    - Decide sandboxed worktree sessions: `sandboxProjectPath` decides where
      they run, and their identity stays on the owning project.
    - Close `gaps/v0-create-session-worktree-target.md`.
@@ -95,3 +114,6 @@ cluttering the sidebar with ephemeral worktree cards.
      when a project has linked worktrees, pre-selected when jumping from a
      worktree session) and pass the verified worktree coordinate through
      Source Control git status/diff/working-tree routes and live watchers.
+   - `ProjectWorktreeLinks.worktreesOf` includes deleted worktrees and only
+     folders that hold sessions or were added; use `listLinkedWorktrees` for
+     what a repository has now.

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
@@ -10,6 +10,10 @@ import type { StartSessionOptions } from "../../src/sdk/providers/types.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
 import { createControllableIterator } from "../process.test-support.js";
 import { createApp } from "../setup/create-app.js";
+import {
+  addWorktree,
+  createRepository,
+} from "../utils/git-worktree-fixture.js";
 
 /**
  * A session whose process runs in a linked worktree while YA files it under
@@ -81,6 +85,7 @@ beforeEach(async () => {
     projectsDir: claudeProjects,
     sessionMetadataService: metadata,
     discoverySqlite: storage,
+    projectScanCacheTtlMs: 0,
   });
 });
 
@@ -240,5 +245,100 @@ it("clones and moves a session whose worktree is gone", async () => {
   expect(metadata.getMetadata(sessionId)).toMatchObject({
     workingProjectId: otherId,
     worktreePath: worktree,
+  });
+});
+
+/** A session the user started in a real worktree themselves, once listed. */
+async function startedByHand(): Promise<string> {
+  await rm(worktree, { recursive: true });
+  await createRepository(main);
+  await addWorktree(main, worktree, "feature");
+  const sessionId = "33333333-3333-4333-8333-333333333333";
+  await writeTranscript(sessionId, worktree);
+  const listed = await app.app.request("/api/projects", {
+    headers: { "X-Yep-Anywhere": "true" },
+  });
+  expect(await listed.json()).toMatchObject({ projects: [{ path: main }] });
+  return sessionId;
+}
+
+it("resumes a session started in a worktree by hand in that worktree", async () => {
+  const sessionId = await startedByHand();
+
+  // Nothing has listed the session yet, as after opening a saved link to it.
+  const read = await request(sessionId);
+  expect(read.status, await read.clone().text()).toBe(200);
+  const resumed = await request(`${sessionId}/resume`, { message: "again" });
+  expect(resumed.status, await resumed.clone().text()).toBe(200);
+  expect(launches.at(-1)?.cwd).toBe(worktree);
+  expect(app.supervisor.getProcessForSession(sessionId)).toMatchObject({
+    projectId: toUrlProjectId(main),
+    projectPath: worktree,
+  });
+  // Filing follows the folder, so nothing is saved that could outlast it.
+  expect(metadata.getMetadata(sessionId)?.workingProjectId).toBeUndefined();
+});
+
+describe("a successor of a session started in a worktree by hand", () => {
+  const read = async (response: Response) => {
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    return JSON.parse(text) as { sessionId: string; projectId: string };
+  };
+
+  /** Listed under the main project, and at work in the worktree from then on. */
+  async function continuesInWorktree(successor: string) {
+    const projectId = toUrlProjectId(main);
+    // The main project's id saved here would outlast the link to it.
+    expect(metadata.getMetadata(successor)?.workingProjectId).not.toBe(
+      projectId,
+    );
+    const live = app.supervisor.getProcessForSession(successor);
+    if (live) {
+      expect(live).toMatchObject({ projectId, projectPath: worktree });
+      await app.supervisor.abortProcess(live.id);
+    }
+    const detail = await request(successor);
+    expect(await detail.json()).toMatchObject({
+      session: { projectId, worktreePath: worktree },
+    });
+    await read(await request(`${successor}/resume`, { message: "go on" }));
+    expect(launches.at(-1)).toMatchObject({ cwd: worktree });
+    expect(app.supervisor.getProcessForSession(successor)).toMatchObject({
+      projectId,
+      projectPath: worktree,
+    });
+  }
+
+  it.each([
+    ["fork", "fork", {}],
+    ["restart as a fork", "restart", { restartMode: "fork" }],
+    ["restart with a handoff", "restart", { restartMode: "handoff" }],
+  ])("%s", async (_name, action, body) => {
+    const sessionId = await startedByHand();
+    const result = await read(await request(`${sessionId}/${action}`, body));
+    expect(result.projectId).toBe(toUrlProjectId(main));
+    expect(result.sessionId).not.toBe(sessionId);
+    await continuesInWorktree(result.sessionId);
+  });
+
+  it("fork after a summary", async () => {
+    const sessionId = await startedByHand();
+    vi.spyOn(app.supervisor, "generateSummary").mockResolvedValue({
+      text: "Title: Continued\n\nCarry on.",
+    } as Awaited<ReturnType<typeof app.supervisor.generateSummary>>);
+    const accepted = await request(`${sessionId}/fork-summary`, {
+      sourceMessageId: "11111111-1111-4111-8111-111111111111",
+    });
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    const target = await vi.waitFor(
+      () => {
+        const [object] = metadata.getTranscriptDisplayObjects(sessionId);
+        expect(object).toMatchObject({ status: "ready" });
+        return (object as { targetSessionId: string }).targetSessionId;
+      },
+      { timeout: 10_000 },
+    );
+    await continuesInWorktree(target);
   });
 });

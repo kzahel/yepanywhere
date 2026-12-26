@@ -57,6 +57,13 @@ export interface DiscoveredSessionIdentity {
   legacyProvider?: ProviderName;
 }
 
+export interface CataloguedTranscript {
+  id: string;
+  family: NativeSessionFamily;
+  storageScope: string | null;
+  projectPath: string;
+}
+
 interface IdentityRow {
   session_id: string;
   provider: string;
@@ -173,6 +180,7 @@ export class SessionIdentityStore {
   // Only viewer-path resolution reads it, so a server that never resolves one
   // does not hold it; the test statement ceiling counts every live statement.
   private byFamilyNativeId: SqliteStatement | undefined;
+  private byCataloguedId: SqliteStatement | undefined;
   // Only a verified provider move uses it, which most servers never see.
   private relocate: SqliteStatement | undefined;
   private rehome: SqliteStatement | undefined;
@@ -242,6 +250,24 @@ export class SessionIdentityStore {
     return this.byFamilyNativeId
       .all<IdentityRow>(family, id)
       .map((row) => decode(row)!);
+  }
+
+  /**
+   * Every transcript the session catalog has under these native ids, except
+   * one bound to another public id, which the native id does not name.
+   */
+  cataloguedTranscripts(ids: readonly string[]): CataloguedTranscript[] {
+    this.byCataloguedId ??= this.database.prepare(
+      "SELECT native_id AS id, family, native_storage_scope AS storageScope, project_path AS projectPath FROM session_catalog WHERE deleted = 0 AND native_id IN (SELECT value FROM json_each(?))",
+    );
+    return this.byCataloguedId
+      .all<CataloguedTranscript>(JSON.stringify(ids))
+      .filter(
+        ({ id, family }) =>
+          !this.lookupViewerNative(family, parseNativeSessionId(id)).some(
+            ({ sessionId }) => sessionId !== id,
+          ),
+      );
   }
 
   /**
@@ -539,6 +565,8 @@ export class SessionIdentityStore {
     this.rehome = undefined;
     this.byPublicId.finalize();
     this.byNativeRef.finalize();
+    this.byCataloguedId?.finalize();
+    this.byCataloguedId = undefined;
     this.byFamilyNativeId?.finalize();
     this.byFamilyNativeId = undefined;
     this.relocate?.finalize();

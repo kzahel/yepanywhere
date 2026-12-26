@@ -8,8 +8,8 @@ import {
 } from "./SessionCatalogService.js";
 
 export interface QueryCheckpoint {
-  /** Format 7 includes the creator index. */
-  format: 7;
+  /** Format 8 includes the worktree folders its rows were filed by. */
+  format: 8;
   signature: string;
   revision: number;
   token: SessionCatalogToken;
@@ -18,17 +18,31 @@ export interface QueryCheckpoint {
   names: [string, string][];
   /** Creator changes already applied; null before the first complete read. */
   creatorRevision: number | null;
+  /** Each worktree folder and the project its rows are stored under. */
+  worktrees: [string, string][];
 }
 const TABLES = {
   rows: "id,project_id,updated_ms,archived,automatic,starred,categorized,unread,attention,active,live,provider,executor,ordinal,native_key,parent_json,name_json,option_visible,search_json,item",
   sources:
-    "key,public_id,project_id,project_path,ordinal,unstable,card_provider,recent_title_json",
+    "key,public_id,project_id,project_path,ordinal,unstable,card_provider,recent_title_json,folder_project_id",
   cards:
     "key,session_id,project_id,provider,control_provider,control_order,control_updated",
   projects: "project_id,project_path",
   api: "id,project_id,native_key,creator,updated_ms",
   creators: "id,creator",
 };
+
+function isStringPairs(value: unknown): value is [string, string][] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        entry.every((item) => typeof item === "string"),
+    )
+  );
+}
 
 /** These steps block the event loop for their whole duration. */
 function timed<T>(op: "claim" | "replace" | "save", work: () => T): T {
@@ -88,7 +102,7 @@ export class SessionQueryCheckpoint {
           try {
             const saved = JSON.parse(state.snapshot) as QueryCheckpoint;
             if (
-              saved.format === 7 &&
+              saved.format === 8 &&
               saved.signature === signature &&
               saved.revision === state.revision &&
               Number.isSafeInteger(saved.nextOrdinal) &&
@@ -97,13 +111,8 @@ export class SessionQueryCheckpoint {
                 Number.isSafeInteger(saved.creatorRevision)) &&
               typeof saved.token?.catalogEpoch === "string" &&
               Number.isSafeInteger(saved.token.catalogGeneration) &&
-              Array.isArray(saved.names) &&
-              saved.names.every(
-                (entry) =>
-                  Array.isArray(entry) &&
-                  entry.length === 2 &&
-                  entry.every((value) => typeof value === "string"),
-              )
+              isStringPairs(saved.names) &&
+              isStringPairs(saved.worktrees)
             )
               restored = saved;
           } catch (error) {

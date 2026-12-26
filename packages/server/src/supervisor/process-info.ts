@@ -1,3 +1,8 @@
+import { isAbsolute } from "node:path";
+import {
+  decodeProjectId,
+  type ProjectDisplayNameResolver,
+} from "../projects/paths.js";
 import type { AgentActivity, ProcessInfo, ProcessState } from "./types.js";
 
 /** The live values of one process that its public description repeats. */
@@ -38,10 +43,18 @@ function describeActivity(process: DescribedProcess): AgentActivity {
   return state.type;
 }
 
+/** A worktree session runs in a folder other than its project's. */
+function listedProjectPath(process: DescribedProcess): string {
+  const listed = decodeProjectId(process.projectId);
+  return isAbsolute(listed) ? listed : process.projectPath;
+}
+
 /** The status record clients list for one live process. */
 export function describeProcess(
   process: DescribedProcess,
-  details: Pick<ProcessInfo, "steering" | "projectName">,
+  details: Pick<ProcessInfo, "steering"> & {
+    projectDisplayName: ProjectDisplayNameResolver;
+  },
 ): ProcessInfo {
   const activity = describeActivity(process);
   const info: ProcessInfo = {
@@ -50,7 +63,7 @@ export function describeProcess(
     sessionId: process.sessionId,
     projectId: process.projectId,
     projectPath: process.projectPath,
-    projectName: details.projectName,
+    projectName: details.projectDisplayName(listedProjectPath(process)),
     sessionTitle: null, // Will be populated by Supervisor with session data
     state: activity,
     startedAt: process.startedAt.toISOString(),

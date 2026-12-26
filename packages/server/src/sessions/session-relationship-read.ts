@@ -24,6 +24,10 @@ import {
   RelationshipPageError,
   SessionRelationshipPages,
 } from "./session-relationship-pages.js";
+import {
+  filedProjectId,
+  type WorktreeFiling,
+} from "../metadata/session-working-project.js";
 
 const relationshipPageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -59,7 +63,7 @@ export function createSessionRelationshipRead(deps: {
   identities: Pick<SessionIdentityStore, "resolveYa" | "lookupNative">;
   metadata: Pick<SessionMetadataService, "getMetadata"> & {
     creations?: Pick<SessionMetadataService["creations"], "statusForSession">;
-  };
+  } & WorktreeFiling;
   isDeleted?: (sessionId: string) => boolean;
   peers?: RelationshipPeerLookup;
   signal?: AbortSignal;
@@ -99,9 +103,11 @@ export function createSessionRelationshipRead(deps: {
       kind: "session",
       serverId: deps.serverId,
       sessionId: identity.sessionId,
-      projectId:
-        deps.metadata.getMetadata(identity.sessionId)?.workingProjectId ??
+      projectId: filedProjectId(
+        deps.metadata,
+        deps.metadata.getMetadata(identity.sessionId),
         identity.projectId,
+      ),
       provider: identity.provider,
     };
   };

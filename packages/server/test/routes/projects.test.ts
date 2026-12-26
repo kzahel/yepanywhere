@@ -508,6 +508,44 @@ describe("Projects Routes", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "adds the folder whose name ends in a backslash, not the one without it",
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), "ya-slash-")));
+      try {
+        const plain = join(root, "feature");
+        const slashed = `${plain}\\`;
+        await mkdir(plain);
+        await mkdir(slashed);
+        const metadata = new ProjectMetadataService({ dataDir: root });
+        await metadata.initialize();
+        const routes = createProjectsRoutes({
+          scanner: new ProjectScanner({
+            projectsDir: join(root, "claude-projects"),
+            projectMetadataService: metadata,
+            enableCodex: false,
+          }),
+          readerFactory: vi.fn(),
+          projectMetadataService: metadata,
+        });
+        for (const [typed, folder] of [
+          [slashed, slashed],
+          [`${plain}/`, plain],
+        ]) {
+          const added = await routes.request("/", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ path: typed }),
+          });
+          expect(added.status).toBe(200);
+          expect((await added.json()).project.path).toBe(folder);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("adds a project under a chosen name and code, then announces the change", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "ya-named-route-"));
     // The temp root is itself a link on macOS; a project is its real folder.

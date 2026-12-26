@@ -8,6 +8,7 @@ import type { Principal } from "../auth/principal.js";
 import { deliveredUserTurns } from "../metadata/non-human-user-turn.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { Message } from "../supervisor/types.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 type MessageIdentity = Pick<
   TranscriptMessage,
@@ -31,11 +32,12 @@ function describeSender(
   service: SessionMetadataService,
 ): DeliveredBySession {
   const metadata = service.getMetadata(sessionId);
-  const projectId =
+  const savedProjectId =
     metadata?.workingProjectId ??
     (isYaSessionId(sessionId)
       ? service.identities?.resolveYa(sessionId)?.projectId
       : undefined);
+  const projectId = savedProjectId && listedProjectId(service, savedProjectId);
   const title =
     metadata?.customTitle ||
     metadata?.initialPrompt

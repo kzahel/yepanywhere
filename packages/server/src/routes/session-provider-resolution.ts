@@ -30,7 +30,8 @@ export interface SessionProviderResolutionDeps {
   sessionMetadataService?: Pick<
     SessionMetadataService,
     "identities" | "getProvider"
-  >;
+  > &
+    Partial<Pick<SessionMetadataService, "worktreeLinks">>;
   readerFactory: SessionReaderFactory;
   sessionIndexService?: ISessionIndexService;
   codexScanner?: Pick<CodexSessionScanner, "getSessionProjectPath">;
@@ -75,6 +76,9 @@ export function providerResolutionDeps(
     identities: deps.sessionMetadataService?.identities,
     getRecordedProvider: (sessionId) =>
       deps.sessionMetadataService?.getProvider?.(sessionId),
+    foldersBeside: (projectId) =>
+      deps.sessionMetadataService?.worktreeLinks?.foldersBeside(projectId) ??
+      [],
     readerFactory: deps.readerFactory,
     sessionIndexService: deps.sessionIndexService,
     codexScanner: deps.codexScanner,

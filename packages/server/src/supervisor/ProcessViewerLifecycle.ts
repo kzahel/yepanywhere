@@ -21,7 +21,7 @@ type RuntimeViewerPresenceWaiter = {
 
 export interface ProcessViewerLifecycleOptions {
   processId: string;
-  projectId: UrlProjectId;
+  getProjectId: () => UrlProjectId;
   getSessionId: () => string;
   startedAt: Date;
   initialState: ProcessState;
@@ -194,7 +194,7 @@ export class ProcessViewerLifecycle {
           event: "runtime_viewer_presence_detach_unconfirmed",
           sessionId: this.options.getSessionId(),
           processId: this.options.processId,
-          projectId: this.options.projectId,
+          projectId: this.options.getProjectId(),
           error: error instanceof Error ? error.message : String(error),
         },
         "Proceeding with provider detach without confirmed viewer state",
@@ -246,7 +246,7 @@ export class ProcessViewerLifecycle {
             event: "idle_cleanup_deferred",
             sessionId: this.options.getSessionId(),
             processId: this.options.processId,
-            projectId: this.options.projectId,
+            projectId: this.options.getProjectId(),
             idleTimeoutMs: this.idleTimeoutMs,
             viewerCount: this.viewerPresence.getViewerCount(),
             liveDeltaSubscriberCount:
@@ -401,7 +401,7 @@ export class ProcessViewerLifecycle {
               event: "runtime_viewer_presence_update_failed",
               sessionId: this.options.getSessionId(),
               processId: this.options.processId,
-              projectId: this.options.projectId,
+              projectId: this.options.getProjectId(),
               hasViewers: desired,
               error: error instanceof Error ? error.message : String(error),
             },

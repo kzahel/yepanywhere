@@ -145,6 +145,8 @@ export interface ProcessConstructorOptions
   shouldRetainIdleProcess?: (sessionId: string) => boolean;
   /** Names the project in `getInfo()`; defaults to the path's name. */
   projectDisplayName?: ProjectDisplayNameResolver;
+  /** Files a worktree's sessions under the project that owns it. */
+  listedProjectId?: (projectId: UrlProjectId) => UrlProjectId;
   /** Terminal provider incident retained by Supervisor across process reaping. */
   initialProviderRuntimeStatus?: ProviderRuntimeStatus;
   /** No-viewer period retained by a reload-safe runtime owner. */
@@ -194,7 +196,9 @@ export class Process {
   readonly id: string;
   private readonly _sessionId: string;
   readonly projectPath: string;
-  readonly projectId: UrlProjectId;
+  /** The project named at launch: where a restart runs, whatever lists it. */
+  readonly launchProjectId: UrlProjectId;
+  private readonly listedProjectId: ProcessConstructorOptions["listedProjectId"];
   private readonly projectDisplayName: ProjectDisplayNameResolver;
   readonly startedAt: Date;
   readonly provider: ProviderName;
@@ -280,7 +284,8 @@ export class Process {
       throw new Error("Managed process identity differs from its YA session");
     }
     this.projectPath = options.projectPath;
-    this.projectId = options.projectId;
+    this.launchProjectId = options.projectId;
+    this.listedProjectId = options.listedProjectId;
     this.projectDisplayName = options.projectDisplayName ?? getProjectName;
     this.startedAt = new Date();
     this.lifecycle = new ProcessLifecycleState(
@@ -363,7 +368,7 @@ export class Process {
 
     const viewerLifecycleOptions: ProcessViewerLifecycleOptions = {
       processId: this.id,
-      projectId: this.projectId,
+      getProjectId: () => this.projectId,
       getSessionId: () => this._sessionId,
       startedAt: this.startedAt,
       initialState: this.lifecycle.state,
@@ -512,7 +517,7 @@ export class Process {
       options.toolResultMediaStore?.createMaterializer(
         {
           provider: this.provider,
-          projectId: this.projectId,
+          projectId: this.launchProjectId,
           projectPath: this.projectPath,
           getSessionId: () => this._sessionId,
         },
@@ -555,6 +560,11 @@ export class Process {
       },
       options,
     );
+  }
+
+  /** The project this session is listed under; it may run in another folder. */
+  get projectId(): UrlProjectId {
+    return this.listedProjectId?.(this.launchProjectId) ?? this.launchProjectId;
   }
 
   get sessionId(): string {
@@ -1197,7 +1207,7 @@ export class Process {
   getInfo(): ProcessInfo {
     return describeProcess(this, {
       steering: this.stream.steering,
-      projectName: this.projectDisplayName(this.projectPath),
+      projectDisplayName: this.projectDisplayName,
     });
   }
 

@@ -1155,6 +1155,142 @@ describe("ProjectQueueScheduler", () => {
     await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
+  describe("a worktree filed under the project", () => {
+    const worktreeId = toUrlProjectId("/tmp/project-queue-worktree");
+    const queue = (id: UrlProjectId, sessionId: string) =>
+      service.createItem({
+        creationProvenance: { surface: "api" },
+        projectId: id,
+        projectPath: PROJECT_PATH,
+        request: {
+          target: { type: "existing-session", sessionId },
+          message: { text: "wait for the worktree" },
+        },
+      });
+    const resumed = () => supervisor.resumeCalls.map((call) => call.sessionId);
+
+    /** Retries too rarely to help, so only a wakeup promotes what waits. */
+    async function schedule(
+      options: Partial<
+        ConstructorParameters<typeof ProjectQueueScheduler>[0]
+      > = {},
+    ) {
+      await scheduler.dispose();
+      scheduler = new ProjectQueueScheduler({
+        creations: admittedCreations,
+        projectQueueService: service,
+        supervisor,
+        eventBus,
+        idleGraceMs: 1,
+        blockedRetryMs: 60_000,
+        listedProjectId: (id) => (id === worktreeId ? projectId : id),
+        ...options,
+      });
+    }
+
+    it("waits for a session a user is starting in the worktree", async () => {
+      await schedule();
+      // The project's queue, and one filled before the worktree was filed.
+      const release = scheduler.reserveUserSessionStart(worktreeId, "starting");
+      await queue(projectId, "in-project");
+      await queue(worktreeId, "in-worktree");
+      await wait(25);
+      expect(resumed()).toEqual([]);
+      for (const id of [projectId, worktreeId])
+        await expect(scheduler.getProjectIdleStatus(id)).resolves.toEqual({
+          idle: false,
+          blockers: ["starting:user-starting"],
+        });
+      release();
+      await waitFor(() => expect(resumed()).toHaveLength(2));
+    });
+
+    it("promotes from one queue at a time", async () => {
+      await schedule();
+      let started!: () => void;
+      supervisor.resumeBlocker = new Promise((resolve) => {
+        started = resolve;
+      });
+      await queue(projectId, "in-project");
+      await queue(worktreeId, "in-worktree");
+      await waitFor(() => expect(resumed()).toHaveLength(1));
+      await wait(25);
+      expect(resumed()).toHaveLength(1);
+      await expect(
+        scheduler.getProjectWorkStatusYieldingToQueue(projectId),
+      ).resolves.toMatchObject({ idle: false });
+      started();
+      await waitFor(() => expect(resumed()).toHaveLength(2));
+    });
+
+    it.each(["queue-request-added", "session-status-changed"] as const)(
+      "promotes on %s from the worktree once its own work is done",
+      async (type) => {
+        await schedule();
+        // Listed under the project; its events still name the worktree.
+        supervisor.queueInfo = [{ projectId }];
+        await queue(projectId, "in-project");
+        await wait(25);
+        expect(resumed()).toEqual([]);
+
+        supervisor.queueInfo = [];
+        const timestamp = new Date().toISOString();
+        eventBus.emit(
+          type === "queue-request-added"
+            ? {
+                type,
+                queueId: "q",
+                sessionId: "s",
+                projectId: worktreeId,
+                position: 1,
+                timestamp,
+              }
+            : {
+                type,
+                sessionId: "s",
+                projectId: worktreeId,
+                ownership: { owner: "none" },
+                timestamp,
+              },
+        );
+        await waitFor(() => expect(resumed()).toEqual(["in-project"]));
+      },
+    );
+
+    it("waits for messages of a worktree session saved over a restart", async () => {
+      const sessionQueuePersistenceService = new SessionQueuePersistenceService(
+        { dataDir: testDir, eventBus },
+      );
+      await sessionQueuePersistenceService.initialize();
+      const at = "2026-06-30T00:00:00.000Z";
+      await sessionQueuePersistenceService.replaceAll([
+        {
+          id: "patient",
+          sessionId: "session-1",
+          projectId: worktreeId,
+          projectPath: "/tmp/project-queue-worktree",
+          provider: "claude",
+          kind: "patient",
+          message: { text: "older work" },
+          createdAt: at,
+          updatedAt: at,
+          queuedAt: at,
+          status: "paused-after-restart",
+        },
+      ]);
+      await schedule({ sessionQueuePersistenceService });
+      await queue(projectId, "in-project");
+      await expect(scheduler.getProjectIdleStatus(projectId)).resolves.toEqual({
+        idle: false,
+        blockers: ["recovered-session-queue:1"],
+      });
+      await wait(25);
+      expect(resumed()).toEqual([]);
+      await sessionQueuePersistenceService.deleteItem("patient");
+      await waitFor(() => expect(resumed()).toEqual(["in-project"]));
+    });
+  });
+
   it("blocks the relocated working project instead of the launch project", async () => {
     await scheduler.dispose();
     const destinationProjectId = toUrlProjectId("/tmp/relocated-project");

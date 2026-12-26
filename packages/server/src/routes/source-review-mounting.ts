@@ -15,6 +15,8 @@ import type { EventBus } from "../watcher/index.js";
 import { createReviewCommentsRoutes } from "./review-comments.js";
 import { createReviewInboxRoutes } from "./review-inbox.js";
 import { createReviewSubmissionsRoutes } from "./review-submissions.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
+import type { UrlProjectId } from "@yep-anywhere/shared";
 
 /** The AppOptions services source review reads. */
 interface SourceReviewMountOptions {
@@ -54,7 +56,9 @@ export function mountSourceReviewRoutes(
     captureWriter: reviewCaptureService,
     storagePolicy: projectStoragePolicy,
     listProjectPaths: async () =>
-      (await scanner.listProjects()).map((project) => project.path),
+      (await scanner.listProjects({ worktrees: "separate" })).map(
+        (project) => project.path,
+      ),
   });
   projectStoragePolicy.registerTransitionParticipant(reviewCommentService);
   const sourceReviewSubmissionsEnabled = () =>
@@ -146,6 +150,8 @@ export function mountSourceReviewRoutes(
       scanner,
       inbox: reviewCommentService.inbox,
       isEnabled: sourceReviewSubmissionsEnabled,
+      listedProjectId: (id) =>
+        listedProjectId(options.sessionMetadataService, id as UrlProjectId),
     }),
   );
 }

@@ -23,6 +23,7 @@ import { projectAppPublicAllowed } from "../../src/projects/projectAppPolicy.js"
 import {
   PRINCIPAL_VARIABLE,
   type Principal,
+  SUPERUSER,
 } from "../../src/auth/principal.js";
 import { SessionAccessResolver } from "../../src/auth/sessionAccess.js";
 import { ProjectAppAutoStart } from "../../src/projects/ProjectAppAutoStart.js";
@@ -49,6 +50,7 @@ let app: Hono<PrincipalEnv>;
 let grants: LimitedUserGrants;
 let principal: Principal;
 let delivery: ProjectAppDelivery;
+let worktrees: string[];
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "ya-project-app-route-")));
   projectPath = join(root, "project");
@@ -78,6 +80,7 @@ beforeEach(async () => {
     enableCodex: false,
     projectMetadataService: metadata,
   });
+  worktrees = [];
   store = new ProjectAppStore(dataDir);
   services = new ProjectServiceManager(dataDir);
   artifacts = new ArtifactServer(
@@ -134,6 +137,7 @@ beforeEach(async () => {
         allowedPaths: () => [root],
         includeProjects: () => true,
       }),
+      worktreesOf: () => worktrees,
       openService: async () => {
         throw new Error("A static app must not open a process service");
       },
@@ -786,6 +790,28 @@ it("records publication order and renews an older viewed association after a new
   expect(
     await (await artifacts.app.request((await renewed.json()).url)).text(),
   ).toBe("<h1>second</h1>");
+});
+
+it("reopens an artifact made in a worktree of the project, for readers of that worktree", async () => {
+  const worktree = join(root, "project-fix");
+  await mkdir(worktree);
+  await writeFile(join(worktree, "report.html"), "<h1>report</h1>");
+  await store.associate(projectId, join(worktree, "report.html"));
+  const open = () => post("open", { target: "artifact", audience: "local" });
+  // Some other folder, as far as the project is concerned.
+  expect((await open()).status).toBe(403);
+  worktrees = [worktree];
+  // Access to the project is not access to the worktree's files.
+  expect((await open()).status).toBe(403);
+  grants.viewProjects.push(toUrlProjectId(worktree));
+  expect((await open()).status).toBe(200);
+  grants.viewProjects.pop();
+  principal = SUPERUSER;
+  const reopened = await open();
+  expect(reopened.status).toBe(200);
+  expect(
+    await (await artifacts.app.request((await reopened.json()).url)).text(),
+  ).toBe("<h1>report</h1>");
 });
 
 it("rejects arbitrary paths and symlink escapes even if host-wide artifact policy would allow them", async () => {

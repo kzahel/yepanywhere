@@ -1,4 +1,4 @@
-import { isUrlProjectId } from "@yep-anywhere/shared";
+import { isUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/index.js";
 import {
   type ProjectDisplayNameResolver,
@@ -14,6 +14,10 @@ import { applyRecapOverlayToSummary } from "./recap-overlays.js";
 import type { createSessionReaders } from "./session-readers.js";
 import type { SummaryParserWorkerMode } from "./summary-parser-worker-protocol.js";
 import type { GetSessionSummaryOptions, SessionListSummary } from "./types.js";
+import {
+  filedProjectId,
+  sessionWorktreePath,
+} from "../metadata/session-working-project.js";
 
 type SessionReaders = ReturnType<typeof createSessionReaders>;
 
@@ -73,6 +77,18 @@ export function createSessionSummaryReads(
     projectDisplayName,
   }: SessionSummaryReadDeps,
 ): SessionSummaryReads {
+  /** What a summary read from the transcript's own folder is listed as. */
+  const listing = (sessionId: string, nativeProjectId: UrlProjectId) => {
+    const metadata = options.sessionMetadataService;
+    const saved = metadata?.getMetadata(sessionId);
+    const projectId = filedProjectId(metadata, saved, nativeProjectId);
+    const worktreePath = sessionWorktreePath(metadata, saved, nativeProjectId);
+    return {
+      projectId,
+      projectName: projectDisplayName(decodeProjectId(projectId)),
+      ...(worktreePath && { worktreePath }),
+    };
+  };
   const getSessionSummary = async (
     sessionId: string,
     projectId: string,
@@ -107,15 +123,8 @@ export function createSessionSummaryReads(
     );
     const summary = resolved?.summary ?? null;
     if (!summary) return null;
-    const publicProjectId =
-      options.sessionMetadataService?.getMetadata(sessionId)
-        ?.workingProjectId ?? summary.projectId;
     return applyRecapOverlayToSummary(
-      {
-        ...summary,
-        projectId: publicProjectId,
-        projectName: projectDisplayName(decodeProjectId(publicProjectId)),
-      },
+      { ...summary, ...listing(sessionId, summary.projectId) },
       options.sessionMetadataService?.getRecapMessages(sessionId) ?? [],
     );
   };
@@ -150,13 +159,9 @@ export function createSessionSummaryReads(
       options.sessionMetadataService?.getProvider(sessionId),
     );
     if (!resolved) return null;
-    const publicProjectId =
-      options.sessionMetadataService?.getMetadata(sessionId)
-        ?.workingProjectId ?? resolved.summary.projectId;
     return {
       ...resolved.summary,
-      projectId: publicProjectId,
-      projectName: projectDisplayName(decodeProjectId(publicProjectId)),
+      ...listing(sessionId, resolved.summary.projectId),
     };
   };
   return { getSessionSummary, getSessionListSummary };

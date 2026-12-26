@@ -67,6 +67,7 @@ import {
   resolveSessionReader,
 } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
+import { sessionWorktreePath } from "../metadata/session-working-project.js";
 
 type ResolvedSessionRouting = Extract<
   Awaited<ReturnType<SessionDetailRouting["resolveSessionProjectRouting"]>>,
@@ -591,6 +592,11 @@ export function registerSessionDetailSubresourceRoutes(
         recapAfterSeconds: metadata?.recapAfterSeconds,
         workingProjectId: metadata?.workingProjectId,
         transcriptProjectId: metadata?.transcriptProjectId,
+        worktreePath: sessionWorktreePath(
+          deps.sessionMetadataService,
+          metadata,
+          routing.transcriptProjectId,
+        ),
         transcriptDisplayObjects: metadata?.transcriptDisplayObjects,
         lastSeenAt,
         hasUnread,

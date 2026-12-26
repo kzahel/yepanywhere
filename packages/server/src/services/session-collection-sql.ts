@@ -52,6 +52,8 @@ export interface CollectionSource {
   project_path: string | null;
   ordinal: number;
   unstable: number;
+  /** The folder's own project; `project_id` is the one it is listed under. */
+  folder_project_id: string | null;
 }
 let nextOwner = 0;
 
@@ -82,7 +84,7 @@ export class SessionCollectionSql {
         total INTEGER NOT NULL, archived INTEGER NOT NULL, starred INTEGER NOT NULL,
         unread INTEGER NOT NULL, PRIMARY KEY(project_id,provider,executor));
       CREATE TEMP TABLE ${p}_sources (key TEXT PRIMARY KEY,public_id TEXT,
-        project_id TEXT,project_path TEXT,ordinal INTEGER NOT NULL,unstable INTEGER NOT NULL,card_provider TEXT,recent_title_json TEXT);
+        project_id TEXT,project_path TEXT,ordinal INTEGER NOT NULL,unstable INTEGER NOT NULL,card_provider TEXT,recent_title_json TEXT,folder_project_id TEXT);
       CREATE INDEX ${p}_source_id ON ${p}_sources(public_id,ordinal);
       CREATE INDEX ${p}_source_project ON ${p}_sources(project_id,ordinal DESC);
       CREATE INDEX ${p}_unstable ON ${p}_sources(unstable);
@@ -163,18 +165,24 @@ export class SessionCollectionSql {
   }
   sourcesFor(id: string) {
     return this.prepare(
-      `SELECT key,project_id,project_path,card_provider,ordinal FROM ${this.prefix}_sources WHERE public_id=? ORDER BY ordinal`,
+      `SELECT key,project_id,project_path,card_provider,ordinal,folder_project_id FROM ${this.prefix}_sources WHERE public_id=? ORDER BY ordinal`,
     ).all<
       Pick<
         CollectionSource,
-        "key" | "project_id" | "project_path" | "card_provider" | "ordinal"
+        | "key"
+        | "project_id"
+        | "project_path"
+        | "card_provider"
+        | "ordinal"
+        | "folder_project_id"
       >
     >(id);
   }
+  /** Leaves out an id that names transcripts of more than one folder. */
   recentSources(ids: readonly string[]) {
     if (!ids.length) return [];
     return this.prepare(
-      `SELECT public_id,project_id,project_path,card_provider,recent_title_json FROM ${this.prefix}_sources WHERE public_id IN (SELECT value FROM json_each(?))`,
+      `SELECT public_id,project_id,project_path,card_provider,recent_title_json FROM ${this.prefix}_sources AS source WHERE public_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM ${this.prefix}_sources AS other WHERE other.public_id=source.public_id AND other.folder_project_id IS NOT source.folder_project_id)`,
     )
       .all<{
         public_id: string;
@@ -222,7 +230,7 @@ export class SessionCollectionSql {
   }
   putSource(row: CollectionSource) {
     this.prepare(
-      `INSERT INTO ${this.prefix}_sources VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,project_id=excluded.project_id,project_path=excluded.project_path,unstable=excluded.unstable,card_provider=excluded.card_provider,recent_title_json=excluded.recent_title_json`,
+      `INSERT INTO ${this.prefix}_sources VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET public_id=excluded.public_id,project_id=excluded.project_id,project_path=excluded.project_path,unstable=excluded.unstable,card_provider=excluded.card_provider,recent_title_json=excluded.recent_title_json,folder_project_id=excluded.folder_project_id`,
     ).run(
       row.key,
       row.public_id,
@@ -232,6 +240,7 @@ export class SessionCollectionSql {
       row.unstable,
       row.card_provider,
       row.recent_title_json,
+      row.folder_project_id,
     );
   }
   refreshProject(id: string) {
@@ -267,11 +276,19 @@ export class SessionCollectionSql {
       .all<{ id: string }>()
       .map((r) => r.id);
   }
+  sourceKeysOf(projectId: string) {
+    return this.prepare(
+      `SELECT key FROM ${this.prefix}_sources WHERE project_id=?`,
+    )
+      .all<{ key: string }>(projectId)
+      .map(({ key }) => key);
+  }
+  /** Includes a deleted creation, which only the card facts still name. */
   idsForProject(id: string) {
     return this.prepare(
-      `SELECT id FROM ${this.prefix}_rows WHERE project_id=? UNION SELECT public_id AS id FROM ${this.prefix}_sources WHERE project_id=? AND public_id IS NOT NULL`,
+      `SELECT id FROM ${this.prefix}_rows WHERE project_id=? UNION SELECT public_id AS id FROM ${this.prefix}_sources WHERE project_id=? AND public_id IS NOT NULL UNION SELECT session_id AS id FROM ${this.prefix}_cards WHERE project_id=?`,
     )
-      .all<{ id: string }>(id, id)
+      .all<{ id: string }>(id, id, id)
       .map((r) => r.id);
   }
   get(id: string) {

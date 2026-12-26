@@ -24,6 +24,7 @@ import {
   providerResolutionDeps,
   type SessionProviderResolutionDeps,
 } from "./session-provider-resolution.js";
+import { findSessionWorkProjectId } from "./session-folder-lookup.js";
 
 /** What the retitle route reads from the sessions route deps. */
 export interface SessionRetitleRouteDeps extends SessionProviderResolutionDeps {
@@ -55,7 +56,7 @@ export function registerSessionRetitleRoute(
   // never updates the source session title; the client must explicitly accept
   // the returned proposal through the ordinary metadata update route.
   routes.post("/projects/:projectId/sessions/:sessionId/retitle", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
     if (isRoutedSession(sessionId)) {
       return c.json(
@@ -64,9 +65,14 @@ export function registerSessionRetitleRoute(
       );
     }
 
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
+    const projectId = await findSessionWorkProjectId(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found or path does not exist" }, 404);

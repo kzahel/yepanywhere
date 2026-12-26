@@ -848,6 +848,224 @@ it("returns the visit title from its reported generation across an overlapping p
   );
 });
 
+/** Files `p1` under `p0`, or stops it, as a sweep of the disk would. */
+async function filing(f: Awaited<ReturnType<typeof fixture>>) {
+  const folder = join(f.directory, "p1");
+  const owner = join(f.directory, "p0");
+  const links = f.metadata.worktreeLinks;
+  const saved = f.metadata.creations.admit({
+    requestId: "deleted-in-worktree",
+    context: {
+      owner: { kind: "superuser" },
+      source: { kind: "request", provenance: { surface: "desktop" } },
+    },
+    request: {
+      provider: "claude",
+      projectId: toUrlProjectId(folder),
+      projectPath: folder,
+      message: "never mind",
+      settings: {
+        permissionMode: "default",
+        requestedModel: "default",
+        thinking: null,
+        effort: null,
+        serviceTier: null,
+      },
+    },
+  });
+  f.metadata.creations.delete(saved.attempt);
+  const deps = { ...f.deps } as Parameters<typeof readProjectCardGroups>[1];
+  return {
+    link: () => links.record(folder, owner, () => true),
+    unlink: () => links.record(folder, owner, () => false),
+    ids: { folder: toUrlProjectId(folder), owner: toUrlProjectId(owner) },
+    /** What the lists and the project cards say. */
+    read: async () => {
+      const page = await f.get("?summaryMode=retained&limit=50");
+      return {
+        sessions: page.sessions.map(
+          (row: { id: string; projectId: string; worktreePath?: string }) => [
+            row.id,
+            row.projectId,
+            row.worktreePath,
+          ],
+        ),
+        cards: Object.fromEntries(
+          await readProjectCardGroups(f.collections, deps),
+        ),
+      };
+    },
+    /** The same, from an index that was given no checkpoint. */
+    rebuilt: async () => {
+      retainedSessionQuery(f.collections, f.deps).dispose();
+      openTestDiscoveryDatabase(f.directory).exec(
+        "UPDATE collection_checkpoint SET valid=0",
+      );
+    },
+  };
+}
+
+it("refiles a folder's sessions and cards at once when it becomes a worktree, and when it stops", async () => {
+  const f = await fixture(12);
+  const worktree = await filing(f);
+  const { folder, owner } = worktree.ids;
+  const apart = await worktree.read();
+  expect(Object.keys(apart.cards)).toContain(folder);
+
+  await worktree.link();
+  const together = await worktree.read();
+  expect(together.sessions).toHaveLength(apart.sessions.length);
+  expect(together.sessions).toEqual(
+    apart.sessions.map(([id, project]: [string, string]) =>
+      project === folder
+        ? [id, owner, join(f.directory, "p1")]
+        : [id, project, undefined],
+    ),
+  );
+  // A creation deleted in the worktree is known only to the cards.
+  expect(Object.keys(together.cards)).not.toContain(folder);
+  expect(
+    await f.get(`?summaryMode=retained&limit=50&project=${owner}`),
+  ).toMatchObject({ sessions: { length: 6 } });
+
+  await worktree.rebuilt();
+  expect(await worktree.read()).toEqual(together);
+
+  await worktree.unlink();
+  expect(await worktree.read()).toEqual(apart);
+  await worktree.rebuilt();
+  expect(await worktree.read()).toEqual(apart);
+});
+
+it("withholds an id that a project and its worktree each have a transcript for", async () => {
+  const f = await fixture(8);
+  const { ids, link } = await filing(f);
+  await link();
+  // Transcripts whose store is not named never get a saved identity.
+  const copy = (projectId: string, name: string) =>
+    ({
+      catalogFamily: "claude",
+      storeKey: `unscoped-${name}`,
+      sessionId: "in-both",
+      projectId,
+      projectPath: join(f.directory, name),
+      projectIdentityKey: join(f.directory, name),
+      provider: "claude",
+      updatedAt: "2026-11-10T11:59:00.000Z",
+      title: `In ${name}`,
+      fidelity: "head",
+      sourceVersion: "v1",
+      location: { kind: "provider", recordId: `in-both-${name}` },
+    }) as SessionCatalogRow;
+  const inOwner = copy(ids.owner, "p0");
+  const inWorktree = copy(ids.folder, "p1");
+  const shown = async () => ({
+    list: (await f.get("?summaryMode=retained&limit=50")).sessions.filter(
+      (row: { id: string }) => row.id === "in-both",
+    ),
+    inbox: JSON.stringify(await f.getInbox()).includes("in-both"),
+    visits: (
+      await retainedSessionQuery(f.collections, f.deps).recentVisits([
+        "in-both",
+      ])
+    ).sources.length,
+  });
+  const counted = async () =>
+    (
+      await readProjectCardGroups(
+        f.collections,
+        f.deps as Parameters<typeof readProjectCardGroups>[1],
+      )
+    ).size;
+  const without = await counted();
+
+  await f.change((rows) => [...rows, inOwner, inWorktree]);
+  expect(await shown()).toEqual({ list: [], inbox: false, visits: 0 });
+  expect(await counted()).toEqual(without);
+
+  // Once one is gone, the other is the session.
+  await f.change((rows) => rows.filter((row) => row !== inOwner));
+  expect(await shown()).toMatchObject({
+    list: [
+      {
+        projectId: ids.owner,
+        worktreePath: join(f.directory, "p1"),
+        title: "In p1",
+      },
+    ],
+    visits: 1,
+  });
+});
+
+it("rebuilds from a checkpoint of the format before worktrees had folders", async () => {
+  const f = await fixture(12);
+  const worktree = await filing(f);
+  await worktree.link();
+  await f.get();
+  const expected = await worktree.read();
+  const { RetainedSessionQuery } = await import(
+    "../../src/services/retained-session-query.js"
+  );
+  const restore = async () => {
+    retainedSessionQuery(f.collections, f.deps).dispose();
+    const metadata = vi.spyOn(f.metadata, "getMetadataBatch");
+    const query = new RetainedSessionQuery(f.collections, f.deps);
+    try {
+      const page = await query.page({ limit: 50 });
+      return {
+        rebuilt: metadata.mock.calls.length > 0,
+        sessions: page.sessions.map((row) => [
+          row.id,
+          row.projectId,
+          row.worktreePath,
+        ]),
+      };
+    } finally {
+      metadata.mockRestore();
+      query.dispose();
+    }
+  };
+  const database = openTestDiscoveryDatabase(f.directory);
+  // As an older server left it: nothing says which rows are a worktree's.
+  database.exec(
+    "UPDATE collection_checkpoint SET snapshot=json_remove(json_set(snapshot,'$.format',7),'$.worktrees'); UPDATE collection_cache_sources SET folder_project_id=NULL",
+  );
+  expect(await restore()).toEqual({
+    rebuilt: true,
+    sessions: expected.sessions,
+  });
+  // The replacement is reusable, and knows the links it was built with.
+  expect(await restore()).toEqual({
+    rebuilt: false,
+    sessions: expected.sessions,
+  });
+  await worktree.unlink();
+  expect(
+    (await restore()).sessions.every(([, , path]) => path === undefined),
+  ).toBe(true);
+});
+
+it("does not checkpoint an index whose worktree links changed while it was built", async () => {
+  const f = await fixture(12);
+  const worktree = await filing(f);
+  const batch = f.metadata.getMetadataBatch.bind(f.metadata);
+  let linked: Promise<unknown> | undefined;
+  vi.spyOn(f.metadata, "getMetadataBatch").mockImplementation((ids) => {
+    linked ??= worktree.link();
+    return batch(ids);
+  });
+  await f.get();
+  await linked;
+  const state = openTestDiscoveryDatabase(f.directory).cached(
+    "SELECT valid FROM collection_checkpoint WHERE id=1",
+  );
+  expect(state.get<{ valid: number }>()!.valid).toBe(0);
+  const { sessions } = await worktree.read();
+  expect(
+    sessions.filter(([, project]: string[]) => project === worktree.ids.folder),
+  ).toEqual([]);
+});
+
 it("rejects a checkpoint after canonical changes and interrupted builds", async () => {
   const f = await fixture(20);
   await f.get();

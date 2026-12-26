@@ -19,7 +19,7 @@ export interface PersistedSessionSandbox {
 }
 
 interface ProcessSandboxState {
-  projectId: UrlProjectId;
+  launchProjectId: UrlProjectId;
   projectPath: string;
   provider: ProviderName;
   sandboxEnforcement?: {
@@ -39,7 +39,7 @@ export function persistedSandboxFromProcess(
     networkFirewall: process.sandboxEnforcement?.networkFirewall,
     stateKey: process.sandboxStateKey,
     projectPath: process.sandboxProjectPath ?? process.projectPath,
-    projectId: process.projectId,
+    projectId: process.launchProjectId,
     keepsSavedProject: true,
     provider,
   };

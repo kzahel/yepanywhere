@@ -65,7 +65,7 @@ describe("ExternalSessionTracker", () => {
     const supervisor = {
       getProcessForSession: vi.fn((sessionId: string) =>
         sessionId === "owned-active-session"
-          ? { projectId, state: { type: "in-turn" } }
+          ? { launchProjectId: projectId, state: { type: "in-turn" } }
           : undefined,
       ),
     } as unknown as Supervisor;
@@ -484,7 +484,7 @@ describe("ExternalSessionTracker", () => {
     const supervisor = {
       getProcessForSession: vi.fn((candidate: string) =>
         candidate === sessionId
-          ? { projectId, state: { type: "in-turn" } }
+          ? { launchProjectId: projectId, state: { type: "in-turn" } }
           : undefined,
       ),
     } as unknown as Supervisor;

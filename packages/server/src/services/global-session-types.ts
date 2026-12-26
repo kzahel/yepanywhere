@@ -32,6 +32,8 @@ export interface GlobalSessionItem {
   // Project context
   projectId: string;
   projectName: string;
+  /** The linked worktree the session runs in, when not the project folder. */
+  worktreePath?: string;
   // Enrichment (all in-memory, cheap)
   ownership: SessionOwnership;
   pendingInputType?: PendingInputType;

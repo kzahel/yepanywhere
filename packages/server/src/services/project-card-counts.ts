@@ -1,5 +1,6 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
 import type { SessionCreationProjection } from "../sessions/SessionCreationStore.js";
 import type {
   SqliteCachedStatement,
@@ -20,8 +21,11 @@ export function savedProjectCardGroups(
 ) {
   const result = new Map<string, ProjectCardGroup>();
   for (const row of metadata.creations.listProjections()) {
-    const project =
-      metadata.getMetadata(row.sessionId)?.workingProjectId ?? row.projectId;
+    const project = filedProjectId(
+      metadata,
+      metadata.getMetadata(row.sessionId),
+      row.projectId,
+    );
     if (projectId !== undefined && project !== projectId) continue;
     const group: ProjectCardGroup = result.get(project) ?? {
       provider: row.provider,

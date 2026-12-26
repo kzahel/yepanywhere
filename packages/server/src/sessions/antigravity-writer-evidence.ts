@@ -18,6 +18,7 @@ import {
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
 import { openPhysicalBrainTranscript } from "./antigravity-subagent-links.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
 
 const ID = ANTIGRAVITY_SESSION_ID.source.slice(1, -1);
 const DATABASE = new RegExp(`^(?:conversations/)?(${ID})\\.db(-wal)?$`, "i");
@@ -138,9 +139,11 @@ export async function resolveAntigravityObservedWrite(
   return {
     sessionId: identity.sessionId,
     provider: identity.provider,
-    projectId:
-      deps.sessionMetadataService?.getMetadata(identity.sessionId)
-        ?.workingProjectId ?? identity.projectId,
+    projectId: filedProjectId(
+      deps.sessionMetadataService,
+      deps.sessionMetadataService?.getMetadata(identity.sessionId),
+      identity.projectId,
+    ),
   };
 }
 

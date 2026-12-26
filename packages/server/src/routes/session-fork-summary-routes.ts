@@ -24,9 +24,13 @@ import type { EventBus } from "../watcher/index.js";
 import type { createRestartSourceSessionLoader } from "./session-restart-source.js";
 import { resolveForkAfterBoundary } from "./session-fork-boundary.js";
 import { ForkSummaryJob } from "./session-fork-summary-job.js";
+import type { SessionProviderResolutionDeps } from "./session-provider-resolution.js";
+import { findSessionWorkProjectId } from "./session-folder-lookup.js";
 
 /** What the fork-summary routes read from the sessions route deps. */
-export interface SessionForkSummaryRouteDeps extends CompactModelSettingsDeps {
+export interface SessionForkSummaryRouteDeps
+  extends CompactModelSettingsDeps,
+    SessionProviderResolutionDeps {
   signal?: AbortSignal;
   supervisor: Supervisor;
   scanner: ProjectScanner;
@@ -87,7 +91,7 @@ export function registerSessionForkSummaryRoutes(
   routes.post(
     "/projects/:projectId/sessions/:sessionId/fork-summary",
     async (c) => {
-      const projectId = c.req.param("projectId");
+      const requestedProjectId = c.req.param("projectId");
       const sessionId = c.req.param("sessionId");
       // Its summary step calls the provider directly, without the pin.
       if (isRoutedSession(sessionId)) {
@@ -97,9 +101,14 @@ export function registerSessionForkSummaryRoutes(
         );
       }
 
-      if (!isUrlProjectId(projectId)) {
+      if (!isUrlProjectId(requestedProjectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
+      const projectId = await findSessionWorkProjectId(
+        deps,
+        sessionId,
+        requestedProjectId,
+      );
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) {
         return c.json(

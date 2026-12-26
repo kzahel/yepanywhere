@@ -31,6 +31,11 @@ still required, expose it at the failed link or session instead of requiring a
 hard-to-find global readable-path setting. Raw/new-tab and in-app modal routes
 must agree.
 
+Since 2026-12-26 a session started by hand in a linked worktree is
+[listed under the main project](../topics/project-paths.md#a-worktrees-sessions-are-listed-under-its-project),
+so its relative file links also open the main checkout's files. Its
+`worktreePath` names the folder they were written against.
+
 Do not fix this by stripping the path to a matching relative suffix; that can
 display stale or different content. Reuse the source-coordinate direction in
 [`remote-session-project-views-use-local-files.md`](remote-session-project-views-use-local-files.md)

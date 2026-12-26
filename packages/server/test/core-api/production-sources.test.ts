@@ -18,6 +18,7 @@ import {
 } from "../../src/auth/principal.js";
 import {
   closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
@@ -234,6 +235,85 @@ async function rejectsCrossProjectCollisions(indexed: boolean) {
   );
 }
 
+async function rejectsCollisionsBetweenWorktrees(indexed: boolean) {
+  const dir = await mkdtemp(join(tmpdir(), "ya-v0-worktrees-"));
+  try {
+    const metadata = createTestSessionMetadataService(dir);
+    await metadata.initialize();
+    const main = toUrlProjectId("/work/main");
+    for (const folder of ["/work/one", "/work/two"])
+      await metadata.worktreeLinks.record(folder, "/work/main", () => true);
+    const row = (sessionId: string, folder: string): SessionCatalogRow => ({
+      sessionId,
+      projectId: toUrlProjectId(folder),
+      projectPath: folder,
+      projectIdentityKey: folder,
+      title: `from ${folder}`,
+      updatedAt: "2026-10-30T00:00:00Z",
+      catalogFamily: "claude",
+      storeKey: folder,
+      sourceVersion: "fixture",
+      fidelity: "head",
+      location: { kind: "file", path: `/unused${folder}/${sessionId}` },
+    });
+    const rows = [
+      row("same-id", "/work/one"),
+      row("same-id", "/work/two"),
+      row("only-one", "/work/one"),
+      row("only-main", "/work/main"),
+    ];
+    const sources = productionApiSources({
+      scanner: {
+        readRetainedProjects: async () => ({
+          projects: [],
+          complete: true,
+          refreshing: false,
+        }),
+      },
+      sessions: fixtureCatalog(() => rows, indexed).sessions,
+      metadata,
+      sessionState: () => "not-running",
+      ownedSessions: () => [
+        {
+          id: "same-id",
+          projectId: main,
+          provider: "claude",
+          title: "must stay hidden",
+          updatedAt: "",
+          state: "in-turn",
+        },
+      ],
+      providers: () => [],
+      hiddenProjects: async () => new Set(),
+    });
+    const app = new Hono<{ Variables: { yaPrincipal: Principal } }>();
+    app.use("*", async (c, next) => {
+      c.set(PRINCIPAL_VARIABLE, SUPERUSER);
+      await next();
+    });
+    app.route("/v0", createV0Routes(new CoreApi("A", sources)));
+    const listed = await (await app.request("/v0/servers/A/sessions")).json();
+    // Both are listed under one project, which does not make them one session.
+    expect(
+      Object.fromEntries(
+        listed.items.map((item: { id: string; projectId: string }) => [
+          item.id,
+          item.projectId,
+        ]),
+      ),
+    ).toEqual({ "only-one": main, "only-main": main });
+    expect((await app.request("/v0/servers/A/sessions/same-id")).status).toBe(
+      404,
+    );
+    expect((await app.request("/v0/servers/A/sessions/only-one")).status).toBe(
+      200,
+    );
+  } finally {
+    closeTestDiscoveryDatabases();
+    await rm(dir, { recursive: true });
+  }
+}
+
 async function keepsYaIdOnceOnlyNativeTranscriptRemains(indexed: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "ya-v0-identity-"));
   try {
@@ -413,6 +493,8 @@ describe.each([
     hidesSharedNativeStoreLocations(indexed));
   it("rejects native cross-project collisions before session-wide metadata can hide them", () =>
     rejectsCrossProjectCollisions(indexed));
+  it("rejects collisions between two worktrees of one project", () =>
+    rejectsCollisionsBetweenWorktrees(indexed));
   it("keeps a session under the YA id its creator holds once only its native transcript remains", () =>
     keepsYaIdOnceOnlyNativeTranscriptRemains(indexed));
 });

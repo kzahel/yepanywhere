@@ -12,6 +12,7 @@ import type { SessionCatalogRow } from "../sessions/catalog-types.js";
 import type { DiscoveredSessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { NativeProcessSession } from "./providerProcessClassifier.js";
 import type { NativeSessionDescriber } from "./HostAgentProcessService.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
 
 /** Resolve PID facts against one retained catalogue snapshot, never by cwd. */
 export function describeNativeProcessSessions(deps: {
@@ -99,7 +100,7 @@ export function describeNativeProcessSessions(deps: {
       });
       result.set(session, {
         sessionId: identity.sessionId,
-        projectId: metadata?.workingProjectId ?? identity.projectId,
+        projectId: filedProjectId(deps.metadata, metadata, identity.projectId),
         ...(title !== "Untitled" ? { sessionTitle: title } : {}),
       });
     }

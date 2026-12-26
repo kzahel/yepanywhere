@@ -85,7 +85,9 @@ Resolve the default target on entry in this order:
 2. Otherwise, the most recently associated artifact the principal may access.
    Use server-recorded association order, not file mtime or whichever session
    was last opened. Session-published artifacts name their canonical project
-   and source session; authorization is rechecked at association and open.
+   and source session; authorization is rechecked at association and open. A
+   file in a [worktree of the project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project)
+   opens for a reader who may read that worktree's files.
 3. With neither, show “No app or artifact yet” and the existing session action.
 
 When both exist, offer **App / Latest artifact**; default to App. Keep a viewed

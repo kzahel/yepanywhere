@@ -131,6 +131,7 @@ function successorRoutes(launch: unknown) {
       });
       return updated;
     },
+    worktreeLinks: undefined,
   };
   const sessionMetadataService = new Proxy(readers, {
     get(target, prop) {

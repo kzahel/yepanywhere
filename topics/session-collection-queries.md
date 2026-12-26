@@ -40,6 +40,9 @@ them through triggers in the row-update transaction.
 - Accepted catalog changes identify added/changed/deleted native keys. SQL
   records native-to-public source links. The first source in accepted catalog
   source order (family/store, then stable SQL row order) wins when aliases share a public ID.
+  An ID whose sources are in different folders is withheld from lists, Inbox,
+  counts and visits: nothing says which one it means, even when
+  [both are listed under one project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
 - Metadata working-overlay changes and row writes/removals publish keyed
   invalidations. An overlay revision fences edit/revert races during builds. Dirty unsaved
   metadata overlays remain visible, including failed commits and cancellation
@@ -154,7 +157,12 @@ until a later read succeeds, and never fails the rows.
 The index holds the same facts for every principal. A route passes its principal
 decision before any creator leaves the query. Checkpoint format 7 saves the
 creators and that position; totals are derived on restore, and older formats
-rebuild once.
+rebuild once. Format 8 saves each row under the project it is
+[listed under](project-paths.md#a-worktrees-sessions-are-listed-under-its-project);
+the rows are derived again when a worktree is linked or unlinked. Each source
+also keeps the folder it was read from, because filing two worktrees under one
+project does not make two transcripts with one id the same session. A checkpoint
+is not reusable if a link changed while it was built.
 
 ## Bounded navigation enrichment
 

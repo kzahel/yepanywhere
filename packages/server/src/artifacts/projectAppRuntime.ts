@@ -110,7 +110,9 @@ async function holdDeclaredHostPorts(
   scanner: ProjectScanner,
   hostPorts: ProjectAppHostPorts,
 ): Promise<void> {
-  for (const project of await scanner.listProjects()) {
+  for (const project of await scanner.listProjects({
+    worktrees: "separate",
+  })) {
     if (project.ownerUsername) continue;
     try {
       const port = honoredHostPort(

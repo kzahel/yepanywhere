@@ -96,6 +96,7 @@ import {
 } from "./session-existing-identity.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
 import type { ModelSettings } from "../supervisor/model-settings.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 const REACTIVATE_SHOW_THINKING_OPTIONS: ReadonlySet<unknown> = new Set([
   "default",
@@ -990,8 +991,10 @@ export function registerSessionResumeRoutes(
             ).folder,
           );
       if (missingFolder) return c.json(missingFolder, 409);
-      const reservationProjectId =
-        existingProcess?.projectId ?? identity?.workingProjectId ?? projectId;
+      const reservationProjectId = listedProjectId(
+        deps.sessionMetadataService,
+        existingProcess?.projectId ?? identity?.workingProjectId ?? projectId,
+      );
       const release =
         reservationProjectId === projectId
           ? undefined

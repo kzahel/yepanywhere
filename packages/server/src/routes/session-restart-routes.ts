@@ -12,6 +12,7 @@ import type {
   SessionMetadata,
   SessionMetadataService,
 } from "../metadata/index.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import {
@@ -74,6 +75,7 @@ import {
   type RestartRequest,
   resolveRestartRequest,
 } from "./session-restart-request.js";
+import { findSessionWorkProjectId } from "./session-folder-lookup.js";
 
 function isRestartReplacementActivity(message: SDKMessage): boolean {
   return message.type === "assistant";
@@ -274,13 +276,18 @@ export function registerSessionRestartRoutes(
   routes.get(
     "/projects/:projectId/sessions/:sessionId/restart/handoff",
     async (c) => {
-      const projectId = c.req.param("projectId");
+      const requestedProjectId = c.req.param("projectId");
       const sessionId = c.req.param("sessionId");
 
-      if (!isUrlProjectId(projectId)) {
+      if (!isUrlProjectId(requestedProjectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
 
+      const projectId = await findSessionWorkProjectId(
+        deps,
+        sessionId,
+        requestedProjectId,
+      );
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) {
         return c.json(
@@ -346,6 +353,7 @@ export function registerSessionRestartRoutes(
     const { sourceSession, sourceProvider, successor, oldProcess } = run;
     const { sandboxLevel, sandboxNetworkFirewall } = run.request;
     const { permissionMode } = successor;
+    const listedId = listedProjectId(deps.sessionMetadataService, projectId);
     const claimed =
       await deps.sessionMetadataService?.nextForkOrdinal(sessionId);
     const lineageRootId = claimed?.lineageRootId ?? sessionId;
@@ -398,7 +406,11 @@ export function registerSessionRestartRoutes(
       );
       if (error instanceof ForkSettingsPersistenceError)
         return c.json(
-          { error: error.message, sessionId: error.sessionId, projectId },
+          {
+            error: error.message,
+            sessionId: error.sessionId,
+            projectId: listedId,
+          },
           error.status as 409 | 500,
         );
       return c.json(
@@ -432,7 +444,7 @@ export function registerSessionRestartRoutes(
           error:
             error instanceof Error ? error.message : "Fork continuation failed",
           sessionId: fork.sessionId,
-          projectId,
+          projectId: listedId,
         },
         500,
       );
@@ -448,7 +460,7 @@ export function registerSessionRestartRoutes(
       // The fork exists either way; name it.
       return refusedLaunchResponse(c, outcome, {
         sessionId: fork.sessionId,
-        projectId,
+        projectId: listedId,
       });
     }
     const result = outcome.process;
@@ -467,7 +479,7 @@ export function registerSessionRestartRoutes(
           fork.sandboxStateKey ??
           originalMetadata?.sandboxStateKey,
         projectPath,
-        projectId: result.projectId,
+        projectId: result.launchProjectId,
       },
     });
     await recordNewSession(
@@ -566,7 +578,7 @@ export function registerSessionRestartRoutes(
         networkFirewall: sandboxNetworkFirewall,
         stateKey: result.sandboxStateKey,
         projectPath: result.sandboxProjectPath ?? result.projectPath,
-        projectId: result.projectId,
+        projectId: result.launchProjectId,
       },
     });
     await recordNewSession(result.sessionId, { title: handoffTitle });
@@ -599,7 +611,7 @@ export function registerSessionRestartRoutes(
   // POST /api/projects/:projectId/sessions/:sessionId/restart
   // Start a fresh session from a bounded handoff, then terminate the old YA-owned process.
   routes.post("/projects/:projectId/sessions/:sessionId/restart", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
     if (isRoutedSession(sessionId)) {
       return c.json(
@@ -608,7 +620,7 @@ export function registerSessionRestartRoutes(
       );
     }
 
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
@@ -618,6 +630,11 @@ export function registerSessionRestartRoutes(
     }
     const { body } = parsedBody;
 
+    const projectId = await findSessionWorkProjectId(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found or path does not exist" }, 404);
@@ -735,7 +752,7 @@ export function registerSessionRestartRoutes(
   routes.post(
     "/projects/:projectId/sessions/:sessionId/stale-handoff",
     async (c) => {
-      const projectId = c.req.param("projectId");
+      const requestedProjectId = c.req.param("projectId");
       const sessionId = c.req.param("sessionId");
       if (isRoutedSession(sessionId)) {
         return c.json(
@@ -743,11 +760,16 @@ export function registerSessionRestartRoutes(
           409,
         );
       }
-      if (!isUrlProjectId(projectId)) {
+      if (!isUrlProjectId(requestedProjectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
-      const target = await successorTarget(c, projectId, sessionId);
+      const target = await successorTarget(c, requestedProjectId, sessionId);
       if (target.refusal) return target.refusal;
+      const projectId = await findSessionWorkProjectId(
+        deps,
+        sessionId,
+        requestedProjectId,
+      );
       const project = await deps.scanner.getOrCreateProject(projectId);
       if (!project) {
         return c.json(

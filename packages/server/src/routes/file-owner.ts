@@ -83,13 +83,15 @@ export async function findFileOwner(
   };
 }
 
+const SEPARATE = { worktrees: "separate" } as const;
+
 /**
  * `findFileOwner` for several files, each by its written and resolved path,
  * from the projects already known. It waits for complete discovery only when
  * they leave a file unowned while their list is incomplete, and then answers
  * for every file from that one list. Without the wait, a project not discovered
  * yet can leave its file with an enclosing known project, so the answer is for
- * showing, not for keeping.
+ * showing, not for keeping. A worktree's files are its own, not its project's.
  */
 export async function findKnownFileOwners(
   scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects">,
@@ -107,14 +109,14 @@ export async function findKnownFileOwners(
         ),
       ),
     );
-  const retained = await scanner.readRetainedProjects();
+  const retained = await scanner.readRetainedProjects(SEPARATE);
   const known = await ownersIn(retained.projects);
   if (
     (retained.complete && !retained.refreshError) ||
     known.every((owner) => owner !== null)
   )
     return known;
-  return ownersIn(await scanner.listProjects());
+  return ownersIn(await scanner.listProjects(SEPARATE));
 }
 
 /**

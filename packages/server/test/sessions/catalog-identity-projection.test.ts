@@ -640,6 +640,32 @@ it("follows a moved fork whose public id differs from its native id instead of a
   ).toBeUndefined();
 });
 
+it("adopts neither of two providers' rows for one id in a project and its worktree, read alone", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ya-catalog-projection-"));
+  dirs.push(dir);
+  const metadata = createTestSessionMetadataService(dir);
+  await metadata.initialize();
+  const id = "22222222-2222-4222-8222-222222222222";
+  const claude = row(id, "/project");
+  const codex = row(id, "/project-feature", {
+    catalogFamily: "codex",
+    storeKey: "/codex",
+    nativeStorageScope: "/codex",
+    location: { kind: "file", path: `/codex/${id}.jsonl` },
+  });
+  owned.push(await seedRetainedCollection(dir, [claude, codex]));
+  await metadata.worktreeLinks.record(
+    "/project-feature",
+    "/project",
+    () => true,
+  );
+  for (const alone of [claude, codex, claude])
+    expect(await projectCatalogIdentityResult([alone], metadata)).toMatchObject(
+      { rows: [], conflicts: [alone] },
+    );
+  expect(metadata.identities.resolveYa(parseYaSessionId(id))).toBeUndefined();
+});
+
 it("orders project options with equal names by id, not by row order", async () => {
   const rows = [
     row("a", "/z/checkout", { nativeStorageScope: undefined }),

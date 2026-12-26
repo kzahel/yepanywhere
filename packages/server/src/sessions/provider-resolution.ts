@@ -30,6 +30,7 @@ import {
   COPILOT_SESSIONS_DIR,
   PI_SESSIONS_DIR,
   canonicalizeProjectPath,
+  encodeProjectId,
   getProjectIdentityKey,
 } from "../projects/paths.js";
 import type { Project, SessionSummary } from "../supervisor/types.js";
@@ -39,7 +40,10 @@ import { GrokSessionReader } from "./grok-reader.js";
 import { OPENCODE_STORAGE_DIR } from "./opencode-reader.js";
 import { PiSessionReader } from "./pi-reader.js";
 import { ClaudeSessionReader } from "./reader.js";
-import { followClaudeRelocation } from "./claude-relocation.js";
+import {
+  followClaudeRelocation,
+  reportWithheldObservation,
+} from "./claude-relocation.js";
 import type { SummaryParserWorkerMode } from "./summary-parser-worker-protocol.js";
 import {
   type GetSessionSummaryOptions,
@@ -68,6 +72,10 @@ export interface ProviderResolutionDeps {
   signal?: AbortSignal;
   identities?: SessionIdentityStore;
   getRecordedProvider?: (sessionId: string) => ProviderName | undefined;
+  /** The other folders whose sessions are listed together with this one's. */
+  foldersBeside?: (projectId: UrlProjectId) => readonly string[];
+  /** Opens one of those, also when only its transcripts are left. */
+  openFolder?: (projectId: UrlProjectId) => Promise<Project | null>;
   readerFactory: SessionReaderFactory;
   sessionIndexService?: ISessionIndexService;
   codexScanner?: Pick<CodexSessionScanner, "getSessionProjectPath">;
@@ -799,64 +807,170 @@ async function listSessionListSummariesForSource(
   return activeSummaries;
 }
 
-export async function listSessionsAcrossProviders(
+/**
+ * Each of these ids' transcripts in one folder, by any provider and of any
+ * age. One whose transcript is bound to another public id is not named by it.
+ */
+export async function folderTranscripts(
+  project: Project,
+  ids: readonly string[],
+  deps: ProviderResolutionDeps,
+  catalog?: ProviderProjectCatalog,
+): Promise<Map<string, Set<string>>> {
+  const wanted = new Set(ids);
+  const found = new Map<string, Set<string>>();
+  // Codex is asked for even when the project does not say it has any.
+  for (const source of getSessionSources(project, deps, "codex", catalog)) {
+    if (deps.signal?.aborted) return found;
+    const { reader } = source;
+    const family = nativeSessionFamily(source.provider);
+    const add = (id: string, transcript: string) => {
+      if (
+        deps.identities
+          ?.lookupViewerNative(family, parseNativeSessionId(id))
+          .some((identity) => identity.sessionId !== id)
+      )
+        return;
+      const transcripts = found.get(id) ?? new Set();
+      found.set(id, transcripts.add(transcript));
+    };
+    // Claude's folder is its store, where one file is found without a listing.
+    if (family !== "claude" && reader.listSessionFiles) {
+      for (const file of await reader.listSessionFiles(source.sessionDir))
+        if (wanted.has(file.sessionId)) add(file.sessionId, file.filePath);
+      continue;
+    }
+    for (
+      let offset = 0;
+      offset < ids.length;
+      offset += SESSION_LIST_READ_BATCH_SIZE
+    )
+      await Promise.all(
+        ids
+          .slice(offset, offset + SESSION_LIST_READ_BATCH_SIZE)
+          .map(async (id) => {
+            const native = await reader.getNativeSessionRef?.(
+              parseNativeSessionId(id),
+            );
+            if (native)
+              add(id, JSON.stringify([native.family, native.storageScope]));
+          }),
+      );
+  }
+  return found;
+}
+
+/**
+ * The ids among these that also name a transcript in another folder whose
+ * sessions are listed with this one's. Nothing says which is meant, and
+ * binding one would settle it by the order folders and providers are read in
+ * (topics/project-paths.md § A worktree's sessions are listed under its
+ * project).
+ */
+async function idsSharedBeside(
+  project: Project,
+  ids: readonly string[],
+  deps: ProviderResolutionDeps,
+  catalog?: ProviderProjectCatalog,
+): Promise<ReadonlySet<string>> {
+  const shared = new Set<string>();
+  const { openFolder } = deps;
+  const beside = openFolder ? (deps.foldersBeside?.(project.id) ?? []) : [];
+  if (!openFolder || beside.length === 0 || ids.length === 0) return shared;
+  for (const path of beside) {
+    const folder = await openFolder(encodeProjectId(path));
+    if (!folder) continue;
+    const others = await folderTranscripts(folder, ids, deps, catalog);
+    if (others.size === 0) continue;
+    // Two folders can have one store; a file in both is one transcript.
+    const own = await folderTranscripts(
+      project,
+      [...others.keys()],
+      deps,
+      catalog,
+    );
+    for (const [id, transcripts] of others)
+      if ([...transcripts].some((file) => !own.get(id)?.has(file)))
+        shared.add(id);
+  }
+  return shared;
+}
+
+/** Every provider's rows for one folder, by public id. */
+async function listPublicSessions<T extends SessionListSummary>(
+  project: Project,
+  deps: ProviderResolutionDeps,
+  catalog: ProviderProjectCatalog | undefined,
+  read: (source: SessionSource) => Promise<T[]>,
+): Promise<T[]> {
+  const listed: Array<{ source: SessionSource; sessions: T[] }> = [];
+  for (const source of getSessionSources(project, deps, undefined, catalog))
+    listed.push({ source, sessions: await read(source) });
+  const folded = Boolean(deps.foldersBeside?.(project.id).length);
+  const unbound = ({ source, sessions }: (typeof listed)[number]) =>
+    (folded ? sessions : [])
+      .map(({ id }) => id)
+      .filter(
+        (id) =>
+          !deps.identities?.lookupViewerNative(
+            nativeSessionFamily(source.provider),
+            parseNativeSessionId(id),
+          ).length,
+      );
+  const shared = await idsSharedBeside(
+    project,
+    [...new Set(listed.flatMap(unbound))],
+    deps,
+    catalog,
+  );
+  const rows = new Map<string, T>();
+  for (const entry of listed) {
+    const { source } = entry;
+    const withheld = new Set(
+      shared.size ? unbound(entry).filter((id) => shared.has(id)) : [],
+    );
+    for (const id of withheld) {
+      const native = await source.reader.getNativeSessionRef?.(
+        parseNativeSessionId(id),
+      );
+      if (native && deps.identities)
+        reportWithheldObservation(
+          deps.identities,
+          native,
+          "transcript-copies-ambiguous",
+          [],
+        );
+    }
+    for (const session of await publicSessionSummaries(
+      entry.sessions.filter(({ id }) => !withheld.has(id)),
+      source,
+      deps,
+    ))
+      if (!rows.has(session.id)) rows.set(session.id, session);
+  }
+  return [...rows.values()];
+}
+
+export function listSessionsAcrossProviders(
   project: Project,
   deps: ProviderResolutionDeps,
   catalog?: ProviderProjectCatalog,
   options?: SessionIndexListOptions,
 ): Promise<SessionSummary[]> {
-  const sessions: SessionSummary[] = [];
-  const seenSessionIds = new Set<string>();
-
-  for (const source of getSessionSources(project, deps, undefined, catalog)) {
-    const sourceSessions = await listSessionsForSource(
-      project,
-      source,
-      deps,
-      options,
-    );
-    for (const session of await publicSessionSummaries(
-      sourceSessions,
-      source,
-      deps,
-    )) {
-      if (seenSessionIds.has(session.id)) continue;
-      seenSessionIds.add(session.id);
-      sessions.push(session);
-    }
-  }
-
-  return sessions;
+  return listPublicSessions(project, deps, catalog, (source) =>
+    listSessionsForSource(project, source, deps, options),
+  );
 }
 
-export async function listSessionListSummariesAcrossProviders(
+export function listSessionListSummariesAcrossProviders(
   project: Project,
   deps: ProviderResolutionDeps,
   catalog?: ProviderProjectCatalog,
   options?: SessionIndexListOptions,
 ): Promise<SessionListSummary[]> {
-  const sessions: SessionListSummary[] = [];
-  const seenSessionIds = new Set<string>();
-
-  for (const source of getSessionSources(project, deps, undefined, catalog)) {
-    const sourceSessions = await listSessionListSummariesForSource(
-      project,
-      source,
-      deps,
-      options,
-    );
-    for (const session of await publicSessionSummaries(
-      sourceSessions,
-      source,
-      deps,
-    )) {
-      if (seenSessionIds.has(session.id)) continue;
-      seenSessionIds.add(session.id);
-      sessions.push(session);
-    }
-  }
-
-  return sessions;
+  return listPublicSessions(project, deps, catalog, (source) =>
+    listSessionListSummariesForSource(project, source, deps, options),
+  );
 }
 
 export async function findSessionListSummaryAcrossProviders(

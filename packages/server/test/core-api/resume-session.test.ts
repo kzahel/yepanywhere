@@ -542,6 +542,32 @@ it.each(["claude", "codex", "antigravity", "grok", "pi"] as const)(
   },
 );
 
+it("runs a resumed worktree session as the worktree's, under whichever project lists it", async () => {
+  const f = await setup({});
+  const worktreePath = join(dirname(f.projectPath), "project-feature");
+  await mkdir(worktreePath);
+  const worktreeId = encodeProjectId(worktreePath);
+  await seedSavedMetadata(f.metadata, sessionId, {
+    transcriptProjectId: worktreeId,
+  });
+  const links = f.metadata.worktreeLinks;
+  await links.record(worktreePath, f.projectPath, () => true);
+  const accepted = await f.submit("folded-resume");
+  await f.commands.idle();
+  expect(await f.receipt(accepted.id)).toMatchObject({
+    state: "accepted",
+    projectId: f.projectId,
+  });
+  const process = f.supervisor.getProcessForSession(sessionId);
+  expect(process).toMatchObject({
+    projectPath: worktreePath,
+    launchProjectId: worktreeId,
+    projectId: f.projectId,
+  });
+  await links.record(worktreePath, f.projectPath, () => false);
+  expect(process?.projectId).toBe(worktreeId);
+});
+
 it.skipIf(process.platform === "win32")(
   "uses the account switched while stopped",
   async () => {
@@ -1202,6 +1228,69 @@ it("fails a queued peer resume and removes its attachments if the grant is revok
       { timeout: 5000 },
     );
     expect(await readdir(directory)).toEqual([]);
+    expect(f.startSession).toHaveBeenCalledOnce();
+  } finally {
+    auth.release();
+    peers.close();
+  }
+});
+
+it.each([
+  ["comes to belong to another project", "working project changed"],
+  ["stops belonging to any project", "working project changed"],
+  ["is no longer where the session runs", "working directory changed"],
+])("fails a queued peer resume if its worktree %s", async (change, message) => {
+  const f = await setup({ maxWorkers: 1 });
+  const folders = dirname(f.projectPath);
+  const worktree = join(folders, "worktree");
+  const second = join(folders, "second-worktree");
+  const other = join(folders, "other");
+  await Promise.all([worktree, second, other].map((path) => mkdir(path)));
+  const links = f.metadata.worktreeLinks;
+  await links.record(worktree, f.projectPath, () => true);
+  await links.record(second, f.projectPath, () => true);
+  // As the user started it: nothing is saved but the folder it began in.
+  await seedSavedMetadata(f.metadata, sessionId, {
+    transcriptProjectId: encodeProjectId(worktree),
+  });
+  const release = await f.occupy();
+  const token = "queued-worktree-resume".repeat(2);
+  const grant = fixturePeerGrant(
+    "peer",
+    token,
+    [f.projectId],
+    ["session", "resumeSession", "receipt"],
+  );
+  const peers = new PeerDirectory([grant]);
+  const auth = peers.authenticate(token, {
+    sessionId: "peer-parent",
+    launchId: "peer-launch",
+  });
+  try {
+    f.authenticate(auth.principal);
+    const admitted = await f.submit("queued-worktree-resume");
+    await f.commands.idle();
+    expect(await f.receipt(admitted.id)).toMatchObject({ state: "queued" });
+
+    if (change.startsWith("comes"))
+      await links.record(worktree, other, () => true);
+    else if (change.startsWith("stops"))
+      await links.record(worktree, f.projectPath, () => false);
+    else
+      await seedSavedMetadata(f.metadata, sessionId, {
+        transcriptProjectId: encodeProjectId(second),
+      });
+    await release();
+    f.authenticate(SUPERUSER);
+    await vi.waitFor(
+      async () =>
+        expect(await f.receipt(admitted.id)).toMatchObject({
+          state: "failed",
+          failure: { message: expect.stringContaining(message) },
+        }),
+      { timeout: 5000 },
+    );
+    // Only the worker that held the place ever started.
     expect(f.startSession).toHaveBeenCalledOnce();
   } finally {
     auth.release();

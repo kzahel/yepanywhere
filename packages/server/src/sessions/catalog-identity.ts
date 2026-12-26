@@ -7,9 +7,11 @@ import {
   fromUrlProjectId,
   type NativeSessionRef,
 } from "@yep-anywhere/shared";
-import { getProjectIdentityKey } from "../projects/paths.js";
+import { encodeProjectId, getProjectIdentityKey } from "../projects/paths.js";
+import { worktreeIdentityKey } from "../projects/project-worktree-links.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type {
+  CataloguedTranscript,
   DiscoveredSessionIdentity,
   SessionIdentity,
   SessionIdentityStore,
@@ -18,6 +20,7 @@ import { SessionIdentityConflict } from "./SessionIdentityStore.js";
 import {
   claudeBindingLeft,
   followClaudeRelocation,
+  reportWithheldObservation,
 } from "./claude-relocation.js";
 import type { SessionCatalogRow } from "./catalog-types.js";
 
@@ -77,7 +80,11 @@ export function metadataForNativeCatalogRow(
 }
 
 export type ProjectedCatalogRow = Readonly<
-  SessionCatalogRow & { nativeSessionId: string }
+  SessionCatalogRow & {
+    nativeSessionId: string;
+    /** The session's own folder, when `projectId` is the project owning it. */
+    worktreePath?: string;
+  }
 >;
 
 /**
@@ -406,6 +413,67 @@ async function attachLegacyProviders(
 }
 
 /**
+ * Withhold candidates whose id also names a catalogued transcript in a folder
+ * listed with theirs, by any provider. A read may cover only one of the two,
+ * and binding that one would settle which is meant by the order of reads.
+ */
+function withoutNamesakesBeside(
+  { nativeRows, excluded, conflicts, identities }: ProjectionRun,
+  candidates: readonly AdoptionCandidate[],
+  links: SessionMetadataService["worktreeLinks"] | undefined,
+): readonly AdoptionCandidate[] {
+  if (!links || links.list().length === 0) return candidates;
+  const beside = new Map<string, ReadonlySet<string>>();
+  const foldersBeside = ({ projectId }: DiscoveredSessionIdentity) => {
+    let folders = beside.get(projectId);
+    if (!folders) {
+      folders = new Set(
+        links.foldersBeside(projectId).map((path) => worktreeIdentityKey(path)),
+      );
+      beside.set(projectId, folders);
+    }
+    return folders;
+  };
+  const folded = candidates.filter(
+    ({ discovered }) => foldersBeside(discovered).size > 0,
+  );
+  const namesakes = new Map<string, CataloguedTranscript[]>();
+  for (const found of identities.cataloguedTranscripts(
+    folded.map(({ native }) => native.id),
+  )) {
+    const others = namesakes.get(found.id);
+    if (others) others.push(found);
+    else namesakes.set(found.id, [found]);
+  }
+  const shared = new Set(
+    folded.filter(
+      ({ native, discovered }) =>
+        // A bound Claude session's transcript may just have been moved.
+        identities.lookupViewerNative(native.family, native.id).length === 0 &&
+        namesakes
+          .get(native.id)
+          ?.some(
+            ({ family, storageScope, projectPath }) =>
+              (family !== native.family ||
+                storageScope !== native.storageScope) &&
+              foldersBeside(discovered).has(worktreeIdentityKey(projectPath)),
+          ),
+    ),
+  );
+  for (const { position, native } of shared) {
+    conflicts.push(nativeRows[position]!);
+    excluded.add(position);
+    reportWithheldObservation(
+      identities,
+      native,
+      "transcript-copies-ambiguous",
+      [],
+    );
+  }
+  return candidates.filter((candidate) => !shared.has(candidate));
+}
+
+/**
  * Bind the candidates in one transaction and return the conflicting ones,
  * which need filesystem proof before a Claude rebind.
  */
@@ -462,6 +530,49 @@ async function followRelocations(
   return true;
 }
 
+/**
+ * Files rows of a worktree under the project it belongs to. Applied after
+ * identities are settled, and never cached with them: a binding is permanent
+ * and names the folder a transcript is read from, while a link can change.
+ */
+function fileWorktreeRows(
+  rows: ProjectedCatalogRow[],
+  links: SessionMetadataService["worktreeLinks"] | undefined,
+): ProjectedCatalogRow[] {
+  if (!links || links.list().length === 0) return rows;
+  const folders = new Map<string, ReturnType<typeof links.linkOf>>();
+  return rows.map((row) => {
+    const folder = row.projectPath;
+    if (!folders.has(folder)) folders.set(folder, links.linkOf(folder));
+    const link = folders.get(folder);
+    return link
+      ? {
+          ...row,
+          projectId: link.ownerProjectId,
+          projectPath: link.ownerPath,
+          projectIdentityKey: getProjectIdentityKey(link.ownerPath),
+          worktreePath: folder,
+        }
+      : row;
+  });
+}
+
+/**
+ * A projected row naming the folder its transcript is filed in, for readers
+ * that open the transcript rather than list the session.
+ */
+export function inOwnFolder(row: ProjectedCatalogRow): ProjectedCatalogRow {
+  const { worktreePath, ...native } = row;
+  return worktreePath
+    ? {
+        ...native,
+        projectId: encodeProjectId(worktreePath),
+        projectPath: worktreePath,
+        projectIdentityKey: getProjectIdentityKey(worktreePath),
+      }
+    : row;
+}
+
 export async function projectCatalogIdentityResult(
   nativeRows: readonly Readonly<SessionCatalogRow>[],
   metadata?: SessionMetadataService,
@@ -505,11 +616,17 @@ export async function projectCatalogIdentityResult(
   if (!candidates) return { rows: [], conflicts };
   await attachLegacyProviders(candidates, metadata, signal);
   if (signal?.aborted) return { rows: [], conflicts };
-  const relocations = adoptCandidates(projection, candidates);
+  const relocations = adoptCandidates(
+    projection,
+    withoutNamesakesBeside(projection, candidates, metadata.worktreeLinks),
+  );
   if (!(await followRelocations(projection, relocations)))
     return { rows: [], conflicts };
   return {
-    rows: projection.rows.filter((_, index) => !projection.excluded.has(index)),
+    rows: fileWorktreeRows(
+      projection.rows.filter((_, index) => !projection.excluded.has(index)),
+      metadata.worktreeLinks,
+    ),
     conflicts,
   };
 }

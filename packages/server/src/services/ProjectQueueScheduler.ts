@@ -207,6 +207,13 @@ export interface ProjectQueueSchedulerOptions {
   blockedRetryMs?: number;
   getIdleGraceMs?: () => number;
   getReadinessCommand?: () => ProjectQueueReadinessCommand | null;
+  /** The project whose work a queue waits for: a worktree's is its owner's. */
+  listedProjectId?: (projectId: UrlProjectId) => UrlProjectId;
+  /** The folder project a session's next turn works in. */
+  getSessionWorkProjectId?: (
+    sessionId: string,
+    projectId: UrlProjectId,
+  ) => UrlProjectId;
   getEffectiveProcessProjectId?: (
     process: ProjectWorkProcessSnapshot,
   ) => UrlProjectId;
@@ -338,7 +345,8 @@ export class ProjectQueueScheduler {
       this.userSessionStartReservations.get(projectId) ?? new Map();
     reservations.set(sessionId, (reservations.get(sessionId) ?? 0) + 1);
     this.userSessionStartReservations.set(projectId, reservations);
-    this.clearProjectTimer(projectId);
+    for (const id of this.queuesWaitingOn(projectId))
+      this.clearProjectTimer(id);
 
     let released = false;
     return () => {
@@ -357,8 +365,41 @@ export class ProjectQueueScheduler {
           }
         }
       }
-      this.scheduleProjectIfDispatchable(projectId);
+      this.scheduleQueuesWaitingOn(projectId);
     };
+  }
+
+  private listedProjectId(projectId: UrlProjectId): UrlProjectId {
+    return this.options.listedProjectId?.(projectId) ?? projectId;
+  }
+
+  /**
+   * The queues that wait for a project's work. A worktree and its project are
+   * one here, and a queue filled before the two were linked is still kept
+   * under the worktree.
+   */
+  private queuesWaitingOn(projectId: UrlProjectId): Set<UrlProjectId> {
+    const listedId = this.listedProjectId(projectId);
+    return new Set([
+      projectId,
+      listedId,
+      ...[
+        ...this.projectQueueService.getProjectIdsWithDispatchableItems(),
+        ...this.inFlight,
+      ].filter((id) => this.listedProjectId(id) === listedId),
+    ]);
+  }
+
+  /** Whether a queue is starting work here; its siblings take turns with it. */
+  private isPromoting(projectId: UrlProjectId): boolean {
+    return [...this.queuesWaitingOn(projectId)].some((id) =>
+      this.inFlight.has(id),
+    );
+  }
+
+  private scheduleQueuesWaitingOn(projectId: UrlProjectId): void {
+    for (const id of this.queuesWaitingOn(projectId))
+      this.scheduleProjectIfDispatchable(id);
   }
 
   async getProjectIdleStatus(
@@ -386,7 +427,8 @@ export class ProjectQueueScheduler {
     // Project Queue ordering and UI semantics are documented in
     // topics/project-queue.md. In particular, per-session queues must drain
     // before a project-level queue item can promote.
-    const status = await getProjectWorkIdleStatus(projectId, {
+    const listedId = this.listedProjectId(projectId);
+    const status = await getProjectWorkIdleStatus(listedId, {
       supervisor: this.supervisor,
       externalTracker: this.externalTracker,
       getRecoveredPatientQueueCount: (candidateProjectId) =>
@@ -394,8 +436,9 @@ export class ProjectQueueScheduler {
       getEffectiveProcessProjectId: this.options.getEffectiveProcessProjectId,
       ignoreSessionsPendingDone: true,
     });
-    const reservations = this.userSessionStartReservations.get(projectId);
-    if (reservations) {
+    for (const [reservedId, reservations] of this
+      .userSessionStartReservations) {
+      if (this.listedProjectId(reservedId) !== listedId) continue;
       for (const sessionId of reservations.keys()) {
         status.blockers.push(
           projectQueueSessionBlocker(sessionId, "user-starting"),
@@ -421,10 +464,13 @@ export class ProjectQueueScheduler {
     projectId: UrlProjectId,
   ): Promise<ProjectIdleStatus> {
     const status = await this.getProjectWorkStatus(projectId);
-    const queueBlocker = status.idle
-      ? this.promotingItemBlocker(projectId)
-      : null;
-    if (queueBlocker) status.blockers.push(queueBlocker);
+    if (status.idle)
+      for (const id of this.queuesWaitingOn(projectId)) {
+        const queueBlocker = this.promotingItemBlocker(id);
+        if (!queueBlocker) continue;
+        status.blockers.push(queueBlocker);
+        break;
+      }
     return { idle: status.blockers.length === 0, blockers: status.blockers };
   }
 
@@ -554,9 +600,9 @@ export class ProjectQueueScheduler {
     previousProjectId: UrlProjectId,
     nextProjectId: UrlProjectId,
   ): void {
-    this.scheduleProjectIfDispatchable(previousProjectId);
+    this.scheduleQueuesWaitingOn(previousProjectId);
     if (nextProjectId !== previousProjectId) {
-      this.scheduleProjectIfDispatchable(nextProjectId);
+      this.scheduleQueuesWaitingOn(nextProjectId);
     }
   }
 
@@ -610,10 +656,10 @@ export class ProjectQueueScheduler {
       case "session-status-changed":
       case "session-updated":
       case "queue-request-added":
-        this.scheduleProjectIfDispatchable(event.projectId);
+        this.scheduleQueuesWaitingOn(event.projectId);
         break;
       case "session-created":
-        this.scheduleProjectIfDispatchable(event.session.projectId);
+        this.scheduleQueuesWaitingOn(event.session.projectId);
         break;
       case "worker-activity-changed":
       case "queue-position-changed":
@@ -627,11 +673,13 @@ export class ProjectQueueScheduler {
   private getRecoveredPatientQueueCount(projectId: UrlProjectId): number {
     const service = this.options.sessionQueuePersistenceService;
     if (!service) return 0;
+    const listedId = this.listedProjectId(projectId);
     return service
       .list()
       .filter(
         (item) =>
-          item.projectId === projectId && isRecoveredPatientQueueItem(item),
+          isRecoveredPatientQueueItem(item) &&
+          this.listedProjectId(item.projectId as UrlProjectId) === listedId,
       ).length;
   }
 
@@ -783,7 +831,7 @@ export class ProjectQueueScheduler {
     { itemId, automatic }: PromoteNowOptions,
   ): RunRefusal | { promoted?: undefined; nextItem?: ProjectQueueItemSummary } {
     if (this.disposed) return refuseRun("paused");
-    if (this.inFlight.has(projectId)) return refuseRun("in-flight");
+    if (this.isPromoting(projectId)) return refuseRun("in-flight");
     if (this.projectQueueService.getDispatchState().status === "paused") {
       this.clearProjectTimer(projectId);
       return refuseRun("paused");
@@ -969,6 +1017,10 @@ export class ProjectQueueScheduler {
   /** Release the project and schedule the retry its run asked for. */
   private finishRun({ projectId, retry }: ProjectRun): void {
     this.inFlight.delete(projectId);
+    // Any other queue of this project was turned away while the run lasted.
+    for (const id of this.queuesWaitingOn(projectId))
+      if (id !== projectId && !this.timers.has(id))
+        this.scheduleProjectIfDispatchable(id);
     if (retry && !this.isStopped()) {
       if (retry === "blocked") {
         this.scheduleBlockedProjectRetry(projectId);
@@ -1094,7 +1146,17 @@ export class ProjectQueueScheduler {
       }
       // A moved session still runs in the directory it was created with. Their
       // own is no exception: the grant there may since have been removed.
-      if (!(await limitedLaunchProject(grants, item.projectId, session))) {
+      if (
+        !(await limitedLaunchProject(
+          grants,
+          item.projectId,
+          session,
+          this.options.getSessionWorkProjectId?.(
+            item.target.sessionId,
+            item.projectId,
+          ),
+        ))
+      ) {
         throw new Error(
           "The target session runs in a project where this user cannot start sessions",
         );

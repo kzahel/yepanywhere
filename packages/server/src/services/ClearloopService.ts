@@ -23,6 +23,7 @@ import type { SessionMetadataService } from "../metadata/SessionMetadataService.
 import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import { getLogger } from "../logging/logger.js";
 import type { EventBus } from "../watcher/EventBus.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 export interface ClearloopRunner {
   /** Rewind the session to the job's cut. `noop` when the cut is the tail. */
@@ -700,7 +701,12 @@ export class ClearloopService {
     this.options.eventBus?.emit({
       type: "session-metadata-changed",
       sessionId,
-      ...(context ? { projectId: context.projectId } : {}),
+      ...(context && {
+        projectId: listedProjectId(
+          this.options.sessionMetadataService,
+          context.projectId,
+        ),
+      }),
       clearloop:
         job.state === "running" && context
           ? badgeForLiveJob(job, this.options.getInactivitySeconds())

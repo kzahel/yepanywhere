@@ -1,4 +1,6 @@
 import { getLogger } from "../logging/logger.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
+import type { ProjectWorktreeLinks } from "../projects/project-worktree-links.js";
 import type { ProjectAppStore } from "../projects/ProjectAppStore.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { findFileOwner } from "./file-owner.js";
@@ -30,12 +32,19 @@ async function unlessAborted<T>(
  *
  * The association is kept, so finding an owner waits for discovery and takes
  * only a complete, confirmed list: a nested project not known yet must not lose
- * its artifact to an enclosing one. The response never waits for that. An
+ * its artifact to an enclosing one. A file in a worktree goes to the project
+ * the worktree is listed under. The response never waits for discovery. An
  * artifact made while discovery fails, or just before YA stops, stays unfiled.
  */
 export function createArtifactAssociation(deps: {
   scanner: Pick<ProjectScanner, "getProject" | "listSettledProjects">;
   store: Pick<ProjectAppStore, "associate">;
+  filing?: {
+    worktreeLinks?: Pick<
+      ProjectWorktreeLinks,
+      "owningProjectId" | "worktreesOf"
+    >;
+  };
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -53,9 +62,18 @@ export function createArtifactAssociation(deps: {
       deps.scanner.getProject(projectId),
       signal,
     );
-    const owner = named && (await findFileOwner(path, path, [named], path));
+    if (!named) return;
+    const worktrees = deps.filing?.worktreeLinks?.worktreesOf(named.id) ?? [];
+    const folders = [named.path, ...worktrees].map((folder) => ({
+      id: named.id,
+      path: folder,
+    }));
+    const owner = await findFileOwner(path, path, folders, path);
     if (!owner || signal.aborted) return;
-    await deps.store.associate(owner.projectId, path);
+    await deps.store.associate(
+      listedProjectId(deps.filing, owner.projectId),
+      path,
+    );
   }
 
   async function associateOwner(path: string) {
@@ -68,7 +86,12 @@ export function createArtifactAssociation(deps: {
     if (!settled?.complete) return;
     const owner = await findFileOwner(path, path, settled.projects, path);
     if (!owner || signal.aborted) return;
-    await deps.store.associate(owner.projectId, path, undefined, createdAt);
+    await deps.store.associate(
+      listedProjectId(deps.filing, owner.projectId),
+      path,
+      undefined,
+      createdAt,
+    );
   }
 
   return {

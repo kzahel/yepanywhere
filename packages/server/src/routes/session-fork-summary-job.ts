@@ -321,7 +321,7 @@ export class ForkSummaryJob {
           target.sandboxStateKey ??
           metadata?.sandboxStateKey,
         projectPath: process.sandboxProjectPath ?? process.projectPath,
-        projectId: process.projectId,
+        projectId: process.launchProjectId,
       },
     });
     await recordNewSession(

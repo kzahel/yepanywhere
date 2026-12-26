@@ -12,6 +12,7 @@
 
 import { refreshLruMap } from "../lib/lruCollections.js";
 import { isSessionFreshForJoin } from "@yep-anywhere/shared";
+import { folderProjectId } from "../metadata/session-working-project.js";
 
 export interface SessionAccessFacts {
   projectId: string;
@@ -46,6 +47,8 @@ export interface SessionAccessResolverDeps {
       projectId: string;
       provider?: string;
       updatedAt?: string;
+      /** The folder it runs in, when listed under another project. */
+      worktreePath?: string;
     }>
   >;
   /** Persisted creation resources; only a bound native row may supply activity. */
@@ -66,6 +69,11 @@ export interface SessionAccessResolverDeps {
         sandboxNetworkFirewall?: boolean;
       }
     | undefined;
+  /**
+   * The project a folder's sessions are listed under: a git worktree's are
+   * under the project it belongs to.
+   */
+  listedProjectId?: (projectId: string) => string;
   now?: () => number;
 }
 
@@ -113,9 +121,11 @@ export class SessionAccessResolver {
     };
     try {
       const rows = await this.deps.readCatalogRows(sessionId);
+      let folder: string | undefined;
       for (const row of rows) {
         if (row.sessionId !== sessionId) continue;
-        if (entry.facts && entry.facts.projectId !== row.projectId) {
+        folder ??= folderProjectId(row);
+        if (folder !== folderProjectId(row)) {
           entry.facts = undefined;
           break;
         }
@@ -168,7 +178,7 @@ export class SessionAccessResolver {
       entry?.version === this.deps.getCatalogVersion?.()
         ? entry?.facts
         : undefined;
-    return this.factsFrom(
+    return this.listedFacts(
       this.deps.getSessionMetadata(sessionId),
       live,
       saved,
@@ -190,11 +200,25 @@ export class SessionAccessResolver {
         console.warn("[SessionAccess] Session catalog read failed:", error);
       });
     }
-    return this.factsFrom(
+    return this.listedFacts(
       this.deps.getSessionMetadata(sessionId),
       live,
       saved,
       entry?.facts,
+    );
+  }
+
+  /** Access is judged by the project a session is listed under. */
+  private listedFacts(
+    ...source: Parameters<SessionAccessResolver["factsFrom"]>
+  ): SessionAccessFacts | null {
+    const facts = this.factsFrom(...source);
+    return (
+      facts && {
+        ...facts,
+        projectId:
+          this.deps.listedProjectId?.(facts.projectId) ?? facts.projectId,
+      }
     );
   }
 

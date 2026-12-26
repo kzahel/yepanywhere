@@ -393,7 +393,7 @@ percent-encoding is refused.
 | images a session read (an Explored image strip and its viewer) | read with the session: served from the session's stored copy through its media route, never by the host-path image read, which also cannot see a sandbox's private `/tmp` |
 | refreshing a session's list preview (`refresh-preview`) | anyone who may read the session; it recomputes the excerpt and launches nothing |
 | completing loaded messages (`POST /api/projects/:projectId/sessions/:sessionId/messages/hydrate`) | anyone who may read the session, with no freshness or sandbox check: it returns what session detail already may ([trimmed loading](conversation-view.md#what-the-server-sends)). Every other path under `messages` starts a turn |
-| a file a session names (`/api/sessions/:id/local-file`, `/local-image`) and an interactive preview of one (`POST /api/sessions/:id/artifacts`) | reading needs view on the session, a preview `join`. The path is taken as that session sees it — a sandboxed session's `/tmp` and `/var/tmp` are its private ones — and they reach only the session's project and its sandbox's private temp directories, never the host-wide file allow-set; the host-wide `/api/local-file`, `/api/local-image` and `/api/artifacts` stay 403 |
+| a file a session names (`/api/sessions/:id/local-file`, `/local-image`) and an interactive preview of one (`POST /api/sessions/:id/artifacts`) | reading needs view on the session, a preview `join`. The path is taken as that session sees it — a sandboxed session's `/tmp` and `/var/tmp` are its private ones — and they reach only the session's project and its sandbox's private temp directories — a [worktree's](project-paths.md#a-worktrees-sessions-are-listed-under-its-project) files only if a grant names the worktree itself — never the host-wide file allow-set; the host-wide `/api/local-file`, `/api/local-image` and `/api/artifacts` stay 403 |
 | a server their sandboxed session started (`sandbox-apps`) | `join` on the session, as for a turn: YA mints a private app name reaching that session's sandbox loopback, and the session page offers it in the App pane though operator app links stay withheld ([sandboxed session apps](session-right-pane.md#sandboxed-session-apps)) |
 | pre-session draft uploads, validation and deletion | allowed only in the acting account's isolated draft store. A relay upload socket selects the store the same way its tunneled requests resolve the principal, so the owner's relay identity stages into the superuser's store |
 
@@ -832,6 +832,13 @@ A limited user creates projects only where the superuser said they may.
   superuser adds a path a limited user already owns or may reach. A session
   the superuser starts in their own link-spelled project lands in the real
   folder's project, which a grant on the link's project does not cover.
+- **A linked Git worktree is added as its project** only when the project is
+  under the root too, on disk as well as by name, and the user could add it
+  themselves. Otherwise the worktree is added as itself, and the project it
+  came from stays out of reach. The same conditions decide whether its
+  sessions are ever
+  [listed under that project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
+  A changed grant is applied at the next project discovery.
 - **A directory that does not exist yet** is offered rather than refused.
   The client asks, and only a request that explicitly says `create` makes
   it: YA creates the directory, runs `git init`, and leaves one empty commit

@@ -346,7 +346,7 @@ function withheldTranscriptKey(observed: NativeSessionRef) {
 }
 
 /** Log a withheld catalogue observation once per row, binding and reason. */
-function reportWithheldObservation(
+export function reportWithheldObservation(
   identities: SessionIdentityStore,
   observed: NativeSessionRef,
   reason: string,

@@ -23,6 +23,8 @@ import {
   listBangCommandCompletions,
   listBangPathCompletions,
 } from "../services/bangCompletions.js";
+import { sessionWorkProjectId } from "../supervisor/session-launch-folder.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 const COMMAND_MAX_CHARS = 8192;
 
@@ -214,7 +216,14 @@ export function createBangCommandsRoutes(deps: BangCommandsDeps): Hono {
     if (!project || !(await deps.sessionBelongsToProject(project, sessionId))) {
       return null;
     }
-    return project;
+    const workProjectId = sessionWorkProjectId(
+      deps.sessionMetadataService,
+      sessionId,
+      project.id,
+    );
+    return workProjectId === project.id
+      ? project
+      : await resolveProject(workProjectId);
   };
 
   routes.post(
@@ -383,7 +392,9 @@ export function createBangCommandsRoutes(deps: BangCommandsDeps): Hono {
           .filter((object) => object.kind === "bang-command")
           .map((object) => ({
             sessionId,
-            projectId: workingProjectId,
+            projectId:
+              workingProjectId &&
+              listedProjectId(deps.sessionMetadataService, workingProjectId),
             object,
           })),
       )

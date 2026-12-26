@@ -49,6 +49,8 @@ import type {
 } from "./ToolResultMediaStore.js";
 import { detectFfmpeg, extractVideoFramePng } from "./ffmpeg-thumbnail.js";
 import { Hono } from "hono";
+import { listedProjectId } from "../metadata/session-working-project.js";
+import type { UrlProjectId } from "@yep-anywhere/shared";
 
 interface MediaGalleryRuntimeOptions {
   thumbnails: MediaThumbnailService;
@@ -211,6 +213,7 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
         : undefined;
     },
     current: (ids) => metadata?.getMetadataBatch(ids),
+    listedProjectId: (id) => listedProjectId(metadata, id as UrlProjectId),
     async segments(row, signal, budget) {
       if (row.location.kind !== "file") return [];
       const path = row.location.path;
@@ -275,6 +278,7 @@ export function createMediaGalleryRuntime(options: MediaGalleryRuntimeOptions) {
       scanner: options.scanner,
       store: media,
       thumbnails,
+      metadata,
     }),
   );
   return {

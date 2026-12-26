@@ -8,7 +8,10 @@ import type { SessionMetadataService } from "../metadata/index.js";
 import { effectiveGlobalInstructions } from "../sessions/derived-launch-sources.js";
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
-import { sessionLaunchPlace } from "../supervisor/session-launch-folder.js";
+import {
+  sessionLaunchPlace,
+  sessionWorkProjectId,
+} from "../supervisor/session-launch-folder.js";
 import type { AttachmentStagingService } from "../uploads/AttachmentStagingService.js";
 import type { EventBus } from "../watcher/index.js";
 import { ProjectQueueScheduler } from "./ProjectQueueScheduler.js";
@@ -16,6 +19,10 @@ import type { ProjectQueueService } from "./ProjectQueueService.js";
 import type { QueueRestartHandoff } from "./QueueRestartHandoff.js";
 import type { ServerSettingsService } from "./ServerSettingsService.js";
 import type { SessionQueuePersistenceService } from "./SessionQueuePersistenceService.js";
+import {
+  filedProjectId,
+  listedProjectId,
+} from "../metadata/session-working-project.js";
 
 /** The AppOptions values Project Queue scheduling reads. */
 interface ProjectQueueSchedulingOptions {
@@ -71,8 +78,13 @@ export function createProjectQueueScheduler(
           "projectQueueReadinessCheck",
         ) ?? null,
       getEffectiveProcessProjectId: (process) =>
-        options.sessionMetadataService?.getMetadata(process.sessionId)
-          ?.workingProjectId ?? process.projectId,
+        filedProjectId(
+          options.sessionMetadataService,
+          options.sessionMetadataService?.getMetadata(process.sessionId),
+          process.projectId,
+        ),
+      listedProjectId: (projectId) =>
+        listedProjectId(options.sessionMetadataService, projectId),
       getGlobalInstructions: () =>
         effectiveGlobalInstructions(options.serverSettingsService),
       isSessionAutomationPaused: (sessionId) =>
@@ -90,11 +102,22 @@ export function createProjectQueueScheduler(
           sandboxNetworkFirewall: metadata.sandboxNetworkFirewall,
           sandboxStateKey: metadata.sandboxStateKey,
           sandboxProjectPath: metadata.sandboxProjectPath,
-          workingProjectId: metadata.workingProjectId,
+          workingProjectId:
+            metadata.workingProjectId &&
+            listedProjectId(
+              options.sessionMetadataService,
+              metadata.workingProjectId,
+            ),
           createdByUser: metadata.createdByUser,
           provider: options.sessionMetadataService?.getProvider(sessionId),
         };
       },
+      getSessionWorkProjectId: (sessionId, projectId) =>
+        sessionWorkProjectId(
+          options.sessionMetadataService,
+          sessionId,
+          projectId,
+        ),
       getSessionLaunchFolder: (sessionId, projectPath) =>
         sessionLaunchPlace(
           options.sessionMetadataService,

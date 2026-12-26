@@ -5,6 +5,11 @@ import {
   type SessionCreationStatus,
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import {
+  filedProjectId,
+  sessionWorktreePath,
+  type WorktreeFiling,
+} from "../metadata/session-working-project.js";
 import { isUnsupportedProvider } from "../sdk/providers/unsupported-provider.js";
 import type { SessionSummary } from "../supervisor/types.js";
 import type { SessionCreationProjection } from "./SessionCreationStore.js";
@@ -28,7 +33,8 @@ export function savedCreationView(
   const creation = metadata.creations.getForSession(identity.sessionId);
   if (!creation || creation.deleted || !creation.request) return;
   const stored = metadata.getMetadata(identity.sessionId);
-  if ((stored?.workingProjectId ?? identity.projectId) !== projectId) return;
+  if (filedProjectId(metadata, stored, identity.projectId) !== projectId)
+    return;
   const { attempt, request } = creation;
   const ownership = { owner: "none" as const };
   return {
@@ -56,6 +62,7 @@ export function savedCreationView(
       routerBinding: stored?.routerBinding,
       effectiveLaunchSettings: stored?.effectiveLaunchSettings,
       workingProjectId: stored?.workingProjectId,
+      worktreePath: sessionWorktreePath(metadata, stored, identity.projectId),
       transcriptProjectId: stored?.transcriptProjectId,
       hasUnread: false,
       creation: {
@@ -96,14 +103,15 @@ export function creationStatusForSession(
 
 export function creationSessionSummary(
   row: SessionCreationProjection,
-  metadata: Pick<SessionMetadataService, "getMetadata">,
+  metadata: Pick<SessionMetadataService, "getMetadata"> & WorktreeFiling,
 ): SessionSummary | undefined {
   if (row.deleted) return;
   const stored = metadata.getMetadata(row.sessionId);
   const message = stored?.initialPrompt;
   return {
     id: row.sessionId,
-    projectId: stored?.workingProjectId ?? row.projectId,
+    projectId: filedProjectId(metadata, stored, row.projectId),
+    worktreePath: sessionWorktreePath(metadata, stored, row.projectId),
     provider: row.provider,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

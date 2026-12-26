@@ -64,6 +64,11 @@ import type {
   GlobalSessionStats,
 } from "../services/global-session-types.js";
 import type { GlobalSessionsDeps } from "./global-sessions-deps.js";
+import {
+  filedProjectId,
+  sessionWorktreePath,
+} from "../metadata/session-working-project.js";
+import { projectFolders } from "../projects/worktree-project-folding.js";
 
 export type { GlobalSessionItem } from "../services/global-session-types.js";
 export type { GlobalSessionsDeps } from "./global-sessions-deps.js";
@@ -329,6 +334,12 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       {
         readerFactory: deps.readerFactory,
         identities: deps.sessionMetadataService?.identities,
+        foldersBeside: (id) =>
+          deps.sessionMetadataService?.worktreeLinks?.foldersBeside(id) ?? [],
+        openFolder: (id) =>
+          deps.scanner.getOrCreateProject(id, undefined, {
+            savedSession: true,
+          }),
         getRecordedProvider: (id) =>
           deps.sessionMetadataService?.getProvider?.(id),
         sessionIndexService: deps.sessionIndexService,
@@ -347,7 +358,11 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
   const computeGlobalStats = async (
     accessibleProjectIds?: ReadonlySet<string>,
   ): Promise<GlobalSessionStats> => {
-    const projects = await deps.scanner.listProjects();
+    const projects = await projectFolders(
+      deps.scanner,
+      deps.sessionMetadataService?.worktreeLinks,
+      await deps.scanner.listProjects(),
+    );
     const stats: GlobalSessionStats = createEmptyStats();
     const providerCatalog = await buildProviderProjectCatalog({
       projects,
@@ -375,8 +390,11 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
         seen.add(session.id);
 
         const metadata = deps.sessionMetadataService?.getMetadata(session.id);
-        const effectiveProjectId =
-          metadata?.workingProjectId ?? session.projectId;
+        const effectiveProjectId = filedProjectId(
+          deps.sessionMetadataService,
+          metadata,
+          session.projectId,
+        );
         if (
           accessibleProjectIds &&
           !accessibleProjectIds.has(effectiveProjectId)
@@ -692,7 +710,11 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     const projectsById = new Map(allProjects.map((p) => [p.id, p]));
     // Project filtering applies to the effective YA project after session
     // metadata is read, so scan every transcript project and filter below.
-    const projects = allProjects;
+    const projects = await projectFolders(
+      deps.scanner,
+      deps.sessionMetadataService?.worktreeLinks,
+      allProjects,
+    );
 
     // Build project options for filter dropdown (from all projects, sorted by name)
     const projectOptions: ProjectOption[] = allProjects
@@ -707,7 +729,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     // Collect all sessions with enriched data
     let allSessions: GlobalSessionItem[] = [];
     const providerCatalog = await buildProviderProjectCatalog({
-      projects: allProjects,
+      projects,
       codexScanner: deps.codexScanner,
     });
 
@@ -732,8 +754,16 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
               deps.sessionMetadataService.getRecapMessages(session.id),
             )
           : session;
-        const effectiveProjectId =
-          metadata?.workingProjectId ?? session.projectId;
+        const effectiveProjectId = filedProjectId(
+          deps.sessionMetadataService,
+          metadata,
+          session.projectId,
+        );
+        const worktreePath = sessionWorktreePath(
+          deps.sessionMetadataService,
+          metadata,
+          session.projectId,
+        );
         const effectiveProject =
           projectsById.get(effectiveProjectId) ?? project;
 
@@ -794,6 +824,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           model: overlaidSession.model,
           projectId: effectiveProjectId,
           projectName: effectiveProject.name,
+          ...(worktreePath && { worktreePath }),
           ownership,
           pendingInputType,
           activity,

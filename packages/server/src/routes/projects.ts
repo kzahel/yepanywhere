@@ -29,6 +29,7 @@ import {
 } from "./project-add-request.js";
 import {
   decideProjectCreation,
+  type ProjectCreationOwner,
   ensureProjectDirectory,
   isContainedOnDisk,
   probeProjectFolder,
@@ -42,6 +43,7 @@ import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.
 import {
   CLAUDE_PROJECTS_DIR,
   decodeProjectId,
+  encodeProjectId,
   getProjectIdentityKey,
   getProjectName,
   isAbsolutePath,
@@ -77,6 +79,17 @@ import type { Project, SessionSummary } from "../supervisor/types.js";
 import { buildProviderProjectCatalog } from "./provider-catalog.js";
 import { getActiveSessionIndexOptions } from "./session-list-options.js";
 import { sessionListTiming } from "./session-list-timing.js";
+import { levelFor } from "../auth/limitedUserPolicy.js";
+import {
+  filedProjectId,
+  listedProjectId,
+  sessionWorktreePath,
+} from "../metadata/session-working-project.js";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
+import {
+  addedWorktreeOwner,
+  fileAddedWorktree,
+} from "./project-worktree-owner.js";
 
 export interface ProjectsDeps {
   providerChildRelationships?: ProviderChildRelationshipService;
@@ -98,6 +111,8 @@ export interface ProjectsDeps {
     LimitedUsersService,
     "grantNewSessionProject" | "list"
   >;
+  /** Whether a worktree's sessions may be listed under its owning project. */
+  mayFoldWorktree?: WorktreeFoldPolicy;
   eventBus?: EventBus;
   projectQueueService?: Pick<ProjectQueueService, "listAll" | "listProject">;
   sessionIndexService?: SessionIndexService;
@@ -322,6 +337,49 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     return visibleProjects;
   }
 
+  const listed = (projectId: UrlProjectId) =>
+    listedProjectId(deps.sessionMetadataService, projectId);
+
+  /**
+   * The project a request reads. A worktree's id answers with the project its
+   * sessions are listed under, unless this limited user cannot reach that one.
+   */
+  async function requestedProject(
+    c: Context,
+    projectId: UrlProjectId,
+  ): Promise<Project | null> {
+    const principal = principalFor(c);
+    const listedId = listed(projectId);
+    const reachable =
+      principal.kind !== "limited" ||
+      levelFor(principal.grants, listedId) !== "none";
+    return deps.scanner.getOrCreateProject(reachable ? listedId : projectId);
+  }
+
+  /**
+   * The project a change names, which must be listed already: an arbitrary
+   * folder must not gain metadata, or become a project, through one. A
+   * worktree's id names the project it is listed under, as in a read.
+   */
+  function changedProject(projectId: UrlProjectId): Promise<Project | null> {
+    return deps.scanner.getProject(listed(projectId));
+  }
+
+  /** The project's own folder, then each worktree folder filed under it. */
+  async function sessionFolders(project: Project): Promise<Project[]> {
+    const worktrees =
+      deps.sessionMetadataService?.worktreeLinks?.worktreesOf(project.id) ?? [];
+    const members = await Promise.all(
+      worktrees.map((path) =>
+        // A deleted worktree's transcripts are still there to list.
+        deps.scanner.getOrCreateProject(encodeProjectId(path), undefined, {
+          savedSession: true,
+        }),
+      ),
+    );
+    return [project, ...members.filter((member) => member !== null)];
+  }
+
   /** Whether the path is someone else's or nobody's project, or a hidden one. */
   function claimedByOther(
     path: string,
@@ -379,6 +437,120 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       publishCodeNameChanges(update.changedProjectIds);
     }
     return registered;
+  }
+
+  type AddedProject =
+    | { project: Project }
+    | { error: string; status: 403 | 404 };
+
+  const claimedProject: AddedProject = {
+    error: CLAIMED_PROJECT_ERROR,
+    status: 403,
+  };
+  const notADirectory: AddedProject = {
+    error: "Path does not exist or is not a directory",
+    status: 404,
+  };
+
+  /** Add a folder as a project of its own. */
+  async function addFolder(
+    {
+      projectPath,
+      projectId,
+    }: { projectPath: string; projectId: UrlProjectId },
+    enteredPath: string,
+    owner: ProjectCreationOwner | undefined,
+    request: AddProjectRequest,
+  ): Promise<AddedProject> {
+    const project = await deps.scanner.getOrCreateProject(projectId);
+    if (!project) return notADirectory;
+    const metadata = deps.projectMetadataService;
+    if (!metadata) return { project };
+    // Another request may have registered or hidden it during directory
+    // preparation. Recheck immediately before addProject mutates metadata.
+    const registered = metadata.getMetadata(projectId);
+    if (owner && claimedByOther(projectPath, registered, owner))
+      return claimedProject;
+    return {
+      project: await registerAddedProject(metadata, {
+        project,
+        projectId,
+        projectPath,
+        enteredPath,
+        ownerUsername: owner?.username,
+        request,
+      }),
+    };
+  }
+
+  /**
+   * Add the project a linked worktree belongs to, and file the worktree under
+   * it. Null when the folder is to be added as itself.
+   */
+  async function addWorktree(
+    worktreePath: string,
+    owner: ProjectCreationOwner | undefined,
+    request: AddProjectRequest,
+  ): Promise<AddedProject | null> {
+    const links = deps.sessionMetadataService?.worktreeLinks;
+    const metadata = deps.projectMetadataService;
+    const mayFold = deps.mayFoldWorktree;
+    if (!links || !mayFold) return null;
+    const ownerPath = await addedWorktreeOwner(worktreePath, {
+      owner,
+      scanner: deps.scanner,
+      mayFold,
+      claimedByOther: async (path) => {
+        const id = encodeProjectId(path);
+        const record =
+          metadata?.getMetadata(id) ?? (await deps.scanner.getProject(id));
+        return owner !== undefined && claimedByOther(path, record, owner);
+      },
+    });
+    if (!ownerPath) return null;
+    // The main checkout may be filed under another project itself. A limited
+    // user has been checked against that checkout only, so gets no other.
+    const projectPath =
+      (!owner && links.linkOf(ownerPath)?.ownerPath) || ownerPath;
+    const projectId = encodeProjectId(projectPath);
+    // Names typed for a worktree do not rename a project already listed.
+    const names = (await deps.scanner.getProject(projectId))
+      ? { ...request, name: null, codeName: null }
+      : request.name === getProjectName(worktreePath)
+        ? { ...request, name: null }
+        : request;
+    const project = await deps.scanner.getOrCreateProject(projectId);
+    if (!project) return notADirectory;
+    const filed = await fileAddedWorktree({
+      links,
+      metadata,
+      worktreePath,
+      ownerPath,
+      projectPath,
+      mayFold,
+      claimedByOther: () =>
+        owner !== undefined &&
+        claimedByOther(projectPath, metadata?.getMetadata(projectId), owner),
+      register: async () =>
+        metadata
+          ? registerAddedProject(metadata, {
+              project,
+              projectId,
+              projectPath,
+              enteredPath: projectPath,
+              ownerUsername: owner?.username,
+              request: names,
+            })
+          : project,
+    });
+    if (filed.kind === "separate") return null;
+    if (filed.kind === "refused") return claimedProject;
+    return {
+      project:
+        filed.registered ??
+        (await deps.scanner.getOrCreateProject(projectId)) ??
+        project,
+    };
   }
 
   /** User override first, else the cached README/manifest derivation. */
@@ -458,7 +630,12 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
         const now = new Date().toISOString();
         ownedSessions.set(process.sessionId, {
           id: process.sessionId,
-          projectId: projectId as UrlProjectId,
+          // Its launch folder, when that is a worktree filed under this project.
+          projectId:
+            process.launchProjectId !== undefined &&
+            listed(process.launchProjectId) !== process.launchProjectId
+              ? process.launchProjectId
+              : (projectId as UrlProjectId),
           title: null, // Title will be populated once file has content
           fullTitle: null,
           createdAt: process.startedAt.toISOString(),
@@ -537,8 +714,11 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
         metadata?.parentSessionKind ?? overlaidSession.parentSessionKind;
       const forkedFromSessionId =
         metadata?.forkedFromSessionId ?? overlaidSession.forkedFromSessionId;
-      const effectiveProjectId =
-        metadata?.workingProjectId ?? overlaidSession.projectId;
+      const worktreePath = sessionWorktreePath(
+        deps.sessionMetadataService,
+        metadata,
+        overlaidSession.projectId,
+      );
 
       return {
         ...overlaidSession,
@@ -550,7 +730,12 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
           overlaidSession.updatedAt,
           process,
         ),
-        projectId: effectiveProjectId,
+        projectId: filedProjectId(
+          deps.sessionMetadataService,
+          metadata,
+          overlaidSession.projectId,
+        ),
+        ...(worktreePath && { worktreePath }),
         ownership,
         pendingInputType,
         activity,
@@ -733,8 +918,8 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    // Use getOrCreateProject to support new projects without sessions yet
-    const project = await deps.scanner.getOrCreateProject(projectId);
+    // Also answers for new projects without sessions yet
+    const project = await requestedProject(c, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -844,7 +1029,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     // A link is a way to reach a folder, not a project, so the folder it
     // names is what gets registered (topics/project-paths.md). A limited
     // user's project keeps the path their access names.
-    const { projectPath, projectId } = owner
+    const added = owner
       ? {
           projectPath: normalizedPath,
           projectId: toUrlProjectId(normalizedPath),
@@ -857,33 +1042,14 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
             deps.projectMetadataService,
           ),
         );
-    let project = await deps.scanner.getOrCreateProject(projectId);
-
-    if (!project) {
-      return c.json(
-        { error: "Path does not exist or is not a directory" },
-        404,
-      );
-    }
+    const filed = await addWorktree(added.projectPath, owner, request);
+    const result =
+      filed ?? (await addFolder(added, normalizedPath, owner, request));
+    if ("error" in result)
+      return c.json({ error: result.error }, result.status);
+    const { project } = result;
     void warmGitAuthorPalette(project.path, deps.storagePolicy);
 
-    // Persist the project so it appears in future listings
-    if (deps.projectMetadataService) {
-      // Another request may have registered or hidden it during directory
-      // preparation. Recheck immediately before addProject mutates metadata.
-      const registered = deps.projectMetadataService.getMetadata(projectId);
-      if (owner && claimedByOther(projectPath, registered, owner)) {
-        return c.json({ error: CLAIMED_PROJECT_ERROR }, 403);
-      }
-      project = await registerAddedProject(deps.projectMetadataService, {
-        project,
-        projectId,
-        projectPath,
-        enteredPath: normalizedPath,
-        ownerUsername: owner?.username,
-        request,
-      });
-    }
     // Owning a project is what makes it theirs to use; without the grant it
     // would vanish from their own project list the moment it was made.
     if (owner) {
@@ -892,7 +1058,9 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
         project.id,
       );
     }
-    publishProjectsChanged([project.id]);
+    publishProjectsChanged(
+      filed ? [project.id, encodeProjectId(added.projectPath)] : [project.id],
+    );
 
     const codeNameByProjectId = await codeNamesForProjects([project]);
     return c.json({
@@ -926,9 +1094,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       return c.json({ error: "caption must be a string or null" }, 400);
     }
 
-    // Only a listed project takes a caption; an arbitrary directory's id
-    // must not gain app-data metadata through this route.
-    const project = await deps.scanner.getProject(projectId);
+    const project = await changedProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -980,9 +1146,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       return c.json({ error: "name must be a string or null" }, 400);
     }
 
-    // Only a listed project takes a name; an arbitrary directory's id must
-    // not become a project through a rename.
-    const project = await deps.scanner.getProject(projectId);
+    const project = await changedProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -1004,7 +1168,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     await deps.projectMetadataService.setProjectNameOverride(project.id, name);
     deps.scanner.invalidateCache();
     publishProjectsChanged([project.id]);
-    const renamed = (await deps.scanner.getProject(projectId)) ?? project;
+    const renamed = (await changedProject(projectId)) ?? project;
     return c.json({ name: renamed.name });
   });
 
@@ -1027,7 +1191,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       return c.json({ error: "codeName is required" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId);
+    const project = await changedProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -1064,7 +1228,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       return c.json({ error: "Project removal is unavailable" }, 501);
     }
 
-    const project = await deps.scanner.getProject(projectId);
+    const project = await changedProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -1116,36 +1280,51 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
 
     const includeArchived = c.req.query("includeArchived") === "true";
 
-    // Use getOrCreateProject to support new projects without sessions yet
-    const project = await deps.scanner.getOrCreateProject(projectId);
+    // Also answers for new projects without sessions yet
+    const project = await requestedProject(c, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
 
+    const folders = await sessionFolders(project);
     const providerCatalog = await buildProviderProjectCatalog({
-      projects: [project],
+      projects: folders,
       codexScanner: deps.codexScanner,
     });
-    let sessions = await listSessionsAcrossProviders(
-      project,
-      {
-        readerFactory: deps.readerFactory,
-        identities: deps.sessionMetadataService?.identities,
-        getRecordedProvider: (id) =>
-          deps.sessionMetadataService?.getProvider?.(id),
-        sessionIndexService: deps.sessionIndexService,
-        codexSessionsDir: deps.codexSessionsDir,
-        codexReaderFactory: deps.codexReaderFactory,
-        grokSessionsDir: deps.grokSessionsDir,
-        grokReaderFactory: deps.grokReaderFactory,
-        piSessionsDir: deps.piSessionsDir,
-        piReaderFactory: deps.piReaderFactory,
-      },
-      providerCatalog,
-      includeArchived
-        ? undefined
-        : getActiveSessionIndexOptions(deps.sessionAutoArchiveDays),
-    );
+    const listOptions = includeArchived
+      ? undefined
+      : getActiveSessionIndexOptions(deps.sessionAutoArchiveDays);
+    const folderOf = new Map<string, Project>();
+    let sessions: SessionSummary[] = [];
+    for (const folder of folders)
+      for (const session of await listSessionsAcrossProviders(
+        folder,
+        {
+          readerFactory: deps.readerFactory,
+          identities: deps.sessionMetadataService?.identities,
+          foldersBeside: (id) =>
+            deps.sessionMetadataService?.worktreeLinks?.foldersBeside(id) ?? [],
+          openFolder: (id) =>
+            deps.scanner.getOrCreateProject(id, undefined, {
+              savedSession: true,
+            }),
+          getRecordedProvider: (id) =>
+            deps.sessionMetadataService?.getProvider?.(id),
+          sessionIndexService: deps.sessionIndexService,
+          codexSessionsDir: deps.codexSessionsDir,
+          codexReaderFactory: deps.codexReaderFactory,
+          grokSessionsDir: deps.grokSessionsDir,
+          grokReaderFactory: deps.grokReaderFactory,
+          piSessionsDir: deps.piSessionsDir,
+          piReaderFactory: deps.piReaderFactory,
+        },
+        providerCatalog,
+        listOptions,
+      )) {
+        if (folderOf.has(session.id)) continue;
+        folderOf.set(session.id, folder);
+        sessions.push(session);
+      }
 
     // Add missing owned sessions (new sessions that don't have user/assistant messages yet)
     const resolvedProjectId = project.id;
@@ -1156,19 +1335,25 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       deps.sessionMetadataService,
       project.id,
       deps.signal,
-      includeArchived
-        ? undefined
-        : getActiveSessionIndexOptions(deps.sessionAutoArchiveDays)
-            ?.activeAfterMs,
+      listOptions?.activeAfterMs,
     ).filter((session) =>
       projectIdsShareIdentity(session.projectId, resolvedProjectId),
     );
-    const withChildren = await attachProviderChildSessions(
-      enriched,
-      project,
-      providerResolutionDeps(deps),
-      "accepted-or-cheap",
+    // Children are read from the folder their parent ran in.
+    const children = await Promise.all(
+      folders.map((folder) =>
+        attachProviderChildSessions(
+          enriched.filter(
+            (session) => (folderOf.get(session.id) ?? project) === folder,
+          ),
+          folder,
+          providerResolutionDeps(deps),
+          "accepted-or-cheap",
+        ),
+      ),
     );
+    const byId = new Map(children.flat().map((row) => [row.id, row]));
+    const withChildren = enriched.map((row) => byId.get(row.id) ?? row);
 
     return c.json({
       sessions: withRowChildStatuses(withChildren, deps.supervisor),

@@ -36,6 +36,7 @@ import type {
   SessionIdentityLookup,
   SessionIdentity,
 } from "../sessions/SessionIdentityStore.js";
+import { findSessionWorkProjectId } from "./session-folder-lookup.js";
 
 /** What the clone route reads from the sessions route deps. */
 export interface SessionCloneRouteDeps extends SessionProviderResolutionDeps {
@@ -283,16 +284,21 @@ export function registerSessionCloneRoute(
 
   // POST /api/projects/:projectId/sessions/:sessionId/clone - Clone a session
   routes.post("/projects/:projectId/sessions/:sessionId/clone", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
 
     // Validate projectId format at API boundary
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const target = await successorTarget(c, projectId, sessionId);
+    const target = await successorTarget(c, requestedProjectId, sessionId);
     if (target.refusal) return target.refusal;
 
+    const projectId = await findSessionWorkProjectId(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);

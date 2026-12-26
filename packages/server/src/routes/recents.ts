@@ -10,7 +10,11 @@ import type { ISessionIndexService } from "../indexes/types.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { RecentsService } from "../recents/index.js";
-import { decodeProjectId, getProjectName } from "../projects/paths.js";
+import {
+  decodeProjectId,
+  encodeProjectId,
+  getProjectName,
+} from "../projects/paths.js";
 import type { RetainedItemsDeps } from "./retained-session-collections.js";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
 import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
@@ -20,6 +24,11 @@ import type { GrokSessionReader } from "../sessions/grok-reader.js";
 import type { PiSessionReader } from "../sessions/pi-reader.js";
 import type { ISessionReader } from "../sessions/types.js";
 import type { Project } from "../supervisor/types.js";
+import {
+  filedProjectId,
+  listedProjectId,
+} from "../metadata/session-working-project.js";
+import { projectFolders } from "../projects/worktree-project-folding.js";
 
 export interface RecentsDeps extends RetainedItemsDeps {
   recentsService: RecentsService;
@@ -42,6 +51,27 @@ export function createRecentsRoutes(deps: RecentsDeps) {
   const routes = new Hono<{
     Variables: Record<typeof PRINCIPAL_VARIABLE, Principal>;
   }>();
+
+  const listed = (projectId: UrlProjectId) =>
+    listedProjectId(deps.sessionMetadataService, projectId);
+
+  /**
+   * The folders a visited session may be read from: the one the visit names,
+   * then the project it is listed under and that project's worktrees.
+   */
+  const visitedFolders = (projectId: UrlProjectId) => {
+    const worktrees =
+      deps.sessionMetadataService?.worktreeLinks?.worktreesOf(
+        listed(projectId),
+      ) ?? [];
+    return [
+      ...new Set([
+        projectId,
+        listed(projectId),
+        ...worktrees.map(encodeProjectId),
+      ]),
+    ];
+  };
 
   // GET /api/recents - Get recent session visits with enriched data
   // Optional query param: ?limit=N (default: 50)
@@ -72,10 +102,13 @@ export function createRecentsRoutes(deps: RecentsDeps) {
         const metadata = sourcesForVisit.length
           ? deps.sessionMetadataService?.getMetadata(entry.sessionId)
           : undefined;
+        // A visit may name the worktree folder its session was once listed as.
+        const visited = listed(entry.projectId as UrlProjectId);
         const candidates = sourcesForVisit.filter(
           (row) =>
-            row.projectId === entry.projectId ||
-            metadata?.workingProjectId === entry.projectId,
+            row.projectId === visited ||
+            (metadata?.workingProjectId !== undefined &&
+              listed(metadata.workingProjectId) === visited),
         );
         const row = candidates.length === 1 ? candidates[0] : undefined;
         // Missing from the retained catalog is not evidence of deletion. Do
@@ -84,7 +117,11 @@ export function createRecentsRoutes(deps: RecentsDeps) {
           visits.push(entry);
           continue;
         }
-        const projectId = metadata?.workingProjectId ?? row.projectId;
+        const projectId = filedProjectId(
+          deps.sessionMetadataService,
+          metadata,
+          row.projectId as UrlProjectId,
+        );
         visits.push({ ...entry, projectId });
         enriched.push({
           ...entry,
@@ -111,7 +148,13 @@ export function createRecentsRoutes(deps: RecentsDeps) {
     }
 
     // Load all projects once and build a lookup map
-    const allProjects = await deps.scanner.listProjects();
+    const listedProjects = await deps.scanner.listProjects();
+    const projectNames = new Map(listedProjects.map((p) => [p.id, p.name]));
+    const allProjects = await projectFolders(
+      deps.scanner,
+      deps.sessionMetadataService?.worktreeLinks,
+      listedProjects,
+    );
     const projectMap = new Map(allProjects.map((p) => [p.id, p]));
 
     // Enrich each entry with session data
@@ -122,32 +165,41 @@ export function createRecentsRoutes(deps: RecentsDeps) {
       // Cast to UrlProjectId - the recents service stores strings but they are valid UrlProjectIds
       const projectId = entry.projectId as UrlProjectId;
 
-      const project = projectMap.get(projectId);
-      if (!project) {
+      const candidates = visitedFolders(projectId).flatMap(
+        (id) => projectMap.get(id) ?? [],
+      );
+      if (candidates.length === 0) {
         // Project no longer exists - skip this entry
         continue;
       }
 
-      const projectName = project.name;
-      const resolved = await findSessionListSummaryAcrossProviders(
-        project,
-        entry.sessionId,
-        projectId,
-        {
-          readerFactory: deps.readerFactory,
-          identities: deps.sessionMetadataService?.identities,
-          getRecordedProvider: (id) =>
-            deps.sessionMetadataService?.getProvider?.(id),
-          sessionIndexService: deps.sessionIndexService,
-          codexSessionsDir: deps.codexSessionsDir,
-          codexReaderFactory: deps.codexReaderFactory,
-          grokSessionsDir: deps.grokSessionsDir,
-          grokReaderFactory: deps.grokReaderFactory,
-          piSessionsDir: deps.piSessionsDir,
-          piReaderFactory: deps.piReaderFactory,
-        },
-        undefined,
-      );
+      let resolved: Awaited<
+        ReturnType<typeof findSessionListSummaryAcrossProviders>
+      > = null;
+      let project = candidates[0]!;
+      for (const candidate of candidates) {
+        project = candidate;
+        resolved = await findSessionListSummaryAcrossProviders(
+          candidate,
+          entry.sessionId,
+          candidate.id as UrlProjectId,
+          {
+            readerFactory: deps.readerFactory,
+            identities: deps.sessionMetadataService?.identities,
+            getRecordedProvider: (id) =>
+              deps.sessionMetadataService?.getProvider?.(id),
+            sessionIndexService: deps.sessionIndexService,
+            codexSessionsDir: deps.codexSessionsDir,
+            codexReaderFactory: deps.codexReaderFactory,
+            grokSessionsDir: deps.grokSessionsDir,
+            grokReaderFactory: deps.grokReaderFactory,
+            piSessionsDir: deps.piSessionsDir,
+            piReaderFactory: deps.piReaderFactory,
+          },
+          undefined,
+        );
+        if (resolved) break;
+      }
       if (!resolved) {
         unresolved.push(entry.sessionId);
         continue;
@@ -155,10 +207,10 @@ export function createRecentsRoutes(deps: RecentsDeps) {
 
       enriched.push({
         sessionId: entry.sessionId,
-        projectId: entry.projectId,
+        projectId: listed(projectId),
         visitedAt: entry.visitedAt,
         title: resolved.summary.title,
-        projectName,
+        projectName: projectNames.get(listed(projectId)) ?? project.name,
         provider: resolved.summary.provider as ProviderName,
       });
     }

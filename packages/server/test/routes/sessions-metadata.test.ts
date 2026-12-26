@@ -5051,6 +5051,7 @@ describe("Sessions metadata route", () => {
       id: "proc-new",
       sessionId: "sess-fork",
       projectId: project.id,
+      launchProjectId: project.id,
       provider: "claude",
       model: "sonnet",
       resolvedModel: "sonnet",

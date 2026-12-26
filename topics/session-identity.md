@@ -438,6 +438,11 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   operations continue to refuse conflicts. New discovery preflights a batch
   before writing: competing new claims for one public id are all withheld,
   independent of enumeration order, and valid imports share one transaction.
+  Reads of one folder, provider or row keep the same rule for the folders of
+  one project: no transcript is adopted while a folder listed with its own has
+  another under the same id, by any provider. Lists and lookups ask every
+  provider's store before adopting or opening either, without the age limit of
+  the list; a catalogue projection asks the published catalogue.
   Unexpected storage/validation failures still propagate and roll back.
   Retained list/Inbox/sidebar and recents responses use existing `complete:false`
   and a generic `refreshError` when observations are withheld. v0 session lists
@@ -738,12 +743,21 @@ keep their own folder whatever project they are filed under:
 - An Antigravity, Grok or Pi session runs in the folder it started in. Those
   adapters refuse to continue a conversation from any other folder.
 
+A session a person started in a linked worktree themselves also runs there while
+it is
+[listed under the worktree's project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
+Nothing is saved for that: a request names the listed project, and the stored
+folder of a session's transcript names the worktree. Its forks, clones and
+restarts run there too. Moved to another project, it follows the rules above.
+
 Every resume, wake and reactivation follows this rule, in the app and in HTTP
 API v0. The saved project does not change, so the session stays listed where
 the user put it, and its events, access checks and queue state go by that
 project too. If the folder it needs is gone, the resume is refused; the app
 names that folder with `project-folder-missing`, and so does the message of
-v0's failed receipt.
+v0's failed receipt. A v0 resume that waited is refused if the session has
+since come to be listed under another project or to run in another folder: its
+caller was authorized for the first.
 `packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
 
 A session created in a worktree saves three facts, together with its creation:

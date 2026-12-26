@@ -27,7 +27,7 @@ async function open() {
 /** What a process launched in the original project records about itself. */
 function running(level: "none" | "project-write") {
   return persistedSandboxFromProcess({
-    projectId: encodeProjectId(origin),
+    launchProjectId: encodeProjectId(origin),
     projectPath: origin,
     provider: "claude",
     sandboxEnforcement: { effective: level },

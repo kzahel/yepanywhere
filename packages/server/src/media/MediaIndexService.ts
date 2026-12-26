@@ -58,6 +58,8 @@ interface MediaIndexDependencies {
         | undefined
       >
     | undefined;
+  /** Files a worktree's sessions under the project that owns it. */
+  listedProjectId?(projectId: string): string;
   segments(
     row: ProjectedCatalogRow,
     signal: AbortSignal,
@@ -234,11 +236,12 @@ export class MediaIndexService {
     row: MediaCatalogRow | undefined,
     metadata: { workingProjectId?: string; createdByUser?: string } | undefined,
   ): MediaCatalogRow | undefined {
-    if (!row || !metadata) return row;
+    if (!row) return row;
+    const projectId = metadata?.workingProjectId ?? row.projectId;
     return {
       ...row,
-      owner: metadata.createdByUser,
-      projectId: metadata.workingProjectId ?? row.projectId,
+      ...(metadata && { owner: metadata.createdByUser }),
+      projectId: this.deps.listedProjectId?.(projectId) ?? projectId,
     };
   }
 
@@ -460,7 +463,7 @@ export class MediaIndexService {
           fallbackTime,
           tools,
           segments[segment]?.ordinal,
-          row.projectPath,
+          row.worktreePath ?? row.projectPath,
           antigravity,
         ),
     );

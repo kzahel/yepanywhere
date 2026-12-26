@@ -8,6 +8,7 @@ import {
 import type { Context, Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
 import type { SessionMetadataService } from "../metadata/index.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import {
@@ -42,6 +43,7 @@ import {
   resolveForkAfterBoundary,
   resolveForkBeforeBoundary,
 } from "./session-fork-boundary.js";
+import { findSessionWorkProjectId } from "./session-folder-lookup.js";
 
 type SessionForkKind =
   | "clone-latest-complete"
@@ -239,14 +241,19 @@ export function registerSessionForkRoute(
   // starting a process or sending any message ("fork from here" / rewind).
   // The forked session opens cold; the next user send resumes it normally.
   routes.post("/projects/:projectId/sessions/:sessionId/fork", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
 
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const target = await successorTarget(c, projectId, sessionId);
+    const target = await successorTarget(c, requestedProjectId, sessionId);
     if (target.refusal) return target.refusal;
+    const projectId = await findSessionWorkProjectId(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
     const project = await deps.scanner.getOrCreateProject(projectId);
     if (!project) {
       return c.json({ error: "Project not found or path does not exist" }, 404);
@@ -380,7 +387,12 @@ export function registerSessionForkRoute(
         },
         "Transcript fork failed",
       );
-      return forkFailureResponse(c, error, projectId, request.hasIntentFields);
+      return forkFailureResponse(
+        c,
+        error,
+        listedProjectId(deps.sessionMetadataService, projectId),
+        request.hasIntentFields,
+      );
     }
 
     void deps.userUsageService?.recordSession(actingUsername(c));
@@ -392,7 +404,7 @@ export function registerSessionForkRoute(
 
     return c.json({
       sessionId: fork.sessionId,
-      projectId,
+      projectId: listedProjectId(deps.sessionMetadataService, projectId),
       provider: providerName,
       title: forkTitle,
       forkedFrom: sessionId,

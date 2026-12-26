@@ -8,7 +8,8 @@ Topic: project-paths
 
 Status: **implemented (2026-11-14)** for adding a project and starting a
 session from the UI, on macOS and Linux. Qualified with real Claude and Codex
-processes on both; see [limits](#limits).
+processes on both; see [limits](#limits). Filing linked worktrees under their
+project: **implemented (2026-12-26)**.
 
 ## Why
 
@@ -117,7 +118,87 @@ worktree of a project, from the repository's files and without running `git`:
   So do those of a repository whose `core.bare` cannot be told from its own
   config: a value git would refuse, or an `[include]` that might set it.
 - Both paths are compared by the folder they name on macOS and Linux, and by
-  spelling on Windows, as everywhere in this contract.
+  spelling on Windows, as everywhere in this contract. A backslash separates
+  folders only on Windows; elsewhere it is part of a folder's name.
+
+### A worktree's sessions are listed under its project
+
+A linked worktree is not a project of its own. A session a person started in
+one, inside or outside YA and with any provider, belongs to the main project:
+
+- **One card.** Project lists, session lists, search, Inbox, counts, latest
+  activity and v0's `projectId` all use the main project, including when it has
+  no session of its own. An address saved with the worktree as the project
+  still opens, is still changed or hidden as the main project, and a live share
+  made for one still serves its session. The change is only in what is listed:
+  the transcript, its binding and the folder the session resumes in stay the
+  worktree's
+  ([session identity](session-identity.md#folder-a-resumed-session-runs-in)).
+- **The session names its worktree.** Session lists, details and metadata carry
+  `worktreePath` when a session runs in a worktree of the project it is listed
+  under. The session header shows that folder's name beside the project, and
+  the full path as its tooltip. For a project below the repository root it
+  names the worktree, not the folder both have. Public shares omit the path.
+- **Links are remembered.** `project_worktree_links` records a worktree's owner
+  once the check above has passed. Nothing on disk can say whose a deleted
+  worktree was, so the record is kept and the sessions stay where they were,
+  across restarts. It is dropped or changed only when the path exists again and
+  is something else: a plain folder, a repository, or a worktree of another
+  project. A path or repository that cannot be read changes nothing.
+- **A link counts by where it ends.** The main project can itself become a
+  worktree later. Sessions are then filed under the last project in the chain,
+  and access rules judge the worktree against that one. Links that lead back
+  to themselves file nothing. While the rules cannot answer for a new end, the
+  worktree stays under the project it had, also when a link further along the
+  chain is to be dropped.
+- **One folder, one transcript store.** Two transcripts with one session id in
+  two worktrees of a project are still an identity conflict, and are withheld
+  as they would be in two projects: no list shows either, a request for the id
+  answers 404, and neither is given a saved identity, in whatever order the
+  folders and providers are read. A Claude and a Codex session count alike. An identity saved, or a folder recorded, before the second
+  one appeared still says which is meant. Once one of the two is gone the
+  other is listed and opens.
+- **Checks are cheap.** Links are checked when projects are discovered and when
+  the session catalog names a folder not seen before. Requests that arrive
+  during a check share the next one. A folder with its own
+  `.git/HEAD` is settled by that one lookup, and `git` is never run. An append to
+  a worktree transcript updates the main project without discovery.
+- **Adding a worktree adds its project.** `POST /api/projects` answers with the
+  main project, as it does for a link. A name typed with it applies only if
+  that project was not listed yet. A refused request leaves no link. Whether
+  the user may have the project is checked in the step that links and lists
+  it, and a project another request listed or hid meanwhile stays as that
+  request left it. A worktree that may not be filed under its project after
+  all is added as itself.
+- **Access is not widened.** A worktree stays its own project when it or the
+  main project belongs to a different limited user, when the main project
+  belongs to a limited user and the worktree is outside their directory, or
+  when a user's access to the worktree is higher than to the main project.
+  Otherwise access to a project includes its worktrees' sessions
+  ([limited users](limited-users.md#project-creation)).
+- **Moving a session still wins.** One filed under another project by hand
+  stays there. Moving it back to its worktree's project clears that choice.
+- **Hiding goes by the project shown.** A worktree is shown or hidden with its
+  project.
+- **Files are granted by folder.** Rules that decide which files may be read
+  keep treating each worktree as its own folder. A limited user who may read a
+  worktree's session through the main project reads the worktree's files, or
+  an artifact made there, only when their grants cover the worktree too.
+
+Limits:
+
+- A worktree deleted before this version ran was never verified. Its sessions
+  keep their own card, and so do those of a worktree whose main checkout has no
+  matching subfolder.
+- A session is refused, not started in the main checkout, when its worktree is
+  gone.
+- File links in a worktree's session still open the main checkout's files
+  ([gap](../gaps/session-worktree-file-links.md)).
+- A review or a [project app](project-service.md) is stored for the folder it
+  was made in.
+- Fork, clone and restart of a session YA itself created in a worktree run in
+  the main checkout; those of a session started there by hand stay in the
+  worktree.
 
 ## What a provider is told
 
@@ -196,6 +277,13 @@ stays readable with the folder deleted, and is then refused on resume.
 `test/routes/projects.test.ts` adding through a link, and
 `test/sessions/catalog-identity-projection.test.ts` a saved Claude session
 whose link changes.
+
+For worktrees, `test/git/worktrees.test.ts` covers the check itself and
+`test/projects/project-worktree-links.test.ts` the remembered links, both on
+real repositories. `test/routes/folded-worktree-projects.test.ts` lists, reads
+and adds Claude, Codex and Antigravity worktree sessions through the whole app,
+`test/routes/worktree-session.test.ts` resumes, forks and restarts one, and
+`test/auth/project-creation-app.test.ts` covers limited users.
 
 ## See also
 

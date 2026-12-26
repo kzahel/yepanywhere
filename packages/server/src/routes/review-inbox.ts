@@ -9,6 +9,8 @@ import type { ReviewProject } from "../review/ReviewInboxSources.js";
 /** Backstop for project-set changes, which publish no review event yet. */
 const DEFAULT_PROJECT_SET_TTL_MS = 5_000;
 const MAX_REVIEW_INBOX_RETARGETS = 4;
+/** Reviews are stored with the folder they are of, worktree or not. */
+const SEPARATE_WORKTREES = { worktrees: "separate" } as const;
 
 interface ReviewInboxProjection {
   items: ReviewInboxItem[];
@@ -21,6 +23,8 @@ export interface ReviewInboxDeps {
     read(projects: readonly ReviewProject[]): Promise<ReviewInboxItem[]>;
   };
   isEnabled: () => boolean;
+  /** The project a folder's reviews are listed under. */
+  listedProjectId?: (projectId: string) => string;
   projectSetTtlMs?: number;
   now?: () => number;
 }
@@ -52,11 +56,11 @@ export function createReviewInboxRoutes(deps: ReviewInboxDeps): Hono {
     // is an optional feed of the visible Inbox. Newly discovered projects join
     // the next project-set bucket. An empty list is an answer only once
     // discovery vouches for it.
-    const view = await deps.scanner.readRetainedProjects();
+    const view = await deps.scanner.readRetainedProjects(SEPARATE_WORKTREES);
     const projects =
       view.projects.length > 0 || (view.complete && !view.refreshError)
         ? view.projects
-        : await deps.scanner.listProjects();
+        : await deps.scanner.listProjects(SEPARATE_WORKTREES);
     return { items: await deps.inbox.read(projects) };
   };
 
@@ -108,7 +112,10 @@ export function createReviewInboxRoutes(deps: ReviewInboxDeps): Hono {
     const projectId = c.req.query("projectId");
     return c.json({
       items: projectId
-        ? items.filter((item) => item.projectId === projectId)
+        ? items.filter(
+            ({ projectId: id }) =>
+              (deps.listedProjectId?.(id) ?? id) === projectId,
+          )
         : items,
     });
   });

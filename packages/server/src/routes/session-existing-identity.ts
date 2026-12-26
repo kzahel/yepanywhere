@@ -25,10 +25,13 @@ import {
   getSessionSources,
   getSessionSourceForProvider,
   resolveLegacySessionSource,
-  findSessionListSummaryAcrossProviders,
   type ProviderResolutionDeps,
 } from "../sessions/provider-resolution.js";
 import type { Project } from "../supervisor/types.js";
+import {
+  AMBIGUOUS_TRANSCRIPT,
+  findTranscriptFolder,
+} from "./session-folder-lookup.js";
 
 export interface ExistingSessionIdentity {
   provider: ProviderName;
@@ -60,21 +63,31 @@ interface ExistingSessionIdentityOptions {
   providerDeps: ProviderResolutionDeps;
 }
 
+/** How a session's project is looked up when its folder may be gone. */
+function savedFolder({ folderOptional }: ExistingSessionIdentityOptions) {
+  return folderOptional ? { savedSession: true } : undefined;
+}
+
 /** Settle one transcript project and provider into an identity. */
 async function finishIdentity(
-  { metadata, scanner, providerDeps }: ExistingSessionIdentityOptions,
+  options: ExistingSessionIdentityOptions,
   transcriptProject: Project,
   transcriptProjectId: UrlProjectId,
   provider: ProviderName,
   source: ExistingSessionIdentity["source"],
   native?: NativeSessionRef,
 ): Promise<ExistingSessionIdentity | null> {
+  const { metadata, scanner, providerDeps } = options;
   if (providerDeps.signal?.aborted) return null;
   const workingProjectId = metadata?.workingProjectId ?? transcriptProjectId;
   const workingProject =
     workingProjectId === transcriptProjectId
       ? transcriptProject
-      : await scanner.getOrCreateProject(workingProjectId);
+      : await scanner.getOrCreateProject(
+          workingProjectId,
+          undefined,
+          savedFolder(options),
+        );
   return workingProject && !providerDeps.signal?.aborted
     ? {
         provider,
@@ -95,7 +108,7 @@ async function resolveStoredIdentity(
 ): Promise<ExistingSessionIdentity | null> {
   const { sessionId, metadata, scanner, providerDeps } = options;
   if (identity.sessionId !== sessionId || !identity.native) return null;
-  const saved = options.folderOptional ? { savedSession: true } : undefined;
+  const saved = savedFolder(options);
   const transcriptProject = await scanner.getOrCreateProject(
     identity.projectId,
     undefined,
@@ -132,8 +145,11 @@ async function resolveNativeIdentity(
   );
   if (!native || providerDeps.signal?.aborted) return null;
   const transcriptProjectId = encodeProjectId(native.projectPath);
-  const transcriptProject =
-    await scanner.getOrCreateProject(transcriptProjectId);
+  const transcriptProject = await scanner.getOrCreateProject(
+    transcriptProjectId,
+    undefined,
+    savedFolder(options),
+  );
   if (!transcriptProject || providerDeps.signal?.aborted) return null;
   const source = getSessionSourceForProvider(
     transcriptProject,
@@ -161,7 +177,8 @@ async function resolveNativeIdentity(
 
 /**
  * Look for the session in its recorded transcript project, then the requested
- * one. Undefined when neither lists it; null when the match cannot be used.
+ * folder and those listed with it. Undefined when none has it; null when the
+ * match cannot be used.
  */
 async function resolveCandidateProject(
   options: ExistingSessionIdentityOptions,
@@ -169,40 +186,35 @@ async function resolveCandidateProject(
 ): Promise<ExistingSessionIdentity | null | undefined> {
   const { sessionId, requestProjectId, metadata, scanner, providerDeps } =
     options;
-  const candidateProjectIds = [
-    metadata?.transcriptProjectId,
-    requestProjectId,
-  ].filter(
-    (candidate, index, values): candidate is UrlProjectId =>
-      candidate !== undefined && values.indexOf(candidate) === index,
-  );
-  for (const candidateProjectId of candidateProjectIds) {
-    if (providerDeps.signal?.aborted) return null;
-    const candidateProject =
-      await scanner.getOrCreateProject(candidateProjectId);
-    if (providerDeps.signal?.aborted) return null;
-    if (!candidateProject) continue;
-    const resolved = await findSessionListSummaryAcrossProviders(
-      candidateProject,
-      sessionId,
-      candidateProjectId,
-      providerDeps,
-      providerPreference,
-      { kind: "legacy" },
-    );
-    if (!resolved) continue;
-    return finishIdentity(
+  const found = await findTranscriptFolder({
+    sessionId,
+    recorded: metadata?.transcriptProjectId,
+    folders: [
+      requestProjectId,
+      ...(providerDeps.foldersBeside?.(requestProjectId) ?? []).map(
+        encodeProjectId,
+      ),
+    ],
+    open: (projectId) =>
+      scanner.getOrCreateProject(projectId, undefined, savedFolder(options)),
+    providerDeps,
+    provider: providerPreference,
+  });
+  if (providerDeps.signal?.aborted || found === AMBIGUOUS_TRANSCRIPT)
+    return null;
+  return (
+    found &&
+    finishIdentity(
       options,
-      candidateProject,
-      candidateProjectId,
-      providerPreference ?? resolved.source.provider,
-      candidateProjectId === metadata?.transcriptProjectId
+      found.project,
+      found.projectId,
+      providerPreference ?? found.resolved.source.provider,
+      found.projectId === metadata?.transcriptProjectId
         ? "metadata"
         : "request",
-      resolved.native,
-    );
-  }
-  return undefined;
+      found.resolved.native,
+    )
+  );
 }
 
 /** Whether the native lookup could have found a session of this provider. */
@@ -294,7 +306,12 @@ export async function resolveExistingSessionIdentity(
     return resolveStoredIdentity(options, storedIdentity);
   }
 
-  if (providerPreference) {
+  // A store that names the folder itself knows no other provider's transcript,
+  // so folders listed together are compared first.
+  const folded = Boolean(
+    providerDeps.foldersBeside?.(options.requestProjectId).length,
+  );
+  if (providerPreference && !folded) {
     const nativeIdentity = await resolveNativeIdentity(
       options,
       providerPreference,
@@ -305,7 +322,7 @@ export async function resolveExistingSessionIdentity(
   const candidate = await resolveCandidateProject(options, providerPreference);
   if (candidate !== undefined) return candidate;
 
-  if (!providerPreference) {
+  if (!providerPreference || folded) {
     const nativeIdentity = await resolveNativeIdentity(
       options,
       providerPreference,

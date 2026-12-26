@@ -85,6 +85,11 @@ export interface ExternalSessionTrackerOptions {
   scanner: ProjectScanner;
   /** Names a detected session's project; defaults to the path's name. */
   projectDisplayName?: ProjectDisplayNameResolver;
+  /**
+   * The project a detected folder is announced under. Detection and reads
+   * keep the folder itself, because that is where the transcript is.
+   */
+  listedProjectId?: (projectId: UrlProjectId) => UrlProjectId;
   /** Time in ms before external status decays to idle (default: 30000) */
   decayMs?: number;
   /** Grace period in ms after abort before external detection resumes (default: 30000) */
@@ -139,6 +144,7 @@ export class ExternalSessionTracker {
   private supervisor: Supervisor;
   private scanner: ProjectScanner;
   private readonly projectDisplayName: ProjectDisplayNameResolver;
+  private readonly listedProjectId: (projectId: UrlProjectId) => UrlProjectId;
   private decayMs: number;
   private abortGraceMs: number;
   private forkGraceMs: number;
@@ -184,6 +190,7 @@ export class ExternalSessionTracker {
     this.supervisor = options.supervisor;
     this.scanner = options.scanner;
     this.projectDisplayName = options.projectDisplayName ?? getProjectName;
+    this.listedProjectId = options.listedProjectId ?? ((id) => id);
     this.decayMs = options.decayMs ?? 30000;
     this.abortGraceMs = options.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS;
     this.forkGraceMs = options.forkGraceMs ?? DEFAULT_FORK_GRACE_MS;
@@ -394,8 +401,28 @@ export class ExternalSessionTracker {
     );
   }
 
-  private emit(event: BusEvent): void {
-    if (!this.controller.signal.aborted) this.eventBus.emit(event);
+  private emit(
+    event: SessionCreatedEvent | SessionUpdatedEvent | SessionStatusEvent,
+  ): void {
+    if (this.controller.signal.aborted) return;
+    const found =
+      event.type === "session-created"
+        ? event.session.projectId
+        : event.projectId;
+    const projectId = this.listedProjectId(found);
+    if (projectId === found) this.eventBus.emit(event);
+    else if (event.type !== "session-created")
+      this.eventBus.emit({ ...event, projectId });
+    else
+      this.eventBus.emit({
+        ...event,
+        session: {
+          ...event.session,
+          projectId,
+          projectName: this.projectDisplayName(decodeProjectId(projectId)),
+          worktreePath: event.session.worktreePath ?? decodeProjectId(found),
+        },
+      });
   }
 
   /**
@@ -432,7 +459,7 @@ export class ExternalSessionTracker {
     if (info.projectId) {
       return {
         lastActivity: info.lastActivity,
-        projectId: info.projectId,
+        projectId: this.listedProjectId(info.projectId),
       };
     }
 
@@ -448,7 +475,7 @@ export class ExternalSessionTracker {
 
     return {
       lastActivity: info.lastActivity,
-      projectId: project.id as UrlProjectId,
+      projectId: this.listedProjectId(project.id as UrlProjectId),
     };
   }
 
@@ -652,7 +679,11 @@ export class ExternalSessionTracker {
       // We own it - remove from external tracking if present
       this.removeExternal(sessionId);
       // Claude summaries are complete; preserve their exact event fields.
-      this.enqueueTrackedSummary(sessionId, process.projectId, "complete");
+      this.enqueueTrackedSummary(
+        sessionId,
+        process.launchProjectId,
+        "complete",
+      );
       return;
     }
 
@@ -708,7 +739,7 @@ export class ExternalSessionTracker {
       this.removeExternal(sessionId);
       // Codex title/recency is bounded; the owned SDK remains authoritative
       // for message count, model, context usage, and recent output.
-      this.enqueueTrackedSummary(sessionId, process.projectId, "list");
+      this.enqueueTrackedSummary(sessionId, process.launchProjectId, "list");
       return;
     }
 
@@ -821,7 +852,7 @@ export class ExternalSessionTracker {
     const process = this.supervisor.getProcessForSession(meta.id);
     if (process) {
       this.removeExternal(meta.id);
-      this.enqueueTrackedSummary(meta.id, process.projectId, "complete");
+      this.enqueueTrackedSummary(meta.id, process.launchProjectId, "complete");
       return;
     }
 

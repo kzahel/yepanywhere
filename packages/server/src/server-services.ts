@@ -45,6 +45,7 @@ import {
 } from "./storage/discovery-sqlite.js";
 import { AttachmentStagingService } from "./uploads/AttachmentStagingService.js";
 import type { EventBus } from "./watcher/index.js";
+import { listedProjectId } from "./metadata/session-working-project.js";
 
 /**
  * Construct the services one server process owns. Construction order is
@@ -98,6 +99,7 @@ export function createServerServices(config: Config, eventBus: EventBus) {
     fullValidationIntervalMs: config.sessionIndexFullValidationMs,
     summaryParseConcurrency: config.sessionIndexSummaryParseConcurrency,
     sessionDiscoveryIndexRegistry,
+    listedProjectId: (id) => listedProjectId(sessionMetadataService, id),
     eventBus,
   });
   const pushService = new PushService({ dataDir: config.dataDir });

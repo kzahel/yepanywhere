@@ -1,6 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { UrlProjectId } from "@yep-anywhere/shared";
+import { listedProjectId } from "../metadata/session-working-project.js";
+import { encodeProjectId } from "../projects/paths.js";
 import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import {
@@ -27,12 +30,14 @@ export interface AttachmentDirectory {
 export function sessionAttachmentFolders(
   saved: SessionLaunchFolderSource | undefined,
   sessionId: string,
-  projectId: string,
+  projectId: UrlProjectId,
   projectPath: string,
 ): string[] {
   const launch = sessionLaunchPlace(saved, sessionId, projectPath);
-  return isSameProjectId(launch.projectId, projectId) &&
-    launch.folder !== projectPath
+  return isSameProjectId(
+    listedProjectId(saved, launch.projectId),
+    listedProjectId(saved, projectId),
+  ) && launch.folder !== projectPath
     ? [projectPath, launch.folder]
     : [projectPath];
 }
@@ -47,10 +52,12 @@ export function sessionAttachmentDirectories(
   if (!isSafeUploadPathSegment(sessionId)) return [];
   const { dataDir } = storagePolicy;
   const appDataRoot = storagePolicy.appDataRoot(projectPath);
-  const legacyUploads = resolveUploadStoragePath(
-    join(dataDir, "uploads"),
-    projectId,
-    sessionId,
+  // Older uploads are filed by the project a session was then listed under.
+  const legacyUploads = [
+    ...new Set<string>([projectId, encodeProjectId(projectPath)]),
+  ].flatMap(
+    (id) =>
+      resolveUploadStoragePath(join(dataDir, "uploads"), id, sessionId) ?? [],
   );
   return [
     ...storagePolicy
@@ -63,7 +70,7 @@ export function sessionAttachmentDirectories(
       directory: getLegacyProjectAttachmentDir(projectPath, sessionId),
       anchor: projectPath,
     },
-    ...(legacyUploads ? [{ directory: legacyUploads, anchor: dataDir }] : []),
+    ...legacyUploads.map((directory) => ({ directory, anchor: dataDir })),
   ];
 }
 

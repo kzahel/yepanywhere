@@ -1,3 +1,4 @@
+import { filedProjectId } from "../metadata/session-working-project.js";
 import type { RemoteAccessService } from "../remote-access/RemoteAccessService.js";
 import type { ConversationSubscriptions } from "../conversation/conversation-subscriptions.js";
 import type { SessionMetadataService } from "../metadata/index.js";
@@ -129,8 +130,13 @@ export function createLocalAgentApi(
             !process.isTerminated &&
             (!projects ||
               projects.includes(
-                options.sessionMetadataService?.getMetadata(process.sessionId)
-                  ?.workingProjectId ?? process.projectId,
+                filedProjectId(
+                  options.sessionMetadataService,
+                  options.sessionMetadataService?.getMetadata(
+                    process.sessionId,
+                  ),
+                  process.projectId,
+                ),
               )),
         ).length,
     commands: apiCommands,

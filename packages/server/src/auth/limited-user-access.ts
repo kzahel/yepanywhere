@@ -1,6 +1,8 @@
 import {
   fromUrlProjectId,
+  isUrlProjectId,
   isYaSessionId,
+  type UrlProjectId,
   withPathGrantProjects,
 } from "@yep-anywhere/shared";
 import type { AppResult } from "../app-result.js";
@@ -18,6 +20,7 @@ import type { LimitedUsersService } from "./LimitedUsersService.js";
 import { limitedSocketMayOpen } from "./limitedSocketAccess.js";
 import { levelFor } from "./limitedUserPolicy.js";
 import { SessionAccessResolver } from "./sessionAccess.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 type KnownProjects = () => Iterable<{ id: string; path: string }>;
 
@@ -95,7 +98,7 @@ export function createLimitedUserAccess(
     getCatalogVersion: () =>
       sessionReadLifetime.signal.aborted
         ? undefined
-        : `${getRetainedCollections()?.getVersion() ?? ""}/${options.sessionMetadataService?.creations?.generation ?? 0}`,
+        : `${getRetainedCollections()?.getVersion() ?? ""}/${options.sessionMetadataService?.creations?.generation ?? 0}/${options.sessionMetadataService?.worktreeLinks?.revision ?? 0}`,
     readCatalogRows: async (sessionId) => {
       const catalog = getRetainedCollections();
       if (!catalog)
@@ -120,6 +123,10 @@ export function createLimitedUserAccess(
     },
     getSessionMetadata: (sessionId) =>
       options.sessionMetadataService?.getMetadata(sessionId),
+    listedProjectId: (projectId) =>
+      isUrlProjectId(projectId)
+        ? listedProjectId(options.sessionMetadataService, projectId)
+        : projectId,
   });
   const identityAccess: Pick<
     AppResult,
@@ -177,23 +184,27 @@ export function createKnownProjectsForGrants(
     sessionReadLifetime,
   }: { scanner: ProjectScanner; sessionReadLifetime: AbortController },
 ): KnownProjects {
+  const listed = (id: UrlProjectId) =>
+    listedProjectId(options.sessionMetadataService, id);
   return () => {
     const known = new Map<string, string>();
     for (const project of scanner.cachedProjects())
       known.set(project.id, project.path);
     // Added projects are known before any scan, including one a limited
     // user created a moment ago.
+    // An added worktree is listed as part of the project it belongs to.
     for (const [id, metadata] of Object.entries(
       options.projectMetadataService?.getAllProjects() ?? {},
     ))
-      known.set(id, metadata.path);
+      if (listed(id as UrlProjectId) === id) known.set(id, metadata.path);
     if (!sessionReadLifetime.signal.aborted)
       for (const row of options.sessionMetadataService?.creations?.listProjections() ??
         []) {
         if (row.deleted) continue;
-        const id =
+        const id = listed(
           options.sessionMetadataService?.getMetadata(row.sessionId)
-            ?.workingProjectId ?? row.projectId;
+            ?.workingProjectId ?? row.projectId,
+        );
         known.set(id, fromUrlProjectId(id));
       }
     return [...known].map(([id, path]) => ({ id, path }));

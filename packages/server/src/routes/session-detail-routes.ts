@@ -93,6 +93,7 @@ import {
 } from "./session-detail-timing.js";
 import { registerSessionHydrationRoute } from "./session-hydration-routes.js";
 import { extractContextUsageFromSDKMessages } from "./session-sdk-history.js";
+import { sessionWorktreePath } from "../metadata/session-working-project.js";
 
 export function effectiveModelSettingsFromMetadata(
   metadata: SessionMetadata | undefined,
@@ -428,11 +429,20 @@ async function readRelationshipFields(
 
 /** Session fields YA stores itself, over what the transcript recorded. */
 function storedSessionFields(
-  { deps, routing, sessionId }: SessionDetailRead,
+  { deps, routing, sessionId, query, projects }: SessionDetailRead,
   metadata: SessionMetadata | undefined,
   transcript?: Session,
 ) {
+  const identity = routing.storedIdentityFor(sessionId);
   return {
+    // A public viewer is not told where the session's files are.
+    worktreePath: query.publicShare
+      ? undefined
+      : sessionWorktreePath(
+          deps.sessionMetadataService,
+          metadata,
+          projects.transcriptProjectId,
+        ),
     customTitle: metadata?.customTitle,
     isArchived: metadata?.isArchived,
     isStarred: metadata?.isStarred,
@@ -455,7 +465,7 @@ function storedSessionFields(
     sandboxLevel: metadata?.sandboxLevel,
     sandboxNetworkFirewall: metadata?.sandboxNetworkFirewall,
     initialPrompt: metadata?.initialPrompt ?? transcript?.fullTitle,
-    ...nativeViewerFields(routing.storedIdentityFor(sessionId)?.native),
+    ...nativeViewerFields(identity?.native),
     wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
     promptSuggestionMode: metadata?.promptSuggestionMode,
     recapAfterSeconds: metadata?.recapAfterSeconds,

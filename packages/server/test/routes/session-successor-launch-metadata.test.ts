@@ -102,6 +102,7 @@ function recordingMetadata(source: Record<string, unknown> | undefined) {
       });
       return updated;
     },
+    worktreeLinks: undefined,
   };
   // Every method that is not a reader is recorded as a write, so a write
   // made through optional chaining cannot be skipped silently.
@@ -280,6 +281,7 @@ describe("successor launch metadata writes", () => {
       id: "proc-target",
       sessionId: "sess-target",
       projectId: "proj-resumed",
+      launchProjectId: "proj-resumed-in",
       projectPath: "/tmp/project-resumed",
       provider: "claude",
       model: "sonnet",
@@ -348,7 +350,7 @@ describe("successor launch metadata writes", () => {
           networkFirewall: true,
           stateKey: "resumed-sandbox",
           projectPath: "/tmp/project-resumed",
-          projectId: "proj-resumed",
+          projectId: "proj-resumed-in",
         },
       ],
       ["updateMetadata", "sess-target", { archived: false }],
@@ -369,6 +371,7 @@ describe("successor launch metadata writes", () => {
           id: "proc-new",
           sessionId: "sess-fork",
           projectId: "proj-resumed",
+          launchProjectId: "proj-resumed-in",
           provider: "claude",
           model: "sonnet",
           resolvedModel: "sonnet",
@@ -411,7 +414,7 @@ describe("successor launch metadata writes", () => {
           networkFirewall: false,
           stateKey: "resumed-sandbox",
           projectPath: "/tmp/project-sandbox",
-          projectId: "proj-resumed",
+          projectId: "proj-resumed-in",
         },
       ],
       ["updateMetadata", "sess-fork", { forkLineageRootId: "sess-1" }],
@@ -427,6 +430,7 @@ describe("successor launch metadata writes", () => {
           id: "proc-new",
           sessionId: "sess-new",
           projectId: "proj-started",
+          launchProjectId: "proj-started-in",
           projectPath: "/tmp/project-started",
           sandboxProjectPath: "/tmp/project-started-sandbox",
           provider: "claude",
@@ -467,7 +471,7 @@ describe("successor launch metadata writes", () => {
           networkFirewall: true,
           stateKey: "started-sandbox",
           projectPath: "/tmp/project-started-sandbox",
-          projectId: "proj-started",
+          projectId: "proj-started-in",
         },
       ],
       ["updateMetadata", "sess-new", { title: "Handoff: Refactor session" }],

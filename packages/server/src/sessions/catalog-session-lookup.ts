@@ -10,6 +10,7 @@ import { getProjectIdentityKey } from "../projects/paths.js";
 import { nativeCatalogSessionRef } from "./catalog-identity.js";
 import { providerCatalogFamily } from "./provider-catalog-family.js";
 import type { SessionCatalogRow } from "./catalog-types.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
 
 /** One request's exact lookups share accepted project rows; no native acquisition. */
 export function createCatalogSessionLookup(
@@ -36,9 +37,11 @@ export function createCatalogSessionLookup(
       : undefined;
     if (identity) {
       if (!identity.native) return;
-      const working =
-        metadata?.getMetadata(sessionId)?.workingProjectId ??
-        identity.projectId;
+      const working = filedProjectId(
+        metadata,
+        metadata?.getMetadata(sessionId),
+        identity.projectId,
+      );
       if (
         getProjectIdentityKey(fromUrlProjectId(working)) !==
         getProjectIdentityKey(fromUrlProjectId(projectId))

@@ -14,15 +14,21 @@ import { levelFor } from "./limitedUserPolicy.js";
  *
  * A sandboxed session keeps the directory it was created with when it is moved
  * to another project, and its successors write there. A grant on the project
- * it moved to says nothing about that directory, so it needs its own.
+ * it moved to says nothing about that directory, so it needs its own. So does
+ * a git worktree whose sessions are listed under the project it belongs to:
+ * `workProjectId` names that folder.
  */
 export async function limitedLaunchProject(
   grants: LimitedUserGrants,
   projectId: UrlProjectId,
   metadata: Parameters<typeof sandboxWorkingProjectPath>[0],
+  workProjectId: UrlProjectId = projectId,
 ): Promise<UrlProjectId | null> {
   const listedPath = decodeProjectId(projectId);
-  const launchPath = sandboxWorkingProjectPath(metadata, listedPath);
+  const launchPath = sandboxWorkingProjectPath(
+    metadata,
+    decodeProjectId(workProjectId),
+  );
   const launchProjectId = encodeProjectId(launchPath);
   if (launchPath === listedPath || isSameProjectId(launchProjectId, projectId))
     return projectId;

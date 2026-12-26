@@ -29,6 +29,10 @@ import {
   isClaudeProviderName,
   isYaSessionId,
 } from "@yep-anywhere/shared";
+import {
+  filedProjectId,
+  folderProjectId,
+} from "../metadata/session-working-project.js";
 
 /** The injected provider, or every registered one, narrowed to those enabled. */
 export function configuredApiProviders(options: {
@@ -60,7 +64,7 @@ export function productionApiSources(deps: {
     Partial<
       Pick<
         SessionMetadataService,
-        "identities" | "getMetadataBatch" | "updateMetadata"
+        "identities" | "getMetadataBatch" | "updateMetadata" | "worktreeLinks"
       >
     >;
   providers: () => readonly (Pick<
@@ -86,7 +90,7 @@ export function productionApiSources(deps: {
     const process = deps.supervisor?.getProcessForSession(row.sessionId);
     return {
       id: row.sessionId,
-      projectId: metadata?.workingProjectId ?? row.projectId,
+      projectId: filedProjectId(deps.metadata, metadata, row.projectId),
       provider: metadata?.provider ?? row.provider ?? row.catalogFamily,
       title: metadata?.customTitle ?? row.title ?? null,
       // An Antigravity row has a title only once `agy` has generated one.
@@ -204,7 +208,7 @@ export function productionApiSources(deps: {
       signal?.throwIfAborted();
       // The catalog status separately decides whether absence is established.
       const rows = projection.rows.filter((row) => row.sessionId === id);
-      if (new Set(rows.map((row) => row.projectId)).size > 1) return undefined;
+      if (new Set(rows.map(folderProjectId)).size > 1) return undefined;
       let session = rows
         .filter((row) => !isDetachedProjectPath(row.projectPath))
         .map(summary)
@@ -218,8 +222,11 @@ export function productionApiSources(deps: {
       const candidate = rows.length === 1 ? rows[0] : undefined;
       const row =
         candidate &&
-        (deps.metadata?.getMetadata(id)?.workingProjectId ??
-          candidate.projectId) === session.projectId
+        filedProjectId(
+          deps.metadata,
+          deps.metadata?.getMetadata(id),
+          candidate.projectId,
+        ) === session.projectId
           ? candidate
           : undefined;
       return {
@@ -245,8 +252,11 @@ export function productionApiSources(deps: {
       const candidate = candidates.length === 1 ? candidates[0] : undefined;
       const row =
         candidate &&
-        (deps.metadata?.getMetadata(session.id)?.workingProjectId ??
-          candidate.projectId) === session.projectId
+        filedProjectId(
+          deps.metadata,
+          deps.metadata?.getMetadata(session.id),
+          candidate.projectId,
+        ) === session.projectId
           ? candidate
           : undefined;
       return describeBackingStore(session.provider, row);
@@ -373,16 +383,19 @@ export function productionApiSources(deps: {
             signal,
           )
         : { rows: result.rows, conflicts: [] };
-      const rows: readonly Readonly<SessionCatalogRow>[] = projection.rows;
+      const rows: ReadonlyArray<
+        Readonly<SessionCatalogRow> & { worktreePath?: string }
+      > = projection.rows;
       signal?.throwIfAborted();
       // Session-wide metadata cannot disambiguate conflicting native sources.
       const sourceProjects = new Map<string, string>();
       const ambiguous = new Set<string>();
       for (const row of rows) {
+        const projectId = folderProjectId(row);
         const previous = sourceProjects.get(row.sessionId);
-        if (previous !== undefined && previous !== row.projectId)
+        if (previous !== undefined && previous !== projectId)
           ambiguous.add(row.sessionId);
-        sourceProjects.set(row.sessionId, row.projectId);
+        sourceProjects.set(row.sessionId, projectId);
       }
       const items = rows
         .filter((row) => !ambiguous.has(row.sessionId))
