@@ -7042,3 +7042,13 @@ Tier 2: root lint, format check and typecheck; issue storage, indexing and
 route tests, speech and vocabulary tests, and the app setup and disposal, API,
 auth, conversation, core API, project and perf-budget tests (864 passed).
 Slice 1.8e stays deferred.
+
+## 2026-12-26 — Inbox snapshot reader
+
+| Boundary | Status | Verification |
+| --- | --- | --- |
+| Server Inbox assembly | Moved to `services/inbox-snapshot.ts` | Tier 1, 73 route, timing and reconnect tests passed |
+
+The walk, retained query, tier selection and lineage now take explicit request
+options and a timing callback. Hono still owns the path, principal, query
+parsing and JSON response. No route registration or browser behavior moved.

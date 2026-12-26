@@ -22,7 +22,8 @@ import type { SessionMetadataService } from "../../src/metadata/SessionMetadataS
 import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createGlobalSessionsRoutes } from "../../src/routes/global-sessions.js";
-import { createInboxRoutes, type InboxDeps } from "../../src/routes/inbox.js";
+import { createInboxRoutes } from "../../src/routes/inbox.js";
+import type { InboxDeps } from "../../src/services/inbox-snapshot.js";
 import type { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";

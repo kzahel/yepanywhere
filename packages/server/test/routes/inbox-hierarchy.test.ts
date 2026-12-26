@@ -21,12 +21,12 @@ import type { SessionMetadataService } from "../../src/metadata/SessionMetadataS
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createActivityRoutes } from "../../src/routes/activity.js";
 import { readAuthenticatedJson } from "../../src/routes/authenticated-json-read.js";
-import {
-  createInboxRoutes,
-  type InboxDeps,
-  type InboxItem,
-  type InboxResponse,
-} from "../../src/routes/inbox.js";
+import { createInboxRoutes } from "../../src/routes/inbox.js";
+import type {
+  InboxDeps,
+  InboxItem,
+  InboxResponse,
+} from "../../src/services/inbox-snapshot.js";
 import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
 import { ProviderChildRelationshipService } from "../../src/sessions/ProviderChildRelationshipService.js";
 import { profileSessionRelationships } from "../../src/sessions/SessionRelationshipWriter.js";

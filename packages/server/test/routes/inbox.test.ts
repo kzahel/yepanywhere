@@ -21,11 +21,11 @@ import type { SessionMetadata } from "../../src/metadata/SessionMetadataService.
 import type { Process } from "../../src/supervisor/Process.js";
 import type { CodexSessionScanner } from "../../src/projects/codex-scanner.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
-import {
-  type InboxDeps,
-  type InboxResponse,
-  createInboxRoutes,
-} from "../../src/routes/inbox.js";
+import { createInboxRoutes } from "../../src/routes/inbox.js";
+import type {
+  InboxDeps,
+  InboxResponse,
+} from "../../src/services/inbox-snapshot.js";
 import type { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
