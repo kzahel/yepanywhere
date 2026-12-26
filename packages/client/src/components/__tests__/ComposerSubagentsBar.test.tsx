@@ -1,3 +1,4 @@
+import { toUrlProjectId } from "@yep-anywhere/shared";
 import {
   act,
   cleanup,
@@ -90,6 +91,31 @@ afterEach(() => {
 });
 
 describe("ComposerSubagentsBar", () => {
+  it("names only projects outside the boss project, even before projects load", () => {
+    const bossProjectId = toUrlProjectId("/work/yepanywhere");
+    const rows = [bossProjectId, toUrlProjectId("/work/agents")].map(
+      (projectId) => ({
+        ...v0,
+        id: projectId,
+        projectId,
+        bossProjectId,
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <I18nProvider>
+          <ComposerSubagentsBar
+            sessionId="boss"
+            isBoss
+            groups={groupSessionSubagents(rows)}
+          />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Boss of/ }));
+    expect(screen.getByText("agents")).toBeTruthy();
+    expect(screen.queryByText("yepanywhere")).toBeNull();
+  });
   it("clears only settled rows across remounts and shows new and revived children", () => {
     const rail = (rows: SessionSubagent[], sessionId = "clear-test") => (
       <MemoryRouter>

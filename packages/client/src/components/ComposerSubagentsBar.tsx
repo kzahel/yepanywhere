@@ -1,5 +1,11 @@
+import {
+  defaultProjectNameForPath,
+  fromUrlProjectId,
+  isUrlProjectId,
+} from "@yep-anywhere/shared";
 import { memo, type ReactNode, useId, useState } from "react";
 import { Link, useHref } from "react-router-dom";
+import { useProjectName } from "../hooks/useProjectName";
 import { useMinuteNow } from "../hooks/useRelativeNow";
 import { useClearedSubagents } from "../hooks/useClearedSubagents";
 import { useClientSummarySourceKey } from "../lib/clientSummarySourceKey";
@@ -301,6 +307,25 @@ const isSettled = ({ status }: SessionSubagent) =>
   status === "interrupted" ||
   status === "finished";
 
+function WorkerProject({ id }: { id: string }) {
+  const projectName = useProjectName();
+  let name = projectName(id);
+  if (!name && isUrlProjectId(id)) {
+    try {
+      const path = fromUrlProjectId(id);
+      if (/[/\\]/.test(path)) name = defaultProjectNameForPath(path);
+    } catch {
+      // An opaque ID may not decode to a path. Wait for the project list.
+    }
+  }
+  return name ? (
+    <>
+      {" "}
+      · <span title={name}>{name}</span>
+    </>
+  ) : null;
+}
+
 function SubagentRow({ row }: { row: SessionSubagent }) {
   const { t } = useI18n();
   const href = useHref(row.href);
@@ -361,6 +386,11 @@ function SubagentRow({ row }: { row: SessionSubagent }) {
               </span>
             )}
             {status}
+            {row.kind === "created_session" &&
+              row.bossProjectId &&
+              row.projectId !== row.bossProjectId && (
+                <WorkerProject id={row.projectId} />
+              )}
           </span>
         </span>
         <span className={styles.rowMeta}>

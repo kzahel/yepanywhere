@@ -411,6 +411,18 @@ it("lists sessions the boss created, until the user takes one off", async () => 
   expect(send("boss", "hi")).toBe("hi");
 });
 
+it("keeps a worker created in another project under its original boss", async () => {
+  await bosses.makeBoss("boss");
+  created = { boss: ["lib-worker"] };
+  await bosses.recordCreated();
+  expect(await bosses.roster()).toMatchObject({
+    bosses: [{ sessionId: "boss", projectId: project }],
+    members: [
+      { sessionId: "lib-worker", projectId: project, sessionProjectId: other },
+    ],
+  });
+});
+
 it("records what a boss creates as members, saying nothing to it", async () => {
   await bosses.makeBoss("boss");
   send("boss", "hi");
@@ -501,6 +513,9 @@ it("tells a boss only what works for its session", async () => {
   const works = send("boss", "go");
   expect(works).toContain(`stands for \`${yaV0Command()}\``);
   expect(works).toContain(`ya-v0 new --project ${project}`);
+  expect(works).toContain(
+    "another repo, use its `--project` ID from `ya-v0 projects`",
+  );
   expect(works).not.toMatch(/\{\{|AGENT_YA|\/v0\//);
   expect(works).toContain("follow-up with `User representative: `");
   expect(works).toContain("after any /new-task header");

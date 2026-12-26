@@ -196,6 +196,7 @@ function createdSubagent(
   return {
     kind: "created_session",
     projectId,
+    bossProjectId: member?.projectId,
     id,
     href: sessionHref(basePath, projectId, id),
     title:

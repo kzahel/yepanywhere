@@ -22,6 +22,8 @@ export type SessionSubagent = SubagentDetails &
     | {
         kind: "created_session";
         projectId: string;
+        /** Project whose roster this worker appears on. */
+        bossProjectId?: string;
         status: CreatedSessionStatus;
         provider?: ProviderName;
         model?: string;

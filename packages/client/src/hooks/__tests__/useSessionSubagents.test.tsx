@@ -285,7 +285,12 @@ describe("useSessionSubagents", () => {
       finishedCount: 0,
     });
     expect(inactive).toContainEqual(
-      expect.objectContaining({ id: "added", status: "idle" }),
+      expect.objectContaining({
+        id: "added",
+        status: "idle",
+        projectId: OTHER,
+        bossProjectId: PROJECT,
+      }),
     );
     expect(new Set([...active, ...inactive].map(({ id }) => id))).toEqual(
       new Set(["added", "created"]),
