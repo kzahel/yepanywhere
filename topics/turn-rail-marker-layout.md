@@ -25,6 +25,12 @@ downward. Alt+ArrowUp and Alt+ArrowDown provide the same directions even while
 the composer is focused, preserving Home/End's text-editing behavior there.
 Held-key repeat is intentional: every delivered keydown advances again.
 
+Ctrl+. returns the transcript to the current turn from anywhere, including the
+composer and the transcript search field. Ctrl+End does the same only when focus
+is outside an editable field; inside one it keeps its native meaning of moving
+the caret to the end of the text and leaves the transcript where it is. Shortcut
+help shown for the composer and search therefore lists Ctrl+.
+
 A jump skips all user prompts already fully visible in the transcript
 scrollport and selects the nearest prompt outside full visibility in its
 direction. This makes densely spaced prompts one viewport-aware step rather

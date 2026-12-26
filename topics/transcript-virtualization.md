@@ -367,9 +367,10 @@ Only one historical page is mounted. It is outside the canonical active
 session store, and trim, fork, and store-backed copy actions are unavailable on
 its turns. Ordinary older-page controls and automatic pagination stay suspended
 while this disjoint page is mounted, so a visible historical target cannot
-trigger background prepends that move it. **Follow**, Ctrl+End, a session
-change, or a Conversation View state change removes it and returns to the
-recent tail. The compact-page semantic bound still permits one unusually large
+trigger background prepends that move it. **Follow**, the
+[return-to-current keys](turn-rail-marker-layout.md#keyboard-turn-navigation),
+a session change, or a Conversation View state change removes it and returns to
+the recent tail. The compact-page semantic bound still permits one unusually large
 turn; whole-session indexing remains a possible later optimization if that real
 case justifies a separate index and consistency contract. Cross-session
 indexing remains independently scoped in

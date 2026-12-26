@@ -439,45 +439,58 @@ describe("MessageList scroll and follow", () => {
     expect(onFollowingBottomChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("scrolls to current from a focused composer with Ctrl+End", () => {
-    const { container } = render(
-      <MessageList
-        messages={[
-          userMessage("user-1", "earlier request"),
-          assistantMessage("assistant-1", "current response"),
-        ]}
-      />,
-    );
-    const scrollTo = vi.fn();
+  it.each([
+    { shortcut: "Ctrl+End", key: "End", code: "End", inTextarea: false },
+    { shortcut: "Ctrl+End", key: "End", code: "End", inTextarea: true },
+    { shortcut: "Ctrl+.", key: ".", code: "Period", inTextarea: true },
+  ])(
+    "handles $shortcut with a focused textarea: $inTextarea",
+    ({ key, code, inTextarea }) => {
+      const { container } = render(
+        <MessageList
+          messages={[
+            userMessage("user-1", "earlier request"),
+            assistantMessage("assistant-1", "current response"),
+          ]}
+        />,
+      );
+      const scrollTo = vi.fn();
 
-    Object.defineProperty(container, "scrollTop", {
-      configurable: true,
-      value: 0,
-      writable: true,
-    });
-    Object.defineProperty(container, "scrollHeight", {
-      configurable: true,
-      value: 1200,
-    });
-    Object.defineProperty(container, "clientHeight", {
-      configurable: true,
-      value: 300,
-    });
-    container.scrollTo = scrollTo as typeof container.scrollTo;
+      Object.defineProperty(container, "scrollTop", {
+        configurable: true,
+        value: 0,
+        writable: true,
+      });
+      Object.defineProperty(container, "scrollHeight", {
+        configurable: true,
+        value: 1200,
+      });
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        value: 300,
+      });
+      container.scrollTo = scrollTo as typeof container.scrollTo;
 
-    const editableTarget = document.createElement("textarea");
-    document.body.append(editableTarget);
-    editableTarget.focus();
-    fireEvent.keyDown(editableTarget, {
-      key: "End",
-      code: "End",
-      ctrlKey: true,
-    });
+      const textarea = document.createElement("textarea");
+      document.body.append(textarea);
+      if (inTextarea) textarea.focus();
+      // Ctrl+End moves the caret in a text field, so only there is it left alone.
+      const leftToTextField = inTextarea && key === "End";
 
-    expect(scrollTo).not.toHaveBeenCalled();
-    expect(container.scrollTop).toBe(900);
-    editableTarget.remove();
-  });
+      try {
+        const notPrevented = fireEvent.keyDown(
+          inTextarea ? textarea : document.body,
+          { key, code, ctrlKey: true },
+        );
+
+        expect(notPrevented).toBe(leftToTextField);
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(container.scrollTop).toBe(leftToTextField ? 0 : 900);
+      } finally {
+        textarea.remove();
+      }
+    },
+  );
 
   it("navigates to hidden user turns and skips prompts already fully visible", () => {
     const { container } = render(

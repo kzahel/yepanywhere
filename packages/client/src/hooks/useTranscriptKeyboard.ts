@@ -8,6 +8,7 @@ import { SESSION_ISEARCH_OPEN_EVENT } from "../lib/sessionIsearchGuide";
 import {
   getAdjacentHiddenUserTurnTarget,
   getUserTurnNavigationDirection,
+  isEditableKeyboardTarget,
 } from "../lib/userTurnNavigation";
 import {
   FOLLOW_CATCH_UP_DELAYS_MS,
@@ -20,17 +21,18 @@ import type {
   TranscriptSearchJumps,
 } from "./useTranscriptSearchJumps";
 
-/** Ctrl+End, and Ctrl+. for keyboards without an End key. */
+/**
+ * Ctrl+. anywhere, for text fields and keyboards without an End key. Ctrl+End
+ * only outside text fields, where it natively moves the caret to the end.
+ */
 function isFollowCurrentShortcut(event: KeyboardEvent): boolean {
+  if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+    return false;
+  }
+  if (event.key === "." || event.code === "Period") return true;
   return (
-    event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    (event.key === "End" ||
-      event.code === "End" ||
-      event.key === "." ||
-      event.code === "Period")
+    (event.key === "End" || event.code === "End") &&
+    !isEditableKeyboardTarget(event.target)
   );
 }
 

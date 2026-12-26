@@ -109,7 +109,7 @@ function ToolbarShortcutsPopover({
           >
             <span className={toolbarModuleStyles.sessionShortcutsKeys}>
               <kbd>Ctrl</kbd>
-              <kbd>End</kbd>
+              <kbd>.</kbd>
             </span>
             <span>{t("toolbarShortcutScrollToCurrent")}</span>
           </div>
@@ -328,7 +328,7 @@ function ToolbarShortcutsPopover({
           >
             <span className={toolbarModuleStyles.sessionShortcutsKeys}>
               <kbd>Ctrl</kbd>
-              <kbd>End</kbd>
+              <kbd>.</kbd>
             </span>
             <span>{t("toolbarShortcutScrollToCurrent")}</span>
           </div>

@@ -6,7 +6,7 @@ const USER_TURN_NAV_VISIBILITY_TOLERANCE_PX = 1;
 const EDITABLE_KEYBOARD_TARGET_SELECTOR =
   "input, textarea, select, [contenteditable='true']";
 
-function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     target.closest(EDITABLE_KEYBOARD_TARGET_SELECTOR) !== null
