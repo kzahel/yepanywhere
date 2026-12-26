@@ -42,6 +42,13 @@ silently skip presentation.
 The working tree may contain concurrent human or agent edits. Avoid reverting
 or tidying unrelated changes unless the task directly requires them.
 
+Tests may use the running local YA server on port 3400. Track temporary
+sessions and projects by ID and clean them up after the test, even on
+failure. Verify cleanup and report any leftovers. Preserve existing work.
+Use a separate port and profile for tests that need a different build,
+disrupt other sessions, or cannot reliably clean up. Leave restarts and
+reloads of the shared server to the user.
+
 When adding, reviewing, removing, or accelerating tests, read
 [test value and CI cost](docs/development/testing.md#test-value-and-ci-cost).
 Agents are authorized to avoid or remove shallow mocked/local tests whose
