@@ -1,4 +1,9 @@
-import { ALL_PROVIDERS, type UrlProjectId } from "@yep-anywhere/shared";
+import {
+  ALL_PROVIDERS,
+  parseTaskBoundary,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
+import type { TaskDelivery } from "../routes/task-boundary.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
@@ -119,6 +124,7 @@ export function nativeSessionResume(
     attachmentStoragePolicy?: ProjectStoragePolicy;
     projectDirectoryExists?: (path: string) => Promise<boolean>;
     globalInstructions: () => string | undefined;
+    taskDelivery?: TaskDelivery;
   },
   watch: (
     process: Process,
@@ -267,6 +273,42 @@ export function nativeSessionResume(
             serverReceivedAt: receipt.createdAt,
           },
         };
+        const task = parseTaskBoundary(request.prompt);
+        if (task) {
+          if ("error" in task) throw new ResumeAdmissionError(task.error);
+          if (!deps.taskDelivery)
+            throw new ResumeAdmissionError("Task boundary unavailable");
+          await authorizeResume();
+          try {
+            const result = await deps.taskDelivery({
+              sessionId: session.id,
+              projectPath: project.path,
+              projectId: project.id as UrlProjectId,
+              settings: {
+                providerName: provider,
+                globalInstructions: deps.globalInstructions(),
+              },
+              task,
+              message,
+              authorize,
+              allowFresh: receipt.creator.principal.kind === "superuser",
+              onStarted: (process) => {
+                started(process.sessionId);
+                try {
+                  watch(process, receipt.id, consumed, ended);
+                } catch {
+                  ended();
+                }
+              },
+            });
+            if (!result.process) started(result.sessionId);
+          } catch (error) {
+            throw new ResumeAdmissionError(
+              error instanceof Error ? error.message : "Task boundary failed",
+            );
+          }
+          return;
+        }
         handedToSupervisor = true;
         const result = await resumeSession(
           session.id,

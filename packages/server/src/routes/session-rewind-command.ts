@@ -140,6 +140,7 @@ export function createSessionRewindCommands(
     clearloopPrompt?: string;
     /** The session as the caller just resolved it; absent loads it here. */
     source?: RewindSource;
+    beforeMutation?: (stage: "stop" | "record") => void;
   }): Promise<RewindFailure | RewindSuccess> => {
     const { project, projectId, sessionId } = input;
     const { providerName, process } =
@@ -200,6 +201,7 @@ export function createSessionRewindCommands(
 
     let processAborted = false;
     if (process) {
+      input.beforeMutation?.("stop");
       await deps.supervisor.abortSessionWithVerification(sessionId);
       processAborted = true;
     }
@@ -234,6 +236,7 @@ export function createSessionRewindCommands(
         ? { clearloopPrompt: input.clearloopPrompt }
         : {}),
     };
+    input.beforeMutation?.("record");
     await deps.sessionMetadataService?.addRewindRecord(sessionId, record, {
       recordId: record.id,
       cutMessageId: input.cutMessageId,
@@ -380,7 +383,7 @@ export function createSessionRewindCommands(
     /** An explicit cut, or typed turn N (the last real turn when absent). */
     target: { cut: RewindCut } | { turnIndex?: number };
     action:
-      | { name: "clear" }
+      | { name: "clear"; beforeMutation?: (stage: "stop" | "record") => void }
       | {
           name: "clearloop";
           prompt: string;
@@ -447,6 +450,7 @@ export function createSessionRewindCommands(
         cutTurnIndex: resolved.cutTurnIndex,
         reason: "clear",
         source,
+        beforeMutation: action.beforeMutation,
       });
       return rewind.ok ? { ok: true, rewind } : rewind;
     }

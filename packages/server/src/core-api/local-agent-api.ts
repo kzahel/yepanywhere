@@ -5,6 +5,7 @@ import type { PeerAccessManager } from "../peer-api/manager.js";
 import type { ProjectAppStore } from "../projects/ProjectAppStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import type { TaskRewind } from "../routes/task-boundary.js";
 import type { RetainedItemsDeps } from "../routes/global-sessions-deps.js";
 import { startScheduleRuntime } from "../schedules/runtime.js";
 import type { AgentProvider } from "../sdk/providers/types.js";
@@ -45,6 +46,7 @@ interface LocalAgentApiOptions {
 }
 
 interface LocalAgentApiDeps {
+  taskRewind: TaskRewind;
   discoverySqlite: DiscoverySqliteService;
   publicServerId: string;
   sessionRelationships: SessionRelationshipWriter;
@@ -73,6 +75,7 @@ export function createLocalAgentApi(
   options: LocalAgentApiOptions,
   {
     discoverySqlite,
+    taskRewind,
     publicServerId,
     sessionRelationships,
     relationshipRead,
@@ -96,7 +99,7 @@ export function createLocalAgentApi(
   const apiCommands = createProductionApiCommands(
     publicServerId,
     apiReceipts,
-    { ...options, agentAuthRouter },
+    { ...options, agentAuthRouter, taskRewind },
     supervisor,
     {
       dataDir: effectiveDataDir,

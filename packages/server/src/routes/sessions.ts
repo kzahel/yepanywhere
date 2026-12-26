@@ -69,6 +69,7 @@ import { registerSessionRetitleRoute } from "./session-retitle-routes.js";
 import { registerSessionForkSummaryRoutes } from "./session-fork-summary-routes.js";
 import { registerSessionCloneRoute } from "./session-clone-routes.js";
 import { registerSessionMessageRoute } from "./session-message-routes.js";
+import { createTaskRewind } from "./task-rewind.js";
 import { registerSessionQueueRoutes } from "./session-queue-routes.js";
 import { registerSessionInputRoutes } from "./session-input-routes.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
@@ -402,7 +403,13 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     getGlobalInstructions,
   });
 
+  const rewindCommands = createSessionRewindCommands(
+    deps,
+    loadRestartSourceSession,
+  );
+  const taskRewind = createTaskRewind(deps, rewindCommands);
   registerSessionResumeRoutes(routes, deps, {
+    taskRewind,
     buildResumeLaunch,
     getGlobalInstructions,
   });
@@ -423,7 +430,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   // ---------------------------------------------------------------------
 
   const { resolveRewindProvider, rewindSessionToCut, runRewindCommand } =
-    createSessionRewindCommands(deps, loadRestartSourceSession);
+    rewindCommands;
 
   const parseRewindCut = (body: unknown): RewindCut | { error: string } => {
     if (!body || typeof body !== "object") return { error: "Invalid body" };
@@ -759,7 +766,10 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     recordNewSession,
   });
 
-  registerSessionMessageRoute(routes, deps, { getGlobalInstructions });
+  registerSessionMessageRoute(routes, deps, {
+    getGlobalInstructions,
+    taskRewind,
+  });
 
   registerSessionQueueRoutes(routes, deps, { getGlobalInstructions });
 

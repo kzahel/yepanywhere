@@ -4,6 +4,7 @@ import { nativeSessionControl } from "./native-session-control.js";
 import type { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 import {
   thinkingOptionToConfig,
+  hasTaskBoundary,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { Supervisor } from "../supervisor/Supervisor.js";
@@ -294,7 +295,7 @@ export function nativeSessionCommandOwner(
       if (!process || process.isTerminated) return { accepted: false };
       // Compaction reports its outcome through the queue, not input consumption.
       const release =
-        request.type === "prompt"
+        request.type === "prompt" && !hasTaskBoundary(request.text)
           ? watch(process, receipt.id, consumed, ended)
           : () => {};
       try {
@@ -313,6 +314,13 @@ export function nativeSessionCommandOwner(
           },
           admissible,
           attachments,
+          (target) => {
+            try {
+              watch(target, receipt.id, consumed, ended);
+            } catch {
+              ended();
+            }
+          },
         );
         if (!result.accepted) release();
         return result;

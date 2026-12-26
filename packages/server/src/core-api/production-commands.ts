@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { taskDelivery, type TaskRewind } from "../routes/task-boundary.js";
 import { SessionCommands } from "./session-commands.js";
 import { nativeSessionCommandOwner } from "./native-session-commands.js";
 import type { ApiReceiptStore } from "./receipt-store.js";
@@ -20,6 +21,7 @@ export function createProductionApiCommands(
   publicServerId: string,
   apiReceipts: ApiReceiptStore,
   options: {
+    taskRewind: TaskRewind;
     dataDir?: string;
     agentAuthRouter: AgentAuthRouter;
     serverSettingsService?: ServerSettingsService;
@@ -37,6 +39,11 @@ export function createProductionApiCommands(
     publicServerId,
     apiReceipts,
     nativeSessionCommandOwner({
+      taskDelivery: taskDelivery(
+        supervisor,
+        options.sessionMetadataService,
+        options.taskRewind,
+      ),
       supervisor,
       agentAuthRouter: options.agentAuthRouter,
       attachmentStoragePolicy: attachments.policy,

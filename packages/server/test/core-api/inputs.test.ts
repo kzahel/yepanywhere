@@ -22,6 +22,7 @@ import { ApiReceiptStore } from "../../src/core-api/receipt-store.js";
 import { SessionCommands } from "../../src/core-api/session-commands.js";
 import { nativeSessionCommandOwner } from "../../src/core-api/native-session-commands.js";
 import { CoreApi } from "../../src/core-api/service.js";
+import { taskDelivery } from "../../src/routes/task-boundary.js";
 import { apiSessionState } from "../../src/core-api/owned-sessions.js";
 import { SUPERUSER } from "../../src/auth/principal.js";
 import type { ApiReceipt } from "../../src/core-api/command-contracts.js";
@@ -46,6 +47,8 @@ function fixture(
     attachmentUploads?: ApiAttachmentUploads;
     attachmentStoragePolicy?: ProjectStoragePolicy;
     commandsGate?: () => Promise<void>;
+    tokens?: number;
+    duringUsage?: () => void;
   } = {},
 ) {
   const c = createControllableIterator();
@@ -80,10 +83,29 @@ function fixture(
   const store = new ApiReceiptStore(database);
   const running = options.running ?? true;
   let enabled = true;
+  const compact = vi.fn(async () => {});
+  const rewind = vi.fn(async () => {});
+  const fresh = vi.fn(async () => process);
+  const deliver = taskDelivery(
+    {
+      getProcessForSession: () => process,
+      getQueueInfo: () => [],
+      startSession: fresh,
+      reactivateSession: async () => process,
+      newTaskUsage: async () => {
+        options.duringUsage?.();
+        return { inputTokens: options.tokens, contextWindow: 200000 };
+      },
+      compactForNewTask: compact,
+    },
+    undefined,
+    rewind,
+  );
   const commands = new SessionCommands(
     "A",
     store,
     nativeSessionCommandOwner({
+      taskDelivery: deliver,
       supervisor: {
         startSession: async () => {
           throw new Error("Unexpected launch");
@@ -151,6 +173,9 @@ function fixture(
     }) as Promise<ApiReceipt>;
   return {
     process,
+    compact,
+    rewind,
+    fresh,
     queue,
     run,
     store,
@@ -166,6 +191,114 @@ function fixture(
     },
   };
 }
+
+it.each([
+  ["", 149999, false],
+  ["", 150000, true],
+  [" 60%", 119999, false],
+  [" compact 60%", 120000, true],
+  [" 50k", undefined, false],
+  [" 0", undefined, true],
+  [" always", undefined, true],
+] as const)(
+  "evaluates /new-task%s against live input %s before delivering once",
+  async (header, tokens, shouldCompact) => {
+    const f = fixture({ tokens });
+    await f.event({ type: "result" });
+    const body = {
+      type: "prompt",
+      text: `/new-task${header}\nUser representative: Next\n  details`,
+    };
+    const result = await f.create("task-request", body);
+    expect(result.state).toBe("accepted");
+    expect((await f.create("task-request", body)).id).toBe(result.id);
+    expect(f.compact).toHaveBeenCalledTimes(shouldCompact ? 1 : 0);
+    expect(f.queue.drain()).toMatchObject([
+      {
+        text: "User representative: Next\n  details",
+        metadata: { sourceSessionId: "parent", apiSubmissionId: result.id },
+      },
+    ]);
+  },
+);
+
+it.each(["/new-task", "/clear", "/clear 1"])(
+  "refuses deferred %s on an active turn before reserving input",
+  async (header) => {
+    const f = fixture();
+    await expect(
+      f.create("task-request", {
+        type: "prompt",
+        delivery: "deferred",
+        text: header + "\nNext",
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "session_not_ready" });
+    expect(await f.list()).toEqual([]);
+    expect(f.queue.depth).toBe(0);
+  },
+);
+
+it("does not compact or send the task when authority is lost while reading usage", async () => {
+  const f = fixture({ tokens: 150000, duringUsage: () => f.disable() });
+  await f.event({ type: "result" });
+  expect(
+    await f.create("task-request", { type: "prompt", text: "/new-task\nNext" }),
+  ).toMatchObject({ state: "failed" });
+  expect(f.compact).not.toHaveBeenCalled();
+  expect(f.queue.depth).toBe(0);
+});
+
+it.each([
+  "/clear",
+  "/clear 0",
+  "/new-task clear always",
+  "/new-task clear 50%",
+])("starts %s with the body as the first prompt", async (header) => {
+  const f = fixture({ tokens: 100000 });
+  await f.event({ type: "result" });
+  const result = await f.create("task-request", {
+    type: "prompt",
+    text: header + "\nNext",
+  });
+  expect(result.state).toBe("accepted");
+  expect(f.fresh).toHaveBeenCalledWith(
+    "/test",
+    expect.objectContaining({ text: "Next" }),
+    undefined,
+    expect.objectContaining({ providerName: "codex" }),
+    expect.objectContaining({ projectId: "p" }),
+  );
+  expect(f.compact).not.toHaveBeenCalled();
+  expect(f.queue.depth).toBe(0);
+});
+
+it("awaits /clear N before sending the trailing body", async () => {
+  const f = fixture({ provider: "claude" });
+  await f.event({ type: "result" });
+  let finish!: () => void;
+  f.rewind.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const task = f.create("task-request", {
+    type: "prompt",
+    text: "/clear 3\nNext",
+  });
+  await waitFor(() =>
+    expect(f.rewind).toHaveBeenCalledWith(
+      "target",
+      "p",
+      3,
+      expect.any(Function),
+    ),
+  );
+  expect(f.queue.depth).toBe(0);
+  finish();
+  expect((await task).state).toBe("accepted");
+  expect(f.queue.drain()).toMatchObject([{ text: "Next" }]);
+});
 
 it("queues compaction then a follow-up through YA's queue and reports the compaction outcome", async () => {
   const f = fixture();

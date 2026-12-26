@@ -1,4 +1,5 @@
-import type { ProviderName } from "@yep-anywhere/shared";
+import { parseTaskBoundary, type ProviderName } from "@yep-anywhere/shared";
+import { submitWebTask, type TaskRewind } from "./task-boundary.js";
 import type { Hono } from "hono";
 import type { SessionMetadataService } from "../metadata/index.js";
 import {
@@ -45,6 +46,7 @@ export interface SessionMessageRouteDeps
 
 /** The sessions route factory's closures the message route calls. */
 export interface SessionMessageRouteClosures {
+  taskRewind: TaskRewind;
   getGlobalInstructions: () => string | undefined;
 }
 
@@ -130,6 +132,27 @@ export function registerSessionMessageRoute(
         410,
       ); // 410 Gone
     }
+
+    const task = parseTaskBoundary(body.message ?? "");
+    if (task)
+      return submitWebTask(
+        c,
+        deps,
+        closures.taskRewind,
+        {
+          sessionId,
+          projectId: process.projectId,
+          projectPath: process.projectPath,
+          live: process,
+          settings: {
+            providerName: process.provider,
+            globalInstructions: getGlobalInstructions(),
+          },
+          task,
+          message: userMessage,
+        },
+        serverTimestamp,
+      );
 
     // Invalidate speculative idle work before any provider-native command or
     // delivery preparation can await.

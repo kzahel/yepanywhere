@@ -10,6 +10,7 @@ import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
+import { createTaskRewind } from "../../src/routes/task-rewind.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import type {
   ClearloopRunner,
@@ -17,7 +18,12 @@ import type {
 } from "../../src/services/ClearloopService.js";
 import type { ProjectQueueScheduler } from "../../src/services/ProjectQueueScheduler.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
-import type { Process } from "../../src/supervisor/Process.js";
+import {
+  Process,
+  MessageQueue,
+  createControllableIterator,
+  waitFor,
+} from "../process.test-support.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
@@ -135,7 +141,7 @@ async function createRewindFixture(
     },
   } as unknown as ProjectQueueScheduler;
 
-  const routes = createSessionsRoutes({
+  const deps: SessionsDeps = {
     supervisor,
     scanner: {
       getOrCreateProject: async () => project,
@@ -144,12 +150,15 @@ async function createRewindFixture(
     sessionMetadataService: metadata,
     clearloopService,
     projectQueueScheduler,
-  });
+  };
+  const routes = createSessionsRoutes(deps);
   if (!clearloopRunner || !yaCommandRunner) {
     throw new Error("routes did not install their runners");
   }
   return {
     routes,
+    supervisor,
+    taskRewind: createTaskRewind(deps),
     project,
     sessionId,
     metadata,
@@ -200,6 +209,74 @@ async function createClearedTurnFixture() {
 }
 
 describe("rewind orchestration", () => {
+  it("arms the same one-turn drop guard for a stopped worker and refuses a cleared turn", async () => {
+    const { taskRewind, sessionId, project, metadata } =
+      await createClearedTurnFixture();
+    await expect(
+      taskRewind(sessionId, project.id, 4, vi.fn()),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(metadata.getRewindRecords(sessionId)).toHaveLength(1);
+    await taskRewind(sessionId, project.id, 3, vi.fn());
+    expect(metadata.getPendingRewind(sessionId)).toMatchObject({
+      cutMessageId: "a3",
+      dropsTurnPromptId: "u6",
+    });
+  });
+
+  it("rechecks authorization after transcript lookup and after stopping an idle worker", async () => {
+    const { taskRewind, sessionId, project, metadata, supervisor, getSession } =
+      await createRewindFixture();
+    const controller = createControllableIterator();
+    const worker = new Process(controller.iterator, {
+      projectId: project.id,
+      projectPath: project.path,
+      sessionId,
+      provider: "claude",
+      queue: new MessageQueue(),
+    });
+    const current = vi
+      .spyOn(supervisor, "getProcessForSession")
+      .mockReturnValue(worker);
+    const stop = vi
+      .spyOn(supervisor, "abortSessionWithVerification")
+      .mockImplementation(async () => {
+        current.mockReturnValue(undefined);
+        return {
+          processId: worker.id,
+          sessionId,
+          verifiedStopped: true,
+          verification: "iterator",
+        };
+      });
+    try {
+      controller.push({ type: "result", session_id: sessionId });
+      await waitFor(() => expect(worker.state.type).toBe("idle"));
+      current.mockReturnValue(undefined);
+      const starting = taskRewind(sessionId, project.id, 1, vi.fn());
+      current.mockReturnValue(worker);
+      await expect(starting).rejects.toMatchObject({ status: 409 });
+      expect(stop).not.toHaveBeenCalled();
+      getSession.mockClear();
+      await expect(
+        taskRewind(sessionId, project.id, 1, () => {
+          if (getSession.mock.calls.length)
+            throw new Error("revoked before stop");
+        }),
+      ).rejects.toThrow("revoked before stop");
+      expect(stop).not.toHaveBeenCalled();
+      await expect(
+        taskRewind(sessionId, project.id, 1, () => {
+          if (stop.mock.calls.length) throw new Error("revoked before record");
+        }),
+      ).rejects.toThrow("revoked before record");
+      expect(stop).toHaveBeenCalledOnce();
+      expect(metadata.getRewindRecords(sessionId)).toEqual([]);
+    } finally {
+      controller.finish();
+      await worker.abort();
+    }
+  });
+
   it("a queued /clear N resolves through one transcript read and bounds the drop after stopping", async () => {
     const fixture = await createRewindFixture();
     fixture.getSession.mockClear();

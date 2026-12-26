@@ -1,4 +1,5 @@
 import { readProjectCardGroups } from "./services/retained-session-query.js";
+import { createTaskRewind } from "./routes/task-rewind.js";
 import type { AppResult } from "./app-result.js";
 import type { AppOptions } from "./app-options.js";
 import {
@@ -1107,6 +1108,16 @@ export function createApp(options: AppOptions): AppResult {
       ),
   });
   const localAgentApi = createLocalAgentApi(options, {
+    taskRewind: createTaskRewind({
+      scanner,
+      supervisor,
+      readerFactory,
+      externalTracker,
+      clearloopService,
+      sessionMetadataService: options.sessionMetadataService,
+      sessionIndexService: options.sessionIndexService,
+      eventBus: options.eventBus,
+    }),
     discoverySqlite,
     publicServerId,
     sessionRelationships,

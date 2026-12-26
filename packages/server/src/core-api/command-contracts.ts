@@ -477,7 +477,7 @@ export const receiptSchema = z.object({
 export type ApiReceipt = z.infer<typeof receiptSchema>;
 /** Receipt changes the input owner reports; SessionCommands applies them. */
 export type InputReceiptPatch = Partial<
-  Pick<ApiReceipt, "delivery" | "completion" | "failure">
+  Pick<ApiReceipt, "delivery" | "completion" | "failure" | "sessionId">
 > & { input?: Partial<InputProgress> };
 export const receiptBindingSchema = receiptSchema
   .pick({

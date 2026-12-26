@@ -8,7 +8,9 @@ import {
   isThinkingOption,
   isUrlProjectId,
   isYaSessionId,
+  parseTaskBoundary,
 } from "@yep-anywhere/shared";
+import { submitWebTask, type TaskRewind } from "./task-boundary.js";
 import type { Context, Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
 import type {
@@ -584,6 +586,7 @@ export interface SessionResumeRouteDeps
 
 /** The sessions route factory's closures the resume routes call. */
 export interface SessionResumeRouteClosures {
+  taskRewind: TaskRewind;
   buildResumeLaunch: ReturnType<
     typeof createSessionLaunchSettings
   >["buildResumeLaunch"];
@@ -761,6 +764,23 @@ export function registerSessionResumeRoutes(
         );
     if (missingFolder) return c.json(missingFolder, 409);
 
+    const task = parseTaskBoundary(body.message);
+    if (task)
+      return submitWebTask(
+        c,
+        deps,
+        closures.taskRewind,
+        {
+          sessionId,
+          projectId: identity.workingProjectId,
+          projectPath: resumeProjectPath,
+          live: previousProcess?.isTerminated ? undefined : previousProcess,
+          settings: resumeSettings,
+          task,
+          message: userMessage,
+        },
+        serverTimestamp,
+      );
     let launched: LaunchResult;
     try {
       launched = await deps.supervisor.resumeSession(
