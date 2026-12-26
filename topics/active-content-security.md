@@ -1038,7 +1038,8 @@ By default, opening a file on this path does not request a durable grant.
 on opening an `.html` or `.htm` preview, including in a new tab. This
 preference is excluded from settings backups. It requires the localhost
 transport, a loopback YA page, and the configured isolated local origin
-on exactly `artifacts.localhost`. Public shares, relay connections and
+on exactly `artifacts.localhost`. A host and port also configured as public
+are ineligible. Public shares, relay connections and
 other hosts cannot use it. The same probe, origin verification, sandbox
 and server access checks apply. The page can read neighboring files in the
 granted directory. Stop stays in effect for that preview. Source view

@@ -127,7 +127,7 @@ it("labels only real script elements and lets the label start the isolated frame
   const probe = localPreview();
   const plain = mount(
     PROJECT_ID,
-    "<p>Static</p><!-- <script> --> &lt;script&gt;",
+    '<p>Static</p><!-- <script> --> &lt;script&gt;<script type="application/ld+json">{}</script>',
   );
   expect(screen.queryByText("Scripts paused")).toBeNull();
   plain.unmount();
@@ -157,7 +157,7 @@ it("samples local auto-run on open and respects Stop", async () => {
   expect(probe).toHaveBeenCalledTimes(1);
 });
 
-it.each(["share", "remote", "relay", "custom", "same host"])(
+it.each(["share", "remote", "relay", "custom", "same host", "public host"])(
   "never auto-runs for %s",
   (mode) => {
     const probe = localPreview();
@@ -166,6 +166,14 @@ it.each(["share", "remote", "relay", "custom", "same host"])(
     if (mode === "remote")
       vi.stubGlobal("location", new URL("https://ya.example/"));
     if (mode === "relay") runtime.transport.kind = "secure";
+    if (mode === "public host")
+      state.version = {
+        ...state.version,
+        artifactViewer: {
+          localOrigin: "http://artifacts.localhost:3400",
+          publicOrigin: "https://artifacts.localhost:3400",
+        },
+      };
     if (mode === "custom" || mode === "same host")
       state.version = {
         ...state.version,

@@ -51,7 +51,15 @@ export function prepareScriptlessHtmlPreview(
   documentPath?: string | null,
 ) {
   const parsed = new DOMParser().parseFromString(html, "text/html");
-  const hasScripts = parsed.querySelector("script") !== null;
+  // Embedded JSON and templates do not run.
+  const hasScripts = Array.from(parsed.scripts).some((script) => {
+    const type = script.type.trim().toLowerCase();
+    return (
+      !type ||
+      type === "module" ||
+      /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/.test(type)
+    );
+  });
   inlineDataStylesheets(parsed);
   typesetPandocMath(parsed);
   resolveLinksForSrcdoc(parsed, documentPath ?? null);

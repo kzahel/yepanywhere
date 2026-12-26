@@ -44,10 +44,7 @@ import { Button } from "./ui/Button";
 import { Banner } from "./ui/Banner";
 import styles from "./ArtifactPreview.module.css";
 import type { ArtifactPreviewProps } from "./artifactPreviewTypes";
-import {
-  autoRunLocalHtmlPreview,
-  isLocalHtmlPreview,
-} from "../lib/localHtmlPreview";
+import { autoRunLocalHtmlPreview } from "../lib/localHtmlPreview";
 
 export function ArtifactPreview(props: ArtifactPreviewProps) {
   const runtime = useCurrentSourceRuntime();
@@ -195,7 +192,6 @@ function NativeArtifactPreview(
 
 function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
   const { t } = useI18n();
-  const { transport } = useCurrentSourceRuntime();
   // Sample on open. Changing the preference must not start already open files.
   const [attempt, setAttempt] = useState<number | "auto">(() =>
     props.autoStart
@@ -205,11 +201,8 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
         : 0,
   );
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const { origin, grant, busy, failed, frameBlocked } = useArtifactGrant(
-    props.path,
-    props.projectId,
-    attempt,
-  );
+  const { origin, grant, localUrl, busy, failed, frameBlocked } =
+    useArtifactGrant(props.path, props.projectId, attempt);
   // A running preview is an App the session should be able to recall from
   // its App action after the viewer closes, minimized or not.
   const announceApp = useSessionAppAnnouncer();
@@ -220,12 +213,6 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
   );
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const running = Boolean(grant);
-  const localUrl =
-    grant &&
-    isLocalHtmlPreview(transport, origin) &&
-    new URL(grant.url).origin === origin
-      ? grant.url
-      : undefined;
   const { onLocalGrant } = props;
   useEffect(() => {
     onLocalGrant?.(localUrl);

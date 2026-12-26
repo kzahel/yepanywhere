@@ -21,6 +21,8 @@ export interface ArtifactGrantState {
   /** Configured artifact origin for this client, or undefined when unusable. */
   origin: string | undefined;
   grant: ArtifactViewerGrant | null;
+  /** Direct new-tab target for the current local preview only. */
+  localUrl?: string;
   busy: boolean;
   failed: boolean;
   /** The page's frame-src policy rejected the artifact origin. */
@@ -49,10 +51,9 @@ export function useArtifactGrant(
     serverHasCapability(version, SERVER_CAPABILITIES.artifactViewer.name)
       ? artifactOrigin(config, audience, window.location.href)
       : undefined;
+  const local = !!origin && isLocalHtmlPreview(runtime.transport, config);
   const attempt =
-    requestedAttempt === "auto"
-      ? Number(isLocalHtmlPreview(runtime.transport, origin))
-      : requestedAttempt;
+    requestedAttempt === "auto" ? Number(local) : requestedAttempt;
   // Inside a session, preview the file as that session names it (a sandboxed
   // session's /tmp is its own, and a limited user may preview only through a
   // session); the session route takes the absolute path.
@@ -159,5 +160,9 @@ export function useArtifactGrant(
     fileScope,
   ]);
 
-  return { origin, grant, busy, failed, frameBlocked };
+  const localUrl =
+    local && grant && new URL(grant.url).origin === origin
+      ? grant.url
+      : undefined;
+  return { origin, grant, localUrl, busy, failed, frameBlocked };
 }

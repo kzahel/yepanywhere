@@ -250,7 +250,7 @@ export function ArtifactSettings() {
   // Metadata is also present when serving is disabled; old servers expose no form.
   return status ? (
     <>
-      {isLocalHtmlPreview(transport, status.localOrigin) && (
+      {isLocalHtmlPreview(transport, status) && (
         <SettingsSection
           title={t("artifactAutoRunTitle")}
           description={t("artifactAutoRunHint")}
