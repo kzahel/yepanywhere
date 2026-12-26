@@ -111,8 +111,13 @@ list unrelated session files. A new Claude transcript in a store whose rows all
 belong to one project joins that project the same way. Other unknown files
 request discovery (Codex still does, see
 [the gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
-A changed set that mixes native-store paths and files rescans those stores and
-rereads those files. Session activity events do not invalidate the catalog:
+A changed set that mixes native-store paths and files updates those stores and
+rereads those files. A native store updates from the named sessions alone when
+they settle the result, and otherwise scans itself whole. A path naming the
+store or a project directory, a parent that no longer names a child, and a
+session id two files claim all take the whole scan. An OpenCode database or
+sidecar path reads the database without the legacy tree; the legacy file of a
+session deleted there is listed again. Either result equals a complete scan. Session activity events do not invalidate the catalog:
 most families hear of it from their watchers, and activity on a session in a
 store observed only internally (Grok, OpenCode) rescans that one store. Event
 session ids are native unless they name a registered YA identity. Each

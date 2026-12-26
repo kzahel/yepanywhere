@@ -314,50 +314,39 @@ regression test under `packages/server/test/perf-budgets/`.
 **Verification:** `pnpm test`, `pnpm lint`, `pnpm typecheck`, and parity checks
 on real local transcripts for Claude forward-parent and resume-guard slices.
 
-### 5 — Close Tier-2 non-toxicity defects with paired Layer-1 tests
+### 5 — Close Tier-2 non-toxicity defects with paired Layer-1 tests (implemented)
 
-Ensure Pi, Copilot, OpenCode, Grok, and read-only Gemini uphold the Tier-2
-non-toxicity contract across both populated and empty projects, and lock it in
-on every PR.
+Copilot, OpenCode and Grok uphold the Tier-2 non-toxicity contract across
+populated and empty projects, enforced on every PR. Two providers this stage
+first covered no longer need it: Pi was promoted to Tier 1 with its shared
+directory scan and `forChangedPaths`, and legacy Gemini was removed in
+[Plan 210](210-end-of-year-housecleaning-burndown.md) Slice 9 with its per-project scan
+multiplier, unbounded parses and `gemini-project-map.json`.
 
-1. **Fix Grok empty-cache N×M scan:** update
-   `GrokSessionReader.scanSessions`
-   ([grok-reader.ts](../../packages/server/src/sessions/grok-reader.ts)) to
-   share one store-wide scan across projects and cache settled empty results
-   (matching [pi-reader.ts](../../packages/server/src/sessions/pi-reader.ts)).
-2. **Add scoped `forChangedPaths` to Pi, Grok, and OpenCode catalog adapters:**
-   implement `forChangedPaths` in
-   [pi-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/pi-catalog-adapter.ts),
-   [grok-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/grok-catalog-adapter.ts),
-   and [opencode-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/opencode-catalog-adapter.ts)
-   (avoiding full legacy JSON tree walks on single-file edits), wired in
-   [collection-catalog-adapters.ts](../../packages/server/src/sessions/catalog-adapters/collection-catalog-adapters.ts).
-3. **Eliminate Gemini's per-project scan multiplier, unbounded parses, and map
-   bloat:**
-   - Share store-wide enumeration across project-scoped `GeminiSessionReader`
-     instances (`scanSessions` in
-     [gemini-reader.ts](../../packages/server/src/sessions/gemini-reader.ts)
-     and project-scoped reader instantiation in `packages/server/src/app.ts`) so
-     multiple populated or empty projects do not each force a full shared-store
-     scan.
-   - Scope Gemini invalidation in
-     [SessionIndexService.ts](../../packages/server/src/indexes/SessionIndexService.ts)
-     instead of calling `markMatchingScopesDirty("gemini::")` on every Gemini
-     file change.
-   - Replace unbounded `Promise.allSettled` full-JSON parses in
-     `GeminiSessionScanner.scanFilesystem`
-     ([gemini-scanner.ts](../../packages/server/src/projects/gemini-scanner.ts))
-     with bounded concurrency, and stop rewriting `gemini-project-map.json` for
-     non-Gemini project paths.
-4. **Batch Copilot initial scans:** add bounded batch concurrency to the
-   sequential `for` loop in
-   [copilot-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/copilot-catalog-adapter.ts).
-5. **Land `packages/server/test/perf-budgets/tier2-non-toxicity-budget.test.ts`:**
-   seed 20 unrelated/empty projects, **multiple populated Gemini projects**, and
-   50 sessions per Tier-2 provider; assert zero Tier-2 fs calls on retained
-   sidebar/Inbox reads, `O(sessions)` (never `O(projects × sessions)`) scans
-   across both populated and empty projects, bounded work on a single-file
-   change, and zero Gemini full re-read on Claude handover.
+1. **Grok N×M scan:** every project's `GrokSessionReader` shares one bounded
+   walk per sessions directory
+   ([grok-session-scan.ts](../../packages/server/src/sessions/grok-session-scan.ts)).
+   It is reused for five seconds whatever it found, and a later walk reads
+   only summaries whose file changed. A session newer than the walk is found
+   by its own directory rather than by another walk.
+2. **Scoped `forChangedPaths` and `ownsPath` for Grok and OpenCode:** one
+   changed Grok session reads its summary and its `subagents` list. An
+   OpenCode database, WAL or shared-memory change queries the database only,
+   and a changed legacy file reads itself and its project descriptor. Both
+   adapters remember what their last full scan found, which settles
+   removals, hidden children and a legacy file whose database row is gone.
+   Changes that can affect sessions they do not name still scan the store.
+   Paths are placed whether they name a store by its configured or physical
+   path, for Copilot too.
+3. **Copilot initial scan:** sixteen sessions at once, in directory order,
+   stopping on abort.
+4. **`packages/server/test/perf-budgets/tier2-non-toxicity-budget.test.ts`**
+   holds these work counts and checks each scoped update against a rebuild.
+
+Remaining: YA activity on a Grok or OpenCode session invalidates its whole
+store rather than its file, because their watchers do not report to the
+catalog. The [catalog gap](../../gaps/session-catalog-rewrites-whole-generation-per-change.md)
+holds that decision.
 
 **Verification:** `pnpm test`, `pnpm lint`, and `pnpm typecheck`.
 
@@ -486,10 +475,10 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | Gap | Classification | Owner stage & action |
 | --- | --- | --- |
 | [sqlite-backed-cold-storage-startup.md](../../gaps/sqlite-backed-cold-storage-startup.md) | Narrow (residual open) | Stage 7: narrow to remaining `SessionDiscoveryIndex` day shards and startup reconciliation residuals (do not close while those remain open). |
-| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4, 5 & 7: after Tier-1 Antigravity + Tier-2 `forChangedPaths` land, narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals. |
+| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4 & 5 (done): Tier-1 Antigravity and Tier-2 `forChangedPaths` landed. Stage 7: narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals and whole-store invalidation from Grok/OpenCode activity. |
 | [active-session-tab-background-cost.md](../../gaps/active-session-tab-background-cost.md) | Superseded CPU framing; narrow residuals | Stage 7: mark Plan 190 CPU-ms targets superseded by [performance-contract.md](../../topics/performance-contract.md); narrow rather than close until whole-browser retention and any remaining concrete residuals are verified or split out. |
 | [blocking-work-off-the-event-loop.md](../../gaps/sketches/blocking-work-off-the-event-loop.md) | 3 direct SQLite opens; Shapes 2–4 deferred | Stage 2: close all three remaining main-thread provider-SQLite opens (`antigravity-summaries.ts`, `antigravity-db-errors.ts`, `codex-thread-index.ts` / `codex-spawn-index.ts`); keep Shapes 2–4 and per-provider worker pools explicitly deferred. |
-| [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4, 5 & 6: fix `ProjectScanner` handover invalidation, unserialize `scheduleBackgroundValidation`, fix Tier-2 sequential rescans and Gemini per-project scans, add retained Inbox coalescing, and close once both nightly restart-herd gating and controlled-host restart verification pass. |
+| [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4 & 5 (done): fixed `ProjectScanner` handover invalidation, unserialized `scheduleBackgroundValidation`, added retained Inbox coalescing, and ended Tier-2 sequential and per-project scans (Gemini's went with its removal in Plan 210); Stage 6: close once both nightly restart-herd gating and controlled-host restart verification pass. |
 | [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md) | Hot-path blocker (narrow after fix) | Stages 3 & 4: fix Claude augment cache misses on absolute/`~/` paths, emit unretained-miss diagnostics, and lock in `augment-cache-retention-budget.test.ts`; narrow to track slow **cache-hit** augment reads until verified clean. |
 | `gaps/stall-recorder-idle-cost-and-rotation-stall.md` (closed) | Hot-path blocker (closed) | Stage 3: decoupled env switch (`YEP_STALL_PROFILE_MODE`), replaced always-on 30 s V8 rotation with lightweight watcher + lazy/opt-in profiling, and closed with deterministic + real-inspector tests. |
 | [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix (narrowed) | Stage 4 (done): migrated catalog, summary, and issue stores to bounded `db.cached()`, preserved unique-live statement leak detection, added `db.cached()` retention tests and `statement-ceiling-loud-failure.test.ts`, and narrowed the gap to remaining fixed-set ceiling policy and `retained-session-query.ts` degrade paths. |
@@ -499,7 +488,7 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | `gaps/claude-discovery-large-first-record.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): replaced the 256 KiB prefix cap in `readCwdFromSessionFile` with bounded streaming extraction up to 32 MiB and closed with tests. |
 | [speech-vocabulary-scan-per-catalog-publication.md](../../gaps/speech-vocabulary-scan-per-catalog-publication.md) / [vocabulary-learning-has-no-live-tail.md](../../gaps/vocabulary-learning-has-no-live-tail.md) | Outside done bar (opt-in) | Stage 7: close `speech-vocabulary-scan-per-catalog-publication.md` (catalog walk already incremental via `readChanges`); keep live-tail deferred. |
 | [conversation-window-acquisition-cost.md](../../gaps/conversation-window-acquisition-cost.md) | Narrowed (deferred except Antigravity v0 check) | Stage 4 verifies Antigravity v0 bounded window coverage; post-normalization slicing, `AbortSignal` plumbing, Tier-2 v0 acquisition, and coordinated retirement of `conversation-acquisition.ts` / `conversation-reader.ts` stay deferred outside the done bar. |
-| [sqlite-cleanup-and-wins.md](../../gaps/sqlite-cleanup-and-wins.md), [all-sessions-search-index.md](../../gaps/all-sessions-search-index.md), [global-activity-stream-file-fanout.md](../../gaps/global-activity-stream-file-fanout.md), client typing polish gaps, research sketches | Outside done bar | Explicitly excluded in [performance-contract.md](../../topics/performance-contract.md#explicitly-outside-the-done-bar) (except `gemini-project-map.json` bloat fixed in Stage 5). |
+| [sqlite-cleanup-and-wins.md](../../gaps/sqlite-cleanup-and-wins.md), [all-sessions-search-index.md](../../gaps/all-sessions-search-index.md), [global-activity-stream-file-fanout.md](../../gaps/global-activity-stream-file-fanout.md), client typing polish gaps, research sketches | Outside done bar | Explicitly excluded in [performance-contract.md](../../topics/performance-contract.md#explicitly-outside-the-done-bar) (`gemini-project-map.json` bloat went with legacy Gemini in Plan 210). |
 
 ## Script consolidation summary
 

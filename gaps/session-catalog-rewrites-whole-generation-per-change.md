@@ -48,7 +48,13 @@ Still open:
   full combined-scale qualification remains open.
 - Grok/OpenCode internal watcher reports from sessions outside YA and writes
   predating watcher startup still need reliable reconciliation. Activity
-  inside YA rescans only the affected internally observed store.
+  inside YA rescans only the affected internally observed store, but all of
+  it. Both adapters can now update one reported file, and an OpenCode
+  database change without its legacy tree, so `refreshUnwatchedStore` could
+  report the row's location instead of its store. For OpenCode that loses
+  nothing current: new sessions are in the database it would report. For Grok
+  it would also stop YA activity from revealing sessions started outside YA,
+  which nothing else reports, so those need their watcher events first.
 
 The [combined qualification](../docs/research/190-combined-scale-qualification.md)
 selected source-owned Claude/Codex project facts and point reads. That slice is

@@ -11,15 +11,23 @@ export interface NativeCatalogOptions {
   grokSessionsDir?: string;
   piSessionsDir?: string;
   antigravitySessionsDir?: string;
+  copilotSessionsDir?: string;
+  openCodeStorageDir?: string;
+  openCodeDatabasePath?: string;
 }
 
 const factories = {
-  copilot: () => new CopilotSessionCatalogAdapter(),
+  copilot: (options: NativeCatalogOptions) =>
+    new CopilotSessionCatalogAdapter(options.copilotSessionsDir),
   grok: (options: NativeCatalogOptions) =>
     new GrokSessionCatalogAdapter({ sessionsDir: options.grokSessionsDir }),
   pi: (options: NativeCatalogOptions) =>
     new PiSessionCatalogAdapter({ sessionsDir: options.piSessionsDir }),
-  opencode: () => new OpenCodeSessionCatalogAdapter(),
+  opencode: (options: NativeCatalogOptions) =>
+    new OpenCodeSessionCatalogAdapter({
+      storageDir: options.openCodeStorageDir,
+      databasePath: options.openCodeDatabasePath,
+    }),
   antigravity: (options: NativeCatalogOptions) =>
     antigravityAllSessionsDirs(options.antigravitySessionsDir).map(
       (sessionsDir) => new AntigravitySessionCatalogAdapter({ sessionsDir }),

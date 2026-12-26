@@ -241,14 +241,18 @@ what is **enforced today** separately from **pending work tracked in
       (controlled-barrier off-loop provider SQLite progress and shared-FIFO
       recovery), `antigravity-catalog-change-budget.test.ts`, and
       `antigravity-live-window-budget.test.ts`.
+    - `tier2-non-toxicity-budget.test.ts` (Grok, OpenCode and Copilot with 50
+      sessions per store and 20 empty projects: zero provider file calls and
+      database queries on warm retained sidebar/Inbox reads, one Grok store
+      walk for all project readers, bounded Copilot scan concurrency, and
+      reported single-session changes that read only that session and equal a
+      full rebuild). It budgets changes the catalog is told of by path. YA
+      activity on a Grok or OpenCode session still names its whole store
+      ([gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
   - Fast UI and rendering PR gates in CI: retained-sidebar switching (retained
     layer identity and `<= 200 ms` p95 switch), safe Markdown scaling (`< 40×`
     median growth 16→256 KiB), E2E and Vitest browser sequential-typing gates,
     and client render-window/active-window trim unit tests.
-- **Pending in Plan 204 (Stage 5):**
-  - `tier2-non-toxicity-budget.test.ts`: deterministic Layer-1 enforcement of
-    Tier-2 non-toxicity across populated and empty projects and single-file
-    edits (`forChangedPaths`).
 
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
