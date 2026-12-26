@@ -150,6 +150,7 @@ export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
     serverContract: {
       routes: [
         "POST /api/artifacts",
+        "GET /api/artifacts/grants/:token",
         "DELETE /api/artifacts/:id",
         "PUT /api/artifacts/config",
       ],

@@ -28,6 +28,10 @@ test("different App snapshots in two tabs settle without storage feedback", asyn
     });
     Object.defineProperty(window, "appStorageEvents", { get: () => events });
   });
+  // Both snapshot URLs below stand for live grants on the fixture viewer.
+  await context.route(/\/api\/artifacts\/grants\/(older|newer)$/, (route) =>
+    route.fulfill({ json: { valid: true } }),
+  );
   await context.route("**/api/version*", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
