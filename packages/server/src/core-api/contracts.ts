@@ -862,7 +862,7 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     `Revision: ${API_REVISION}. Unstable: routes, fields and behavior may change.`,
     "",
-    "Use read-only launch credentials for inspection. Creating sessions, queuing input, answering permissions and controlling sessions require management (off by default) and explicit launch management rights. For peers check servers, access and capabilities.peerRouting.",
+    "Use read-only launch credentials for inspection. Creating sessions, queuing input, answering permissions and controlling sessions require management (off by default). Launch credentials also need explicit management rights. For peers check servers, access and capabilities.peerRouting.",
     "",
     "## Connect and discover",
     "",

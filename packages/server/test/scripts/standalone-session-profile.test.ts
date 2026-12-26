@@ -206,6 +206,8 @@ it("confines actual config/native/host resolution despite poisoned parent enviro
   }
 }, 20000);
 
+// Two real server starts and joined cleanup exceeded 30 s in Actions
+// job 160449245557. Allow 3x that lower bound for the whole lifecycle.
 it("owns standalone creation, native history, profile restart and process cleanup", async () => {
   vi.stubEnv("YEP_PROVIDER_RUNTIME_SOCKET", "/foreign-parent-socket");
   vi.stubEnv("CLAUDE_CONFIG_DIR", "/foreign-parent-config");
@@ -291,7 +293,7 @@ it("owns standalone creation, native history, profile restart and process cleanu
     await disposeYaServerProcess(server ?? null);
     vi.unstubAllEnvs();
   }
-}, 30000);
+}, 90_000);
 
 it("removes owned pre-launch storage when profile setup fails", async () => {
   let root = "";
