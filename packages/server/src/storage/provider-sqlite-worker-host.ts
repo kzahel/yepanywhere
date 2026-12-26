@@ -19,6 +19,7 @@ import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import { getLogger } from "../logging/logger.js";
 import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import { WarningThrottle } from "../logging/warning-throttle.js";
+import { readPerfProviderSqliteBarrierWorker } from "../perf-provider-sqlite-barrier.js";
 import { providerDatabaseId } from "./provider-database-id.js";
 import type { SqliteValue } from "./sqlite.js";
 
@@ -469,7 +470,9 @@ export class ProviderSqliteWorkerHost {
 let sharedWorkerHost: ProviderSqliteWorkerHost | null = null;
 
 export function getProviderSqliteWorker(): ProviderSqliteWorkerHost {
-  sharedWorkerHost ??= new ProviderSqliteWorkerHost();
+  sharedWorkerHost ??= new ProviderSqliteWorkerHost({
+    workerUrl: readPerfProviderSqliteBarrierWorker(),
+  });
   return sharedWorkerHost;
 }
 

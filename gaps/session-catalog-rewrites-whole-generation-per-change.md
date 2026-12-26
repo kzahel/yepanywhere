@@ -27,6 +27,11 @@ Still open:
   index. Comparing the index's rows with those the accepted rows were built
   from would name the changed ones; the comparison must not advance past a scan
   that failed.
+- `PiSessionReader` resolves a session by listing every directory of the store
+  and statting each file, reusing the answer for 5 s. An open or a change after
+  that costs one stat for every Pi session. Grok's store walk costs an open or
+  change the same. The nightly profile allows 1.2 a session for each;
+  lower `layer2.allowances` in `scripts/perf-suite/config.json` with the fix.
 - First-ever/invalidated list projection builds remain population-sized.
   SQL checkpoint import/index construction is also population-sized, although
   it avoids cold JavaScript catalog/metadata hydration. A canonical mutation

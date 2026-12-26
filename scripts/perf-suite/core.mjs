@@ -10,6 +10,7 @@ const DEFAULT_RATCHETS_PATH = new URL("./ratchets.json", import.meta.url);
 
 export function parseArgs(argv) {
   const options = {
+    build: "fresh",
     checkout: null,
     "cohort-parent-marker": null,
     config: DEFAULT_CONFIG_PATH,
@@ -26,7 +27,8 @@ export function parseArgs(argv) {
     if (name === "--help") {
       console.log(
         "Usage: node run.mjs --checkout PATH --scenario NAME " +
-          "[--driver server|browser|built-client|specialized] " +
+          "[--driver server|browser|built-client|specialized|" +
+          "nightly-headless|nightly-browser] [--build fresh|reuse] " +
           "[--cohort-parent-marker MARKER] " +
           "[--fixture-repository PATH] [--label LABEL] [--config FILE] " +
           "[--ratchets FILE] [--output FILE] [--history FILE]",
@@ -50,13 +52,22 @@ export function parseArgs(argv) {
   if (!options.checkout) throw new Error("--checkout is required");
   if (!options.scenario) throw new Error("--scenario is required");
   if (
-    !["server", "browser", "built-client", "specialized"].includes(
-      options.driver,
-    )
+    ![
+      "server",
+      "browser",
+      "built-client",
+      "specialized",
+      "nightly-headless",
+      "nightly-browser",
+    ].includes(options.driver)
   ) {
     throw new Error(
-      "--driver must be server, browser, built-client, or specialized",
+      "--driver must be server, browser, built-client, specialized, " +
+        "nightly-headless, or nightly-browser",
     );
+  }
+  if (!["fresh", "reuse"].includes(options.build)) {
+    throw new Error("--build must be fresh or reuse");
   }
   return options;
 }

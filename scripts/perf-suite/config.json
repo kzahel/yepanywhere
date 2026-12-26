@@ -11,13 +11,17 @@
       "server": 1,
       "browser": 1,
       "built-client": 1,
-      "specialized": 1
+      "specialized": 1,
+      "nightly-headless": 1,
+      "nightly-browser": 1
     },
     "minimumEffectiveAvailableMemoryMiB": {
       "server": 1024,
       "browser": 2048,
       "built-client": 2048,
-      "specialized": 2048
+      "specialized": 2048,
+      "nightly-headless": 2048,
+      "nightly-browser": 2048
     }
   },
   "fixture": {
@@ -165,6 +169,102 @@
         "requireRetainedAfterFirstSwitch": true
       },
       "interactionTraceOnly": true
+    }
+  },
+  "layer2": {
+    "allowances": {
+      "comment": "Work that is known to grow with one provider's store, as the most it may cost per unrelated session of that provider. See gaps/session-catalog-rewrites-whole-generation-per-change.md.",
+      "pi": {
+        "open": {
+          "nativeStats": 1.2
+        },
+        "change": {
+          "nativeStats": 1.2
+        }
+      },
+      "grok": {
+        "open": {
+          "nativeStats": 1.2
+        },
+        "change": {
+          "nativeStats": 1.2
+        }
+      },
+      "antigravity": {
+        "open": {},
+        "change": {
+          "nativeStats": 18,
+          "sqlQueries": 1.2,
+          "sqlRowsRead": 2.4
+        }
+      },
+      "restart": {
+        "nativeBytes": {
+          "fixed": 16777216,
+          "perSession": 512
+        },
+        "nativeOpens": {
+          "fixed": 200,
+          "perSession": 0.5
+        },
+        "nativeStats": {
+          "fixed": 500,
+          "perSession": 8
+        }
+      }
+    },
+    "scenarios": {
+      "nightly-scale": {
+        "seed": "layer2-nightly",
+        "projects": 20,
+        "populations": [1000, 10000],
+        "historyMiB": [1, 100],
+        "fillerBytes": 16384,
+        "clients": 20,
+        "pageLimit": 100,
+        "retentionCycles": 4,
+        "cacheBudgetMiB": 3,
+        "ceilings": {
+          "startupMs": 60000,
+          "catalogBuildMs": 180000,
+          "requestMs": 30000,
+          "drainMs": 5000
+        }
+      },
+      "nightly-smoke": {
+        "seed": "layer2-nightly",
+        "projects": 20,
+        "populations": [140, 700],
+        "historyMiB": [1, 8],
+        "fillerBytes": 16384,
+        "clients": 8,
+        "pageLimit": 100,
+        "retentionCycles": 3,
+        "cacheBudgetMiB": 3,
+        "ceilings": {
+          "startupMs": 60000,
+          "catalogBuildMs": 180000,
+          "requestMs": 30000,
+          "drainMs": 5000
+        }
+      },
+      "nightly-browser": {
+        "seed": "layer2-nightly",
+        "projects": 20,
+        "populations": [1000],
+        "historyMiB": [1, 8],
+        "fillerBytes": 16384,
+        "clients": 20,
+        "pageLimit": 100,
+        "retentionCycles": 4,
+        "cacheBudgetMiB": 3,
+        "ceilings": {
+          "startupMs": 60000,
+          "catalogBuildMs": 180000,
+          "requestMs": 30000,
+          "drainMs": 5000
+        }
+      }
     }
   }
 }

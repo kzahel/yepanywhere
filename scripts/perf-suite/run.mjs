@@ -25,6 +25,7 @@ import {
   readHostSample,
   summarizeHostWindow,
 } from "./host-profile.mjs";
+import { isNightlyDriver, runNightly } from "./layer2-run.mjs";
 import {
   assertLiveCohortParent,
   gitIsAncestor,
@@ -60,6 +61,10 @@ async function main() {
   const checkoutStats = await stat(checkout);
   if (!checkoutStats.isDirectory())
     throw new Error(`${checkout} is not a directory`);
+  if (isNightlyDriver(options.driver)) {
+    await runNightly(options, { checkout, harnessRepository });
+    return;
+  }
   const config = await readJson(options.config);
   if (config.schemaVersion !== 1)
     throw new Error("Unsupported config schemaVersion");

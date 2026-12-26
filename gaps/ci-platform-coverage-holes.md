@@ -39,7 +39,7 @@ Treat its first CI run as the validation.
 | `pnpm test:e2e` on macOS or Windows, or any browser but chromium | `ci.yml` `e2e-tests`, ubuntu + `playwright install chromium` |
 | Any Linux desktop build | `desktop-ci.yml` matrix is macOS aarch64, macOS x64, Windows; its two ubuntu jobs are release orchestration only |
 | Any build or test of `packages/ios-sim-server` | Swift package with `Package.swift` and `Sources`, and no workflow references it |
-| Automatic performance regression detection | `performance.yml` is `workflow_dispatch` only, so it never runs on push |
+| Performance regression detection on push | `performance.yml` runs its work-count profile nightly and its timing ratchets on dispatch only |
 
 The unit-test hole is the sharpest. Outside those subsets, over five thousand
 server tests and the whole client suite decide correctness for macOS and

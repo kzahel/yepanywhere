@@ -101,6 +101,7 @@ import {
 } from "./network/listeners.js";
 import { createServerListenerFactory } from "./network/server-listener.js";
 import { readPerfPersistedAugmentDelayMs } from "./perf-persisted-augment-delay.js";
+import { readPerfProviderSqliteBarrierWorker } from "./perf-provider-sqlite-barrier.js";
 import { providerCatalogFamily } from "./sessions/provider-catalog-family.js";
 import { standaloneSessionWatcherSpecs } from "./watcher/provider-observation-wiring.js";
 import { UploadManager } from "./uploads/manager.js";
@@ -122,6 +123,8 @@ process.on("unhandledRejection", reportUnhandledRejection);
 
 const desktopBootstrapService = await readDesktopBootstrapServiceFromStdin();
 const config = loadConfig();
+// A barrier no suite run owns stops startup, not the first provider read.
+readPerfProviderSqliteBarrierWorker();
 
 const ATTACHMENT_STAGING_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const PROVIDER_WATCH_ACTIVATION_DELAY_MS = 1_000;
