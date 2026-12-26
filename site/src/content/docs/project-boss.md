@@ -39,6 +39,10 @@ Sending a new prompt
 yourself or through the boss reopens the session. Simply viewing it leaves
 it in Done.
 
+Select **×** beside **Boss of** to hide the current Done workers in this
+browser. They stay on the roster and reappear when they resume. Active
+and idle workers stay visible.
+
 **Remove from boss** leaves the worker running independently.
 **Stop being boss** ends coordination for the project.
 

@@ -144,6 +144,10 @@ project—not merely the current session—to become quiet.
 
 ## Search, recaps, and activity
 
+Select **×** beside **Subagents** to hide finished rows for this session
+in this browser. If none are running, the whole row disappears until a
+new subagent appears or one resumes.
+
 Session search helps locate older work. Recaps summarize bounded activity when
 you return to long-running sessions. The global activity view shows
 what active agents are doing across sessions without requiring every transcript
