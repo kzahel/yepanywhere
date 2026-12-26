@@ -18,6 +18,7 @@ import { linkifyProjectPaths } from "../augments/project-path-links.js";
 import { getLogger } from "../logging/logger.js";
 import { getProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { findFileProject } from "../projects/worktree-file-folder.js";
 import type { Project } from "../supervisor/types.js";
 import { openProjectRelativeFile } from "../utils/projectFileAccess.js";
 import { readDuckDbCatalog, readDuckDbRows } from "./duckdb-catalog.js";
@@ -481,9 +482,10 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     if (!deps.strictProjectFileAccess && refusesHostPath(c, relativePath)) {
       return { refusal: c.json({ error: "Superuser required" }, 403) };
     }
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    // A share names its own folder; it never reaches a worktree beside it.
+    const project = deps.strictProjectFileAccess
+      ? await deps.scanner.getProject(projectId, { allowStaleSnapshot: true })
+      : await findFileProject(deps.scanner, projectId);
     if (!project) {
       return { refusal: c.json({ error: "Project not found" }, 404) };
     }
@@ -714,9 +716,7 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     if (refusesHostPath(c, folderPath)) {
       return c.json({ error: "Superuser required" }, 403);
     }
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findFileProject(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }

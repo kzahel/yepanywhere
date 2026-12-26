@@ -92,7 +92,7 @@ function ToolResultMediaRow({
   status: ToolCallItem["status"];
 }) {
   const { inlineMediaExpandedByDefault } = useInlineMedia();
-  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const copyPath = sourcePath
     ? (getProjectRelativePath(sourcePath, projectPath) ?? sourcePath)
     : undefined;

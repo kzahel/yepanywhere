@@ -75,7 +75,7 @@ build a parallel runner stack.
   proves that a session-entered remote file action cannot fall back to a
   similarly named local path. Ordinary project-level Source Control may remain
   local.
-- [`gaps/session-worktree-file-links.md`](../../gaps/session-worktree-file-links.md)
+- [Files opened from a worktree's session](../../topics/project-paths.md#files-opened-from-a-worktrees-session)
   proves that even a local sibling worktree needs an exact source coordinate;
   suffix rewriting is not safe.
 - [`gaps/sketches/committed-change-session-attribution.md`](../../gaps/sketches/committed-change-session-attribution.md)

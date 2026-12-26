@@ -69,7 +69,7 @@ to [tactical 118](118-managed-runner-mvp.md) until this baseline works.
 - [SSH executor retirement](../project/remote-executors.md) withdraws the
   earlier provider-neutral SSH expansion sketch.
 - [`gaps/remote-session-project-views-use-local-files.md`](../../gaps/remote-session-project-views-use-local-files.md)
-  and [`gaps/session-worktree-file-links.md`](../../gaps/session-worktree-file-links.md)
+  and [files opened from a worktree's session](../../topics/project-paths.md#files-opened-from-a-worktrees-session)
   require every session-entered project action to retain an exact workspace
   coordinate and prohibit plausible local-path fallback.
 - [`topics/project-directory-storage.md`](../../topics/project-directory-storage.md)

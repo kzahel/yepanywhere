@@ -9,6 +9,7 @@ import { createReadStream } from "node:fs";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
+import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ProcessEvent } from "../supervisor/types.js";
 import type { ToolResultMediaCandidate } from "./inlineImageData.js";
@@ -57,6 +58,8 @@ interface ToolResultMediaCatalogEntry {
   originalPath?: string;
   claimedMimeType?: string;
   contentHash: string;
+  /** For bytes read from a file: the folder the session ran in. */
+  fileFolder?: UrlProjectId;
 }
 
 export interface ToolResultMediaFile {
@@ -65,6 +68,8 @@ export interface ToolResultMediaFile {
   mimeType: string;
   byteLength: number;
   persistent: boolean;
+  /** Set when the bytes came from a file, for whoever may read this folder. */
+  fileFolder?: UrlProjectId;
 }
 
 export interface ToolResultMediaStoreOptions {
@@ -214,12 +219,17 @@ export class ToolResultMediaStore {
       safeDisplayFilename(candidate.filename) ??
       safeDisplayFilename(candidate.originalPath);
     const claimedMimeType = safeClaimedMimeType(candidate.claimedMimeType);
+    const origin =
+      !candidate.dataUrl && candidate.originalPath
+        ? { fileBacked: true as const }
+        : {};
     const rejected = (
       reason: ToolResultMediaRejectionReason,
     ): ToolResultMedia => ({
       state: "rejected",
       toolCallId,
       reason,
+      ...origin,
       ...(filename ? { filename } : {}),
       ...(claimedMimeType ? { claimedMimeType } : {}),
     });
@@ -235,6 +245,7 @@ export class ToolResultMediaStore {
       if ("reason" in decoded) return rejected(decoded.reason);
       bytes = decoded.bytes;
     } else if (originalPath) {
+      if (context.unreadable) return rejected("source-unavailable");
       const sourcePath = await this.resolvePermittedSourcePath(originalPath, {
         provider: context.provider,
         projectPath: context.projectPath,
@@ -283,6 +294,9 @@ export class ToolResultMediaStore {
       ...(originalPath ? { originalPath } : {}),
       ...(claimedMimeType ? { claimedMimeType } : {}),
       contentHash: validated.contentHash,
+      ...(origin.fileBacked
+        ? { fileFolder: encodeProjectId(context.projectPath) }
+        : {}),
     };
 
     this.rememberTransient(entry, validated.bytes);
@@ -318,6 +332,7 @@ export class ToolResultMediaStore {
       ...(validated.width !== undefined ? { width: validated.width } : {}),
       ...(validated.height !== undefined ? { height: validated.height } : {}),
       filename: storedFilename,
+      ...origin,
     };
   }
 
@@ -343,6 +358,7 @@ export class ToolResultMediaStore {
         mimeType: transient.mimeType,
         byteLength: transient.byteLength,
         persistent: false,
+        fileFolder: transient.fileFolder,
       };
     }
 
@@ -374,6 +390,7 @@ export class ToolResultMediaStore {
         mimeType: entry.mimeType,
         byteLength: entry.byteLength,
         persistent: true,
+        fileFolder: entry.fileFolder,
       };
     }
     return null;

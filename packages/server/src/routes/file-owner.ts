@@ -4,7 +4,14 @@ import { relative, resolve, sep } from "node:path";
 import { Hono } from "hono";
 import { PRINCIPAL_VARIABLE, type Principal } from "../auth/principal.js";
 import type { Project } from "../supervisor/types.js";
+import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import {
+  indexProjectRoots,
+  linkedWorktreeFolderHolding,
+  type ProjectRootIndex,
+  projectsAndWorktrees,
+} from "../projects/worktree-file-folder.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   createLocalResourcePathPolicy,
@@ -19,11 +26,21 @@ export interface FileOwnerRoutesDeps {
   includeProjects?: () => boolean;
 }
 
+/** A project, with its folder's links resolved when many files share the work. */
+interface OwningProject extends Pick<Project, "id" | "path"> {
+  /** Null when the folder could not be resolved; absent when not tried. */
+  realRoot?: string | null;
+}
+
 interface OwnerCandidate {
   project: Pick<Project, "id" | "path">;
   /** Length of the root spelling that matched; the deepest root wins. */
   depth: number;
   relativePath: string;
+}
+
+function resolveRoot(path: string): Promise<string | null> {
+  return realpath(path).catch(() => null);
 }
 
 /**
@@ -37,7 +54,7 @@ interface OwnerCandidate {
 export async function findFileOwner(
   written: string,
   resolvedFile: string,
-  projects: readonly Pick<Project, "id" | "path">[],
+  projects: readonly OwningProject[],
   currentProjectPath: string,
 ): Promise<FileOwnerProject | null> {
   const lexicalFile = resolve(written);
@@ -52,13 +69,11 @@ export async function findFileOwner(
       });
       continue;
     }
-    let realRoot: string;
-    try {
-      realRoot = await realpath(project.path);
-    } catch {
-      continue;
-    }
-    if (isPathInsideDirectory(resolvedFile, realRoot)) {
+    const realRoot =
+      project.realRoot === undefined
+        ? await resolveRoot(project.path)
+        : project.realRoot;
+    if (realRoot !== null && isPathInsideDirectory(resolvedFile, realRoot)) {
       candidates.push({
         project,
         depth: realRoot.length,
@@ -83,7 +98,42 @@ export async function findFileOwner(
   };
 }
 
-const SEPARATE = { worktrees: "separate" } as const;
+/**
+ * `findFileOwner`, but a file in a linked worktree of these projects belongs
+ * to the worktree even when none of them is it: its project has other bytes
+ * under the same relative path, or none.
+ */
+async function findFolderOwner(
+  written: string,
+  resolvedFile: string,
+  projects: readonly OwningProject[],
+  roots: ProjectRootIndex,
+  currentProjectPath: string,
+): Promise<FileOwnerProject | null> {
+  const owner = await findFileOwner(
+    written,
+    resolvedFile,
+    projects,
+    currentProjectPath,
+  );
+  const worktree = await linkedWorktreeFolderHolding(resolvedFile, roots);
+  // An owner below the worktree's folder, or the listed worktree itself.
+  if (
+    worktree === null ||
+    (owner &&
+      isInOrAt(await realpath(owner.projectPath).catch(() => ""), worktree))
+  )
+    return owner;
+  return {
+    projectId: encodeProjectId(worktree),
+    projectPath: worktree,
+    relativePath: relative(worktree, resolvedFile).split(sep).join("/"),
+  };
+}
+
+function isInOrAt(path: string, folder: string): boolean {
+  return path === folder || isPathInsideDirectory(path, folder);
+}
 
 /**
  * `findFileOwner` for several files, each by its written and resolved path,
@@ -91,32 +141,50 @@ const SEPARATE = { worktrees: "separate" } as const;
  * they leave a file unowned while their list is incomplete, and then answers
  * for every file from that one list. Without the wait, a project not discovered
  * yet can leave its file with an enclosing known project, so the answer is for
- * showing, not for keeping. A worktree's files are its own, not its project's.
+ * showing, not for keeping. A worktree's files are its own, not its project's,
+ * also before discovery lists it.
  */
 export async function findKnownFileOwners(
   scanner: Pick<ProjectScanner, "listProjects" | "readRetainedProjects">,
   files: readonly { written: string; resolved: string }[],
   currentProjectPath?: string,
 ): Promise<(FileOwnerProject | null)[]> {
-  const ownersIn = (projects: readonly Pick<Project, "id" | "path">[]) =>
-    Promise.all(
-      files.map(({ written, resolved }) =>
-        findFileOwner(
-          written,
+  const ownersIn = async (
+    projects: readonly Pick<Project, "id" | "path">[],
+  ) => {
+    const resolved = await Promise.all(
+      projects.map(async ({ id, path }) => ({
+        id,
+        path,
+        realRoot: await resolveRoot(path),
+      })),
+    );
+    const roots = indexProjectRoots(
+      resolved.flatMap(({ path, realRoot }) => [path, realRoot ?? path]),
+    );
+    return Promise.all(
+      files.map((file) =>
+        findFolderOwner(
+          file.written,
+          file.resolved,
           resolved,
-          projects,
-          currentProjectPath ?? written,
+          roots,
+          currentProjectPath ?? file.written,
         ),
       ),
     );
-  const retained = await scanner.readRetainedProjects(SEPARATE);
-  const known = await ownersIn(retained.projects);
-  if (
-    (retained.complete && !retained.refreshError) ||
-    known.every((owner) => owner !== null)
-  )
-    return known;
-  return ownersIn(await scanner.listProjects(SEPARATE));
+  };
+  let complete = true;
+  const retained = await projectsAndWorktrees(async (options) => {
+    const view = await scanner.readRetainedProjects(options);
+    complete &&= view.complete && !view.refreshError;
+    return view.projects;
+  });
+  const known = await ownersIn(retained);
+  if (complete || known.every((owner) => owner !== null)) return known;
+  return ownersIn(
+    await projectsAndWorktrees((options) => scanner.listProjects(options)),
+  );
 }
 
 /**

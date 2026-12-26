@@ -133,7 +133,8 @@ describe("local resource path policy", () => {
         Array.from({ length: 200 }, () => policy.findAllowedFilePaths([file])),
       );
       expect(burst.every((found) => found.has(file))).toBe(true);
-      expect(readRetainedProjects).toHaveBeenCalledTimes(1);
+      // One read each of the listed projects and of the separate worktrees.
+      expect(readRetainedProjects).toHaveBeenCalledTimes(2);
       expect(listProjects).not.toHaveBeenCalled();
 
       // Narrowing file access applies to the next lookup.

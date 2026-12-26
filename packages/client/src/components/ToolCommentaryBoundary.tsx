@@ -266,9 +266,9 @@ export function ToolCommentaryBoundary(props: Props) {
     props.toolName === "Exec" ? CodeModeBoundary : InvocationBoundary;
   return (
     <Boundary
-      key={`${runtime.sourceKey}:${metadata.projectId}:${metadata.sessionId}:${props.id}:${JSON.stringify(props.workflow?.toolContext)}`}
+      key={`${runtime.sourceKey}:${metadata.files.projectId}:${metadata.sessionId}:${props.id}:${JSON.stringify(props.workflow?.toolContext)}`}
       {...props}
-      projectId={metadata.projectId}
+      projectId={metadata.files.projectId}
       runtime={runtime}
     />
   );

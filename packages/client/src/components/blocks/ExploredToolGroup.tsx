@@ -168,7 +168,7 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
   const accessibilityId = useId();
   const { t } = useI18n();
   const sessionMetadata = useOptionalSessionMetadata();
-  const projectPath = sessionMetadata?.projectPath ?? null;
+  const projectPath = sessionMetadata?.files.projectPath ?? null;
   const staticAgeNowMsRef = useRef(Date.now());
   const items = projection.parents.map((parent) => parent.item);
   const timestampMs = getLatestRenderItemsTimestampMs(items);

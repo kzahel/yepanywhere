@@ -3,15 +3,22 @@ import * as path from "node:path";
 import { MAX_REVIEW_PATH_LENGTH } from "@yep-anywhere/shared";
 import { HttpError } from "../middleware/error-handler.js";
 
-/** Validate and normalize the repository-relative path accepted by git APIs. */
-export function repositoryRelativePath(value: string): string {
+/**
+ * Validate the repository-relative path accepted by git APIs. A backslash is a
+ * separator on Windows, where it could hide `..`, and a character of the name
+ * elsewhere. A drive letter is refused everywhere.
+ */
+export function repositoryRelativePath(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   if (
     value.length === 0 ||
     value.length > MAX_REVIEW_PATH_LENGTH ||
     value.includes("\0") ||
-    value.includes("\\") ||
+    (platform === "win32" && value.includes("\\")) ||
     path.posix.isAbsolute(value) ||
-    path.win32.isAbsolute(value)
+    /^[a-z]:[\\/]/i.test(value)
   ) {
     throw new HttpError(400, "Review paths must be repository-relative");
   }

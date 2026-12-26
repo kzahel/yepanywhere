@@ -15,7 +15,8 @@ import {
   type RouteRetentionKeyInput,
   writeRouteRetention,
 } from "../lib/routeRetention";
-import { normalizePathSeparators } from "../lib/text";
+import { getProjectPath } from "../lib/projectViewerFilePath";
+import { isAbsoluteLikePath, normalizeRelativePath } from "../lib/text";
 import { useGitStatus } from "./useGitStatus";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
@@ -113,12 +114,15 @@ function useFileProjectionManifest(
   };
 }
 
-function projectRelativeGitPath(filePath: string): string | null {
-  const normalized = normalizePathSeparators(filePath).replace(/^\.\/+/, "");
-  const isAbsolute =
-    normalized.startsWith("/") ||
-    normalized.startsWith("//") ||
-    /^[a-zA-Z]:\//.test(normalized);
+function projectRelativeGitPath(
+  filePath: string,
+  projectId: string | undefined,
+): string | null {
+  const normalized = normalizeRelativePath(
+    filePath,
+    projectId && getProjectPath(projectId),
+  );
+  const isAbsolute = isAbsoluteLikePath(normalized);
   const leavesProject = normalized === ".." || normalized.startsWith("../");
   return normalized && !isAbsolute && !leavesProject ? normalized : null;
 }
@@ -162,8 +166,8 @@ export function useFileVersionControl(
   const sourceKey = useClientSummarySourceKey();
   const authenticatedView = usePublicShareContext() === null;
   const relativePath = useMemo(
-    () => projectRelativeGitPath(filePath),
-    [filePath],
+    () => projectRelativeGitPath(filePath, projectId),
+    [filePath, projectId],
   );
   const enabledStatusProjectId =
     authenticatedView && relativePath ? projectId : undefined;

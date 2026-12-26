@@ -17,6 +17,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { findFileProject } from "../projects/worktree-file-folder.js";
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import {
   skippedBinaryGitDiffResult,
@@ -205,9 +206,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findFileProject(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -238,9 +237,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findFileProject(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -591,9 +588,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
     }
 
     const projectStartedAt = performance.now();
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findFileProject(deps.scanner, projectId);
     timings.project = performance.now() - projectStartedAt;
     if (!project) {
       return c.json({ error: "Project not found" }, 404);

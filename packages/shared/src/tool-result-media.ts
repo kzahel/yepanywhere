@@ -9,7 +9,15 @@ export const TOOL_RESULT_MEDIA_REJECTION_REASONS = [
 export type ToolResultMediaRejectionReason =
   (typeof TOOL_RESULT_MEDIA_REJECTION_REASONS)[number];
 
-export interface StoredToolResultMedia {
+interface ToolResultMediaOrigin {
+  /**
+   * The bytes were read from a file the call named, not from the transcript,
+   * so they are only for a reader of the session's folder.
+   */
+  fileBacked?: true;
+}
+
+export interface StoredToolResultMedia extends ToolResultMediaOrigin {
   state: "stored";
   toolCallId: string;
   id: string;
@@ -20,7 +28,7 @@ export interface StoredToolResultMedia {
   filename?: string;
 }
 
-export interface RejectedToolResultMedia {
+export interface RejectedToolResultMedia extends ToolResultMediaOrigin {
   state: "rejected";
   toolCallId: string;
   reason: ToolResultMediaRejectionReason;

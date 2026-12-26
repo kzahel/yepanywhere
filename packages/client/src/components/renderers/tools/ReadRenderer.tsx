@@ -113,7 +113,7 @@ function getResultFilePath(file: ReadResult["file"]): string {
  */
 function ReadUnchangedResult({ filePath }: { filePath: string }) {
   const meta = useOptionalSessionMetadata();
-  const displayPath = makeDisplayPath(filePath, meta?.projectPath);
+  const displayPath = makeDisplayPath(filePath, meta?.files.projectPath);
   return (
     <div
       className={`${styles.readTextResult} ${styles.readTextInline}`}
@@ -234,7 +234,7 @@ function ReadRangeLink({
  */
 function ReadToolUse({ input }: { input: ReadInput }) {
   const meta = useOptionalSessionMetadata();
-  const displayPath = makeDisplayPath(input.file_path, meta?.projectPath);
+  const displayPath = makeDisplayPath(input.file_path, meta?.files.projectPath);
   const lineRange = getReadInputLineRange(input);
   return (
     <div className={styles.readToolUse} data-read-tool-use>
@@ -442,7 +442,7 @@ function TextFileResult({
   renderedMarkdownHtml?: string;
 }) {
   const meta = useOptionalSessionMetadata();
-  const displayPath = makeDisplayPath(file.filePath, meta?.projectPath);
+  const displayPath = makeDisplayPath(file.filePath, meta?.files.projectPath);
   const hasReadLines = file.numLines > 0;
   const showRange =
     hasReadLines && (file.startLine > 1 || file.numLines < file.totalLines);
@@ -605,7 +605,7 @@ function ImageFileResult({
   const { dimensions } = file;
   const meta = useOptionalSessionMetadata();
   const displayPath = filePath
-    ? makeDisplayPath(filePath, meta?.projectPath)
+    ? makeDisplayPath(filePath, meta?.files.projectPath)
     : null;
   const hasDimensions =
     dimensions?.originalWidth != null && dimensions?.originalHeight != null;
@@ -660,7 +660,8 @@ function ImageFileResult({
         sizeLabel={sizeKB > 0 ? `${sizeKB}\u202fkb` : undefined}
         copyPath={
           filePath
-            ? (getProjectRelativePath(filePath, meta?.projectPath) ?? filePath)
+            ? (getProjectRelativePath(filePath, meta?.files.projectPath) ??
+              filePath)
             : undefined
         }
         expanded={expanded}
@@ -733,7 +734,7 @@ function PdfFileResult({
   const fileName = filePath ? getFileName(filePath) : "document.pdf";
   const meta = useOptionalSessionMetadata();
   const displayPath = filePath
-    ? makeDisplayPath(filePath, meta?.projectPath)
+    ? makeDisplayPath(filePath, meta?.files.projectPath)
     : null;
 
   if (filePath && displayPath) {
@@ -941,7 +942,7 @@ function ReadInteractiveSummary({
     enabled && validationErrors && !isToolIgnored("Read");
 
   const meta = useOptionalSessionMetadata();
-  const displayPath = makeDisplayPath(input.file_path, meta?.projectPath);
+  const displayPath = makeDisplayPath(input.file_path, meta?.files.projectPath);
 
   if (isError) {
     return (

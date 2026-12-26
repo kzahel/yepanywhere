@@ -16,9 +16,11 @@ import {
   pruneTaskListSnapshotsToLatest,
 } from "../augments/task-list-augments.js";
 import { interruptionText } from "../codex/turn-interruption.js";
-import { withoutInlineImages } from "../media/ToolResultMediaMessageMaterializer.js";
+import {
+  withoutFileMedia,
+  withoutInlineImages,
+} from "../media/ToolResultMediaMessageMaterializer.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
-import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { SDKMessage } from "../sdk/types.js";
 import {
   attachFilenameSeeds,
@@ -35,17 +37,23 @@ import {
   augmentPersistedSessionMessages,
 } from "../sessions/persisted-augments.js";
 import { mergeLocalCommandMessages } from "../sessions/recap-overlays.js";
+import {
+  claimFileFolderIndex,
+  fileFolderLinks,
+  type SessionFileFolder,
+} from "../sessions/session-file-folder.js";
 import type { Message } from "../supervisor/types.js";
 import { messageId } from "./session-message-id.js";
 import { isClaudeSdkProviderName } from "./session-provider-resolution.js";
 import { sdkMessagesToClientMessages } from "./session-sdk-history.js";
 
-export interface SessionDetailProjectionContext {
+/** File names in the messages belong to the {@link SessionFileFolder}. */
+export interface SessionDetailProjectionContext extends SessionFileFolder {
   provider: ProviderName;
+  /** The project the session is listed under, which its media is filed by. */
+  listedProjectId: UrlProjectId;
   /** The session as this request names it. */
   sessionId: string;
-  projectId: UrlProjectId;
-  projectPath: string;
   publicShare: boolean;
   turnSenders: Parameters<typeof projectDeliveredTurnSenders>[1];
   toolResultMediaStore?: ToolResultMediaStore;
@@ -109,7 +117,7 @@ async function augmentForReader(
     return undefined;
   }
   const { trimmed } = source;
-  const pathIndex = await tryClaimProjectPathIndex(context.projectPath);
+  const pathIndex = await claimFileFolderIndex(context);
   try {
     context.signal?.throwIfAborted();
     const visible = trimmed
@@ -118,12 +126,11 @@ async function augmentForReader(
     const diagnostics = await augmentPersistedSessionMessages(
       visible,
       {
-        projectFileLinks: {
-          projectId: context.projectId,
-          projectPath: context.projectPath,
-          ...(pathIndex ? { index: pathIndex } : {}),
-          resolveAbsoluteFilePaths: context.resolveAbsoluteFilePaths,
-        },
+        projectFileLinks: fileFolderLinks(
+          context,
+          pathIndex,
+          context.resolveAbsoluteFilePaths,
+        ),
         ...(trimmed?.citations ?? source.citations),
       },
       { delayMs: source.delayMs, signal: context.signal },
@@ -150,8 +157,9 @@ function mediaMaterializer(context: SessionDetailProjectionContext) {
     ? undefined
     : context.toolResultMediaStore?.createMaterializer({
         provider: context.provider,
-        projectId: context.projectId,
+        projectId: context.listedProjectId,
         projectPath: context.projectPath,
+        ...(context.unreadable ? { unreadable: true } : {}),
         getSessionId: () => context.sessionId,
       });
 }
@@ -277,6 +285,14 @@ export async function projectDurableSessionMessages(
   };
 }
 
+/** Live messages already carry media, captured before there was a reader. */
+function forReader(
+  history: SDKMessage[],
+  { unreadable }: SessionDetailProjectionContext,
+): SDKMessage[] {
+  return unreadable ? history.map(withoutFileMedia) : history;
+}
+
 /**
  * The same for a process whose transcript the provider has not written yet.
  * Its history stays provider-owned replay state, so presentation fields are
@@ -289,14 +305,16 @@ export async function projectLiveSessionMessages(
   selection: SessionDetailSelection,
 ): Promise<ProjectedSessionMessages> {
   if (typeof selection === "string") {
-    const messages = sdkMessagesToClientMessages(structuredClone(history));
+    const messages = sdkMessagesToClientMessages(
+      structuredClone(forReader(history, context)),
+    );
     projectDeliveredTurnSenders(messages, context.turnSenders);
     if (isClaudeSdkProviderName(context.provider))
       augmentTaskListSnapshots(messages);
     await augmentForReader(messages, context);
     return { messages };
   }
-  let window = sdkMessagesToClientMessages(history);
+  let window = sdkMessagesToClientMessages(forReader(history, context));
   if (isClaudeSdkProviderName(context.provider))
     window = projectTaskListSnapshots(window);
   return {

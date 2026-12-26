@@ -33,7 +33,7 @@ export function ManagedArtifactPreview(props: ArtifactPreviewProps) {
   const { t } = useI18n();
   const runtime = useCurrentSourceRuntime();
   const sessionId = useLocalFileScope()?.sessionId;
-  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const insert = useContext(ComposerInsertContext);
   const identity = `${runtime.sourceKey}:${sessionId ?? ""}:${props.path}`;
   const callbacks = useRef({

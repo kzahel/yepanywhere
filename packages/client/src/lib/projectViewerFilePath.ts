@@ -3,7 +3,7 @@ import {
   getProjectRelativePath,
   isAbsoluteLikePath,
   isHomeRelativePath,
-  normalizePathSeparators,
+  normalizeRelativeSeparators,
   stripTrailingPathSeparators,
 } from "./text";
 
@@ -44,19 +44,17 @@ export function toProjectRelativeViewerPath(
 
 /**
  * `toProjectRelativeViewerPath` for a path as an agent or tool wrote it, where
- * a relative path's backslashes are Windows separators.
+ * a relative path in a Windows project may have backslashes for separators.
  */
 export function getProjectViewerFilePath(
   projectId: string,
   filePath: string,
 ): string {
   if (isHomeRelativePath(filePath)) return filePath;
-  const projectRelativePath = getProjectRelativePath(
-    filePath,
-    getProjectPath(projectId),
-  );
+  const projectPath = getProjectPath(projectId);
+  const projectRelativePath = getProjectRelativePath(filePath, projectPath);
   if (projectRelativePath !== null) return projectRelativePath;
   return isAbsoluteLikePath(filePath)
     ? filePath
-    : normalizePathSeparators(filePath);
+    : normalizeRelativeSeparators(filePath, projectPath);
 }

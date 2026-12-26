@@ -3,6 +3,7 @@ import { type ComponentProps, lazy, Suspense } from "react";
 import { loadMessageInputModule } from "../lib/sessionRouteModules";
 import { SessionRouteModuleFallback } from "./SessionRouteModuleFallback";
 import { type TranslationFn, useI18n } from "../i18n";
+import { sessionFilesProjectId } from "../contexts/SessionMetadataContext";
 import { useMobileComposerReply } from "../contexts/MobileSelectionReplyContext";
 import {
   getSessionCreation,
@@ -735,6 +736,7 @@ function FooterMessageInput(
         showHardwareKeyNotice ? null : providerRuntimeStatus
       }
       projectId={projectId}
+      filesProjectId={sessionFilesProjectId(projectId, session?.worktreePath)}
       sessionId={sessionId}
       attachments={mainComposerForAside ? [] : attachments}
       onAttach={mainComposerForAside ? undefined : handleAttach}

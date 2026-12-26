@@ -19,14 +19,19 @@ import { isLiveToolOutputMessage } from "@yep-anywhere/shared";
 import { CitationSources } from "./augments/citation-sources.js";
 import { createTaskListAugmenter } from "./augments/task-list-augments.js";
 import { getLogger } from "./logging/logger.js";
+import { withoutFileMedia } from "./media/ToolResultMediaMessageMaterializer.js";
 import {
   sessionQueueSummaries,
   type SessionQueueSummaryDeps,
 } from "./routes/session-queue-summaries.js";
+import type { ProjectPathIndex } from "./projects/projectPathIndex.js";
 import {
-  type ProjectPathIndex,
-  tryClaimProjectPathIndex,
-} from "./projects/projectPathIndex.js";
+  claimFileFolderIndex,
+  fileFolderLinks,
+  processFileFolder,
+  type SavedSessions,
+  type SessionFileFolder,
+} from "./sessions/session-file-folder.js";
 import { sessionOwnershipAfterProcess } from "./sessions/session-runtime-overlay.js";
 import type { Process } from "./supervisor/Process.js";
 import type { ProcessEvent } from "./supervisor/types.js";
@@ -81,6 +86,12 @@ export interface SubscriptionOptions extends SessionQueueSummaryDeps {
   resolveAbsoluteFilePaths?: (
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>;
+  sessionMetadataService?: SavedSessions;
+  /**
+   * The folder the session's file names belong to, as this subscriber may use
+   * it. Absent for a reader of every folder.
+   */
+  fileFolder?: SessionFileFolder;
 }
 
 /**
@@ -161,6 +172,13 @@ export function createSessionSubscription(
       `${process.id}.${deliveredCursor}.${frameCount++}`,
     );
   };
+  const emitMessage = (message: Record<string, unknown>) =>
+    emit(
+      "message",
+      markSubagent(
+        options?.fileFolder?.unreadable ? withoutFileMedia(message) : message,
+      ),
+    );
   let completed = false;
   let currentStreamingMessageId: string | null = null;
   const wantsLiveDeltas = options?.wantsLiveDeltas !== false;
@@ -187,7 +205,10 @@ export function createSessionSubscription(
     if (augmenter) return augmenter;
     if (!augmenterPromise) {
       augmenterPromise = (async () => {
-        pathIndex = await tryClaimProjectPathIndex(process.projectPath);
+        const fileFolder =
+          options?.fileFolder ??
+          processFileFolder(process, options?.sessionMetadataService);
+        pathIndex = await claimFileFolderIndex(fileFolder);
         // The claim can land after teardown, and an unreleased one pins the
         // project's cached directories for as long as the process lives.
         if (completed) {
@@ -196,12 +217,11 @@ export function createSessionSubscription(
         }
         return (options?.createAugmenter ?? createStreamAugmenter)({
           safeMarkdownOptions: {
-            projectFileLinks: {
-              projectId: process.projectId,
-              projectPath: process.projectPath,
-              ...(pathIndex ? { index: pathIndex } : {}),
-              resolveAbsoluteFilePaths: options?.resolveAbsoluteFilePaths,
-            },
+            projectFileLinks: fileFolderLinks(
+              fileFolder,
+              pathIndex,
+              options?.resolveAbsoluteFilePaths,
+            ),
           },
           taskListAugmenter,
           citationSources,
@@ -339,7 +359,7 @@ export function createSessionSubscription(
           ) {
             return;
           }
-          emit("message", markSubagent(job.message));
+          emitMessage(job.message);
           if (!completed && finalMarkdown) {
             emit("markdown-augment", finalMarkdown);
           }
@@ -470,7 +490,7 @@ export function createSessionSubscription(
           // Process buffers a message just before emitting it, so the replay
           // cursor now covers it and everything buffered earlier.
           deliveredCursor = process.getReplayCursor();
-          emit("message", markSubagent(message));
+          emitMessage(message);
           if (
             isStreamingComplete(message) ||
             (snapshot !== null && message._isStreaming !== true)
@@ -614,7 +634,7 @@ export function createSessionSubscription(
       deliveredCursor,
       Math.min(replayCursorAtSubscribe, (minSeqAfter[i] ?? minSeq) - 1),
     );
-    emit("message", markSubagent(message));
+    emitMessage(message);
     if (!isLiveDeltaMessage(message) && !isPlainUserEcho(message)) {
       void scheduleFinalization(message);
     }

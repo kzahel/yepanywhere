@@ -68,9 +68,8 @@ YA's Source Control covers inspection, line-anchored feedback, remote checks,
 fast-forward pull and explicit push. The project remains an existing folder,
 with app-data-only storage by default. YA retired managed checkout lanes.
 Project apps, isolated artifact viewing and remote Android/Apple Simulator
-control cover a different part of the preview loop. The
-[worktree file-link gap](../../gaps/session-worktree-file-links.md) already
-tracks preserving the exact checkout identity for a session's files, and
+control cover a different part of the preview loop. A session's files
+[open from its exact checkout](../../topics/project-paths.md#files-opened-from-a-worktrees-session), and
 [artifact review rounds](../../gaps/sketches/artifact-review-comments.md) tracks
 submitting feedback on rendered artifacts.
 [YA Source Control](../../topics/source-control.md#product-boundary) ·

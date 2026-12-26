@@ -66,7 +66,7 @@ function truncateHighlightedHtml(html: string, maxLines: number): string {
  */
 function WriteToolUse({ input }: { input: WriteInput }) {
   const meta = useOptionalSessionMetadata();
-  const displayPath = makeDisplayPath(input.file_path, meta?.projectPath);
+  const displayPath = makeDisplayPath(input.file_path, meta?.files.projectPath);
   const lineCount = input.content.split("\n").length;
   return (
     <div className={styles.writeToolUse} data-write-tool-use>
@@ -224,7 +224,7 @@ function WriteToolResult({
   const { file } = result;
   const lines = file.content.split("\n");
   const needsCollapse = lines.length > MAX_LINES_COLLAPSED;
-  const displayPath = makeDisplayPath(file.filePath, meta?.projectPath);
+  const displayPath = makeDisplayPath(file.filePath, meta?.files.projectPath);
 
   // Use highlighted HTML if available from input augment
   if (input?._highlightedContentHtml) {
@@ -383,7 +383,7 @@ function WriteCollapsedPreview({
   // Use result data if available, otherwise fall back to input
   const content = result?.file?.content ?? input.content;
   const filePath = result?.file?.filePath ?? input.file_path;
-  const displayPath = makeDisplayPath(filePath, meta?.projectPath);
+  const displayPath = makeDisplayPath(filePath, meta?.files.projectPath);
   const lines = content.split("\n");
   const lineCount = result?.file?.numLines ?? lines.length;
   const isTruncated = lines.length > PREVIEW_LINES;

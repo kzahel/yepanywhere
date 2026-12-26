@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import { type ToolResultMedia, toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppResult } from "../../src/app.js";
 import { AuthService } from "../../src/auth/AuthService.js";
@@ -256,6 +256,7 @@ describe("a limited user's project creation through the app", () => {
     sessionId: string,
     cwd: string,
     timestamp = "2026-11-01T00:00:00.000Z",
+    content = "hello",
   ) {
     const dir = join(testDir, "claude", claudeCwdProjectDirectory(cwd));
     await mkdir(dir, { recursive: true });
@@ -268,7 +269,7 @@ describe("a limited user's project creation through the app", () => {
         sessionId,
         cwd,
         timestamp,
-        message: { role: "user", content: "hello" },
+        message: { role: "user", content },
       })}\n`,
     );
   }
@@ -367,6 +368,178 @@ describe("a limited user's project creation through the app", () => {
       const allowed = await file(sessionId, join(worktree, "secret.txt"));
       expect(await allowed.text()).toBe("only in the worktree\n");
     }
+  });
+
+  it("opens a worktree's files only with a grant on its folder", async () => {
+    const main = await createRepository(join(outside, "team"));
+    const worktree = await addWorktree(main, join(outside, "team-fix"), "fix");
+    const mainId = toUrlProjectId(main);
+    const treeId = toUrlProjectId(worktree);
+    await writeFile(join(worktree, "secret.txt"), "only in the worktree\n");
+    await writeFile(join(main, "shared.txt"), "in the project\n");
+    const inMain = "11111111-1111-4111-8111-111111111111";
+    const inTree = "22222222-2222-4222-8222-222222222222";
+    await claudeSession(inMain, main);
+    const reads = [
+      "files?path=secret.txt",
+      "files/raw?path=secret.txt",
+      "files/list?path=",
+      "git",
+      "git/file-projections",
+    ];
+    const statuses = (projectId: string) =>
+      Promise.all(
+        reads.map(
+          async (read) =>
+            (await get(`/api/projects/${projectId}/${read}`)).status,
+        ),
+      );
+    const links = async () => {
+      const response = await get(`/api/projects/${mainId}/sessions/${inTree}`);
+      const { messages } = (await response.json()) as {
+        messages: Array<{ _projectPathLinks?: unknown[] }>;
+      };
+      return messages.flatMap((message) => message._projectPathLinks ?? []);
+    };
+    const grant = async (viewProjects: string[]) =>
+      limitedUsersService.update("archer", { viewProjects });
+
+    // Neither before a scan lists the worktree, nor after.
+    await instance.scanner.refreshRetainedProjects();
+    await grant([mainId]);
+    expect(new Set(await statuses(treeId))).toEqual(new Set([404]));
+    await claudeSession(inTree, worktree, undefined, "Read secret.txt");
+    await instance.scanner.refreshRetainedProjects();
+    expect(new Set(await statuses(treeId))).toEqual(new Set([404]));
+    const outsideMain = `/api/projects/${mainId}/files/raw?path=`;
+    for (const path of [join(worktree, "secret.txt"), "../team-fix/secret.txt"])
+      expect((await get(outsideMain + encodeURIComponent(path))).ok, path).toBe(
+        false,
+      );
+    // The conversation is theirs, but not which of its names are files.
+    expect(await links()).toEqual([]);
+
+    await grant([mainId, treeId]);
+    expect(new Set(await statuses(treeId))).toEqual(new Set([200]));
+    expect(await links()).toEqual([
+      { text: "secret.txt", filePath: "secret.txt" },
+    ]);
+  });
+
+  it("shows a worktree session's images only as far as its folder is granted", async () => {
+    const main = await createRepository(join(outside, "team"));
+    const worktree = await addWorktree(main, join(outside, "team-fix"), "fix");
+    const [mainId, treeId] = [toUrlProjectId(main), toUrlProjectId(worktree)];
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    await writeFile(join(worktree, "shot.png"), Buffer.from(png, "base64"));
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    const agentId = "a1b2c3";
+    const row = (type: string, uuid: string, content: unknown, more = {}) =>
+      `${JSON.stringify({
+        type,
+        uuid,
+        parentUuid: null,
+        sessionId,
+        cwd: worktree,
+        timestamp: "2026-11-01T00:00:00.000Z",
+        message: { role: type, content },
+        ...more,
+      })}\n`;
+    const dir = join(testDir, "claude", claudeCwdProjectDirectory(worktree));
+    await mkdir(join(dir, sessionId, "subagents"), { recursive: true });
+    await writeFile(
+      join(dir, `${sessionId}.jsonl`),
+      [
+        row("assistant", "calls", [
+          {
+            type: "tool_use",
+            id: "by-path",
+            name: "view_image",
+            input: { path: "shot.png" },
+          },
+          { type: "tool_use", id: "inline", name: "Screenshot", input: {} },
+        ]),
+        row(
+          "user",
+          "results",
+          [
+            { type: "tool_result", tool_use_id: "by-path", content: "ok" },
+            {
+              type: "tool_result",
+              tool_use_id: "inline",
+              content: [
+                {
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: "image/png",
+                    data: png,
+                  },
+                },
+              ],
+            },
+          ],
+          { parentUuid: "calls" },
+        ),
+      ].join(""),
+    );
+    await writeFile(
+      join(dir, sessionId, "subagents", `agent-${agentId}.jsonl`),
+      row("user", "delegated", "Read shot.png", {
+        agentId,
+        isSidechain: true,
+      }),
+    );
+    await instance.scanner.refreshRetainedProjects();
+    const session = `/api/projects/${mainId}/sessions/${sessionId}`;
+    const media = async () => {
+      const response = await get(session);
+      const { messages } = (await response.json()) as {
+        messages: Array<{ toolResultMedia?: ToolResultMedia[] }>;
+      };
+      const all = messages.flatMap((message) => message.toolResultMedia ?? []);
+      return ["by-path", "inline"].map(
+        (call) => all.find(({ toolCallId }) => toolCallId === call)!,
+      );
+    };
+    const agentLinks = async () => {
+      const response = await get(`${session}/agents/${agentId}`);
+      expect(response.status).toBe(200);
+      const { messages } = (await response.json()) as {
+        messages: Array<{ _projectPathLinks?: unknown[] }>;
+      };
+      return messages.flatMap((message) => message._projectPathLinks ?? []);
+    };
+    const image = async (shown: ToolResultMedia) =>
+      (await get(`${session}/media/${(shown as { id?: string }).id}`)).status;
+
+    // Someone who may read the folder has opened the session already.
+    await limitedUsersService.update("archer", {
+      viewProjects: [mainId, treeId],
+    });
+    const [shot, inline] = await media();
+    expect(shot).toMatchObject({ state: "stored", mimeType: "image/png" });
+    expect(await image(shot!)).toBe(200);
+    expect(await agentLinks()).toEqual([
+      { text: "shot.png", filePath: "shot.png" },
+    ]);
+
+    await limitedUsersService.update("archer", { viewProjects: [mainId] });
+    expect(await media()).toEqual([
+      {
+        state: "rejected",
+        toolCallId: "by-path",
+        reason: "source-unavailable",
+        fileBacked: true,
+        filename: "shot.png",
+      },
+      inline,
+    ]);
+    expect(await image(shot!)).toBe(404);
+    // What the transcript itself holds is part of the conversation.
+    expect(await image(inline!)).toBe(200);
+    expect(await agentLinks()).toEqual([]);
   });
 
   it("starts nothing in a worktree the user may only see through its project", async () => {

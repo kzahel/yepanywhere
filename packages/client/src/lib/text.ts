@@ -1,5 +1,6 @@
 import {
   getPathBasename,
+  isPosixAbsolutePath,
   normalizePathSeparators,
   stripTrailingPathSeparators,
 } from "@yep-anywhere/shared/transcript/pathBasename";
@@ -15,6 +16,28 @@ export function truncateText(text: string, maxLength = 60): string {
 }
 
 const WINDOWS_DRIVE_PATH_RE = /^[a-zA-Z]:\//;
+
+/**
+ * A relative path's folders separated by `/`. Under a POSIX project its
+ * backslashes are characters of the names; without a known project they are
+ * taken for Windows separators.
+ */
+export function normalizeRelativeSeparators(
+  path: string,
+  projectPath: string | null | undefined,
+): string {
+  return projectPath && isPosixAbsolutePath(projectPath)
+    ? path
+    : normalizePathSeparators(path);
+}
+
+/** The same without a leading `./`, which only a literal `~` folder needs. */
+export function normalizeRelativePath(
+  path: string,
+  projectPath: string | null | undefined,
+): string {
+  return normalizeRelativeSeparators(path, projectPath).replace(/^\.\/+/, "");
+}
 
 function isWindowsComparablePath(path: string): boolean {
   return WINDOWS_DRIVE_PATH_RE.test(path) || path.startsWith("//");
@@ -47,13 +70,10 @@ export function getAbsoluteFilePath(
   if (!projectPath || isHomeRelativePath(filePath)) {
     return null;
   }
-  return `${stripTrailingPathSeparators(projectPath)}/${normalizePathSeparators(
+  return `${stripTrailingPathSeparators(projectPath)}/${normalizeRelativePath(
     filePath,
-  ).replace(/^\.\/+/, "")}`;
-}
-
-function normalizeRelativeDisplayPath(path: string): string {
-  return normalizePathSeparators(path).replace(/^\.\/+/, "");
+    projectPath,
+  )}`;
 }
 
 export function isHomeRelativePath(path: string): boolean {
@@ -68,7 +88,7 @@ export function getProjectRelativeFilePath(
   if (isAbsoluteLikePath(filePath)) {
     return getProjectRelativePath(filePath, projectPath);
   }
-  const relativePath = normalizeRelativeDisplayPath(filePath);
+  const relativePath = normalizeRelativePath(filePath, projectPath);
   return isHomeRelativePath(relativePath) ? `./${relativePath}` : relativePath;
 }
 
@@ -141,7 +161,7 @@ export function shortenPath(path: string): string {
     }
   }
 
-  return isAbsoluteLikePath(path) ? path : normalizeRelativeDisplayPath(path);
+  return isAbsoluteLikePath(path) ? path : normalizeRelativePath(path, null);
 }
 
 /**
@@ -156,5 +176,7 @@ export function makeDisplayPath(
 ): string {
   const projectRelativePath = getProjectRelativePath(filePath, projectPath);
   if (projectRelativePath !== null) return projectRelativePath;
+  if (!isAbsoluteLikePath(filePath) && !isHomeRelativePath(filePath))
+    return normalizeRelativePath(filePath, projectPath);
   return shortenPath(filePath);
 }

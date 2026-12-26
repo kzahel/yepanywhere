@@ -24,7 +24,7 @@ export function NestedHarnessLaunchLink({ command }: { command: string }) {
         ? nestedHarnessLaunchTarget(command, {
             basePath,
             projectId: metadata.projectId,
-            projectPath: metadata.projectPath,
+            projectPath: metadata.files.projectPath,
             sessionId: metadata.sessionId,
           })
         : undefined,

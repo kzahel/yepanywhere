@@ -1,7 +1,10 @@
 import { useCallback, useState } from "react";
 import { api } from "../api/client";
 import type { PatchHunk } from "../components/renderers/tools/types";
-import { useSessionMetadata } from "../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useSessionMetadata,
+} from "../contexts/SessionMetadataContext";
 import {
   reconstructEditFiles,
   resolveEditReplacement,
@@ -36,7 +39,10 @@ interface UseExpandedDiffOptions {
  * return the current file so the viewer can drop diff markers.
  */
 export function useExpandedDiff(options: UseExpandedDiffOptions) {
-  const { projectId } = useSessionMetadata();
+  const { projectId } = sessionFileFolder(
+    useSessionMetadata(),
+    options.filePath,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ExpandedDiffResult | null>(null);

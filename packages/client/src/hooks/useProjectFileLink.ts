@@ -9,6 +9,7 @@ import {
   projectFileLink,
   type ProjectAppInfo,
 } from "@yep-anywhere/shared/project-service";
+import { getProjectPath } from "../lib/projectViewerFilePath";
 import { useEffect, useState } from "react";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
@@ -18,7 +19,7 @@ import {
   getProjectRelativePath,
   isAbsoluteLikePath,
   isHomeRelativePath,
-  normalizePathSeparators,
+  normalizeRelativePath,
 } from "../lib/text";
 
 /** Read static link metadata only while a file's copy/share surface is open.
@@ -138,7 +139,10 @@ function resolveFile(
     return isUrlProjectId(target.projectId)
       ? {
           projectId: target.projectId,
-          path: normalizePathSeparators(target.path).replace(/^\.\//, ""),
+          path: normalizeRelativePath(
+            target.path,
+            getProjectPath(target.projectId),
+          ),
         }
       : null;
   const owner =

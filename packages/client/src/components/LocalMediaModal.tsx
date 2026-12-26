@@ -22,7 +22,10 @@ import {
 import { api } from "../api/client";
 import { projectRawFileApiPath } from "../api/fileClient";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
-import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useOptionalSessionMetadata,
+} from "../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
 import { useCachedThumbnail } from "../hooks/useCachedThumbnail";
@@ -659,7 +662,7 @@ export function LocalFileModal({
   }`;
   const displayPath = makeDisplayPath(
     resource.path,
-    sessionMetadata?.projectPath,
+    sessionMetadata?.files.projectPath,
   );
   const [state, setState] = useState<LocalFileViewState>({
     status: "loading",
@@ -1186,7 +1189,9 @@ export function useLocalResourceClick(
   const transport = runtime.transport;
   const version = useRetainedVersionInfo(runtime.sourceKey);
   const sameOriginUrls = transport.capabilities.sameOriginUrls;
-  const projectContext = options.projectContext ?? sessionMetadata;
+  const folderOf = (path: string) =>
+    options.projectContext ??
+    (sessionMetadata && sessionFileFolder(sessionMetadata, path));
   const [modal, setModal] = useState<{
     path: string;
     mediaType: LocalResourceMediaType;
@@ -1217,7 +1222,7 @@ export function useLocalResourceClick(
   ) => {
     const projectFileTarget = normalizeResourceForProjectContext(
       resource,
-      projectContext,
+      folderOf(resource.path),
       publicShare === null,
     );
     if (projectFileTarget) {
@@ -1326,7 +1331,7 @@ export function useLocalResourceClick(
 
     const projectFileTarget = normalizeResourceForProjectContext(
       resource,
-      projectContext,
+      folderOf(resource.path),
       publicShare === null,
     );
     if (projectFileTarget) {
@@ -1394,7 +1399,7 @@ export function useLocalResourceClick(
       resource,
       projectFileTarget: normalizeResourceForProjectContext(
         resource,
-        projectContext,
+        folderOf(resource.path),
         publicShare === null,
       ),
       url: resource.kind === "project-file" ? target.href : null,
@@ -1425,7 +1430,7 @@ export function useLocalResourceClick(
   ) : contextMenu ? (
     <LocalResourceContextMenu
       contextMenu={contextMenu}
-      projectContext={projectContext}
+      projectContext={folderOf(contextMenu.resource.path)}
       transport={transport}
       onClose={closeContextMenu}
       onOpenResource={openResource}

@@ -102,6 +102,43 @@ describe("git file projection routes", () => {
     ]);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "diffs the file whose name has a backslash, not one it could spell",
+    async () => {
+      // Git's own patterns would read `a\\b.txt` as `ab.txt`.
+      await writeFile(join(dir, "a\\b.txt"), "named\n");
+      await writeFile(join(dir, "ab.txt"), "other\n");
+      await commitAll("add names");
+      await writeFile(join(dir, "a\\b.txt"), "named, edited\n");
+      await writeFile(join(dir, "ab.txt"), "other, edited\n");
+      await writeFile(join(dir, "new\\one.txt"), "untracked name\n");
+
+      const { projectId, routes } = createRoutesForProject(dir);
+      const manifest = (await (
+        await routes.request(`/${projectId}/git/file-projections`)
+      ).json()) as GitFileProjectionManifest;
+      const listed = manifest.worktreeFiles.map((file) => file.path);
+      for (const [path, added] of [
+        ["a\\b.txt", "+named, edited"],
+        ["new\\one.txt", "+untracked name"],
+      ] as const) {
+        expect(listed).toContain(path);
+        const response = await routes.request(
+          `/${projectId}/git/file-projection-diff`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path, mode: "worktree" }),
+          },
+        );
+        expect(response.status, path).toBe(200);
+        const diff = JSON.stringify(await response.json());
+        expect(diff).toContain(added);
+        expect(diff).not.toContain("other");
+      }
+    },
+  );
+
   it.each([
     {
       mode: "worktree",

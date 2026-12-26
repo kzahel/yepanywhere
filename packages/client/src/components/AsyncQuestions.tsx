@@ -43,8 +43,10 @@ function InlineQuestion({
         diffAware: false,
         linkifyUrls: true,
         projectId:
-          sessionMetadata?.projectId ?? publicShare?.projectId ?? undefined,
-        projectPath: sessionMetadata?.projectPath ?? undefined,
+          sessionMetadata?.files.projectId ??
+          publicShare?.projectId ??
+          undefined,
+        projectPath: sessionMetadata?.files.projectPath ?? undefined,
         basePath,
         publicShare,
         projectPathLinks:
@@ -52,8 +54,8 @@ function InlineQuestion({
       }).html,
     [
       question.title,
-      sessionMetadata?.projectId,
-      sessionMetadata?.projectPath,
+      sessionMetadata?.files.projectId,
+      sessionMetadata?.files.projectPath,
       basePath,
       publicShare,
       projectPathLinks,

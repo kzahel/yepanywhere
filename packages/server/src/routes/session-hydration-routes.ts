@@ -5,6 +5,7 @@ import { isLimitedRequest } from "../auth/principal.js";
 import { BoundedAdmission } from "../lib/boundedAdmission.js";
 import { mergeSessionOverlayMessages } from "../sessions/recap-overlays.js";
 import { savedCreationView } from "../sessions/session-creation-view.js";
+import { sessionFileFolder } from "../sessions/session-file-folder.js";
 import type { LoadedSession } from "../sessions/types.js";
 import type { Message, Session } from "../supervisor/types.js";
 import {
@@ -220,13 +221,19 @@ export function registerSessionHydrationRoute(
     )
       return answer([]);
 
+    const fileFolder = sessionFileFolder(
+      service,
+      service?.getMetadata(sessionId),
+      resolved,
+      principalFor(c),
+    );
     const contextFor = (
       provider: Session["provider"],
     ): SessionDetailProjectionContext => ({
       provider,
       sessionId,
-      projectId: resolved.workingProjectId,
-      projectPath: resolved.workingProject.path,
+      listedProjectId: resolved.workingProjectId,
+      ...fileFolder,
       publicShare: false,
       turnSenders: {
         sessionId,

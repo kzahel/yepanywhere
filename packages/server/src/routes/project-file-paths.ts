@@ -71,7 +71,12 @@ export async function resolveFilePath(
 
   const realRoot = await realpath(normalizedRoot).catch(() => null);
   if (!realRoot) {
-    return null;
+    // The folder itself is gone, such as a deleted worktree's.
+    const gone = await lstat(normalizedRoot).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+    );
+    return gone ? FILE_NOT_FOUND : null;
   }
 
   // The lexical check above blocks ordinary traversal. This second check is

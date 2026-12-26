@@ -224,7 +224,9 @@ Settings > Local Access > **File access** controls which directories YA's
 authenticated HTTP file viewers may read through the local-file, local-media,
 and absolute project-file routes. Its default omits the server account's home
 directory, and path resolution prevents traversal or symlink escape from the
-configured prefixes. This is defense in depth for the browser/API file doors.
+configured prefixes. A project's folder includes the
+[linked Git worktrees](project-paths.md#files-opened-from-a-worktrees-session)
+its repository names back, for the superuser only. This is defense in depth for the browser/API file doors.
 
 It does **not** constrain provider tools, terminals, commands, source-code
 processes, or an SSH-backed provider. Turning off **Home folder** therefore does

@@ -41,7 +41,10 @@ import {
 } from "react";
 import type { ZodError } from "zod";
 import { useSchemaValidationContext } from "../../../contexts/SchemaValidationContext";
-import { useOptionalSessionMetadata } from "../../../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useOptionalSessionMetadata,
+} from "../../../contexts/SessionMetadataContext";
 import { useExpandedDiff } from "../../../hooks/useExpandedDiff";
 import { useI18n } from "../../../i18n";
 import {
@@ -167,7 +170,7 @@ function DiffModalContent({
   selection?: DiffSelectionSnapshot | null;
 }) {
   const sessionMetadata = useOptionalSessionMetadata();
-  const projectPath = sessionMetadata?.projectPath ?? null;
+  const projectPath = sessionMetadata?.files.projectPath ?? null;
   const [showFullContext, setShowFullContext] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const pendingScrollAnchorRef = useRef<ScrollPositionAnchor | null>(null);
@@ -233,7 +236,7 @@ function DiffModalContent({
       <div className={diffControlsStyles.controls} data-diff-context-controls>
         {sessionMetadata?.projectId ? (
           <FilePathLink
-            projectId={sessionMetadata.projectId}
+            projectId={sessionFileFolder(sessionMetadata, filePath).projectId}
             filePath={filePath}
             displayText={displayPath}
             lineNumber={fileLineRange?.lineNumber}
@@ -302,7 +305,7 @@ function EditModalTitle({
   if (sessionMetadata?.projectId && filePath) {
     return (
       <FilePathLink
-        projectId={sessionMetadata.projectId}
+        projectId={sessionFileFolder(sessionMetadata, filePath).projectId}
         filePath={filePath}
         displayText={text}
         lineNumber={lineRange?.lineNumber}
@@ -337,7 +340,8 @@ function EditDetailModal({
 }) {
   const sessionMetadata = useOptionalSessionMetadata();
   const { t } = useI18n();
-  const projectId = sessionMetadata?.projectId;
+  const projectId =
+    sessionMetadata && sessionFileFolder(sessionMetadata, filePath).projectId;
   const viewerPath =
     projectId && filePath
       ? getProjectViewerFilePath(projectId, filePath)
@@ -687,7 +691,7 @@ function EditInteractiveSummary({
   const showValidationWarning =
     enabled && validationErrors && !isToolIgnored("Edit");
 
-  const projectPath = useOptionalSessionMetadata()?.projectPath ?? null;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath ?? null;
   const filePath = getEditFilePath(input, result);
   const fileName = getPatchTargetSummary(input, result);
   const fileTitle = getPatchTargetTitle(input, result, projectPath);

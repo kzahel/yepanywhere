@@ -186,7 +186,7 @@ export const TextBlock = memo(function TextBlock({
   const rewriteHref = useSessionAppLinkRewriter();
   const sessionMetadata = useOptionalSessionMetadata();
   const projectId =
-    sessionMetadata?.projectId ?? publicShare?.projectId ?? undefined;
+    sessionMetadata?.files.projectId ?? publicShare?.projectId ?? undefined;
   const transformRenderedHtml = useCallback(
     (html: string) => {
       const withProjectPaths = annotateProjectPathLinksHtml(

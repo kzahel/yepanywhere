@@ -13,6 +13,7 @@ import {
   artifactOrigin,
   probeArtifactOrigin,
 } from "../lib/artifactPreview";
+import { getProjectPath } from "../lib/projectViewerFilePath";
 import { useRetainedVersionInfo } from "./useVersion";
 
 export interface ArtifactGrantState {
@@ -50,13 +51,15 @@ export function useArtifactGrant(
   // session's /tmp is its own, and a limited user may preview only through a
   // session); the session route takes the absolute path.
   const fileScope = useLocalFileScope();
-  const sessionProjectPath = useOptionalSessionMetadata()?.projectPath;
+  const sessionFolder = useOptionalSessionMetadata()?.files.projectPath;
+  // A viewer open on the main checkout names files there, not in the worktree.
+  const folder = (projectId && getProjectPath(projectId)) || sessionFolder;
   const sessionPath = !fileScope
     ? undefined
     : path.startsWith("/") || path.startsWith("~")
       ? path
-      : sessionProjectPath
-        ? `${sessionProjectPath.replace(/\/+$/, "")}/${path}`
+      : folder
+        ? `${folder.replace(/\/+$/, "")}/${path}`
         : undefined;
   const [grant, setGrant] = useState<ArtifactViewerGrant | null>(null);
   const [failed, setFailed] = useState(false);

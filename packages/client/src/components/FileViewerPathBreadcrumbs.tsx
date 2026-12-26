@@ -15,7 +15,11 @@ import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { toBrowserAppHref } from "../lib/appHref";
 import { writeClipboardText } from "../lib/clipboard";
-import { normalizePathSeparators } from "../lib/text";
+import {
+  isAbsoluteLikePath,
+  normalizePathSeparators,
+  normalizeRelativeSeparators,
+} from "../lib/text";
 import { buildProjectFileViewUrl } from "./FileDiffViewLinks";
 import {
   ResourceContextMenu,
@@ -55,7 +59,7 @@ function folderPathsBySegment(
   requestPath: string,
 ): (string | null)[] | null {
   const display = displayPath.split("/");
-  const request = normalizePathSeparators(requestPath).split("/");
+  const request = requestPath.split("/");
   if (
     request.length < display.length ||
     request[request.length - 1] !== display[display.length - 1]
@@ -92,7 +96,7 @@ export function FileViewerPathBreadcrumbs(
 function ListablePathBreadcrumbs({
   projectId,
   displayPath,
-  requestPath,
+  requestPath: writtenPath,
   projectPath,
   listFolder,
   onOpenFile,
@@ -110,6 +114,9 @@ function ListablePathBreadcrumbs({
   const closeMenu = useCallback(() => setMenu(null), []);
   const pathRef = useRef<HTMLSpanElement>(null);
   const pendingInitialFolder = useRef(initialFolder);
+  const requestPath = isAbsoluteLikePath(writtenPath)
+    ? normalizePathSeparators(writtenPath)
+    : normalizeRelativeSeparators(writtenPath, projectPath);
   const folders = folderPathsBySegment(displayPath, requestPath);
   const canList =
     folders !== null &&
@@ -232,7 +239,7 @@ function ListablePathBreadcrumbs({
             projectPath?.replace(/\/+$/, "").split("/").at(-1) ||
             t("folderListProjectRoot" as never)
           }
-          currentPath={normalizePathSeparators(requestPath)}
+          currentPath={requestPath}
           anchor={open.anchor}
           load={load}
           fileHref={(path) => viewerHref(path)}

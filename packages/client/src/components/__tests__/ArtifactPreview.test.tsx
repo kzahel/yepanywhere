@@ -7,6 +7,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { toUrlProjectId } from "@yep-anywhere/shared";
+import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import type { SourceTransport } from "../../lib/transport/types";
 import { I18nProvider } from "../../i18n";
 import { ManagedArtifactPreview } from "../ManagedArtifactPreview";
@@ -262,6 +264,51 @@ it.each([
     ).toHaveLength(revokes);
   },
 );
+
+it("previews a main-checkout file from its worktree's session as that file", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ artifactViewer: 1 }),
+    }),
+  );
+  state.version = {
+    ...state.version,
+    capabilities: ["artifact-viewer", "session-scoped-local-files"],
+  };
+  state.fetch.mockRejectedValue(new Error("not needed"));
+  const MAIN = "/work/project";
+  const TREE = "/work/project-fix";
+  for (const folder of [MAIN, TREE]) {
+    state.fetch.mockClear();
+    const { unmount } = render(
+      <I18nProvider>
+        <SessionMetadataProvider
+          projectId={toUrlProjectId(MAIN)}
+          projectPath={MAIN}
+          worktreePath={TREE}
+          sessionId="session-1"
+        >
+          <ArtifactPreview
+            html="<p>Static</p>"
+            path="mockup/index.html"
+            projectId={toUrlProjectId(folder)}
+            title="Mockup"
+            autoStart
+          />
+        </SessionMetadataProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(state.fetch).toHaveBeenCalled());
+    const [route, { body }] = state.fetch.mock.calls[0]!;
+    expect(route).toBe("/sessions/session-1/artifacts");
+    expect(JSON.parse(body)).toMatchObject({
+      path: `${folder}/mockup/index.html`,
+    });
+    unmount();
+  }
+});
 
 it("opens only its own frame's same-grant tab requests, without an opener", async () => {
   vi.stubGlobal(

@@ -1,4 +1,8 @@
 import { ok } from "node:assert/strict";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { toUrlProjectId } from "@yep-anywhere/shared";
 import {
   type Mock,
   afterEach,
@@ -15,7 +19,9 @@ import {
 } from "../src/subscriptions.js";
 import type { StreamAugmenter } from "../src/augments/index.js";
 import { getLogger } from "../src/logging/logger.js";
+import type { SessionMetadata } from "../src/metadata/index.js";
 import type { SessionQueuePersistenceService } from "../src/services/SessionQueuePersistenceService.js";
+import { processFileFolderFor } from "../src/sessions/session-file-folder.js";
 import type { Process } from "../src/supervisor/Process.js";
 import type { ProcessEvent, ProcessState } from "../src/supervisor/types.js";
 import type { BusEvent, EventBus } from "../src/watcher/index.js";
@@ -591,6 +597,107 @@ describe("createSessionSubscription", () => {
     expect(historyMessage).not.toHaveProperty("enriched");
     expect(historyMessage).not.toHaveProperty("isReplay");
     subscription.cleanup();
+  });
+
+  it("links a worktree session's stream to its worktree, as far as the reader may", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ya-stream-")));
+    const [main, worktree] = [join(root, "main"), join(root, "tree")];
+    try {
+      for (const [folder, name] of [
+        [main, "only-main.md"],
+        [worktree, "only-tree.md"],
+      ] as const) {
+        await mkdir(folder);
+        await writeFile(join(folder, name), "x");
+      }
+      const streamed = async (mayReadFolder?: () => Promise<boolean>) => {
+        const { process, fireEvent } = createMockProcess({
+          projectId: toUrlProjectId(main),
+          projectPath: worktree,
+        });
+        const { emit, events } = collectEmit();
+        const sessionMetadataService = {
+          getMetadata: () =>
+            ({
+              workingProjectId: toUrlProjectId(main),
+              worktreePath: worktree,
+            }) as SessionMetadata,
+        };
+        const subscription = createSessionSubscription(process, emit, {
+          sessionMetadataService,
+          fileFolder:
+            mayReadFolder &&
+            (await processFileFolderFor(
+              process,
+              sessionMetadataService,
+              mayReadFolder,
+            )),
+        });
+        await fireEvent({
+          type: "message",
+          message: {
+            type: "assistant",
+            uuid: "a1",
+            message: {
+              role: "assistant",
+              content: [
+                {
+                  type: "text",
+                  text: "See `only-tree.md` and `only-main.md`.",
+                },
+              ],
+            },
+          },
+        } as ProcessEvent);
+        // Captured when the tool ran, before anyone was reading.
+        await fireEvent({
+          type: "message",
+          message: {
+            type: "user",
+            uuid: "r1",
+            message: {
+              role: "user",
+              content: [
+                { type: "tool_result", tool_use_id: "call-1", content: "ok" },
+              ],
+            },
+            toolResultMedia: [
+              {
+                state: "stored",
+                toolCallId: "call-1",
+                id: "file-handle",
+                mimeType: "image/png",
+                byteLength: 68,
+                filename: "shot.png",
+                fileBacked: true,
+              },
+              {
+                state: "stored",
+                toolCallId: "call-1",
+                id: "inline-handle",
+                mimeType: "image/png",
+                byteLength: 70,
+              },
+            ],
+          },
+        } as ProcessEvent);
+        subscription.cleanup();
+        return JSON.stringify(events);
+      };
+
+      const own = await streamed();
+      expect(own).toContain(`/projects/${toUrlProjectId(worktree)}/file`);
+      expect(own).not.toContain(toUrlProjectId(main));
+      expect(own).toContain("file-handle");
+      const withheld = await streamed(async () => false);
+      expect(withheld).toContain("only-tree.md");
+      expect(withheld).not.toContain("/file?");
+      expect(withheld).toContain("shot.png");
+      expect(withheld).toContain("inline-handle");
+      expect(withheld).not.toContain("file-handle");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("emits plain user echoes synchronously before augmentation", async () => {

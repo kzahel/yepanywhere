@@ -11,7 +11,10 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { useOptionalSessionMetadata } from "../../../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useOptionalSessionMetadata,
+} from "../../../contexts/SessionMetadataContext";
 import { useCopiedFeedback } from "../../../hooks/useCopiedFeedback";
 import { useVisibilityAwareTextTooltip } from "../../../hooks/useTooltipAppearance";
 import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
@@ -143,7 +146,7 @@ export function SourceControlEditLink({ filePath }: { filePath: string }) {
   }
   return (
     <FileVersionControlLinks
-      projectId={session.projectId}
+      projectId={sessionFileFolder(session, filePath).projectId}
       filePath={filePath}
     />
   );

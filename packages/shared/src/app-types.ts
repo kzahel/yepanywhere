@@ -1015,6 +1015,8 @@ export interface AgentSession {
   agentType?: string;
   description?: string;
   spawnDepth?: number;
+  /** As on the parent session's own read. Absent on older servers. */
+  worktreePath?: string;
 }
 
 /**

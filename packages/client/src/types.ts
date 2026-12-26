@@ -62,6 +62,8 @@ export interface AgentSession {
   agentType?: string;
   description?: string;
   spawnDepth?: number;
+  /** The linked worktree the parent runs in. Absent on older servers. */
+  worktreePath?: string;
 }
 
 /**

@@ -406,14 +406,14 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
       theme: "dark",
       toolUseId: id,
       provider: sessionProvider,
-      projectPath: sessionMetadata?.projectPath ?? null,
+      projectPath: sessionMetadata?.files.projectPath ?? null,
       projectPathLinks: toolResult?.projectPathLinks,
     }),
     [
       status,
       id,
       sessionProvider,
-      sessionMetadata?.projectPath,
+      sessionMetadata?.files.projectPath,
       toolResult?.projectPathLinks,
     ],
   );
@@ -583,7 +583,7 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
       toolResult,
       status,
       {
-        projectPath: sessionMetadata?.projectPath ?? null,
+        projectPath: sessionMetadata?.files.projectPath ?? null,
       },
       prepared,
     );
@@ -592,7 +592,7 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
     toolInput,
     toolResult,
     status,
-    sessionMetadata?.projectPath,
+    sessionMetadata?.files.projectPath,
     prepared,
   ]);
   const command = useBashCommandTarget({

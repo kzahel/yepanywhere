@@ -620,9 +620,14 @@ function collectReferences(
         callId: smallString(media.toolCallId),
         mimeType: smallString(media.mimeType),
         label: smallString(media.filename),
-        width: positive(media.width),
-        height: positive(media.height),
-        byteLength: positive(media.byteLength),
+        // The list reaches readers of the session who may not read its files.
+        ...(media.fileBacked
+          ? {}
+          : {
+              width: positive(media.width),
+              height: positive(media.height),
+              byteLength: positive(media.byteLength),
+            }),
       },
       "tool_result",
       "tool",

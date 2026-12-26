@@ -9,7 +9,7 @@ Topic: project-paths
 Status: **implemented (2026-11-14)** for adding a project and starting a
 session from the UI, on macOS and Linux. Qualified with real Claude and Codex
 processes on both; see [limits](#limits). Filing linked worktrees under their
-project: **implemented (2026-12-26)**.
+project, and opening their files: **implemented (2026-12-26)**.
 
 ## Why
 
@@ -185,6 +185,53 @@ one, inside or outside YA and with any provider, belongs to the main project:
   worktree's session through the main project reads the worktree's files, or
   an artifact made there, only when their grants cover the worktree too.
 
+### Files opened from a worktree's session
+
+The main checkout can hold other bytes at the same relative path, so it never
+stands in for the worktree:
+
+- **A file is named by its folder's id.** A session's relative paths are
+  resolved against its worktree, and every request for one of its files names
+  the worktree folder's own project id: the viewer, raw and new-tab reads,
+  folder lists, diffs, change badges, comments and shares, and the composer's
+  `/v` and `@` file searches. Its own reads and
+  tool-result images still name the project it is listed under. Links in
+  session details, hydrated messages, the live stream and subagent transcripts
+  agree. An older server does not know the id and answers 404, not with the
+  main checkout's file.
+- **An absolute path keeps its own folder.** A worktree's session that names
+  the main checkout's file opens that file, and a session in the main checkout
+  that names a worktree's file opens the worktree's, in the viewer and through
+  `/api/local-file` and `/api/local-image` alike. `file-owner` answers with the
+  worktree as the file's project. Where projects nest, the file belongs to the
+  deepest one's folder in the worktree. A backslash separates folders only in a
+  Windows project; elsewhere it stays part of the name.
+- **A worktree needs no earlier session.** The superuser's file reads accept a
+  worktree of a listed project that no scan has seen, once
+  [the check above](#linked-git-worktrees) passes for that request. A project
+  listed only for its worktrees' sessions counts, and so do its own files. A
+  folder beside a project, a `.git` file the repository does not name back, a
+  worktree of a repository that is no project here, and a hidden project's
+  worktree are refused. Its id must spell the folder's real path, because access
+  is judged by the path as written.
+- **A reader without the folder learns nothing about it.** For a limited user
+  whose grants do not cover the worktree, its requests answer 404 and the
+  session's messages mark no name as an existing file. An image a tool named by
+  path is reported as unavailable, without its size, and its bytes are refused
+  even after another reader's request captured them. An image inside the
+  transcript is part of the conversation and is shown.
+- **A deleted worktree has no files.** The session still opens. Nothing in it
+  is marked as a file, and a link made earlier opens to "not found".
+- **Public shares gain nothing.** A share reads files as before: inside the
+  folder of the project it was made for, never in a worktree, and it does not
+  name the worktree. One made for a worktree's session under the main project
+  can therefore show the main checkout's file for a relative name.
+
+`packages/server/src/projects/worktree-file-folder.ts` decides which unlisted
+worktrees may be read, `packages/server/src/sessions/session-file-folder.ts`
+which folder a session's names belong to, and `SessionMetadataContext` in the
+client which id a request uses.
+
 Limits:
 
 - A worktree deleted before this version ran was never verified. Its sessions
@@ -192,8 +239,8 @@ Limits:
   matching subfolder.
 - A session is refused, not started in the main checkout, when its worktree is
   gone.
-- File links in a worktree's session still open the main checkout's files
-  ([gap](../gaps/session-worktree-file-links.md)).
+- Saving an edit, running a preview, and pull or push need a worktree that
+  discovery lists, meaning one with a session.
 - A review or a [project app](project-service.md) is stored for the folder it
   was made in.
 - Fork, clone and restart of a session YA itself created in a worktree run in
@@ -284,6 +331,9 @@ real repositories. `test/routes/folded-worktree-projects.test.ts` lists, reads
 and adds Claude, Codex and Antigravity worktree sessions through the whole app,
 `test/routes/worktree-session.test.ts` resumes, forks and restarts one, and
 `test/auth/project-creation-app.test.ts` covers limited users.
+`test/routes/worktree-session-files.test.ts` opens files whose bytes differ
+between the two checkouts through every address, and refuses look-alikes.
+`WorktreeSessionFileLinks.test.tsx` covers the client's links and requests.
 
 ## See also
 

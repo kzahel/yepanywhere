@@ -237,7 +237,13 @@ describe("ReviewCaptureService", () => {
       "src/../../outside",
       "C:\\outside",
     ]) {
-      expect(() => repositoryRelativePath(invalid)).toThrow();
+      for (const platform of ["linux", "win32"] as const)
+        expect(() => repositoryRelativePath(invalid, platform)).toThrow();
+    }
+    // Only Windows reads a backslash as a separator.
+    for (const name of ["src/a\\b.ts", "..\\outside", "\\outside"]) {
+      expect(repositoryRelativePath(name, "linux")).toBe(name);
+      expect(() => repositoryRelativePath(name, "win32")).toThrow();
     }
 
     const outside = await mkdtemp(join(tmpdir(), "yep-review-outside-"));

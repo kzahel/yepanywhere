@@ -193,28 +193,28 @@ function BashToolResult({
   const richStdout = useMemo(
     () =>
       renderFixedFontRichContent(stdout, {
-        projectId: sessionMetadata?.projectId,
-        projectPath: sessionMetadata?.projectPath ?? undefined,
+        projectId: sessionMetadata?.files.projectId,
+        projectPath: sessionMetadata?.files.projectPath ?? undefined,
         projectPathLinks,
       }),
     [
       stdout,
-      sessionMetadata?.projectId,
-      sessionMetadata?.projectPath,
+      sessionMetadata?.files.projectId,
+      sessionMetadata?.files.projectPath,
       projectPathLinks,
     ],
   );
   const richStderr = useMemo(
     () =>
       renderFixedFontRichContent(stderr, {
-        projectId: sessionMetadata?.projectId,
-        projectPath: sessionMetadata?.projectPath ?? undefined,
+        projectId: sessionMetadata?.files.projectId,
+        projectPath: sessionMetadata?.files.projectPath ?? undefined,
         projectPathLinks,
       }),
     [
       stderr,
-      sessionMetadata?.projectId,
-      sessionMetadata?.projectPath,
+      sessionMetadata?.files.projectId,
+      sessionMetadata?.files.projectPath,
       projectPathLinks,
     ],
   );
@@ -437,14 +437,14 @@ function BashCollapsedPreview({
   const fullRichPreview = useMemo(
     () =>
       renderFixedFontRichContent(output, {
-        projectId: sessionMetadata?.projectId,
-        projectPath: sessionMetadata?.projectPath ?? undefined,
+        projectId: sessionMetadata?.files.projectId,
+        projectPath: sessionMetadata?.files.projectPath ?? undefined,
         projectPathLinks,
       }),
     [
       output,
-      sessionMetadata?.projectId,
-      sessionMetadata?.projectPath,
+      sessionMetadata?.files.projectId,
+      sessionMetadata?.files.projectPath,
       projectPathLinks,
     ],
   );
@@ -470,16 +470,16 @@ function BashCollapsedPreview({
       return NO_FIXED_FONT_RICH_CONTENT;
     }
     return renderFixedFontRichContent(previewText, {
-      projectId: sessionMetadata?.projectId,
-      projectPath: sessionMetadata?.projectPath ?? undefined,
+      projectId: sessionMetadata?.files.projectId,
+      projectPath: sessionMetadata?.files.projectPath ?? undefined,
       projectPathLinks,
     });
   }, [
     previewText,
     output,
     fullRichPreview,
-    sessionMetadata?.projectId,
-    sessionMetadata?.projectPath,
+    sessionMetadata?.files.projectId,
+    sessionMetadata?.files.projectPath,
     projectPathLinks,
   ]);
   const hasOutput = previewText.length > 0;

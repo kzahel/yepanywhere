@@ -95,7 +95,7 @@ export function UserPromptLinkedText({
       ? glossary.result.artifact
       : undefined;
 
-  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const media = useMemo(
     () =>
       transcriptItemId ? getPromptMarkdownMedia(text, transcriptItemId) : [],

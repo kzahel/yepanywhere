@@ -382,7 +382,9 @@ export function ResourceContextMenu({
   const insertDraft = useContext(ComposerInsertContext);
   const session = useOptionalSessionMetadata();
   const commentPath =
-    insertDraft && fileTarget && session?.projectId === fileTarget.projectId
+    insertDraft &&
+    fileTarget &&
+    session?.files.projectId === fileTarget.projectId
       ? () => {
           insertDraft(`${fileTarget.path}\n\n`);
         }

@@ -21,6 +21,10 @@ import {
   findKnownFileOwners,
 } from "../../src/routes/file-owner.js";
 import type { Project } from "../../src/supervisor/types.js";
+import {
+  addWorktree,
+  createRepository,
+} from "../utils/git-worktree-fixture.js";
 import { stalledDiscovery } from "../support/stalled-discovery.js";
 
 describe("file-owner route", () => {
@@ -186,6 +190,31 @@ describe("file-owner route", () => {
       join(base, "a/nested"),
       join(base, "c"),
     ]);
+  });
+
+  it("gives a worktree's file to its deepest project, in any order", async () => {
+    const main = await createRepository(join(base, "repo"));
+    const worktree = await addWorktree(main, join(base, "fix"), "fix");
+    const path = join(worktree, "packages/app/a.txt");
+    const projects = ["repo", "repo/packages/app"].map(known);
+    for (const ordered of [projects, projects.toReversed()]) {
+      const [found] = await findKnownFileOwners(
+        {
+          listProjects: async () => ordered,
+          readRetainedProjects: async () => ({
+            projects: ordered,
+            complete: true,
+            refreshing: false,
+          }),
+        },
+        [{ written: path, resolved: path }],
+      );
+      expect(found).toEqual({
+        projectId: toUrlProjectId(join(worktree, "packages/app")),
+        projectPath: join(worktree, "packages/app"),
+        relativePath: "a.txt",
+      });
+    }
   });
 
   it("refuses missing files, disallowed files, and limited users", async () => {

@@ -139,6 +139,15 @@ type TranscriptMediaRef =
     };
 ```
 
+Either variant carries `fileBacked: true` when the call named a file and the
+transcript holds no bytes. It says whom the media is for: a reader who may not
+use a worktree session's folder gets such an item only as `source-unavailable`,
+from session detail, hydration and the live stream, and the server opens no file
+for them. The catalog keeps the folder of a file-backed capture, and the route
+below checks that reader's access to it, so a handle alone grants nothing. The
+media gallery lists such an item without dimensions or size. See
+[files opened from a worktree's session](project-paths.md#files-opened-from-a-worktrees-session).
+
 The exact migration from the current `stored`/`rejected` names is an
 implementation compatibility detail. The invariant is that a handle does not
 promise or imply that YA made a durable copy.
@@ -148,6 +157,9 @@ The authenticated route remains:
 ```text
 GET /api/projects/:projectId/sessions/:sessionId/media/:mediaId
 ```
+
+The project is the one the session is listed under, and media is filed by it,
+also for a session that runs in a linked worktree.
 
 The client fetches through the active source transport:
 

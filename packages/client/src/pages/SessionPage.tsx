@@ -33,6 +33,7 @@ import { GlossaryProjectProvider } from "../contexts/GlossaryContext";
 import { ProjectPathLinkSettingsProvider } from "../contexts/ProjectPathLinkSettingsContext";
 import { RenderModeProvider } from "../contexts/RenderModeContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import { sessionFilesProjectId } from "../contexts/SessionMetadataContext";
 import { StreamingMarkdownProvider } from "../contexts/StreamingMarkdownContext";
 import { useToastContext } from "../contexts/ToastContext";
 import { useBtwAsides } from "../hooks/useBtwAsides";
@@ -699,7 +700,7 @@ function SessionPageContent({
   });
   const { fileViewCommandOptions, handleFileViewCommand } =
     useSessionFileViewCommand({
-      projectId,
+      projectId: sessionFilesProjectId(projectId, session?.worktreePath),
       actualSessionId,
       basePath,
       sourceTransport,

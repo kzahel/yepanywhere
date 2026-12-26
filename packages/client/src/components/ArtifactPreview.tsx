@@ -104,7 +104,7 @@ function NativeArtifactPreview(
   const { t } = useI18n();
   const runtime = useCurrentSourceRuntime();
   const sessionId = useLocalFileScope()?.sessionId;
-  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const pending = useRef<AbortController | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);

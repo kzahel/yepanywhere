@@ -225,6 +225,7 @@ function ProviderChildSessionView({
               <SessionMetadataProvider
                 projectId={projectId}
                 projectPath={project?.path ?? null}
+                worktreePath={content.worktreePath}
                 sessionId={sessionId}
                 provider={parent?.provider}
               >

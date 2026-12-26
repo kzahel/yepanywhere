@@ -141,7 +141,7 @@ do not assume its linked-Git-worktree transport applies unchanged.
 clones. This sketch does not replace that choice or change the shared-worktree
 preference. A future jj workspace option must satisfy the same supervised
 landing concerns in [Fork with checkout](fork-with-worktree-checkpoint.md)
-and exact-source viewing in [Session worktree file links](../session-worktree-file-links.md).
+and exact-source viewing in [Files opened from a worktree's session](../../topics/project-paths.md#files-opened-from-a-worktrees-session).
 
 ## Passive observation is a design constraint
 

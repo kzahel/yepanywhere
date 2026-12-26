@@ -267,6 +267,7 @@ describe("tool-result media storage", () => {
       state: "rejected",
       toolCallId: "call-wrong-provider",
       reason: "source-unavailable",
+      fileBacked: true,
       filename: "1.png",
     });
     await expect(
@@ -284,6 +285,7 @@ describe("tool-result media storage", () => {
       state: "rejected",
       toolCallId: "call-wrong-project",
       reason: "source-unavailable",
+      fileBacked: true,
       filename: "1.png",
     });
     await expect(
@@ -297,6 +299,7 @@ describe("tool-result media storage", () => {
       state: "rejected",
       toolCallId: "call-wrong-session",
       reason: "source-unavailable",
+      fileBacked: true,
       filename: "1.png",
     });
   });
@@ -390,6 +393,7 @@ describe("tool-result media storage", () => {
         state: "rejected",
         toolCallId: "call-grok-symlink",
         reason: "source-unavailable",
+        fileBacked: true,
         filename: "linked.png",
       });
     },

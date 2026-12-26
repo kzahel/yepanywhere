@@ -17,7 +17,10 @@ import {
   type RenderMode,
   useRenderModeToggle,
 } from "../../contexts/RenderModeContext";
-import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useOptionalSessionMetadata,
+} from "../../contexts/SessionMetadataContext";
 import { useRemoteBasePath } from "../../hooks/useRemoteBasePath";
 import {
   getTextTooltipAttributes,
@@ -108,8 +111,8 @@ export function FixedFontMathToggle({
         ? renderFixedFontMath(sourceText, { diffAware })
         : renderFixedFontRichContent(sourceText, {
             diffAware,
-            projectId: sessionMetadata?.projectId,
-            projectPath: sessionMetadata?.projectPath ?? undefined,
+            projectId: sessionMetadata?.files.projectId,
+            projectPath: sessionMetadata?.files.projectPath ?? undefined,
             baseFilePath,
             basePath,
             publicShare,
@@ -120,8 +123,8 @@ export function FixedFontMathToggle({
       sourceText,
       renderMode,
       diffAware,
-      sessionMetadata?.projectId,
-      sessionMetadata?.projectPath,
+      sessionMetadata?.files.projectId,
+      sessionMetadata?.files.projectPath,
       baseFilePath,
       basePath,
       publicShare,
@@ -142,7 +145,7 @@ export function FixedFontMathToggle({
     const linkedHtml = annotateProjectPathLinksHtml(
       rendered.html,
       undefined,
-      sessionMetadata?.projectId,
+      sessionMetadata?.files.projectId,
       publicShare,
       { projectPaths, mentionedDirectories },
     ).html;
@@ -159,7 +162,7 @@ export function FixedFontMathToggle({
     tooltipMode,
     projectPaths,
     mentionedDirectories,
-    sessionMetadata?.projectId,
+    sessionMetadata?.files.projectId,
     publicShare,
   ]);
 
@@ -223,7 +226,14 @@ export function FixedFontMathToggle({
     [],
   );
   const viewerProjectId =
-    sessionMetadata?.projectId ?? publicShare?.projectId ?? "";
+    sessionMetadata && viewerLink
+      ? sessionFileFolder(sessionMetadata, viewerLink.filePath).projectId
+      : (publicShare?.projectId ?? "");
+  // The link was rendered with the session's folder; another needs its own.
+  const viewerHref =
+    !sessionMetadata || viewerProjectId === sessionMetadata.files.projectId
+      ? viewerLink?.href
+      : undefined;
 
   return (
     <div
@@ -269,7 +279,7 @@ export function FixedFontMathToggle({
           lineNumber={viewerLink.lineNumber}
           lineEnd={viewerLink.lineEnd}
           source={publicShareFileViewerSource}
-          openInNewTabUrl={viewerLink.href}
+          openInNewTabUrl={viewerHref}
           onClose={() => setViewerLink(null)}
         />
       )}

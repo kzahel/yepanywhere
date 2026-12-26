@@ -63,7 +63,7 @@ describe("WebSocket activity browser-tab tracking", () => {
       },
     ) as Supervisor;
 
-    handleSubscribe(
+    void handleSubscribe(
       subscriptions,
       {
         type: "subscribe",

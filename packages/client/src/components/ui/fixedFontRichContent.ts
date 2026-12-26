@@ -18,7 +18,8 @@ import {
 } from "../../contexts/PublicShareContext";
 import { toBrowserAppHref } from "../../lib/appHref";
 import { profileRenderWork } from "../../lib/diagnostics/renderProfiler";
-import { makeDisplayPath } from "../../lib/text";
+import { getProjectPath } from "../../lib/projectViewerFilePath";
+import { makeDisplayPath, normalizeRelativeSeparators } from "../../lib/text";
 import { presentToolOutput } from "../../lib/toolOutputPresentation";
 
 export interface RenderedMathResult {
@@ -106,9 +107,13 @@ function inferBaseFilePathFromDiff(sourceText: string): string | undefined {
   return undefined;
 }
 
-function normalizeProjectPath(filePath: string): string | null {
+function normalizeProjectPath(
+  filePath: string,
+  projectPath: string | null,
+): string | null {
   const normalized: string[] = [];
-  for (const part of filePath.replace(/\\/g, "/").split("/")) {
+  const separated = normalizeRelativeSeparators(filePath, projectPath);
+  for (const part of separated.split("/")) {
     if (!part || part === ".") {
       continue;
     }
@@ -126,6 +131,7 @@ function normalizeProjectPath(filePath: string): string | null {
 
 function resolveMarkdownFileLink(
   href: string,
+  projectPath: string | null,
   baseFilePath?: string,
 ): string | null {
   const trimmed = href.trim();
@@ -144,13 +150,16 @@ function resolveMarkdownFileLink(
   }
 
   if (pathOnly.startsWith("/")) {
-    return normalizeProjectPath(pathOnly.slice(1));
+    return normalizeProjectPath(pathOnly.slice(1), projectPath);
   }
 
   const baseDir = baseFilePath?.includes("/")
     ? baseFilePath.slice(0, baseFilePath.lastIndexOf("/"))
     : "";
-  return normalizeProjectPath(baseDir ? `${baseDir}/${pathOnly}` : pathOnly);
+  return normalizeProjectPath(
+    baseDir ? `${baseDir}/${pathOnly}` : pathOnly,
+    projectPath,
+  );
 }
 
 function renderMarkdownFileLink(
@@ -158,7 +167,14 @@ function renderMarkdownFileLink(
   href: string,
   options: RenderOptions = {},
 ): { html: string; changed: boolean } | null {
-  const filePath = resolveMarkdownFileLink(href, options.baseFilePath);
+  const projectPath =
+    options.projectPath ??
+    (options.projectId ? getProjectPath(options.projectId) : null);
+  const filePath = resolveMarkdownFileLink(
+    href,
+    projectPath,
+    options.baseFilePath,
+  );
   if (!filePath) {
     return null;
   }
@@ -182,7 +198,7 @@ function renderMarkdownFileLink(
   // normalizeProjectPath strips the leading / from absolute paths; restore it
   // so makeDisplayPath can apply project-relative or ~/… shortening.
   const absoluteFilePath = `/${filePath}`;
-  const titlePath = makeDisplayPath(absoluteFilePath, options.projectPath);
+  const titlePath = makeDisplayPath(absoluteFilePath, projectPath);
   return {
     html: `<a class="fixed-font-file-link" href="${escapeHtmlAttribute(fileUrl)}" data-fixed-font-file-path="${escapeHtmlAttribute(filePath)}" data-tooltip="${escapeHtmlAttribute(titlePath)}">${labelHtml}</a>`,
     changed: true,

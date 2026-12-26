@@ -4,6 +4,12 @@ import * as path from "node:path";
 import { normalizeWindowsDrivePathname } from "@yep-anywhere/shared";
 import { isHomeFallbackProject } from "../projects/catalog-projects.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import {
+  indexProjectRoots,
+  linkedWorktreeFolderHolding,
+  type ProjectRootIndex,
+  projectsAndWorktrees,
+} from "../projects/worktree-file-folder.js";
 
 /**
  * Without a retained read, every check waits for complete discovery; without a
@@ -71,6 +77,15 @@ const NOT_ALLOWED: LocalResourceRefusal = {
 };
 
 const MAX_KNOWN_ALLOWED_FILE_PATHS = 512;
+
+interface LinkDiscoveryRoots {
+  /** Every folder that admits a file. */
+  allowed: string[];
+  /** Those of them that are projects, whose worktrees admit files too. */
+  projects: string[];
+  projectIndex: ProjectRootIndex;
+}
+
 /** How long link discovery may reuse one resolution of the allow-set. */
 const LINK_DISCOVERY_ROOTS_TTL_MS = 5_000;
 
@@ -149,6 +164,23 @@ export function isPathInsideDirectory(
   );
 }
 
+/** How a located path is judged against an allowed root. */
+interface Placement<T = never> {
+  pathOf: (located: T) => string;
+  contains: (path: string, root: string) => boolean;
+}
+
+const FILE: Placement<{ resolvedPath: string }> = {
+  pathOf: ({ resolvedPath }) => resolvedPath,
+  contains: isPathInsideDirectory,
+};
+
+/** A root is itself an allowed folder. */
+const FOLDER: Placement<{ directory: string }> = {
+  pathOf: ({ directory }) => directory,
+  contains: (path, root) => path === root || isPathInsideDirectory(path, root),
+};
+
 export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
   const platform = deps.platform ?? process.platform;
   // Cache the realpath-resolved prefixes, keyed on the raw list so a runtime
@@ -201,9 +233,9 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     scanner: LocalResourceScanner,
   ): Promise<readonly { path: string }[]> {
     try {
-      return (
-        (await scanner.readRetainedProjects?.({ worktrees: "separate" }))
-          ?.projects ?? []
+      return await projectsAndWorktrees(
+        async (options) =>
+          (await scanner.readRetainedProjects?.(options))?.projects ?? [],
       );
     } catch {
       return [];
@@ -238,21 +270,37 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     );
   }
 
-  async function getAllowedPaths(
-    listProjects: Parameters<typeof getProjectAllowedPaths>[0] = (scanner) =>
-      scanner.listProjects({ worktrees: "separate" }),
-  ): Promise<string[]> {
+  async function getAllowedPaths(): Promise<string[]> {
     return Array.from(
       new Set([
         ...(await getConfiguredAllowedPaths()),
-        ...(await getProjectAllowedPaths(listProjects)),
+        ...(await getProjectAllowedPaths((scanner) =>
+          projectsAndWorktrees((options) => scanner.listProjects(options)),
+        )),
       ]),
     );
   }
 
+  /**
+   * Whether a project folder, or a worktree of one that no scan has listed
+   * yet, contains what was located. Only for a reader who may read every
+   * project: `settled` checks never ask, and a limited reader's policy has no
+   * projects.
+   */
+  async function inProjectOrWorktree(
+    path: string,
+    projectRoots: readonly string[],
+    contains: Placement["contains"],
+    index: ProjectRootIndex = indexProjectRoots(projectRoots),
+  ): Promise<boolean> {
+    if (projectRoots.some((root) => contains(path, root))) return true;
+    const folder = await linkedWorktreeFolderHolding(path, index);
+    return folder !== null && contains(path, folder);
+  }
+
   let linkDiscoveryRoots: {
     key: string;
-    paths: Promise<string[]>;
+    roots: Promise<LinkDiscoveryRoots>;
     /** Set once resolved, so a slow resolution is still shared. */
     expiresAt: number;
   } | null = null;
@@ -268,26 +316,37 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
    * paths unlinked. Opening a file must use `admit`, which has no such cache
    * and never refuses on this evidence.
    */
-  function getLinkDiscoveryRoots(): Promise<string[]> {
+  function getLinkDiscoveryRoots(): Promise<LinkDiscoveryRoots> {
     const key = JSON.stringify([
       deps.includeProjects?.() ?? true,
       rawAllowedPaths(),
     ]);
     const cached = linkDiscoveryRoots;
     if (cached?.key === key && Date.now() < cached.expiresAt) {
-      return cached.paths;
+      return cached.roots;
     }
+    const readRoots = async (): Promise<LinkDiscoveryRoots> => {
+      const configured = await getConfiguredAllowedPaths();
+      const projects = await getProjectAllowedPaths((scanner) =>
+        projectsAndWorktrees(
+          async (options) =>
+            (await scanner.readRetainedProjects?.(options))?.projects ??
+            scanner.listProjects(options),
+        ),
+      );
+      return {
+        allowed: [...new Set([...configured, ...projects])],
+        projects,
+        projectIndex: indexProjectRoots(projects),
+      };
+    };
     const entry = {
       key,
-      paths: getAllowedPaths(
-        async (scanner) =>
-          (await scanner.readRetainedProjects?.({ worktrees: "separate" }))
-            ?.projects ?? scanner.listProjects({ worktrees: "separate" }),
-      ),
+      roots: readRoots(),
       expiresAt: Number.POSITIVE_INFINITY,
     };
     linkDiscoveryRoots = entry;
-    entry.paths.then(
+    entry.roots.then(
       () => {
         entry.expiresAt = Date.now() + LINK_DISCOVERY_ROOTS_TTL_MS;
       },
@@ -295,7 +354,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
         if (linkDiscoveryRoots === entry) linkDiscoveryRoots = null;
       },
     );
-    return entry.paths;
+    return entry.roots;
   }
 
   /**
@@ -306,21 +365,25 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
    * confirms, never one a saved list alone names. Both take a configured folder
    * without reading projects at all. A refusal made while the project list is
    * known to lack some is marked `provisional`.
+   *
+   * `retained` also takes a linked worktree of an allowed project, so a file
+   * opens the same whether or not discovery has seen a session there.
    */
   async function admit<T extends { ok: true }>(
     discovery: ProjectDiscoveryEvidence,
     locate: () => Promise<T | LocalResourceRefusal>,
-    contains: (located: T, root: string) => boolean,
+    { pathOf, contains }: Placement<T>,
   ): Promise<T | LocalResourceRefusal> {
     const located = await locate();
     if (!located.ok) return located;
     const inConfigured = (await getConfiguredAllowedPaths()).some((root) =>
-      contains(located, root),
+      contains(pathOf(located), root),
     );
     if (inConfigured) return located;
     if (discovery === "retained") {
       const roots = await getProjectAllowedPaths(readRetainedProjects);
-      if (roots.some((root) => contains(located, root))) return located;
+      if (await inProjectOrWorktree(pathOf(located), roots, contains))
+        return located;
     }
     if (!projectsIncluded()) return NOT_ALLOWED;
 
@@ -333,9 +396,9 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
             return settled?.projects ?? [];
           }
         : async (scanner) => {
-            const projects = await scanner.listProjects({
-              worktrees: "separate",
-            });
+            const projects = await projectsAndWorktrees((options) =>
+              scanner.listProjects(options),
+            );
             // Only qualifies a refusal, so failing to read it refuses nothing.
             const view = await scanner
               .readRetainedProjects?.({ worktrees: "separate" })
@@ -350,7 +413,12 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     const roots = [...projectRoots, ...(await getConfiguredAllowedPaths())];
     const current = await locate();
     if (!current.ok) return current;
-    if (roots.some((root) => contains(current, root))) return current;
+    if (roots.some((root) => contains(pathOf(current), root))) return current;
+    if (
+      discovery === "retained" &&
+      (await inProjectOrWorktree(pathOf(current), projectRoots, contains))
+    )
+      return current;
     return provisional ? { ...NOT_ALLOWED, provisional } : NOT_ALLOWED;
   }
 
@@ -388,14 +456,19 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
 
   async function resolveFilePathWithin(
     filePath: string,
-    allowedPaths: readonly string[],
+    { allowed, projects, projectIndex }: LinkDiscoveryRoots,
   ): Promise<LocalResourceFileResult> {
     const located = await locateFile(filePath);
     if (!located.ok) return located;
-    return allowedPaths.some((root) =>
-      isPathInsideDirectory(located.resolvedPath, root),
-    )
-      ? openLocated(located.resolvedPath)
+    const { resolvedPath } = located;
+    return allowed.some((root) => isPathInsideDirectory(resolvedPath, root)) ||
+      (await inProjectOrWorktree(
+        resolvedPath,
+        projects,
+        isPathInsideDirectory,
+        projectIndex,
+      ))
+      ? openLocated(resolvedPath)
       : NOT_ALLOWED;
   }
 
@@ -428,11 +501,6 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       : { error: "Not a file or directory", ok: false, status: 404 };
   }
 
-  const containsDirectory = (
-    { directory }: { directory: string },
-    root: string,
-  ) => directory === root || isPathInsideDirectory(directory, root);
-
   async function resolveExistingOrNamed(
     discovery: ProjectDiscoveryEvidence,
     requestedPath: string,
@@ -443,7 +511,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
         directory: await realpathOrOriginal(requestedPath),
         ok: true as const,
       }),
-      containsDirectory,
+      FOLDER,
     );
     return admitted.ok ? admitted.directory : null;
   }
@@ -460,7 +528,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
         const located = await admit(
           discovery,
           () => locateFile(filePath),
-          ({ resolvedPath }, root) => isPathInsideDirectory(resolvedPath, root),
+          FILE,
         );
         return located.ok ? openLocated(located.resolvedPath) : located;
       },
@@ -473,11 +541,7 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       resolveAllowedDirectory(
         requestedPath: string,
       ): Promise<LocalResourceDirectoryResult> {
-        return admit(
-          discovery,
-          () => locateDirectory(requestedPath),
-          containsDirectory,
-        );
+        return admit(discovery, () => locateDirectory(requestedPath), FOLDER);
       },
       /** Whether a folder is an allowed prefix or lies inside one. */
       async isAllowedDirectory(directory: string): Promise<boolean> {
@@ -496,11 +560,11 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
   async function findAllowedFilePaths(
     filePaths: readonly string[],
   ): Promise<ReadonlySet<string>> {
-    const allowedPaths = await getLinkDiscoveryRoots();
+    const roots = await getLinkDiscoveryRoots();
     const results = await Promise.all(
       filePaths.map(async (filePath) => {
         try {
-          const result = await resolveFilePathWithin(filePath, allowedPaths);
+          const result = await resolveFilePathWithin(filePath, roots);
           return result.ok ? filePath : null;
         } catch {
           // Link discovery is advisory. The file endpoint remains the

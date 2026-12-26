@@ -20,7 +20,7 @@ const emptySubscribe = () => () => {};
 export function useWorkflowSchemaFiles(enabled: boolean) {
   const metadata = useOptionalSessionMetadata();
   const runtime = useCurrentSourceRuntime();
-  const projectId = metadata?.projectId;
+  const projectId = metadata?.files.projectId;
   const sessionId = metadata?.sessionId;
   const store = useMemo(() => {
     if (!enabled || !projectId || !sessionId) return null;

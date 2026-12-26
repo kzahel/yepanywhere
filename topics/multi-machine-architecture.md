@@ -93,7 +93,7 @@ YA already has a concrete source-location defect: remote session links and
 project views can resolve against local files. Any model must fix the
 [remote project-view gap](../gaps/remote-session-project-views-use-local-files.md)
 and preserve the same distinction for
-[sibling worktrees](../gaps/session-worktree-file-links.md). Matching relative
+[sibling worktrees](project-paths.md#files-opened-from-a-worktrees-session). Matching relative
 paths are not proof that two files are the same resource.
 
 ## Compare the approaches by ownership

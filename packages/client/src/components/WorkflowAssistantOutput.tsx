@@ -25,7 +25,7 @@ export function WorkflowAssistantOutput({
   const runtime = useCurrentSourceRuntime();
   const metadata = useOptionalSessionMetadata();
   const publicShare = usePublicShareContext();
-  const projectId = metadata?.projectId;
+  const projectId = metadata?.files.projectId;
   const supported = !publicShare && !!projectId;
   const segments = workflowCommentarySegments(text, workflow);
   const textsKey = JSON.stringify(

@@ -333,8 +333,8 @@ Inspected YA at `3eadaebd079947dafd9a51cb2e0b257179414c22`.
 - [Fork with checkout](fork-with-worktree-checkpoint.md) preserves the
   maintainer concern about stranded work and faulty land-back. Awareness
   could help before divergence, but does not resolve that failure class.
-- [Session worktree file links](../session-worktree-file-links.md) records
-  viewer source-identity problems. Any eventual awareness link must open the
+- [Files opened from a worktree's session](../../topics/project-paths.md#files-opened-from-a-worktrees-session)
+  is the viewer source-identity contract. Any eventual awareness link must open the
   exact checkout's file, not the same relative path in main.
 
 This extends the existing workstreams direction rather than opening a second

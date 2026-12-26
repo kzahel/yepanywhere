@@ -49,6 +49,7 @@ import {
   savedCreationView,
 } from "../sessions/session-creation-view.js";
 import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
+import { sessionFileFolder } from "../sessions/session-file-folder.js";
 import type { SessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { LoadedSession } from "../sessions/types.js";
 import type { Process } from "../supervisor/Process.js";
@@ -1056,6 +1057,12 @@ export function registerSessionDetailRoute(
       principal: principalFor(c),
       publicShare,
     };
+    const fileFolder = sessionFileFolder(
+      deps.sessionMetadataService,
+      deps.sessionMetadataService?.getMetadata(sessionId),
+      projects,
+      principalFor(c),
+    );
     const metadataMs = performance.now() - metadataStart;
 
     const read: SessionDetailRead = {
@@ -1074,8 +1081,8 @@ export function registerSessionDetailRoute(
       projectionContext: (provider) => ({
         provider,
         sessionId,
-        projectId: projects.workingProjectId,
-        projectPath: workingProject.path,
+        listedProjectId: projects.workingProjectId,
+        ...fileFolder,
         publicShare,
         turnSenders,
         toolResultMediaStore: deps.toolResultMediaStore,

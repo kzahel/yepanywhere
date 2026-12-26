@@ -695,9 +695,8 @@ to ask whether a reference exists and, for GitHub items someone is looking at,
 what state it is in: YA writes nothing to a tracker, retains status facts durably,
 and asks about a reference again only under the
 [tracker status](#tracker-status) refresh rule. This feature does not
-close the [cold-storage startup gap](../gaps/sqlite-backed-cold-storage-startup.md),
-[commit attribution gap](../gaps/sketches/committed-change-session-attribution.md) or
-[worktree identity gap](../gaps/session-worktree-file-links.md).
+close the [cold-storage startup gap](../gaps/sqlite-backed-cold-storage-startup.md) or
+[commit attribution gap](../gaps/sketches/committed-change-session-attribution.md).
 
 T3 reference: `~/github/t3code` at `d29c56a5c`, inspected 2026-09-10.
 `ThreadPullRequestReactor` correlates saved branch/worktree context with remote PRs;

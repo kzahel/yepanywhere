@@ -833,6 +833,26 @@ describe("MessageInput", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  it("completes @ files from the session's worktree, not the listed project", async () => {
+    versionState.version.capabilities.push("project-file-completion");
+    const fetch = vi
+      .spyOn(
+        getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
+        "fetch",
+      )
+      .mockResolvedValue({ entries: [], pending: false, truncated: false });
+    const textarea = renderMessageInput(undefined, {
+      projectId: "listed-project",
+      filesProjectId: "its-worktree",
+    }) as HTMLTextAreaElement;
+    fireEvent.focus(textarea);
+    fireEvent.change(textarea, { target: { value: "@wr" } });
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(String(fetch.mock.calls[0]?.[0])).toContain(
+      "/projects/its-worktree/file-completion?",
+    );
+  });
+
   it("Tab finishes a directory and Enter removes its provisional separator before newline", async () => {
     versionState.version.capabilities.push("project-file-completion");
     vi.spyOn(

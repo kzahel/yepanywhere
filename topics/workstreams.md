@@ -25,7 +25,7 @@ checkout's project after regrouping. Historical fields do not enable lane
 creation or selection.
 
 Ordinary user-created Git worktrees, Source Control and single-checkout
-Project Queue remain supported independently. The separate
-[worktree file-link defect](../gaps/session-worktree-file-links.md) remains
-open. See the [removal plan](../docs/tactical/160-remove-managed-checkout-lanes.md)
+Project Queue remain supported independently. A
+worktree session's files
+[open from that worktree](project-paths.md#files-opened-from-a-worktrees-session). See the [removal plan](../docs/tactical/160-remove-managed-checkout-lanes.md)
 for the verified implementation boundary.

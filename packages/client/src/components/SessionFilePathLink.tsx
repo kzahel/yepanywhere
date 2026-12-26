@@ -1,4 +1,7 @@
-import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useOptionalSessionMetadata,
+} from "../contexts/SessionMetadataContext";
 import { getProjectRelativePath, makeDisplayPath } from "../lib/text";
 import { FilePathCopyButton, FilePathLink } from "./FilePathLink";
 import type { FileViewerMode } from "../lib/fileViewerTypes";
@@ -29,11 +32,12 @@ export function SessionFilePathLink({
 }) {
   const sessionMetadata = useOptionalSessionMetadata();
   const resolvedDisplayPath =
-    displayPath ?? makeDisplayPath(filePath, sessionMetadata?.projectPath);
+    displayPath ??
+    makeDisplayPath(filePath, sessionMetadata?.files.projectPath);
   if (sessionMetadata?.projectId) {
     return (
       <FilePathLink
-        projectId={sessionMetadata.projectId}
+        projectId={sessionFileFolder(sessionMetadata, filePath).projectId}
         filePath={filePath}
         displayText={resolvedDisplayPath}
         columnNumber={columnNumber}
@@ -54,8 +58,10 @@ export function SessionFilePathLink({
           filePath={
             // Relative when under the project; verbatim otherwise. Not the
             // display path, which may be a caller label or ~-shortened.
-            getProjectRelativePath(filePath, sessionMetadata?.projectPath) ??
-            filePath
+            getProjectRelativePath(
+              filePath,
+              sessionMetadata?.files.projectPath,
+            ) ?? filePath
           }
         />
       )}

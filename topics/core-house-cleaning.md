@@ -215,9 +215,9 @@ Keeping it does not require expanding its distribution support during cleanup.
 
 Retain ordinary Source Control, project discovery and correct file/source
 identity. YA-managed lanes are not the same as read-only recognition of a
-user's Git worktrees. The [worktree file-link gap](../gaps/session-worktree-file-links.md)
-can remain relevant after lane creation is removed; do not close it merely
-because the workstreams feature disappeared. Likewise, Git's use of SSH and
+user's Git worktrees. The latter
+[opens a session's files from its worktree](project-paths.md#files-opened-from-a-worktrees-session)
+and stays after lane creation is removed. Likewise, Git's use of SSH and
 Machine Control's own transport choices are outside the YA executor deletion.
 
 No user checkouts, remote workspaces, branches, credentials, transcripts or

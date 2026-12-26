@@ -109,7 +109,7 @@ valuable even when the user keeps their existing desktop workflow.
    strongest concrete pattern is selecting a PR diff line, check failure, or
    live preview element and returning that context to the right agent. YA
    already has durable source-review handoff. The competitive evidence supports
-   the existing gaps around [exact worktree file links](../../gaps/session-worktree-file-links.md),
+   the existing gaps around
    [commit/session attribution](../../gaps/sketches/committed-change-session-attribution.md)
    and [artifact review](../../gaps/sketches/artifact-review-comments.md).
    Ordinary user-created worktrees are the relevant baseline under the

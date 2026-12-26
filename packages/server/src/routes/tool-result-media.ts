@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { isUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
 import {
   handleThumbnailValidator,
@@ -44,6 +45,7 @@ export function createToolResultMediaRoutes(
         deps.store,
         deps.metadata,
         { projectPath: project.path, projectId, sessionId, mediaId },
+        principalFor(c),
       );
       if (!media) {
         return c.json({ error: "Media not found" }, 404);

@@ -69,6 +69,28 @@ describe("path display helpers", () => {
     expect(getAbsoluteFilePath("docs/note.md", null)).toBeNull();
   });
 
+  it("keeps a backslash that belongs to a POSIX name", () => {
+    const project = "/work/repo";
+    expect(
+      getProjectRelativePath("/work/repo\\feature/a.ts", project),
+    ).toBeNull();
+    expect(getProjectRelativePath("/work/repo/src/a\\b.ts", project)).toBe(
+      "src/a\\b.ts",
+    );
+    expect(getProjectRelativeFilePath("./src/a\\b.ts", project)).toBe(
+      "src/a\\b.ts",
+    );
+    expect(getAbsoluteFilePath("src/a\\b.ts", project)).toBe(
+      "/work/repo/src/a\\b.ts",
+    );
+    expect(makeDisplayPath("src/a\\b.ts", project)).toBe("src/a\\b.ts");
+    expect(getPathBasename("/work/repo/src/a\\b.ts")).toBe("a\\b.ts");
+    // A UNC path starts with a slash too, however it is written.
+    expect(
+      getProjectRelativePath("//host/share\\src\\a.ts", "\\\\host\\share"),
+    ).toBe("src/a.ts");
+  });
+
   it("handles basename and display splitting for both slash styles", () => {
     expect(splitDisplayPath("src/main.rs")).toEqual({
       dir: "src/",

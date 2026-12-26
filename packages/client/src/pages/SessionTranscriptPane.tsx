@@ -254,6 +254,7 @@ export function SessionTranscriptPane({
         <SessionMetadataProvider
           projectId={projectId}
           projectPath={project?.path ?? null}
+          worktreePath={session?.worktreePath}
           sessionId={sessionId}
           provider={effectiveProvider}
           model={effectiveModelConfig?.requestedModel ?? liveBadgeModel}

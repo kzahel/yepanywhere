@@ -2,6 +2,8 @@ import { realpath } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import { fromUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import type { MediaIndexItem } from "../media/MediaIndexStore.js";
 import {
   type LocatedMedia,
@@ -125,14 +127,19 @@ function handleValidator(item: MediaIndexItem): string | undefined {
     : undefined;
 }
 
-/** Finds a thumbnail whose validator is known without reading the original. */
+/**
+ * Finds a thumbnail whose validator is known without reading the original. One
+ * known by its handle may show a file, which a limited user must be able to
+ * read, so theirs waits for that check.
+ */
 async function cachedThumbnail(
+  c: Context,
   item: MediaIndexItem,
   width: number,
   thumbnails: MediaThumbnailService,
 ): Promise<MediaThumbnail | undefined> {
   for (const validator of [
-    handleValidator(item),
+    isLimitedRequest(c) ? undefined : handleValidator(item),
     item.sourceLocator?.inline?.contentHash,
   ]) {
     const cached = validator && (await thumbnails.getCached(validator, width));
@@ -150,12 +157,17 @@ async function resolveOriginal(
   const projectPath = fromUrlProjectId(projectId);
   const validator = handleValidator(item);
   if (item.mediaId && validator) {
-    const media = await findSessionToolResultMedia(deps.media, deps.metadata, {
-      projectPath,
-      projectId,
-      sessionId: item.sessionId,
-      mediaId: item.mediaId,
-    });
+    const media = await findSessionToolResultMedia(
+      deps.media,
+      deps.metadata,
+      {
+        projectPath,
+        projectId,
+        sessionId: item.sessionId,
+        mediaId: item.mediaId,
+      },
+      principalFor(c),
+    );
     if (media?.bytes)
       return {
         bytes: media.bytes,
@@ -235,7 +247,7 @@ export async function serveMediaGalleryItem(
   const width = Number(c.req.query("w") ?? 360);
   const { signal } = c.req.raw;
   if (thumbnail && item.mediaKind === "image") {
-    const cached = await cachedThumbnail(item, width, deps.thumbnails);
+    const cached = await cachedThumbnail(c, item, width, deps.thumbnails);
     if (cached) return thumbnailResponse(c, cached);
   }
   const original = await resolveOriginal(c, item, deps);

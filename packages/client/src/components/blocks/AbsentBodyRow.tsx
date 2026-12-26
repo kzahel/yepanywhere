@@ -20,7 +20,7 @@ function useRowLabel(item: ThinkingItem | ToolCallItem): {
   summary: string;
 } {
   const { t } = useI18n();
-  const projectPath = useOptionalSessionMetadata()?.projectPath ?? null;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath ?? null;
   return useMemo(() => {
     if (item.type === "thinking") {
       return { name: t("conversationBodyThinking"), summary: "" };

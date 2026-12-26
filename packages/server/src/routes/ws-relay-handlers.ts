@@ -898,6 +898,17 @@ export async function handleMessage(
                   >
                 )(limitedUser, event)
             : undefined,
+          limitedUser === null
+            ? undefined
+            : async (folderId) =>
+                (await deps.authorizeSubscription?.({
+                  username: limitedUser,
+                  target: {
+                    kind: "scoped",
+                    projectIds: [folderId],
+                    sessionIds: [],
+                  },
+                })) ?? false,
         );
       },
       onUnsubscribe: async (unsubscribeMsg) =>

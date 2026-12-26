@@ -26,13 +26,20 @@ import type {
   EventBus,
   FocusedSessionWatchManager,
 } from "../watcher/index.js";
+import { processFileFolderFor } from "../sessions/session-file-folder.js";
 import type { ConnectionState, SendFn } from "./ws-relay-connection-state.js";
+
+/**
+ * Whether a limited connection may read a worktree's folder, which access to
+ * the session does not settle. Absent for a reader of every folder.
+ */
+type MayReadFolder = (folderId: UrlProjectId) => Promise<boolean>;
 
 /**
  * Handle a session subscription.
  * Subscribes to process events, computes augments, and forwards them as RelayEvent messages.
  */
-function handleSessionSubscribe(
+async function handleSessionSubscribe(
   subscriptions: Map<string, () => void>,
   msg: RelaySubscribe,
   send: SendFn,
@@ -41,7 +48,8 @@ function handleSessionSubscribe(
   resolveAbsoluteFilePaths?: (
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>,
-): void {
+  mayReadFolder?: MayReadFolder,
+): Promise<void> {
   const { subscriptionId, sessionId } = msg;
   const wantsLiveDeltas = msg.wantsLiveDeltas !== false;
   const wantsLiveToolOutput = msg.wantsLiveToolOutput !== false;
@@ -77,13 +85,23 @@ function handleSessionSubscribe(
     });
   };
 
+  const sessionMetadataService = supervisor.getSessionMetadataService();
+  // Settled before subscribing, because messages are then sent synchronously.
+  const fileFolder =
+    mayReadFolder &&
+    (await processFileFolderFor(
+      process,
+      sessionMetadataService,
+      mayReadFolder,
+    ));
   const { cleanup } = createSessionSubscription(process, sendEvent, {
     wantsLiveDeltas,
     wantsLiveToolOutput,
     lastEventId: msg.lastEventId,
     sessionQueuePersistenceService,
-    sessionMetadataService: supervisor.getSessionMetadataService(),
+    sessionMetadataService,
     resolveAbsoluteFilePaths,
+    fileFolder,
     onError: (err) => {
       console.error("[WS Relay] Error in session subscription:", err);
     },
@@ -640,7 +658,8 @@ export function handleSubscribe(
     paths: readonly string[],
   ) => Promise<ReadonlySet<string>>,
   activityEventForViewer?: (event: BusEvent) => BusEvent | null,
-): void {
+  mayReadFolder?: MayReadFolder,
+): void | Promise<void> {
   const { subscriptionId, channel } = msg;
 
   if (subscriptions.has(subscriptionId)) {
@@ -655,15 +674,15 @@ export function handleSubscribe(
 
   switch (channel) {
     case "session":
-      handleSessionSubscribe(
+      return handleSessionSubscribe(
         subscriptions,
         msg,
         send,
         supervisor,
         sessionQueuePersistenceService,
         resolveAbsoluteFilePaths,
+        mayReadFolder,
       );
-      break;
 
     case "activity":
       handleActivitySubscribe(

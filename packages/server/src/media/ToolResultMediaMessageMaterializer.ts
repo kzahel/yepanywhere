@@ -12,8 +12,12 @@ import {
 
 export interface ToolResultMediaContext {
   provider: ProviderName;
+  /** The project the media is filed under and requested by. */
   projectId: UrlProjectId;
+  /** The folder relative file names are read from. */
   projectPath: string;
+  /** The reader may not read that folder: only bytes in the messages count. */
+  unreadable?: true;
   getSessionId: () => string;
 }
 
@@ -213,6 +217,31 @@ export function withoutInlineImages<T extends object>(input: T): T {
     return input;
   const changes = changedResults(message, extractInlineImages(message, blocks));
   return Object.keys(changes).length > 0 ? { ...input, ...changes } : input;
+}
+
+/** A message as someone may see it who cannot read the session's folder. */
+export function withoutFileMedia<T extends object>(input: T): T {
+  const { toolResultMedia } = input as MessageLike;
+  if (
+    !Array.isArray(toolResultMedia) ||
+    !toolResultMedia.some((media) => media.fileBacked)
+  )
+    return input;
+  return {
+    ...input,
+    toolResultMedia: toolResultMedia.map(
+      (media): ToolResultMedia =>
+        media.fileBacked
+          ? {
+              state: "rejected",
+              toolCallId: media.toolCallId,
+              reason: "source-unavailable",
+              fileBacked: true,
+              ...(media.filename ? { filename: media.filename } : {}),
+            }
+          : media,
+    ),
+  };
 }
 
 function isIdentifiedResult(block: Record<string, unknown>): boolean {

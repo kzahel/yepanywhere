@@ -28,7 +28,7 @@ import {
 
 /** The child's answer as ordinary transcript prose. */
 function SubagentAnswer({ answer }: { answer: readonly ContentBlock[] }) {
-  const { projectPath } = useSessionMetadata();
+  const { projectPath } = useSessionMetadata().files;
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
   const toggleThinkingExpanded = useCallback(
     () => setThinkingExpanded((current) => !current),

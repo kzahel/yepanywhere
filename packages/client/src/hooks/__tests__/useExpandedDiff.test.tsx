@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { toUrlProjectId } from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
@@ -78,6 +79,33 @@ describe("useExpandedDiff", () => {
       ],
       diffHtml: "<pre></pre>",
     });
+  });
+
+  it("reads the edited file from the worktree the session runs in", async () => {
+    mocks.getFile.mockResolvedValue({ content: "unrelated" });
+    const { result } = renderHook(
+      () =>
+        useExpandedDiff({ filePath: "a.ts", oldString: "x", newString: "y" }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <SessionMetadataProvider
+            projectId={toUrlProjectId("/repo")}
+            projectPath="/repo"
+            worktreePath="/repo-fix"
+            sessionId="session-1"
+          >
+            {children}
+          </SessionMetadataProvider>
+        ),
+      },
+    );
+    await act(async () => {
+      await result.current.fetchExpandedDiff();
+    });
+    expect(mocks.getFile).toHaveBeenCalledWith(
+      toUrlProjectId("/repo-fix"),
+      "a.ts",
+    );
   });
 
   it("renders the proposed edit when the current file still has the old side", async () => {

@@ -225,6 +225,8 @@ interface Props {
   providerRuntimeStatus?: ProviderRuntimeStatus;
   /** Project ID for uploads (required to enable attach button) */
   projectId?: string;
+  /** Project ID that names the session's files, when it is another. */
+  filesProjectId?: string;
   completionRenderItems?: RenderItem[];
   speechVocabulary?: { terms(): string[]; heard(text: string): void };
   /** Session ID for uploads (required to enable attach button) */
@@ -386,6 +388,7 @@ export function MessageInput({
   sessionLiveness,
   providerRuntimeStatus,
   projectId,
+  filesProjectId = projectId,
   completionRenderItems,
   speechVocabulary,
   sessionId,
@@ -618,7 +621,7 @@ export function MessageInput({
   };
 
   const fileCompletion = useProjectFileCompletion({
-    projectId,
+    projectId: filesProjectId,
     text,
     textarea: textareaRef,
     setText,
@@ -628,7 +631,7 @@ export function MessageInput({
   });
   const fileViewCompletion = useFileViewCompletion({
     enabled: !!fileViewCommand,
-    projectId,
+    projectId: filesProjectId,
     text,
     textarea: textareaRef,
     replace: replaceDraftRangeUndoably,

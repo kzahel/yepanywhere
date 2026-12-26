@@ -1,7 +1,17 @@
 const WINDOWS_DRIVE_ROOT_RE = /^[a-zA-Z]:\/$/;
 const WINDOWS_DRIVE_PREFIX_RE = /^([a-zA-Z]):/;
 
+/**
+ * Whether a path is absolute on a POSIX host, where a backslash is a character
+ * of a file's name. `//host/share` and a browser's `/C:/` are Windows paths.
+ */
+export function isPosixAbsolutePath(path: string): boolean {
+  return /^\/(?![\\/]|[a-zA-Z]:(?:[\\/]|$))/.test(path);
+}
+
+/** A path with `/` between its folders, however Windows spelled it. */
 export function normalizePathSeparators(path: string): string {
+  if (isPosixAbsolutePath(path)) return path;
   return path.replace(/\\/g, "/").replace(/^\/([a-zA-Z]:\/)/, "$1");
 }
 
@@ -26,9 +36,6 @@ export function getPathBasename(filePath: string): string {
     return trimmed;
   }
 
-  const lastSlash = Math.max(
-    trimmed.lastIndexOf("/"),
-    trimmed.lastIndexOf("\\"),
-  );
+  const lastSlash = trimmed.lastIndexOf("/");
   return lastSlash >= 0 ? trimmed.slice(lastSlash + 1) || trimmed : trimmed;
 }

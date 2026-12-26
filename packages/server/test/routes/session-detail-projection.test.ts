@@ -9,6 +9,7 @@ import type { Message } from "../../src/supervisor/types.js";
 const context: SessionDetailProjectionContext = {
   provider: "claude",
   sessionId: "sess-1",
+  listedProjectId: toUrlProjectId("/tmp/ya-no-such-project"),
   projectId: toUrlProjectId("/tmp/ya-no-such-project"),
   projectPath: "/tmp/ya-no-such-project",
   publicShare: false,

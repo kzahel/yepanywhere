@@ -1,7 +1,10 @@
 import { buildProjectFileViewerHref } from "@yep-anywhere/shared";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
-import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
+import {
+  sessionFileFolder,
+  useOptionalSessionMetadata,
+} from "../contexts/SessionMetadataContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { toBrowserAppHref } from "../lib/appHref";
 import { writeClipboardText } from "../lib/clipboard";
@@ -97,10 +100,12 @@ export function useImageResourceActions({
 } {
   const publicShare = usePublicShareContext();
   const sessionMetadata = useOptionalSessionMetadata();
+  const folder =
+    sessionMetadata && sessionFileFolder(sessionMetadata, filePath ?? "");
   const basePath = useRemoteBasePath();
   const projectPath =
     projectPathOverride === undefined
-      ? sessionMetadata?.projectPath
+      ? folder?.projectPath
       : projectPathOverride;
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -116,7 +121,7 @@ export function useImageResourceActions({
     (publicShare === null
       ? getProjectImageViewerLink({
           basePath,
-          projectId: sessionMetadata?.projectId,
+          projectId: folder?.projectId,
           projectRelativePath: coordinates.projectRelativePath,
         })
       : null);
@@ -135,9 +140,9 @@ export function useImageResourceActions({
       onClose={() => setContextMenu(null)}
       onOpen={onOpen}
       fileTarget={
-        publicShare === null && sessionMetadata?.projectId && filePath
+        publicShare === null && folder && filePath
           ? {
-              projectId: sessionMetadata.projectId,
+              projectId: folder.projectId,
               path: coordinates.projectRelativePath ?? filePath,
             }
           : undefined
