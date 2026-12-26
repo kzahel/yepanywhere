@@ -399,6 +399,21 @@
   margin-left: var(--space-1);
 }
 
+/* Reads as part of the project breadcrumb and gives way to the title as it
+   does. */
+.worktreeBadge {
+  flex-shrink: 0;
+  max-width: 10rem;
+}
+
+.header[data-header-layout="compact"] .worktreeBadge {
+  max-width: 6rem;
+}
+
+.header[data-header-layout="narrow"] .worktreeBadge {
+  max-width: 4.5rem;
+}
+
 /* The project App button sits beside the session's last-view icon. */
 .projectAppButton {
   flex-shrink: 0;

@@ -1911,6 +1911,7 @@
   "sessionOpenSidebar": "Open sidebar",
   "sessionStarredLabel": "Starred",
   "sessionArchivedBadge": "Archived",
+  "sessionWorktreeBadge": "Git worktree: {path}",
   "sessionViewInfo": "View session info",
   "sessionInfoShortcut": "Session info",
   "sessionFullTitle": "Session title",
