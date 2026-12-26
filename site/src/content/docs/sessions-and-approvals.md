@@ -81,6 +81,31 @@ Permission modes are provider-dependent. More permissive modes reduce prompts
 and increase risk; use them only in a project and environment where the agent
 is allowed to make those changes.
 
+## Give an idle session a new task
+
+Put the command on its own first line and your prompt below it.
+
+```text
+/new-task
+Check the mobile layout of the settings page.
+```
+
+If the session has used at least 150,000 context tokens, Yep Anywhere
+compacts it first. Below that threshold, or when usage is unknown, your
+prompt goes straight through. For a follow-up, just send your message.
+
+- `/new-task compact 60%` uses the session's context window as the limit
+  and compacts at 60% of it. Use `always` or `0` to skip the size check.
+- `/new-task clear 100k` starts a fresh session at 100,000 tokens.
+- `/clear` with a prompt starts a fresh session regardless of size.
+  The previous conversation stays available. The new session keeps
+  the project, provider, model and boot instructions.
+- On Claude, `/clear 3` with a prompt keeps the conversation through
+  turn 3 and sends the prompt after rewinding the same session.
+
+Wait until the session is idle and its queue is empty. If compaction
+fails, the new task stays unsent.
+
 ## Answer a question
 
 Open **Questions** in the composer toolbar or select a question in the

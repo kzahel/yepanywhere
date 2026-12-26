@@ -162,6 +162,12 @@ when starting a worker, or `ya-v0 title ID "Parser tests"` to rename one.
 `hasCustomTitle` before renaming. A generated or provider-chosen title can
 already be meaningful.
 
+For a distinct assignment, use `ya-v0 send ID --new-task --prompt "Check mobile layout"`.
+Add `--above 60%` or `--on-exceed clear` to change the
+[task boundary](/docs/sessions-and-approvals#give-an-idle-session-a-new-task).
+The CLI places the header before the prompt. If clearing starts a fresh
+session, use the session ID in the receipt for follow-ups.
+
 `ya-v0 read ID` returns a bounded conversation snapshot. For longer
 sessions, `ya-v0 scope ID` refreshes the readable conversation file where
 available and returns its path. Check `complete` before treating the file
