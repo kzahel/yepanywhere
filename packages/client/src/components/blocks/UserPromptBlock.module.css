@@ -233,6 +233,33 @@
   overflow-wrap: anywhere;
 }
 
+.bossPreamble > summary {
+  width: fit-content;
+  padding: 0 var(--space-2);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+}
+
+.bossSession {
+  margin-block-start: var(--space-2);
+}
+
+.bossSession > strong,
+.bossEvent {
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.bossSession > strong {
+  font-weight: 600;
+}
+
+.bossEvent {
+  font-weight: 400;
+}
+
 .collapsibleText {
   position: relative;
 }

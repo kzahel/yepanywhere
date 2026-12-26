@@ -34,6 +34,60 @@ describe("UserPromptBlock", () => {
     vi.unstubAllGlobals();
   });
 
+  it("folds only the instructions and shows events from combined boss digests", () => {
+    const intro = "News of the sessions under you.\nKeep  this spacing.";
+    const content = `<ya-boss>
+${intro}
+- Build (release) (session a, claude, idle): Task complete now — Passed (all)
+  conversation: /tmp/a
+- Review (session b, codex, idle): asks: Ship?
+  Step complete now — Checked
+  async ask: Which branch?
+</ya-boss>
+
+News of the sessions under you.`;
+    render(
+      <I18nProvider>
+        <UserPromptBlock content={content} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByText("Yep Anywhere told the boss"));
+    expect(screen.getByText("Build (release)").tagName).toBe("STRONG");
+    const event = screen.getByText("Task complete now — Passed (all)");
+    expect(event.className).toBeTruthy();
+    for (const text of [
+      "asks: Ship?",
+      "Step complete now — Checked",
+      "async ask: Which branch?",
+    ]) {
+      expect(screen.getByText(text).className).toBe(event.className);
+    }
+    expect(screen.getByText("conversation: /tmp/a").className).not.toBe(
+      event.className,
+    );
+    const toggle = screen.getByLabelText("Boss instructions");
+    expect(toggle.title).toBe(intro);
+    const details = toggle.closest("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(toggle);
+    expect(details.open).toBe(true);
+    expect(details.textContent).toContain(intro);
+    fireEvent.click(toggle);
+    expect(details.open).toBe(false);
+  });
+
+  it("keeps unstructured boss notes readable without an extra disclosure", () => {
+    render(
+      <I18nProvider>
+        <UserPromptBlock
+          content={"<ya-boss>\nCoordination ended.\n</ya-boss>\n\nOK"}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("Coordination ended.")).toBeDefined();
+    expect(screen.queryByLabelText("Boss instructions")).toBeNull();
+  });
+
   it("renders Codex input_image blocks as uploaded file metadata", () => {
     const content: ContentBlock[] = [
       {

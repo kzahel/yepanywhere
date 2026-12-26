@@ -544,6 +544,8 @@ it("tells a boss only what works for its session", async () => {
   expect(works).toContain("Omit it for follow-ups and minor tweaks");
   expect(works).toContain("ya-v0 title ID");
   expect(works).toContain("Where `hasCustomTitle` is true");
+  expect(works).toContain("Start new work only if the user already asked");
+  expect(works).toContain("informal questions, conditional offers");
 
   settings = { enabled: true, messagePrefix: "For Jo:" };
   bosses.compacted("boss");
@@ -930,6 +932,8 @@ it("tells the boss of an ask once the user has had time to answer it", async () 
   expect(delivered).toHaveLength(1);
   const { note, text } = readWake();
   expect(text).toBe("News of the sessions under you.");
+  expect(note).toContain("1 line if quiet):\n- T-b");
+  expect(note).not.toContain("conditional offers");
   expect(note).toContain(
     "- T-b (session b, claude, not running): needs approval for Bash: git push (waiting since 5 min ago)",
   );

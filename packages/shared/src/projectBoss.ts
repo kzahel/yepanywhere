@@ -143,7 +143,7 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 - Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.
 - [YA-DONE] reports task or step completion. The worker stays available. A session marked Done has been put away. Stop polling it unless the user asks or it reopens.
-- Also read how each session's latest messages end: Yep Anywhere does not report an informal question, a conditional offer ("if you want, I can …") or a session that paused itself for another one.
+- Investigate session news only where it matters to the user's work. Start new work only if the user already asked for it. Check how each session's latest messages end for informal questions, conditional offers ("if you want, I can …") and sessions that paused themselves to wait for another. Report briefly, first what waits for the user, then results and problems. If nothing needs their attention, one line is enough.
 
 Sessions under you:
 {{sessions}}`,
@@ -151,7 +151,7 @@ Sessions under you:
 {{sessions}}`,
   left: `The user took these sessions out from under you. They keep running, but stop coordinating them:
 {{sessions}}`,
-  news: `News of the sessions under you since you were last told. Look into it only where it matters to the work the user gave you, and start new work only if the user already asked for it. Then tell the user in a few lines: first what waits for them, then results and problems. Also read how the latest messages of these sessions end, for informal questions, conditional offers and sessions that paused themselves for another one, which are not listed here. If nothing here needs them, one line is enough.
+  news: `Session news (check tails; waits first, then results/problems; 1 line if quiet):
 {{sessions}}`,
   ended: `You are no longer the boss session for the project {{project}}. Stop coordinating its other sessions; they keep running. Carry on here as an ordinary session.`,
 };

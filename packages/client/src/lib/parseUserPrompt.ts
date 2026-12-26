@@ -7,6 +7,41 @@ import {
 } from "@yep-anywhere/shared";
 import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
 
+/** ProjectBossService.heading, including older digests and roster notes. */
+export function splitBossSessions(note: string) {
+  const sessions: {
+    title: string;
+    facts: string;
+    event?: string;
+    lines: { text: string; update: boolean }[];
+  }[] = [];
+  const intro: string[] = [];
+  for (const line of note.split("\n")) {
+    const match = /^- (.+?) (\(session [^()]+\))(?:: (.*))?$/.exec(line);
+    if (match) {
+      sessions.push({
+        title: match[1]!,
+        facts: match[2]!,
+        event: match[3],
+        lines: [],
+      });
+      continue;
+    }
+    const session = sessions.at(-1);
+    if (!session) {
+      intro.push(line);
+      continue;
+    }
+    // A pending approval can take the headline ahead of a completion or ask.
+    const update =
+      /^ {2}(?:async ask:|(?:Task|Step) complete |done \((?:all|step)\)|\[YA-(?:ASK|DONE)\])/.test(
+        line,
+      );
+    session.lines.push({ text: line, update });
+  }
+  return { preamble: intro.join("\n"), sessions };
+}
+
 /** Only summarize an unambiguous, single-worker completion. Keep the full
  * disclosure for a combined digest, especially when someone needs input. */
 export function bossCompletion(note: string) {

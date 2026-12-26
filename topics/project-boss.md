@@ -56,7 +56,9 @@ YA sends five prompts, edited in Settings → Agent Context: becoming boss (with
 the roster), sessions added, sessions removed, news of its sessions, no longer
 boss. No skill has to
 be installed. The first prompt also says how to read what a session is about and
-how to start a session the user can open and type in.
+how to start a session the user can open and type in. The default start prompt
+explains how to triage news. Later digests carry a one-line reminder to check
+the ends of conversations and report what needs the user first.
 
 **How it reaches other sessions** is written by YA for that one session, where
 the prompt says `{{api}}` (`agent-api/command-instructions.ts`), so that what
@@ -146,7 +148,8 @@ receipt says was used.
   rereads the boss's context. "At once" is 5 seconds, so that what happens
   together goes together. The transcript shows the message as the folded note
   alone, with no user message. A single task or step report folds to a
-  worker name and status. Expand it to read the summary.
+  worker name and status. Expand it to read the summary. Where the note lists
+  sessions, expand `…` to read the instructions that preceded the list.
 - **YA's own message waits for the boss to be at rest.** It is not queued behind
   a working boss, so a message the user has queued is read first and brings the
   news. It is an automatic turn, not a word from the user: it does not end a

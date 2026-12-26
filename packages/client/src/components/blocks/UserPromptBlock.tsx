@@ -21,6 +21,7 @@ import {
   type UploadedFileInfo,
   getFilename,
   bossCompletion,
+  splitBossSessions,
 } from "../../lib/parseUserPrompt";
 import { parseTranscriptUserPrompt } from "../../lib/transcriptUserPrompt";
 import type { ContentBlock } from "../../types";
@@ -135,6 +136,7 @@ function BossNote({ note }: { note?: string }) {
   const { t } = useI18n();
   if (!note) return null;
   const completion = bossCompletion(note);
+  const { preamble, sessions } = splitBossSessions(note);
   return (
     <details className={styles.bossNote} data-boss-note>
       <summary>
@@ -151,7 +153,36 @@ function BossNote({ note }: { note?: string }) {
           t("projectBossNote")
         )}
       </summary>
-      <div className={styles.bossNoteText}>{note}</div>
+      <div className={styles.bossNoteText}>
+        {sessions.length === 0 ? (
+          note
+        ) : (
+          <>
+            {preamble && (
+              <details className={styles.bossPreamble}>
+                <summary title={preamble} aria-label={t("projectBossPreamble")}>
+                  …
+                </summary>
+                {preamble}
+              </details>
+            )}
+            {sessions.map(({ title, facts, event, lines }, index) => (
+              <div className={styles.bossSession} key={index}>
+                <strong>{title}</strong> {facts}
+                {event && <div className={styles.bossEvent}>{event}</div>}
+                {lines.map(({ text, update }, i) => (
+                  <div
+                    key={i}
+                    className={update ? styles.bossEvent : undefined}
+                  >
+                    {text}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </>
+        )}
+      </div>
     </details>
   );
 }
