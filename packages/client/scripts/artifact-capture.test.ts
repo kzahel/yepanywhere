@@ -10,8 +10,9 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Browser, chromium } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { launchTestChromium } from "../test/launch-test-chromium";
 import {
   captureArtifact as runCaptureArtifact,
   captureViewports,
@@ -25,10 +26,7 @@ const servers: Server[] = [];
 const captures: ReturnType<typeof runCaptureArtifact>[] = [];
 let sharedBrowser: Browser;
 beforeAll(async () => {
-  sharedBrowser = await chromium.launch({
-    channel: "chrome",
-    chromiumSandbox: true,
-  });
+  sharedBrowser = await launchTestChromium();
 }, 30_000);
 afterAll(async () => {
   await sharedBrowser?.close();

@@ -32,6 +32,43 @@ const { getMimeType } = serverRequire("hono/utils/mime") as {
 };
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const localOrigin = "http://artifact-capture.invalid";
+const CHROME_GRACEFUL_CLOSE_TIMEOUT_MS = 3_000;
+
+async function launchOwnedChrome(): Promise<Browser> {
+  const server = await chromium.launchServer({
+    host: "127.0.0.1",
+    channel: "chrome",
+    chromiumSandbox: true,
+  });
+  let browser: Browser;
+  try {
+    browser = await chromium.connect(server.wsEndpoint());
+  } catch (error) {
+    await server.kill().catch(() => {});
+    throw error;
+  }
+  const disconnect = browser.close.bind(browser);
+  let closePromise: Promise<void> | undefined;
+  browser.close = (closeOptions) => {
+    closePromise ??= (async () => {
+      try {
+        await disconnect(closeOptions);
+      } finally {
+        const timer = setTimeout(() => {
+          void server.kill().catch(() => {});
+        }, CHROME_GRACEFUL_CLOSE_TIMEOUT_MS);
+        timer.unref();
+        try {
+          await server.close();
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    })();
+    return closePromise;
+  };
+  return browser;
+}
 export const captureViewports = [
   { name: "desktop", width: 1000, height: 600 },
   { name: "phone", width: 375, height: 812 },
@@ -274,10 +311,7 @@ export async function captureArtifact(options: CaptureOptions) {
     // delivery negotiation succeeds so early delivery errors never boot Chrome.
     let browser = options.browser;
     if (!browser) {
-      ownedBrowser = await chromium.launch({
-        channel: "chrome",
-        chromiumSandbox: true,
-      });
+      ownedBrowser = await launchOwnedChrome();
       browser = ownedBrowser;
     }
     const url =
