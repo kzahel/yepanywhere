@@ -92,6 +92,113 @@ const texts = (
   );
 
 describe("Antigravity reader over the log", () => {
+  it("keeps a session readable after its folder is deleted", async () => {
+    const directory = await store("a", prompt("Ask") + reply(1, "Reply"));
+    const other = join(root, "other");
+    await mkdir(other);
+    const elsewhere = (projectPath: string) => {
+      const created = new AntigravitySessionReader({
+        projectPath,
+        sessionsDir: directory,
+      });
+      readers.push(created);
+      return created;
+    };
+    const readable = async (target: AntigravitySessionReader, path: string) => {
+      const id = toUrlProjectId(path);
+      const loaded = await target.getSession(ID, id, undefined, {
+        tailCompactions: 2,
+      });
+      return {
+        summary: (await target.getSessionSummary(ID, id))?.title,
+        listed: (await target.listSessions(id)).map((session) => session.id),
+        texts: loaded && texts(loaded),
+      };
+    };
+    const history = { summary: "Ask", listed: [ID], texts: ["Ask", "Reply"] };
+    const none = { summary: undefined, listed: [], texts: null };
+    expect(await readable(reader(directory), project)).toEqual(history);
+    expect(await readable(elsewhere(other), other)).toEqual(none);
+
+    await rm(project, { recursive: true });
+    expect(await readable(reader(directory), project)).toEqual(history);
+    expect(await readable(elsewhere(other), other)).toEqual(none);
+    const gone = join(root, "also-gone");
+    expect(await readable(elsewhere(gone), gone)).toEqual(none);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a folder name with a backslash apart from a nested folder",
+    async () => {
+      const nested = join(root, "a", "b");
+      const literal = join(root, "a\\b");
+      project = literal;
+      const directory = await store("s", prompt("Ask"));
+      const found = async (projectPath: string) => {
+        const target = new AntigravitySessionReader({
+          projectPath,
+          sessionsDir: directory,
+        });
+        readers.push(target);
+        const id = toUrlProjectId(projectPath);
+        return Boolean(await target.getSessionSummary(ID, id));
+      };
+      // Neither folder exists, then each in turn, then both.
+      for (const existing of [[], [nested], [nested, literal], [literal]]) {
+        await Promise.all(
+          [join(root, "a"), literal].map((path) =>
+            rm(path, { recursive: true, force: true }),
+          ),
+        );
+        for (const path of existing) await mkdir(path, { recursive: true });
+        expect(await found(literal), existing.join()).toBe(true);
+        expect(await found(nested), existing.join()).toBe(false);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not take an existing folder for the deleted one a link named",
+    async () => {
+      // The deleted folder's recorded path now leads to another project.
+      const directory = await store("a", prompt("Ask"));
+      const other = join(root, "other");
+      await mkdir(other);
+      const read = (projectPath: string) => {
+        const target = new AntigravitySessionReader({
+          projectPath,
+          sessionsDir: directory,
+        });
+        readers.push(target);
+        return target.getSessionSummary(ID, toUrlProjectId(projectPath));
+      };
+      await rm(project, { recursive: true });
+      const link = join(root, "link");
+      await symlink(project, link);
+      // A dangling link is as gone as its target, under its own name.
+      expect(await read(link)).toBeNull();
+      expect(await read(other)).toBeNull();
+      expect(await read(project)).toMatchObject({ title: "Ask" });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "matches a session to its folder through a link while both exist",
+    async () => {
+      const directory = await store("a", prompt("Ask"));
+      const link = join(root, "link");
+      await symlink(project, link);
+      const target = new AntigravitySessionReader({
+        projectPath: link,
+        sessionsDir: directory,
+      });
+      readers.push(target);
+      expect(
+        await target.getSessionSummary(ID, toUrlProjectId(link)),
+      ).toMatchObject({ title: "Ask" });
+    },
+  );
+
   it("reports the context the last logged model call filled", async () => {
     const tokens = (step: number, input: number, cached: number) =>
       line({

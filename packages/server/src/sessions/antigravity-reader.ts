@@ -23,7 +23,11 @@ import {
 import { readAntigravityAskQuestions } from "./antigravity-ask-questions.js";
 import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import { physicalProjectPath } from "../projects/launch-project.js";
-import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
+import {
+  getProjectIdentityKey,
+  isAbsolutePath,
+  isSameFolderPath,
+} from "../projects/paths.js";
 import { SharedReads } from "../lib/sharedReads.js";
 import { getLogger } from "../logging/logger.js";
 import { WarningThrottle } from "../logging/warning-throttle.js";
@@ -179,12 +183,30 @@ export class AntigravitySessionReader implements ISessionReader {
       });
       return metadata &&
         !(await isAntigravityModelProbeCwd(metadata.cwd)) &&
-        (await realpath(metadata.cwd)) === (await realpath(this.projectPath))
+        (await this.ranInProject(metadata.cwd))
         ? metadata
         : null;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Whether `cwd` names this project's folder. A deleted folder, such as a
+   * removed worktree, keeps its history under the path it was recorded with.
+   */
+  private async ranInProject(cwd: string): Promise<boolean> {
+    const [ran, project] = await Promise.all(
+      [cwd, this.projectPath].map((path) =>
+        realpath(path).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+          throw error;
+        }),
+      ),
+    );
+    if (ran && project) return isSameFolderPath(ran, project);
+    // A folder that exists is not the one that is gone.
+    return !ran && !project && isSameFolderPath(cwd, this.projectPath);
   }
 
   async listSessions(projectId: UrlProjectId): Promise<SessionSummary[]> {
