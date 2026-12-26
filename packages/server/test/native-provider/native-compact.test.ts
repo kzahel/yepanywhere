@@ -14,7 +14,9 @@ afterEach(async (context) => {
         queue: fixture.proc.getDeferredQueueSummary(),
         requests: fixture.model.requests.map((r) => ({
           model: r.model,
-          text: JSON.stringify(r.body.messages ?? r.body.input).slice(-2500),
+          text: JSON.stringify(r.body.messages ?? r.body.input ?? r.body).slice(
+            -2500,
+          ),
           labels: ["COMPACT_ALPHA", "COMPACT_BRAVO"].filter((t) =>
             JSON.stringify(r.body).includes(t),
           ),

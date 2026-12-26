@@ -27,7 +27,7 @@ interface QueuedCompactionOperation {
 
 /** The queue that holds the compaction, and the process that runs it. */
 export interface QueuedCompactionHost {
-  readonly acceptsCompactAsText: boolean;
+  acceptsCompactAsText(argument: string): boolean;
   readonly lifecycle: ProcessLifecycleState;
   readonly admission: ProcessInputAdmission;
   readonly delivery: ProcessInputDelivery;
@@ -172,9 +172,8 @@ export class QueuedCompactionRun {
         : { handled: false };
       if (this.operation !== operation || this.host.admission.rejectionError())
         return;
-      // Codex and Antigravity would treat a declined command as a prompt.
       const result =
-        !reply.handled && !this.host.acceptsCompactAsText
+        !reply.handled && !this.host.acceptsCompactAsText(command.argument)
           ? { handled: true, error: "Provider declined native compact" }
           : reply;
       if (result.handled && result.error) {

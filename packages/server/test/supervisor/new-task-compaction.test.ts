@@ -126,18 +126,23 @@ describe("new-task native compaction", () => {
     }
   });
 
-  it("rejects a declined native command without falling back to a literal prompt", async () => {
-    const { controller, queue, process, gate } = await fixture("codex", {
-      handled: false,
-    });
-    try {
-      await expect(gate.compactForNewTask(process)).rejects.toThrow(/declined/);
-      expect(queue.depth).toBe(0);
-      expect(process.getDeferredQueueSummary()).toEqual([]);
-    } finally {
-      controller.finish();
-    }
-  });
+  it.each(["codex", "antigravity"] as const)(
+    "rejects a declined bare %s compact without falling back to a literal prompt",
+    async (provider) => {
+      const { controller, queue, process, gate } = await fixture(provider, {
+        handled: false,
+      });
+      try {
+        await expect(gate.compactForNewTask(process)).rejects.toThrow(
+          /declined/,
+        );
+        expect(queue.depth).toBe(0);
+        expect(process.getDeferredQueueSummary()).toEqual([]);
+      } finally {
+        controller.finish();
+      }
+    },
+  );
 
   it("rechecks input intent after summary and command discovery", async () => {
     const { controller, dispatch, process, gate, summary } = await fixture(

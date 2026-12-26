@@ -83,9 +83,11 @@ export class ProcessDeferredQueue {
   constructor(private readonly host: ProcessDeferredQueueHost) {
     const queue = this;
     this.compaction = new QueuedCompactionRun({
-      acceptsCompactAsText:
+      // agy runs instructions as a turn after its checkpoint. A bare
+      // compact (including /new-task) must complete out of band.
+      acceptsCompactAsText: (argument) =>
         host.identity.provider !== "codex" &&
-        host.identity.provider !== "antigravity",
+        (host.identity.provider !== "antigravity" || !!argument.trim()),
       lifecycle: host.lifecycle,
       admission: host.admission,
       delivery: host.delivery,
