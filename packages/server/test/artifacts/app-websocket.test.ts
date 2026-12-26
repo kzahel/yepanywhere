@@ -14,7 +14,7 @@ afterEach(async () => {
   cleanup.length = 0;
 });
 
-async function setup() {
+async function setup(vhostPublicRoot?: string) {
   const upstream = createServer();
   const wss = new WebSocketServer({ server: upstream });
   wss.on("connection", (socket, request) => {
@@ -29,6 +29,7 @@ async function setup() {
     {
       port: 4402,
       localOrigin: "http://artifacts.localhost:4402",
+      vhostPublicRoot,
       vhosts: [{ name: "canvas", port }],
     },
     createLocalResourcePathPolicy({
@@ -143,4 +144,21 @@ it("revokes an established socket without stopping its app", async () => {
   replacement.send("still running");
   expect(String((await echoed)[0])).toBe("still running");
   replacement.close();
+});
+
+it("closes existing public app sockets when the vhost root is cleared", async () => {
+  const { artifacts, address, token } = await setup("example.org");
+  const socket = new WebSocket(`${address}?ya_access=${token}`, {
+    headers: { host: "canvas.example.org" },
+  });
+  await once(socket, "open");
+  const closed = once(socket, "close");
+  await artifacts.configure({ ...artifacts.config, vhostPublicRoot: "" });
+  await closed;
+
+  const local = new WebSocket(`${address}?ya_access=${token}`, {
+    headers: { host: "canvas.localhost:4402" },
+  });
+  await once(local, "open");
+  local.close();
 });

@@ -7,7 +7,10 @@ import {
   type ArtifactConfig,
 } from "../artifacts/config.js";
 import { configuredVhostNames } from "../artifacts/vhosts.js";
-import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import {
+  CommittedSettingsSaveError,
+  type ServerSettingsService,
+} from "../services/ServerSettingsService.js";
 
 export interface ArtifactConfigWriterOptions {
   server: ArtifactServer;
@@ -95,7 +98,8 @@ export function createArtifactConfigWriter(
     const previous = options.server.config;
     try {
       try {
-        await options.server.configure(config);
+        // Validation has already applied the API's rules for omitted fields.
+        await options.server.configure(config, "replace");
       } catch (error) {
         // A project app address holding the name is a lost race, not bad input.
         if (
@@ -105,13 +109,18 @@ export function createArtifactConfigWriter(
           return c.json({ error: error.message }, 409);
         throw error;
       }
+      let durabilityError: CommittedSettingsSaveError | undefined;
       try {
         await options.settings.updateSettings({ artifactViewer: config });
       } catch (error) {
-        await options.server.configure(previous);
-        throw error;
+        if (!(error instanceof CommittedSettingsSaveError)) {
+          await options.server.configure(previous, "replace");
+          throw error;
+        }
+        durabilityError = error;
       }
       await afterSave?.(options.server.config);
+      if (durabilityError) throw durabilityError;
       return null;
     } finally {
       updating = false;

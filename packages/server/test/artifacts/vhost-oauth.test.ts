@@ -17,6 +17,7 @@ import {
 const directories: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   for (const path of directories.splice(0)) await rm(path, { recursive: true });
 });
@@ -520,6 +521,19 @@ it("enforces OAuth before the real file and proxy dispatch, including public and
   const path = join(directory, "memo.html");
   await writeFile(path, "private memo");
   const site = { name: "site", path, public: true };
+  vi.stubGlobal("fetch", async (input: URL) => {
+    if (!String(input).endsWith("/.well-known/openid-configuration"))
+      throw new Error(`Unexpected test fetch ${input}`);
+    return Response.json({
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      jwks_uri: `${issuer}/keys`,
+      response_types_supported: ["code"],
+      subject_types_supported: ["public"],
+      id_token_signing_alg_values_supported: ["RS256"],
+    });
+  });
   const server = new ArtifactServer(
     {
       port: 4402,
@@ -566,9 +580,27 @@ it("enforces OAuth before the real file and proxy dispatch, including public and
     );
     expect(await local?.text()).toBe("private memo");
     await server.vhostOauth.setEnabled(true);
+    const start = await server.dispatchHost(
+      new Request("https://site.example.net/_ya/oauth/start?return=/"),
+    );
+    expect(start?.status).toBe(303);
+    const state = new URL(start!.headers.get("location")!).searchParams.get(
+      "state",
+    );
+    await server.configure({
+      ...server.config,
+      publicOrigin: "",
+      vhostPublicRoot: "",
+    });
+    const callback = await server.dispatchHost(
+      new Request(`${settings.callbackUrl}?code=code&state=${state}`),
+    );
+    expect(callback?.status).toBe(400);
+    expect(await callback?.text()).toContain("Sign-in expired");
+    expect(server.vhostOauth.status().policies.site).toEqual(["*@*"]);
     expect(
-      (await server.dispatchHost(new Request(settings.callbackUrl)))?.status,
-    ).toBe(400);
+      await server.dispatchHost(new Request("https://site.example.net/")),
+    ).toBeNull();
   } finally {
     await server.close();
   }

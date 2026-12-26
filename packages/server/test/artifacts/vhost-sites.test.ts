@@ -9,13 +9,18 @@ import {
   type Principal,
 } from "../../src/auth/principal.js";
 import { decideLimitedRoute } from "../../src/auth/limitedUserPolicy.js";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ArtifactServer } from "../../src/artifacts/ArtifactServer.js";
 import { validateArtifactConfig } from "../../src/artifacts/config.js";
+import {
+  isArtifactHost,
+  isVhostHost,
+} from "../../src/middleware/allowed-hosts.js";
 import {
   clientVhostSite,
   hashVhostPassword,
@@ -26,7 +31,10 @@ import { createVhostSiteRoutes } from "../../src/routes/vhostSites.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { projectForPath } from "../routes/route-fixtures.js";
 import { stalledDiscovery } from "../support/stalled-discovery.js";
-import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
+import {
+  CommittedSettingsSaveError,
+  ServerSettingsService,
+} from "../../src/services/ServerSettingsService.js";
 
 const cleanup: string[] = [];
 const servers: ArtifactServer[] = [];
@@ -705,4 +713,230 @@ it("checks an existing address again only when more readers would reach it", asy
 
   allowedPaths = [directory];
   for (const change of widened) expect(await put(change)).toBe(200);
+});
+
+async function configRoute(artifacts: ArtifactServer, directory: string) {
+  const settings = new ServerSettingsService({
+    dataDir: join(directory, ".data"),
+  });
+  await settings.initialize();
+  await settings.updateSettings({ artifactViewer: artifacts.config });
+  const routes = createArtifactRoutes({
+    server: artifacts,
+    scanner: { getProject: async () => null },
+    settings,
+    locked: false,
+  });
+  routes.onError((error, c) => c.text(error.message, 500));
+  const save = (change: object) =>
+    routes.request("/artifacts/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    });
+  return { save, settings };
+}
+
+function listenerStatus(
+  port: number,
+  host: string,
+  path = "/",
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const incoming = request(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path,
+        headers: { Host: host },
+        agent: false,
+      },
+      (response) => {
+        response.resume();
+        response.on("end", () => resolve(response.statusCode!));
+        response.on("error", reject);
+      },
+    );
+    incoming.on("error", reject);
+    incoming.end();
+  });
+}
+
+it.each([undefined, "https://files.example.org"])(
+  "clears public vhost routes and link rewriting live with public origin %s",
+  async (publicOrigin) => {
+    const directory = await site();
+    const path = join(directory, "page.html");
+    const file = { name: "page", path, public: true };
+    const artifacts = await server(directory, [file]);
+    const { port, localOrigin } = artifacts.config;
+    const app = { name: "dashboard", port: port === 5173 ? 5174 : 5173 };
+    // Direct updates and older settings clients can omit vhost fields.
+    await artifacts.configure({
+      port,
+      localOrigin,
+      publicOrigin,
+      expiryDays: 3,
+      vhosts: [app],
+      alwaysRewriteVhostLinks: true,
+    });
+    const { save, settings } = await configRoute(artifacts, directory);
+    const session = artifacts.mintSessionApp("session", app.port);
+    const grant = await artifacts.createGrant(path, "local");
+    const rows = [
+      [file.name, 200],
+      [app.name, 401],
+      [session.name, 401],
+    ] as const;
+
+    for (const [name, status] of rows) {
+      expect(isVhostHost(`${name}.example.org`)).toBe(true);
+      expect(await listenerStatus(port, `${name}.example.org`)).toBe(status);
+    }
+
+    const unchanged = { port, localOrigin, publicOrigin };
+    expect(
+      (await save({ ...unchanged, alwaysRewriteVhostLinks: false })).status,
+    ).toBe(200);
+    expect(artifacts.config.alwaysRewriteVhostLinks).toBeUndefined();
+    expect(artifacts.config.vhostPublicRoot).toBe("example.org");
+    expect(
+      settings.getSetting("artifactViewer")?.alwaysRewriteVhostLinks,
+    ).toBeUndefined();
+    expect(await listenerStatus(port, "page.example.org")).toBe(200);
+
+    expect((await save({ ...unchanged, vhostPublicRoot: " " })).status).toBe(
+      200,
+    );
+    expect(artifacts.config).toMatchObject({
+      port,
+      localOrigin,
+      expiryDays: 3,
+      vhosts: [app],
+      vhostSites: [file],
+    });
+    expect(artifacts.config.publicOrigin).toBe(publicOrigin);
+    expect(artifacts.config.vhostPublicRoot).toBeUndefined();
+    expect(settings.getSetting("artifactViewer")).toEqual(artifacts.config);
+    for (const [name, status] of rows) {
+      const oldHost = `${name}.example.org`;
+      expect(await get(artifacts, `https://${oldHost}/`)).toBeNull();
+      expect(isVhostHost(oldHost)).toBe(false);
+      expect(isArtifactHost(oldHost)).toBe(true);
+      expect((await get(artifacts, `http://${name}.localhost/`)).status).toBe(
+        status,
+      );
+      if (publicOrigin) expect(await listenerStatus(port, oldHost)).toBe(421);
+    }
+    if (publicOrigin)
+      expect(
+        await listenerStatus(port, new URL(publicOrigin).host, "/health"),
+      ).toBe(200);
+    else
+      await expect(
+        listenerStatus(port, "page.example.org"),
+      ).rejects.toMatchObject({
+        code: "ECONNREFUSED",
+      });
+    expect((await get(artifacts, grant.url)).status).toBe(200);
+    expect(artifacts.mintSessionApp("session", app.port)).toBe(session);
+  },
+);
+
+it("keeps the current listener and host registrations when binding a new port fails", async () => {
+  const directory = await site();
+  const file = {
+    name: "page",
+    path: join(directory, "page.html"),
+    public: true,
+  };
+  const artifacts = await server(directory, [file]);
+  await artifacts.configure(artifacts.config);
+  const previous = artifacts.config;
+  const { save, settings } = await configRoute(artifacts, directory);
+  const grant = await artifacts.createGrant(file.path, "local");
+  const occupied = createServer();
+  await new Promise<void>((resolve) =>
+    occupied.listen(0, "127.0.0.1", resolve),
+  );
+  try {
+    const { port } = occupied.address() as AddressInfo;
+    const failed = await save({
+      ...previous,
+      port,
+      vhostPublicRoot: "new.example.org",
+    });
+    expect(failed.status).toBe(500);
+    expect(await failed.text()).toContain("EADDRINUSE");
+    expect(artifacts.config).toBe(previous);
+    expect(settings.getSetting("artifactViewer")).toBe(previous);
+    expect(await listenerStatus(previous.port, "page.example.org")).toBe(200);
+    expect(isVhostHost("page.example.org")).toBe(true);
+    expect(isVhostHost("page.new.example.org")).toBe(false);
+    expect(isArtifactHost("page.new.example.org")).toBe(false);
+    expect((await get(artifacts, grant.url)).status).toBe(200);
+  } finally {
+    await new Promise<void>((resolve) => occupied.close(() => resolve()));
+  }
+});
+
+it("restores cleared settings when a new public root fails to save", async () => {
+  const directory = await site();
+  const file = {
+    name: "page",
+    path: join(directory, "page.html"),
+    public: true,
+  };
+  const artifacts = await server(directory, [file]);
+  await artifacts.configure({ ...artifacts.config, vhostPublicRoot: "" });
+  const previous = artifacts.config;
+  const { save, settings } = await configRoute(artifacts, directory);
+  const saveSettings = vi
+    .spyOn(settings, "updateSettings")
+    .mockRejectedValueOnce(new Error("disk unavailable"));
+  try {
+    const failed = await save({
+      ...previous,
+      vhostPublicRoot: "failed.example.org",
+      alwaysRewriteVhostLinks: true,
+    });
+    expect(failed.status).toBe(500);
+    expect(await failed.text()).toBe("disk unavailable");
+    expect(artifacts.config).toEqual(previous);
+    expect(settings.getSetting("artifactViewer")).toBe(previous);
+    expect(isVhostHost("page.failed.example.org")).toBe(false);
+    expect((await get(artifacts, "http://page.localhost/")).status).toBe(200);
+    await expect(
+      listenerStatus(previous.port, "page.failed.example.org"),
+    ).rejects.toMatchObject({
+      code: "ECONNREFUSED",
+    });
+  } finally {
+    saveSettings.mockRestore();
+  }
+});
+
+it("keeps a cleared root live when the saved settings report a durability error", async () => {
+  const directory = await site();
+  const artifacts = await server(directory, [
+    { name: "page", path: join(directory, "page.html"), public: true },
+  ]);
+  await artifacts.configure(artifacts.config);
+  const { save, settings } = await configRoute(artifacts, directory);
+  const writeSettings = settings.updateSettings.bind(settings);
+  const saveSettings = vi
+    .spyOn(settings, "updateSettings")
+    .mockImplementationOnce(async (updates) => {
+      const saved = await writeSettings(updates);
+      throw new CommittedSettingsSaveError(saved, new Error("sync failed"));
+    });
+  try {
+    const failed = await save({ ...artifacts.config, vhostPublicRoot: "" });
+    expect(failed.status).toBe(500);
+    expect(artifacts.config.vhostPublicRoot).toBeUndefined();
+    expect(settings.getSetting("artifactViewer")).toEqual(artifacts.config);
+    expect(await get(artifacts, "https://page.example.org/")).toBeNull();
+  } finally {
+    saveSettings.mockRestore();
+  }
 });

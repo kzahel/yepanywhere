@@ -67,7 +67,10 @@ export function isArtifactHost(host: string | undefined): boolean {
 }
 
 export function setVhostHostnames(hosts: readonly string[]): void {
-  vhostHosts = new Set(hosts.map((host) => host.toLowerCase()));
+  const next = new Set(hosts.map((host) => host.toLowerCase()));
+  // Active documents can outlive their routes and must stay isolated from YA.
+  for (const host of vhostHosts) if (!next.has(host)) artifactHosts.add(host);
+  vhostHosts = next;
 }
 
 export function isVhostHost(host: string | undefined): boolean {

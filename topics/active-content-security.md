@@ -596,8 +596,9 @@ to that category.
 Listener serving defaults off. Managed relay previews do not enable this
 listener. Enabling local access pre-fills
 `http://artifacts.localhost:<YA port>`; the complete address remains editable.
-A blank public address disables hosted artifact access. With both addresses
-absent, no grants are available and no artifact listener runs.
+A blank public address disables hosted artifact access. With both artifact
+addresses absent, no artifact grants are available. The separate artifact
+listener runs only while a public artifact address or public vhost root is set.
 
 The main YA listener dispatches the configured artifact Host to the isolated
 handler before application routes, authentication, or the development proxy.
@@ -611,6 +612,10 @@ such as `example.com` also matches `name.example.com` on the artifact listener.
 The operator intends to public-tunnel `*.example.com` to the configured
 app-service port, preserving Host and terminating HTTPS. The field has no
 default domain and does not create DNS or tunnel configuration.
+Saving a blank root immediately withdraws the previous public addresses for
+static, file and session vhosts. Their localhost addresses stay available.
+The separate listener stops if there is also no public artifact address.
+Existing local artifact grants stay valid when only the vhost root changes.
 Optional env names on a row are exported
 to new local provider sessions as that port. The computed child environment
 names these exports explicitly in `AGENT_VHOST_ENV_NAMES`; the provider-host
@@ -622,8 +627,10 @@ from `name.localhost` to `https://name.<public root>`. It does not rewrite
 visible prose, code, or link labels, and a direct/local YA page keeps the
 localhost destination. **Always rewrite `*.localhost` app links** in Settings
 → Apps deliberately extends that rewrite to direct/local pages for testing or
-operator preference; it still requires a configured public root. Browsers
-outside these YA transcript links still need ordinary hostname resolution.
+operator preference. It still requires a configured public root. Turning it
+off takes effect on settings save and restores the localhost destinations on
+direct/local pages. Browsers outside these YA transcript links still need
+ordinary hostname resolution.
 The local address's port is the browser's forwarded port, which can differ
 from YA's actual listening port.
 
@@ -1070,12 +1077,13 @@ YA-authored, holds no secrets, and frames an MCP App view in an opaque-origin
 The separate `/p/<launch-token>/` service route supports app HTTP/WebSockets
 as described above. `/api`, `/public-api`, desktop bootstrap, and YA control
 WebSocket upgrades remain unavailable on artifact hosts.
-Registered artifact hostnames stay excluded from YA host/CORS/WebSocket trust
-until process exit, including after disable/reconfiguration and with wildcard
-allowed-host settings. YA never trusts an opaque `Origin: null` for CORS or
-WebSocket upgrades, since any web page can mint one with a sandboxed iframe;
-once an artifact host has been registered, every YA request carrying it is
-also refused outright. Native named Tauri origins keep their existing rules.
+Registered artifact and vhost hostnames stay excluded from YA
+host/CORS/WebSocket trust until process exit, including after
+disable/reconfiguration and with wildcard allowed-host settings. YA never
+trusts an opaque `Origin: null` for CORS or WebSocket upgrades, since any
+web page can mint one with a sandboxed iframe. Once an artifact or vhost
+hostname has been registered, every YA request carrying it is refused
+outright. Native named Tauri origins keep their existing rules.
 
 Admission authorizes the selected HTML file's containing directory, subject to
 the current file-access allow-set on every read. A link made for the local

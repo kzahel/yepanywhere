@@ -139,10 +139,25 @@ it("configures, creates, and revokes artifacts through the app's public routes",
           port: 4402,
           localOrigin: "http://artifacts.localhost:3400",
           expiryDays: 2,
+          alwaysRewriteVhostLinks: true,
         })
       ).status,
     ).toBe(200);
     expect(settings.getSetting("artifactViewer")?.expiryDays).toBe(2);
+    const version = async () => (await call("/api/version", "GET")).json();
+    expect((await version()).artifactViewer.alwaysRewriteVhostLinks).toBe(true);
+    expect(
+      (
+        await call("/api/artifacts/config", "PUT", {
+          port: 4402,
+          localOrigin: "http://artifacts.localhost:3400",
+          alwaysRewriteVhostLinks: false,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await version()).artifactViewer.alwaysRewriteVhostLinks,
+    ).toBeUndefined();
     const response = await call("/api/artifacts", "POST", {
       path: entry,
       audience: "local",

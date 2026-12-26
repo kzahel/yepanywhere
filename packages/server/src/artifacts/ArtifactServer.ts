@@ -168,7 +168,6 @@ export class ArtifactServer {
   /** One host per served project. */
   private readonly projectHosts = new Set<string>();
   private listener: Server | undefined;
-  private listening = false;
   private readonly appSockets = new AppWebSocketProxy();
 
   private readonly store: GrantStore;
@@ -425,10 +424,6 @@ export class ArtifactServer {
     );
   }
 
-  private shouldListen(config = this.config): boolean {
-    return hasPublicIngress(config);
-  }
-
   private registerHosts(config: ArtifactConfig): void {
     registerArtifactOrigins([config.localOrigin, config.publicOrigin]);
     const minted = [...this.mintedSessionAppHosts].map((name) => ({
@@ -681,53 +676,60 @@ export class ArtifactServer {
     );
   }
 
-  async configure(config: ArtifactConfig): Promise<void> {
-    config = validateArtifactConfig(config, this.config.expiryDays, {
-      ...this.config,
-      vhostSites:
-        config.vhostSites === undefined ? this.config.vhostSites : undefined,
-    });
+  async configure(
+    config: ArtifactConfig,
+    mode: "update" | "replace" = "update",
+  ): Promise<void> {
     const previous = this.config;
+    config = validateArtifactConfig(
+      config,
+      mode === "replace" ? undefined : previous.expiryDays,
+      mode === "replace"
+        ? undefined
+        : {
+            ...previous,
+            vhostSites:
+              config.vhostSites === undefined ? previous.vhostSites : undefined,
+          },
+    );
+    await this.ready;
     await this.projectAppDelivery?.validateConfig(config);
     this.vhostOauth.validateConfig(config);
+
+    const oldListener = this.listener;
+    // A failed bind leaves the current listener, hosts and app sessions intact.
+    let listener: Server | undefined;
+    if (hasPublicIngress(config)) {
+      if (config.port === previous.port) listener = oldListener;
+      listener ??= await this.openListener(config.port);
+    }
+
+    this.config = config;
+    this.listener = listener;
+    this.registerHosts(config);
     this.vhostOauth.invalidate();
-    this.appSockets.close();
-    const deliveryChanged =
-      config.port !== previous.port ||
-      config.localOrigin !== previous.localOrigin ||
-      config.publicOrigin !== previous.publicOrigin;
-    const wasListening = this.listening;
+
     if (
       config.port !== previous.port ||
-      (this.listening && !this.shouldListen(config))
-    )
-      await this.close();
-    this.config = config;
-    this.registerHosts(config);
-    try {
-      if (!this.listening && this.shouldListen(config)) await this.start();
-      if (deliveryChanged) {
-        // Changing where artifacts are served revokes outstanding links, and
-        // an owning grant pays its deletion on revocation.
-        for (const [token, grant] of this.grants) {
-          this.grants.delete(token);
-          this.grantStateDirty = true;
-          if (grant.owned)
-            this.owe(grant.root, grant.ownedFiles ?? [], Date.now());
-        }
-        void this.sweep();
+      config.localOrigin !== previous.localOrigin ||
+      config.publicOrigin !== previous.publicOrigin
+    ) {
+      // Changing where artifacts are served revokes outstanding links, and
+      // an owning grant pays its deletion on revocation.
+      for (const [token, grant] of this.grants) {
+        this.grants.delete(token);
+        this.grantStateDirty = true;
+        if (grant.owned)
+          this.owe(grant.root, grant.ownedFiles ?? [], Date.now());
       }
-    } catch (error) {
-      this.listener = undefined;
-      this.config = previous;
-      if (wasListening && !this.listening) await this.start();
-      throw error;
+      void this.sweep();
     }
+    if (oldListener && oldListener !== listener)
+      await this.stopListener(oldListener);
   }
 
-  async start(): Promise<void> {
-    if (this.listener) throw new Error("Artifact server already started");
-    await new Promise<void>((resolveReady, reject) => {
+  private openListener(port: number): Promise<Server> {
+    return new Promise((resolveReady, reject) => {
       const listener = createServer(
         getRequestListener(async (request, env) => {
           return (
@@ -738,16 +740,21 @@ export class ArtifactServer {
           );
         }),
       );
-      this.listener = listener;
       listener.on("upgrade", (request, socket, head) =>
         this.handleUpgrade(request, socket, head),
       );
       listener.once("error", reject);
-      listener.listen(this.config.port, "127.0.0.1", () => {
+      listener.listen(port, "127.0.0.1", () => {
         listener.removeListener("error", reject);
-        this.listening = true;
-        resolveReady();
+        resolveReady(listener);
       });
+    });
+  }
+
+  private stopListener(listener: Server): Promise<void> {
+    return new Promise((resolveClosed) => {
+      listener.close(() => resolveClosed());
+      listener.closeAllConnections();
     });
   }
 
@@ -757,23 +764,17 @@ export class ArtifactServer {
     // settles lets a caller remove the directory mid-write. Its failure is
     // already reported by the constructor.
     await this.ready.catch(() => {});
+    const listener = this.listener;
+    this.listener = undefined;
     this.vhostOauth.invalidate();
+    if (listener) await this.stopListener(listener);
     await this.vhostOauth.settled();
-    this.listening = false;
-    // Persisted grants outlive the process; only this listener stops here.
+    // Persisted grants outlive the process.
     clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
     // A half-written state file would lose grants a caller already holds.
     await this.store.settled();
     this.grants.clear();
-    const listener = this.listener;
-    this.listener = undefined;
-    if (listener) {
-      listener.closeAllConnections();
-      await new Promise<void>((resolveClosed, reject) =>
-        listener.close((error) => (error ? reject(error) : resolveClosed())),
-      );
-    }
   }
 
   async createGrant(
