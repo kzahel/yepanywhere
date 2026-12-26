@@ -17,6 +17,7 @@ Extend `OpenQuestionScan` (`open-question-scan.ts`) and all four provider reader
 ```ts
 export interface LatestCheckin {
   summary: string;
+  ref?: string;          // optional handoff/checkpoint .md path from Ref:
   next?: string;
   urgency: "info" | "alert";
   messageId: string;
@@ -38,7 +39,7 @@ Integrate `latestCheckin` into `ProjectBossService` news buffering with urgency-
   - Included in the next `<ya-boss>` news batch (piggybacked on the user's next message to the boss, or on the standard 30-minute idle digest if not superseded).
   - Deduplicated per worker: if a worker emits multiple routine check-ins before the boss is notified, deliver only the latest one (replacing earlier un-delivered `info` check-ins for that worker) so the boss never gets flooded.
   - Format in `<ya-boss>`:
-    `- <Title> (session <id>, <provider>, <state>): Check-in <N min ago> — <summary> (Next: <next>)`
+    `- <Title> (session <id>, <provider>, <state>): Check-in <N min ago> — <summary> [ref: <ref>] (Next: <next>)`
 - **`urgency="alert"`:**
   - Treated like an urgent worker signal (short wake timer, e.g. 5 s–60 s, bypassing the 30-minute idle delay) so the boss can react promptly to Spot preemptions, stalled training, or anomalous metrics.
 - **Boss opt-in / control:** optionally allow `ya-v0` or boss metadata to suppress routine `info` wakes when the boss only wants check-ins visible in the UI tooltip and on-demand via `ya-v0 roster`.
@@ -49,6 +50,7 @@ Update the session row hover tooltip (sidebar session list + `BossSessionRail` /
 - When a session has a **fresh** (`!isStale`) `latestCheckin`:
   - Show a compact popover/tooltip on hover (or extend the existing session tooltip/title card) containing:
     - Check-in `summary` (wrapped cleanly, 2–3 lines max)
+    - Optional `Ref:` handoff/checkpoint `.md` link/path (clickable into YA File Viewer if hover card is interactive, or shown as compact basename/path)
     - Optional `Next: ...` line
     - Relative timestamp (`"Checked in 12m ago"`), tinted subtly if `urgency === "alert"`.
 - When the check-in is **stale** (past `expiresAt`, or superseded by `[YA-DONE scope=all]` / newer user turn):
