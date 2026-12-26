@@ -1,3 +1,4 @@
+import type { InboxReader } from "./inbox.js";
 import type { ConversationFiles } from "../conversation/conversation-files.js";
 import type { SessionApiPageQuery } from "../services/session-api-collection.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
@@ -45,6 +46,9 @@ export interface CoreApiSources {
   peerAuthentication?: () => boolean;
   /** Cheap local display facts; does not discover providers or probe peers. */
   serverMetadata?(): ApiServerMetadata;
+  relayUsername?(): string | undefined;
+  activeSessions?(projects?: readonly string[]): number;
+  inbox?: InboxReader;
   commands?: SessionCommands;
   /** Attached by the profile's schedule runtime once it owns the store. */
   schedules?: ScheduleApi;

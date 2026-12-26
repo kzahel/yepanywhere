@@ -11,10 +11,13 @@ import {
   sessionListTiming,
 } from "./session-list-timing.js";
 
-export function createInboxRoutes(deps: InboxDeps): Hono {
+export function createInboxRoutes(
+  deps: InboxDeps | ReturnType<typeof createInboxSnapshotReader>,
+): Hono {
   const routes = new Hono();
   routes.use("*", sessionListTiming("inbox"));
-  const readInbox = createInboxSnapshotReader(deps);
+  const { read: readInbox } =
+    "read" in deps ? deps : createInboxSnapshotReader(deps);
   routes.get("/", async (c) => {
     const hidden = c.req.query("includeHidden");
     const response = await readInbox({

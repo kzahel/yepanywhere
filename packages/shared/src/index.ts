@@ -1256,6 +1256,7 @@ export type {
   ForkSummaryTranscriptDisplayObject,
   TranscriptDisplayObject,
   AppSessionSummary,
+  CreatedByPeerSummary,
   AppSession,
   SessionEffectiveModelSettings,
   EffectiveSessionLaunchSettings,
@@ -1946,3 +1947,5 @@ export type {
   SessionRelationshipProof,
   SessionRelationshipPage,
 } from "./session-relationships.js";
+
+export type { InboxItem, InboxProviderRuntimeStatus } from "./inbox.js";

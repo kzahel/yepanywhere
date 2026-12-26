@@ -219,6 +219,10 @@ describe("isolated v0 application and HTTP reads", () => {
         continue;
       const path = `/v0${operation.path.replace(":serverId", "A").replace(":sessionId", "b")}`;
       const response = await app.request(path);
+      if (operation.id === "inbox" || operation.id === "followInbox") {
+        expect(response.status, path).toBe(403);
+        continue;
+      }
       expect(response.status, path).toBe(200);
       expect(
         operation.response.safeParse(

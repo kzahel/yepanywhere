@@ -374,6 +374,7 @@ function upsertInboxItemRecord(
       customTitle: item.customTitle,
       creationProvenance: item.creationProvenance,
       createdBySessionId: item.createdBySessionId,
+      createdByPeer: item.createdByPeer,
       nonHumanUserTurn: item.nonHumanUserTurn,
       isStarred: item.isStarred,
       ...wholeRowSessionLabelFields(item, observation.source),

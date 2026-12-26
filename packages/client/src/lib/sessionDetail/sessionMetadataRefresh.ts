@@ -6,11 +6,19 @@ export function mergeSessionMetadataRefresh(
   incoming: Partial<SessionMetadata>,
 ): SessionMetadata | null {
   if (!prev) return prev;
-  const { createdBySessionId, creation, providerChildren, routerBinding } =
-    incoming;
+  const {
+    createdBySessionId,
+    createdByPeer,
+    creation,
+    providerChildren,
+    routerBinding,
+  } = incoming;
   const creatorChanged =
     createdBySessionId !== undefined &&
     createdBySessionId !== prev.createdBySessionId;
+  const peerChanged =
+    createdByPeer !== undefined &&
+    JSON.stringify(createdByPeer) !== JSON.stringify(prev.createdByPeer);
   const creationChanged =
     creation !== undefined &&
     JSON.stringify(creation) !== JSON.stringify(prev.creation);
@@ -18,10 +26,15 @@ export function mergeSessionMetadataRefresh(
     routerBinding !== undefined &&
     JSON.stringify(routerBinding) !== JSON.stringify(prev.routerBinding);
   // An unchanged child list is taken too: having been read again, it is newer.
-  return creatorChanged || creationChanged || providerChildren || bindingChanged
+  return creatorChanged ||
+    peerChanged ||
+    creationChanged ||
+    providerChildren ||
+    bindingChanged
     ? {
         ...prev,
         ...(creatorChanged ? { createdBySessionId } : {}),
+        ...(peerChanged ? { createdByPeer } : {}),
         ...(creationChanged ? { creation } : {}),
         ...(providerChildren ? { providerChildren } : {}),
         ...(bindingChanged ? { routerBinding } : {}),

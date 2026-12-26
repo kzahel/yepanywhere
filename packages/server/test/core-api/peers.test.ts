@@ -1196,6 +1196,8 @@ it("forwards schedule operations to an authorized peer within its projects and f
   const legacyOperations = grant.operations.filter(
     (operation) =>
       !/schedule/i.test(operation) &&
+      operation !== "inbox" &&
+      operation !== "followInbox" &&
       operation !== "updateSessionMetadata" &&
       operation !== "providerUsage" &&
       operation !== "sessionScope",
@@ -1206,6 +1208,8 @@ it("forwards schedule operations to an authorized peer within its projects and f
   const legacyRead = await a.app.request("/v0/servers/B/projects");
   expect(legacyRead.status).toBe(200);
   expect((await legacyRead.json()).items).toMatchObject([{ id: "p" }]);
+  expect((await a.app.request("/v0/servers/B/inbox")).status).toBe(403);
+  expect((await a.app.request("/v0/servers/B/inbox/follow")).status).toBe(403);
   expect((await a.app.request("/v0/servers/B/schedules")).status).toBe(403);
   expect(
     (

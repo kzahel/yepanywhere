@@ -3134,3 +3134,33 @@ it("keeps a durable creator through omitting rows, remaps and list projection", 
       ?.createdBySessionId,
   ).toBeUndefined();
 });
+
+it("keeps a peer creator in Inbox without applying local session remaps to it", () => {
+  const createdByPeer = { serverId: "peer", sessionId: "same-id" };
+  let state = applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    {
+      needsAttention: [],
+      active: [inboxItem("child", { createdByPeer })],
+      recentActivity: [],
+      unread8h: [],
+      unread24h: [],
+    },
+    100,
+  );
+  state = applySessionCollectionIdRemapped(state, {
+    type: "session-id-remapped",
+    oldSessionId: "same-id",
+    newSessionId: "local-only",
+    projectId: PROJECT_ID,
+    processId: "process-1",
+    provider: "claude",
+    timestamp: RECENT,
+  });
+  expect(selectInboxResponse(state).active[0]?.createdByPeer).toEqual(
+    createdByPeer,
+  );
+  expect(
+    sessionCollectionEntities.createdBy(state.sessions.entities, "same-id"),
+  ).toBeUndefined();
+});

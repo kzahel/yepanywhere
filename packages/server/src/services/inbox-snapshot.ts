@@ -1,3 +1,4 @@
+import { waitForInboxChange } from "./inbox-follow.js";
 import {
   creationCollectionRows,
   creationSessionSummary,
@@ -8,50 +9,24 @@ import {
   type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import { getProjectName } from "../projects/paths.js";
-/**
- * Inbox route - aggregates sessions across all projects into prioritized tiers.
- *
- * Tiers (in priority order):
- * 1. needsAttention - Sessions with pendingInputType set (tool-approval or
- *    user-question), or whose latest text asks a blocking `[YA-ASK]` question
- * 2. active - In-turn sessions, idle sessions still retaining provider
- *    background work, or existing sessions targeted by pending Project Queue
- *    work, without pending input
- * 3. recentActivity - Sessions updated in the last 30 minutes (not in tiers 1-2)
- * 4. unread8h - Sessions with hasUnread and updatedAt within 8 hours (not in tiers 1-3)
- * 5. unread24h - Sessions with hasUnread and updatedAt within 24 hours (not in tiers 1-4)
- */
-
 import { getSessionDisplayTitle } from "@yep-anywhere/shared";
-
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type {
   ProviderRuntimeStatus,
   RetainedSessionCollectionState,
-  SessionProviderPhase,
+  InboxItem,
+  InboxProviderRuntimeStatus,
 } from "@yep-anywhere/shared";
-import type { RetainedSessionCollections } from "./RetainedSessionCollections.js";
-import type { GlobalSessionsDeps } from "../routes/global-sessions.js";
-
+import type { GlobalSessionsDeps } from "../routes/global-sessions-deps.js";
 import { resolveInboxLineage, walkedLineageReads } from "./inbox-lineage.js";
-
 import { retainedSessionQuery } from "./retained-session-query.js";
-
 import { measureRetainedQuery } from "./session-list-phases.js";
 import type { SessionListPhases } from "../routes/session-list-timing.js";
-import type { SessionIndexService } from "../indexes/index.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getLogger } from "../logging/logger.js";
-import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import type { NotificationService } from "../notifications/index.js";
-import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { ProjectScanner } from "../projects/scanner.js";
-import type { CodexSessionReader } from "../sessions/codex-reader.js";
 import { listSessionListSummariesAcrossProviders } from "../sessions/provider-resolution.js";
 import { SessionCollectionGeneration } from "../sessions/sessionCollectionGeneration.js";
-import type { GrokSessionReader } from "../sessions/grok-reader.js";
-import type { PiSessionReader } from "../sessions/pi-reader.js";
-import type { ISessionReader, SessionListSummary } from "../sessions/types.js";
+import type { SessionListSummary } from "../sessions/types.js";
 import {
   getEffectiveProviderUpdatedAt,
   recapAwareUpdatedAt,
@@ -63,113 +38,20 @@ import {
 } from "../sessions/inbox-model-config.js";
 import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
 import type { ProjectQueueService } from "./ProjectQueueService.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
 import type {
   AgentActivity,
   PendingInputType,
   Project,
 } from "../supervisor/types.js";
-import type { EventBus } from "../watcher/index.js";
-import type { ProjectDisplayNameResolver } from "../projects/paths.js";
 import { buildProviderProjectCatalog } from "../routes/provider-catalog.js";
 import {
   getActiveSessionIndexOptions,
   isSessionAutoArchived,
 } from "../routes/session-list-options.js";
 
-export interface InboxDeps {
-  signal?: AbortSignal;
-  retainedCollections?: RetainedSessionCollections;
-  scanner: ProjectScanner;
-  readerFactory: (project: Project) => ISessionReader;
-  supervisor?: Supervisor;
-  notificationService?: NotificationService;
-  sessionIndexService?: SessionIndexService;
-  sessionMetadataService?: SessionMetadataService;
+export interface InboxDeps
+  extends Omit<GlobalSessionsDeps, "getClearloopBadge"> {
   projectQueueService?: Pick<ProjectQueueService, "listAll">;
-  codexScanner?: CodexSessionScanner;
-  codexSessionsDir?: string;
-  codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  grokSessionsDir?: string;
-  grokReaderFactory?: (projectPath: string) => GrokSessionReader;
-  piSessionsDir?: string;
-  piReaderFactory?: (projectPath: string) => PiSessionReader;
-  eventBus?: EventBus;
-  sessionAutoArchiveDays?: number;
-  /** Names a retained row's project; defaults to the path's name. */
-  projectDisplayName?: ProjectDisplayNameResolver;
-  /**
-   * Inbox rows carry no ownership, but the retained walk it shares with the
-   * sidebar feeds reads it; the same tracker lets them share one walk.
-   */
-  externalTracker?: GlobalSessionsDeps["externalTracker"];
-  /** Creator relationships; read only for principals allowed to see them. */
-  providerChildRelationships?: GlobalSessionsDeps["providerChildRelationships"];
-}
-
-type RetryingProviderRuntimeStatus = Extract<
-  Exclude<ProviderRuntimeStatus, null>,
-  { kind: "retrying" }
->;
-type TerminalProviderRuntimeStatus = Extract<
-  Exclude<ProviderRuntimeStatus, null>,
-  { kind: "terminal" }
->;
-
-/**
- * Inbox row projection of a provider runtime status. It omits per-attempt
- * counters and diagnostics, so a retry that leaves the row's display unchanged
- * does not change the row, and the server caps `message`.
- */
-type InboxProviderRuntimeStatus =
-  | Pick<
-      RetryingProviderRuntimeStatus,
-      | "kind"
-      | "provider"
-      | "reason"
-      | "httpStatus"
-      | "startedAt"
-      | "retryAt"
-      | "source"
-      | "message"
-    >
-  | Pick<
-      TerminalProviderRuntimeStatus,
-      | "kind"
-      | "provider"
-      | "reason"
-      | "httpStatus"
-      | "message"
-      | "occurredAt"
-      | "source"
-      | "scope"
-    >;
-
-export interface InboxItem {
-  /** Optional known settings; absence requires no capability check or request. */
-  modelConfig?: InboxModelConfig;
-  creation?: import("@yep-anywhere/shared").SessionCreationStatus;
-  creationProvenance?: import("@yep-anywhere/shared").SessionCreationProvenance;
-  labels?: string[];
-  inboxVisibility?: SessionInboxVisibility;
-  nonHumanUserTurn?: import("@yep-anywhere/shared").NonHumanUserTurn | null;
-  asyncQuestions?: SessionListSummary["asyncQuestions"];
-  sessionId: string;
-  /** Same-host creator (`inbox-hierarchy`); absent means none or unknown. */
-  createdBySessionId?: string;
-  projectId: string;
-  projectName: string;
-  sessionTitle?: string;
-  updatedAt: string;
-  customTitle?: string;
-  isStarred?: boolean;
-  pendingInputType?: PendingInputType;
-  activity?: AgentActivity;
-  /** What an active session's provider is doing; absent on older servers. */
-  providerPhase?: SessionProviderPhase;
-  /** Provider retry/stop state (e.g. rate limited); absent when none. */
-  providerRuntimeStatus?: InboxProviderRuntimeStatus;
-  hasUnread?: boolean;
 }
 
 export interface InboxResponse {
@@ -706,7 +588,7 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
     return result;
   }
 
-  return async function readInbox({
+  async function readInbox({
     filterProjectId,
     accessibleProjectIds,
     includeHidden,
@@ -740,7 +622,7 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
     // A shared retained read can select tiers later than this request began;
     // filing its rows by an earlier clock would contradict `nextTransitionAt`.
     const now = retained?.now ?? requestedAt;
-    const allSessions: EnrichedInboxSession[] = retained
+    const candidates: EnrichedInboxSession[] = retained
       ? retained.sessions
           .filter(
             (item) =>
@@ -753,6 +635,13 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
             ?.activeAfterMs,
           filterProjectId,
         );
+
+    const allSessions =
+      !retained && accessibleProjectIds
+        ? candidates.filter((item) =>
+            accessibleProjectIds.includes(item.session.projectId),
+          )
+        : candidates;
 
     const toItem = (item: EnrichedInboxSession) =>
       inboxItem(deps, item, retained !== undefined);
@@ -776,9 +665,20 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
       ancestors = lineage.ancestorIds.map((id) => byId.get(id)!);
     }
     const parents = ancestors.map(toItem);
-    if (lineage?.creators.size)
-      for (const row of [...Object.values(tiers).flat(), ...parents])
-        row.createdBySessionId = lineage.creators.get(row.sessionId);
+    if (relationships) {
+      const rows = [...Object.values(tiers).flat(), ...parents];
+      const ids = rows.map((row) => row.sessionId);
+      const peers = relationships.createdByPeerParents(ids);
+      // A creator id can otherwise point outside the scope even when its row was withheld.
+      const visible = accessibleProjectIds && new Set(ids);
+      for (const row of rows) {
+        const local = lineage?.creators.get(row.sessionId);
+        if (local && (!visible || visible.has(local)))
+          row.createdBySessionId = local;
+        const peer = peers.get(row.sessionId);
+        if (peer) row.createdByPeer = peer;
+      }
+    }
 
     const response: InboxResponse = {
       ...(retained?.nextTransitionAt !== undefined
@@ -799,5 +699,25 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
     };
 
     return response;
+  }
+  deps.signal?.addEventListener("abort", () => collectionGeneration.dispose(), {
+    once: true,
+  });
+  return {
+    read: readInbox,
+    get revision() {
+      return collectionGeneration.clientToken;
+    },
+    wait(cursor: number | undefined, waitMs: number, signal?: AbortSignal) {
+      return waitForInboxChange(
+        collectionGeneration,
+        deps.eventBus,
+        cursor,
+        waitMs,
+        deps.signal && signal
+          ? AbortSignal.any([deps.signal, signal])
+          : (deps.signal ?? signal),
+      );
+    },
   };
 }

@@ -86,6 +86,8 @@ export function createSessionRelationshipServices(
         "Provider child observation unavailable",
       ),
     () => sessionRelationships.index,
+    Date.now,
+    (id) => options.peerAccess?.creatorPeerMetadata(id),
   );
   const harnessRelationships = new NestedHarnessRelationshipService(
     discoverySqlite.getDatabase(),

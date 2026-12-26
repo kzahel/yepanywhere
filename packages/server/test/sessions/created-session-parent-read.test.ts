@@ -21,7 +21,10 @@ import type {
   NativeSessionCatalogAdapter,
   SessionCatalogRow,
 } from "../../src/sessions/catalog-types.js";
-import { readCreatedSessionParents } from "../../src/sessions/created-session-parent-read.js";
+import {
+  readCreatedByPeerParents,
+  readCreatedSessionParents,
+} from "../../src/sessions/created-session-parent-read.js";
 import { ProviderChildRelationshipService } from "../../src/sessions/ProviderChildRelationshipService.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { profileSessionRelationships } from "../../src/sessions/SessionRelationshipWriter.js";
@@ -90,6 +93,18 @@ it("batches unique local creators, excludes peer namespaces and ambiguity, and s
       sessionAttribution: "source-attested",
     },
   });
+  for (const serverId of ["first-server", "second-server"]) {
+    recordCreation(database, serverId, "ambiguous-peer", {
+      serverId,
+      sessionId: "parent-a",
+      launchId: "launch",
+      principal: { kind: "peer" },
+      authentication: {
+        credentialId: "cred",
+        sessionAttribution: "source-attested",
+      },
+    });
+  }
   // Two creators are ambiguous; neither is presented.
   recordCreation(database, "x1", "child-x", localCreator(database, "parent-a"));
   recordCreation(database, "x2", "child-x", localCreator(database, "parent-b"));
@@ -126,6 +141,7 @@ it("batches unique local creators, excludes peer namespaces and ambiguity, and s
     "child-2",
     "child-3",
     "child-peer",
+    "ambiguous-peer",
     "child-x",
     "child-untrusted",
     "child-remote",
@@ -148,6 +164,12 @@ it("batches unique local creators, excludes peer namespaces and ambiguity, and s
   expect(prepare).toHaveBeenCalledTimes(2);
   prepare.mockClear();
   readCreatedSessionParents(writer.index, writer.serverId, ids);
+  const peer = new Map([
+    ["child-peer", { serverId: "remote-server", sessionId: "parent-a" }],
+  ]);
+  expect(
+    readCreatedByPeerParents(writer.index, writer.serverId, [...ids, ...ids]),
+  ).toEqual(peer);
   expect(prepare).not.toHaveBeenCalled();
 
   // Restart: facts come from SQLite, with no receipt owner in this process.
@@ -161,6 +183,9 @@ it("batches unique local creators, excludes peer namespaces and ambiguity, and s
   expect(
     readCreatedSessionParents(reopened.index, reopened.serverId, ids),
   ).toEqual(expected);
+  expect(
+    readCreatedByPeerParents(reopened.index, reopened.serverId, ids),
+  ).toEqual(peer);
   reopened.dispose();
 });
 

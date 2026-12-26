@@ -326,6 +326,36 @@ export class PeerAccessManager {
       outgoing: this.outbound?.forPeer(serverId) ?? [],
     };
   }
+  /** Incoming grants identify the launcher but carry no return address. */
+  creatorPeerMetadata(serverId: string) {
+    try {
+      const state = this.store.read();
+      const host = state.connections?.find((p) => p.serverId === serverId);
+      const route = state.outgoing.find(
+        (p) =>
+          p.invitation.targetServerId === serverId &&
+          p.invitation.credentialId === state.selected[serverId],
+      )?.route;
+      let directUrl: string | undefined;
+      if (route?.kind === "direct") {
+        const url = new URL(route.url);
+        url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+        directUrl = url.origin;
+      }
+      return {
+        ...(host?.label ? { serverLabel: host.label } : {}),
+        ...(host?.identity?.hostname
+          ? { serverHostname: host.identity.hostname }
+          : {}),
+        ...(host?.identity?.icon ? { serverIcon: host.identity.icon } : {}),
+        ...(route?.kind === "relay" ? { relayUsername: route.username } : {}),
+        ...(directUrl ? { directUrl } : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   relationshipPeerMetadata(serverId: string):
     | {
         label?: string;

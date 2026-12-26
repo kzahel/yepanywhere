@@ -1,4 +1,4 @@
-import { isYaSessionId } from "@yep-anywhere/shared";
+import { isYaSessionId, type CreatedByPeerSummary } from "@yep-anywhere/shared";
 import type { Principal } from "../auth/principal.js";
 import {
   relationshipResourceKey,
@@ -20,6 +20,9 @@ export function readsCreatedSessionParents(principal: Principal): boolean {
 
 /** The profile relationship reader routes already receive. */
 export interface CreatedSessionParentSource {
+  createdByPeerParents?(
+    sessionIds: readonly string[],
+  ): ReadonlyMap<string, CreatedByPeerSummary>;
   createdSessionParents(
     sessionIds: readonly string[],
   ): ReadonlyMap<string, string>;
@@ -30,10 +33,14 @@ export function createdSessionParentField(
   source: CreatedSessionParentSource | undefined,
   principal: Principal,
   sessionId: string,
-): { createdBySessionId?: string } {
+): { createdBySessionId?: string; createdByPeer?: CreatedByPeerSummary } {
   if (!source || !readsCreatedSessionParents(principal)) return {};
   const creator = source.createdSessionParents([sessionId]).get(sessionId);
-  return creator ? { createdBySessionId: creator } : {};
+  const peer = source.createdByPeerParents?.([sessionId]).get(sessionId);
+  return {
+    ...(creator ? { createdBySessionId: creator } : {}),
+    ...(peer ? { createdByPeer: peer } : {}),
+  };
 }
 
 /** One batch read for a list page; returns the input when nothing applies. */
@@ -70,7 +77,49 @@ export function readCreatedSessionParents(
   serverId: string,
   sessionIds: readonly string[],
 ): Map<string, string> {
-  const result = new Map<string, string>();
+  return readCreators(
+    store,
+    serverId,
+    sessionIds,
+    "local-authenticated",
+    (source) => source.sessionId,
+  );
+}
+
+type PeerDisplay = Omit<CreatedByPeerSummary, "serverId" | "sessionId">;
+
+export function readCreatedByPeerParents(
+  store: SessionRelationshipStore,
+  serverId: string,
+  sessionIds: readonly string[],
+  describe?: (id: string) => PeerDisplay | undefined,
+): Map<string, CreatedByPeerSummary> {
+  const hosts = new Map<string, PeerDisplay | undefined>();
+  return readCreators(
+    store,
+    serverId,
+    sessionIds,
+    "peer-attested",
+    (source) => {
+      if (!hosts.has(source.serverId))
+        hosts.set(source.serverId, describe?.(source.serverId));
+      return {
+        ...hosts.get(source.serverId),
+        serverId: source.serverId,
+        sessionId: source.sessionId,
+      };
+    },
+  );
+}
+
+function readCreators<T>(
+  store: SessionRelationshipStore,
+  serverId: string,
+  sessionIds: readonly string[],
+  trust: "local-authenticated" | "peer-attested",
+  project: (source: Extract<RelationshipResource, { kind: "session" }>) => T,
+): Map<string, T> {
+  const result = new Map<string, T>();
   const ids = [...new Set(sessionIds.filter((id) => isYaSessionId(id)))];
   if (!ids.length) return result;
   const reader = store.batch();
@@ -89,32 +138,29 @@ export function readCreatedSessionParents(
     const pages = reader.pages(anchors, "incoming", "created_session", 2);
     const candidates = anchors.map(({ sessionId, resource }) => {
       const page = pages.get(relationshipResourceKey(resource));
-      const local = (page?.edges ?? []).filter(
-        (edge) =>
-          edge.source.kind === "session" &&
-          edge.source.serverId === serverId &&
-          edge.source.sessionId !== sessionId,
-      );
-      return { sessionId, local, complete: !page?.next };
+      const edges =
+        page && !page.next
+          ? page.edges.filter(
+              ({ source }) =>
+                source.kind === "session" &&
+                (trust === "peer-attested"
+                  ? source.serverId !== serverId
+                  : source.serverId === serverId &&
+                    source.sessionId !== sessionId),
+            )
+          : [];
+      return { sessionId, edges };
     });
     const evidence = reader.evidence(
-      candidates.flatMap(({ local }) => local.map((edge) => edge.id)),
+      candidates.flatMap(({ edges }) => edges.map((edge) => edge.id)),
     );
-    for (const { sessionId, local, complete } of candidates) {
-      const creators = new Set(
-        local
-          .filter((edge) =>
-            (evidence.get(edge.id) ?? []).some(
-              (entry) => entry.trust === "local-authenticated",
-            ),
-          )
-          .map((edge) =>
-            edge.source.kind === "session" ? edge.source.sessionId : "",
-          ),
+    for (const { sessionId, edges } of candidates) {
+      const trusted = edges.filter((edge) =>
+        evidence.get(edge.id)?.some((entry) => entry.trust === trust),
       );
-      const [creator] = creators;
-      if (complete && creators.size === 1 && creator)
-        result.set(sessionId, creator);
+      const source = trusted[0]?.source;
+      if (trusted.length === 1 && source?.kind === "session")
+        result.set(sessionId, project(source));
     }
   }
   return result;

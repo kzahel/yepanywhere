@@ -11,7 +11,8 @@
  * model of any particular install.
  */
 import type { UrlProjectId } from "@yep-anywhere/shared";
-import { createInboxRoutes, type InboxDeps } from "../src/routes/inbox.js";
+import { createInboxRoutes } from "../src/routes/inbox.js";
+import type { InboxDeps } from "../src/services/inbox-snapshot.js";
 import type { ISessionReader } from "../src/sessions/types.js";
 import type { Project, SessionSummary } from "../src/supervisor/types.js";
 import { EventBus } from "../src/watcher/EventBus.js";

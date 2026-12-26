@@ -17,6 +17,7 @@ import {
   type ProjectedRelationship,
 } from "./session-relationship-query.js";
 import {
+  readCreatedByPeerParents,
   readCreatedSessionCandidates,
   readCreatedSessionParents,
 } from "./created-session-parent-read.js";
@@ -161,6 +162,9 @@ export class ProviderChildRelationshipService {
     private readonly onError: (error: unknown) => void = () => {},
     private readonly sharedIndex?: () => SessionRelationshipStore,
     private readonly now: () => number = Date.now,
+    private readonly describePeer?: Parameters<
+      typeof readCreatedByPeerParents
+    >[3],
   ) {}
 
   private get index(): SessionRelationshipStore {
@@ -191,6 +195,23 @@ export class ProviderChildRelationshipService {
     if (this.retired || !sessionIds.length) return new Map();
     try {
       return readCreatedSessionParents(this.index, this.serverId, sessionIds);
+    } catch (error) {
+      this.onError(error);
+      return new Map();
+    }
+  }
+
+  createdByPeerParents(
+    sessionIds: readonly string[],
+  ): ReturnType<typeof readCreatedByPeerParents> {
+    if (this.retired || !sessionIds.length) return new Map();
+    try {
+      return readCreatedByPeerParents(
+        this.index,
+        this.serverId,
+        sessionIds,
+        this.describePeer,
+      );
     } catch (error) {
       this.onError(error);
       return new Map();

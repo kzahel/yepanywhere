@@ -287,6 +287,12 @@ that creator nor a listed parent keeps a tier from an earlier response. Earlier
 parents then remain only as ancestors of tier rows it left out, up to 200, and
 counts remain only for rows and parents still held.
 
+An additional optional `createdByPeer` on tier and parent rows identifies a
+[peer launcher](session-relationships.md#peer-launchers). This field never
+adds ancestors or changes counts, ordering or tier selection. Limited users
+receive no creator fields. The [v0 Inbox](http-api-v0.md#inbox-snapshots-and-following)
+uses the same rows under its own directional operation and project grants.
+
 ### Session labels in the client
 
 Card rows on single-host and merged Multi-Host Inbox show labels as subdued

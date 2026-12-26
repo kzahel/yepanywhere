@@ -779,7 +779,7 @@ it("advertises resume and enforces management and peer session grants", async ()
     await f.app.request(`${server}/capabilities`)
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-25.5",
+    revision: "2026-12-26.1",
     operations: expect.arrayContaining(["resumeSession"]),
   });
   const schema = await (

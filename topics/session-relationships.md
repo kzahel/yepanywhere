@@ -598,6 +598,25 @@ remaps like the parent and fork references do. API-created sessions nested by
 this field remain independent YA sessions. They do not become read-only
 provider children.
 
+### Peer launchers
+
+Operator Inbox, session detail and its metadata read may carry
+`createdByPeer` for one unambiguous incoming `created_session` from another
+server with active `peer-attested` evidence. Public shares and limited users
+receive none. The [v0 Inbox](http-api-v0.md#inbox-snapshots-and-following)
+also includes this summary on authorized rows. Its `serverId` and
+`sessionId` form a pair, even if the same session id exists locally.
+Local aliases and grouping never interpret the peer id. The local
+`createdBySessionId` trust and namespace rules remain unchanged.
+
+Remembered host details can supply `serverLabel`, `serverIcon` and
+`serverHostname`. Only a selected outgoing route supplies `directUrl`
+(the HTTP or HTTPS origin matching the direct peer WebSocket) or
+`relayUsername` (the peer relay registration, which may differ from the
+browser login). Incoming credentials alone imply no reverse route. No
+network lookup is needed. These hints and the reserved optional `titleHint`
+are for display only and grant no authority. Older servers omit the field.
+
 ### Sidebar nesting for created sessions
 
 Sidebar nesting for API-created (`created_session`) children is an opt-in

@@ -269,6 +269,7 @@ interface SessionDetailRead {
   relationshipFields: {
     providerChildren?: ProviderChildSessionSummary[];
     createdBySessionId?: string;
+    createdByPeer?: import("@yep-anywhere/shared").CreatedByPeerSummary;
   };
   projectionContext: (provider: ProviderName) => SessionDetailProjectionContext;
 }
@@ -300,7 +301,7 @@ function savedCreationResponse(
   c: SessionDetailContext,
   deps: SessionDetailRouteDeps,
   projects: ResolvedSessionProjects,
-  trimmedView: SessionDetailQuery["trimmedView"],
+  { trimmedView, publicShare }: SessionDetailQuery,
   missingNativeTranscript = false,
 ): Response | undefined {
   if (projects.identityLookup.kind !== "stored") return undefined;
@@ -314,6 +315,16 @@ function savedCreationResponse(
   if (!saved) return undefined;
   return c.json({
     ...saved,
+    session: {
+      ...saved.session,
+      ...(publicShare
+        ? {}
+        : createdSessionParentField(
+            deps.providerChildRelationships,
+            principalFor(c),
+            saved.session.id,
+          )),
+    },
     messages: [],
     transcriptSnapshotUpdatedAt: "",
     ...(trimmedView ? { view: trimmedView } : {}),
@@ -584,13 +595,7 @@ async function missingSessionResponse(
   resolvedIdentity: SessionIdentity | undefined,
 ): Promise<Response> {
   const { c, deps, routing, query, sessionId, projects } = read;
-  const saved = savedCreationResponse(
-    c,
-    deps,
-    projects,
-    query.trimmedView,
-    true,
-  );
+  const saved = savedCreationResponse(c, deps, projects, query, true);
   if (saved) return saved;
   const canonicalProjectId = resolvedIdentity
     ? null
@@ -899,7 +904,7 @@ export function registerSessionDetailRoute(
     }
     const { identityLookup, workingProject } = projects;
     if (identityLookup.kind === "stored" && !identityLookup.identity.native) {
-      const saved = savedCreationResponse(c, deps, projects, query.trimmedView);
+      const saved = savedCreationResponse(c, deps, projects, query);
       if (saved) return saved;
     }
     const projectResolved = performance.now();

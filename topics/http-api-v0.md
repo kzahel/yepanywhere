@@ -21,6 +21,45 @@ turn ended while a subagent still runs
 `providerUsage` and account quota windows in `selection`. The API remains
 alpha and deliberately unstable.
 
+## Inbox snapshots and following
+
+Revision `2026-12-26.1` adds `GET /v0/servers/{serverId}/inbox` and
+`GET /v0/servers/{serverId}/inbox/follow`. Operators and peers granted the
+corresponding operation (`inbox` or `followInbox`) may read them. Local
+limited users receive 403. Check the target's access and capabilities before
+calling. Each operation can return the whole authorized snapshot.
+
+The snapshot uses the default visible [Inbox tiers](inbox.md#server-tiering),
+including optional [creator fields and maps](inbox.md#creation-lineage).
+A peer's target project grants apply before tier caps, to ancestor selection
+and to the children counted. Restricted peers get a local creator id only
+when the creator is among the returned rows or parents. No catalog-wide
+diagnostics accompany these rows.
+
+`observedAt` is an ISO timestamp. `host.id` identifies the target. Hostname,
+OS, architecture, icon and label are optional display facts. A configured
+Remote Access username may appear as `host.relayUsername`. Health reports the
+one-minute load, logical CPU count, available GiB (Linux MemAvailable when
+readable, otherwise free memory), and live nonterminated sessions in scope
+including idle owners. Health does not trigger events.
+
+`revision` is a positive, process-local host counter. It advances on session
+collection changes including live provider phases. It may advance without a
+visible row change, including for activity outside the requested scope.
+A snapshot records its revision before reading so an overlapping change can
+wake the next follow. The counter can reset on restart.
+
+Pass the previous revision as decimal `cursor`. An older cursor returns
+immediately. An absent, equal or future cursor waits for a change.
+`waitMs` defaults to 6000 and clamps to 1000–7000 to leave time for the
+controller and peer transport. Both parameters accept nonnegative safe
+integers. Invalid queries return 400. A change returns
+`{revision, changed: true, inbox}` with a replacement snapshot at that revision.
+A timeout returns only `{revision, changed: false}`. Cancellation releases
+the wait. Fetch a fresh snapshot on reconnect, revision rollback or to
+refresh time-only changes such as aging out of a tier. The existing peer
+response size limit applies.
+
 ## Implemented local read contract
 
 The ordinary app mounts `/v0`, `/v0/schema`, `/v0/me`, `/v0/servers`, and the
@@ -254,6 +293,8 @@ requests. Examples below are proposed routes, not installed endpoints:
 | `GET /v0/servers/{serverId}/capabilities` | Implemented API/provider capabilities |
 | `GET /v0/servers/{serverId}/projects` | Authorized registered/discovered projects |
 | `GET /v0/servers/{serverId}/providers` | Available providers/models and relevant options |
+| `GET /v0/servers/{serverId}/inbox` | Project-scoped Inbox snapshot and host health |
+| `GET /v0/servers/{serverId}/inbox/follow` | Wait for a revision change and return a replacement snapshot |
 | `GET /v0/servers/{serverId}/sessions` | Bounded, filtered session catalog |
 | `POST /v0/servers/{serverId}/sessions` | Create a native YA session in a selected workspace |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}` | Session facts and state |

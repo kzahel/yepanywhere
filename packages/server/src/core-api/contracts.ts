@@ -1,3 +1,4 @@
+import { inboxSchema, inboxFollowSchema, inboxFollowQuery } from "./inbox.js";
 import { switchRouterAccountBody } from "./router-account-switch-contracts.js";
 import {
   controlRequest,
@@ -47,7 +48,7 @@ import {
   updateSessionMetadataBody,
 } from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-25.5";
+export const API_REVISION = "2026-12-26.1";
 const paginationQuery = z.object({
   cursor: z
     .string()
@@ -467,6 +468,12 @@ export const operations = [
     path: "/servers/:serverId/provider-usage",
     response: providerUsageSchema,
   },
+  { id: "inbox", path: "/servers/:serverId/inbox", response: inboxSchema },
+  {
+    id: "followInbox",
+    path: "/servers/:serverId/inbox/follow",
+    response: inboxFollowSchema,
+  },
   {
     id: "sessions",
     path: "/servers/:serverId/sessions",
@@ -821,6 +828,18 @@ export const operationDocumentation: Record<
       "Read canonical YA session detail. A reserved id on a dispatching or queued v0 creation receipt returns 200 with state=launching. Local operators and the originating peer with session access to the project can read this response. It omits settings, routing and backingStore. For an established session, settings.source distinguishes live last-applied controls, saved launch settings and unavailable evidence. The live model may still be an alias. Routing labels are saved observations. Older peers may omit these fields. Missing, inaccessible or ambiguous sessions return 404 in a complete catalog, or 503 catalog_not_ready if absence is uncertain. Hidden list preferences do not revoke direct access.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}",
   },
+  inbox: {
+    summary: "Read this host's Inbox",
+    description:
+      "Five prioritized session tiers, creator hints and host health. Each tier holds up to 20 rows after project grants. Use revision as the cursor for followInbox.",
+    example: "/v0/servers/{serverId}/inbox",
+  },
+  followInbox: {
+    summary: "Wait for an Inbox change",
+    description:
+      "An older cursor returns a full snapshot immediately. Otherwise wait for a host revision change (1000–7000 ms, default 6000). Timeout returns changed=false without an inbox. Refresh with inbox after a server restart or for clock-only changes.",
+    example: "/v0/servers/{serverId}/inbox/follow?cursor=1&waitMs=6000",
+  },
   followSession: {
     summary: "Follow one session state over bounded HTTP",
     description:
@@ -862,11 +881,11 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     `Revision: ${API_REVISION}. Unstable: routes, fields and behavior may change.`,
     "",
-    "Use read-only launch credentials for inspection. Creating sessions, queuing input, answering permissions and controlling sessions require management (off by default). Launch credentials also need explicit management rights. For peers check servers, access and capabilities.peerRouting.",
+    "Use read-only launch credentials for inspection. Commands require management (off by default). Agents also need a launch grant. For peers check servers, access and capabilities.peerRouting.",
     "",
     "## Connect and discover",
     "",
-    "Use the supplied connection and authentication. The ordinary TCP API follows the host's operator authentication and custom-header policy. A desktop session uses its own cookie bootstrap. An auth-disabled host without a desktop auth floor may admit credentialless operator requests. The dedicated agent adapter always requires its launch bearer, including for help and schema. Use AGENT_YA_V0_SOCKET for Unix HTTP or the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential.",
+    "TCP uses host authentication and header policy. Desktop uses cookies. Agent requests (even help/schema) require the launch bearer. Use AGENT_YA_V0_SOCKET for Unix HTTP or the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential.",
     "",
     "GET /v0 gives serverId, GET /v0/me identifies you and GET /v0/schema defines requests and responses. Use returned ids, URL-encoding path ids and query values. Sessions, projects and paths are server-local.",
     "",
@@ -1058,16 +1077,19 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                       schema: z.toJSONSchema(schema),
                     }))
                   : []),
-                ...(operation.id === "followSession"
-                  ? Object.entries(sessionFollowQuery.shape).map(
-                      ([name, schema]) => ({
-                        name,
-                        in: "query",
-                        required: false,
-                        description: schema.description,
-                        schema: z.toJSONSchema(schema),
-                      }),
-                    )
+                ...(operation.id === "followSession" ||
+                operation.id === "followInbox"
+                  ? Object.entries(
+                      operation.id === "followInbox"
+                        ? inboxFollowQuery.shape
+                        : sessionFollowQuery.shape,
+                    ).map(([name, schema]) => ({
+                      name,
+                      in: "query",
+                      required: false,
+                      description: schema.description,
+                      schema: z.toJSONSchema(schema),
+                    }))
                   : []),
                 ...(["help", "schema", "targetHelp", "targetSchema"].includes(
                   operation.id,

@@ -689,6 +689,18 @@ export interface DurableSyntheticDoneMessage extends AppMessageExtensions {
   yaSyntheticSource: "done";
 }
 
+/** Peer-attested launcher. Display hints confer no access or local lineage. */
+export interface CreatedByPeerSummary {
+  serverId: string;
+  sessionId: string;
+  serverLabel?: string;
+  serverIcon?: string;
+  serverHostname?: string;
+  relayUsername?: string;
+  directUrl?: string;
+  titleHint?: string;
+}
+
 /** Session summary for list views, without full message content. */
 export interface AppSessionSummary
   extends SessionSandboxSummary,
@@ -763,6 +775,7 @@ export interface AppSessionSummary
    * shares, and from older servers. Absence is not proof of no creator.
    */
   createdBySessionId?: string;
+  createdByPeer?: CreatedByPeerSummary;
   /** Client-declared creation provenance; absent for older or external sessions. */
   creationProvenance?: SessionCreationProvenance;
   labels?: string[];
@@ -1339,6 +1352,22 @@ export function isAppSession(value: unknown): value is AppSession {
     return false;
   }
 
+  const peer = value.createdByPeer;
+  if (
+    peer !== undefined &&
+    (!isUnknownRecord(peer) ||
+      typeof peer.serverId !== "string" ||
+      typeof peer.sessionId !== "string" ||
+      ![
+        "serverLabel",
+        "serverIcon",
+        "serverHostname",
+        "relayUsername",
+        "directUrl",
+        "titleHint",
+      ].every((key) => isOptionalString(peer, key)))
+  )
+    return false;
   for (const key of [
     "projectName",
     "model",

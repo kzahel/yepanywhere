@@ -1,3 +1,4 @@
+import { readApiInbox } from "./inbox.js";
 import { SessionMetadataRequests } from "./session-metadata-requests.js";
 import { backingStoreSchema, type ApiBackingStore } from "./backing-store.js";
 import {
@@ -373,6 +374,14 @@ export class CoreApi {
         );
     if (isScheduleOperation(operation))
       return this.handleSchedule(operation, caller, input);
+    if (operation === "inbox" || operation === "followInbox")
+      return readApiInbox(
+        operation === "followInbox",
+        this.serverId,
+        this.sources,
+        caller,
+        input,
+      );
     const query = parseCommonQuery(operation, input.query);
     const selected = input.query?.operation as Operation | undefined;
     switch (operation) {

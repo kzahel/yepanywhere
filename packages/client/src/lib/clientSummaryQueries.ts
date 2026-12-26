@@ -251,6 +251,7 @@ function sessionRecordToInboxItem(
     sessionTitle: record.title ?? null,
     creationProvenance: record.creationProvenance,
     createdBySessionId: record.createdBySessionId,
+    createdByPeer: record.createdByPeer,
     ...presentSessionLabelFields(record),
     updatedAt: record.updatedAt,
     customTitle: record.customTitle ?? undefined,

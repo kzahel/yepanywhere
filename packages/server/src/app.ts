@@ -124,6 +124,7 @@ import { createCollectionCatalogAdapters } from "./sessions/catalog-adapters/col
 import { metadataForNativeCatalogRow } from "./sessions/catalog-identity.js";
 import { providerCatalogFamily } from "./sessions/provider-catalog-family.js";
 import { health } from "./routes/health.js";
+import { createInboxSnapshotReader } from "./services/inbox-snapshot.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import {
   createGlobalProjectQueueRoutes,
@@ -1072,25 +1073,23 @@ export function createApp(options: AppOptions): AppResult {
     effectiveDataDir,
     sessionProviderResolutionDeps,
   });
-  app.route(
-    "/api/inbox",
-    createInboxRoutes({
-      ...retainedQueryDeps,
-      retainedCollections,
-      scanner,
-      readerFactory,
-      sessionIndexService: options.sessionIndexService,
-      projectQueueService: options.projectQueueService,
-      codexScanner,
-      codexSessionsDir,
-      codexReaderFactory,
-      grokSessionsDir,
-      grokReaderFactory,
-      piSessionsDir,
-      piReaderFactory,
-      eventBus: options.eventBus,
-    }),
-  );
+  const inbox = createInboxSnapshotReader({
+    ...retainedQueryDeps,
+    retainedCollections,
+    scanner,
+    readerFactory,
+    sessionIndexService: options.sessionIndexService,
+    projectQueueService: options.projectQueueService,
+    codexScanner,
+    codexSessionsDir,
+    codexReaderFactory,
+    grokSessionsDir,
+    grokReaderFactory,
+    piSessionsDir,
+    piReaderFactory,
+    eventBus: options.eventBus,
+  });
+  app.route("/api/inbox", createInboxRoutes(inbox));
   const conversationFiles = new ConversationFiles({
     dataDir: effectiveDataDir,
     reader: createConversationRowReader({
@@ -1133,6 +1132,7 @@ export function createApp(options: AppOptions): AppResult {
     effectiveDataDir,
     sessionReadLifetime,
     extraSources: {
+      inbox,
       launchDefaults: apiLaunchDefaults({
         metadata: options.sessionMetadataService,
         settings: options.serverSettingsService,

@@ -34,12 +34,14 @@ export function sessionRelationMetadataFields(source: {
   parentSessionKind?: "btw-aside" | null;
   forkedFromSessionId?: string | null;
   createdBySessionId?: string;
+  createdByPeer?: SessionCollectionRecord["createdByPeer"];
 }) {
   return {
     parentSessionId: source.parentSessionId,
     parentSessionKind: source.parentSessionKind,
     forkedFromSessionId: source.forkedFromSessionId,
     createdBySessionId: source.createdBySessionId,
+    createdByPeer: source.createdByPeer,
   };
 }
 
@@ -193,6 +195,7 @@ export function withMetadataFields(
     parentSessionKind?: "btw-aside" | null;
     forkedFromSessionId?: string | null;
     createdBySessionId?: string;
+    createdByPeer?: SessionCollectionRecord["createdByPeer"];
     creationProvenance?: GlobalSessionItem["creationProvenance"];
     clearloop?: SessionClearloopBadge | null;
     executor?: string;
@@ -297,6 +300,7 @@ export function withMetadataFields(
         : {}),
     // A durable creator never changes, and omission (an unauthorized or older
     // server projection) is unknown rather than a clear.
+    ...(fields.createdByPeer ? { createdByPeer: fields.createdByPeer } : {}),
     ...(fields.createdBySessionId
       ? { createdBySessionId: fields.createdBySessionId }
       : {}),

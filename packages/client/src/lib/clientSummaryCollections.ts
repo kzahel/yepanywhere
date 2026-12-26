@@ -78,6 +78,7 @@ export interface SessionCollectionRecord {
   forkedFromSessionId?: string;
   /** Immutable creator relationship; a row omitting it never clears it. */
   createdBySessionId?: string;
+  createdByPeer?: InboxItem["createdByPeer"];
   creationProvenance?: GlobalSessionItem["creationProvenance"];
   /**
    * Normalized session labels. `[]` is an observed clear and absent means

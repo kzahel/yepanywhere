@@ -15,6 +15,8 @@ type AuthoritySources = Pick<
 
 /** Refused to a limited user, including the reads among them. */
 const operatorOperations: readonly Operation[] = [
+  "inbox",
+  "followInbox",
   "receipt",
   "selection",
   "providerUsage",

@@ -1,3 +1,4 @@
+import type { RemoteAccessService } from "../remote-access/RemoteAccessService.js";
 import type { ConversationSubscriptions } from "../conversation/conversation-subscriptions.js";
 import type { SessionMetadataService } from "../metadata/index.js";
 import { localPeerHost } from "../peer-api/connection-contracts.js";
@@ -39,6 +40,7 @@ interface LocalAgentApiOptions {
   sessionQueuePersistenceService?: SessionQueuePersistenceService;
   serverSettingsService?: ServerSettingsService;
   peerAccess?: PeerAccessManager;
+  remoteAccessService?: RemoteAccessService;
   dataDir?: string;
   maxUploadSizeBytes?: number;
   provider?: AgentProvider | null;
@@ -115,6 +117,22 @@ export function createLocalAgentApi(
         publicServerId,
         options.serverSettingsService?.getSetting("hostIdentity")?.icon,
       ),
+    relayUsername: () =>
+      options.remoteAccessService?.isConfigured()
+        ? (options.remoteAccessService.getUsername() ?? undefined)
+        : undefined,
+    activeSessions: (projects) =>
+      supervisor
+        .getAllProcesses()
+        .filter(
+          (process) =>
+            !process.isTerminated &&
+            (!projects ||
+              projects.includes(
+                options.sessionMetadataService?.getMetadata(process.sessionId)
+                  ?.workingProjectId ?? process.projectId,
+              )),
+        ).length,
     commands: apiCommands,
     ...extraSources,
     ...productionApiSources({
