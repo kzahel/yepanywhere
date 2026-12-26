@@ -146,6 +146,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
   const sockPath = path.join(tmpDir, "v0.sock");
   let receiptPolls = 0;
   let followPolls = 0;
+  let detailPolls = 0;
   let capturedCreate = null;
 
   const server = createMockServer(({ req, res, url, body }) => {
@@ -206,6 +207,15 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
       );
       return;
     }
+    if (url.pathname === "/v0/servers/self/sessions/sess-42") {
+      detailPolls++;
+      res.end(
+        JSON.stringify({
+          state: detailPolls === 1 ? "in-turn" : "not-running",
+        }),
+      );
+      return;
+    }
     if (
       req.method === "GET" &&
       url.pathname === "/v0/servers/self/sessions/sess-42/conversation/follow"
@@ -245,7 +255,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
           conversation: {
             sessionId: "sess-42",
             revision: "b".repeat(64),
-            activity: "idle",
+            activity: "unknown",
             messages: [
               {
                 id: "m-2",
@@ -317,6 +327,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
     assert.equal(accepted.sessionId, "sess-42");
     assert.equal(terminal.outcome, "completed");
     assert.equal(terminal.text, "Done implementing.");
+    assert.equal(detailPolls, 2);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(tmpDir, { recursive: true, force: true });

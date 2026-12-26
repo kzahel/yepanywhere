@@ -631,9 +631,25 @@ async function followSessionTurn(
     const agentSettled =
       latestAgent &&
       (latestAgent.state === "complete" || latestAgent.state === "interrupted");
+    // An immediate reap can beat the next follow read. A saved conversation
+    // alone cannot distinguish a stopped worker from an unavailable live one.
+    let stopped = false;
+    if (
+      conv.activity === "unknown" &&
+      !hasPending &&
+      agentChanged &&
+      latestAgent.state === "complete" &&
+      conv.messages.at(-1) === latestAgent
+    ) {
+      const detail = await requestJson(conn, {
+        pathname: `${serverBase(serverId)}/sessions/${encode(sessionId)}`,
+        timeoutMs: Math.max(100, Math.min(4000, deadline - Date.now())),
+      });
+      stopped = detail.status === 200 && detail.data?.state === "not-running";
+    }
     if (
       sawActivityChange &&
-      conv.activity === "idle" &&
+      (conv.activity === "idle" || stopped) &&
       (agentSettled || revChanged)
     ) {
       const text = latestAgent ? extractMessageText(latestAgent) : "";
