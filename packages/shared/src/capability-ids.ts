@@ -18,6 +18,12 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  fleetInbox: {
+    id: 180,
+    direction: "server",
+    name: "fleet-inbox",
+    introducedIn: "0.15.2",
+  },
   artifactGrantCheck: {
     id: 179,
     direction: "server",

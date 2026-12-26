@@ -83,6 +83,7 @@ export interface InboxItem {
   updatedAt: string;
   customTitle?: string;
   isStarred?: boolean;
+  pendingRequestId?: string;
   pendingInputType?: PendingInputType;
   activity?: AgentActivity;
   /** What an active session's provider is doing; absent on older servers. */

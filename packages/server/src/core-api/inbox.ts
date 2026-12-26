@@ -33,6 +33,7 @@ const row = z.looseObject({
   updatedAt: z.string(),
   sessionTitle: z.string().optional(),
   customTitle: z.string().optional(),
+  pendingRequestId: z.string().optional(),
   pendingInputType: z.enum(["tool-approval", "user-question"]).optional(),
   activity: z
     .enum(["in-turn", "idle", "waiting-input", "terminated"])
@@ -133,27 +134,42 @@ export async function readApiInbox(
     );
     if (!result.changed) return result;
   }
+  const accessibleProjectIds =
+    caller.kind === "peer" && !caller.allProjects ? caller.projects : undefined;
+  const { inbox } = await readHostInbox(serverId, sources, reader, {
+    accessibleProjectIds,
+  });
+  input.signal?.throwIfAborted();
+  if (caller.kind === "peer") caller.assertActive();
+  return follow ? { revision: inbox.revision, changed: true, inbox } : inbox;
+}
+
+export async function readHostInbox(
+  serverId: string,
+  sources: CoreApiSources,
+  reader: InboxReader,
+  {
+    accessibleProjectIds,
+    additionalParentIds,
+  }: {
+    accessibleProjectIds?: readonly string[];
+    additionalParentIds?: readonly string[];
+  },
+) {
   // Stamp before acquisition so a concurrent change wakes the next follow.
   const revision = reader.revision;
   const observedAt = new Date().toISOString();
-  const accessibleProjectIds =
-    caller.kind === "peer" && !caller.allProjects ? caller.projects : undefined;
   const [snapshot, memAvailGiB] = await Promise.all([
     reader.read({
       accessibleProjectIds,
+      additionalParentIds,
       includeHidden: false,
       includeCreators: true,
       useRetained: true,
     }),
     availableMemory(),
   ]);
-  input.signal?.throwIfAborted();
-  if (caller.kind === "peer") caller.assertActive();
-  const {
-    catalog: _catalog,
-    nextTransitionAt: _transition,
-    ...tiers
-  } = snapshot;
+  const { catalog: _catalog, nextTransitionAt, ...tiers } = snapshot;
   const host = inboxSchema.shape.host.parse({
     ...sources.serverMetadata?.(),
     id: serverId,
@@ -166,5 +182,5 @@ export async function readApiInbox(
     },
   });
   const inbox = { revision, observedAt, host, ...tiers };
-  return follow ? { revision, changed: true, inbox } : inbox;
+  return { inbox, nextTransitionAt };
 }

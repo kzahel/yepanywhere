@@ -41,7 +41,7 @@ export function mountPeerRoutes(
   app: Hono<{ Bindings: HttpBindings }>,
   options: PeerMountOptions,
   { publicServerId, supervisor, agentServerTokens }: PeerMountDeps,
-): void {
+) {
   if (options.peerAccess) {
     if (options.peerAccess.serverId !== publicServerId)
       throw new Error("Peer runtime profile identity mismatch");
@@ -89,5 +89,7 @@ export function mountPeerRoutes(
       ),
     );
     options.peerAccess.startRoutes();
+    return ownerBinding;
   }
+  return undefined;
 }

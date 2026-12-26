@@ -279,7 +279,10 @@ with burst 32; the peer-specific identity budget is 120/minute with burst 32,
 independent of the browser's 30/minute budget. Warm requests do not consume
 hello budget. Unknown identities retain bounded decoy/limiting machinery. No
 handshake may select an operator credential.
-Idle profiles create no peer channels or recurring discovery work. An explicitly
+An enabled outgoing Inbox grant gives the [Fleet Inbox](inbox.md#fleet-inbox)
+one shared observer even with no browser connected. It uses the same bounded
+channels and one-hop grants. Profiles without such demand create no peer
+channels for discovery. An explicitly
 configured peer relay route has one existing RelayClientService waiting-route
 owner and its bounded retry/heartbeat lifecycle, rather than per-session loops.
 Only its registration phase interprets relay registration responses. Once

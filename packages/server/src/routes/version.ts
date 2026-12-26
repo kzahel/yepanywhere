@@ -813,6 +813,7 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
   if (options?.agentSessionViewAvailable)
     capabilities.push(SERVER_CAPABILITIES.agentSessionView.name);
   if (options?.peerConnectionsAvailable) {
+    capabilities.push(SERVER_CAPABILITIES.fleetInbox.name);
     capabilities.push(SERVER_CAPABILITIES.peerConnections.name);
     capabilities.push(SERVER_CAPABILITIES.peerAuthenticationRefresh.name);
   }

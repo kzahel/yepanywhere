@@ -56,7 +56,10 @@ import {
   type CollectionPageQuery,
   type CollectionStoredRow,
 } from "./session-collection-sql.js";
-import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
+import {
+  sessionOwnershipFromProcess,
+  sessionActivityEventFromProcess,
+} from "../sessions/session-runtime-overlay.js";
 import { overlayProviderChildStatuses } from "../sessions/provider-child-status.js";
 import type { ApiSession } from "../core-api/contracts.js";
 import type {
@@ -644,15 +647,15 @@ export class RetainedSessionQuery {
       })[0];
     if (!source && isYaSessionId(id))
       parent = metadata?.identities.resolveYa(id)?.native ?? undefined;
-    if (item)
+    if (item) {
+      const process = this.deps.supervisor?.getProcessForSession(id);
+      // A new session can need approval before native history is indexed.
       item = {
         ...item,
-        inboxModelConfig: inboxModelConfig(
-          item.provider,
-          this.deps.supervisor?.getProcessForSession(id),
-          stored,
-        ),
+        ...(!row && process ? sessionActivityEventFromProcess(process) : {}),
+        inboxModelConfig: inboxModelConfig(item.provider, process, stored),
       };
+    }
     const old = this.sql.get(id);
     return {
       api,
@@ -1065,6 +1068,7 @@ export class RetainedSessionQuery {
   }
   /** Tiers are selected at the returned `now`, never before the caller's own. */
   inbox(options: {
+    additionalParentIds?: readonly string[];
     projectId?: string;
     accessibleProjectIds?: readonly string[];
     queueIds: readonly string[];
@@ -1077,6 +1081,7 @@ export class RetainedSessionQuery {
     // visibility choices can meet in one run.
     const request = JSON.stringify([
       "inbox",
+      options.additionalParentIds,
       options.projectId,
       options.accessibleProjectIds,
       options.queueIds,
@@ -1145,13 +1150,15 @@ export class RetainedSessionQuery {
               },
             )
           : undefined;
-      const parents = lineage
-        ? this.sql.select({
-            ...query,
-            sessionIds: lineage.ancestorIds,
-            limit: lineage.ancestorIds.length,
-          })
-        : [];
+      const parentIds = [
+        ...(lineage?.ancestorIds ?? []),
+        ...(options.additionalParentIds ?? []),
+      ];
+      const parents = this.sql.select({
+        ...query,
+        sessionIds: parentIds,
+        limit: parentIds.length,
+      });
       return {
         sessions: this.hydrateRows(rows, undefined, true),
         parents: this.hydrateRows(parents, undefined, true),

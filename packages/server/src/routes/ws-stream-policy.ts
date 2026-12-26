@@ -28,10 +28,13 @@ function collectionPath(path: string): boolean {
   );
 }
 
-function routerDashboardStreamPath(path: string): boolean {
+function eventStreamPath(path: string): boolean {
   const pathname = getPath(new Request(new URL(path, "http://relay.invalid")));
-  return /^\/api\/agent-auth-router\/connections\/[^/]+\/dashboard\/stream$/.test(
-    pathname,
+  return (
+    pathname === "/api/fleet/events" ||
+    /^\/api\/agent-auth-router\/connections\/[^/]+\/dashboard\/stream$/.test(
+      pathname,
+    )
   );
 }
 
@@ -52,7 +55,7 @@ export async function dispatchRelay(
   canStream: boolean,
 ): Promise<Response> {
   const env = internalWsRequestEnv(connection, srpTransport);
-  if (!collectionPath(request.path) && !routerDashboardStreamPath(request.path))
+  if (!collectionPath(request.path) && !eventStreamPath(request.path))
     return app.fetch(fetchRequest, env);
   const refused = () =>
     Response.json(
@@ -116,10 +119,10 @@ export function relayStreamBody(
   const collection =
     collectionPath(request.path) &&
     contentType.startsWith("application/x-ndjson");
-  const routerDashboard =
-    routerDashboardStreamPath(request.path) &&
+  const eventStream =
+    eventStreamPath(request.path) &&
     contentType.startsWith("text/event-stream");
-  return binaryResponse || bootstrap || collection || routerDashboard
+  return binaryResponse || bootstrap || collection || eventStream
     ? response.body
     : null;
 }

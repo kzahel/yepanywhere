@@ -177,6 +177,7 @@ export function createLocalAgentApi(
     apiCommands,
     scheduleRuntime,
     localCore,
+    coreSources,
     agentApiController,
   };
 }

@@ -246,6 +246,9 @@ function inboxItem(
     creation: item.creation,
     isStarred: item.isStarred,
     pendingInputType: item.pendingInputType,
+    pendingRequestId: process?.hasMultiplePendingApprovals
+      ? undefined
+      : process?.getPendingInputRequest()?.id,
     activity: item.activity,
     providerPhase:
       item.activity === "in-turn"
@@ -348,6 +351,7 @@ function selectInboxTiers(
 }
 
 interface InboxQuery {
+  additionalParentIds?: readonly string[];
   filterProjectId?: string;
   accessibleProjectIds?: readonly string[];
   includeHidden: boolean;
@@ -533,10 +537,20 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
           (summary.isArchived ?? isSessionAutoArchived(summary, cutoff))
         )
           continue;
+        const process = deps.supervisor?.getProcessForSession(summary.id);
+        const { pendingInputType, activity } = sessionRowRuntimeOverlay(
+          process,
+          {
+            sessionId: summary.id,
+            providerUpdatedAt: summary.updatedAt,
+          },
+        );
         visible.push({
+          pendingInputType,
+          activity,
           modelConfig: inboxModelConfig(
             summary.provider,
-            undefined,
+            process,
             deps.sessionMetadataService.getMetadata(summary.id),
           ),
           session: summary,
@@ -589,6 +603,7 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
   }
 
   async function readInbox({
+    additionalParentIds,
     filterProjectId,
     accessibleProjectIds,
     includeHidden,
@@ -610,6 +625,7 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
     const retained =
       useRetained && deps.retainedCollections
         ? await readRetained(recordPhases, {
+            additionalParentIds,
             projectId: filterProjectId,
             accessibleProjectIds,
             queueIds: [...activeProjectQueueSessionIds],
@@ -662,17 +678,26 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
         Object.values(tiers).flatMap((rows) => rows.map((r) => r.sessionId)),
         walkedLineageReads(relationships, byId),
       );
-      ancestors = lineage.ancestorIds.map((id) => byId.get(id)!);
+      const ancestorIds = new Set([
+        ...lineage.ancestorIds,
+        ...(additionalParentIds ?? []),
+      ]);
+      ancestors = [...ancestorIds].flatMap((id) => byId.get(id) ?? []);
     }
     const parents = ancestors.map(toItem);
     if (relationships) {
       const rows = [...Object.values(tiers).flat(), ...parents];
       const ids = rows.map((row) => row.sessionId);
       const peers = relationships.createdByPeerParents(ids);
+      const additional = additionalParentIds?.length
+        ? relationships.createdSessionParents(additionalParentIds)
+        : undefined;
       // A creator id can otherwise point outside the scope even when its row was withheld.
       const visible = accessibleProjectIds && new Set(ids);
       for (const row of rows) {
-        const local = lineage?.creators.get(row.sessionId);
+        const local =
+          lineage?.creators.get(row.sessionId) ??
+          additional?.get(row.sessionId);
         if (local && (!visible || visible.has(local)))
           row.createdBySessionId = local;
         const peer = peers.get(row.sessionId);

@@ -112,12 +112,30 @@ export function readCreatedByPeerParents(
   );
 }
 
+/** Outbound receipts authenticate the local launcher, even for an older target. */
+export function readOutboundCreators(
+  store: SessionRelationshipStore,
+  self: string,
+  target: string,
+  ids: readonly string[],
+) {
+  return readCreators(
+    store,
+    target,
+    ids,
+    "local-authenticated",
+    (source) => source.sessionId,
+    self,
+  );
+}
+
 function readCreators<T>(
   store: SessionRelationshipStore,
   serverId: string,
   sessionIds: readonly string[],
   trust: "local-authenticated" | "peer-attested",
   project: (source: Extract<RelationshipResource, { kind: "session" }>) => T,
+  localSource = serverId,
 ): Map<string, T> {
   const result = new Map<string, T>();
   const ids = [...new Set(sessionIds.filter((id) => isYaSessionId(id)))];
@@ -145,8 +163,9 @@ function readCreators<T>(
                 source.kind === "session" &&
                 (trust === "peer-attested"
                   ? source.serverId !== serverId
-                  : source.serverId === serverId &&
-                    source.sessionId !== sessionId),
+                  : source.serverId === localSource &&
+                    (localSource !== serverId ||
+                      source.sessionId !== sessionId)),
             )
           : [];
       return { sessionId, edges };

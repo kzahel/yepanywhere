@@ -293,6 +293,62 @@ adds ancestors or changes counts, ordering or tier selection. Limited users
 receive no creator fields. The [v0 Inbox](http-api-v0.md#inbox-snapshots-and-following)
 uses the same rows under its own directional operation and project grants.
 
+### Fleet Inbox
+
+The optional `fleet-inbox` capability advertises the owner routes on the
+ordinary application listener. The same independent owner proof as
+[peer administration](peer-access.md#manual-owner-ceremony-and-management-api)
+is required even when local sign-in is optional. Limited users, agent tokens
+and incoming peers cannot read the aggregate or use its controls.
+
+`GET /api/fleet/inbox` returns the local Inbox and the most recent authorized
+snapshot of each selected outgoing peer. It makes no peer calls. The five
+tiers keep each source's caps and sort by descending update time across
+servers. The local host comes first in `hosts`. Rows have the owning profile's
+UUID in `serverId`. Both `parents` and `hiddenChildCounts` use
+`${serverId}:${sessionId}` keys, including for local sessions. Counts keep
+their per-host meaning. The optional `createdBy` pointer prefers a local
+creator, then a peer-attested creator, then a confirmed outbound creation on
+the hub. Only this last fallback and same-host creators carry
+`local-authenticated` trust. A cross-host pointer can resolve to a listed
+row, a returned ancestor or an unarchived hub session outside the tiers.
+Unresolved pointers never trigger remote reads or match by session id alone.
+Browser link hints use the host's Remote Access username and the selected
+route's direct HTTP origin or relay URL. The peer registration username
+cannot substitute for a browser login.
+
+Each enabled outgoing Inbox grant owns at most one cached protected reply
+(256 KiB, 64 targets). At most 24 snapshot or six-second follow requests
+run concurrently. Changing routes or grants replaces the affected observer.
+Removal and disablement immediately evict its data. A transient loss keeps
+the last rows and marks them and the host stale. Reconnection waits 2, 4,
+8, 15 and then 30 seconds per attempt. After three failures the host shows
+`offline`. Expiry or an explicit authorization refusal clears the rows.
+Missing or unsupported operations do not trigger repeated retries. A grant
+for snapshots alone can show a stale snapshot with `unsupported` status.
+`POST /api/fleet/refresh` with `{}` or `{"serverId":"…"}` requests an immediate
+attempt for all peers or one peer and returns `{"ok":true}` without waiting.
+
+`GET /api/fleet/events` sends named SSE events. On an encrypted browser
+tunnel request streaming with `stream: true`. The JSON data has the same
+`type` as the event name. The first `fleet-snapshot` carries `snapshot`.
+A coalesced `fleet-updated` carries the new `revision` and tells the client
+to reread the snapshot. A `fleet-host-status` can also provide `host` and
+`revision`. Slow subscribers may receive just the latest revision. Reconnect
+always starts with a new snapshot. Revisions are local to a running hub.
+
+Inbox rows can include `pendingRequestId` for a single pending request, even
+before the first native history appears. Only `tool-approval` supports inline
+Allow or Deny. Under `/api/fleet/servers/:serverId/sessions/:sessionId`,
+`GET /requests` returns the current v0 `{items}` and
+`POST /requests/:requestId/response` accepts `{"response":"approve"}` or
+`{"response":"deny"}`. Both accept the hub's UUID or `self` for local work.
+The target enforces its normal session, operation and command policy. The
+POST returns the v0 receipt without peer authentication metadata and nudges
+the corresponding Inbox. A receipt can still be dispatching. Retrying the
+same decision reuses its command key. A conflicting decision cannot replace
+it.
+
 ### Session labels in the client
 
 Card rows on single-host and merged Multi-Host Inbox show labels as subdued

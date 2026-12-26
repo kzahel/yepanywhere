@@ -6,6 +6,36 @@ import {
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
+  fleetInbox: {
+    id: CAPABILITY_ID_ALLOCATIONS.fleetInbox.id,
+    name: "fleet-inbox",
+    kind: "permanent",
+    area: "remoteAccess",
+    introducedIn: "0.15.2",
+    advertisement: {
+      kind: "optional-bit",
+      index: CAPABILITY_ID_ALLOCATIONS.fleetInbox.id,
+    },
+    description:
+      "Owner-only merged Inbox with live updates and permission responses for paired servers.",
+    clientFallback: "Use this server's Inbox alone.",
+    serverContract: {
+      routes: [
+        "GET /api/fleet/inbox",
+        "GET /api/fleet/events",
+        "POST /api/fleet/refresh",
+        "GET /api/fleet/servers/:serverId/sessions/:sessionId/requests",
+        "POST /api/fleet/servers/:serverId/sessions/:sessionId/requests/:requestId/response",
+      ],
+      routeModules: ["packages/server/src/routes/fleet-inbox.ts"],
+      requestFields: ["serverId", "response"],
+      responseFields: ["revision", "hosts", "parents", "hiddenChildCounts"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason: "Requires a server with the peer runtime.",
+    },
+  },
   relayRequestCancel: {
     id: CAPABILITY_ID_ALLOCATIONS.relayRequestCancel.id,
     name: "relay-request-cancel",

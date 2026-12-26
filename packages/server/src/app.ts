@@ -125,6 +125,8 @@ import { metadataForNativeCatalogRow } from "./sessions/catalog-identity.js";
 import { providerCatalogFamily } from "./sessions/provider-catalog-family.js";
 import { health } from "./routes/health.js";
 import { createInboxSnapshotReader } from "./services/inbox-snapshot.js";
+import { FleetInboxService } from "./services/fleet-inbox.js";
+import { createFleetInboxRoutes } from "./routes/fleet-inbox.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import {
   createGlobalProjectQueueRoutes,
@@ -572,6 +574,7 @@ export function createApp(options: AppOptions): AppResult {
     unsubscribeCreationStatus?.();
     hostAgentProcessService?.close();
     externalTracker?.dispose();
+    fleetInbox?.dispose();
     await options.peerAccess?.close();
     apiCommands?.close();
     await scheduleRuntime?.waitForClose();
@@ -1144,11 +1147,26 @@ export function createApp(options: AppOptions): AppResult {
   });
   const { scheduleRuntime } = localAgentApi;
   ({ apiReceipts, apiCommands, agentApiController } = localAgentApi);
-  mountPeerRoutes(app, options, {
+  const peerOwner = mountPeerRoutes(app, options, {
     publicServerId,
     supervisor,
     agentServerTokens,
   });
+  let fleetInbox: FleetInboxService | undefined;
+  if (options.peerAccess && peerOwner) {
+    fleetInbox = new FleetInboxService({
+      manager: options.peerAccess,
+      api: agentApiController,
+      sources: localAgentApi.coreSources,
+      inbox,
+      bus: options.eventBus,
+      relationships: () => sessionRelationships.index,
+    });
+    app.route(
+      "/api/fleet",
+      createFleetInboxRoutes(fleetInbox, agentApiController, peerOwner),
+    );
+  }
   app.route("/v0", createV0Routes(agentApiController));
 
   // Global sessions route (flat list of all sessions for navigation)

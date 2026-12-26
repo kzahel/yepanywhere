@@ -2,6 +2,11 @@ import { CAPABILITY_ID_ALLOCATIONS } from "./capability-ids.js";
 import { SECURITY_CLIENT_AUDIT_CAPABILITY } from "./security-clients.js";
 
 export const OPTIONAL_SERVER_CAPABILITY_BIT_ALLOCATIONS = {
+  fleetInbox: {
+    name: "fleet-inbox",
+    index: CAPABILITY_ID_ALLOCATIONS.fleetInbox.id,
+    introducedIn: "0.15.2",
+  },
   condensedSessionDetail: {
     name: "condensed-session-detail",
     index: CAPABILITY_ID_ALLOCATIONS.condensedSessionDetail.id,

@@ -1948,4 +1948,12 @@ export type {
   SessionRelationshipPage,
 } from "./session-relationships.js";
 
+export type {
+  FleetHostStatus,
+  FleetHostWebTarget,
+  FleetHostSummary,
+  FleetInboxItem,
+  FleetInboxResponse,
+  FleetInboxEvent,
+} from "./fleet-inbox.js";
 export type { InboxItem, InboxProviderRuntimeStatus } from "./inbox.js";
