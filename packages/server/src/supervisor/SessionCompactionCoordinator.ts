@@ -1,13 +1,22 @@
 import { getLogger } from "../logging/logger.js";
 import type { AgentProvider } from "../sdk/providers/types.js";
 import type { Process } from "./Process.js";
+import type { ContextUsage } from "./types.js";
+import {
+  compactIdleForNewTask,
+  requireNewTaskIdle,
+} from "./new-task-compaction.js";
 import {
   crossesCompactThreshold,
   shouldYaOrchestrateCompactThreshold,
 } from "./compact-threshold.js";
 import type { ModelSettings } from "./model-settings.js";
 import { queueProcessMessage } from "./queue-process-message.js";
-import { tryResumeCompaction } from "./resume-compaction.js";
+import {
+  isCompactBoundaryMessage,
+  isCompactSuccessStatus,
+  tryResumeCompaction,
+} from "./resume-compaction.js";
 import type { SupervisorOptions } from "./supervisor-options.js";
 
 export interface SupervisorCompactionHost
@@ -52,7 +61,10 @@ export class SessionCompactionCoordinator {
    * message subscription until the provider answers or the wait expires, so a
    * second attempt must never start while the first is outstanding.
    */
-  private readonly thresholdCompactionInFlight = new Set<string>();
+  private readonly thresholdCompactionInFlight = new Map<
+    string,
+    "threshold" | "patient" | "new-task"
+  >();
   /**
    * Compact boundaries waiting for idle so a runtime-owned action can run
    * without interrupting in-flight compact work. No default action is installed.
@@ -168,7 +180,7 @@ export class SessionCompactionCoordinator {
     // A patient compaction gate may have claimed the process meanwhile.
     if (this.thresholdCompactionInFlight.has(process.id)) return;
 
-    this.thresholdCompactionInFlight.add(process.id);
+    this.thresholdCompactionInFlight.set(process.id, "threshold");
     try {
       const attempt = await tryResumeCompaction(process, {
         expectedInputIntentVersion: inputIntentVersion,
@@ -218,11 +230,12 @@ export class SessionCompactionCoordinator {
     if (this.host.isAutomationPausedUntilUserTurn(process.sessionId)) return;
     if (process.state.type !== "idle" || process.queueDepth > 0) return;
     if (this.thresholdCompactionInFlight.has(process.id)) return;
-    this.thresholdCompactionInFlight.add(process.id);
+    this.thresholdCompactionInFlight.set(process.id, "patient");
     const log = getLogger();
     try {
       const inputIntentVersion = process.inputIntentVersion;
-      const inputTokens = await this.readUsageForPatientCompactionGate(process);
+      const inputTokens = (await this.readUsageForCompactionGate(process))
+        ?.inputTokens;
       if (process.dueCompactionGate?.tempId !== due.tempId) return;
       if (process.state.type !== "idle") return;
       const contextWindow =
@@ -281,9 +294,44 @@ export class SessionCompactionCoordinator {
     }
   }
 
-  private async readUsageForPatientCompactionGate(
+  async newTaskUsage(
     process: Process,
-  ): Promise<number | undefined> {
+  ): Promise<{ inputTokens?: number; contextWindow?: number }> {
+    const initial = process.state;
+    const intent = process.inputIntentVersion;
+    requireNewTaskIdle(process, intent);
+    const usage = await this.readUsageForCompactionGate(process);
+    requireNewTaskIdle(process, intent);
+    if (
+      process.state !== initial ||
+      this.thresholdCompactionInFlight.has(process.id)
+    )
+      throw new Error("The session changed while checking context usage");
+    if (!usage) return {};
+    return {
+      inputTokens: usage.inputTokens,
+      contextWindow:
+        process.compactAtContextWindow ??
+        process.contextWindow ??
+        usage.contextWindow,
+    };
+  }
+
+  async compactForNewTask(process: Process): Promise<void> {
+    if (this.thresholdCompactionInFlight.has(process.id))
+      throw new Error("Compaction is already in progress");
+    this.thresholdCompactionInFlight.set(process.id, "new-task");
+    try {
+      await compactIdleForNewTask(process);
+      this.noteCompactionSettled(process);
+    } finally {
+      this.thresholdCompactionInFlight.delete(process.id);
+    }
+  }
+
+  private async readUsageForCompactionGate(
+    process: Process,
+  ): Promise<Pick<ContextUsage, "inputTokens" | "contextWindow"> | undefined> {
     // After a compaction, the durable summary still reports the old size
     // until a turn runs under the rewritten context; that is unknown usage.
     const compactedAtVersion = this.compactionSettledAtAssistantVersion.get(
@@ -295,13 +343,44 @@ export class SessionCompactionCoordinator {
     ) {
       return undefined;
     }
+    // Antigravity summaries contain no token count. Read the latest ACP
+    // usage_update from bounded live replay, never across a checkpoint.
+    if (process.provider === "antigravity") {
+      const frame = process
+        .getMessageHistory()
+        .reverse()
+        .find(
+          (message) =>
+            isCompactBoundaryMessage(message) ||
+            isCompactSuccessStatus(message) ||
+            (message.type === "system" && message.subtype === "token_usage"),
+        );
+      if (frame?.subtype !== "token_usage") return;
+      const usage = frame.usage;
+      if (
+        !usage ||
+        typeof usage !== "object" ||
+        !("input_tokens" in usage) ||
+        typeof usage.input_tokens !== "number" ||
+        !Number.isSafeInteger(usage.input_tokens) ||
+        usage.input_tokens <= 0
+      )
+        return;
+      return {
+        inputTokens: usage.input_tokens,
+        contextWindow:
+          typeof frame.model_context_window === "number"
+            ? frame.model_context_window
+            : undefined,
+      };
+    }
     try {
       const summary = await this.host.onSessionSummary?.(
         process.sessionId,
         process.projectId,
         { contextUsageMode: "manual-compaction" },
       );
-      return summary?.contextUsage?.inputTokens;
+      return summary?.contextUsage;
     } catch {
       return undefined;
     }
@@ -326,7 +405,10 @@ export class SessionCompactionCoordinator {
 
   /** Hold the post-compact action until the process is next idle. */
   notePostCompactAction(process: Process): void {
-    if (!this.host.postCompactAction) {
+    if (
+      !this.host.postCompactAction ||
+      this.thresholdCompactionInFlight.get(process.id) === "new-task"
+    ) {
       this.pendingPostCompactAction.delete(process.id);
       return;
     }

@@ -83,6 +83,9 @@ export class ProcessDeferredQueue {
   constructor(private readonly host: ProcessDeferredQueueHost) {
     const queue = this;
     this.compaction = new QueuedCompactionRun({
+      acceptsCompactAsText:
+        host.identity.provider !== "codex" &&
+        host.identity.provider !== "antigravity",
       lifecycle: host.lifecycle,
       admission: host.admission,
       delivery: host.delivery,

@@ -559,6 +559,14 @@ export class Supervisor {
     );
   }
 
+  newTaskUsage(process: Process) {
+    return this.compaction.newTaskUsage(process);
+  }
+
+  compactForNewTask(process: Process): Promise<void> {
+    return this.compaction.compactForNewTask(process);
+  }
+
   registerPromptCacheKeepaliveViewer(process: Process): () => void {
     if (!process.supportsPromptCacheKeepalive()) {
       return () => {};
