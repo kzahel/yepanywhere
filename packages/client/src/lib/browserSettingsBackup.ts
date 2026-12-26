@@ -33,6 +33,7 @@ export const NON_PORTABLE_BROWSER_SETTINGS_KEYS = [
   UI_KEYS.sessionActiveWindowTrim,
   UI_KEYS.sessionDomLinger,
   UI_KEYS.speechKeepMicWarm,
+  UI_KEYS.autoRunLocalHtmlPreview,
   UI_KEYS.commitReadWatermarks,
   UI_KEYS.speechAudioWorklet,
   UI_KEYS.speechMicDeviceId,

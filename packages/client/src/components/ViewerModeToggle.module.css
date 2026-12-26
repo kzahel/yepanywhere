@@ -22,6 +22,34 @@
   background: transparent;
   color: var(--text-muted);
 }
+.toggle.paused {
+  width: auto;
+  flex-basis: auto;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+}
+.hint,
+.shortHint {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+.shortHint {
+  display: none;
+}
+@media (width <= 600px) {
+  .toggle.paused {
+    gap: 0;
+    padding-inline: var(--space-1);
+  }
+  .hint {
+    display: none;
+  }
+  .shortHint {
+    display: inline;
+    font-size: var(--font-size-xs);
+  }
+}
 .toggle.edit:not([aria-pressed="true"]):hover {
   background: var(--bg-hover);
   color: var(--text-primary);

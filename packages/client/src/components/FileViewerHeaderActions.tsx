@@ -64,6 +64,7 @@ export function FileViewerHeaderActions({
   fullscreen,
   setFullscreen,
   absoluteViewerLink,
+  newTabUrl,
   windowActions,
 }: {
   projectId: string;
@@ -100,6 +101,7 @@ export function FileViewerHeaderActions({
   fullscreen: boolean;
   setFullscreen: (fullscreen: boolean) => void;
   absoluteViewerLink: string;
+  newTabUrl: string;
   /** The window actions, unless the header shows them on its first row. */
   windowActions: ReactNode;
 }) {
@@ -154,14 +156,17 @@ export function FileViewerHeaderActions({
           <RefreshIcon />
         </IconButton>
       )}
-      {!diffActive && metadata?.isText && content !== undefined && (
-        <FileViewerDensityControls
-          canZoomIn={viewerDensity.canZoomIn}
-          canZoomOut={viewerDensity.canZoomOut}
-          onZoomIn={viewerDensity.zoomIn}
-          onZoomOut={viewerDensity.zoomOut}
-        />
-      )}
+      {!diffActive &&
+        !(showPreview && hasHtmlPreview) &&
+        metadata?.isText &&
+        content !== undefined && (
+          <FileViewerDensityControls
+            canZoomIn={viewerDensity.canZoomIn}
+            canZoomOut={viewerDensity.canZoomOut}
+            onZoomIn={viewerDensity.zoomIn}
+            onZoomOut={viewerDensity.zoomOut}
+          />
+        )}
       {(diffActive ||
         (!isImage &&
           content !== undefined &&
@@ -231,7 +236,8 @@ export function FileViewerHeaderActions({
         {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
       </IconButton>
       <ViewerWindowActions
-        url={absoluteViewerLink}
+        url={newTabUrl}
+        copyUrl={absoluteViewerLink}
         onCopyLinkContextMenu={handlePathContextMenu}
         moveOut={false}
       />

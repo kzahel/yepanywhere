@@ -21,6 +21,7 @@ import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import { useI18n } from "../i18n";
 import {
   createScriptlessHtmlPreviewDocument,
+  prepareScriptlessHtmlPreview,
   SCRIPTLESS_PREVIEW_SANDBOX,
 } from "../lib/scriptlessHtmlPreview";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
@@ -43,6 +44,10 @@ import { Button } from "./ui/Button";
 import { Banner } from "./ui/Banner";
 import styles from "./ArtifactPreview.module.css";
 import type { ArtifactPreviewProps } from "./artifactPreviewTypes";
+import {
+  autoRunLocalHtmlPreview,
+  isLocalHtmlPreview,
+} from "../lib/localHtmlPreview";
 
 export function ArtifactPreview(props: ArtifactPreviewProps) {
   const runtime = useCurrentSourceRuntime();
@@ -190,7 +195,15 @@ function NativeArtifactPreview(
 
 function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
   const { t } = useI18n();
-  const [attempt, setAttempt] = useState(props.autoStart ? 1 : 0);
+  const { transport } = useCurrentSourceRuntime();
+  // Sample on open. Changing the preference must not start already open files.
+  const [attempt, setAttempt] = useState<number | "auto">(() =>
+    props.autoStart
+      ? 1
+      : /\.html?$/i.test(props.path) && autoRunLocalHtmlPreview.read()
+        ? "auto"
+        : 0,
+  );
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const { origin, grant, busy, failed, frameBlocked } = useArtifactGrant(
     props.path,
@@ -202,11 +215,22 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
   const announceApp = useSessionAppAnnouncer();
   // Rendering reparses a possibly multi-megabyte document; do it per source.
   const scriptlessDocument = useMemo(
-    () => createScriptlessHtmlPreviewDocument(props.html, props.documentPath),
+    () => prepareScriptlessHtmlPreview(props.html, props.documentPath),
     [props.html, props.documentPath],
   );
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const running = Boolean(grant);
+  const localUrl =
+    grant &&
+    isLocalHtmlPreview(transport, origin) &&
+    new URL(grant.url).origin === origin
+      ? grant.url
+      : undefined;
+  const { onLocalGrant } = props;
+  useEffect(() => {
+    onLocalGrant?.(localUrl);
+    return () => onLocalGrant?.(undefined);
+  }, [localUrl, onLocalGrant]);
   useArtifactTabHandoff(running ? frame : null, grant?.url);
   const onArtifactLoad = useArtifactScroll(
     grant?.url ?? JSON.stringify([props.projectId, props.path]),
@@ -229,9 +253,13 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
         source={{ path: props.path, projectId: props.projectId }}
         artifact
         active={Boolean(grant)}
+        scriptsPaused={!grant && !busy && scriptlessDocument.hasScripts}
+        href={localUrl}
         disabled={busy}
         onToggle={() =>
-          grant ? setAttempt(0) : setAttempt((value) => value + 1)
+          grant
+            ? setAttempt(0)
+            : setAttempt((value) => (value === "auto" ? 2 : value + 1))
         }
         onContextMenu={
           grant
@@ -317,7 +345,7 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
           aria-label={props.title}
           sandbox={SCRIPTLESS_PREVIEW_SANDBOX}
           referrerPolicy="no-referrer"
-          srcDoc={scriptlessDocument}
+          srcDoc={scriptlessDocument.srcDoc}
           onLoad={onArtifactLoad}
         />
       )}

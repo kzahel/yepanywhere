@@ -20,6 +20,7 @@ import { ServerSettingsService } from "../../server/src/services/ServerSettingsS
 import { ProjectMetadataService } from "../../server/src/metadata/ProjectMetadataService";
 import { initFileAccess } from "../../server/src/middleware/file-access";
 import { recordUiCapture } from "./support/ui-capture";
+import { toUrlProjectId } from "../../shared/src/projectId";
 
 const clientRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const serverRequire = createRequire(join(clientRoot, "../server/package.json"));
@@ -548,6 +549,72 @@ test("edits mapped source from default sanitized HTML and preserves a stale prev
   await expect(dialog.getByRole("alert")).toContainText("file changed");
   await expect(textarea).toHaveValue(/Keep draft/);
   expect(await readFile(sourcePath, "utf8")).toBe("External writer\n");
+});
+
+test("local HTML pauses scripts until Run or browser opt-in and opens the live grant", async ({
+  page,
+  context,
+}) => {
+  const folder = join(directory, "bundle");
+  await writeFile(
+    join(folder, "demo.html"),
+    '<h1>Quarterly report</h1><button>Show details</button><script>document.querySelector("button").textContent="Running"</script>',
+  );
+  const added = await page.request.post(`${base}/api/projects`, {
+    headers: { "X-Yep-Anywhere": "true" },
+    data: { path: folder },
+  });
+  expect(added.ok()).toBe(true);
+  const viewer = `${base}/projects/${toUrlProjectId(folder)}/file?path=demo.html`;
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await page.goto(viewer);
+  const paused = page.getByText("Scripts paused");
+  await expect(paused).toBeVisible({ timeout: 15000 });
+  const report = page.frameLocator('iframe[title="demo.html"]');
+  await expect(report.getByText("Show details")).toBeVisible();
+  await recordUiCapture(page, "scripts-desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByText("JS off")).toBeInViewport();
+  await expect
+    .poll(() =>
+      page
+        .locator("[data-file-viewer-actions]")
+        .evaluate((el) => el.clientHeight),
+    )
+    .toBeLessThan(50);
+  await recordUiCapture(page, "scripts-phone");
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await paused.click();
+  await expect(report.getByText("Running")).toBeVisible();
+  const link = page.getByRole("button", {
+    name: "Copy viewer link",
+    exact: true,
+  });
+  const running = await page
+    .locator('iframe[title="demo.html"]')
+    .getAttribute("src");
+  if (!running) throw new Error("No running grant");
+  await expect(link).toHaveAttribute("href", running);
+  const opened = context.waitForEvent("page");
+  await link.click({ modifiers: ["Shift"] });
+  const tab = await opened;
+  await expect(tab).toHaveURL(running);
+  await expect(tab.getByText("Running")).toBeVisible();
+  await tab.close();
+  await page.goto(`${base}/e2e/fixtures/artifact-viewer.html?settings`);
+  const auto = page.getByRole("switch", { name: /Run scripts automatically/ });
+  await expect(auto).not.toBeChecked();
+  await auto.click();
+  await expect(auto).toBeChecked();
+  await recordUiCapture(page, "scripts-settings-desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await recordUiCapture(page, "scripts-settings-phone");
+  const fresh = await context.newPage();
+  await fresh.goto(viewer);
+  await expect(
+    fresh.frameLocator('iframe[title="demo.html"]').getByText("Running"),
+  ).toBeVisible({ timeout: 15000 });
+  await fresh.close();
 });
 
 test("viewer icon modes toggle locally and open through Shift and middle clicks", async ({

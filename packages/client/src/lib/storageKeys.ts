@@ -14,6 +14,7 @@ export const AUTOMATION_BROWSER_PROFILE_ID = "automation";
 // ============================================================================
 
 export const UI_KEYS = {
+  autoRunLocalHtmlPreview: "yep-anywhere-auto-run-local-html-preview",
   attachmentAction: "yep-anywhere-attachment-action",
   locale: "yep-anywhere-locale",
   theme: "yep-anywhere-theme",

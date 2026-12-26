@@ -2,6 +2,17 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import styles from "./ViewerModeToggle.module.css";
 import { PencilIcon } from "./PencilIcon";
+import { useI18n } from "../i18n";
+
+function ScriptsPaused() {
+  const { t } = useI18n();
+  return (
+    <>
+      <span className={styles.hint}>{t("artifactScriptsPaused")}</span>
+      <span className={styles.shortHint}>{t("artifactScriptsOff")}</span>
+    </>
+  );
+}
 
 export interface ViewerModeSource {
   path?: string;
@@ -18,6 +29,7 @@ export function ViewerModeToggle({
   line,
   column,
   active,
+  scriptsPaused,
   disabled,
   label,
   onToggle,
@@ -30,6 +42,7 @@ export function ViewerModeToggle({
   line?: number;
   column?: number;
   active: boolean;
+  scriptsPaused?: boolean;
   disabled?: boolean;
   label: string;
   onToggle: () => void;
@@ -51,7 +64,7 @@ export function ViewerModeToggle({
   const href = explicitHref ?? `${basePath}/file-view?${query}`;
   return (
     <a
-      className={`${styles.toggle} ${mode === "edit" ? styles.edit : ""}`}
+      className={`${styles.toggle} ${mode === "edit" ? styles.edit : ""} ${scriptsPaused ? styles.paused : ""}`}
       href={href}
       role="button"
       aria-label={label}
@@ -85,6 +98,7 @@ export function ViewerModeToggle({
       onContextMenu={onContextMenu}
     >
       <span className={styles.label}>{label}</span>
+      {scriptsPaused && <ScriptsPaused />}
       {mode === "edit" ? (
         <PencilIcon />
       ) : (

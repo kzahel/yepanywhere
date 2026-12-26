@@ -58,6 +58,7 @@ interface FileViewerContentProps {
   modeControlsHost: HTMLSpanElement | null;
   frameReloadKey: number;
   onHtmlFindSource: ComponentProps<typeof ArtifactPreview>["onFindSource"];
+  onLocalGrant?: ComponentProps<typeof ArtifactPreview>["onLocalGrant"];
   absoluteCopyPath: ComponentProps<typeof ArtifactPreview>["documentPath"];
   links: ReturnType<typeof useFileViewerLocalLinks>;
   contentLines: string[];
@@ -128,6 +129,7 @@ function TextFile({
   modeControlsHost,
   frameReloadKey,
   onHtmlFindSource,
+  onLocalGrant,
   absoluteCopyPath,
   links,
   contentLines,
@@ -164,6 +166,7 @@ function TextFile({
         toolbarHost={modeControlsHost}
         reloadKey={frameReloadKey}
         onFindSource={onHtmlFindSource}
+        onLocalGrant={onLocalGrant}
         documentPath={absoluteCopyPath}
         onLocalResourceLink={links.handleHtmlPreviewLocalResourceLink}
       />

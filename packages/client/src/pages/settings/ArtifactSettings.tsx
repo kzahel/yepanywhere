@@ -5,7 +5,17 @@ import type {
   ArtifactVhostSiteView,
   ArtifactViewerStatus,
 } from "@yep-anywhere/shared";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  autoRunLocalHtmlPreview,
+  isLocalHtmlPreview,
+} from "../../lib/localHtmlPreview";
 import { vhostOauthPolicy } from "@yep-anywhere/shared";
 import { Banner } from "../../components/ui/Banner";
 import {
@@ -229,12 +239,31 @@ function linkedFilesTooltip(
 }
 
 export function ArtifactSettings() {
-  const { sourceKey } = useCurrentSourceRuntime();
+  const { sourceKey, transport } = useCurrentSourceRuntime();
+  const { t } = useI18n();
+  const autoRun = useSyncExternalStore(
+    autoRunLocalHtmlPreview.subscribe,
+    autoRunLocalHtmlPreview.read,
+  );
   const { version, refetch } = useVersion();
   const status = version?.artifactViewer;
   // Metadata is also present when serving is disabled; old servers expose no form.
   return status ? (
-    <ArtifactSettingsForm key={sourceKey} status={status} onSaved={refetch} />
+    <>
+      {isLocalHtmlPreview(transport, status.localOrigin) && (
+        <SettingsSection
+          title={t("artifactAutoRunTitle")}
+          description={t("artifactAutoRunHint")}
+        >
+          <Switch
+            checked={autoRun}
+            onCheckedChange={autoRunLocalHtmlPreview.set}
+            label={t("artifactAutoRunLabel")}
+          />
+        </SettingsSection>
+      )}
+      <ArtifactSettingsForm key={sourceKey} status={status} onSaved={refetch} />
+    </>
   ) : null;
 }
 

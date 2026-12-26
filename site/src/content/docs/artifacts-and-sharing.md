@@ -16,7 +16,7 @@ jobs:
 
 Agent- or project-written HTML, SVG, and XML never run on Yep Anywhere's own
 web origin, where they could borrow your signed-in session. Opening such a
-file shows its source or a scriptless preview. Downloading it returns the
+file can show its source or a scriptless preview. Downloading it returns the
 original bytes as an attachment that the browser does not execute.
 
 Running a page's scripts happens only in a separate, credential-free origin:
@@ -40,6 +40,19 @@ Running a page's scripts happens only in a separate, credential-free origin:
 
 When neither a managed viewer nor a usable configured artifact address is
 available, HTML stays in source or scriptless preview.
+
+### Running local HTML
+
+**Scripts paused** (**JS off** on a phone) means the page contains scripts
+that are disabled. Select the label or play icon to run the page. Opening
+the running local preview in a new tab takes you directly to the isolated
+page. **Copy viewer link** still copies the File Viewer address.
+
+To run local HTML previews automatically, turn on **Run scripts automatically
+when opening HTML previews** in **Settings → Apps → Local HTML previews**.
+It starts off, applies only to this browser on a local connection with
+`artifacts.localhost`, and also applies when opening a preview in a new tab.
+Only enable it if you trust the files you open and their folders.
 
 ### What a preview can reach
 

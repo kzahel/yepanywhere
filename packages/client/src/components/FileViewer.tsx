@@ -675,13 +675,25 @@ export const FileViewer = memo(function FileViewer({
     [standaloneViewerUrl],
   );
 
+  const [localGrant, setLocalGrant] = useState<{
+    identity: string;
+    url: string;
+  }>();
+  const onLocalGrant = useCallback(
+    (url: string | undefined) => {
+      setLocalGrant(url ? { identity: viewIdentity, url } : undefined);
+    },
+    [viewIdentity],
+  );
+  const newTabUrl =
+    publicShareContext === null &&
+    showPreview &&
+    localGrant?.identity === viewIdentity
+      ? localGrant.url
+      : absoluteViewerLink;
   const handleOpenInNewTab = useCallback(() => {
-    if (imageOpenUrl) {
-      window.open(imageOpenUrl, "_blank", "noopener");
-      return;
-    }
-    window.open(standaloneViewerUrl, "_blank", "noopener");
-  }, [imageOpenUrl, standaloneViewerUrl]);
+    window.open(imageOpenUrl ?? newTabUrl, "_blank", "noopener,noreferrer");
+  }, [imageOpenUrl, newTabUrl]);
   const loadImageBlob = useCallback(() => {
     if (!fileData) {
       return Promise.reject(new Error("Image is not loaded"));
@@ -764,7 +776,7 @@ export const FileViewer = memo(function FileViewer({
       className={viewerStyles.windowActions}
     >
       <ViewerWindowActions
-        url={absoluteViewerLink}
+        url={newTabUrl}
         copyLink={false}
         moveOut={!standalone}
         onMinimize={onMinimize ? handleMinimize : undefined}
@@ -852,6 +864,7 @@ export const FileViewer = memo(function FileViewer({
         fullscreen={fullscreen}
         setFullscreen={setFullscreen}
         absoluteViewerLink={absoluteViewerLink}
+        newTabUrl={newTabUrl}
         windowActions={!headerWindow.windowActionsOnTop && windowActions}
       />
     </FileViewerHeader>
@@ -950,6 +963,7 @@ export const FileViewer = memo(function FileViewer({
           modeControlsHost={modeControlsHost}
           frameReloadKey={frameReloadKey}
           onHtmlFindSource={setHtmlFindSource}
+          onLocalGrant={onLocalGrant}
           absoluteCopyPath={absoluteCopyPath}
           links={localLinks}
           contentLines={contentLines}

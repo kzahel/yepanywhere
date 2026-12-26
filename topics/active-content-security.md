@@ -236,8 +236,9 @@ relay, and public-share contexts.
    retain their configured interactive or scriptless preview. An explicit
    Source choice shows the bytes. Other active formats retain their source
    or confined-media presentation.
-3. "Open in new tab" means the standalone YA viewer route, not the raw-file
-   endpoint. "Download" is the action that returns original active bytes.
+3. "Open in new tab" opens the standalone YA viewer or the isolated grant
+   already running in a local HTML preview. It never opens the raw-file
+   endpoint. "Download" returns original active bytes.
 4. Raw active responses use attachment disposition, `nosniff`, and the inert
    response policy below. Source display belongs to the viewer rather than a
    native top-level navigation; explicit downloads preserve the original
@@ -1017,8 +1018,8 @@ This subsection describes explicitly configured artifact origins. The
 a read-only lease automatically for its preview, without listener health checks
 or durable artifact grants.
 
-With configured origins, HTML opens as source or scriptless preview. An explicit **Run full
-HTML/CSS/JavaScript preview (current view is sanitized)** action first performs
+With configured origins, HTML defaults to source or scriptless preview.
+**Run full HTML/CSS/JavaScript preview (current view is sanitized)** first performs
 one credential-free `/health` request to the selected origin, with redirects
 rejected and a 2.5-second deadline.
 Loopback browser access selects the local origin; other browser access selects
@@ -1032,9 +1033,17 @@ interactive HTML directly when clicked from source; no second Run button is
 needed. Switching back to source unmounts the preview but leaves its borrowed
 grant valid until expiry, so another pane or browser tab using that URL remains
 available. The context menu's explicit Preview action uses the same path.
-On this configured-origin path, merely opening a file, restoring a source
-view, or receiving a link does not request a durable artifact grant.
-An initially requested scriptless presentation retains its explicit Run action.
+By default, opening a file on this path does not request a durable grant.
+**Settings → Apps → Local HTML previews** allows a browser to opt into Run
+on opening an `.html` or `.htm` preview, including in a new tab. This
+preference is excluded from settings backups. It requires the localhost
+transport, a loopback YA page, and the configured isolated local origin
+on exactly `artifacts.localhost`. Public shares, relay connections and
+other hosts cannot use it. The same probe, origin verification, sandbox
+and server access checks apply. The page can read neighboring files in the
+granted directory. Stop stays in effect for that preview. Source view
+never auto-runs. File Viewer opens a running local grant directly for
+new-tab gestures, while Copy viewer link keeps the YA route.
 Older/disabled servers retain scriptless viewing without unsupported requests.
 
 Artifact requests expand home-relative paths with the same rules as source

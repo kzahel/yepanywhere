@@ -9,6 +9,8 @@ export interface ArtifactPreviewProps {
   className?: string;
   /** Start only when the owning viewer received an explicit preview click. */
   autoStart?: boolean;
+  /** Direct isolated grant for new-tab gestures only, never a copied viewer link. */
+  onLocalGrant?: (url: string | undefined) => void;
   /** The owning viewer may supply the source/preview toggle in its header. */
   showControls?: boolean;
   toolbarHost?: HTMLElement | null;
