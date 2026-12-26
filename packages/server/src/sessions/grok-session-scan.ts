@@ -34,6 +34,8 @@ interface GrokSessionsDirScan {
   /** Its place among every walk this process has begun. */
   readonly walk: number;
   readonly startedAt: number;
+  /** When a lookup last had the store walked again for what it missed. */
+  missWalkAt: number;
   usedAt: number;
   settled: boolean;
   /** A summary has been seen to say something else since. */
@@ -170,15 +172,17 @@ function addScannedSession(
 
 function startGrokScan(sessionsDir: string): GrokSessionsDirScan {
   const now = Date.now();
+  const previous = grokScans.get(sessionsDir);
   const scan: GrokSessionsDirScan = {
     walk: ++walks,
     startedAt: now,
+    missWalkAt: previous?.missWalkAt ?? Number.NEGATIVE_INFINITY,
     usedAt: now,
     settled: false,
     stale: false,
     done: Promise.resolve(),
     byProject: new Map(),
-    byPath: grokScans.get(sessionsDir)?.byPath ?? new Map(),
+    byPath: previous?.byPath ?? new Map(),
   };
   scan.done = walkGrokSessionsDir(sessionsDir, scan.byPath).then(
     (found) => {
@@ -214,20 +218,24 @@ async function sharedGrokScan(
 }
 
 /**
- * A walk begun after walk `after`. Callers that arrive while an older one runs
- * wait for it and then share one more.
+ * A walk begun after walk `after`, for a lookup that found nothing in older
+ * ones. None when another lookup had the store walked within the last five
+ * seconds, so a session under another name than its id can go unseen that
+ * long.
  */
-async function newerGrokScan(
+async function grokScanForMiss(
   sessionsDir: string,
   after: number,
-): Promise<GrokSessionsDirScan> {
+): Promise<GrokSessionsDirScan | undefined> {
   const running = grokScans.get(sessionsDir);
   if (running && running.walk <= after && !running.settled) await running.done;
-  const current = grokScans.get(sessionsDir);
-  const scan =
-    current && current.walk > after && !current.stale
-      ? current
-      : startGrokScan(sessionsDir);
+  let scan = grokScans.get(sessionsDir);
+  if (!scan || scan.walk <= after || scan.stale) {
+    const now = Date.now();
+    if (scan && now - scan.missWalkAt < GROK_SCAN_TTL_MS) return undefined;
+    scan = startGrokScan(sessionsDir);
+    scan.missWalkAt = now;
+  }
   await scan.done;
   return scan;
 }
@@ -274,8 +282,9 @@ export function peekGrokSession(
  * One session by id, however recently it was written. One the shared walk
  * misses is looked for in the directory of its own name, which is where Grok
  * puts it. A summary can give another id than its directory, so only then is
- * the store walked again, reading the summaries that changed; every miss that
- * waits for that walk shares it.
+ * the store walked again, reading the summaries that changed. Lookups that
+ * miss together share that walk, and it answers for later ones too, whatever
+ * they look for: absent ids cost a store one such walk in five seconds.
  */
 export async function findGrokSession(
   scope: GrokSessionScope,
@@ -312,11 +321,8 @@ export async function findGrokSession(
   }
   // The walk was this call's own, so it saw everything the call can expect.
   if (scan.walk > before) return undefined;
-  return scannedSession(
-    await newerGrokScan(sessionsDir, before),
-    scope,
-    sessionId,
-  );
+  const newer = await grokScanForMiss(sessionsDir, before);
+  return newer && scannedSession(newer, scope, sessionId);
 }
 
 /** Walk again on the next scan: a summary no longer says what it did. */

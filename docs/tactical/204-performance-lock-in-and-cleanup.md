@@ -327,11 +327,13 @@ multiplier, unbounded parses and `gemini-project-map.json`.
    walk per sessions directory
    ([grok-session-scan.ts](../../packages/server/src/sessions/grok-session-scan.ts)).
    It is reused for five seconds whatever it found, and a later walk reads
-   only summaries whose file changed. A session newer than the walk is found by its own directory. Only one
-   whose id is not its directory's name takes another walk, which every
-   lookup waiting for it shares. Readers keep no copy of a walk; the process
-   keeps those of eight directories at most, and releases one unused for five
-   minutes.
+   only summaries whose file changed. A session newer than the walk is found
+   by its own directory. One whose id is not its directory's name takes
+   another walk, shared by every lookup waiting for it. Absent ids look the
+   same, so lookups that miss cost a store at most one such walk in five
+   seconds; after it, a session of that kind can go unseen until the five
+   seconds pass. Readers keep no copy of a walk; the process keeps those of
+   eight directories at most, and releases one unused for five minutes.
 2. **Scoped `forChangedPaths` and `ownsPath` for Grok and OpenCode:** one
    changed Grok session reads its summary and its `subagents` list, and a
    change to its transcript reads nothing. An OpenCode database, WAL or
@@ -352,7 +354,8 @@ multiplier, unbounded parses and `gemini-project-map.json`.
    holds these work counts, checks each scoped update against a rebuild, and
    requires the same work for one change in a store of 5 sessions as of 50.
    `test/sessions/native-store-index.test.ts` covers the index's ownership and
-   OpenCode's database outcomes.
+   OpenCode's database outcomes, a restart onto an unreadable database, and
+   paths reported in another case.
 5. **YA activity on an OpenCode session** reports its database, so production
    refreshes take the scoped path without the legacy tree.
 

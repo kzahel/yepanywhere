@@ -216,7 +216,7 @@ export async function fixture(
   const emitted: { rows: number; removed: number; partial: boolean }[] = [];
   const bus = new EventBus();
   /** A catalog over these stores, with an owner of its own. */
-  const catalogOwner = (name: string) => {
+  const catalogOwner = (name: string, overrides: NativeCatalogOptions = {}) => {
     const dataDir = join(root, name);
     const create = createCollectionCatalogAdapters({
       scanner: { listFileCatalogProjects: async () => [] } as never,
@@ -225,6 +225,7 @@ export async function fixture(
       },
       getCatalogFamilies: () => FAMILIES,
       ...stores(configured).options,
+      ...overrides,
     });
     const observed = async (...args: Parameters<typeof create>) => {
       const plan = await create(...args);

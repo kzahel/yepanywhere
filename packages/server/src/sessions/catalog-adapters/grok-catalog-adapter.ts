@@ -14,14 +14,16 @@ import type {
 } from "../catalog-types.js";
 import {
   AcceptedStoreIndex,
-  SessionIdClaims,
+  SessionFiles,
   byCodeUnit,
   claimsOf,
   lastOf,
+  reportedFiles,
 } from "./accepted-store-index.js";
 import {
   CATALOG_READ_CONCURRENCY,
   NativeStorePaths,
+  nameOnDisk,
   physicalPath,
 } from "./native-store-paths.js";
 import { buildCatalogRow, fileSourceVersion, isWithinScanMode } from "./row.js";
@@ -64,13 +66,14 @@ const NO_CHILDREN: readonly string[] = [];
  * so a change to one session costs nothing for the others.
  */
 export class GrokStoreIndex {
-  private readonly sessions = new Map<string, GrokSessionFacts>();
-  readonly claims = new SessionIdClaims();
+  readonly files = new SessionFiles();
+  /** Of the sessions that have any. */
+  private readonly children = new Map<string, readonly string[]>();
   /** How many parents name each child. */
   private readonly parents = new Map<string, number>();
 
-  get(key: string): GrokSessionFacts | undefined {
-    return this.sessions.get(key);
+  childrenOf(key: string): readonly string[] {
+    return this.children.get(key) ?? NO_CHILDREN;
   }
 
   parentCount(id: string): number {
@@ -78,16 +81,11 @@ export class GrokStoreIndex {
   }
 
   set(key: string, facts: GrokSessionFacts | undefined): void {
-    const before = this.sessions.get(key);
-    if (before) {
-      this.claims.remove(before.id, key);
-      for (const child of before.children) this.countParent(child, -1);
-      this.sessions.delete(key);
-    }
-    if (!facts) return;
-    this.sessions.set(key, { id: facts.id, children: facts.children });
-    this.claims.add(facts.id, key);
-    for (const child of facts.children) this.countParent(child, 1);
+    this.files.set(key, facts?.id);
+    for (const child of this.childrenOf(key)) this.countParent(child, -1);
+    if (facts?.children.length) this.children.set(key, facts.children);
+    else this.children.delete(key);
+    for (const child of this.childrenOf(key)) this.countParent(child, 1);
   }
 
   private countParent(child: string, change: number): void {
@@ -177,7 +175,8 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
     for (const path of paths) {
       const parts = await this.paths.locate(path);
       if (!parts) continue;
-      const [encoded, uuid, file] = parts;
+      const [encoded, uuid] = parts;
+      const file = parts[2]?.toLowerCase();
       if (encoded !== undefined && isSearchIndex(encoded)) continue;
       if (encoded === undefined || uuid === undefined) return undefined;
       if (
@@ -199,15 +198,28 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
     const index = this.known.get(context, scope);
     if (!index || context.mode.kind !== "complete") return undefined;
 
+    const reported = await reportedFiles(
+      keys,
+      index.files,
+      async (key) => {
+        const encoded = await nameOnDisk(join(scope, dirname(key)));
+        const uuid = encoded && (await nameOnDisk(join(scope, key)));
+        return uuid && join(encoded, uuid);
+      },
+      context.signal,
+    );
+    if (!reported) return undefined;
+
     const read = async (key: string) => {
       const session = await this.readSession(context, scope, key);
       return session === "outside-mode" ? undefined : session;
     };
     const sessions = new Map(
       await mapConcurrent(
-        keys,
+        [...reported],
         CATALOG_READ_CONCURRENCY,
-        async (key) => [key, await read(key)] as const,
+        async ([key, exists]) =>
+          [key, exists ? await read(key) : undefined] as const,
         context.signal,
       ),
     );
@@ -222,11 +234,10 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
     const changed = new Map<string, string | undefined>();
     for (const [key, session] of sessions) {
       changed.set(key, session?.id);
-      const before = index.get(key);
-      if (before) affected.add(before.id);
+      const before = index.files.idOf(key);
+      if (before !== undefined) affected.add(before);
       if (session) affected.add(session.id);
-      for (const child of before?.children ?? NO_CHILDREN)
-        countParent(child, -1);
+      for (const child of index.childrenOf(key)) countParent(child, -1);
       for (const child of session?.children ?? NO_CHILDREN)
         countParent(child, 1);
     }
@@ -238,11 +249,11 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
       const parentsBefore = index.parentCount(id);
       const listedBefore = parentsBefore
         ? undefined
-        : lastOf(index.claims.get(id));
+        : lastOf(index.files.claims.get(id));
       const listed =
         parentsBefore + (parents.get(id) ?? 0) > 0
           ? undefined
-          : lastOf(index.claims.after(id, changed, changedClaims));
+          : lastOf(index.files.claims.after(id, changed, changedClaims));
       if (listed === undefined) {
         if (listedBefore !== undefined)
           removed.push({
@@ -263,7 +274,7 @@ export class GrokSessionCatalogAdapter implements NativeSessionCatalogAdapter {
       sourceVersion: String(context.targetGeneration),
       partial: true,
       rows,
-      metrics: { sessionDirsVisited: keys.length, rows: rows.length },
+      metrics: { sessionDirsVisited: sessions.size, rows: rows.length },
       removed,
       accepted: this.known.advancing(index, () => {
         for (const [key, session] of sessions) index.set(key, session);

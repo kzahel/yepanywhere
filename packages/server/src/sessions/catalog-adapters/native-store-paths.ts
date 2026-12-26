@@ -32,6 +32,21 @@ export async function physicalPath(path: string): Promise<string> {
   }
 }
 
+/**
+ * The name the disk has for a file, which a case-insensitive filesystem lets
+ * differ from the one given; none when there is no such file. A link keeps
+ * the name it was given.
+ */
+export async function nameOnDisk(path: string): Promise<string | undefined> {
+  const name = basename(path);
+  try {
+    const actual = basename(await realpath(path));
+    return actual.toLowerCase() === name.toLowerCase() ? actual : name;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether two spellings name one path, by the host's own case rules. */
 export function samePath(left: string, right: string): boolean {
   return relative(left, right) === "";

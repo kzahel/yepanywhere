@@ -244,13 +244,13 @@ what is **enforced today** separately from **pending work tracked in
     - `tier2-non-toxicity-budget.test.ts` (Grok, OpenCode and Copilot with 50
       sessions per store and 20 empty projects: zero provider file calls and
       database queries on warm retained sidebar/Inbox reads, one Grok store
-      walk for all project readers, bounded Copilot scan concurrency, and
-      reported single-session changes that equal a full rebuild and cost the
-      same in a store of 5 sessions as of 50, except that an OpenCode
-      database change compares every session one query returns). It also
-      covers YA activity as production reports it: on an OpenCode session it
-      reads only the database, and on a Grok session it still scans the whole
-      store
+      walk for all project readers and one more for ids it does not have,
+      bounded Copilot scan concurrency, and reported single-session changes
+      that equal a full rebuild and cost the same in a store of 5 sessions as
+      of 50, except that an OpenCode database change compares every session one
+      query returns). It also covers YA activity as production reports it: on
+      an OpenCode session it reads only the database, and on a Grok session it
+      still scans the whole store
       ([gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
   - Fast UI and rendering PR gates in CI: retained-sidebar switching (retained
     layer identity and `<= 200 ms` p95 switch), safe Markdown scaling (`< 40×`

@@ -16,14 +16,17 @@ import {
 import { OPENCODE_DB_PATH, OPENCODE_STORAGE_DIR } from "../opencode-reader.js";
 import {
   AcceptedStoreIndex,
-  SessionIdClaims,
+  SessionFiles,
   byCodeUnit,
   claimsOf,
   firstOf,
+  foldCase,
+  reportedFiles,
 } from "./accepted-store-index.js";
 import {
   CATALOG_READ_CONCURRENCY,
   NativeStorePaths,
+  nameOnDisk,
   physicalPath,
   samePath,
 } from "./native-store-paths.js";
@@ -78,8 +81,7 @@ export interface OpenCodeStoreIndex {
    * Legacy top-level sessions by `<project>/<file>.json`, with those the
    * database supersedes: such a file is listed again once its row is gone.
    */
-  files: Map<string, string>;
-  claims: SessionIdClaims;
+  files: SessionFiles;
 }
 
 interface OpenCodeFileSession {
@@ -169,7 +171,9 @@ export class OpenCodeSessionCatalogAdapter
     return (
       (file === basename(physical).toLowerCase() ||
         file === basename(this.databasePath).toLowerCase()) &&
-      samePath(await physicalPath(name), physical)
+      // A deleted file cannot say how it was spelled, and reading the
+      // database for another of that name does no harm.
+      samePath((await physicalPath(name)).toLowerCase(), physical.toLowerCase())
     );
   }
 
@@ -185,15 +189,16 @@ export class OpenCodeSessionCatalogAdapter
       }
       const parts = await this.paths.locate(path);
       if (!parts) continue;
-      const [kind, project, file] = parts;
+      const [, project, file] = parts;
+      const kind = parts[0]?.toLowerCase();
       if (kind === undefined) return undefined;
       if (kind === "project") {
         if (project === "global.json") continue;
-        if (project === undefined || project.endsWith(".json"))
+        if (project === undefined || project.toLowerCase().endsWith(".json"))
           return undefined;
       } else if (kind === "session") {
         if (project === undefined || file === undefined) return undefined;
-        if (parts.length === 3 && file.endsWith(".json"))
+        if (parts.length === 3 && file.toLowerCase().endsWith(".json"))
           change.files.add(join(project, file));
       }
       // Messages and parts are no part of a catalog row.
@@ -212,9 +217,12 @@ export class OpenCodeSessionCatalogAdapter
         partial: true,
         rows: [],
       };
-    const scope = await physicalPath(this.storeKey);
+    // The scope a session's own reader gives it. The tree may itself be a
+    // link out of there, so the index is for where that leads as well.
+    const scope = await physicalPath(dirname(this.storeKey));
     const store = JSON.stringify([
       scope,
+      await physicalPath(this.storeKey),
       this.databasePath,
       await physicalPath(this.databasePath),
     ]);
@@ -231,21 +239,28 @@ export class OpenCodeSessionCatalogAdapter
     known: OpenCodeStoreIndex,
     change: OpenCodeChange,
   ): Promise<SessionCatalogAdapterScan> {
+    const reported = await reportedFiles(
+      this.listedNames(change.files, known.worktrees),
+      known.files,
+      async (file) => {
+        const name = await nameOnDisk(join(this.storeKey, "session", file));
+        return name && join(dirname(file), name);
+      },
+      context.signal,
+    );
+    if (!reported) return this.scanAll(context, scope, store, known);
     const catalog =
       change.database || known.databaseUnread
         ? await this.readDatabase()
         : undefined;
-    const readFiles = (files: Iterable<string>) =>
+    const readFiles = (files: Iterable<readonly [string, boolean]>) =>
       mapConcurrent(
         [...files],
         CATALOG_READ_CONCURRENCY,
-        async (file) => {
-          const session = await this.readFileSession(
-            context,
-            scope,
-            known.worktrees,
-            file,
-          );
+        async ([file, exists]) => {
+          const session = exists
+            ? await this.readFileSession(context, scope, known.worktrees, file)
+            : undefined;
           return [
             file,
             session === "outside-mode" ? undefined : session,
@@ -253,14 +268,14 @@ export class OpenCodeSessionCatalogAdapter
         },
         context.signal,
       );
-    const read = new Map(await readFiles(change.files));
+    const read = new Map(await readFiles(reported));
 
     // Ids whose row may now differ, or come from another place or none.
     const affected = new Set<string>();
     const changedFiles = new Map<string, string | undefined>();
     for (const [file, session] of read) {
       changedFiles.set(file, session?.id);
-      const before = known.files.get(file);
+      const before = known.files.idOf(file);
       if (before !== undefined) affected.add(before);
       if (session) affected.add(session.id);
     }
@@ -290,11 +305,11 @@ export class OpenCodeSessionCatalogAdapter
         : databaseBefore;
       const fileBefore =
         databaseBefore === undefined
-          ? firstOf(known.claims.get(id))
+          ? firstOf(known.files.claims.get(id))
           : undefined;
       const file =
         database === undefined
-          ? firstOf(known.claims.after(id, changedFiles, changedClaims))
+          ? firstOf(known.files.claims.after(id, changedFiles, changedClaims))
           : undefined;
       if (database) {
         const session = databaseChanges.has(id) && databaseSessions?.get(id);
@@ -304,7 +319,9 @@ export class OpenCodeSessionCatalogAdapter
       } else if (databaseBefore || fileBefore !== undefined) removed.push(id);
     }
     const revived = await readFiles(
-      [...listedFiles.keys()].filter((file) => !read.has(file)),
+      [...listedFiles.keys()]
+        .filter((file) => !read.has(file))
+        .map((file) => [file, true]),
     );
     for (const [file, session] of revived) {
       // It changed since the index was accepted, unreported.
@@ -332,16 +349,28 @@ export class OpenCodeSessionCatalogAdapter
         for (const [id, digest] of databaseChanges)
           if (digest === undefined) known.database.delete(id);
           else known.database.set(id, digest);
-        for (const [file, id] of changedFiles) {
-          const before = known.files.get(file);
-          if (before !== undefined) known.claims.remove(before, file);
-          known.files.delete(file);
-          if (id === undefined) continue;
-          known.files.set(file, id);
-          known.claims.add(id, file);
-        }
+        for (const [file, id] of changedFiles) known.files.set(file, id);
       }),
     };
+  }
+
+  /** Reported files under the names a listing of their project gives them. */
+  private listedNames(
+    files: ReadonlySet<string>,
+    worktrees: ReadonlyMap<string, string>,
+  ): Set<string> {
+    const names = new Set<string>();
+    for (const file of files) {
+      const project = dirname(file);
+      // A listing goes by the descriptor's spelling of the project.
+      const projects = worktrees.has(project)
+        ? [project]
+        : [...worktrees.keys()].filter(
+            (other) => foldCase(other) === foldCase(project),
+          );
+      for (const other of projects) names.add(join(other, basename(file)));
+    }
+    return names;
   }
 
   private async scanAll(
@@ -351,6 +380,18 @@ export class OpenCodeSessionCatalogAdapter
     known: OpenCodeStoreIndex | undefined,
   ): Promise<SessionCatalogAdapterScan> {
     const catalog = await this.readDatabase();
+    // The published rows leave out what the database hides. Without an index,
+    // as after a restart, a legacy file could be such a session's, so none is
+    // listed anew until the database is read.
+    if (catalog.state === "unreadable" && !known) {
+      const rows = context.publishedRows?.() ?? [];
+      return {
+        sourceVersion: String(context.targetGeneration),
+        rows: rows.map((row) => ({ ...row })),
+        metrics: { databaseUnreadable: 1, rows: rows.length },
+        accepted: this.known.replacing(store, undefined),
+      };
+    }
     const { rows, database } =
       catalog.state === "read"
         ? {
@@ -362,7 +403,10 @@ export class OpenCodeSessionCatalogAdapter
               ]),
             ),
           }
-        : this.publishedDatabase(context, known);
+        : {
+            rows: this.publishedDatabaseRows(context),
+            database: new Map(known?.database),
+          };
     let skippedByMode = 0;
     if (catalog.state === "read")
       for (const session of catalog.sessions.values())
@@ -394,13 +438,11 @@ export class OpenCodeSessionCatalogAdapter
       (file) => this.readFileSession(context, scope, worktrees, file),
       context.signal,
     );
-    const files = new Map<string, string>();
-    const claims = new SessionIdClaims();
+    const files = new SessionFiles();
     for (const [index, session] of read.entries()) {
       if (session === "outside-mode") skippedByMode += 1;
       if (!session || session === "outside-mode") continue;
       files.set(paths[index]!, session.id);
-      claims.add(session.id, paths[index]!);
       if (!rows.has(session.id) && !database.has(session.id))
         rows.set(session.id, session.row);
     }
@@ -427,7 +469,6 @@ export class OpenCodeSessionCatalogAdapter
               databaseUnread: catalog.state === "unreadable",
               worktrees,
               files,
-              claims,
             }
           : undefined,
       ),
@@ -444,25 +485,16 @@ export class OpenCodeSessionCatalogAdapter
     }
   }
 
-  /** The database as last published, for one that cannot now be read. */
-  private publishedDatabase(
-    context: SessionCatalogScanContext,
-    known: OpenCodeStoreIndex | undefined,
-  ) {
+  /** The database's rows as last published, for one that cannot now be read. */
+  private publishedDatabaseRows(context: SessionCatalogScanContext) {
     const rows = new Map<string, SessionCatalogRow>();
-    // An unknown digest makes the next read list the session again.
-    const database = new Map<string, string | null>(known?.database);
-    for (const row of context.publishedRows?.() ?? []) {
+    for (const row of context.publishedRows?.() ?? [])
       if (
-        row.location.kind !== "database" ||
-        !samePath(row.location.path, this.databasePath) ||
-        !isWithinScanMode(context.mode, Date.parse(row.updatedAt))
+        row.location.kind === "database" &&
+        isWithinScanMode(context.mode, Date.parse(row.updatedAt))
       )
-        continue;
-      rows.set(row.sessionId, { ...row });
-      if (!database.has(row.sessionId)) database.set(row.sessionId, "unknown");
-    }
-    return { rows, database };
+        rows.set(row.sessionId, { ...row });
+    return rows;
   }
 
   /** Rows for the database's listed sessions that the scan mode admits. */
@@ -557,7 +589,7 @@ export class OpenCodeSessionCatalogAdapter
           sourceVersion: fileSourceVersion(stats.mtimeMs, stats.size),
           location: { kind: "file", path },
         }),
-        nativeStorageScope: dirname(scope),
+        nativeStorageScope: scope,
       },
     };
   }

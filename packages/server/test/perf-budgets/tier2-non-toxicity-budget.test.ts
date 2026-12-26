@@ -1,4 +1,6 @@
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import fsp, { mkdir, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
@@ -35,35 +37,57 @@ const MAX_CONCURRENT_READS = 16;
 
 afterEach(cleanupTier2Stores);
 
-/** The size of the largest map or set anything iterates until it is called. */
-function recordLargestWalk(): () => number {
+/** Runs `work`, noting the size of the largest map or set anything iterates. */
+async function withLargestWalk<T>(work: () => Promise<T>) {
   let largest = 0;
   const restore: (() => void)[] = [];
-  for (const prototype of [Map.prototype, Set.prototype] as {
-    size: number;
-  }[])
-    for (const name of [
-      Symbol.iterator,
-      "entries",
-      "keys",
-      "values",
-      "forEach",
-    ]) {
-      const original = Object.getOwnPropertyDescriptor(prototype, name)!;
-      const iterate = original.value as (...args: unknown[]) => unknown;
-      Object.defineProperty(prototype, name, {
-        ...original,
-        value(this: { size: number }, ...args: unknown[]) {
-          largest = Math.max(largest, this.size);
-          return iterate.apply(this, args);
-        },
-      });
-      restore.push(() => Object.defineProperty(prototype, name, original));
-    }
-  return () => {
+  try {
+    for (const prototype of [Map.prototype, Set.prototype] as {
+      size: number;
+    }[])
+      for (const name of [
+        Symbol.iterator,
+        "entries",
+        "keys",
+        "values",
+        "forEach",
+      ]) {
+        const original = Object.getOwnPropertyDescriptor(prototype, name)!;
+        const iterate = original.value as (...args: unknown[]) => unknown;
+        restore.push(() => Object.defineProperty(prototype, name, original));
+        Object.defineProperty(prototype, name, {
+          ...original,
+          value(this: { size: number }, ...args: unknown[]) {
+            largest = Math.max(largest, this.size);
+            return iterate.apply(this, args);
+          },
+        });
+      }
+    const result = await work();
+    return { result, largest };
+  } finally {
     for (const undo of restore) undo();
-    return largest;
+  }
+}
+
+/** The names a listing of `directory` gives its caller, once it is made. */
+function recordDirectory(directory: string): string[] {
+  const names: string[] = [];
+  const original = fsp.readdir;
+  const restore = () => {
+    fsp.readdir = original;
+    syncBuiltinESMExports();
   };
+  cleanups.push(restore);
+  fsp.readdir = (async (...args: Parameters<typeof original>) => {
+    const entries = await original(...args);
+    if (args[0] === directory)
+      for (const entry of entries as unknown as (string | Dirent)[])
+        names.push(typeof entry === "string" ? entry : entry.name);
+    return entries;
+  }) as unknown as typeof original;
+  syncBuiltinESMExports();
+  return names;
 }
 
 describe("Tier-2 stores behind retained collections", () => {
@@ -127,11 +151,7 @@ describe("Tier-2 stores behind retained collections", () => {
     expect((await f.refresh(transcript)).counts).toEqual(NO_FS);
 
     await rm(join(summary("grok-4"), ".."), { recursive: true });
-    expect((await f.refresh(summary("grok-4"))).counts).toMatchObject({
-      stat: 1,
-      readFile: 0,
-      readdir: 0,
-    });
+    expect((await f.refresh(summary("grok-4"))).counts).toEqual(NO_FS);
     expect(await f.row("grok-4")).toBeUndefined();
 
     // A published session becomes a child, and stays one when it is written.
@@ -160,7 +180,7 @@ describe("Tier-2 stores behind retained collections", () => {
     // Without its parent the child is a session of its own.
     await rm(parent, { recursive: true });
     const lost = await f.refresh(join(parent, "summary.json"));
-    expect(lost.counts).toMatchObject({ stat: 2, readFile: 1, readdir: 1 });
+    expect(lost.counts).toMatchObject({ stat: 1, readFile: 1, readdir: 1 });
     expect(lost.emitted).toEqual([{ rows: 1, removed: 1, partial: true }]);
     expect(await f.row("grok-1")).toBeDefined();
 
@@ -239,11 +259,7 @@ describe("Tier-2 stores behind retained collections", () => {
     expect((await f.row("file-2"))?.title).toBe("Migrated");
 
     await rm(edited);
-    expect((await f.refresh(edited)).counts).toMatchObject({
-      stat: 1,
-      readFile: 0,
-      readdir: 0,
-    });
+    expect((await f.refresh(edited)).counts).toEqual(NO_FS);
     expect(await f.row("file-1")).toBeUndefined();
 
     // Legacy messages are no part of a row; a moved project is all of its rows.
@@ -323,9 +339,8 @@ describe("Tier-2 stores behind retained collections", () => {
       await f.refresh();
       const change = async (apply: () => unknown, path: string) => {
         await apply();
-        const walked = recordLargestWalk();
-        const { counts, databaseCalls, emitted } = await f.report(path);
-        const largest = walked();
+        const { result, largest } = await withLargestWalk(() => f.report(path));
+        const { counts, databaseCalls, emitted } = result;
         await f.expectParity();
         return { counts, databaseCalls, emitted, largest };
       };
@@ -550,71 +565,132 @@ describe("Tier-2 store scans", () => {
     expect(missing).toMatchObject({ result: null, counts: NO_FS });
   });
 
-  it("finds a fresh Grok session whose id is not its directory's name", async () => {
-    const root = await temporaryRoot();
-    const { at, project } = await seed(root);
-    const readers = Array.from(
-      { length: 6 },
-      () =>
-        new GrokSessionReader({ sessionsDir: at.grok, projectPath: project }),
-    );
-    cleanups.push(() => {
-      for (const reader of readers) reader.close();
-    });
-    const find = (id: string) =>
-      withFsCounters({ root: at.grok }, () =>
-        Promise.all(readers.map((reader) => reader.getSessionFilePath(id))),
+  describe("for a Grok id the shared walk misses", () => {
+    const WALK = { readdir: 1 + EMPTY_PROJECTS + 1 };
+
+    /** Six readers of one project, and the walk they would then all trust. */
+    async function warm() {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const root = await temporaryRoot();
+      const { at, project } = await seed(root);
+      const readers = Array.from(
+        { length: 6 },
+        () =>
+          new GrokSessionReader({ sessionsDir: at.grok, projectPath: project }),
       );
-    const summary = (directory: string) =>
-      at.grokSession(project, directory, "summary.json");
-    // The walk that every later lookup would otherwise trust.
-    await find("grok-1");
-    const walk = { readdir: 1 + EMPTY_PROJECTS + 1 };
+      cleanups.push(() => {
+        for (const reader of readers) reader.close();
+      });
+      const measure = <T>(work: () => Promise<T>) =>
+        withFsCounters({ root: at.grok }, work);
+      const rewarm = () => readers[0]!.getSessionFilePath("grok-9");
+      await rewarm();
+      return {
+        project,
+        readers,
+        measure,
+        rewarm,
+        summary: (directory: string) =>
+          at.grokSession(project, directory, "summary.json"),
+        /** Every reader's answer, asked at once. */
+        find: async (id: string) => {
+          const { result, counts } = await measure(() =>
+            Promise.all(readers.map((reader) => reader.getSessionFilePath(id))),
+          );
+          expect(new Set(result).size).toBe(1);
+          return { path: result[0], counts };
+        },
+      };
+    }
 
-    await writeGrok(summary("some-directory"), project, "late", "Late");
-    const late = await find("late");
-    expect(new Set(late.result)).toEqual(new Set([summary("some-directory")]));
-    // Six misses share one more walk.
-    expect(late.counts).toMatchObject(walk);
+    it("finds a fresh session whose id is not its directory's name", async () => {
+      const f = await warm();
+      await writeGrok(f.summary("some-directory"), f.project, "late", "Late");
+      const late = await f.find("late");
+      expect(late.path).toBe(f.summary("some-directory"));
+      // Six misses share one more walk.
+      expect(late.counts).toMatchObject(WALK);
 
-    await writeGrok(summary("grok-1"), project, "replacement", "Replaced");
-    const replaced = await find("replacement");
-    expect(new Set(replaced.result)).toEqual(new Set([summary("grok-1")]));
-    expect(replaced.counts).toMatchObject(walk);
-    expect(new Set((await find("grok-1")).result)).toEqual(new Set([null]));
+      vi.advanceTimersByTime(5_000);
+      await f.rewarm();
+      await writeGrok(f.summary("grok-1"), f.project, "replacement", "New");
+      const replaced = await f.find("replacement");
+      expect(replaced.path).toBe(f.summary("grok-1"));
+      expect(replaced.counts).toMatchObject(WALK);
+      expect((await f.find("grok-1")).path).toBeNull();
 
-    // One closed while it waits answers nothing.
-    await writeGrok(summary("another"), project, "closing", "Closing");
-    const closing = readers[0]!.getSessionFilePath("closing");
-    readers[0]!.close();
-    expect(await closing).toBeNull();
-    expect(await readers[1]!.getSessionFilePath("closing")).toBe(
-      summary("another"),
-    );
+      // One closed while it waits answers nothing.
+      vi.advanceTimersByTime(5_000);
+      await f.rewarm();
+      await writeGrok(f.summary("another"), f.project, "closing", "Closing");
+      const closing = f.readers[0]!.getSessionFilePath("closing");
+      f.readers[0]!.close();
+      expect(await closing).toBeNull();
+      expect(await f.readers[1]!.getSessionFilePath("closing")).toBe(
+        f.summary("another"),
+      );
+    });
+
+    it("walks the store once in five seconds for ids it does not have", async () => {
+      const f = await warm();
+      const [reader] = f.readers;
+      const serial = (ids: string[]) =>
+        f.measure(async () => {
+          for (const id of ids)
+            expect(await reader!.getSessionFilePath(id)).toBeNull();
+        });
+      const absent = ["gone", "gone", "gone", "lost", "missing", "never"];
+      expect((await serial(absent)).counts).toMatchObject({
+        ...WALK,
+        readFile: 0,
+        // The walk, and each lookup's own directory.
+        stat: SESSIONS + absent.length,
+      });
+      expect((await serial(absent)).counts).toMatchObject({
+        readdir: 0,
+        stat: absent.length,
+      });
+
+      // A summary seen to have changed is not held back by those misses.
+      await writeGrok(f.summary("grok-1"), f.project, "replacement", "New");
+      expect(await reader!.getSessionFilePath("grok-1")).toBeNull();
+      expect(await reader!.getSessionFilePath("replacement")).toBe(
+        f.summary("grok-1"),
+      );
+
+      // Nor is an unlisted session for longer than the five seconds.
+      await writeGrok(f.summary("some-directory"), f.project, "late", "Late");
+      expect((await f.find("late")).path).toBeNull();
+      vi.advanceTimersByTime(5_000);
+      expect((await f.find("late")).path).toBe(f.summary("some-directory"));
+    });
   });
 
   describe("of Copilot", () => {
-    /** Holds every session's read until it is let go. */
+    /** Holds every session's read once made, until it is let go. */
     async function held() {
       const root = await temporaryRoot();
       const { at } = await seed(root);
-      const locate = copilotTranscript.locateCopilotTranscript;
+      const read = copilotTranscript.readCopilotTranscriptHead;
       const waiting: { finish(): void; fail(error: Error): void }[] = [];
       const state = { running: 0, most: 0, calls: 0 };
-      vi.spyOn(copilotTranscript, "locateCopilotTranscript").mockImplementation(
-        async (...args) => {
-          state.calls += 1;
-          state.most = Math.max(state.most, ++state.running);
-          try {
-            await new Promise<void>((finish, fail) => {
-              waiting.push({ finish, fail });
-            });
-            return await locate(...args);
-          } finally {
-            state.running -= 1;
-          }
-        },
-      );
+      vi.spyOn(
+        copilotTranscript,
+        "readCopilotTranscriptHead",
+      ).mockImplementation(async (...args) => {
+        state.calls += 1;
+        state.most = Math.max(state.most, ++state.running);
+        try {
+          const head = await read(...args);
+          await new Promise<void>((finish, fail) => {
+            waiting.push({ finish, fail });
+          });
+          return head;
+        } finally {
+          state.running -= 1;
+        }
+      });
+      const listed = recordDirectory(at.copilot);
       const controller = new AbortController();
       const scan = new CopilotSessionCatalogAdapter(at.copilot).scan({
         catalogEpoch: "epoch",
@@ -630,7 +706,7 @@ describe("Tier-2 store scans", () => {
       const isWaiting = (count: number) =>
         vi.waitFor(() => expect(waiting).toHaveLength(count), { interval: 1 });
       return {
-        at,
+        listed,
         scan,
         state,
         waiting,
@@ -642,7 +718,7 @@ describe("Tier-2 store scans", () => {
     const tick = () => new Promise((resolve) => setImmediate(resolve));
 
     it("reads at most sixteen sessions at once, and keeps their order", async () => {
-      const { at, scan, state, waiting, isWaiting } = await held();
+      const { listed, scan, state, waiting, isWaiting } = await held();
       for (let left = SESSIONS; left > 0; left -= MAX_CONCURRENT_READS) {
         await isWaiting(Math.min(left, MAX_CONCURRENT_READS));
         // Each batch ends last first.
@@ -652,9 +728,8 @@ describe("Tier-2 store scans", () => {
         }
       }
       const rows = [...((await scan).rows as SessionCatalogRow[])];
-      expect(rows.map((row) => row.sessionId)).toEqual(
-        await readdir(at.copilot),
-      );
+      expect(listed).toHaveLength(SESSIONS);
+      expect(rows.map((row) => row.sessionId)).toEqual(listed);
       expect(state).toEqual({
         running: 0,
         most: MAX_CONCURRENT_READS,

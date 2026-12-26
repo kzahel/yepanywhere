@@ -114,8 +114,15 @@ request discovery (Codex still does, see
 A changed set that mixes native-store paths and files updates those stores and
 rereads those files. A Grok or OpenCode store updates from the named sessions
 alone, and otherwise scans itself whole: for a path naming the store, a project
-directory or an OpenCode project descriptor, or when a file it falls back to
-has changed unreported. Either result equals a complete scan.
+directory or an OpenCode project descriptor, when a file it falls back to has
+changed unreported, or when two names that differ only in case both exist.
+Either result equals a complete scan of the same readable files. Two things a
+scoped update does not see: a change nobody reported, and an OpenCode directory
+alias pointed elsewhere without a change to its row.
+
+On a filesystem that ignores case, a path can be reported in another case than
+the file has, or had before it was deleted. The disk's own spelling is used
+where the file exists, and each known spelling that no longer does is removed.
 
 A scoped update needs facts its rows do not hold: which parent hides a child,
 which files claim an id, and which ids OpenCode's database has. The catalog's
@@ -132,7 +139,10 @@ session id with its parentage. An id the database holds, even as a child,
 supersedes a legacy file with that id; once it is deleted there, only that
 file is read and listed again. A database that is absent holds no sessions,
 but one that cannot be read keeps its published rows, and is read again with
-the next change to the store.
+the next change to the store. Meanwhile legacy files still update, except when
+no index says which ids the database holds, as after a restart. Then the whole
+store stays as published, because a legacy file could be a session the database
+hides.
 
 Session activity events do not invalidate the whole catalog: most families hear
 of it from their watchers. Two stores are observed only internally. Activity on

@@ -1,6 +1,13 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rename, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
+import {
+  SessionFiles,
+  foldCase,
+  reportedFiles,
+} from "../../src/sessions/catalog-adapters/accepted-store-index.js";
 import {
   NativeCatalogIndexes,
   type NativeCatalogOptions,
@@ -11,10 +18,13 @@ import type {
   SessionCatalogScanContext,
 } from "../../src/sessions/catalog-types.js";
 import { SessionCatalogService } from "../../src/services/SessionCatalogService.js";
+import { createCatalogSessionLookup } from "../../src/sessions/catalog-session-lookup.js";
+import { OpenCodeSessionReader } from "../../src/sessions/opencode-reader.js";
 import { getProviderSqliteWorker } from "../../src/storage/provider-sqlite-worker-host.js";
 import { withFsCounters } from "../perf-budgets/helpers/fs-counter.js";
 import {
   NO_FS,
+  cleanups,
   cleanupTier2Stores,
   fixture,
   writeGrok,
@@ -195,7 +205,188 @@ describe("a native store's index", () => {
   });
 });
 
+describe("a session file reported under another spelling", () => {
+  /** What a disk with these files answers, minding case or not. */
+  const reported = async (
+    names: string[],
+    {
+      known,
+      disk,
+      mindsCase,
+    }: Record<"known" | "disk", string[]> & {
+      mindsCase: boolean;
+    },
+  ) => {
+    const files = new SessionFiles();
+    for (const file of known) files.set(file, `id of ${file}`);
+    const found = await reportedFiles(
+      names,
+      files,
+      async (name) =>
+        disk.find((file) =>
+          mindsCase ? file === name : foldCase(file) === foldCase(name),
+        ),
+      new AbortController().signal,
+    );
+    return found && Object.fromEntries(found);
+  };
+
+  it("is the one a filesystem that ignores case has", async () => {
+    const known = ["p/abc", "p/other"];
+    const on = (disk: string[]) => ({ known, disk, mindsCase: false });
+    expect(await reported(["p/ABC"], on([]))).toEqual({
+      "p/ABC": false,
+      "p/abc": false,
+    });
+    const written = { "p/ABC": false, "p/abc": true };
+    expect(await reported(["p/ABC"], on(["p/abc"]))).toEqual(written);
+    expect(await reported(["p/abc", "p/ABC"], on(["p/abc"]))).toEqual(written);
+    // Renamed, whichever name is reported.
+    const renamed = { "p/ABC": true, "p/abc": false };
+    expect(await reported(["p/ABC"], on(["p/ABC"]))).toEqual(renamed);
+    expect(await reported(["p/abc"], on(["p/ABC"]))).toEqual(renamed);
+  });
+
+  it("is itself alone on a filesystem that minds case", async () => {
+    const known = ["p/abc", "p/ABC"];
+    const on = (disk: string[]) => ({ known, disk, mindsCase: true });
+    expect(await reported(["p/ABC"], on(["p/abc"]))).toEqual({
+      "p/ABC": false,
+    });
+    // Only a listing tells two files from one with two names.
+    expect(await reported(["p/ABC"], on(known))).toBeUndefined();
+  });
+
+  it("leaves the catalog as a rebuild would", async () => {
+    const f = await fixture({ sessions: SESSIONS });
+    const grok = (directory: string) =>
+      f.at.grokSession(f.project, directory, "summary.json");
+    const legacy = (file: string, project?: string) =>
+      f.at.legacy(file, project);
+    await writeGrok(grok("abc"), f.project, "abc", "Grok lower");
+    await writeLegacy(legacy("def"), "def", "Legacy lower");
+    await f.refresh();
+    const ignoresCase = await stat(grok("ABC")).then(
+      () => true,
+      () => false,
+    );
+    if (!ignoresCase) {
+      await writeGrok(grok("ABC"), f.project, "ABC", "Grok upper");
+      await writeLegacy(legacy("DEF"), "DEF", "Legacy upper");
+      await f.refresh(grok("ABC"), legacy("DEF"));
+      expect((await f.row("ABC"))?.title).toBe("Grok upper");
+      await rm(join(grok("ABC"), ".."), { recursive: true });
+      await rm(legacy("DEF"));
+      const gone = await f.refresh(grok("ABC"), legacy("DEF"));
+      expect(gone.counts).toEqual(NO_FS);
+      expect(await f.row("ABC")).toBeUndefined();
+      expect(await f.row("DEF")).toBeUndefined();
+      expect((await f.row("abc"))?.title).toBe("Grok lower");
+      expect((await f.row("def"))?.title).toBe("Legacy lower");
+      return;
+    }
+    await writeGrok(grok("abc"), f.project, "abc", "Grok written");
+    await writeLegacy(legacy("def"), "def", "Legacy written");
+    const written = await f.refresh(grok("ABC"), legacy("DEF", "LEGACY"));
+    expect(written.counts.readdir).toBe(1);
+    expect((await f.row("abc"))?.location).toMatchObject({ path: grok("abc") });
+    expect((await f.row("def"))?.title).toBe("Legacy written");
+
+    await rename(join(grok("abc"), ".."), join(grok("ABC"), ".."));
+    await rename(legacy("def"), legacy("DEF"));
+    await f.refresh(grok("abc"), legacy("def"));
+    expect((await f.row("abc"))?.location).toMatchObject({ path: grok("ABC") });
+    expect((await f.row("def"))?.location).toMatchObject({
+      path: legacy("DEF"),
+    });
+
+    await rm(join(grok("ABC"), ".."), { recursive: true });
+    await rm(legacy("DEF"));
+    const gone = await f.refresh(grok("aBc"), legacy("dEf", "LEGACY"));
+    expect(gone.counts).toEqual(NO_FS);
+    expect(await f.row("abc")).toBeUndefined();
+    expect(await f.row("def")).toBeUndefined();
+
+    f.closeDatabase();
+    for (const suffix of ["", "-wal", "-shm"])
+      await rm(`${f.at.database}${suffix}`, { force: true });
+    await f.refresh(join(f.at.database, "..", "OPENCODE.db"));
+    expect(await f.row("db-1")).toBeUndefined();
+  });
+});
+
+describe("OpenCode's legacy tree", () => {
+  it("scopes its rows as their reader does when it alone is a link", async () => {
+    const f = await fixture({ sessions: SESSIONS });
+    const storageDir = join(f.root, "elsewhere", "storage");
+    await mkdir(join(storageDir, ".."));
+    await symlink(f.at.storage, storageDir, "junction");
+    const owner = f.catalogOwner("linked", { openCodeStorageDir: storageDir });
+    await owner.refresh();
+    await writeLegacy(f.at.legacy("file-1"), "file-1", "Renamed");
+    owner.invalidate(f.at.legacy("file-1"));
+    await owner.refresh();
+
+    const reader = new OpenCodeSessionReader({
+      storageDir,
+      databasePath: f.at.database,
+      projectPath: f.project,
+      opencodePath: join(f.root, "no-such-command"),
+    });
+    cleanups.push(() => reader.close());
+    const projectId = toUrlProjectId(f.project);
+    // One row from a whole scan, and one from its own change.
+    for (const id of ["file-2", "file-1"]) {
+      const native = await reader.getNativeSessionRef(parseNativeSessionId(id));
+      const row = await f.row(id, owner);
+      expect(row?.nativeStorageScope).toBe(join(f.root, "elsewhere"));
+      expect(native?.storageScope).toBe(row?.nativeStorageScope);
+      const lookup = createCatalogSessionLookup(owner, {
+        identities: { resolveYa: () => ({ projectId, native }) },
+        getMetadata: () => undefined,
+      } as unknown as SessionMetadataService);
+      const found = await lookup(projectId, crypto.randomUUID(), "opencode");
+      expect(found?.sessionId).toBe(id);
+    }
+  });
+});
+
 describe("OpenCode's database", () => {
+  it("shows no more than was published when it cannot be read after a restart", async () => {
+    const f = await fixture({ sessions: SESSIONS });
+    f.addToDatabase("file-1", "Migrated");
+    f.db.exec("UPDATE session SET parent_id = 'db-1' WHERE id = 'file-1'");
+    const before = f.catalogOwner("restarted");
+    await before.refresh();
+    const listed = async (owner = before) =>
+      (await f.rows(owner)).map((row) => row.sessionId).sort();
+    const published = await listed();
+    expect(published).toContain("db-1");
+    expect(published).not.toContain("file-1");
+    await before.dispose();
+
+    const run = vi
+      .spyOn(getProviderSqliteWorker(), "run")
+      .mockRejectedValue(new Error("database is locked"));
+    const owner = f.catalogOwner("restarted");
+    // Whole, then for a change to a file the database may supersede.
+    await owner.refresh();
+    expect(await listed(owner)).toEqual(published);
+    const legacy = f.at.legacy("file-1");
+    await writeLegacy(legacy, "file-1", "Stale");
+    owner.invalidate(legacy);
+    await owner.refresh();
+    expect(await listed(owner)).toEqual(published);
+
+    // The next change reads the database, and the store with it.
+    run.mockRestore();
+    f.db.exec("UPDATE session SET parent_id = NULL WHERE id = 'file-1'");
+    owner.invalidate(legacy);
+    await owner.refresh();
+    expect((await f.row("file-1", owner))?.title).toBe("Migrated");
+    await f.expectParity(owner);
+  });
+
   it("hides the legacy file of a session it holds as a child", async () => {
     const f = await fixture({ sessions: SESSIONS });
     f.addToDatabase("file-1", "Migrated");
