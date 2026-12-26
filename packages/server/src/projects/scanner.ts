@@ -19,6 +19,12 @@ import {
   ProjectDiscoveryHandover,
   type ProjectScanTiming,
 } from "./project-discovery-handover.js";
+import {
+  addProviderSessionCount,
+  latestActivity,
+  withProviderSessionCounts,
+  sessionDirectoryFacts,
+} from "./project-session-counts.js";
 import type { CatalogProjectSource } from "./catalog-projects.js";
 import {
   changedProjects,
@@ -26,7 +32,17 @@ import {
   catalogProjectFor,
   catalogFileProject,
   isHomeFallbackProject,
+  registeredProject,
 } from "./catalog-projects.js";
+import type {
+  ProjectWorktreeLinks,
+  WorktreeFoldPolicy,
+} from "./project-worktree-links.js";
+import {
+  type ListProjectsOptions,
+  WorktreeProjectFolding,
+} from "./worktree-project-folding.js";
+import { settleDiscovery, type SettledProjects } from "./settled-projects.js";
 import { claudeCwdProjectDirectory } from "./claude-project-directory.js";
 import type { Dirent } from "node:fs";
 import {
@@ -89,6 +105,10 @@ export interface ScannerOptions {
    * Read on every project read, since sandboxes are not in the scanned tree.
    */
   getSandboxSessionDirs?: () => ReadonlyMap<string, readonly string[]>;
+  /** Files linked git worktrees under their project; absent lists them apart. */
+  worktreeLinks?: ProjectWorktreeLinks;
+  /** Defaults to refusing worktrees and projects with different owners. */
+  mayFoldWorktree?: WorktreeFoldPolicy;
 }
 
 export interface GetProjectOptions {
@@ -103,51 +123,6 @@ export interface GetProjectOptions {
 }
 
 const CLAUDE_PROJECT_SCAN_BATCH_SIZE = 16;
-
-function addProviderSessionCount(
-  project: Project,
-  provider: ProviderName,
-  count: number,
-): void {
-  project.sessionCount += count;
-  project.sessionCountsByProvider = {
-    ...project.sessionCountsByProvider,
-    [provider]: (project.sessionCountsByProvider?.[provider] ?? 0) + count,
-  };
-}
-
-function latestActivity(
-  current: string | null,
-  next: string | null,
-): string | null {
-  if (!next) return current;
-  if (!current) return next;
-  return next > current ? next : current;
-}
-
-function withProviderSessionCounts(project: Project): Project {
-  return {
-    ...project,
-    sessionCountsByProvider: {
-      ...project.sessionCountsByProvider,
-      [project.provider]:
-        project.sessionCountsByProvider?.[project.provider] ??
-        project.sessionCount,
-    },
-  };
-}
-
-/**
- * How often a settled read tries again when the stores changed while the last
- * pass read them. Steady writes must not hold a reader forever.
- */
-const MAX_SETTLING_PASSES = 5;
-
-/** `complete` is false if a project might exist that `projects` lacks. */
-export interface SettledProjects {
-  projects: Pick<Project, "id" | "path">[];
-  complete: boolean;
-}
 
 export class ProjectScanner {
   private projectsDir: string;
@@ -195,6 +170,12 @@ export class ProjectScanner {
     version: string;
     snapshot: ProjectSnapshot;
   };
+  private folded?: {
+    native: ProjectSnapshot;
+    revision: number;
+    snapshot: ProjectSnapshot;
+  };
+  private readonly folding?: WorktreeProjectFolding;
   private projectFacts?: ProjectDiscoveryFacts;
   private readonly handover = new ProjectDiscoveryHandover();
   private published?: ReturnType<typeof changedProjects>;
@@ -217,6 +198,17 @@ export class ProjectScanner {
     this.projectScanCachePath = options.projectScanCachePath ?? null;
     this.getSandboxSessionDirs = options.getSandboxSessionDirs ?? null;
     this.eventBus = options.eventBus;
+    if (options.worktreeLinks)
+      this.folding = new WorktreeProjectFolding({
+        links: options.worktreeLinks,
+        mayFold:
+          options.mayFoldWorktree ??
+          ((worktree, owner) =>
+            this.projectMetadataService?.getProjectOwner(worktree) ===
+            this.projectMetadataService?.getProjectOwner(owner)),
+        registered: (path, activity) => this.registeredProject(path, activity),
+        eventBus: this.eventBus,
+      });
     if (options.projectFactsDatabase)
       this.projectFacts = new ProjectDiscoveryFacts({
         database: options.projectFactsDatabase,
@@ -237,8 +229,10 @@ export class ProjectScanner {
         changed: (project) => {
           Object.assign(this.snapshot?.byId.get(project.id) ?? {}, project);
           this.joined = undefined;
+          this.folded = undefined;
         },
         eventBus: this.eventBus,
+        listedProjectId: (id) => this.folding?.owningProjectId(id) ?? id,
         invalidate: () => {
           this.catalogProjects?.invalidate?.();
           this.invalidateCache();
@@ -250,23 +244,45 @@ export class ProjectScanner {
         if (event.type === "file-change") {
           this.handleFileChange(event);
         } else if (event.type === "session-catalog-updated") {
-          const view = this.catalogProjects?.peek();
-          if (!view || this.published?.version === view.version) return;
-          this.published = changedProjects(
-            view,
-            this.published ?? this.joined?.snapshot.projects ?? [],
-            this.joinedSnapshot().projects,
-          );
-          if (this.published.announce)
-            this.eventBus?.emit({
-              type: "projects-changed",
-              collectionRefresh: true,
-              projectIds: this.published.ids,
-              timestamp: new Date().toISOString(),
-            });
+          const { folding } = this;
+          const native = this.sweptProjects();
+          if (!folding?.needsSweep(native)) return this.announceCatalog();
+          void folding
+            .sweep(native)
+            .catch((error: unknown) =>
+              console.warn("[ProjectScanner] worktree check failed:", error),
+            )
+            .then(() => this.announceCatalog());
         }
       });
     }
+  }
+
+  /** Announce the projects a catalog publication changed. */
+  private announceCatalog(): void {
+    const view = this.catalogProjects?.peek();
+    if (this.disposed || !view || this.published?.version === view.version)
+      return;
+    this.published = changedProjects(
+      view,
+      this.published ?? this.folded?.snapshot.projects ?? [],
+      this.joinedSnapshot().projects,
+    );
+    if (this.published.announce)
+      this.eventBus?.emit({
+        type: "projects-changed",
+        collectionRefresh: true,
+        projectIds: this.published.ids,
+        timestamp: new Date().toISOString(),
+      });
+  }
+
+  /** Every visible folder discovery knows, before worktrees are filed away. */
+  private sweptProjects(scanned?: readonly Project[]) {
+    return [
+      ...(scanned ?? this.snapshot?.projects ?? []),
+      ...(this.catalogProjects?.peek().projects ?? []),
+    ].filter(({ path }) => !this.isHiddenProjectPath(path));
   }
 
   /**
@@ -286,14 +302,17 @@ export class ProjectScanner {
     return this.joinedSnapshot().projects;
   }
 
-  async listProjects(): Promise<Project[]> {
+  async listProjects(options?: ListProjectsOptions): Promise<Project[]> {
     const base = await this.getSnapshot();
     await this.catalogProjects?.read(true);
-    const snapshot = this.joinedSnapshot(base);
+    const folded = options?.worktrees !== "separate";
+    const snapshot = folded
+      ? this.joinedSnapshot(base)
+      : this.nativeSnapshot(base);
     const sandboxDirs = this.sandboxSessionDirs();
     return Promise.all(
       snapshot.projects.map((project) =>
-        this.readProject(project, sandboxDirs),
+        this.readProject(project, sandboxDirs, folded),
       ),
     );
   }
@@ -304,20 +323,15 @@ export class ProjectScanner {
    * after a failed catalog refresh it still shows the saved rows. Here those
    * rows count only once this process has read every change in the provider
    * stores itself; without them the list is not `complete`. The home folder
-   * listed when nothing is found is no project.
+   * listed when nothing is found is no project. Files are granted and kept by
+   * folder, so a worktree is listed apart.
    */
   async listSettledProjects(): Promise<SettledProjects> {
-    // The file scan can report a change the catalog must then read.
-    let base = await this.getSnapshot();
-    let complete = !this.catalogProjects;
-    for (let pass = 0; !complete && pass < MAX_SETTLING_PASSES; pass++) {
-      const view = await this.catalogProjects?.read(true);
-      // The wait for the catalog can outlast the scan.
-      base = await this.getSnapshot();
-      complete = this.catalogProjects?.peek().verified ?? false;
-      if (view?.refreshError) break;
-    }
-    const { projects } = complete ? this.joinedSnapshot(base) : base;
+    const { base, complete } = await settleDiscovery(
+      () => this.getSnapshot(),
+      this.catalogProjects,
+    );
+    const { projects } = complete ? this.nativeSnapshot(base) : base;
     return {
       projects: projects.filter(
         (project) =>
@@ -332,11 +346,32 @@ export class ProjectScanner {
   async listFileCatalogProjects(): Promise<Project[]> {
     const snapshot = await this.getSnapshot();
     return Promise.all(
-      snapshot.projects.map((project) => this.readProject(project)),
+      snapshot.projects.map((project) =>
+        this.readProject(project, this.sandboxSessionDirs(), false),
+      ),
     );
   }
 
+  /** The listed projects: native folders with worktrees under their owner. */
   private joinedSnapshot(base = this.snapshot): ProjectSnapshot {
+    const native = this.nativeSnapshot(base);
+    const revision = this.folding?.revision ?? 0;
+    if (this.folded?.native === native && this.folded.revision === revision)
+      return this.folded.snapshot;
+    const snapshot = this.folding
+      ? this.buildSnapshot(
+          this.folding
+            .fold(native.projects)
+            .filter((project) => !this.isHiddenProjectPath(project.path)),
+          native.timestamp,
+        )
+      : native;
+    this.folded = { native, revision, snapshot };
+    return snapshot;
+  }
+
+  /** File and catalog discovery joined, one project per folder. */
+  private nativeSnapshot(base: ProjectSnapshot | null): ProjectSnapshot {
     const view = this.catalogProjects?.peek();
     if (!view?.projects.length) return base ?? this.buildSnapshot([]);
     if (this.joined?.base === base && this.joined.version === view.version)
@@ -374,7 +409,7 @@ export class ProjectScanner {
   }
 
   /** Retained project reads never wait for provider discovery or sandbox counts. */
-  async readRetainedProjects(): Promise<{
+  async readRetainedProjects(options?: ListProjectsOptions): Promise<{
     projects: Project[];
     complete: boolean;
     refreshing: boolean;
@@ -387,8 +422,12 @@ export class ProjectScanner {
     const catalog = await this.catalogProjects?.read();
     if (this.disposed) throw new Error("Project scanner is disposed");
     const sandboxDirs = this.sandboxSessionDirs();
+    const separate = options?.worktrees === "separate";
+    const listed = separate
+      ? this.nativeSnapshot(this.snapshot)
+      : this.joinedSnapshot();
     const projects = new Map(
-      this.joinedSnapshot().projects.map((project) => [
+      listed.projects.map((project) => [
         getProjectIdentityKey(project.path),
         this.cloneProject(project, sandboxDirs),
       ]),
@@ -398,6 +437,7 @@ export class ProjectScanner {
       this.projectMetadataService?.getAllProjects() ?? {},
     )) {
       const path = canonicalizeProjectPath(metadata.path);
+      if (!separate && this.folding?.isFolded(path)) continue;
       const identity = getProjectIdentityKey(path);
       // Once discovery has run, registration cannot resurrect an absent directory.
       if (this.snapshot && !projects.has(identity)) continue;
@@ -424,19 +464,7 @@ export class ProjectScanner {
   }
 
   private registeredProject(path: string, addedAt: string): Project {
-    return {
-      id: encodeProjectId(path),
-      path,
-      name: getProjectName(path),
-      sessionCount: 0,
-      sessionCountsByProvider: { claude: 0 },
-      sessionDir: join(this.projectsDir, claudeCwdProjectDirectory(path)),
-      hasCodexSessions: false,
-      activeOwnedCount: 0,
-      activeExternalCount: 0,
-      lastActivity: addedAt,
-      provider: "claude",
-    };
+    return registeredProject(this.projectsDir, path, addedAt);
   }
 
   /** Display identity from the last file discovery, with current visibility and name. */
@@ -660,6 +688,7 @@ export class ProjectScanner {
       registrations,
     );
     if (proof) proof.registrations = registrations;
+    await this.folding?.sweep(this.sweptProjects(projects));
     const snapshot = this.buildSnapshot(projects);
     return {
       snapshot,
@@ -941,10 +970,12 @@ export class ProjectScanner {
    * A project as read: its sandbox directories joined, and their sessions
    * counted with its own, so a project whose only sessions ran sandboxed does
    * not read as empty. Only a project with sandbox directories touches disk.
+   * Those of its worktrees count only where `folded` leaves them no own row.
    */
   private async readProject(
     project: Project,
     sandboxDirs = this.sandboxSessionDirs(),
+    folded = true,
   ): Promise<Project> {
     const read = this.cloneProject(project, sandboxDirs);
     if (this.projectMetadataService) {
@@ -960,35 +991,21 @@ export class ProjectScanner {
       project.sessionDir,
       ...(project.mergedSessionDirs ?? []),
     ]);
-    for (const dir of read.mergedSessionDirs ?? []) {
+    const worktreeDirs = (
+      (folded && this.folding?.memberIds(project.id)) ||
+      []
+    ).flatMap((id) => sandboxDirs.get(id) ?? []);
+    for (const dir of new Set([
+      ...(read.mergedSessionDirs ?? []),
+      ...worktreeDirs,
+    ])) {
       if (scanned.has(dir)) continue;
-      const info = await this.getSandboxDirInfo(dir);
+      const info = await sessionDirectoryFacts(dir);
       if (!info) continue;
       addProviderSessionCount(read, "claude", info.sessionCount);
       read.lastActivity = latestActivity(read.lastActivity, info.lastActivity);
     }
     return read;
-  }
-
-  private async getSandboxDirInfo(
-    dir: string,
-  ): Promise<{ sessionCount: number; lastActivity: string } | null> {
-    try {
-      const entries = await readdir(dir, { withFileTypes: true });
-      const dirStat = await stat(dir);
-      return {
-        sessionCount: entries.filter(
-          (entry) =>
-            entry.isFile() &&
-            entry.name.endsWith(".jsonl") &&
-            !entry.name.startsWith("agent-"),
-        ).length,
-        lastActivity: new Date(dirStat.mtimeMs).toISOString(),
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw error;
-    }
   }
 
   private handleFileChange(event: FileChangeEvent): void {
@@ -1243,22 +1260,31 @@ export class ProjectScanner {
         ? this.snapshot
         : await this.getSnapshot(false, projectId);
     await this.catalogProjects?.read();
-    const base = this.projectFacts?.ready
-      ? this.projectFacts.project(projectId)
-      : projectInSnapshot(snapshot, projectId);
-    const project = joinCatalogProject(
-      base && catalogFileProject(base, this.catalogProjects),
-      catalogProjectFor(this.catalogProjects, projectId),
-      (path, activity) => this.registeredProject(path, activity),
-    );
+    const native = (id: string) => {
+      const base = this.projectFacts?.ready
+        ? this.projectFacts.project(id)
+        : projectInSnapshot(snapshot, id);
+      return joinCatalogProject(
+        base && catalogFileProject(base, this.catalogProjects),
+        catalogProjectFor(this.catalogProjects, id),
+        (path, activity) => this.registeredProject(path, activity),
+      );
+    };
+    const own = native(projectId);
+    const project = this.folding
+      ? this.folding.foldInto(own, projectId as UrlProjectId, native)
+      : own;
     return project && !this.isHiddenProjectPath(project.path)
       ? this.readProject(project)
       : null;
   }
 
+  /** A folder filed under a project is shown or hidden with that project. */
   private isHiddenProjectPath(projectPath: string): boolean {
     return (
-      this.projectMetadataService?.isHiddenProjectPath(projectPath) ?? false
+      this.projectMetadataService?.isHiddenProjectPath(
+        this.folding?.owningPath(projectPath) ?? projectPath,
+      ) ?? false
     );
   }
 

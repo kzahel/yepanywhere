@@ -46,6 +46,8 @@ export class ProjectDiscoveryFacts {
       queued: () => void;
       changed: (project: Project) => void;
       eventBus?: EventBus;
+      /** The project a folder is listed under, when that is another one. */
+      listedProjectId?: (projectId: UrlProjectId) => UrlProjectId;
       invalidate: () => void;
     },
   ) {}
@@ -344,7 +346,13 @@ export class ProjectDiscoveryFacts {
       this.options.eventBus?.emit({
         type: "projects-changed",
         collectionRefresh: true,
-        projectIds: [...updates.keys()],
+        projectIds: [
+          ...new Set(
+            [...updates.values()].map(
+              ({ id }) => this.options.listedProjectId?.(id) ?? id,
+            ),
+          ),
+        ],
         timestamp: new Date().toISOString(),
       });
     }

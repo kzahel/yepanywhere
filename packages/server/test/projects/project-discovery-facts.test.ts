@@ -16,6 +16,7 @@ import { ProjectScanner } from "../../src/projects/scanner.js";
 import { CodexSessionScanner } from "../../src/projects/codex-scanner.js";
 import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
+import { ProjectWorktreeLinks } from "../../src/projects/project-worktree-links.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
@@ -25,6 +26,10 @@ import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
+import {
+  addWorktree,
+  createRepository,
+} from "../utils/git-worktree-fixture.js";
 
 const id = "11111111-2222-4333-8444-555555555555";
 let root: string;
@@ -39,8 +44,10 @@ afterEach(async () => {
   closeTestDiscoveryDatabases();
   if (root) await rm(root, { recursive: true, force: true });
 });
-async function setup() {
+/** With `inWorktree` every session runs in a linked worktree of `main`. */
+async function setup({ inWorktree = false } = {}) {
   root = await realpath(await mkdtemp(join(tmpdir(), "project-facts-")));
+  const main = join(root, "main");
   const projectsDir = join(root, "claude"),
     codexRoot = join(root, "codex"),
     path = join(root, "project");
@@ -48,7 +55,9 @@ async function setup() {
   await Promise.all([
     mkdir(claudeDir, { recursive: true }),
     mkdir(codexRoot),
-    mkdir(path),
+    inWorktree
+      ? createRepository(main).then(() => addWorktree(main, path, "feature"))
+      : mkdir(path),
   ]);
   const claudeFile = join(claudeDir, `${id}.jsonl`);
   await writeFile(
@@ -80,6 +89,7 @@ async function setup() {
     codexScanner,
     eventBus: bus,
     projectFactsDatabase: database,
+    worktreeLinks: inWorktree ? new ProjectWorktreeLinks(database) : undefined,
     getProviderObservationEpoch: () => epoch,
     cacheTtlMs: 0,
     catalogProjects: {
@@ -144,6 +154,7 @@ async function setup() {
       timestamp: new Date().toISOString(),
     });
   return {
+    main,
     path,
     claudeFile,
     claudeDir,
@@ -200,6 +211,42 @@ it("shares accepted project facts across point/list reads; both providers' appen
   expect(dirs).not.toHaveBeenCalled();
   expect(inventory).not.toHaveBeenCalled();
 });
+it.each(["claude", "codex"] as const)(
+  "a %s append in a worktree updates and announces the main project without discovery",
+  async (provider) => {
+    const world = await setup({ inWorktree: true });
+    const mainId = encodeProjectId(world.main);
+    const group = vi.spyOn(world.codexScanner, "listProjects");
+    const inventory = vi.spyOn(scanner, "listFileCatalogProjects");
+    const announced: string[] = [];
+    world.bus.subscribe((event) => {
+      if (event.type === "projects-changed")
+        announced.push(...event.projectIds);
+    });
+    const file = provider === "claude" ? world.claudeFile : world.codexFile;
+    await appendFile(file, "\n");
+    const time = new Date(Date.now() + 10_000);
+    await utimes(file, time, time);
+    // Claude activity is read from the transcript folder.
+    if (provider === "claude") await utimes(world.claudeDir, time, time);
+    world.event(provider, file);
+    await scanner.getProject(mainId);
+    await collections.refresh();
+    const updated = {
+      id: mainId,
+      path: world.main,
+      lastActivity: time.toISOString(),
+      sessionCountsByProvider: { claude: 1, codex: 1 },
+    };
+    expect(await scanner.getProject(mainId)).toMatchObject(updated);
+    expect((await scanner.readRetainedProjects()).projects).toEqual([
+      expect.objectContaining(updated),
+    ]);
+    expect(new Set(announced)).toEqual(new Set([mainId]));
+    expect(group).not.toHaveBeenCalled();
+    expect(inventory).not.toHaveBeenCalled();
+  },
+);
 it("structural changes re-enter discovery and preserve exact native counts/provider precedence", async () => {
   const world = await setup();
   await rm(world.claudeFile);

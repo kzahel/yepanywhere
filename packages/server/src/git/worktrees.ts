@@ -152,6 +152,21 @@ export async function resolveGitWorktree(
   }
 }
 
+/**
+ * {@link resolveGitWorktree} for a caller that acts on "no": it throws when the
+ * system refused to read something, since that says nothing about the folder.
+ */
+export async function readGitWorktree(
+  targetPath: string,
+): Promise<GitWorktree | null> {
+  try {
+    return await inspectGitWorktree(targetPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== undefined) throw error;
+    return null;
+  }
+}
+
 async function inspectGitWorktree(
   targetPath: string,
 ): Promise<GitWorktree | null> {
@@ -381,26 +396,42 @@ export async function isLinkedWorktreeOf(
   candidatePath: string,
 ): Promise<boolean> {
   try {
-    const [tree, owner] = await Promise.all(
-      [candidatePath, ownerProjectPath].map(async (path) =>
-        (await stat(path)).isDirectory() ? resolveGitWorktree(path) : null,
-      ),
-    );
-    if (!tree?.isLinkedWorktree || tree.ownerPath === null) return false;
-    if (!owner || owner.isLinkedWorktree || owner.mainRoot === null)
-      return false;
     return (
-      isSameFolderPath(owner.commonDir, tree.commonDir) &&
-      isSameFolderPath(
-        join(owner.mainRoot, owner.relativeSubpath),
-        tree.ownerPath,
-      ) &&
-      (await staysBelow(owner.mainRoot, ownerProjectPath)) &&
-      (await staysBelow(tree.worktreeRoot, candidatePath))
+      (await checkLinkedWorktree(ownerProjectPath, candidatePath)) === "linked"
     );
   } catch {
     return false;
   }
+}
+
+/**
+ * The same check for a caller that remembers earlier answers. `missing` means
+ * one of the two folders is not there, which refutes nothing. Throws when
+ * either cannot be read.
+ */
+export async function checkLinkedWorktree(
+  ownerProjectPath: string,
+  candidatePath: string,
+): Promise<"linked" | "unrelated" | "missing"> {
+  const paths = [candidatePath, ownerProjectPath];
+  const folders = await Promise.all(
+    paths.map((path) => stat(path).catch(ignoreMissing)),
+  );
+  if (folders.includes(null)) return "missing";
+  if (!folders.every((folder) => folder?.isDirectory())) return "unrelated";
+  const [tree, owner] = await Promise.all(paths.map(readGitWorktree));
+  if (!tree?.isLinkedWorktree || tree.ownerPath === null) return "unrelated";
+  if (!owner || owner.isLinkedWorktree || owner.mainRoot === null)
+    return "unrelated";
+  return isSameFolderPath(owner.commonDir, tree.commonDir) &&
+    isSameFolderPath(
+      join(owner.mainRoot, owner.relativeSubpath),
+      tree.ownerPath,
+    ) &&
+    (await staysBelow(owner.mainRoot, ownerProjectPath)) &&
+    (await staysBelow(tree.worktreeRoot, candidatePath))
+    ? "linked"
+    : "unrelated";
 }
 
 /**

@@ -1,3 +1,4 @@
+import { PROJECT_WORKTREE_LINKS_SCHEMA } from "./migrations/050-project-worktree-links.js";
 import { SESSION_PROJECT_BOSS_SCHEMA } from "./migrations/049-session-project-boss.js";
 import { SESSION_BILLING_EVENTS_SCHEMA } from "./migrations/048-session-billing-events.js";
 import { SESSION_CREATOR_CHANGES_SCHEMA } from "./migrations/047-session-creator-changes.js";
@@ -119,6 +120,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 47, sql: SESSION_CREATOR_CHANGES_SCHEMA },
   { version: 48, sql: SESSION_BILLING_EVENTS_SCHEMA },
   { version: 49, sql: SESSION_PROJECT_BOSS_SCHEMA },
+  { version: 50, sql: PROJECT_WORKTREE_LINKS_SCHEMA },
 ];
 
 /** Construct fixtures with the actual historical schema, never a parallel SQL copy. */

@@ -244,8 +244,15 @@ export type ProjectDisplayNameResolver = (projectPath: string) => string;
  * variations that otherwise create duplicate project records:
  * - backslashes vs forward slashes
  * - lowercase vs uppercase drive letters
+ *
+ * Outside Windows a backslash belongs to a folder's name, so a path that
+ * starts with `/` keeps it: `/a/b\c` and `/a/b/c` are two folders.
  */
-export function canonicalizeProjectPath(path: string): string {
+export function canonicalizeProjectPath(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform !== "win32" && path.startsWith("/")) return path;
   const normalized = path.replace(/\\/g, "/");
   return normalized.replace(/^([a-z]):/, (_match, drive: string) => {
     return `${drive.toUpperCase()}:`;

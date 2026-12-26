@@ -1,5 +1,12 @@
 import { homedir } from "node:os";
-import { decodeProjectId, getProjectIdentityKey } from "./paths.js";
+import { join } from "node:path";
+import { claudeCwdProjectDirectory } from "./claude-project-directory.js";
+import {
+  decodeProjectId,
+  encodeProjectId,
+  getProjectIdentityKey,
+  getProjectName,
+} from "./paths.js";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Project } from "../supervisor/types.js";
 import type { ProviderName } from "@yep-anywhere/shared";
@@ -237,6 +244,27 @@ export function joinCatalogProject(
   if (!project.lastActivity || native.lastActivity > project.lastActivity)
     project.lastActivity = native.lastActivity;
   return project;
+}
+
+/** A project known by its path alone, before any session is read in it. */
+export function registeredProject(
+  projectsDir: string,
+  path: string,
+  addedAt: string,
+): Project {
+  return {
+    id: encodeProjectId(path),
+    path,
+    name: getProjectName(path),
+    sessionCount: 0,
+    sessionCountsByProvider: { claude: 0 },
+    sessionDir: join(projectsDir, claudeCwdProjectDirectory(path)),
+    hasCodexSessions: false,
+    activeOwnedCount: 0,
+    activeExternalCount: 0,
+    lastActivity: addedAt,
+    provider: "claude",
+  };
 }
 
 export function catalogProjectFor(
