@@ -7,10 +7,20 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { bytesToMiB, round, summarize } from "./core.mjs";
+import { bytesToMiB, round } from "./core.mjs";
+import {
+  append,
+  markerRows,
+  openSession,
+  sessionLayers,
+  sessionLink,
+  watchTranscriptRequests,
+} from "./layer2-browser-page.mjs";
+import { typeDuringUpdates } from "./layer2-browser-typing.mjs";
 import { createDetailClient } from "./layer2-clients.mjs";
 import { createLayer2Arm } from "./layer2-headless-driver.mjs";
 import { herdPlan, measureCatalogBuild } from "./layer2-phases.mjs";
+import { WINDOW_SESSIONS, outgrowWindow } from "./layer2-transcript-window.mjs";
 import { requestJson, wait } from "./process-fixture.mjs";
 
 const CYCLE_SESSIONS = [
@@ -20,14 +30,10 @@ const CYCLE_SESSIONS = [
   "history-pi",
   "append-claude",
 ];
-const TYPED = "every key stays where it was typed while updates arrive";
-/** How often the open transcript grows while someone types. */
-const APPEND_EVERY_KEYS = 6;
-
 /** Keeps the server busy as other clients would, until stopped. */
-function startBackgroundHerd(arm, profile) {
+function startBackgroundHerd(arm, profile, appended) {
   const { requestMs } = profile.ceilings;
-  const cursors = CYCLE_SESSIONS.map((key) =>
+  const cursors = [...CYCLE_SESSIONS, ...WINDOW_SESSIONS].map((key) =>
     createDetailClient(arm.fixture.selected.get(key)),
   );
   const errors = [];
@@ -41,12 +47,21 @@ function startBackgroundHerd(arm, profile) {
   const members = herdPlan(profile.clients - 1, cursors, profile.pageLimit);
   const loops = members.map(async ({ sidebar, inbox, detail }, index) => {
     await wait(index * 20);
-    detail.accept(await get(detail.openPath), []);
+    errors.push(...detail.open(await get(detail.openPath)));
     while (!stopped) {
       await get(index % 2 ? sidebar : inbox);
-      errors.push(...detail.accept(await get(detail.catchUpPath()), []));
+      errors.push(...detail.follow(await get(detail.catchUpPath())));
       await wait(250);
     }
+    // Whatever arrived after its last poll, then everything exactly once.
+    errors.push(...detail.follow(await get(detail.catchUpPath())));
+    const markers = appended.get(detail.session.key) ?? [];
+    detail.delivered(markers).forEach((count, marker) => {
+      if (count !== 1)
+        errors.push(
+          `${markers[marker]} reached client ${index} ${count} times`,
+        );
+    });
   });
   const done = Promise.all(loops).catch((error) => {
     errors.push(error.message);
@@ -55,37 +70,23 @@ function startBackgroundHerd(arm, profile) {
     async stop() {
       stopped = true;
       await done;
-      return { clients: members.length, requests, errors };
+      return {
+        clients: members.length,
+        requests,
+        updatesFollowed: [...appended.values()].flat().length,
+        errors,
+      };
     },
   };
 }
 
-const sessionLink = (page, session) =>
-  page
-    .locator(
-      `[data-sidebar-sessions] a[href*="${encodeURIComponent(session.id)}"]`,
-    )
-    .first();
-
-/** Written after a marker: a row's text runs straight on into its clock. */
-const AFTER_MARKER = "arrived";
-
-/** Rows of the visible transcript that carry this exact marker. */
-const markerRows = (page, marker) =>
-  page
-    .locator("[data-message-render-row]:visible")
-    .filter({ hasText: new RegExp(`${marker}(?![\\w-])`) });
-
-const sessionLayers = (page) =>
-  page.locator("[data-session-dom-linger]").count();
-
-async function openAndFollow(page, session, marker, timeout) {
+async function openAndFollow(run, page, session, marker) {
+  const timeout = run.profile.ceilings.requestMs;
   const started = performance.now();
-  await sessionLink(page, session).click({ timeout });
-  await markerRows(page, session.marker).first().waitFor({ timeout });
+  await openSession(page, session, session.marker, timeout);
   const readableMs = performance.now() - started;
   const appended = performance.now();
-  await session.appendReply(marker, AFTER_MARKER);
+  await append(run, session, marker);
   await markerRows(page, marker).first().waitFor({ timeout });
   return {
     readableMs: round(readableMs, 1),
@@ -111,75 +112,6 @@ async function pageRetention(page, cdp) {
   };
 }
 
-/** Arrange for the next key's effect on `element` to be recorded. */
-function acknowledgeNextKey(element) {
-  element.addEventListener(
-    "keydown",
-    (event) => {
-      element.acknowledged = new Promise((resolve) =>
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() =>
-            resolve({
-              ms: performance.now() - event.timeStamp,
-              value: element.value,
-              sameFocusedInput:
-                element.isConnected && document.activeElement === element,
-            }),
-          ),
-        ),
-      );
-    },
-    { once: true },
-  );
-}
-
-/** Type one key at a time while the open transcript keeps growing. */
-async function typeDuringUpdates(page, session, timeout) {
-  const input = page.locator("textarea[data-composer-input]:visible");
-  await input.click({ timeout });
-  const editor = await input.elementHandle();
-  const markers = [];
-  const samples = [];
-  const violations = [];
-  let appends = Promise.resolve();
-  for (const [index, key] of [...TYPED].entries()) {
-    if (index % APPEND_EVERY_KEYS === 0) {
-      const marker = `${session.key}-typing${markers.length}`;
-      markers.push(marker);
-      appends = appends.then(() => session.appendReply(marker, AFTER_MARKER));
-    }
-    await editor.evaluate(acknowledgeNextKey);
-    await page.keyboard.type(key);
-    const sample = await editor.evaluate((element) => element.acknowledged);
-    samples.push(sample.ms);
-    if (!sample.sameFocusedInput)
-      violations.push(`key ${index}: the input was replaced or lost focus`);
-    if (sample.value !== TYPED.slice(0, index + 1))
-      violations.push(`key ${index}: the field held other text`);
-  }
-  await appends;
-  await markerRows(page, markers.at(-1)).first().waitFor({ timeout });
-  const deliveries = [];
-  for (const marker of markers)
-    deliveries.push(await markerRows(page, marker).count());
-  const finalValue = await editor.evaluate((element) => element.value);
-  await editor.dispose();
-  return {
-    keys: samples.length,
-    violations,
-    finalValueKept: finalValue === TYPED,
-    updatesDuringTyping: markers.length,
-    // The whole tail fits the render window, so every update is mounted.
-    missedOrRepeatedUpdates: markers.filter(
-      (_, index) => deliveries[index] !== 1,
-    ),
-    latency: {
-      ...summarize(samples),
-      over100Ms: samples.filter((ms) => ms >= 100).length,
-    },
-  };
-}
-
 async function measureSidebar(run, arm, page, target) {
   const { ceilings } = run.profile;
   const rows = page.locator(
@@ -189,7 +121,7 @@ async function measureSidebar(run, arm, page, target) {
     const started = performance.now();
     await load();
     await rows.first().waitFor({ timeout: ceilings.startupMs });
-    for (const key of CYCLE_SESSIONS)
+    for (const key of [...CYCLE_SESSIONS, ...WINDOW_SESSIONS])
       await sessionLink(page, arm.fixture.selected.get(key)).waitFor({
         timeout: ceilings.requestMs,
       });
@@ -226,33 +158,59 @@ async function drivePage(run, arm, page, evidence) {
     page,
     `${arm.baseUrl}/projects/${project}/sessions/${home.id}`,
   );
+  const transcriptSource = watchTranscriptRequests(page);
+  /** Leave for another session and come back: from the cache, or anew. */
+  const reopen = (session) =>
+    transcriptSource(session, () =>
+      openSession(page, session, session.marker, timeout),
+    );
   evidence.cycles = [];
   for (let cycle = 0; cycle < profile.retentionCycles; cycle += 1)
     await step(`cycle ${cycle + 1}: open, append, leave`, async () => {
       const opens = {};
+      const windows = {};
       for (const key of CYCLE_SESSIONS)
         opens[key] = await openAndFollow(
+          run,
           page,
           selected.get(key),
           `${key}-page${cycle}`,
-          timeout,
         );
-      await sessionLink(page, home).click({ timeout });
-      await markerRows(page, home.marker).first().waitFor({ timeout });
+      for (const key of WINDOW_SESSIONS)
+        windows[key] = await outgrowWindow(
+          run,
+          page,
+          selected.get(key),
+          `c${cycle}`,
+        );
+      await openSession(page, home, home.marker, timeout);
+      const cache = {
+        newest: await reopen(selected.get(WINDOW_SESSIONS.at(-1))),
+        oldest: await reopen(selected.get(CYCLE_SESSIONS[0])),
+      };
+      await openSession(page, home, home.marker, timeout);
       evidence.cycles.push({
         opens,
+        windows,
+        cache,
         retained: await pageRetention(page, cdp),
       });
     });
   evidence.typing = await step("type while updates arrive", async () => {
-    const session = selected.get("history-claude");
-    await sessionLink(page, session).click({ timeout });
-    await markerRows(page, session.marker).first().waitFor({ timeout });
-    return typeDuringUpdates(page, session, timeout);
+    const session = selected.get(WINDOW_SESSIONS[0]);
+    await openSession(page, session, session.marker, timeout);
+    return typeDuringUpdates(run, page, session);
   });
 }
 
-export async function runBrowser(run, evidence) {
+/** The page's settings: only the cache differs from what a new user has. */
+const pageStorage = ({ transcriptCacheMiB }) => ({
+  "yep-anywhere-session-transcript-cache-budget-mb": String(transcriptCacheMiB),
+});
+
+export async function runBrowser(options, evidence) {
+  // What was appended to each session, for every client following it.
+  const run = { ...options, appended: new Map() };
   const { checkout, profile, runMarker, step } = run;
   const playwright = path.join(
     checkout,
@@ -276,11 +234,15 @@ export async function runBrowser(run, evidence) {
       env: { ...process.env, PERF_RUN_ID: runMarker },
       headless: true,
     });
-    const herd = startBackgroundHerd(arm, profile);
+    const herd = startBackgroundHerd(arm, profile, run.appended);
     try {
       const context = await browser.newContext({
         viewport: { width: 1280, height: 800 },
       });
+      await context.addInitScript((settings) => {
+        for (const [key, value] of Object.entries(settings))
+          localStorage.setItem(key, value);
+      }, pageStorage(profile));
       const page = await context.newPage();
       try {
         await drivePage(run, arm, page, evidence);

@@ -81,7 +81,6 @@ copyFileSync(
 
 for (const name of [
   "provider-sqlite-worker.mjs",
-  "provider-sqlite-barrier-worker.mjs",
   "codex-thread-index-seed.mjs",
 ]) {
   copyFileSync(

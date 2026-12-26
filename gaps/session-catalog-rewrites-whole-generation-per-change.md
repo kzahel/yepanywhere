@@ -32,6 +32,10 @@ Still open:
   that costs one stat for every Pi session. Grok's store walk costs an open or
   change the same. The nightly profile allows 1.2 a session for each;
   lower `layer2.allowances` in `scripts/perf-suite/config.json` with the fix.
+- A restart reads every catalog row once, and again as changes to a store are
+  seen: one to three walks in six nightly restarts at 10,000 sessions, whether
+  one client reconnected or twenty. The nightly profile allows five
+  (`restart.sqlRowsScanned` in the same config).
 - First-ever/invalidated list projection builds remain population-sized.
   SQL checkpoint import/index construction is also population-sized, although
   it avoids cold JavaScript catalog/metadata hydration. A canonical mutation

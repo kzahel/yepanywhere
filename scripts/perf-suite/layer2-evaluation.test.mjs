@@ -27,7 +27,10 @@ const MIB = 1024 * 1024;
 const repeat = (count, value) =>
   Array.from({ length: count }, () => structuredClone(value));
 
-const work = (request = {}) => ({ lanes: { request }, requests: {} });
+const work = (request = {}, background = {}) => ({
+  lanes: { request, background },
+  requests: {},
+});
 const everyProvider = (value) =>
   Object.fromEntries(LAYER2_PROVIDERS.map((p) => [p, value(p)]));
 
@@ -75,9 +78,16 @@ function soundHeadless() {
       ["sidebar", "inbox", "detail"].map((kind) => [kind, { last: 20_000 }]),
     ),
     work: work({ nativeBytes: 2 * MIB }),
-    backgroundWork: work({ nativeStats: 300 }),
+    backgroundWork: work({}, { nativeStats: 300, sqlQueries: 80 }),
+  };
+  const evicted = {
+    sourceBytes: MIB,
+    newestBytes: 0,
+    oldestBytes: MIB,
+    oldestAgainBytes: 0,
   };
   const cycle = {
+    eviction: { claude: { ...evicted }, codex: { ...evicted } },
     claudeTranscriptBytes: MIB,
     codexEntryBytes: MIB,
     markdownAugmentBytes: MIB,
@@ -97,8 +107,8 @@ function soundHeadless() {
       pageHerd: {
         clients: headless.clients,
         distinctAnswers: [1, 1],
-        soloWork: work({ sqlQueries: 49 }),
-        work: work({ sqlQueries: 105 }),
+        soloWork: work({ sqlQueries: 49, sqlRowsRead: 513 }),
+        work: work({ sqlQueries: 87, sqlRowsRead: 1_026 }),
       },
       follow: {
         violations: [],
@@ -111,7 +121,7 @@ function soundHeadless() {
       heldOperations: ["antigravity.readRow"],
       expired: false,
       stillHeld: true,
-      heldRequest: { ok: true, drainMs: 700 },
+      heldRequest: { ok: true, beforeRelease: false, drainMs: 700 },
       independent: [
         "version",
         "sidebar",
@@ -121,14 +131,18 @@ function soundHeadless() {
         "detail-pi",
         "detail-copilot",
       ].map((name) => ({ name, beforeRelease: true })),
-      queuedUpdateDrainMs: 900,
+      queuedUpdate: {
+        pendingJobs: 2,
+        readsWhileHeld: [],
+        visibleBeforeRelease: false,
+        drainMs: 900,
+      },
       violations: [],
       worker: { workersFailed: 0 },
     },
     retention: {
       budgets: { claudeTranscriptBytes: 3 * MIB },
       cycles: repeat(headless.retentionCycles, cycle),
-      evicted: true,
       violations: [],
     },
   };
@@ -175,8 +189,32 @@ test("each kind of regression fails the check that names it", () => {
     "restart.herd.updates": (e) => {
       e.restart.herd.violations = ["append-pi delivered x 0 times"];
     },
-    "restart.herd.cost.nativeBytes": (e) => {
+    "restart.herd.startCost.nativeBytes": (e) => {
       e.restart.herd.work = work({ nativeBytes: 20 * 2 * MIB });
+    },
+    "restart.herd.cost.sqlQueries": (e) => {
+      // The cold start's own reads, made once for each client.
+      e.restart.solo.work = work({ sqlQueries: 314 });
+      e.restart.herd.work = work({ sqlQueries: 20 * 314 });
+    },
+    "restart.herd.backgroundCost.sqlQueries": (e) => {
+      e.restart.herd.backgroundWork = work({}, { sqlQueries: 20 * 1_435 });
+    },
+    "restart.herd.startCost.sqlRowsScanned": (e) => {
+      // One walk of the catalog for each client, not a few for the start.
+      e.restart.herd.backgroundWork = work({}, { sqlRowsScanned: 20 * 10_026 });
+    },
+    "restart.follow.catchUpCost.sqlQueries": (e) => {
+      e.restart.follow.catchUpWork = work({ sqlQueries: 20 * 27 });
+    },
+    "population.page.sessions.sqlRowsScanned": (e) => {
+      // One row returned from a walk of the whole table.
+      large(e).pages.sessions.work = work({
+        sqlQueries: 20,
+        sqlRowsRead: 1,
+        sqlFullScans: 1,
+        sqlRowsScanned: 10_026,
+      });
     },
     "restart.herd.detailUsableMs": (e) => {
       e.restart.herd.usableMs.detail.last = 60_001;
@@ -187,18 +225,60 @@ test("each kind of regression fails the check that names it", () => {
     "slowStorage.independentRequestsWaited": (e) => {
       e.slowStorage.independent[1].beforeRelease = false;
     },
-    "slowStorage.queuedUpdateDrainMs": (e) => {
-      e.slowStorage.queuedUpdateDrainMs = 5_001;
+    "slowStorage.queuedUpdate.drainMs": (e) => {
+      e.slowStorage.queuedUpdate.drainMs = 5_001;
+    },
+    "slowStorage.queuedUpdate.visibleBeforeRelease": (e) => {
+      e.slowStorage.queuedUpdate.visibleBeforeRelease = true;
+    },
+    "slowStorage.queuedUpdate.readsWhileHeld": (e) => {
+      e.slowStorage.queuedUpdate.readsWhileHeld = ["op.antigravity.readRow"];
+    },
+    "slowStorage.queuedUpdate.pendingJobs": (e) => {
+      e.slowStorage.queuedUpdate.pendingJobs = 1;
     },
     "retention.heapUsedBytes.flat": (e) => {
       e.retention.cycles.at(-1).heapUsedBytes = 200 * MIB;
     },
-    "retention.evicted": (e) => {
-      e.retention.evicted = false;
+    "retention.cycle2.codex.oldestEvicted": (e) => {
+      e.retention.cycles[2].eviction.codex.oldestBytes = 0;
+    },
+    "retention.cycle0.claude.newestKept": (e) => {
+      e.retention.cycles[0].eviction.claude.newestBytes = MIB;
     },
   };
   for (const [name, change] of Object.entries(cases))
     assert.ok(judge(change).includes(name), name);
+});
+
+test("a time measured backwards is no proof of draining", () => {
+  for (const held of ["heldRequest", "queuedUpdate"])
+    assert.equal(
+      judge((e) => {
+        e.slowStorage[held].drainMs = -1;
+      }).length,
+      1,
+      held,
+    );
+});
+
+test("a simultaneous herd that stops sharing its reads fails", () => {
+  const judgeHerd = (sqlQueries, sqlRowsRead = 1_026) =>
+    judge((e) => {
+      e.restart.pageHerd.work = work({ sqlQueries, sqlRowsRead });
+    });
+  const requests = headless.clients * 2;
+  assert.deepEqual(judgeHerd(87), []);
+  // Shared, but for one query more from each request, or only each client.
+  assert.deepEqual(judgeHerd(87 + requests), ["pageHerd.cost.sqlQueries"]);
+  assert.deepEqual(judgeHerd(87 + headless.clients), [
+    "pageHerd.cost.sqlQueries",
+  ]);
+  // Every client for itself.
+  assert.deepEqual(judgeHerd(headless.clients * 49, headless.clients * 513), [
+    "pageHerd.cost.sqlQueries",
+    "pageHerd.cost.sqlRowsRead",
+  ]);
 });
 
 test("known per-session work is allowed only for the provider that has it", () => {
@@ -276,16 +356,34 @@ function soundBrowser() {
   const opens = {
     "append-pi": { markerRows: 1, mountedRows: 90, parkedLayers: 1 },
   };
+  const window = {
+    loadedTurns: 25,
+    opened: { windowed: false, turns: 20 },
+    windowed: { windowed: true, entries: 5, turns: 3 },
+    trimmed: { windowed: false, turns: 20 },
+  };
+  const cycle = {
+    opens,
+    windows: {
+      "window-claude": structuredClone(window),
+      "window-codex": structuredClone(window),
+    },
+    cache: { newest: "cached", oldest: "whole" },
+    retained,
+  };
   return {
     sidebar: {
       first: { usableMs: 900, rows: 30 },
       reload: { usableMs: 400, rows: 30 },
     },
-    cycles: repeat(browser.retentionCycles, { opens, retained }),
+    cycles: repeat(browser.retentionCycles, cycle),
     typing: {
       violations: [],
       finalValueKept: true,
       missedOrRepeatedUpdates: [],
+      updatesRenderedWhileTyping: 18,
+      controlledStall: { stallMs: 400, keyMs: 360 },
+      latency: { maxMs: 240 },
     },
     pageErrors: [],
     herd: { errors: [], clients: browser.clients - 1, requests: 500 },
@@ -305,6 +403,28 @@ test("browser evidence fails on lost keys, missed updates and growth", () => {
     },
     "browser.typing.updates": (e) => {
       e.typing.missedOrRepeatedUpdates = ["typed-4: 0"];
+    },
+    // Every update came, but only once the last key had been typed.
+    "browser.typing.updatesRenderedWhileTyping": (e) => {
+      e.typing.updatesRenderedWhileTyping = 0;
+    },
+    "browser.typing.controlledStallSeen": (e) => {
+      e.typing.controlledStall.keyMs = 12;
+    },
+    "browser.cycle1.window-codex.windowed": (e) => {
+      e.cycles[1].windows["window-codex"].windowed.windowed = false;
+    },
+    "browser.cycle1.window-codex.mountedTurns": (e) => {
+      e.cycles[1].windows["window-codex"].windowed.turns = 25;
+    },
+    "browser.cycle3.window-claude.keptTurns": (e) => {
+      e.cycles[3].windows["window-claude"].trimmed.turns = 31;
+    },
+    "browser.cycle2.cache.newest": (e) => {
+      e.cycles[2].cache.newest = "whole";
+    },
+    "browser.cycle2.cache.oldest": (e) => {
+      e.cycles[2].cache.oldest = "cached";
     },
     "browser.cycle2.append-pi.update": (e) => {
       e.cycles[2].opens["append-pi"].markerRows = 2;

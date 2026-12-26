@@ -42,23 +42,25 @@ import {
 import { resolveHostEligibilityPolicy } from "./ratchet-evaluation.mjs";
 
 const DRIVERS = {
-  // How many populations each compares.
+  // How many populations each compares, and the sizes only it needs.
   "nightly-headless": {
     run: runHeadless,
     evaluate: evaluateHeadless,
     populations: 2,
+    fields: [],
   },
   "nightly-browser": {
     run: runBrowser,
     evaluate: evaluateBrowser,
     populations: 1,
+    fields: ["windowReplies", "transcriptCacheMiB"],
   },
 };
 
 export const isNightlyDriver = (driver) => Object.hasOwn(DRIVERS, driver);
 
 export function resolveNightlyProfile(config, driver, name) {
-  const { populations } = DRIVERS[driver];
+  const { fields, populations } = DRIVERS[driver];
   const profile = config.layer2?.scenarios?.[name];
   if (!profile) throw new Error(`Unknown nightly scenario: ${name}`);
   const label = `layer2.scenarios.${name}`;
@@ -69,6 +71,7 @@ export function resolveNightlyProfile(config, driver, name) {
     "pageLimit",
     "retentionCycles",
     "cacheBudgetMiB",
+    ...fields,
   ])
     requirePositiveInteger(profile[field], `${label}.${field}`);
   for (const [field, value] of Object.entries(profile.ceilings ?? {}))
@@ -128,13 +131,16 @@ async function measureHostBaseline(policy) {
 }
 
 function printVerdict(verdict) {
-  for (const { name, actual, max, expected } of verdict.failures)
+  for (const { name, actual, min, max, expected } of verdict.failures) {
+    const allowed = [
+      min === undefined ? null : `at least ${min}`,
+      max === undefined ? null : `at most ${max}`,
+    ].filter(Boolean);
     console.log(
       `FAIL ${name}: ${JSON.stringify(actual)}, ` +
-        (max === undefined
-          ? `expected ${JSON.stringify(expected)}`
-          : `allowed ${max}`),
+        (allowed.join(" and ") || `expected ${JSON.stringify(expected)}`),
     );
+  }
   if (verdict.error) console.log(`FAIL run: ${verdict.error}`);
   console.log(
     `${verdict.pass ? "PASS" : "FAIL"} ${verdict.checks - verdict.failures.length}` +

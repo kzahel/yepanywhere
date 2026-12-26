@@ -329,7 +329,7 @@ class NativeIndexes {
     this.summaries.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL, step_count INTEGER, last_user_input_time TEXT, last_modified_time TEXT)`);
     this.upsertSummary = this.summaries.prepare(
-      `INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET step_count = excluded.step_count, last_modified_time = excluded.last_modified_time`,
+      `INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET title = excluded.title, step_count = excluded.step_count, last_modified_time = excluded.last_modified_time`,
     );
     this.opencode = new DatabaseSync(layout.opencodeDatabase);
     this.opencode.exec(`PRAGMA journal_mode=WAL;
@@ -367,6 +367,21 @@ class NativeIndexes {
   close() {
     for (const database of this.databases) database.close();
   }
+}
+
+/** Written after a marker: a row's text runs straight on into its clock. */
+export const AFTER_MARKER = "arrived";
+
+/** A prompt and `replies` replies to it, the last of which says `marker`. */
+export function turnSteps(marker, replies) {
+  return [
+    { type: "prompt", text: "Next question" },
+    ...Array.from({ length: replies - 1 }, (_, index) => ({
+      type: "reply",
+      text: `Working on it, part ${index + 1}`,
+    })),
+    { type: "reply", marker, text: `${marker} ${AFTER_MARKER}` },
+  ];
 }
 
 /** One seeded session; the harness appends to it as its provider's CLI would. */
@@ -515,20 +530,38 @@ class NativeSession {
     return this;
   }
 
+  /** The text of each message that `appendReply(marker)` adds. */
+  replyMessages(marker) {
+    // Grok writes chunks: without a prompt between them, two replies are one.
+    return this.provider === "grok" ? ["Continue", marker] : [marker];
+  }
+
   /** Append one reply now, transcript first as the CLIs do. */
   async appendReply(marker, text = "", at = Date.now()) {
     const step = { type: "reply", marker, text: `${marker} ${text}`.trim() };
     if (this.provider === "opencode") {
       this.writeOpenCode(step, at);
     } else {
-      // Grok writes chunks: without a prompt between them, two replies are one.
-      const prompt = { type: "prompt", text: "Continue" };
-      const steps = this.provider === "grok" ? [prompt, step] : [step];
+      const prompts = this.replyMessages(marker).slice(0, -1);
+      const steps = [
+        ...prompts.map((text) => ({ type: "prompt", text })),
+        step,
+      ];
       const rows = steps.flatMap((next) => this.encode(next, at));
       await appendFile(this.file, jsonl(rows));
     }
     await this.index(at);
     return marker;
+  }
+
+  /** Append whole turns in one write, begun at `at`, to a file transcript. */
+  async appendTurns(markers, replies, at) {
+    const steps = markers.flatMap((marker) => turnSteps(marker, replies));
+    await appendFile(
+      this.file,
+      jsonl(steps.flatMap((step) => this.encode(step, at))),
+    );
+    await this.index(Date.now());
   }
 }
 

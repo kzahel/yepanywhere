@@ -96,7 +96,7 @@ async function measurePopulation(arm, evidence, step) {
 async function measureRestarts(run, arm, evidence, step) {
   const { profile } = run;
   const barrierDir = path.join(arm.fixture.root, "barrier");
-  await mkdir(barrierDir, { recursive: true });
+  await mkdir(barrierDir, { mode: 0o700 });
   const cursors = await saveCursors(arm.context());
   const restart = async (label, herd) => {
     await arm.stop();

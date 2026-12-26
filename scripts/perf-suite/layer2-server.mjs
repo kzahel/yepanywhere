@@ -99,7 +99,7 @@ export function layer2ServerEnvironment({
           YEP_CODEX_PARSE_CACHE_MB: String(cacheBudgetMiB),
         }
       : {}),
-    ...(barrierDir ? { YA_PERF_PROVIDER_SQLITE_BARRIER: barrierDir } : {}),
+    ...(barrierDir ? { YA_PERF_LAYER2_BARRIER: barrierDir } : {}),
   };
 }
 

@@ -195,7 +195,15 @@
         "change": {
           "nativeStats": 18,
           "sqlQueries": 1.2,
-          "sqlRowsRead": 2.4
+          "sqlRowsRead": 3.2,
+          "sqlRowsScanned": 1.2
+        }
+      },
+      "pageHerd": {
+        "comment": "What each client's sidebar and Inbox add to a read they share: one lookup of its own in each.",
+        "perClient": {
+          "sqlQueries": 2,
+          "sqlRowsRead": 27
         }
       },
       "restart": {
@@ -210,6 +218,14 @@
         "nativeStats": {
           "fixed": 500,
           "perSession": 8
+        },
+        "sqlRowsScanned": {
+          "fixed": 2000,
+          "perSession": 5
+        },
+        "sqlRowsRead": {
+          "fixed": 15000,
+          "perSession": 5
         }
       }
     },
@@ -258,6 +274,8 @@
         "pageLimit": 100,
         "retentionCycles": 4,
         "cacheBudgetMiB": 3,
+        "windowReplies": 8,
+        "transcriptCacheMiB": 1,
         "ceilings": {
           "startupMs": 60000,
           "catalogBuildMs": 180000,

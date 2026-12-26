@@ -11,6 +11,7 @@ import {
   TIER1_PROVIDERS,
   nativeSessionId,
   openNativeStores,
+  turnSteps,
 } from "./layer2-native-stores.mjs";
 
 /** Raise when the same config would write a different fixture. */
@@ -27,6 +28,8 @@ const POPULATION_AGE_DAYS = 24;
 export const EVICTION_SESSIONS = 4;
 /** Turns after each compaction; the default detail tail starts at the last. */
 const TAIL_TURNS = 4;
+/** Turns of a `window` session: more than the client opens or keeps. */
+export const WINDOW_TURNS = 24;
 
 /** The families a server must adopt to list every provider in the fixture. */
 export const LAYER2_CATALOG_FAMILIES = [
@@ -85,6 +88,9 @@ function selectedSessions(profile, seed) {
   for (const provider of ["claude", "codex"])
     for (let index = 0; index < EVICTION_SESSIONS; index += 1)
       add(`evict${index}`, provider, 1);
+  // Long enough in turns and rows that a page may mount and keep only some.
+  if (profile.windowReplies)
+    for (const provider of ["claude", "codex"]) add("window", provider, 0);
   return sessions;
 }
 
@@ -127,7 +133,11 @@ export function planLayer2Fixture(profile, population) {
   };
 }
 
-function conversation(session, fillerBytes) {
+function conversation(session, { fillerBytes, windowReplies }) {
+  if (session.role === "window")
+    return Array.from({ length: WINDOW_TURNS }, (_, index) =>
+      turnSteps(`${session.key}-turn${index + 1}`, windowReplies),
+    ).flat();
   const steps = [
     { type: "prompt", text: `Fixture question ${session.key ?? session.seed}` },
   ];
@@ -208,7 +218,7 @@ export async function createLayer2Fixture(root, profile, plan, now) {
   await stores.bulk(async () => {
     for (const session of plan.selected) {
       const opened = open(session, `Selected ${session.key}`);
-      await opened.create(conversation(session, profile.fillerBytes));
+      await opened.create(conversation(session, profile));
       selected.set(session.key, opened);
     }
     let next = 0;
@@ -216,7 +226,7 @@ export async function createLayer2Fixture(root, profile, plan, now) {
       while (next < plan.population.length) {
         const session = plan.population[next++];
         await open(session, `Unrelated ${session.nativeId.slice(-6)}`).create(
-          conversation(session, profile.fillerBytes),
+          conversation(session, profile),
         );
       }
     };

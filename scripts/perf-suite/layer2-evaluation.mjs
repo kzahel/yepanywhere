@@ -4,11 +4,11 @@
  * times fail a run only at the coarse ceilings that mean a hang; below those,
  * and for CPU and memory, they are reported and never judged.
  */
-import { workTotal } from "./layer2-work-counts.mjs";
+import { mergeWork, workTotal } from "./layer2-work-counts.mjs";
 import { LAYER2_PROVIDERS, TIER1_PROVIDERS } from "./layer2-native-stores.mjs";
+import { KEPT_TURNS, WINDOW_SESSIONS } from "./layer2-transcript-window.mjs";
 
 const MIB = 1024 * 1024;
-const SQL_LANES = ["request", "stream", "background"];
 const WORK_METRICS = [
   "nativeBytes",
   "nativeOpens",
@@ -16,6 +16,8 @@ const WORK_METRICS = [
   "nativeDirectoryReads",
   "sqlQueries",
   "sqlRowsRead",
+  "sqlFullScans",
+  "sqlRowsScanned",
   "sqlWrites",
   "providerSqliteJobs",
 ];
@@ -30,11 +32,29 @@ const SLACK = {
   nativeDirectoryReads: 30,
   sqlQueries: 40,
   sqlRowsRead: 200,
+  sqlFullScans: 10,
+  sqlRowsScanned: 200,
   sqlWrites: 20,
   providerSqliteJobs: 6,
 };
-/** A herd may cost the read in flight, one after it, and a changed source. */
+/** A herd may read a source while it is in flight, once after, and changed. */
 const HERD_RUNS = 3;
+/**
+ * What a gathered herd may cost beyond one shared read and what each client is
+ * known to add. Below one of anything per request, so sharing cannot be lost.
+ */
+const HERD_SLACK = {
+  nativeBytes: 4 * 1024,
+  nativeOpens: 2,
+  nativeStats: 2,
+  nativeDirectoryReads: 2,
+  sqlQueries: 4,
+  sqlRowsRead: 20,
+  sqlFullScans: 2,
+  sqlRowsScanned: 20,
+  sqlWrites: 2,
+  providerSqliteJobs: 2,
+};
 /** The most a Tier-1 open may read, however long the history is. */
 const HISTORY_OPEN_BYTES = 2 * MIB;
 const HEAP_GROWTH_BYTES = 32 * MIB;
@@ -52,7 +72,7 @@ const INDEPENDENT_REQUESTS = [
 export function workMetric(work, metric) {
   return metric === "providerSqliteJobs"
     ? workTotal(work, "jobs", ["providerSqlite"])
-    : workTotal(work, metric, SQL_LANES);
+    : workTotal(work, metric);
 }
 
 export function createChecks() {
@@ -67,6 +87,24 @@ export function createChecks() {
         actual: actual ?? null,
         max,
         pass: Number.isFinite(actual) && actual <= max,
+      });
+    },
+    /** From `min` to `max`: a time measured backwards fails too. */
+    between(name, actual, min, max) {
+      add({
+        name,
+        actual: actual ?? null,
+        min,
+        max,
+        pass: Number.isFinite(actual) && actual >= min && actual <= max,
+      });
+    },
+    atLeast(name, actual, min) {
+      add({
+        name,
+        actual: actual ?? null,
+        min,
+        pass: Number.isFinite(actual) && actual >= min,
       });
     },
     equal(name, actual, expected) {
@@ -213,34 +251,107 @@ const HERD_SOURCE_METRICS = [
   "nativeOpens",
   "providerSqliteJobs",
 ];
-const HERD_SQL_METRICS = ["sqlQueries", "sqlRowsRead", "sqlWrites"];
+const HERD_SQL_METRICS = [
+  "sqlQueries",
+  "sqlRowsRead",
+  "sqlFullScans",
+  "sqlRowsScanned",
+  "sqlWrites",
+];
 
 /** Many clients cost a few runs of what one client costs, not one run each. */
-function checkHerdCost(checks, name, solo, herd, metrics) {
-  const inRequests = (work, metric) =>
-    metric === "providerSqliteJobs"
-      ? workMetric(work, metric)
-      : workTotal(work, metric, ["request"]);
+function checkHerdCost(checks, name, solo, herd, options) {
+  const { extra = () => 0, metrics, runs, slack = SLACK } = options;
   for (const metric of metrics)
     checks.atMost(
       `${name}.${metric}`,
-      herd && inRequests(herd, metric),
+      herd && workMetric(herd, metric),
       solo
-        ? Math.ceil(inRequests(solo, metric) * HERD_RUNS + SLACK[metric])
+        ? Math.ceil(
+            workMetric(solo, metric) * runs + slack[metric] + extra(metric),
+          )
         : Number.NaN,
     );
 }
 
-/** What starting on unchanged stores may cost, however many they hold. */
-function checkRestartCost(checks, solo, sessions, allowance) {
+/** All a restart cost: until its clients were usable, and until it was quiet. */
+const restartWork = (run) =>
+  run?.work && run.backgroundWork
+    ? mergeWork([run.work, run.backgroundWork])
+    : null;
+
+/** What starting may cost for each session listed, however many clients ask. */
+function checkStartCost(checks, name, work, sessions, allowance) {
   for (const [metric, { fixed, perSession }] of Object.entries(allowance))
     checks.atMost(
-      `restart.solo.cost.${metric}`,
-      solo?.work &&
-        solo.backgroundWork &&
-        workMetric(solo.work, metric) + workMetric(solo.backgroundWork, metric),
+      `restart.${name}.startCost.${metric}`,
+      work && workMetric(work, metric),
       fixed + perSession * sessions,
     );
+}
+
+/**
+ * Clients that reconnect over seconds may each make one warm read, and the
+ * server does its own work once: neither may be the cold start over again.
+ */
+function checkReconnectCost(checks, evidence, profile, allowances) {
+  const { solo, herd, pageHerd, coldHistory } = evidence.restart ?? {};
+  const [soloAll, herdAll] = [restartWork(solo), restartWork(herd)];
+  const sessions = evidence.arms?.large?.expectedSessions;
+  checkStartCost(checks, "solo", soloAll, sessions, allowances.restart);
+  checkStartCost(checks, "herd", herdAll, sessions, allowances.restart);
+  checkHerdCost(checks, "restart.herd.cost", soloAll, herdAll, {
+    metrics: ["providerSqliteJobs"],
+    runs: HERD_RUNS,
+  });
+  const details = Object.values(coldHistory ?? {}).map(({ work }) => work);
+  const warm = (metric) =>
+    pageHerd?.soloWork && details.length
+      ? workMetric(pageHerd.soloWork, metric) +
+        Math.max(...details.map((work) => workMetric(work, metric)))
+      : Number.NaN;
+  // An append made while the server was down sweeps this store once.
+  const { change = {} } = allowances.antigravity ?? {};
+  const sweep = (metric) =>
+    (sessions / LAYER2_PROVIDERS.length) * (change[metric] ?? 0);
+  // How often the start walks the catalog or a store depends on when changes
+  // are seen, so rows and files are bounded by the start cost above instead of
+  // by what one client happened to meet.
+  const metrics = ["sqlQueries", "sqlFullScans", "sqlWrites"];
+  checkHerdCost(checks, "restart.herd.cost", soloAll, herdAll, {
+    metrics,
+    runs: RATIO,
+    // A window of its own is also a write or two.
+    extra: (metric) =>
+      sweep(metric) +
+      profile.clients * (metric === "sqlWrites" ? 2 : warm(metric)),
+  });
+  const background = (work) =>
+    work && { lanes: { background: work.lanes.background ?? {} } };
+  // Nothing the server does by itself may be done for each client.
+  checkHerdCost(
+    checks,
+    "restart.herd.backgroundCost",
+    background(soloAll),
+    background(herdAll),
+    { metrics, runs: RATIO, extra: sweep },
+  );
+}
+
+/** One shared read, and only what each further client is known to add. */
+export function checkPageHerd(checks, pageHerd, profile, allowance) {
+  checks.equal("pageHerd.clients", pageHerd?.clients, profile.clients);
+  checks.equal(
+    "pageHerd.sameAnswer",
+    pageHerd?.distinctAnswers?.every((count) => count === 1),
+    true,
+  );
+  checkHerdCost(checks, "pageHerd.cost", pageHerd?.soloWork, pageHerd?.work, {
+    metrics: WORK_METRICS,
+    runs: 1,
+    slack: HERD_SLACK,
+    extra: (metric) => profile.clients * (allowance?.perClient[metric] ?? 0),
+  });
 }
 
 function checkRestart(checks, evidence, profile, allowances) {
@@ -254,33 +365,10 @@ function checkRestart(checks, evidence, profile, allowances) {
         profile.ceilings.startupMs,
       );
   }
-  checkRestartCost(
-    checks,
-    solo,
-    evidence.arms?.large?.expectedSessions,
-    allowances.restart,
-  );
   checks.equal("restart.herd.clients", herd?.clients, profile.clients);
   checks.equal("restart.herd.requests", herd?.requests, profile.clients * 3);
-  // Reconnects arrive spread over many short list reads, so how many of those
-  // they share depends on the clock; the burst below settles that.
-  checkHerdCost(
-    checks,
-    "restart.herd.cost",
-    solo?.work,
-    herd?.work,
-    HERD_SOURCE_METRICS,
-  );
-  checks.equal("pageHerd.clients", pageHerd?.clients, profile.clients);
-  checks.equal(
-    "pageHerd.sameAnswer",
-    pageHerd?.distinctAnswers?.every((count) => count === 1),
-    true,
-  );
-  checkHerdCost(checks, "pageHerd.cost", pageHerd?.soloWork, pageHerd?.work, [
-    ...HERD_SOURCE_METRICS,
-    ...HERD_SQL_METRICS,
-  ]);
+  checkReconnectCost(checks, evidence, profile, allowances);
+  checkPageHerd(checks, pageHerd, profile, allowances.pageHerd);
   checks.none("restart.follow.updates", follow?.violations);
   checks.equal(
     "restart.follow.clientsUpdated",
@@ -292,7 +380,7 @@ function checkRestart(checks, evidence, profile, allowances) {
     "restart.follow.catchUpCost",
     follow?.soloCatchUpWork,
     follow?.catchUpWork,
-    HERD_SOURCE_METRICS,
+    { metrics: [...HERD_SOURCE_METRICS, ...HERD_SQL_METRICS], runs: 2 },
   );
 }
 
@@ -313,14 +401,37 @@ function checkSlowStorage(checks, slow, profile) {
       (required) => !slow?.independent?.some(({ name }) => name === required),
     ),
   );
-  checks.atMost(
+  checks.equal(
+    "slowStorage.heldRequestWaited",
+    slow?.heldRequest?.beforeRelease,
+    false,
+  );
+  checks.between(
     "slowStorage.heldRequestDrainMs",
     slow?.heldRequest?.drainMs,
+    0,
     profile.ceilings.drainMs,
   );
-  checks.atMost(
-    "slowStorage.queuedUpdateDrainMs",
-    slow?.queuedUpdateDrainMs,
+  const { queuedUpdate } = slow ?? {};
+  // The stopped job and the update's own read behind it.
+  checks.atLeast(
+    "slowStorage.queuedUpdate.pendingJobs",
+    queuedUpdate?.pendingJobs,
+    2,
+  );
+  checks.none(
+    "slowStorage.queuedUpdate.readsWhileHeld",
+    queuedUpdate?.readsWhileHeld,
+  );
+  checks.equal(
+    "slowStorage.queuedUpdate.visibleBeforeRelease",
+    queuedUpdate?.visibleBeforeRelease,
+    false,
+  );
+  checks.between(
+    "slowStorage.queuedUpdate.drainMs",
+    queuedUpdate?.drainMs,
+    0,
     profile.ceilings.drainMs,
   );
   checks.none("slowStorage.updates", slow?.violations);
@@ -354,8 +465,16 @@ function checkRetention(checks, retention, profile) {
     last?.heapUsedBytes,
     (first?.heapUsedBytes ?? Number.NaN) + HEAP_GROWTH_BYTES,
   );
-  // Whole reads of more than the budget must have pushed something out.
-  checks.equal("retention.evicted", retention?.evicted, true);
+  // What had been read longest ago is read from disk again, the rest is not.
+  for (const provider of ["claude", "codex"])
+    for (let index = 0; index < profile.retentionCycles; index += 1) {
+      const seen = cycles[index]?.eviction?.[provider];
+      const name = `retention.cycle${index}.${provider}`;
+      const source = seen?.sourceBytes ?? Number.NaN;
+      checks.atLeast(`${name}.oldestEvicted`, seen?.oldestBytes, source * 0.9);
+      checks.atMost(`${name}.newestKept`, seen?.newestBytes, source * 0.1);
+      checks.atMost(`${name}.rereadKept`, seen?.oldestAgainBytes, source * 0.1);
+    }
 }
 
 export function evaluateHeadless(evidence, profile, allowances) {
@@ -387,9 +506,38 @@ const BROWSER_NODE_GROWTH = 1.1;
 
 /** Mounted transcript rows; `RENDER_WINDOW_MAX_ROWS` in the client is 48. */
 const MOUNTED_ROWS = 48;
+/** Turns that must reach the page between the first typed key and the last. */
+const UPDATES_WHILE_TYPING = 3;
+
+/** An open transcript outgrew what a page mounts, then what it keeps. */
+function checkTranscriptWindow(checks, name, window) {
+  const { opened, windowed, trimmed, loadedTurns } = window ?? {};
+  checks.equal(`${name}.openedTurns`, opened?.turns, KEPT_TURNS);
+  checks.equal(`${name}.windowed`, windowed?.windowed, true);
+  checks.between(`${name}.mountedEntries`, windowed?.entries, 1, MOUNTED_ROWS);
+  checks.atMost(
+    `${name}.mountedTurns`,
+    windowed?.turns,
+    (loadedTurns ?? Number.NaN) - 1,
+  );
+  // Few enough are left that all are mounted, so what is mounted is what is
+  // kept: without the trim it would be all of them, behind a window.
+  checks.equal(`${name}.unwindowedByTrim`, trimmed?.windowed, false);
+  checks.equal(`${name}.keptTurns`, trimmed?.turns, KEPT_TURNS);
+}
 
 function checkBrowserCycles(checks, cycles, profile) {
   checks.equal("browser.cycles", cycles.length, profile.retentionCycles);
+  for (const [cycle, { cache, windows }] of cycles.entries()) {
+    for (const key of WINDOW_SESSIONS)
+      checkTranscriptWindow(
+        checks,
+        `browser.cycle${cycle}.${key}`,
+        windows?.[key],
+      );
+    checks.equal(`browser.cycle${cycle}.cache.newest`, cache?.newest, "cached");
+    checks.equal(`browser.cycle${cycle}.cache.oldest`, cache?.oldest, "whole");
+  }
   for (const [cycle, { opens }] of cycles.entries())
     for (const [key, open] of Object.entries(opens)) {
       checks.equal(`browser.cycle${cycle}.${key}.update`, open.markerRows, 1);
@@ -437,6 +585,22 @@ export function evaluateBrowser(evidence, profile) {
   checks.none("browser.typing.input", typing?.violations);
   checks.equal("browser.typing.finalValueKept", typing?.finalValueKept, true);
   checks.none("browser.typing.updates", typing?.missedOrRepeatedUpdates);
+  checks.atLeast(
+    "browser.typing.updatesRenderedWhileTyping",
+    typing?.updatesRenderedWhileTyping,
+    UPDATES_WHILE_TYPING,
+  );
+  // A recorder that misses a stall made on purpose has measured nothing.
+  checks.atLeast(
+    "browser.typing.controlledStallSeen",
+    typing?.controlledStall?.keyMs,
+    (typing?.controlledStall?.stallMs ?? Number.NaN) / 2,
+  );
+  checks.atMost(
+    "browser.typing.slowestKeyMs",
+    typing?.latency?.maxMs,
+    profile.ceilings.drainMs,
+  );
   checks.none("browser.pageErrors", evidence.pageErrors);
   checks.none("browser.herd.errors", herd?.errors);
   checks.equal("browser.herd.clients", herd?.clients, profile.clients - 1);

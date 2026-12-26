@@ -39,13 +39,20 @@ rather than times and share none of the timing drivers' aggregation:
   and how each provider stores it;
 - `layer2-server.mjs`, `layer2-probe.mjs` and `layer2-work-counts.mjs` — the
   measured server, the counters preloaded into it, and their arithmetic;
+- `layer2-sql-counts.mjs` — SQL counting that notices whole-table walks;
+- `layer2-sqlite-worker.mjs` and `sqlite-barrier.mjs` — what the preload starts
+  in place of the provider SQLite worker, and the barrier that can hold it;
 - `layer2-clients.mjs` and `layer2-phases.mjs` — clients that notice a missed or
   repeated update, and the phases they take part in;
 - `layer2-headless-driver.mjs` and `layer2-browser-driver.mjs` — the order of
-  the phases; and
+  the phases;
+- `layer2-browser-page.mjs`, `layer2-transcript-window.mjs` and
+  `layer2-browser-typing.mjs` — finding things in the built client, outgrowing
+  its transcript window, and typing into it; and
 - `layer2-evaluation.mjs` — evidence in, verdict out.
 
-The `runtime-*.mjs` scripts are separate checks for Bun, macOS and Windows.
+The `runtime-*.mjs` scripts are separate checks for Bun, macOS and Windows;
+`runtime-cleanup.mjs` closes what they open, however they end.
 [The nightly profile](../../topics/performance-regression-suite.md#layer-2-nightly-profile)
 says what all of these must prove.
 

@@ -32,10 +32,6 @@ export const EXCLUDED_FILES = new Map([
     "isolated-worker: dedicated worker thread for off-loop provider SQLite I/O",
   ],
   [
-    "packages/server/src/storage/provider-sqlite-barrier-worker.mjs",
-    "isolated-worker: the same worker, held on purpose by a performance-suite run",
-  ],
-  [
     "packages/server/src/session-sandbox-port-broker.mjs",
     "isolated-worker: dedicated sandbox port-broker helper process",
   ],

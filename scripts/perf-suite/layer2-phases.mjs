@@ -13,7 +13,7 @@ import {
   reconnectingRequest,
 } from "./layer2-clients.mjs";
 import { isPopulationId } from "./layer2-fixture.mjs";
-import { measureWork, mergeWork } from "./layer2-work-counts.mjs";
+import { measureWork, mergeWork, workTotal } from "./layer2-work-counts.mjs";
 import { round } from "./core.mjs";
 import { requestJson, wait } from "./process-fixture.mjs";
 import { TIER1_PROVIDERS } from "./layer2-native-stores.mjs";
@@ -153,7 +153,7 @@ export async function measureChanges(context, label) {
   try {
     for (const session of selectedWith(fixture, "append")) {
       const client = createDetailClient(session);
-      client.accept((await get(client.openPath)).body, []);
+      violations.push(...client.open((await get(client.openPath)).body));
       const marker = `${session.key}-${label}`;
       const published = PUBLISHED_PROVIDERS.includes(session.provider);
       const { result, work } = await measure(async () => {
@@ -168,7 +168,7 @@ export async function measureChanges(context, label) {
         return round(at - since, 1);
       }, CHANGE_QUIET_MS);
       const caughtUp = await get(client.catchUpPath());
-      violations.push(...client.accept(caughtUp.body, [marker]));
+      violations.push(...client.catchUp(caughtUp.body, [marker]));
       const again = await get(client.catchUpPath());
       if (again.body.messages.length)
         violations.push(`${session.key} repeated messages after its cursor`);
@@ -206,7 +206,7 @@ export async function saveCursors(context) {
   const cursors = [];
   for (const session of selectedWith(context.fixture, "history")) {
     const client = createDetailClient(session);
-    client.accept((await context.get(client.openPath)).body, []);
+    client.open((await context.get(client.openPath)).body);
     cursors.push(client);
   }
   return cursors;
@@ -228,15 +228,19 @@ export function herdPlan(clients, cursors, limit) {
   }));
 }
 
+/** The first planned client of one session, whose place is carried on. */
+const firstAt = (plan, path) =>
+  plan.find(({ detail }) => detail.path === path).detail;
+
 /** One plan entry for each distinct request, so one client can cost them. */
 export function distinctRequests(plan) {
   const unique = (values) => [...new Set(values)];
   return {
     sidebar: unique(plan.map(({ sidebar }) => sidebar)),
     inbox: unique(plan.map(({ inbox }) => inbox)),
-    detail: [
-      ...new Map(plan.map(({ detail }) => [detail.path, detail])).values(),
-    ],
+    detail: unique(plan.map(({ detail }) => detail.path)).map((path) =>
+      firstAt(plan, path),
+    ),
   };
 }
 
@@ -282,7 +286,7 @@ export async function measureRestart({
   };
   const catchUp = async (client) =>
     violations.push(
-      ...client.accept(await ask("detail", client.catchUpPath()), [
+      ...client.catchUp(await ask("detail", client.catchUpPath()), [
         markers.get(client.session.id),
       ]),
     );
@@ -308,11 +312,7 @@ export async function measureRestart({
   const [server] = await Promise.all([start(), work()]);
   const requestWork = await server.takeWork();
   // The saved places move on, so the next restart resumes from here.
-  for (const client of cursors)
-    client.resumeAt(
-      plan.find(({ detail }) => detail.path === client.path).detail.cursor() ??
-        client.cursor(),
-    );
+  for (const client of cursors) client.adopt(firstAt(plan, client.path));
   return {
     server,
     evidence: {
@@ -398,13 +398,13 @@ export async function measureHerdFollow(context, cursors, clients) {
         members.map(async (client) => {
           const { body } = await get(client.catchUpPath());
           violations.push(
-            ...client.accept(body, [markers.get(client.session.id)]),
+            ...client.catchUp(body, [markers.get(client.session.id)]),
           );
         }),
       );
     });
     for (const [index, client] of cursors.entries())
-      client.resumeAt(members[index].cursor());
+      client.adopt(members[index]);
     for (const stream of streams) violations.push(...stream.violations());
     violations.push(
       ...(await compareWithCanonical(context, streams[0], query)),
@@ -417,8 +417,8 @@ export async function measureHerdFollow(context, cursors, clients) {
 
 /**
  * Hold the provider database worker as hung storage would, and show that
- * everything which needs no provider database still answers. Then let go and
- * time how long the updates queued behind it take to arrive.
+ * everything which needs no provider database still answers. An update that
+ * can only be read through it must stay unseen until it is let go, then arrive.
  */
 export async function measureSlowStorage(context, barrierDir) {
   const { fixture, get, profile, server } = context;
@@ -433,6 +433,10 @@ export async function measureSlowStorage(context, barrierDir) {
   );
   const target = (key) =>
     createDetailClient(fixture.selected.get(key)).openPath;
+  const queued = fixture.selected.get("append-antigravity");
+  // Its title is nowhere but in the provider's database, behind the barrier.
+  const queuedTitle = "Queued behind slow storage";
+  const isQueuedUpdate = (row) => row.title === queuedTitle;
   try {
     await context.measure(async () => {});
     const heldBefore = await held();
@@ -450,8 +454,8 @@ export async function measureSlowStorage(context, barrierDir) {
         throw new Error("No provider database job reached the barrier");
       await wait(20);
     }
-    const queued = fixture.selected.get("append-antigravity");
-    const queuedAt = performance.now();
+    await server.takeWork();
+    queued.title = queuedTitle;
     await queued.appendReply(`${queued.key}-queued`);
 
     const independent = [];
@@ -481,17 +485,22 @@ export async function measureSlowStorage(context, barrierDir) {
     // The queued update's own job must be waiting by the time it is let go.
     await wait(CHANGE_QUIET_MS);
     const during = await server.takeWork();
+    const waiting = await server.status();
+    const listed = await get(`/api${query}&summaryMode=retained`);
     const stillHeld = await stat(hold).then(
       () => heldRequestDoneAt === null,
       () => false,
     );
+    const visibleBeforeRelease =
+      stream.rowSeenAt(queued.id, isQueuedUpdate) !== undefined ||
+      listed.body.sessions.some(isQueuedUpdate);
     released = true;
     const releasedAt = performance.now();
     await rm(hold);
     const { response, beforeRelease } = await heldRequest;
-    const seenAt = await stream.waitForChange(
+    const seenAt = await stream.waitForRow(
       queued.id,
-      queuedAt,
+      isQueuedUpdate,
       profile.ceilings.requestMs,
     );
     const evidence = (await held()).slice(heldBefore.length).trim().split("\n");
@@ -506,7 +515,17 @@ export async function measureSlowStorage(context, barrierDir) {
         drainMs: round(heldRequestDoneAt - releasedAt, 1),
       },
       independent,
-      queuedUpdateDrainMs: round(seenAt - releasedAt, 1),
+      queuedUpdate: {
+        // Jobs the host holds: the one stopped and those waiting behind it.
+        pendingJobs:
+          waiting.diagnostics.caches.providerSqliteWorker.pendingJobs,
+        // Its own read, which may only be handed to the worker once let go.
+        readsWhileHeld: Object.keys(during.lanes.providerSqlite ?? {}).filter(
+          (metric) => metric.startsWith("op.antigravity."),
+        ),
+        visibleBeforeRelease,
+        drainMs: round(seenAt - releasedAt, 1),
+      },
       violations: stream.violations(),
       eventLoopDelayMaxMs: round(during.diagnostic.eventLoopDelayMaxMs, 1),
       worker: diagnostics.caches.providerSqliteWorker,
@@ -534,32 +553,60 @@ function retainedCaches({ diagnostics, memory }) {
   };
 }
 
+const wholeRead = (session) =>
+  `${createDetailClient(session).path}?fullHistory=1&fullHistoryReason=perf-retention`;
+
+/**
+ * Whether a cache let go of the session read longest ago and kept the one read
+ * last, told by what the server reads from disk to answer for each again.
+ */
+async function observeEviction({ get, measure }, sessions) {
+  const bytesToRead = async (session) => {
+    const { work } = await measure(() => get(wholeRead(session)));
+    return workTotal(work, `${session.provider}.nativeBytes`);
+  };
+  const [oldest] = sessions;
+  const newestBytes = await bytesToRead(sessions.at(-1));
+  const oldestBytes = await bytesToRead(oldest);
+  return {
+    sourceBytes: oldest.bytes,
+    sourcesRead: sessions.length,
+    newestBytes,
+    oldestBytes,
+    // Reading it again made it the newest, so now it is kept.
+    oldestAgainBytes: await bytesToRead(oldest),
+  };
+}
+
 /** Open, append to and push out the same sessions over and over. */
 export async function measureRetention(context) {
   const { fixture, get, profile, server } = context;
   const cycles = [];
   const violations = [];
   let budgets = null;
-  const wholeReadBytes = { claude: 0, codex: 0 };
-  for (const { key, provider, bytes } of fixture.selected.values())
-    if (key.startsWith("evict")) wholeReadBytes[provider] += bytes;
+  const evicting = (provider) =>
+    [...fixture.selected.values()].filter(
+      (session) =>
+        session.key.startsWith("evict") && session.provider === provider,
+    );
   for (let cycle = 0; cycle < profile.retentionCycles; cycle += 1) {
     for (const session of selectedWith(fixture, "append")) {
       const client = createDetailClient(session);
-      client.accept((await get(client.openPath)).body, []);
+      violations.push(...client.open((await get(client.openPath)).body));
       const marker = `${session.key}-cycle${cycle}`;
       await session.appendReply(marker);
       const { body } = await get(client.catchUpPath());
-      violations.push(...client.accept(body, [marker]));
+      violations.push(...client.catchUp(body, [marker]));
     }
     for (const role of ["detail", "history"])
       for (const session of selectedWith(fixture, role))
         await get(createDetailClient(session).openPath);
-    for (const session of fixture.selected.values())
-      if (session.key.startsWith("evict"))
-        await get(
-          `${createDetailClient(session).path}?fullHistory=1&fullHistoryReason=perf-retention`,
-        );
+    const eviction = {};
+    for (const provider of ["claude", "codex"]) {
+      const sessions = evicting(provider);
+      for (const session of sessions) await get(wholeRead(session));
+      eviction[provider] = await observeEviction(context, sessions);
+    }
     await wait(CHANGE_QUIET_MS);
     await server.collectGarbage();
     const status = await server.status();
@@ -570,14 +617,7 @@ export async function measureRetention(context) {
       catalogRows: caches.sessionCatalogWorkingSet.rowBudget,
       catalogBytes: caches.sessionCatalogWorkingSet.payloadByteBudget,
     };
-    cycles.push(retainedCaches(status));
+    cycles.push({ ...retainedCaches(status), eviction });
   }
-  return {
-    budgets,
-    cycles,
-    violations,
-    evicted:
-      wholeReadBytes.claude > budgets.claudeTranscriptBytes &&
-      wholeReadBytes.codex > budgets.codexEntryBytes,
-  };
+  return { budgets, cycles, violations };
 }

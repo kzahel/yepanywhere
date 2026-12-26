@@ -2,7 +2,8 @@
  * Preloaded (`--import`) in the nightly profile's disposable server only. It
  * counts the work the server does on provider files, on SQLite and through the
  * provider SQLite worker, split by whether a request, a collection stream or
- * nothing in particular asked for it. It holds no paths, SQL or transcript text.
+ * nothing in particular asked for it. It holds no paths, SQL or transcript text,
+ * only the names of tables that were read from end to end.
  *
  * `GET /__ya_perf_layer2/sample` answers with the work since the last sample.
  * After `GET /__ya_perf_layer2/gather?count=N`, the next N API requests start
@@ -18,11 +19,8 @@ import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import threads from "node:worker_threads";
-import {
-  createWorkSample,
-  nativeRootMatcher,
-  sqlKind,
-} from "./layer2-work-counts.mjs";
+import { countSql } from "./layer2-sql-counts.mjs";
+import { createWorkSample, nativeRootMatcher } from "./layer2-work-counts.mjs";
 
 const SAMPLE_PATH = "/__ya_perf_layer2/sample";
 const GATHER_PATH = "/__ya_perf_layer2/gather";
@@ -148,54 +146,41 @@ fs.createReadStream = function (file, options) {
   return stream;
 };
 
-const kinds = new WeakMap();
-const prepare = DatabaseSync.prototype.prepare;
-DatabaseSync.prototype.prepare = function (sql, ...args) {
-  const statement = prepare.call(this, sql, ...args);
-  kinds.set(statement, sqlKind(sql));
-  return statement;
-};
-const execute = DatabaseSync.prototype.exec;
-DatabaseSync.prototype.exec = function (sql) {
-  if (sqlKind(sql) === "write") count("sqlWrites");
-  return execute.call(this, sql);
-};
-for (const method of ["all", "get", "run"]) {
-  const original = StatementSync.prototype[method];
-  StatementSync.prototype[method] = function (...args) {
-    const result = original.apply(this, args);
-    if (kinds.get(this) === "write") {
-      count("sqlWrites");
-      count("sqlRowsWritten", method === "run" ? Number(result.changes) : 1);
-    } else {
-      count("sqlQueries");
-      count(
-        "sqlRowsRead",
-        method === "all" ? result.length : Number(result !== undefined),
-      );
-    }
-    return result;
-  };
-}
+countSql({ DatabaseSync, StatementSync }, count);
 
+const PROVIDER_SQLITE_WORKER = /provider-sqlite-worker\.mjs$/;
+const LAYER2_SQLITE_WORKER = new URL(
+  "./layer2-sqlite-worker.mjs",
+  import.meta.url,
+);
 threads.Worker = class extends threads.Worker {
   constructor(url, options) {
-    super(url, options);
-    if (!/provider-sqlite[a-z-]*worker\.mjs$/.test(String(url))) return;
+    if (!PROVIDER_SQLITE_WORKER.test(String(url))) {
+      super(url, options);
+      return;
+    }
+    const { port1, port2 } = new threads.MessageChannel();
+    super(LAYER2_SQLITE_WORKER, {
+      ...options,
+      workerData: {
+        layer2: {
+          barrier: process.env.YA_PERF_LAYER2_BARRIER,
+          counts: port2,
+          worker: String(url),
+        },
+      },
+      transferList: [port2],
+    });
+    port1.on("message", ([metric, amount]) =>
+      sample.count("providerSqlite", metric, amount),
+    );
+    port1.unref();
     const post = this.postMessage;
     this.postMessage = function (message, ...args) {
       sample.count("providerSqlite", "jobs");
       sample.count("providerSqlite", `op.${message.op}`);
       return post.call(this, message, ...args);
     };
-    this.on("message", ({ result }) => {
-      const value = result?.value ?? result?.results ?? result;
-      sample.count(
-        "providerSqlite",
-        "rows",
-        Array.isArray(value) ? value.length : 1,
-      );
-    });
   }
 };
 syncBuiltinESMExports();

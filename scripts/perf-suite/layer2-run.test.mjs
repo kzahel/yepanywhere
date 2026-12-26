@@ -70,7 +70,7 @@ const environment = (overrides) =>
       HOME: "/Users/someone",
       ANTHROPIC_API_KEY: "secret",
       YEP_DATA_DIR: "/Users/someone/.yep-anywhere",
-      YA_PERF_PROVIDER_SQLITE_BARRIER: "/elsewhere",
+      YA_PERF_LAYER2_BARRIER: "/elsewhere",
     },
     port: 5_000,
     runMarker: "ya-perf-suite-1",
@@ -81,12 +81,12 @@ test("the measured server inherits no credentials, stores or barrier", () => {
   const env = environment();
   assert.equal(env.PATH, "/bin");
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(env.YA_PERF_PROVIDER_SQLITE_BARRIER, undefined);
+  assert.equal(env.YA_PERF_LAYER2_BARRIER, undefined);
   assert.equal(env.YEP_DATA_DIR, "/run/data");
   assert.ok(!JSON.stringify(env).includes("/Users/someone"));
   assert.equal(env.PERF_RUN_ID, "ya-perf-suite-1");
   assert.equal(
-    environment({ barrierDir: "/run/barrier" }).YA_PERF_PROVIDER_SQLITE_BARRIER,
+    environment({ barrierDir: "/run/barrier" }).YA_PERF_LAYER2_BARRIER,
     "/run/barrier",
   );
 });
@@ -100,5 +100,9 @@ test("a herd mixes shared and private windows and every followed history", () =>
   const distinct = distinctRequests(plan);
   assert.equal(distinct.sidebar.length, 6);
   assert.equal(distinct.inbox.length, 2);
-  assert.equal(distinct.detail.length, 3);
+  // The first client of each session, whose place the next phase carries on.
+  assert.deepEqual(
+    distinct.detail,
+    plan.slice(0, 3).map(({ detail }) => detail),
+  );
 });

@@ -1,7 +1,7 @@
 /**
  * The nightly profile's clients. Each keeps what a real one keeps between
- * requests (a stream's revision, a transcript cursor) and records every gap
- * or repeat in what the server then sends it.
+ * requests (a stream's revision, a transcript cursor and what came before it)
+ * and records every gap or repeat in what the server then sends it.
  */
 import http from "node:http";
 import { performance } from "node:perf_hooks";
@@ -40,7 +40,25 @@ export function createCollectionFollower(query) {
   };
 }
 
-/** Follow retained queries over the collection stream until closed. */
+/** One line of the stream, or an error saying what is wrong with it. */
+function parseFrame(line, followers) {
+  const frame = JSON.parse(line);
+  const revision = (value) => Number.isSafeInteger(value);
+  if (!followers.has(frame?.query)) throw new Error("it names no open query");
+  if (!revision(frame.revision)) throw new Error("it has no revision");
+  if (frame.base !== null && !revision(frame.base))
+    throw new Error("it has no base");
+  if (!Array.isArray(frame.removed)) throw new Error("it lists no removals");
+  if (!Array.isArray(frame.upserts) || !frame.upserts.every(Array.isArray))
+    throw new Error("it lists no changes");
+  return frame;
+}
+
+/**
+ * Follow retained queries over the collection stream until closed. Whatever
+ * ends it early, a broken frame included, rejects every wait on it and is one
+ * of its violations.
+ */
 export async function followCollections(baseUrl, queries, timeoutMs) {
   const url = new URL("/api/activity/collections", baseUrl);
   url.searchParams.set("queries", JSON.stringify(queries));
@@ -50,17 +68,29 @@ export async function followCollections(baseUrl, queries, timeoutMs) {
   const changes = [];
   let ended = null;
   const request = http.get(url, { agent: false });
-  const response = await new Promise((resolve, reject) => {
-    request.setTimeout(timeoutMs, () =>
-      request.destroy(new Error("Collection stream did not open")),
-    );
-    request.once("response", resolve);
-    request.once("error", reject);
-  });
-  request.setTimeout(0);
-  request.on("error", (error) => {
+  const end = (error) => {
     ended ??= error;
-  });
+    request.destroy();
+  };
+  const opening = setTimeout(
+    () => request.destroy(new Error("Collection stream did not open")),
+    timeoutMs,
+  );
+  let response;
+  try {
+    response = await new Promise((resolve, reject) => {
+      request.once("response", resolve);
+      // Stays attached: later errors end the stream instead.
+      request.on("error", (error) => {
+        ended ??= error;
+        reject(error);
+      });
+    });
+  } finally {
+    clearTimeout(opening);
+  }
+  response.on("error", end);
+  response.once("close", () => end(new Error("Collection stream closed")));
   if (response.statusCode !== 200) {
     request.destroy();
     throw new Error(`Collection stream answered ${response.statusCode}`);
@@ -68,21 +98,24 @@ export async function followCollections(baseUrl, queries, timeoutMs) {
   let partial = "";
   response.setEncoding("utf8");
   response.on("data", (text) => {
+    if (ended) return;
     const lines = (partial + text).split("\n");
     partial = lines.pop();
-    for (const line of lines.filter(Boolean)) {
-      const frame = JSON.parse(line);
-      const ids = followers.get(frame.query).apply(frame);
-      changes.push({
-        query: frame.query,
-        ids,
-        initial: frame.base === null,
-        at: performance.now(),
-      });
+    try {
+      for (const line of lines.filter(Boolean)) {
+        const frame = parseFrame(line, followers);
+        const ids = followers.get(frame.query).apply(frame);
+        changes.push({
+          query: frame.query,
+          ids,
+          rows: new Map(frame.upserts),
+          initial: frame.base === null,
+          at: performance.now(),
+        });
+      }
+    } catch (error) {
+      end(new Error(`Malformed collection frame: ${error.message}`));
     }
-  });
-  response.once("close", () => {
-    ended ??= new Error("Collection stream closed");
   });
   const waitUntil = async (description, find, limitMs) => {
     const deadline = performance.now() + limitMs;
@@ -95,13 +128,25 @@ export async function followCollections(baseUrl, queries, timeoutMs) {
       await wait(5);
     }
   };
-  await waitUntil(
-    "Every first snapshot",
-    () => [...followers.values()].every((f) => f.revision() !== null),
-    timeoutMs,
-  );
+  /** When a frame first carried a row of `id` that `matches`. */
+  const rowSeenAt = (id, matches) =>
+    changes.find(({ rows }) => rows.has(id) && matches(rows.get(id)))?.at;
+  let closed = false;
+  try {
+    await waitUntil(
+      "Every first snapshot",
+      () => [...followers.values()].every((f) => f.revision() !== null),
+      timeoutMs,
+    );
+  } catch (error) {
+    request.destroy();
+    throw error;
+  }
   return {
     followers,
+    rowSeenAt,
+    waitForRow: (id, matches, limitMs) =>
+      waitUntil(`A row of ${id}`, () => rowSeenAt(id, matches), limitMs),
     /** When a change to `id` made after `since` first arrived. */
     waitForChange: (id, since, limitMs) =>
       waitUntil(
@@ -113,36 +158,57 @@ export async function followCollections(baseUrl, queries, timeoutMs) {
           )?.at,
         limitMs,
       ),
-    violations: () =>
-      [...followers.values()].flatMap(({ query, violations }) =>
+    violations: () => [
+      ...[...followers.values()].flatMap(({ query, violations }) =>
         violations.map((violation) => `${query}: ${violation}`),
       ),
+      ...(ended && !closed ? [ended.message] : []),
+    ],
     close() {
-      ended ??= new Error("Collection stream closed by the client");
-      request.destroy();
+      closed = true;
+      end(new Error("Collection stream closed by the client"));
     },
   };
 }
 
 const messageId = (message) => message.uuid ?? message.id;
 
-/** Occurrences of each expected marker across a reply's messages. */
-export function markerCounts(messages, markers) {
-  const text = JSON.stringify(
+const messageText = (messages) =>
+  JSON.stringify(
     messages.map((message) => message.message?.content ?? message.content),
     // The rendered copy of a block repeats its text.
     (key, value) => (key === "_html" ? undefined : value),
   );
+
+/** Occurrences of each expected marker across a reply's messages. */
+export function markerCounts(messages, markers) {
+  const text = messageText(messages);
   return markers.map(
     (marker) => text.match(new RegExp(`${marker}(?![\\w-])`, "g"))?.length ?? 0,
   );
 }
 
-/** One client's saved place in one session. */
+/** One client's saved place in one session, and all it was ever sent. */
 export function createDetailClient(session) {
   const project = Buffer.from(session.projectPath).toString("base64url");
   const path = `/api/projects/${project}/sessions/${session.id}`;
+  const name = session.key ?? session.id;
   let cursor = null;
+  let received = new Map();
+  /** Takes delivery of `messages`; each may arrive once, ever. */
+  const receive = (messages) => {
+    const violations = [];
+    for (const message of messages) {
+      const id = messageId(message);
+      if (!id) violations.push(`${name} delivered a message without an id`);
+      else if (id === cursor) violations.push(`${name} repeated its cursor`);
+      else if (received.has(id))
+        violations.push(`${name} delivered ${id} again`);
+      else received.set(id, message);
+    }
+    if (messages.length) cursor = messageId(messages.at(-1));
+    return violations;
+  };
   return {
     session,
     cursor: () => cursor,
@@ -150,30 +216,49 @@ export function createDetailClient(session) {
     openPath: `${path}?tailCompactions=2`,
     catchUpPath: () =>
       `${path}?tailCompactions=2&afterMessageId=${encodeURIComponent(cursor)}`,
-    /** Accepts a reply, and says how it differs from exactly `markers`. */
-    accept(body, markers) {
-      const violations = [];
-      const { messages } = body;
-      if (cursor !== null && messages.some((m) => messageId(m) === cursor))
-        violations.push(`${session.key ?? session.id} repeated its cursor`);
-      markerCounts(messages, markers).forEach((count, index) => {
-        if (count !== 1)
+    /** The first answer: whatever its tail holds is this client's place. */
+    open: (body) => receive(body.messages),
+    /** A later answer, which may hold only messages not sent before. */
+    follow: (body) => receive(body.messages),
+    /**
+     * An answer after which exactly `markers` were appended: those messages,
+     * in that order, and nothing older, repeated or left out.
+     */
+    catchUp({ messages }, markers) {
+      const violations = receive(messages);
+      const expected = markers.flatMap((marker) =>
+        session.replyMessages ? session.replyMessages(marker) : [marker],
+      );
+      if (messages.length !== expected.length)
+        violations.push(
+          `${name} delivered ${messages.length} messages, not ${expected.length}`,
+        );
+      expected.forEach((text, index) => {
+        const message = messages[index];
+        if (!message || markerCounts([message], [text])[0] !== 1)
           violations.push(
-            `${session.key ?? session.id} delivered ${markers[index]} ${count} times`,
+            `${name} did not deliver ${text} as message ${index}`,
           );
       });
-      if (messages.length) cursor = messageId(messages.at(-1));
+      markerCounts(messages, markers).forEach((count, index) => {
+        if (count !== 1)
+          violations.push(`${name} delivered ${markers[index]} ${count} times`);
+      });
       return violations;
     },
+    /** How often each marker has been delivered since the first answer. */
+    delivered: (markers) => markerCounts([...received.values()], markers),
     /** A second client starting from this one's place. */
     fork() {
       const copy = createDetailClient(session);
-      copy.resumeAt(cursor);
+      copy.adopt(this);
       return copy;
     },
-    resumeAt(id) {
-      cursor = id;
+    /** Move to where `other` is, having received what it has. */
+    adopt(other) {
+      ({ cursor, received } = other.place());
     },
+    place: () => ({ cursor, received: new Map(received) }),
   };
 }
 
