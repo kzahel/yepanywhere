@@ -57,9 +57,11 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024;
 /**
  * Appended to HTML framed by a YA viewer so the viewer's find field can search
  * that document alone. Content after `</html>` still parses into the body.
+ * A visible frameElement means the parent is same-origin (an artifact, not
+ * YA). Leave browser find alone there: that parent cannot handle shortcuts.
  */
 const FIND_AGENT_TAIL = Buffer.from(
-  `\n<script data-yep-find-agent>${FRAME_FIND_AGENT_SCRIPT}</script>\n`,
+  `\n<script data-yep-find-agent>if(!window.frameElement){(()=>{${FRAME_FIND_AGENT_SCRIPT}})()}</script>\n`,
 );
 const ARTIFACT_CSP = [
   `sandbox ${ARTIFACT_SANDBOX}`,

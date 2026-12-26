@@ -692,7 +692,11 @@ test("limits nested artifact frames to the current grant in the viewer and a tab
     join(bundle, "slides/one.html"),
     '<a href="two.html">Next</a>',
   );
-  await writeFile(join(bundle, "slides/two.html"), "<p>Second slide</p>");
+  await writeFile(
+    join(bundle, "slides/two.html"),
+    '<p>Second slide</p><a href="notes.pdf">Notes</a>',
+  );
+  await writeFile(join(bundle, "slides/notes.pdf"), "%PDF-1.4 stub");
   const grant = await instance.artifactServer.createGrant(index, "local");
   const other = await instance.artifactServer.createGrant(entry, "local");
   for (const embedded of [false, true]) {
@@ -707,6 +711,27 @@ test("limits nested artifact frames to the current grant in the viewer and a tab
     const slide = deck.frameLocator("iframe");
     await slide.getByText("Next").click({ timeout: appLoadTimeoutMs });
     await expect(slide.getByText("Second slide")).toBeVisible();
+    // The parent deck is not a YA viewer. Keep native find and the PDF
+    // address fallback instead of posting actions to a nonexistent handler.
+    expect(
+      await slide.locator("body").evaluate((body) =>
+        body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "f",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      ),
+    ).toBe(true);
+    await slide.getByText("Notes").click();
+    await expect(slide.locator("#address")).toHaveText(
+      new URL("slides/notes.pdf", grant.url).href,
+    );
+    await expect(
+      slide.getByRole("button", { name: "Open PDF in a new tab" }),
+    ).toHaveCount(0);
     for (const url of [other.url, base, "https://example.invalid/"]) {
       const directive = await deck.locator("iframe").evaluate(
         (frame, src) =>

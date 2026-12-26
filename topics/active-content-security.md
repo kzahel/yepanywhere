@@ -1047,8 +1047,13 @@ for embedding to work; the separate artifact tab can be used independently.
 The granted directory supports relative stylesheets, images/SVG, webfonts,
 classic scripts, modules/dynamic imports, JSON fetches, and linked HTML files.
 Root-relative paths address the artifact host itself and are not mapped to a
-grant. Directory indexes, history-router fallback, service workers, nested
-frames, popups, forms, native bridges, and device permissions are not
+grant. Granted HTML can frame files under its own `/a/<token>/` directory
+on the serving artifact origin. The response names that prefix in `frame-src`
+because `'self'` would include other grants and proxies. Grant routes must
+remain redirect-free since CSP skips path matching after a redirect.
+Nested pages retain browser find and show a copyable address for PDFs.
+Directory indexes, history-router fallback, service workers,
+popups, forms, native bridges, and device permissions are not
 supplied, though a page may start downloads (*Sandboxed embedding*); a PDF
 reaches a new tab only through the viewer's hand-off
 described under *Sandboxed embedding*. External HTTP(S)/WebSocket services remain subject to the
